@@ -180,7 +180,7 @@ pub fn record_media_bytes(registry: &Arc<Registry>) -> Arc<mediabytes::Counter> 
 pub fn record_process_cpu(registry: &Arc<Registry>) -> CpuSetter {
     let cpu_seconds = registry.new_float_counter(
         "moss_process_cpu_seconds_total",
-        "CPU seconds used by the moss process and its live child processes.",
+        "CPU seconds used by the kownip process and its live child processes.",
     );
     Arc::new(move |total: Duration| cpu_seconds.set(total.0 as f64 / 1e9))
 }

@@ -724,7 +724,7 @@ async fn patch_library_rejects_invalid_input() {
 }
 
 #[tokio::test]
-async fn create_library_scan_interval() {
+async fn create_library_scan_schedule() {
     for (interval, status, code) in [
         (0, 201, ""),
         (60, 201, ""),
@@ -765,8 +765,8 @@ async fn create_library_scan_interval() {
 }
 
 #[tokio::test]
-async fn create_library_default_scan_interval() {
-    let env = lib_env(|handler, _dir| handler.with_default_scan_interval(Arc::new(|| 3600))).await;
+async fn create_library_default_scan_schedule() {
+    let env = lib_env(|handler, _dir| handler.with_default_scan_schedule(Arc::new(|| "1h".to_string()))).await;
 
     // Omitted takes the default; an explicit 0 still means manual scans.
     let root = tempfile::tempdir().expect("root");
@@ -874,4 +874,35 @@ async fn library_get_and_patch_answer_on_every_driver() {
         .await;
     assert_eq!(patch.status, 200, "PATCH {}: {}", target, patch.text());
     assert_eq!(patch.json()["name"], "Films HD");
+}
+
+#[tokio::test]
+async fn create_library_with_a_cron_scan_schedule() {
+    for (schedule, status, code) in [
+        ("0 3 * * *", 201, ""),
+        ("@daily", 201, ""),
+        ("6h", 201, ""),
+        ("manual", 201, ""),
+        ("0 3 * *", 400, "invalid_scan_schedule"),
+        ("nonsense", 400, "invalid_scan_schedule"),
+    ] {
+        let env = new_test_server().await;
+        let root = tempfile::tempdir().expect("root");
+        let reply = env
+            .call(
+                Method::POST,
+                "/api/v1/libraries",
+                Some(serde_json::json!({
+                    "name": "Films",
+                    "kind": "movies",
+                    "root_path": root.path().to_string_lossy(),
+                    "scan_schedule": schedule,
+                })),
+            )
+            .await;
+        assert_eq!(reply.status, status, "{schedule}: {}", reply.text());
+        if !code.is_empty() {
+            assert_eq!(reply.error_code(), code, "{schedule}");
+        }
+    }
 }

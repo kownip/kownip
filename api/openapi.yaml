@@ -1,16 +1,16 @@
 openapi: 3.1.0
 info:
-  title: moss API
+  title: kownip API
   version: 0.39.0
-  summary: HTTP API of the moss media server.
+  summary: HTTP API of the kownip media server.
   description: |
-    Hand-written contract for moss. It documents what the code does today,
+    Hand-written contract for kownip. It documents what the code does today,
     plus operations marked `x-status: proposed` that are specified but not
     built. A test (`internal/server/openapi_test.go`) fails when the registered
     routes and this file disagree. See `docs/api.md`.
 
     **Surfaces.** Every operation carries the tag `admin`, `user`, or both.
-    `admin` is for KOW (the operations web portal). `user` is for the `nip-*`
+    `admin` is for the admin portal. `user` is for the `nip-*`
     playback clients. An operation tagged only `user` must never be needed by
     an admin tool, and a user token must never be accepted by an operation
     tagged only `admin`.
@@ -32,7 +32,7 @@ info:
     **Changelog.**
 
     - 0.34.0: the job routes are served by the persistent task scheduler
-      (breaking inside v1; kow is the only consumer of them). Jobs and their
+      (breaking inside v1; the admin portal is the only consumer of them). Jobs and their
       logs now survive a restart, so the "held in memory only" rule and the
       client rule to drop cached jobs when `server.started_at` changes are
       gone. `Job` gains `priority`, `tasks` counters, `created_by` and
@@ -56,7 +56,7 @@ info:
     in the served copy is the version of the running build.
 
     **Web app.** When `KOWNIP_SERVER_WEB_DIR` is set, `/app/` serves that directory
-    (the KOW bundle), `/` redirects to `/app/`, and `/admin` and `/admin/`
+    (the web app bundle), `/` redirects to `/app/`, and `/admin` and `/admin/`
     redirect to `/app/#/admin/`. Those are browser pages, not operations, so
     they are not listed here. Without `KOWNIP_SERVER_WEB_DIR` none of them exist.
   # The license is undecided; this placeholder only completes the info object.
@@ -64,7 +64,7 @@ info:
 servers:
   - url: "{scheme}://{host}"
     description: |
-      The address of this moss server. It is a deployment choice (`KOWNIP_SERVER_HTTP_ADDR`
+      The address of this kownip server. It is a deployment choice (`KOWNIP_SERVER_HTTP_ADDR`
       and whatever sits in front of it), so set `scheme` and `host` for the
       server you call. No public host is known, so the default is the local
       address; it is not a guess at where a server runs.
@@ -74,10 +74,10 @@ servers:
         enum: [http, https]
       host:
         default: localhost:8080
-        description: Host and port, for example `moss.lan:8080`.
+        description: Host and port, for example `kownip.lan:8080`.
 tags:
   - name: admin
-    description: Server administration. For KOW.
+    description: Server administration. For the admin portal.
   - name: user
     description: Browsing and playback. For `nip-*` clients.
   - name: ops
@@ -96,7 +96,7 @@ paths:
       summary: Health check
       description: |
         Pings the database. Needs no credentials, and stays that way for the
-        life of v1: monitors and KOW may call it without signing in.
+        life of v1: monitors and the admin portal may call it without signing in.
       tags: [admin, ops]
       security: []
       responses:
@@ -118,7 +118,7 @@ paths:
       description: |
         What a client shows before anyone signs in. `name` is the
         `KOWNIP_SERVER_NAME` setting, an empty string when it is unset; a client
-        then shows `moss`. `version` is the moss build and `spec_version` the
+        then shows `kownip`. `version` is the kownip build and `spec_version` the
         version of this spec the server serves. Read-only: it says nothing
         about libraries, users or the admin dashboard. It needs no credentials,
         signed in or not.
@@ -195,10 +195,10 @@ paths:
       operationId: getDashboard
       summary: Aggregated dashboard
       description: |
-        One call that gives KOW everything its
+        One call that gives the admin portal everything its
         first screen needs, so the browser does not stitch several calls
-        together. KOW should poll it no more often than every 2 seconds. This
-        is documented, not enforced: the server does not rate-limit it. Every field is built from data moss already has: the database
+        together. The admin portal should poll it no more often than every 2 seconds. This
+        is documented, not enforced: the server does not rate-limit it. Every field is built from data kownip already has: the database
         ping from `/healthz`, the job list, the activity ring, the library
         list, per-library item counts, and the build and start time of the
         running server.
@@ -238,10 +238,10 @@ paths:
       operationId: getConfig
       summary: Read the server settings
       description: |
-        Every setting moss reads from its environment, with the value in effect,
+        Every setting kownip reads from its environment, with the value in effect,
         where that value came from, and whether it can be changed over the API.
-        KOW renders its settings screen from this list, so a setting added to
-        moss shows up here without a KOW release.
+        The admin portal renders its settings screen from this list, so a setting added to
+        kownip shows up here without a release of the admin portal.
 
         `source` says which layer won: `file` (set through `patchConfig` and
         kept in the settings file), `stored` (a secret set through
@@ -256,7 +256,7 @@ paths:
         `null` to remove it, which falls back to the environment, a key file or
         the key built into the server. The `_FILE` forms of the secrets and the settings the API
         cannot change (`KOWNIP_SERVER_DATA_DIR`, the database, the listen address,
-        `KOWNIP_SERVER_CONFIG`) are listed with `writable: false`. moss makes its own
+        `KOWNIP_SERVER_CONFIG`) are listed with `writable: false`. kownip makes its own
         playback signing key at every start; it is not a setting.
 
         `KOWNIP_METADATA_PROVIDER` picks the metadata server: `tmdb`, `tvdb`, or
@@ -301,7 +301,7 @@ paths:
         `KOWNIP_TRANSCODE_WORK_DIR` is the one path setting that can be changed.
         It must be an absolute path. A directory that does not exist is created
         with mode 0700. An existing one must be a directory, be empty (or be the
-        directory the process already uses), and be writable by moss; moss
+        directory the process already uses), and be writable by kownip; kownip
         proves that by creating and removing a temporary file. The stored path
         has symlinks and `..` resolved. A directory that is a library root, lies
         inside one, or contains one is refused, because a scan would index vod's
@@ -313,7 +313,7 @@ paths:
 
         The new directory takes effect at the next restart: vod takes its work
         dir when its engine is built, so `restart_required` is true until then
-        and running streams keep using the old directory. Moss never deletes
+        and running streams keep using the old directory. kownip never deletes
         files in the old directory, and it does not move segments. Orphaned
         segments there are vod's to remove: vod clears a directory it created
         when it is started on that directory again, and does not touch anything
@@ -356,12 +356,12 @@ paths:
         is oldest first. The history starts when the server starts and is lost
         on restart; `server.started_at` on the dashboard says when that was.
 
-        `cpu.process_pct` is the CPU of the moss process and its live child
+        `cpu.process_pct` is the CPU of the kownip process and its live child
         processes (ffmpeg, run by vod, is the main one), in percent of one core,
         so it can exceed 100. `cpu.host_pct` is the whole machine in percent,
         0 to 100, and is omitted when the host reading could not be taken.
 
-        `net.out_bytes_per_s` is the media bytes moss sent on `/video/` per
+        `net.out_bytes_per_s` is the media bytes kownip sent on `/video/` per
         second. It is not the network card's traffic: headers, API responses
         and other traffic are not counted.
 
@@ -445,7 +445,7 @@ paths:
       operationId: listSchedules
       summary: Scheduled work and when it runs next
       description: |
-        Every timer moss runs: the changes feed, the title sweep, the history
+        Every timer kownip runs: the changes feed, the title sweep, the history
         prune, and one library scan per library. `last_run` is when the pass
         last ran since start (null if it has not run). `next_run` is the next
         planned time (null if none is planned). `next_run_reason` says why.
@@ -466,6 +466,49 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Schedules" }
+  /api/v1/admin/schedules/check:
+    post:
+      operationId: checkSchedule
+      summary: Check a schedule and list its next runs
+      description: |
+        Reads a schedule text exactly as the settings and library APIs do, and returns
+        how kownip would store it and when it would run next, in the server time zone.
+        Nothing is saved. An invalid text is refused with 400 `invalid_schedule` and a
+        message for the person who typed it.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [schedule]
+              properties:
+                schedule: { type: string, examples: ["0 3 * * *"] }
+                allow_manual: { type: boolean, description: "Whether `manual` is valid. Default false." }
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The schedule is valid.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [schedule, kind, time_zone, next_runs]
+                properties:
+                  schedule: { type: string, description: "The canonical text." }
+                  kind: { type: string, enum: [interval, cron, manual] }
+                  time_zone: { type: string }
+                  next_runs: { type: array, items: { type: string, format: date-time } }
   /api/v1/admin/qualities:
     get:
       operationId: listQualities
@@ -898,7 +941,7 @@ paths:
         What vod's startup probe found about the host's hardware video
         encoders. vod really encodes a few seconds of test video with each
         candidate, checks that the output sits on the segment grid, and
-        records how fast it ran. moss only reports it.
+        records how fast it ran. kownip only reports it.
 
         `enabled` is false when transcoding is off (no ffmpeg). `active` is the
         backend new streams use; it is empty when streams are encoded in
@@ -931,7 +974,7 @@ paths:
       summary: List the subdirectories of a host directory
       description: |
         One directory of the host's filesystem, for the admin surface's
-        directory picker (KOW's Add library drawer). The answer is `path` (cleaned,
+        directory picker (the Add library drawer of the admin portal). The answer is `path` (cleaned,
         with symlinks and `..` resolved), `parent` (null at `/`) and `entries`,
         the directories inside it sorted by name, each as `{name, path}` where
         `path` is absolute and resolved: the value to send back as a library's
@@ -1133,8 +1176,8 @@ paths:
         Creates one library per item, each checked exactly as `createLibrary`
         checks a single one. It is not all-or-nothing: a folder that fails does
         not stop the others, and the answer holds one result per item, in
-        request order. `scan_interval_s` applies to every library created, with
-        the meaning it has on `createLibrary`.
+        request order. `scan_schedule` (or the older `scan_interval_s`) applies to
+        every library created, with the meaning it has on `createLibrary`.
 
         A result is `created` (with the `library`), `exists` (another library
         already uses the `root_path`) or `failed` (with an `error` code such as
@@ -1187,9 +1230,9 @@ paths:
           $ref: "#/components/responses/NotFound"
     patch:
       operationId: updateLibrary
-      summary: Rename a library or change its scan interval
+      summary: Rename a library or change its scan schedule
       description: |
-        At least one of `name` and `scan_interval_s` is required. `kind` and
+        At least one of `name`, `scan_schedule` and `scan_interval_s` is required. `kind` and
         `root_path` are immutable after creation: items and files are keyed by
         `library_id` and the path relative to the root, so a PATCH that names
         either is refused with 400 (`invalid_json`, unknown field). To move a
@@ -2120,7 +2163,7 @@ paths:
   /api/v1/rows:
     get:
       operationId: listRows
-      summary: List the rows moss offers
+      summary: List the rows kownip offers
       description: |
         The rows a client can show, in display order. Each is an `id`, a
         `title` and the `sort` its titles are in. The list is the same for
@@ -3169,11 +3212,11 @@ paths:
 
           `playback` is one document for the playback settings:
           `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
-          It is opaque except for the three fields moss reads when it picks
+          It is opaque except for the three fields kownip reads when it picks
           tracks for playback: `audio.language`, `subtitles.mode` and
-          `subtitles.language`. Those are the only fields moss acts on. Every
+          `subtitles.language`. Those are the only fields kownip acts on. Every
           other field, including `autoplay_next_episode`, is read by clients, not
-          moss. Each field is optional.
+          kownip. Each field is optional.
           - `audio.language` and `subtitles.language`: an ISO 639 code, or
             `original`, the language of the file's default audio track (no
             language when the file has none).
@@ -3183,7 +3226,7 @@ paths:
           Playback takes the request's own `preferences` first, then this
           document field by field, then the older `audio-language` and
           `subtitle-language` keys for a language the document leaves out, then
-          the server defaults. A document moss cannot read (not an object, a
+          the server defaults. A document kownip cannot read (not an object, a
           field of the wrong type or value, or no `version` of at least 1) is
           ignored by playback, which uses the next source instead.
         schema: { type: string, examples: [subtitle-style, audio-language, playback, user.settings.playback.audio_language] }
@@ -3192,7 +3235,7 @@ paths:
       summary: Get one of the signed-in user's preferences
       description: |
         The document the user saved under `key`, so it follows them to any
-        device. moss returns it as it was saved and does not read inside it.
+        device. kownip returns it as it was saved and does not read inside it.
       tags: [admin, user]
       security:
         - bearerAuth: []
@@ -3217,10 +3260,10 @@ paths:
         Replaces what was stored. `value` must be a JSON object with a
         whole-number `version` of at least 1, and no larger than 8 KiB for
         `subtitle-style` and `playback`, 2 KiB for `appearance`, and 64 bytes
-        for the language keys, and 256 bytes for an `item-subtitle-{item_id}` or `series-playback-{series_id}` key. moss checks only that; the client that owns the
-        document defines the rest, so the shape can change without a moss
-        release. The fields of `playback` that moss reads are described on the
-        `key` parameter; moss does not check their values when it stores them,
+        for the language keys, and 256 bytes for an `item-subtitle-{item_id}` or `series-playback-{series_id}` key. kownip checks only that; the client that owns the
+        document defines the rest, so the shape can change without a kownip
+        release. The fields of `playback` that kownip reads are described on the
+        `key` parameter; kownip does not check their values when it stores them,
         and playback ignores a document whose fields it cannot use.
       tags: [admin, user]
       security:
@@ -4128,7 +4171,7 @@ components:
       description: Pass as `cursor` for the next page; null on the last page.
     Library:
       type: object
-      required: [id, name, kind, storage_type, root_path, scan_interval_s, created_at, can_delete_files, auto_metadata]
+      required: [id, name, kind, storage_type, root_path, scan_interval_s, scan_schedule, created_at, can_delete_files, auto_metadata]
       properties:
         id: { type: string }
         name: { type: string }
@@ -4137,7 +4180,12 @@ components:
         root_path: { type: string }
         scan_interval_s:
           type: integer
-          description: Seconds between periodic scans; 0 means manual only.
+          description: Seconds between periodic scans; 0 means manual only, or a cron schedule (see `scan_schedule`).
+        scan_schedule:
+          type: string
+          description: |
+            When the library is scanned on its own: an interval such as `6h0m0s`, a cron
+            schedule such as `0 3 * * *` (in the server time zone), or `manual`.
         last_scan_at:
           type: string
           format: date-time
@@ -4193,9 +4241,10 @@ components:
         scan_interval_s:
           description: |
             Left out, the library gets the server's default for new libraries
-            (`KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL`, manual unless an admin changed it).
-            Sent as 0, it gets manual scans whatever the default is.
+            (`KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE`, manual unless an admin changed it).
+            Sent as 0, it gets manual scans whatever the default is. `scan_schedule` wins if both are sent.
           allOf: [{ $ref: "#/components/schemas/ScanInterval" }]
+        scan_schedule: { $ref: "#/components/schemas/ScanSchedule" }
     LibraryImportItem:
       type: object
       additionalProperties: false
@@ -4217,6 +4266,7 @@ components:
         scan_interval_s:
           description: Applies to every library created; see `LibraryCreate`.
           allOf: [{ $ref: "#/components/schemas/ScanInterval" }]
+        scan_schedule: { $ref: "#/components/schemas/ScanSchedule" }
     LibraryImportResult:
       type: object
       required: [results]
@@ -4299,7 +4349,18 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 200 }
         scan_interval_s: { $ref: "#/components/schemas/ScanInterval" }
+        scan_schedule: { $ref: "#/components/schemas/ScanSchedule" }
         auto_metadata: { type: boolean }
+    ScanSchedule:
+      type: string
+      description: |
+        When a library is scanned on its own: an interval of 1m to 365 days such as `6h`,
+        a standard 5-field cron schedule such as `0 3 * * *` or a shortcut (`@hourly`,
+        `@daily`, `@midnight`, `@weekly`, `@monthly`, `@yearly`, `@annually`), or `manual`.
+        Cron runs in the server time zone (`KOWNIP_SERVER_TIMEZONE`). A cron time that kownip
+        missed is skipped. Libraries on one schedule start a few minutes apart. An invalid
+        text is refused with 400 `invalid_scan_schedule` and a message.
+      examples: [6h, "0 3 * * *", "@daily", manual]
     ScanInterval:
       type: integer
       description: 0 for manual scans only, otherwise 60 to 31536000 seconds.
@@ -4370,7 +4431,7 @@ components:
             maintenance. A start of the same job, or `promoteJob`, raises it.
         created_by:
           type: string
-          description: The user id that started the job. Omitted when moss started it.
+          description: The user id that started the job. Omitted when kownip started it.
         created_at:
           type: string
           format: date-time
@@ -4562,7 +4623,7 @@ components:
     Config:
       type: object
       description: |
-        The server settings, ordered as moss lists them. The set of keys can
+        The server settings, ordered as kownip lists them. The set of keys can
         grow; read the list, do not hard-code it.
       required: [items]
       properties:
@@ -4588,7 +4649,7 @@ components:
         page: { type: string, description: "The admin settings page it belongs to, for example `jobs`." }
         type:
           type: string
-          enum: [integer, string, duration, enum, path, secret]
+          enum: [integer, string, duration, schedule, enum, path, secret]
           description: |
             How to read and edit `value`. `duration` is a Go-style string such
             as `6h` or `30m`. `enum` values are listed in `options`. `secret`
@@ -4691,6 +4752,9 @@ components:
         KOWNIP_JOBS_LOG_MAX_AGE:
           type: [string, "null"]
           description: Job log lines older than this are deleted, as a duration such as `168h`; never longer than the job age.
+        KOWNIP_METADATA_CHANGES_SCHEDULE:
+          type: [string, "null"]
+          description: When kownip asks the metadata provider which titles changed and refreshes them, as an interval such as `24h` (at least `1m`) or a cron schedule such as `0 3 * * *`. An interval also runs at start when overdue; a missed cron time is skipped.
         KOWNIP_METADATA_TMDB_RATE:
           type: [integer, "null"]
           minimum: 1
@@ -4748,10 +4812,12 @@ components:
         KOWNIP_SERVER_NAME:
           type: [string, "null"]
           description: The name of this server, shown on the admin dashboard. Empty for none.
-        KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL:
+        KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE:
           type: [string, "null"]
-          enum: [manual, 15m, 1h, 6h, 24h, null]
-          description: The scan interval a new library gets when its create request leaves `scan_interval_s` out. Existing libraries keep theirs.
+          description: The scan schedule a new library gets when its create request leaves `scan_schedule` and `scan_interval_s` out, as an interval, a cron schedule or `manual`. Existing libraries keep theirs.
+        KOWNIP_SERVER_TIMEZONE:
+          type: [string, "null"]
+          description: The time zone cron schedules run in, as an IANA name such as `Europe/London`. Empty uses the host's zone.
         KOWNIP_METADATA_PROVIDER:
           type: [string, "null"]
           enum: [tmdb, tvdb, hybrid, null]
@@ -4827,7 +4893,7 @@ components:
         skipped: { type: integer }
         changed:
           type: integer
-          description: Timed refresh only, titles the provider's changes feed named that moss holds.
+          description: Timed refresh only, titles the provider's changes feed named that kownip holds.
         failed:
           type: integer
           description: Tasks that failed, the job's `tasks.failed`.
@@ -5522,7 +5588,7 @@ components:
         preferences: { $ref: "#/components/schemas/Preferences" }
         file_id:
           type: string
-          description: A specific file of the item. Omit to let moss choose.
+          description: A specific file of the item. Omit to let kownip choose.
         quality:
           type: string
           enum: [original, 1080p, 720p, 480p]
@@ -5613,7 +5679,7 @@ components:
           type: string
           enum: [codec_unsupported, resolution, quality, burn_subtitle]
           description: |
-            Why moss chose to transcode. Present only when `mode` is
+            Why kownip chose to transcode. Present only when `mode` is
             `transcode`. `codec_unsupported`: a selected track's codec is
             outside the client's profile. `resolution`: only the video's size
             is over the profile's `max_width` or `max_height`; a codec problem
@@ -5673,7 +5739,7 @@ components:
         name:
           type: string
           description: The `KOWNIP_SERVER_NAME` setting; empty when unset.
-        version: { type: string, description: "The moss build version, or `dev`." }
+        version: { type: string, description: "The kownip build version, or `dev`." }
         spec_version: { type: string, description: "info.version of the spec this server serves." }
     Preference:
       type: object
@@ -5823,13 +5889,14 @@ components:
           items: { $ref: "#/components/schemas/Schedule" }
     Schedule:
       type: object
-      required: [id, label, scope, cadence_s, last_run, next_run, runs_as_task]
+      required: [id, label, scope, schedule, cadence_s, last_run, next_run, runs_as_task]
       properties:
         id: { type: string, description: "Timer id, or the library id for a scan." }
         label: { type: string }
         scope: { type: string, enum: [server, library] }
         library_id: { type: string, description: "Set when scope is library." }
-        cadence_s: { type: [integer, "null"], description: "Period in seconds." }
+        schedule: { type: string, description: "The schedule as text: an interval such as `6h0m0s`, a cron schedule, or `manual`." }
+        cadence_s: { type: [integer, "null"], description: "Period in seconds; null for a cron schedule or manual." }
         last_run: { type: [string, "null"], format: date-time }
         next_run: { type: [string, "null"], format: date-time }
         next_run_reason: { type: string, description: "Why next_run has this value. May be absent." }
@@ -6342,7 +6409,7 @@ components:
             be built, which also lists `resources` in `unavailable`. A part
             that fails alone is omitted and the rest stays: `data_dir` when
             the data directory's filesystem cannot be read, `library_roots`
-            when the library list cannot be. CPU usage is not reported: moss
+            when the library list cannot be. CPU usage is not reported: kownip
             does not sample it.
           properties:
             memory:
@@ -6406,7 +6473,7 @@ components:
               last_success_at:
                 type: string
                 format: date-time
-                description: "Not reported yet: moss tracks refresh jobs per library, not outcomes per provider."
+                description: "Not reported yet: kownip tracks refresh jobs per library, not outcomes per provider."
               last_error:
                 type: string
                 description: Not reported yet, for the same reason as `last_success_at`.

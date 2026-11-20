@@ -1,6 +1,6 @@
 # moss
 
-moss is the media server and API for libraries, metadata, accounts, playback,
+kownip is the media server and API for libraries, metadata, accounts, playback,
 and watch state. It is a single Rust package: the library in `src/`, the server
 binary `moss` (`src/main.rs`), and the offline-development binary `tmdb-stub`
 (`src/bin/tmdb-stub.rs`). It began as a port of a Go server; that code is gone
@@ -22,18 +22,18 @@ Run `target/release/moss --help` for the command-line options.
 ## Configuration
 
 Every setting is in the settings registry (`src/platform/config/settings.rs`).
-For each setting, moss uses the first of these that has a value:
+For each setting, kownip uses the first of these that has a value:
 
 1. the stored value, set in the admin portal (source `file` or `stored`)
 2. an environment variable `KOWNIP_<AREA>_<NAME>` (source `env`)
 3. the default
 
 Five settings are read-only and can be set only by environment variable,
-because moss needs them before it can open the store:
+because kownip needs them before it can open the store:
 
 | Variable | Meaning |
 |---|---|
-| `KOWNIP_SERVER_HTTP_ADDR` | Address moss listens on. |
+| `KOWNIP_SERVER_HTTP_ADDR` | Address kownip listens on. |
 | `KOWNIP_SERVER_DATA_DIR` | Data directory. |
 | `KOWNIP_SERVER_DB_DRIVER` | `sqlite` (default) or `postgres`. |
 | `KOWNIP_SERVER_DB_DSN` | Database DSN. Default: `<data dir>/moss.db`. |
@@ -43,7 +43,7 @@ All other settings can be changed in the admin portal (or with `PATCH` on the
 settings API):
 
 - **Plain settings** are saved in the settings file, a TOML file with one table
-  per page (for example `[playback]`, `link_ttl = "6h"`). moss reads it once at
+  per page (for example `[playback]`, `link_ttl = "6h"`). kownip reads it once at
   start and writes it on each change (mode 0600). A bad file stops the start
   and the error names the key.
 - **Secrets** (for example the TMDB API key) are saved in the database and are
@@ -51,12 +51,12 @@ settings API):
 - **Start-up settings** (web dir, segment duration, metadata language and
   country, ffmpeg path, cache size, session TTL, max age and secure cookie) are
   read once at start. After a change the API reports `restart_required` until
-  moss restarts.
+  kownip restarts.
 
-On the first start after an upgrade, moss moves plain settings it finds in the
+On the first start after an upgrade, kownip moves plain settings it finds in the
 database rows into the settings file and keeps the secrets in the database.
 
-The TMDB key: moss uses the key you saved in the admin portal, then
+The TMDB key: kownip uses the key you saved in the admin portal, then
 `KOWNIP_METADATA_TMDB_API_KEY`; without one it uses its built-in key when it
 has one; with neither, TMDB lookups are skipped.
 
@@ -75,7 +75,7 @@ issue #4.
 
 ## Backup
 
-Stop moss, then copy the whole data directory. It holds the database
+Stop kownip, then copy the whole data directory. It holds the database
 (`moss.db`) and `settings.toml`. Both are needed: the file holds the plain
 settings and the database holds the secrets. If you moved either with
 `KOWNIP_SERVER_DB_DSN` or `KOWNIP_SERVER_CONFIG`, copy those paths too.
@@ -92,7 +92,7 @@ tests/              integration tests and their fixtures (tests/fixtures)
 benches/            benchmarks (`cargo bench`)
 examples/           small runnable programs (`cargo run --example parse_name`)
 migrations/         SQL migrations, embedded into the binary
-api/openapi.yaml    the HTTP API spec (kow pins a copy of it)
+api/openapi.yaml    the HTTP API spec (the web app pins a copy of it)
 testdata/           probe and TMDB JSON used by tests
 scripts/            boundary checks run by `make check`
 docs/               notes; the code is the source of truth
@@ -123,5 +123,5 @@ target/debug/tmdb-stub -addr 127.0.0.1:18090     # serves a small catalogue
 KOWNIP_METADATA_TMDB_BASE_URL=http://127.0.0.1:18090/3 KOWNIP_METADATA_TMDB_API_KEY=any target/release/moss
 ```
 
-From the workspace root, `./dev offline` starts the stub, moss (on a throwaway
-copy of the data), and kow together.
+From the workspace root, `./dev offline` starts the stub, kownip (on a throwaway
+copy of the data), and the web app together.

@@ -42,6 +42,7 @@ fn format(conditions: Vec<Condition>) -> CustomFormat {
     CustomFormat {
         name: "Test".into(),
         conditions,
+        include_in_name: false,
     }
 }
 
@@ -294,7 +295,8 @@ fn every_format_error_is_reachable() {
     assert_eq!(
         bad(CustomFormat {
             name: " ".into(),
-            conditions: vec![cond(source("dvd"))]
+            conditions: vec![cond(source("dvd"))],
+            include_in_name: false,
         }),
         FormatError::EmptyName
     );

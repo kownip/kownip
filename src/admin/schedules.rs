@@ -18,7 +18,7 @@ use crate::catalog::Library;
 use crate::platform::api;
 use crate::scan::LibraryLister;
 use crate::server::{add, Level};
-use crate::timestamp::{Duration, Timestamp, SECOND};
+use crate::timestamp::Timestamp;
 
 /// One recurring runner, as the route lists it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -32,7 +32,11 @@ pub struct Schedule {
     /// The library a `library` schedule belongs to.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub library_id: String,
-    /// Seconds between passes; null when there is no fixed gap (manual scans).
+    /// The schedule as text: an interval such as `6h0m0s`, a cron schedule such
+    /// as `0 3 * * *`, or `manual`.
+    pub schedule: String,
+    /// Seconds between passes; null when there is no fixed gap (a cron
+    /// schedule, manual scans).
     pub cadence_s: Option<i64>,
     /// When it last ran; null when it has not.
     pub last_run: Option<Timestamp>,
@@ -49,9 +53,21 @@ pub struct Schedule {
 pub struct Registry {
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
     entries: Mutex<BTreeMap<String, Schedule>>,
+    zone: Arc<crate::schedule::ServerZone>,
 }
 
 impl Registry {
+    /// Uses `zone` for cron times.
+    pub fn with_zone(mut self, zone: Arc<crate::schedule::ServerZone>) -> Registry {
+        self.zone = zone;
+        self
+    }
+
+    /// The server time zone.
+    pub fn zone(&self) -> chrono_tz::Tz {
+        self.zone.get()
+    }
+
     /// A registry on the real clock.
     pub fn new() -> Registry {
         Registry::with_clock(Arc::new(Timestamp::now))
@@ -62,18 +78,19 @@ impl Registry {
         Registry {
             now,
             entries: Mutex::new(BTreeMap::new()),
+            zone: Arc::new(crate::schedule::ServerZone::default()),
         }
     }
 
-    /// Adds a server timer that runs every `cadence`. Until it reports, `next_run`
-    /// is null.
-    pub fn register(&self, id: &str, label: &str, cadence: Duration, runs_as_task: bool) {
+    /// Adds a server timer on `schedule`. Until it reports, `next_run` is null.
+    pub fn register(&self, id: &str, label: &str, schedule: &crate::schedule::Schedule, runs_as_task: bool) {
         let entry = Schedule {
             id: id.to_string(),
             label: label.to_string(),
             scope: "server",
             library_id: String::new(),
-            cadence_s: Some(cadence.0 / SECOND.0),
+            schedule: schedule.text(),
+            cadence_s: cadence_of(schedule),
             last_run: None,
             next_run: None,
             next_run_reason: "Has not run yet".to_string(),
@@ -93,13 +110,21 @@ impl Registry {
         }
     }
 
-    /// Records a pass of `id` now; the next one is a cadence later.
+    /// Records a pass of `id` now.
     pub fn ran(&self, id: &str) {
         let now = (self.now)();
         if let Some(e) = self.entries.lock().expect("schedules").get_mut(id) {
             e.last_run = Some(now);
-            e.next_run = Some(now.add(Duration(e.cadence_s.unwrap_or(0) * SECOND.0)));
-            e.next_run_reason.clear();
+        }
+    }
+
+    /// Changes the schedule of `id`. The next run stays unknown until the timer plans it.
+    pub fn set_schedule(&self, id: &str, schedule: &crate::schedule::Schedule) {
+        if let Some(e) = self.entries.lock().expect("schedules").get_mut(id) {
+            e.schedule = schedule.text();
+            e.cadence_s = cadence_of(schedule);
+            e.next_run = None;
+            e.next_run_reason = "Not planned yet".to_string();
         }
     }
 
@@ -125,16 +150,25 @@ impl Default for Registry {
     }
 }
 
+fn cadence_of(schedule: &crate::schedule::Schedule) -> Option<i64> {
+    match schedule.every_seconds() {
+        0 => None,
+        n => Some(n),
+    }
+}
+
 /// The schedule of one library's timed scan, by the scan timer's rule: manual
-/// (`scan_interval_s` of 0) has no next run; a library never scanned, or past
-/// its interval, is due now (the timer checks every 30 seconds).
-pub fn scan_schedule(lib: &Library, now: Timestamp) -> Schedule {
+/// has no next run; a library never scanned, or past its interval, is due now
+/// (the timer checks every 30 seconds); a cron library waits for its next time.
+pub fn scan_schedule(lib: &Library, now: Timestamp, tz: chrono_tz::Tz) -> Schedule {
+    let schedule = lib.schedule();
     let mut s = Schedule {
         id: format!("scan.{}", lib.id),
         label: format!("Scan {}", lib.name),
         scope: "library",
         library_id: lib.id.clone(),
-        cadence_s: None,
+        schedule: schedule.text(),
+        cadence_s: cadence_of(&schedule),
         last_run: if lib.last_scan_at.is_zero() {
             None
         } else {
@@ -144,25 +178,38 @@ pub fn scan_schedule(lib: &Library, now: Timestamp) -> Schedule {
         next_run_reason: String::new(),
         runs_as_task: true,
     };
-    if lib.scan_interval_s <= 0 {
+    s.next_run = crate::schedule::library_next_run(&schedule, &lib.id, lib.last_scan_at, now, tz);
+    if s.next_run.is_none() {
         s.next_run_reason = "Manual scans only".to_string();
-        return s;
     }
-    s.cadence_s = Some(lib.scan_interval_s);
-    s.next_run = Some(if lib.last_scan_at.is_zero() {
-        now
-    } else {
-        let due = lib
-            .last_scan_at
-            .add(Duration(lib.scan_interval_s * SECOND.0));
-        if due.0 < now.0 {
-            now
-        } else {
-            due
-        }
-    });
     s
 }
+
+/// The body of `POST /api/v1/admin/schedules/check`.
+#[derive(serde::Deserialize)]
+struct CheckRequest {
+    #[serde(default)]
+    schedule: String,
+    /// Whether `manual` is a valid answer.
+    #[serde(default)]
+    allow_manual: bool,
+}
+
+/// What a valid schedule means.
+#[derive(Debug, Serialize)]
+struct CheckBody {
+    /// The schedule as moss would store it.
+    schedule: String,
+    /// `interval`, `cron` or `manual`.
+    kind: &'static str,
+    /// The server time zone the times are in.
+    time_zone: String,
+    /// The next runs after now; empty for a manual schedule.
+    next_runs: Vec<Timestamp>,
+}
+
+/// How many upcoming runs a check lists.
+const CHECK_RUNS: usize = 3;
 
 /// The response.
 #[derive(Debug, Serialize)]
@@ -188,6 +235,7 @@ impl Handler {
     /// Registers the endpoint on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
         let handler = Arc::new(self);
+        let checker = Arc::clone(&handler);
         add(
             mux,
             "GET /api/v1/admin/schedules",
@@ -197,6 +245,45 @@ impl Handler {
                 async move { h.get(request).await }
             },
         );
+        add(
+            mux,
+            "POST /api/v1/admin/schedules/check",
+            Level::Admin,
+            move |request| {
+                let h = Arc::clone(&checker);
+                async move { h.check(request).await }
+            },
+        );
+    }
+
+    /// Checks a schedule text and lists its next runs, without storing anything.
+    async fn check(&self, request: Request) -> Response {
+        use crate::schedule::Schedule as Plan;
+        let body: CheckRequest = match api::decode_json(request).await {
+            Ok(body) => body,
+            Err(e) => return api::write_error(e),
+        };
+        let plan = match Plan::parse(&body.schedule, body.allow_manual) {
+            Ok(plan) => plan,
+            Err(message) => {
+                return api::write_error(api::bad_request("invalid_schedule", message).into())
+            }
+        };
+        let zone = self.registry.zone();
+        let kind = match plan {
+            Plan::Manual => "manual",
+            Plan::Every(_) => "interval",
+            Plan::Cron(_) => "cron",
+        };
+        api::write_json(
+            StatusCode::OK,
+            &CheckBody {
+                schedule: plan.text(),
+                kind,
+                time_zone: zone.name().to_string(),
+                next_runs: plan.next_runs(self.registry.now(), zone, CHECK_RUNS),
+            },
+        )
     }
 
     /// Every schedule: the server timers by id, then each library's scan by name.
@@ -205,7 +292,7 @@ impl Handler {
         let mut items = self.registry.snapshot();
         let mut libraries = self.libraries.list_libraries().await?;
         libraries.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
-        items.extend(libraries.iter().map(|lib| scan_schedule(lib, now)));
+        items.extend(libraries.iter().map(|lib| scan_schedule(lib, now, self.registry.zone())));
         Ok(items)
     }
 

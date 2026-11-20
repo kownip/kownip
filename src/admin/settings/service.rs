@@ -373,7 +373,9 @@ impl Service {
             | "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT" => {
                 applier.set_playback_setting(r.key(), &r.value)
             }
-            "KOWNIP_SERVER_NAME" | "KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL" => {
+            "KOWNIP_SERVER_NAME"
+            | "KOWNIP_SERVER_TIMEZONE"
+            | "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => {
                 applier.set_server_setting(r.key(), &r.value)
             }
             "KOWNIP_JOBS_WORKERS"
@@ -384,6 +386,7 @@ impl Service {
             | "KOWNIP_JOBS_KEEP"
             | "KOWNIP_JOBS_MAX_AGE"
             | "KOWNIP_JOBS_LOG_MAX_AGE"
+            | "KOWNIP_METADATA_CHANGES_SCHEDULE"
             | "KOWNIP_METADATA_TMDB_RATE"
             | "KOWNIP_METADATA_TMDB_BURST"
             | "KOWNIP_METADATA_TMDB_TASK_SHARE" => applier.set_task_setting(r.key(), &r.value),

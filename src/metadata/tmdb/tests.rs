@@ -724,7 +724,7 @@ async fn auth_styles() {
                 "{}",
                 request.path
             );
-            assert_eq!(request.user_agent, "moss");
+            assert_eq!(request.user_agent, "kownip");
         }
         fake.close();
     }

@@ -217,8 +217,8 @@ pub struct App {
     pub owns_engine: bool,
     /// The live server name (`KOWNIP_SERVER_NAME`).
     server_name: Arc<Live<String>>,
-    /// The live new-library scan interval, in seconds.
-    library_scan_interval: Arc<AtomicI64>,
+    /// The live new-library scan schedule: an interval, cron text or `manual`.
+    library_scan_schedule: Arc<Live<String>>,
     /// How long a link issued now stays valid, in nanoseconds.
     playback_ttl: Arc<AtomicI64>,
     /// The live online search policy; shared with the settings applier.
@@ -620,12 +620,14 @@ impl App {
                 fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
             );
         }
+        let server_zone = Arc::new(crate::schedule::ServerZone::new(cfg.server_zone()));
         let metadata_tasks = metadata::register(
             &scheduler,
             Arc::clone(&service),
             metadata::Deps {
                 feeds: vec![Arc::clone(&provider) as Arc<dyn metadata::ChangesProvider>],
                 clock: None,
+                zone: Some(Arc::clone(&server_zone)),
             },
         );
         if let Err(e) = search::tasks::register(&scheduler, &search_index) {
@@ -651,35 +653,37 @@ impl App {
         // goroutine runs it while `app.New` is still constructing the server,
         // so the job exists before the first request (the parity recording's
         // metrics scrape already holds its metrics).
-        let schedules = Arc::new(crate::admin::schedules::Registry::new());
-        schedules.register(
-            "metadata.changes",
-            "Metadata changes feed",
-            metadata::DEFAULT_TICK,
-            true,
+        let schedules = Arc::new(
+            crate::admin::schedules::Registry::new().with_zone(Arc::clone(&server_zone)),
         );
+        schedules.register("metadata.changes", "Metadata changes feed", &cfg.changes_schedule(), true);
+        metadata_tasks.set_changes_schedule(cfg.changes_schedule());
         schedules.register(
             "metadata.sweep",
             "Stored title data sweep",
-            Duration(crate::timestamp::DAY.0),
+            &crate::schedule::Schedule::Every(Duration(crate::timestamp::DAY.0)),
             false,
         );
         schedules.register(
             "tasks.prune",
             "Job history prune",
-            tasks::Scheduler::PRUNE_EVERY,
+            &crate::schedule::Schedule::Every(tasks::Scheduler::PRUNE_EVERY),
             false,
         );
         {
             let schedules = Arc::clone(&schedules);
             metadata_tasks.set_pass_hook(Arc::new(move || schedules.ran("metadata.changes")));
         }
+        {
+            let schedules = Arc::clone(&schedules);
+            metadata_tasks.set_plan_hook(Arc::new(move |at| schedules.planned("metadata.changes", at)));
+        }
         let timed = Arc::clone(&metadata_tasks);
         timed.start_changes_now().await;
         let timers_token = CancellationToken::new();
         let timed_token = timers_token.clone();
         let timed_handle = tokio::spawn(async move {
-            timed.run_timed(timed_token, Duration(0)).await;
+            timed.run_timed(timed_token).await;
         });
         let credits = if cfg.tmdb_api_key.is_set() {
             let tasks = Arc::clone(&metadata_tasks);
@@ -711,11 +715,12 @@ impl App {
             Arc::clone(&scheduler),
             Arc::clone(&store),
         ));
-        let scan_timer = Arc::new(scan::Timer::new(
+        let mut scan_timer = scan::Timer::new(
             Arc::clone(&store) as Arc<dyn scan::LibraryLister>,
             Arc::clone(&scans) as Arc<dyn scan::TimedStarter>,
-        ))
-        .start(CancellationToken::new());
+        );
+        scan_timer.zone = Arc::clone(&server_zone);
+        let scan_timer = Arc::new(scan_timer).start(CancellationToken::new());
 
         // 24. the signer.
         let signer = match signedlink::Signer::new(&generate_signing_key()) {
@@ -784,9 +789,7 @@ impl App {
         let thresholds = progress::Thresholds::new(cfg.resume_min_percent, resume_max);
         let playback_defaults = Arc::new(selection::DefaultsHolder::new(selection_defaults(&cfg)));
         let server_name = Arc::new(Live::new(cfg.server_name.clone()));
-        let library_scan_interval = Arc::new(AtomicI64::new(config::scan_interval_seconds(
-            &cfg.library_scan_interval,
-        )));
+        let library_scan_schedule = Arc::new(Live::new(cfg.library_scan_schedule.clone()));
         let playback_ttl = Arc::new(AtomicI64::new(ttl.nanos()));
         let progress_store_db = database.clone();
         let preferences_db = database.clone();
@@ -804,7 +807,10 @@ impl App {
             thresholds: Arc::clone(&thresholds),
             defaults: Arc::clone(&playback_defaults),
             server_name: Arc::clone(&server_name),
-            library_scan_interval: Arc::clone(&library_scan_interval),
+            library_scan_schedule: Arc::clone(&library_scan_schedule),
+            zone: Arc::clone(&server_zone),
+            changes: Arc::clone(&metadata_tasks),
+            schedules: Arc::clone(&schedules),
             engine: Arc::clone(&engine),
             tmdb: Arc::clone(&provider),
             tvdb: Arc::clone(&tvdb_client),
@@ -866,7 +872,7 @@ impl App {
             log_handle,
             owns_engine,
             server_name,
-            library_scan_interval,
+            library_scan_schedule,
             playback_ttl,
             search_policy,
             metadata_max_age,
@@ -891,10 +897,10 @@ impl App {
         self.server_name.load().as_ref().clone()
     }
 
-    /// The scan interval, in seconds, a new library gets when its create
-    /// request names none.
-    pub fn library_scan_interval_default(&self) -> i64 {
-        self.library_scan_interval.load(Ordering::Relaxed)
+    /// The scan schedule (an interval, cron text or `manual`) a new library
+    /// gets when its create request names none.
+    pub fn library_scan_schedule_default(&self) -> String {
+        self.library_scan_schedule.load().as_ref().clone()
     }
 
     /// The online search policy in effect.
@@ -1119,7 +1125,10 @@ struct SettingsApplier {
     thresholds: Arc<progress::Thresholds>,
     defaults: Arc<selection::DefaultsHolder>,
     server_name: Arc<Live<String>>,
-    library_scan_interval: Arc<AtomicI64>,
+    library_scan_schedule: Arc<Live<String>>,
+    zone: Arc<crate::schedule::ServerZone>,
+    changes: Arc<metadata::Tasks>,
+    schedules: Arc<crate::admin::schedules::Registry>,
     engine: Arc<dyn vodengine::Engine>,
     tmdb: Arc<tmdb::Client>,
     tvdb: Arc<metadata::tvdb::Client>,
@@ -1192,15 +1201,28 @@ impl Applier for SettingsApplier {
     fn set_server_setting(&self, key: &str, value: &SettingValue) {
         match key {
             "KOWNIP_SERVER_NAME" => self.server_name.store(value.text().to_string()),
-            "KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL" => self.library_scan_interval.store(
-                config::scan_interval_seconds(value.text()),
-                Ordering::Relaxed,
-            ),
+            "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => {
+                self.library_scan_schedule.store(value.text().to_string())
+            }
+            "KOWNIP_SERVER_TIMEZONE" => {
+                self.zone.set(crate::schedule::zone_or_host(value.text()));
+                self.changes.zone_changed();
+            }
             _ => {}
         }
     }
 
     fn set_task_setting(&self, key: &str, value: &SettingValue) {
+        if key == "KOWNIP_METADATA_CHANGES_SCHEDULE" {
+            let schedule = crate::schedule::Schedule::parse(value.text(), false)
+                .unwrap_or_else(|_| {
+                    crate::schedule::Schedule::parse(config::DEFAULT_METADATA_CHANGES_SCHEDULE, false)
+                        .expect("the default schedule is valid")
+                });
+            self.schedules.set_schedule("metadata.changes", &schedule);
+            self.changes.set_changes_schedule(schedule);
+            return;
+        }
         self.tasks.set(key, value);
     }
 

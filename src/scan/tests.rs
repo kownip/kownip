@@ -2581,14 +2581,16 @@ fn due_rules() {
             scan_interval_s: 0,
             ..catalog::Library::default()
         },
-        now
+        now,
+        chrono_tz::Tz::UTC
     ));
     assert!(due(
         &catalog::Library {
             scan_interval_s: 60,
             ..catalog::Library::default()
         },
-        now
+        now,
+        chrono_tz::Tz::UTC
     ));
     assert!(due(
         &catalog::Library {
@@ -2596,7 +2598,8 @@ fn due_rules() {
             last_scan_at: Timestamp(now.0 - 120_000),
             ..catalog::Library::default()
         },
-        now
+        now,
+        chrono_tz::Tz::UTC
     ));
     assert!(!due(
         &catalog::Library {
@@ -2604,7 +2607,8 @@ fn due_rules() {
             last_scan_at: Timestamp(now.0 - 1_000),
             ..catalog::Library::default()
         },
-        now
+        now,
+        chrono_tz::Tz::UTC
     ));
 }
 

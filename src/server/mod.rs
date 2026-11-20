@@ -118,7 +118,7 @@ pub struct Deps {
     /// Drops vod's cache for a deleted file.
     pub libraries_invalidator: Option<Arc<dyn crate::catalog::libraries::Invalidator>>,
     /// The scan interval a library created without one gets.
-    pub library_scan_interval: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
+    pub library_scan_schedule: Option<Arc<dyn Fn() -> String + Send + Sync>>,
     /// Where API requests and handler panics are logged. `None` writes
     /// through `tracing`.
     pub request_log: Option<Arc<dyn RequestLog>>,
@@ -362,7 +362,7 @@ impl Server {
                 crate::catalog::RouteOptions {
                     busy: deps.libraries_busy.clone(),
                     invalidator: deps.libraries_invalidator.clone(),
-                    default_scan_interval: deps.library_scan_interval.clone(),
+                    default_scan_schedule: deps.library_scan_schedule.clone(),
                 },
             );
         }
@@ -811,9 +811,9 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         let app = Arc::clone(app);
         Arc::new(move || app.server_name()) as Arc<dyn Fn() -> String + Send + Sync>
     };
-    let library_scan_interval = {
+    let library_scan_schedule = {
         let app = Arc::clone(app);
-        Arc::new(move || app.library_scan_interval_default()) as Arc<dyn Fn() -> i64 + Send + Sync>
+        Arc::new(move || app.library_scan_schedule_default()) as Arc<dyn Fn() -> String + Send + Sync>
     };
     let invalidator: Arc<dyn crate::catalog::libraries::Invalidator> =
         Arc::new(EngineInvalidator {
@@ -874,7 +874,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         accessadmin: true,
         libraries_busy: Some(busy),
         libraries_invalidator: Some(invalidator),
-        library_scan_interval: Some(library_scan_interval),
+        library_scan_schedule: Some(library_scan_schedule),
         request_log: Some(Arc::new(AppRequestLog {
             log: Arc::clone(&app.log),
         })),

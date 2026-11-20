@@ -45,7 +45,7 @@ const ALL_ENV: &[&str] = &[
     "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT",
     "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT",
     "KOWNIP_SERVER_NAME",
-    "KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL",
+    "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE",
     "KOWNIP_METADATA_LANGUAGE",
     "KOWNIP_METADATA_COUNTRY",
     "KOWNIP_METADATA_PROVIDER",
@@ -135,7 +135,7 @@ fn defaults() -> Config {
         audio_use_default_track: true,
         resume_max_percent: 90,
         server_name: String::new(),
-        library_scan_interval: "manual".into(),
+        library_scan_schedule: "manual".into(),
         metadata_language: "en-US".into(),
         metadata_country: "US".into(),
         metadata_provider: "tmdb".into(),
@@ -777,20 +777,6 @@ fn load_playback_defaults() {
             load(&vars).is_err(),
             "load({vars:?}) accepted an invalid value"
         );
-    }
-}
-
-#[test]
-fn scan_intervals_are_seconds() {
-    for (option, want) in [
-        ("manual", 0),
-        ("15m", 900),
-        ("1h", 3600),
-        ("6h", 21600),
-        ("24h", 86400),
-        ("", 0),
-    ] {
-        assert_eq!(scan_interval_seconds(option), want, "{option:?}");
     }
 }
 

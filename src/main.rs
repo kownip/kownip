@@ -30,7 +30,7 @@ const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 
 fn main() {
     if let Err(error) = run(std::env::args().skip(1).collect()) {
-        eprintln!("moss: {error}");
+        eprintln!("system: {error}");
         std::process::exit(1);
     }
 }
@@ -200,7 +200,7 @@ async fn serve_on(
     });
 
     note(
-        &format!("moss listening addr={local} data_dir={}", cfg.data_dir),
+        &format!("server listening addr={local} data_dir={}", cfg.data_dir),
         false,
     );
     let served = accept_loop(listener, router, shutdown.clone()).await;

@@ -19,6 +19,9 @@ pub enum SettingType {
     Str,
     /// A Go duration such as `6h`.
     Duration,
+    /// When something repeats: an interval such as `6h` or a cron schedule
+    /// such as `0 3 * * *`.
+    Schedule,
     /// One of a fixed list.
     Enum,
     /// A filesystem path.
@@ -34,6 +37,7 @@ impl SettingType {
             SettingType::Integer => "integer",
             SettingType::Str => "string",
             SettingType::Duration => "duration",
+            SettingType::Schedule => "schedule",
             SettingType::Enum => "enum",
             SettingType::Path => "path",
             SettingType::Secret => "secret",
@@ -117,6 +121,8 @@ pub struct Setting {
     pub max: i64,
     /// The accepted values of an enum setting.
     pub options: Vec<String>,
+    /// Whether a schedule setting may be `manual`, meaning never on its own.
+    pub allow_manual: bool,
     /// The one-line description shown beside the setting.
     pub description: String,
 }
@@ -203,6 +209,11 @@ impl Setting {
     fn default_value(mut self, value: &str) -> Setting {
         self.default = value.to_string();
         self.has_default = true;
+        self
+    }
+
+    fn allow_manual(mut self) -> Setting {
+        self.allow_manual = true;
         self
     }
 
@@ -402,14 +413,23 @@ fn registry() -> Vec<Setting> {
         .default_value("")
         .writable(),
         setting(
-            "admin.settings.libraries.default_scan_interval",
-            "Default scan interval for new libraries",
+            "admin.settings.server.timezone",
+            "Server time zone",
+            "server",
+            SettingType::Str,
+            "The time zone cron schedules run in, as an IANA name such as Europe/London or America/New_York. Empty uses the host's zone.",
+        )
+        .default_value(crate::schedule::host_zone().name())
+        .writable(),
+        setting(
+            "admin.settings.libraries.default_scan_schedule",
+            "Default scan schedule for new libraries",
             "libraries",
-            SettingType::Enum,
-            "How often a new library is scanned automatically; manual means only when asked. Libraries that already exist keep their own interval.",
+            SettingType::Schedule,
+            "When a new library is scanned automatically: every so often (30m, 6h) or on a cron schedule such as 0 3 * * *; manual means only when asked. Libraries that already exist keep their own schedule.",
         )
         .default_value("manual")
-        .options(&["manual", "15m", "1h", "6h", "24h"])
+        .allow_manual()
         .writable(),
         setting(
             "admin.settings.metadata.language",
@@ -436,7 +456,7 @@ fn registry() -> Vec<Setting> {
             "ffmpeg binary",
             "transcode",
             SettingType::Path,
-            "The ffmpeg binary. Unset, moss uses the ffmpeg on PATH; set it empty to disable transcoding.",
+            "The ffmpeg binary. Unset, kownip uses the ffmpeg on PATH; set it empty to disable transcoding.",
         )
         .startup()
         .writable()
@@ -478,7 +498,7 @@ fn registry() -> Vec<Setting> {
             "Hardware encoding",
             "transcode",
             SettingType::Enum,
-            "The GPU backend streams are encoded with; none turns hardware encoding off. KOW offers the backends vod's startup probe found usable (nvenc, amf, rkmpp and v4l2m2m are experimental). smart, which picks one by itself, is still accepted. Applies to streams that start afterwards.",
+            "The GPU backend streams are encoded with; none turns hardware encoding off. The admin portal offers the backends vod's startup probe found usable (nvenc, amf, rkmpp and v4l2m2m are experimental). smart, which picks one by itself, is still accepted. Applies to streams that start afterwards.",
         )
         .default_value("none")
         .options(&[
@@ -632,11 +652,20 @@ fn registry() -> Vec<Setting> {
         .advanced()
         .writable(),
         setting(
+            "admin.settings.metadata.changes_schedule",
+            "Metadata change check schedule",
+            "metadata",
+            SettingType::Schedule,
+            "When kownip asks the metadata provider which titles changed and refreshes them: every so often (6h) or on a cron schedule such as 0 3 * * *, in the server time zone. An interval also runs at start when it is overdue; a missed cron time is skipped.",
+        )
+        .default_value("24h0m0s")
+        .writable(),
+        setting(
             "admin.settings.metadata.tmdb_rate",
             "TMDB requests per second",
             "metadata",
             SettingType::Integer,
-            "Requests per second moss sends to TMDB, for searches and background lookups together.",
+            "Requests per second kownip sends to TMDB, for searches and background lookups together.",
         )
         .default_value("40")
         .min(1)
@@ -714,7 +743,7 @@ fn registry() -> Vec<Setting> {
             "TMDB API key",
             "metadata",
             SettingType::Secret,
-            "Your own TMDB API key (v3 key or v4 read token). Without one, moss uses its built-in key when it has one; with neither, TMDB lookups are skipped. The key is never shown again after it is saved.",
+            "Your own TMDB API key (v3 key or v4 read token). Without one, kownip uses its built-in key when it has one; with neither, TMDB lookups are skipped. The key is never shown again after it is saved.",
         )
         .writable(),
         setting(
@@ -819,7 +848,19 @@ impl Setting {
                 if d.nanos() < 0 {
                     return Err(Error::msg(format!("{} must not be negative", self.key)));
                 }
+                // For a duration, `min` counts seconds.
+                if self.min > 0 && d.nanos() / 1_000_000_000 < self.min {
+                    return Err(Error::msg(format!(
+                        "{} must be at least {} seconds",
+                        self.key, self.min
+                    )));
+                }
                 Ok(SettingValue::Text(d.to_string()))
+            }
+            SettingType::Schedule => {
+                let schedule = crate::schedule::Schedule::parse(raw, self.allow_manual)
+                    .map_err(Error::msg)?;
+                Ok(SettingValue::Text(schedule.text()))
             }
             SettingType::Enum => {
                 let mut value = raw;
@@ -834,6 +875,13 @@ impl Setting {
                     self.key,
                     self.options.join(", ")
                 )))
+            }
+            SettingType::Str if self.key == "KOWNIP_SERVER_TIMEZONE" => {
+                // Empty means the host's zone.
+                if !raw.trim().is_empty() {
+                    crate::schedule::parse_zone(raw).map_err(Error::msg)?;
+                }
+                Ok(SettingValue::Text(raw.trim().to_string()))
             }
             SettingType::Str | SettingType::Path => Ok(SettingValue::Text(raw.to_string())),
             SettingType::Secret if self.writable => parse_secret(&self.key, raw),
@@ -1040,7 +1088,9 @@ fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
         }
         "KOWNIP_ACCOUNTS_COOKIE_SECURE" => cfg.cookie_secure = text == "true",
         "KOWNIP_SERVER_NAME" => cfg.server_name = text.to_string(),
-        "KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL" => cfg.library_scan_interval = text.to_string(),
+        "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => cfg.library_scan_schedule = text.to_string(),
+        "KOWNIP_METADATA_CHANGES_SCHEDULE" => cfg.metadata_changes_schedule = text.to_string(),
+        "KOWNIP_SERVER_TIMEZONE" => cfg.timezone = text.to_string(),
         _ => {}
     }
 }
@@ -1184,7 +1234,8 @@ mod tests {
             "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT",
             "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT",
             "KOWNIP_SERVER_NAME",
-            "KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL",
+            "KOWNIP_SERVER_TIMEZONE",
+            "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE",
             "KOWNIP_METADATA_LANGUAGE",
             "KOWNIP_METADATA_COUNTRY",
             "KOWNIP_TRANSCODE_FFMPEG_PATH",
@@ -1205,6 +1256,7 @@ mod tests {
             "KOWNIP_JOBS_KEEP",
             "KOWNIP_JOBS_MAX_AGE",
             "KOWNIP_JOBS_LOG_MAX_AGE",
+            "KOWNIP_METADATA_CHANGES_SCHEDULE",
             "KOWNIP_METADATA_TMDB_RATE",
             "KOWNIP_METADATA_TMDB_BURST",
             "KOWNIP_METADATA_TMDB_TASK_SHARE",
@@ -1243,6 +1295,7 @@ mod tests {
             "KOWNIP_JOBS_KEEP",
             "KOWNIP_JOBS_MAX_AGE",
             "KOWNIP_JOBS_LOG_MAX_AGE",
+            "KOWNIP_METADATA_CHANGES_SCHEDULE",
             "KOWNIP_METADATA_TMDB_RATE",
             "KOWNIP_METADATA_TMDB_BURST",
             "KOWNIP_METADATA_TMDB_TASK_SHARE",
@@ -1269,6 +1322,12 @@ mod tests {
                 Some(SettingValue::Text("12h0m0s".into())),
             ),
             ("KOWNIP_JOBS_AGE_AFTER", "-1h", None),
+            (
+                "KOWNIP_METADATA_CHANGES_SCHEDULE",
+                "6h",
+                Some(SettingValue::Text("6h0m0s".into())),
+            ),
+            ("KOWNIP_METADATA_CHANGES_SCHEDULE", "30s", None),
             (
                 "KOWNIP_TRANSCODE_MAX_STREAMS",
                 "0",

@@ -212,7 +212,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         accessadmin: false,
         libraries_busy: None,
         libraries_invalidator: None,
-        library_scan_interval: None,
+        library_scan_schedule: None,
         request_log: None,
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),

@@ -130,7 +130,7 @@ mod tests {
         let pid = std::process::id() as i32;
         assert!(
             procs.contains_key(&pid),
-            "process tree lacks moss's own pid"
+            "process tree lacks kownip's own pid"
         );
         let (idle, total) = cpu.host().expect("host");
         assert!(total.0 > 0, "host total must be positive");

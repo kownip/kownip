@@ -400,7 +400,7 @@ async fn new_falls_back_to_remux_when_discovered_ffmpeg_is_missing() {
         .into_owned();
     let app = App::new(cfg, Deps::default())
         .await
-        .expect("a discovered ffmpeg vod cannot use stopped moss from starting");
+        .expect("a discovered ffmpeg vod cannot use stopped kownip from starting");
     assert!(
         app.engine.capabilities().await.transcode.is_none(),
         "transcoding stayed on with an unusable ffmpeg"
@@ -428,7 +428,7 @@ async fn new_falls_back_to_remux_when_discovered_ffmpeg_is_unusable() {
     cfg.ffmpeg_path = fake.to_string_lossy().into_owned();
     let app = App::new(cfg, Deps::default())
         .await
-        .expect("a discovered ffmpeg vod cannot use stopped moss from starting");
+        .expect("a discovered ffmpeg vod cannot use stopped kownip from starting");
     assert!(
         app.engine.capabilities().await.transcode.is_none(),
         "transcoding stayed on with an unusable ffmpeg"

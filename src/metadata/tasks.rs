@@ -12,7 +12,11 @@ use crate::catalog::{self, Library};
 use crate::platform::tasks::{
     self, Clock, JobSpec, Kind, NewTask, Priority, Runtime, Scheduler, Task, TaskFailure,
 };
-use crate::timestamp::{Duration, HOUR, MINUTE};
+use crate::schedule::{Schedule, ServerZone};
+use crate::timestamp::{Duration, Timestamp, HOUR, MINUTE, SECOND};
+
+/// Called with the time of the next planned pass.
+type PlanHook = Arc<dyn Fn(Timestamp) + Send + Sync>;
 
 /// The library's metadata job; its key is the library id.
 pub const JOB_KIND: &str = "metadata";
@@ -47,6 +51,8 @@ pub struct Deps {
     /// The time source; `None` means the real one. Use the scheduler's clock so
     /// tests drive both.
     pub clock: Option<Arc<dyn Clock>>,
+    /// The server time zone; `None` means UTC.
+    pub zone: Option<Arc<ServerZone>>,
 }
 
 /// Runs metadata on the task scheduler. [`register`] returns it.
@@ -61,6 +67,14 @@ pub struct Tasks {
     pub(super) first_pass: std::sync::atomic::AtomicBool,
     /// Called after each timed pass (the schedule view records it).
     pass_hook: std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// When timed passes run: the administrator's setting.
+    changes_schedule: std::sync::Mutex<Schedule>,
+    /// The server time zone, which cron schedules run in.
+    zone: Arc<ServerZone>,
+    /// Wakes `run_timed` to plan again, when the schedule or the zone changes.
+    replan: tokio::sync::Notify,
+    /// Called with the time of the next timed pass each time it is planned.
+    plan_hook: std::sync::Mutex<Option<PlanHook>>,
 }
 
 impl std::fmt::Debug for Tasks {
@@ -80,6 +94,10 @@ pub fn register(scheduler: &Arc<Scheduler>, svc: Arc<Service>, deps: Deps) -> Ar
         clock,
         first_pass: std::sync::atomic::AtomicBool::new(false),
         pass_hook: std::sync::Mutex::new(None),
+        changes_schedule: std::sync::Mutex::new(Schedule::Every(DEFAULT_TICK)),
+        zone: deps.zone.unwrap_or_default(),
+        replan: tokio::sync::Notify::new(),
+        plan_hook: std::sync::Mutex::new(None),
     });
     for (name, series) in [(KIND_MOVIE, false), (KIND_SERIES, true)] {
         let service = Arc::clone(&svc);
@@ -433,7 +451,7 @@ impl Tasks {
             .map_err(tasks_error)
     }
 
-    /// Starts the timed refresh's first pass now.
+    /// Starts the timed refresh's first pass now, if it is due.
     ///
     /// Go's `RunTimed` runs its first pass in the goroutine `app.New` starts,
     /// which is scheduled while `app.New` is still building the server, so the
@@ -442,18 +460,59 @@ impl Tasks {
     /// metrics scrape then misses the job's metrics; the app therefore calls
     /// this before it returns. The spawned loop's own first pass then only
     /// promotes the job it finds (dedup by kind and key).
+    ///
+    /// An interval schedule starts a pass only when it is overdue, so a restart
+    /// soon after a pass adds no job. A cron schedule never starts one here:
+    /// a time moss slept through is skipped.
     pub async fn start_changes_now(&self) {
+        self.start_if_overdue().await;
+        self.first_pass
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    async fn start_if_overdue(&self) {
+        let Schedule::Every(every) = self.changes_schedule() else {
+            return;
+        };
+        let now = self.clock.now();
+        let mut started = false;
+        for feed in &self.feeds {
+            let last = self
+                .svc
+                .store
+                .provider_sync_at(feed.name(), SYNC_SCOPE)
+                .await
+                .ok()
+                .flatten();
+            let overdue = match last {
+                None => true,
+                Some(last) => last.add(every).0 <= now.0,
+            };
+            if overdue {
+                let _ = self.start_changes(feed.name(), Priority::Normal).await;
+                started = true;
+            }
+        }
+        if started {
+            self.passed();
+        }
+    }
+
+    async fn start_all(&self) {
         for feed in &self.feeds {
             let _ = self.start_changes(feed.name(), Priority::Normal).await;
         }
-        self.first_pass
-            .store(true, std::sync::atomic::Ordering::SeqCst);
         self.passed();
     }
 
     /// Calls `hook` after every timed pass of the changes feeds.
     pub fn set_pass_hook(&self, hook: Arc<dyn Fn() + Send + Sync>) {
         *self.pass_hook.lock().expect("metadata: pass hook") = Some(hook);
+    }
+
+    /// Calls `hook` with the time of the next timed pass, each time it is planned.
+    pub fn set_plan_hook(&self, hook: Arc<dyn Fn(Timestamp) + Send + Sync>) {
+        *self.plan_hook.lock().expect("metadata: plan hook") = Some(hook);
     }
 
     fn passed(&self) {
@@ -463,27 +522,74 @@ impl Tasks {
         }
     }
 
-    /// Starts the timed refresh of every feed, now and then every `every`,
-    /// until `cancel` ends.
-    pub async fn run_timed(self: &Arc<Self>, cancel: CancellationToken, every: Duration) {
-        let every = if every.0 <= 0 { DEFAULT_TICK } else { every };
+    /// When timed passes run.
+    pub fn changes_schedule(&self) -> Schedule {
+        self.changes_schedule
+            .lock()
+            .expect("metadata: changes schedule")
+            .clone()
+    }
+
+    /// Sets when timed passes run. The wait in progress restarts on the new
+    /// schedule and starts no pass.
+    pub fn set_changes_schedule(&self, schedule: Schedule) {
+        *self
+            .changes_schedule
+            .lock()
+            .expect("metadata: changes schedule") = schedule;
+        self.replan.notify_one();
+    }
+
+    /// Plans the next pass again, after the server time zone changed.
+    pub fn zone_changed(&self) {
+        self.replan.notify_one();
+    }
+
+    /// When the next timed pass runs. An interval counts from the last pass,
+    /// which survives a restart; a cron schedule waits for its next time.
+    async fn next_pass(&self) -> Timestamp {
+        let now = self.clock.now();
+        let schedule = self.changes_schedule();
+        if let (Schedule::Every(every), Some(feed)) = (&schedule, self.feeds.first()) {
+            let last = self
+                .svc
+                .store
+                .provider_sync_at(feed.name(), SYNC_SCOPE)
+                .await
+                .ok()
+                .flatten();
+            if let Some(last) = last {
+                let due = last.add(*every);
+                // Never sooner than a second from now: an overdue pass has just run.
+                return Timestamp(due.0.max(now.add(SECOND).0));
+            }
+        }
+        schedule
+            .next_after(now, self.zone.get())
+            .unwrap_or_else(|| now.add(DEFAULT_TICK))
+    }
+
+    /// Starts the timed refresh of every feed on the changes schedule, until
+    /// `cancel` ends. The first pass runs if an interval is overdue.
+    pub async fn run_timed(self: &Arc<Self>, cancel: CancellationToken) {
         // The first pass started already when the app ran it before serving;
         // starting another would queue a second job for the same feed, because
         // the first one may have finished by now. Later passes always run.
-        let mut skip_first = self
+        let first_done = self
             .first_pass
             .swap(true, std::sync::atomic::Ordering::SeqCst);
+        if !first_done {
+            self.start_if_overdue().await;
+        }
         loop {
-            if !skip_first {
-                for feed in &self.feeds {
-                    let _ = self.start_changes(feed.name(), Priority::Normal).await;
-                }
-                self.passed();
+            let at = self.next_pass().await;
+            let hook = self.plan_hook.lock().expect("metadata: plan hook").clone();
+            if let Some(hook) = hook {
+                hook(at);
             }
-            skip_first = false;
             let (sender, mut receiver) = tokio::sync::mpsc::channel::<()>(1);
             let stop = self.clock.at(
-                self.clock.now().add(every),
+                at,
                 Box::new(move || {
                     let _ = sender.try_send(());
                 }),
@@ -493,7 +599,11 @@ impl Tasks {
                     stop.stop();
                     return;
                 }
-                _ = receiver.recv() => {}
+                _ = receiver.recv() => self.start_all().await,
+                _ = self.replan.notified() => {
+                    // A new schedule or zone: plan again, without a pass.
+                    stop.stop();
+                }
             }
         }
     }

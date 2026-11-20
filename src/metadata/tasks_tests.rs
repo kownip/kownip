@@ -219,6 +219,7 @@ impl Tfx {
             Deps {
                 feeds: vec![Arc::clone(&feed) as Arc<dyn ChangesProvider>],
                 clock: Some(Arc::clone(&fc) as Arc<dyn Clock>),
+                zone: None,
             },
         );
         let cancel = CancellationToken::new();
@@ -1243,7 +1244,7 @@ async fn run_timed_starts_refresh_now_and_every_tick() {
     let cancel = CancellationToken::new();
     let runner = Arc::clone(&f.m);
     let token = cancel.clone();
-    let handle = tokio::spawn(async move { runner.run_timed(token, Duration(24 * HOUR.0)).await });
+    let handle = tokio::spawn(async move { runner.run_timed(token).await });
 
     wait_async("the boot run", || async {
         f.changes_job_count().await == 1
@@ -1270,12 +1271,32 @@ async fn run_timed_starts_refresh_now_and_every_tick() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_timed_follows_a_changed_interval_without_a_pass() {
+    let f = Tfx::new().await;
+    let cancel = CancellationToken::new();
+    let runner = Arc::clone(&f.m);
+    let token = cancel.clone();
+    let handle = tokio::spawn(async move { runner.run_timed(token).await });
+    wait_async("the boot run", || async {
+        f.changes_job_count().await == 1
+    })
+    .await;
+    f.wait_armed(Duration(24 * HOUR.0)).await;
+    f.m.set_changes_schedule(crate::schedule::Schedule::Every(Duration(HOUR.0)));
+    f.wait_armed(Duration(HOUR.0)).await;
+    assert_eq!(f.changes_job_count().await, 1, "a new interval starts no pass");
+    cancel.cancel();
+    let _ = tokio::time::timeout(WAIT, handle).await;
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn run_timed_stops_with_context() {
     let f = Tfx::new().await;
     let cancel = CancellationToken::new();
     let runner = Arc::clone(&f.m);
     let token = cancel.clone();
-    let handle = tokio::spawn(async move { runner.run_timed(token, Duration(0)).await });
+    let handle = tokio::spawn(async move { runner.run_timed(token).await });
     f.wait_armed(super::tasks::DEFAULT_TICK).await;
     cancel.cancel();
     tokio::time::timeout(WAIT, handle)

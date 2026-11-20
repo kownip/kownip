@@ -58,7 +58,7 @@ pub fn test_config(dir: &std::path::Path) -> Config {
         auth_session_ttl: config::DEFAULT_AUTH_SESSION_TTL,
         auth_session_max_age: config::DEFAULT_AUTH_SESSION_MAX_AGE,
         playback_link_ttl: config::DEFAULT_PLAYBACK_LINK_TTL,
-        library_scan_interval: "manual".to_string(),
+        library_scan_schedule: "manual".to_string(),
         metadata_language: "en-US".to_string(),
         metadata_country: "US".to_string(),
         search_alias_languages: "en".to_string(),
@@ -381,7 +381,7 @@ async fn library_delete_refused_while_scan_active() {
             invalidator: Some(
                 Arc::new(IgnoreInvalidations) as Arc<dyn crate::catalog::libraries::Invalidator>
             ),
-            default_scan_interval: None,
+            default_scan_schedule: None,
         },
     );
 
@@ -866,7 +866,7 @@ async fn a_patch_applies_to_each_applier_group() {
         ("KOWNIP_SERVER_NAME", json!("After")),
         ("KOWNIP_SEARCH_ONLINE_FOR_USERS", json!("false")),
         ("KOWNIP_SEARCH_ONLINE_PER_MINUTE", json!(3)),
-        ("KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL", json!("1h")),
+        ("KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE", json!("1h")),
     ] {
         patch.insert(
             key.to_string(),
@@ -881,7 +881,7 @@ async fn a_patch_applies_to_each_applier_group() {
         Duration(2 * crate::timestamp::HOUR.0)
     );
     assert_eq!(app.server_name(), "After");
-    assert_eq!(app.library_scan_interval_default(), 3600);
+    assert_eq!(app.library_scan_schedule_default(), "1h0m0s");
     assert_eq!(app.online_policy().per_minute, 3);
     assert!(!app.online_policy().users_allowed);
     app.close().await.expect("close");

@@ -540,7 +540,7 @@ async fn test_deps() -> DepsFixture {
         libraries_invalidator: Some(
             Arc::new(IgnoreInvalidations) as Arc<dyn crate::catalog::libraries::Invalidator>
         ),
-        library_scan_interval: Some(Arc::new(|| 0)),
+        library_scan_schedule: Some(Arc::new(|| "manual".to_string())),
         request_log: None,
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),
@@ -613,7 +613,7 @@ async fn test_server(secure_cookie: bool) -> TestServer {
         accessadmin: false,
         libraries_busy: None,
         libraries_invalidator: None,
-        library_scan_interval: None,
+        library_scan_schedule: None,
         request_log: None,
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),

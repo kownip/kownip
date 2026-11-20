@@ -8,7 +8,7 @@ use super::*;
 use crate::platform::db::{self, Db, DbRef, Tx};
 use crate::timestamp::Timestamp;
 
-const LIBRARY_COLS: &str = "id, name, kind, storage_type, root_path, scan_interval_s, last_scan_at, created_at, auto_metadata";
+const LIBRARY_COLS: &str = "id, name, kind, storage_type, root_path, scan_interval_s, scan_schedule, last_scan_at, created_at, auto_metadata";
 
 const MOVIE_COLS: &str = "id, library_id, title, sort_title, year, match_status, added_at, updated_at, \
     original_title, original_language, release_date, runtime_s, status, overview, tagline, homepage, \
@@ -177,8 +177,8 @@ impl Store {
         let mut tx = self.db.begin().await?;
         tx.execute(
             tx.query(
-                "INSERT INTO libraries (id, name, kind, storage_type, root_path, scan_interval_s, last_scan_at, created_at, auto_metadata) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                "INSERT INTO libraries (id, name, kind, storage_type, root_path, scan_interval_s, scan_schedule, last_scan_at, created_at, auto_metadata) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
             )
             .bind(library.id.clone())
             .bind(library.name.clone())
@@ -186,6 +186,7 @@ impl Store {
             .bind(library.storage_type.clone())
             .bind(library.root_path.clone())
             .bind(library.scan_interval_s)
+            .bind(library.scan_schedule.clone())
             .bind(ms_or_null(library.last_scan_at))
             .bind(library.created_at.0),
         )
@@ -250,6 +251,10 @@ impl Store {
         if let Some(interval) = patch.scan_interval_s {
             sets.push("scan_interval_s = ?");
             args.push(interval.into());
+        }
+        if let Some(schedule) = &patch.scan_schedule {
+            sets.push("scan_schedule = ?");
+            args.push(schedule.clone().into());
         }
         if let Some(auto) = patch.auto_metadata {
             sets.push("auto_metadata = ?");
@@ -1112,6 +1117,36 @@ impl Store {
 
     // --- files and tracks ----------------------------------------------
 
+    /// Points the live file `id` at `new_rel` after its file was renamed on
+    /// disk. `old_rel` must still be its path, so a row a scan changed in the
+    /// meantime is left alone (`Ok(false)`). A soft-deleted row that holds
+    /// `new_rel` is dropped first: its file is gone, and the path is unique.
+    pub async fn rename_video_file(&self, id: &str, old_rel: &str, new_rel: &str) -> Result<bool> {
+        let mut tx = self.db.begin().await?;
+        self.db
+            .query(
+                "DELETE FROM video_files WHERE library_id = (SELECT library_id FROM video_files WHERE id = ?) \
+                 AND rel_path = ? AND removed_at IS NOT NULL AND id <> ?",
+            )
+            .bind(id.to_string())
+            .bind(new_rel.to_string())
+            .bind(id.to_string())
+            .execute_tx(&mut tx)
+            .await?;
+        let done = self
+            .db
+            .query(
+                "UPDATE video_files SET rel_path = ? WHERE id = ? AND rel_path = ? AND removed_at IS NULL",
+            )
+            .bind(new_rel.to_string())
+            .bind(id.to_string())
+            .bind(old_rel.to_string())
+            .execute_tx(&mut tx)
+            .await?;
+        tx.commit().await?;
+        Ok(done > 0)
+    }
+
     /// Inserts `file` when its id is empty and updates it otherwise, then
     /// replaces the file's tracks.
     pub async fn save_video_file(&self, file: &mut VideoFile, tracks: &mut [Track]) -> Result<()> {
@@ -1897,6 +1932,7 @@ fn scan_library(row: &db::Row) -> Result<Library> {
         storage_type: row.get("storage_type")?,
         root_path: row.get("root_path")?,
         scan_interval_s: row.get("scan_interval_s")?,
+        scan_schedule: row.get("scan_schedule")?,
         auto_metadata: row.get::<i64>("auto_metadata")? != 0,
         last_scan_at: Timestamp(row.get::<Option<i64>>("last_scan_at")?.unwrap_or(0)),
         created_at: Timestamp(row.get("created_at")?),
@@ -2324,8 +2360,10 @@ pub struct SeriesCursor {
 pub struct LibraryPatch {
     /// A new name.
     pub name: Option<String>,
-    /// A new scan interval.
+    /// A new scan interval in seconds.
     pub scan_interval_s: Option<i64>,
+    /// A new scan schedule text.
+    pub scan_schedule: Option<String>,
     /// A new automatic-lookup switch.
     pub auto_metadata: Option<bool>,
 }
