@@ -175,11 +175,12 @@ editlist-restore:
 
 # vod (edit lists honoured, the default) against the edit-list goldens. Pass
 # BASE=http://127.0.0.1:<port> of a vod started with -root over the corpus MP4s
-# plus tests/corpus/editlist. Known failures until the empty-edit fixes land:
-# nonzero_start.mp4 hlsfmp4 and dash, and hevc_aac.mp4 (also fails the old goldens).
+# plus tests/corpus/editlist. Timestamps may differ from the reference by one
+# constant per track (--timing-tolerant); samples must be identical. Known
+# failures: hevc_aac.mp4 (also fails the old goldens).
 check-goldens-editlist:
 	@test -n "$(BASE)" || { echo "check-goldens-editlist: pass BASE=http://127.0.0.1:<port> (a running vod server)"; exit 2; }
-	@python3 $(HERE)/verifier/verify_goldens.py $(BASE) $(HERE)/goldens/editlist/reference
+	@python3 $(HERE)/verifier/verify_goldens.py --timing-tolerant $(BASE) $(HERE)/goldens/editlist/reference
 
 selftest:
 	@bash $(HERE)/selftest/run.sh

@@ -15,6 +15,8 @@ Timestamps are normalised to a common timescale (default 90000, like the
 reference implementation) so one threshold works for HLS and DASH alike.
 """
 
+import hashlib
+
 import tsparse
 import mp4parse
 import webmparse
@@ -31,7 +33,8 @@ class FragmentTiming:
     __slots__ = ("url", "index", "key", "media_type", "start_dts", "start_pts",
                  "end_dts", "end_pts", "source", "sample_count", "notes",
                  "frame_duration", "exact_duration", "min_pts", "max_pts",
-                 "pts_looks_absolute", "declared_duration", "merge_slack")
+                 "pts_looks_absolute", "declared_duration", "merge_slack",
+                 "samples")
 
     def __init__(self, url, index, key, media_type, start_dts, start_pts,
                  end_dts, end_pts, source, sample_count=0, notes="",
@@ -50,6 +53,12 @@ class FragmentTiming:
         self.frame_duration = frame_duration
         self.min_pts = start_pts
         self.max_pts = end_pts
+        # Per-sample fingerprints for the golden comparator (None when a parser
+        # does not produce them): {"dts", "pts", "sizes", "keys", "hashes"},
+        # each a comma-separated string in decode order (dts and pts on the
+        # common timescale; keys are 1/0; hashes are 8 hex digits of the
+        # sample's sha256).
+        self.samples = None
         # Duration the manifest promises for this fragment (HLS EXTINF or DASH
         # S@d / SegmentList@duration), in seconds. Attached per fragment rather
         # than in a map keyed by segment index, because several DASH
@@ -109,6 +118,18 @@ class FragmentTiming:
         return ("FragmentTiming(%s idx=%s %s dts=%s..%s pts=%s..%s)" %
                 (self.key, self.index, self.media_type, self.start_dts,
                  self.end_dts, self.start_pts, self.end_pts))
+
+
+def _pack_samples(samples, timescale=None):
+    """[(dts, pts, size, key, sha8)] -> the compact column form stored in goldens."""
+    if not samples:
+        return None
+    cols = list(zip(*samples))
+    return {"dts": ",".join(str(int(v)) for v in cols[0]),
+            "pts": ",".join(str(int(v)) for v in cols[1]),
+            "sizes": ",".join(str(v) for v in cols[2]),
+            "keys": "".join(str(v) for v in cols[3]),
+            "hashes": ",".join(cols[4])}
 
 
 # ---------------------------------------------------------------------------
@@ -258,6 +279,7 @@ def ts_fragment_timing(url, data, seg, timescale=DEFAULT_TIMESCALE):
             frame_duration=frame_duration, exact_duration=exact)
         ft.min_pts = min(ptss) if ptss else start_dts
         ft.max_pts = max(ptss) if ptss else end_dts
+        ft.samples = _pack_samples(seg.samples.get(stream_id), timescale=None)
         out.append(ft)
     return out
 
@@ -324,6 +346,26 @@ def fmp4_fragment_timing(url, data, track_map=None, index=-1,
             first_sample_seen = False
             min_pts_sample = None
             max_pts_sample = None
+            packed = []
+            base = tfhd.get("base_data_offset", moof.start)
+            run_dts = start_dts
+            for trun in truns:
+                at = base + (trun["data_offset"] or 0)
+                for si, s in enumerate(trun["samples"]):
+                    size = s.get("size", tfhd.get("default_sample_size") or 0)
+                    if "flags" in s:
+                        sflags = s["flags"]
+                    elif si == 0 and trun["first_sample_flags"] is not None:
+                        sflags = trun["first_sample_flags"]
+                    else:
+                        sflags = tfhd.get("default_sample_flags") or 0
+                    sdur = rescale(s.get("duration", tfhd.get("default_sample_duration") or 0))
+                    cts = s.get("composition_offset")
+                    packed.append((run_dts, run_dts + (rescale(cts) if cts is not None else 0),
+                                   size, 0 if sflags & 0x10000 else 1,
+                                   hashlib.sha256(data[at:at + size]).hexdigest()[:8]))
+                    run_dts += sdur
+                    at += size
             for trun in truns:
                 for s in trun["samples"]:
                     dur = rescale(s.get("duration",
@@ -357,6 +399,7 @@ def fmp4_fragment_timing(url, data, track_map=None, index=-1,
                 notes="track_timescale=%d sequence_number=%s truns=%d default-base-is-moof=%s" %
                       (track_timescale, seq, len(truns), tfhd["default_base_is_moof"]),
                 frame_duration=dominant, exact_duration=True)
+            ft.samples = _pack_samples(packed)
             ft.min_pts = min_pts_sample if min_pts_sample is not None else start_pts
             ft.max_pts = max_pts_sample if max_pts_sample is not None else end_pts
             # per-fragment rebasing shows up as a first sample whose PTS sits

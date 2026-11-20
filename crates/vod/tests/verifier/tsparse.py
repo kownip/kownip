@@ -17,6 +17,7 @@ guarantees PAT/PMT continuity counters stay continuous across segments and are
 feed segments in order.
 """
 
+import hashlib
 import struct
 
 TS_PACKET_SIZE = 188
@@ -321,6 +322,33 @@ class SegmentParse:
         self.null_packets = 0
         self.final_counters = {}
         self.errors = []
+        self.samples = {}            # stream_id -> [(dts, pts, size, key, sha8)] per sample
+
+
+def _unit_samples(stream_id, u, es, rai):
+    """(dts, pts, size, key, sha8) of each sample in one PES unit. Video is one
+    frame per unit (key = random access indicator). AAC is split into ADTS
+    frames with dts spaced one frame apart; every other stream is one sample
+    per unit."""
+    dts, pts = u["dts"], u["pts"]
+    if dts is None:
+        return []
+    es = bytes(es)
+
+    def sha8(b):
+        return hashlib.sha256(b).hexdigest()[:8]
+
+    if stream_id in (0xC0, 0xC1, 0xC2, 0xC3):
+        frames = list(iter_adts_frames(es))
+        if frames:
+            out = []
+            for n, (off, length, rate, _) in enumerate(frames):
+                step = (n * 1024 * 90000) // (rate or 48000)
+                out.append((dts + step, pts + step, length, 1,
+                            sha8(es[off:off + length])))
+            return out
+    return [(dts, pts, len(es), 1 if (rai or stream_id < 0xE0 or stream_id > 0xEF) else 0,
+             sha8(es))]
 
 
 def parse_segment(data, want_adts=True):
@@ -336,6 +364,7 @@ def parse_segment(data, want_adts=True):
 
     # group payload bytes per PID, splitting on payload-unit-start
     streams = {}
+    rai_by_pid = {}
     for pkt in packets:
         if pkt.pid == 0x1FFF:
             seg.null_packets += 1
@@ -350,6 +379,9 @@ def parse_segment(data, want_adts=True):
             # a real byte meaning "section starts now"; PES payloads start with
             # the start code directly.
             streams.setdefault(pkt.pid, []).append([bytearray(chunk)])
+            rai = bool(pkt.afc & 0x2 and data[pkt.index * TS_PACKET_SIZE + 4] > 0
+                       and data[pkt.index * TS_PACKET_SIZE + 5] & 0x40)
+            rai_by_pid.setdefault(pkt.pid, []).append("1" if rai else "0")
         elif pkt.pid in streams:
             streams[pkt.pid][-1].append(bytearray(chunk))
 
@@ -379,11 +411,15 @@ def parse_segment(data, want_adts=True):
         payload_bytes = 0
         raw = bytearray()
         per_unit_frames = []
-        for unit in units:
+        samples = []
+        for ui, unit in enumerate(units):
             payload = b"".join(bytes(c) for c in unit)
             u = parse_pes(payload)
             if u is None:
                 continue
+            samples.extend(_unit_samples(
+                stream_id, u, payload[u["data_offset"]:],
+                rai_by_pid.get(pid, [])[ui:ui + 1] == ["1"]))
             entries.append((u["dts"], u["pts"], len(unit), u["data_size"]))
             payload_bytes += u["data_size"]
             es = payload[u["data_offset"]:]
@@ -394,6 +430,7 @@ def parse_segment(data, want_adts=True):
         if not entries:
             continue
         seg.payload_sizes[stream_id] = payload_bytes
+        seg.samples[stream_id] = samples
         seg.timestamps[stream_id] = entries
         seg.stream_pids[stream_id] = pid
         # Scan the elementary stream as one blob: a PES payload continues over

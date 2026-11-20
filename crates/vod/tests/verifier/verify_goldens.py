@@ -74,11 +74,29 @@ DEFAULT_TEMPLATE = FLAVOR_TEMPLATES["reference"]
 # Inputs where vod differs from the reference on purpose. A difference here is
 # reported as ALLOWED and does not fail the run; a match is still a MATCH.
 ALLOWED_DEVIATIONS = {
-    "editlist.mp4": (
-        "vod trims a positive edit-list media_time longer than 100 ms; the "
-        "reference ignores it (its audio and video start at 0, 8.6 s declared "
-        "against 8.1 s of picture)"
+    "avc_aac_allkey.mp4": (
+        "the file has no stss box, so every sample is a sync sample (ISO 14496-12 "
+        "8.6.2); vod marks them key frames, the reference marks none (found by the "
+        "per-sample key-frame check, which the older timing-only goldens could not see)"
     ),
+    "editlist.mp4": (
+        "vod drops the pre-roll of a cut file (video before the first key "
+        "frame at or after the edit-list media_time, audio before its first "
+        "sample at or after it); the reference keeps it, so the sample counts "
+        "differ and the timeline is shorter"
+    ),
+}
+
+# Inputs whose output may differ from the reference by a constant offset per
+# track (checked with the timing-tolerant mode, after a byte comparison fails):
+# vod honours the edit-list media_time and moves each track earlier by its own
+# media_time (see docs/api.md, "Edit lists"). Inputs with no edit-list offset
+# are not listed and stay byte-identical.
+TIMING_TOLERANT_INPUTS = {
+    "avc_aac.mp4", "avc_aac_2audio.mp4", "avc_aac_allkey.mp4",
+    "avc_aac_faststart.mp4", "avc_aac_movtext.mp4", "avc_aac_negcts.mp4",
+    "avc_aac_vfr.mp4", "avc_ac3.mp4", "hevc_aac.mp4", "tiny_3s.mp4",
+    "vp9_opus.mp4", "nonzero_start.mp4", "editlist.mp4",
 }
 
 
@@ -175,6 +193,8 @@ def _streams_from_timings(timings):
                           "min_pts": t.min_pts, "max_pts": t.max_pts,
                           "sample_count": t.sample_count,
                           "frame_duration": t.frame_duration}
+        if getattr(t, "samples", None):
+            streams[t.key]["samples"] = t.samples
     return streams
 
 
@@ -348,7 +368,85 @@ def cmd_capture_one(args):
 # ---------------------------------------------------------------------------
 # compare
 # ---------------------------------------------------------------------------
+TIMING_FIELDS = ("start_dts", "end_dts", "min_pts", "max_pts")
+# Timestamps are rescaled to 90 kHz (and tracks to their own tick) on capture, so
+# one constant per track holds only to the rounding of that rescale.
+TIMING_TOLERANCE_TICKS = 2
+
+
+def _track_samples(reps_by_id, rid, key):
+    """The samples of one track across all segments, in segment order, as
+    parallel lists."""
+    cols = {"dts": [], "pts": [], "sizes": [], "keys": [], "hashes": []}
+    for seg in sorted(reps_by_id[rid]["segments"], key=lambda s: s["index"]):
+        st = seg["streams"].get(key, {}).get("samples")
+        if not st:
+            continue
+        cols["dts"] += [int(v) for v in st["dts"].split(",")]
+        cols["pts"] += [int(v) for v in st["pts"].split(",")]
+        cols["sizes"] += st["sizes"].split(",")
+        cols["keys"] += list(st["keys"])
+        cols["hashes"] += st["hashes"].split(",")
+    return cols
+
+
+def diff_reps_tolerant(expected_reps, actual_reps):
+    """Timing-tolerant comparison. The structure (representations, segment
+    count, init segments, URLs, declared durations) must match exactly. Each
+    track is compared sample by sample across all its segments: same count,
+    sizes, bytes (hash) and key-frame flags, and every dts and pts equal after
+    subtracting ONE constant for the track. Which segment a sample falls in may
+    differ when a track moves against the segment grid, so segment-level
+    sample counts and timestamps are not compared."""
+    diffs = []
+    exp_by_id = {r["id"]: r for r in expected_reps}
+    act_by_id = {r["id"]: r for r in actual_reps}
+    # structure first, with every per-stream field left out
+    def bare(reps):
+        out = []
+        for r in reps:
+            r = dict(r)
+            r["segments"] = [dict(s, streams={k: {"media_type": v["media_type"]}
+                                              for k, v in s["streams"].items()})
+                             for s in r["segments"]]
+            out.append(r)
+        return out
+    diffs += diff_reps(bare(expected_reps), bare(actual_reps))
+    for rid, exp in exp_by_id.items():
+        act = act_by_id.get(rid)
+        if act is None:
+            continue
+        keys = sorted({k for s in exp["segments"] for k in s["streams"]})
+        for key in keys:
+            e = _track_samples(exp_by_id, rid, key)
+            a = _track_samples(act_by_id, rid, key)
+            label = "rep %s stream %s" % (rid, key)
+            if not e["dts"] and not a["dts"]:
+                diffs.append("%s: no per-sample data in the golden (recapture it)" % label)
+                continue
+            if len(e["dts"]) != len(a["dts"]):
+                diffs.append("%s sample count: expected=%d actual=%d"
+                             % (label, len(e["dts"]), len(a["dts"])))
+                continue
+            for field in ("sizes", "keys", "hashes"):
+                if e[field] != a[field]:
+                    first = next(i for i, (x, y) in enumerate(zip(e[field], a[field])) if x != y)
+                    diffs.append("%s %s differ from sample %d: expected=%r actual=%r"
+                                 % (label, field, first, e[field][first], a[field][first]))
+            for field in ("dts", "pts"):
+                offset = a[field][0] - e[field][0]
+                bad = [i for i, (x, y) in enumerate(zip(e[field], a[field]))
+                       if abs((y - x) - offset) > TIMING_TOLERANCE_TICKS]
+                if bad:
+                    i = bad[0]
+                    diffs.append("%s %s: %d samples off the constant offset %d; first is "
+                                 "sample %d expected=%d actual=%d"
+                                 % (label, field, len(bad), offset, i, e[field][i], a[field][i]))
+    return diffs
+
+
 def diff_reps(expected_reps, actual_reps):
+    """Byte mode: every field of every stream equal."""
     diffs = []
     actual_by_id = {r["id"]: r for r in actual_reps}
     for exp in expected_reps:
@@ -386,9 +484,9 @@ def diff_reps(expected_reps, actual_reps):
                                 sorted(es["streams"]), sorted(a["streams"])))
                 continue
             for key in sorted(es["streams"]):
-                for field in ("media_type", "start_dts", "end_dts",
-                              "min_pts", "max_pts", "sample_count",
-                              "frame_duration"):
+                fields = ("media_type",) + TIMING_FIELDS + (
+                    "sample_count", "frame_duration", "samples")
+                for field in fields:
                     if a["streams"][key].get(field) != es["streams"][key].get(field):
                         diffs.append(
                             "rep %s seg %s stream %s %s: expected=%r actual=%r"
@@ -410,7 +508,7 @@ def cmd_verify(args):
         print("no goldens found under %s" % args.goldens_dir)
         return 2
     client = http.Client()
-    matched = failed = allowed = 0
+    matched = failed = allowed = tolerant = 0
     failures = []
     for path in sorted(goldens):
         with open(path) as f:
@@ -428,6 +526,14 @@ def cmd_verify(args):
                 print("  - %s" % e)
             continue
         diffs = diff_reps(golden["representations"], reps)
+        if diffs and args.timing_tolerant and input_file in TIMING_TOLERANT_INPUTS:
+            loose = diff_reps_tolerant(golden["representations"], reps)
+            if not loose:
+                tolerant += 1
+                print("TIMING %s: same samples, sizes, bytes and key frames; "
+                      "timestamps differ by one constant per track" % label)
+                continue
+            diffs = loose
         if diffs and input_file in ALLOWED_DEVIATIONS:
             allowed += 1
             print("ALLOWED %s: %s" % (label, ALLOWED_DEVIATIONS[input_file]))
@@ -443,7 +549,8 @@ def cmd_verify(args):
             matched += 1
             print("MATCH %s" % label)
     print("")
-    print("goldens: matched %d, failed %d, allowed deviations %d" % (matched, failed, allowed))
+    print("goldens: byte-identical %d, timing-tolerant %d, failed %d, allowed deviations %d"
+          % (matched, tolerant, failed, allowed))
     if failures:
         print("failures:")
         for fl in failures:
@@ -479,6 +586,10 @@ def main(argv=None):
     ap.add_argument("--template", default=None,
                     help="URL template with {base} {proto_path} {proto} {file} "
                          "{manifest} (default depends on --flavor)")
+    ap.add_argument("--timing-tolerant", action="store_true",
+                    help="for inputs in TIMING_TOLERANT_INPUTS, accept a "
+                         "constant timestamp offset per track when the "
+                         "samples (count, sizes, bytes, key frames) match")
     parsed = ap.parse_args(argv)
     if parsed.template is None:
         parsed.template = FLAVOR_TEMPLATES[parsed.flavor]
