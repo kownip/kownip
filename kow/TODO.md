@@ -85,3 +85,24 @@ metadata provider; only `name`, `scan_interval_s` and `auto_metadata` can be pat
 - [ ] **Docs.** `GLOSSARY.md`: Settings box, Library details, Healthy, Library settings. Update `PAGES.md` (Libraries
   page and the settings view), `TOKENS.md` and `MOTION.md` (gear, hover ring token) and `docs/decisions.md` (why the
   defaults live in Library settings). Gate: each doc matches the code that shipped in the steps above.
+
+## 4. Acquisition follow-ups
+
+- [ ] **Per-profile sizes in the profile dialog.** After moss item 7 and a real `kow/api/sync.sh` copy (moss
+  committed first), then `npm run gen:api` and a refreshed `api/PIN.md`. Take it in the same release as item 7:
+  until then a save from kow erases overrides, because `toInput` in `acquisitionModel.ts` rebuilds the body
+  without `sizes`. Carry `sizes` through `fromProfile`, `toInput` and clone, and drop an override when
+  "Edit groups" removes its quality. An "Edit sizes" mode in `ProfileModal`, next to "Edit groups". Each quality the profile allows
+  shows the Sizes tab's slider and fields (reuse `SizeSlider`), a faint note with the global value, and a "Use
+  default" action that drops the override. A refusal from moss shows under the slider of the quality it names. The
+  Sizes tab keeps the global table. Design: `moss/docs/acquisition-single-set.md` section 3.2. Gate: model tests
+  (override on, off, refusal mapping), a dialog test for set, clear and refusal, lint and typecheck, a browser
+  check at desktop and 390px, `PAGES.md` and `TOKENS.md` updated.
+- [ ] **Accept Sonarr and Radarr custom format JSON** in the format import dialog (`FormatTransfer.tsx`), as
+  pasted from guides: `specifications` with `fields`. Wait for moss item 10's mapping table. Gate: converter
+  tests with real exports, a report of dropped conditions in the dialog, lint and typecheck.
+- [ ] **Release profiles screen.** After moss item 9: a Release profiles tab on Acquisition, as cards and a dialog
+  (terms with scores, required and ignored terms, an "Applies to" choice of movies, shows or both), with a test field. Gate: model and page tests, lint and
+  typecheck, a browser check at desktop and 390px, `PAGES.md` and `TOKENS.md` updated.
+- [ ] **Remove the "Not built yet" note** on the Sizes tab (and the `.acq-soon` tag) when moss item 8 (file
+  naming) ships. Gate: the note and its test are gone; the title field still works.
