@@ -190,6 +190,16 @@ impl Handler {
                 async move { api::finish(h.by_code(r).await) }
             },
         );
+        let h = Arc::clone(self);
+        add(
+            mux,
+            "GET /api/v1/lounges/{id}/invitable",
+            Level::User,
+            move |r| {
+                let h = Arc::clone(&h);
+                async move { api::finish(h.invitable(r).await) }
+            },
+        );
         self.socket_route(mux);
         let h = Arc::clone(self);
         add(mux, "GET /api/v1/admin/lounges", Level::Admin, move |r| {
@@ -244,13 +254,18 @@ impl Handler {
     }
 
     /// Whether `user` may see the item (the same rule `/playback` uses).
-    async fn item_visible(&self, user: &User, item_id: &str) -> Result<bool, Failure> {
+    async fn item_visible(
+        &self,
+        user_id: &str,
+        is_admin: bool,
+        item_id: &str,
+    ) -> Result<bool, Failure> {
         let item = match self.store.item_files(item_id).await {
             Ok(item) => item,
             Err(catalog::Error::NotFound) => return Ok(false),
             Err(e) => return Err(Failure::internal(e)),
         };
-        if user.is_admin {
+        if is_admin {
             return Ok(true);
         }
         let library = match self.store.owner_library_id(&item.owner_kind, item_id).await {
@@ -259,7 +274,7 @@ impl Handler {
             Err(e) => return Err(Failure::internal(e)),
         };
         self.access
-            .allowed(&user.id, &library)
+            .allowed(user_id, &library)
             .await
             .map_err(Failure::internal)
     }
@@ -267,7 +282,10 @@ impl Handler {
     async fn create(&self, request: Request) -> Result<Response, Failure> {
         let user = user_of(&request)?;
         let body: CreateBody = api::decode_json(request).await?;
-        if !self.item_visible(&user, &body.item_id).await? {
+        if !self
+            .item_visible(&user.id, user.is_admin, &body.item_id)
+            .await?
+        {
             return Err(Failure::Api(api::not_found("no such item")));
         }
         let host_name = if user.display_name.is_empty() {
@@ -338,6 +356,53 @@ impl Handler {
         }
         out.sort_by(|a, b| (a.0, &a.1.name, &a.1.id).cmp(&(b.0, &b.1.name, &b.1.id)));
         Ok(items(out.into_iter().map(|(_, e)| e).collect()))
+    }
+
+    /// The users a host of the room can invite.
+    async fn invitable(&self, request: Request) -> Result<Response, Failure> {
+        #[derive(Serialize)]
+        struct Invitable {
+            id: String,
+            name: String,
+            own_access: bool,
+        }
+        let user = user_of(&request)?;
+        let id = crate::http::path_value(request.extensions(), "id")
+            .unwrap_or_default()
+            .to_string();
+        let handle = match self.registry.by_id(&id) {
+            Some(h) if !h.is_closed() => h,
+            _ => return Err(room_not_found()),
+        };
+        let snap = handle.snapshot_now();
+        let members = handle.members().await;
+        let host_like = members.iter().any(|m| {
+            m.user_id == user.id
+                && (user.id == snap.host || snap.acting_host.as_ref() == Some(&m.id))
+        });
+        if !host_like {
+            return Err(room_not_found());
+        }
+        let everyone = self.users.list().await.map_err(Failure::internal)?;
+        let mut out: Vec<Invitable> = Vec::new();
+        for u in everyone {
+            if u.disabled || u.id == user.id || members.iter().any(|m| m.user_id == u.id) {
+                continue;
+            }
+            let own_access = self.item_visible(&u.id, u.is_admin, &snap.item_id).await?;
+            let name = if u.display_name.is_empty() {
+                u.username.clone()
+            } else {
+                u.display_name.clone()
+            };
+            out.push(Invitable {
+                id: u.id,
+                name,
+                own_access,
+            });
+        }
+        out.sort_by_cached_key(|i| (i.name.to_lowercase(), i.id.clone()));
+        Ok(items(out))
     }
 
     async fn current(&self, request: Request) -> Result<Response, Failure> {

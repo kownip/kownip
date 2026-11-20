@@ -272,3 +272,63 @@ async fn the_admin_list_shows_hidden_rooms_and_needs_an_admin() {
 
     assert_eq!(get(&env, &t_host, "/api/v1/admin/lounges").await.0, 403);
 }
+
+#[tokio::test]
+async fn invitable_lists_other_enabled_users_for_a_host() {
+    let mut env = new_env().await;
+    let lib = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let heat = movie(&env, &lib, "Heat").await;
+    let seen = viewers(&mut env, &["zed", "amy", "bob"], &lib).await;
+    let nolib = env.sign_in("carl", false).await;
+    let carl = env.user_id("carl").await;
+    let gone = env.sign_in("dora", false).await;
+    let _ = gone;
+    let dora = env.user_id("dora").await;
+    env.app.users.set_disabled(&dora, true).await.expect("off");
+
+    let admin = env.token.clone();
+    let (_, made) = create(&env, &admin, json!({"item_id": heat})).await;
+    let room = made["id"].as_str().unwrap().to_string();
+    let path = format!("{ROOMS}/{room}/invitable");
+
+    // The host is a member from the start, connected or not.
+    let (status, body) = get(&env, &admin, &path).await;
+    assert_eq!(status, 200, "{body}");
+    let names: Vec<&str> = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].as_str().unwrap())
+        .collect();
+    // No caller, no disabled user; sorted by name.
+    assert_eq!(names, ["amy", "bob", "carl", "zed"], "{body}");
+    let access: Vec<(&str, bool)> = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            (
+                i["name"].as_str().unwrap(),
+                i["own_access"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        access,
+        [("amy", true), ("bob", true), ("carl", false), ("zed", true)]
+    );
+    assert_eq!(body["items"][2]["id"], carl);
+
+    // A member of the room is no longer invitable; a guest cannot ask.
+    let amy = &seen[1];
+    let handle = env.app.lounges.by_id(&room).expect("room");
+    let _amy = handle.connect(connect("a", &amy.1)).await.expect("amy");
+    let (_, body) = get(&env, &admin, &path).await;
+    assert_eq!(body["items"].as_array().unwrap().len(), 3, "{body}");
+    let (status, _) = get(&env, &amy.0, &path).await;
+    assert_eq!(status, 404);
+    let (status, _) = get(&env, &nolib, &path).await;
+    assert_eq!(status, 404);
+    let (status, _) = get(&env, &admin, &format!("{ROOMS}/nope/invitable")).await;
+    assert_eq!(status, 404);
+}

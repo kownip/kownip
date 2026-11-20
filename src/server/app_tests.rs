@@ -432,6 +432,7 @@ async fn routes() {
         "GET /api/v1/lounges",
         "GET /api/v1/lounges/current",
         "GET /api/v1/lounges/by-code/{code}",
+        "GET /api/v1/lounges/{id}/invitable",
         "GET /api/v1/lounges/{id}/ws",
         "GET /api/v1/admin/lounges",
     ]

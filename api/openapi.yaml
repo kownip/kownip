@@ -3183,6 +3183,41 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/lounges/{id}/invitable:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: listLoungeInvitable
+      summary: Users a host can invite to the room
+      description: |
+        Every enabled user on the server who is not a member of the room and
+        is not the caller, sorted by name. `own_access` says whether the user
+        can see the room's current item through their own grants. Only a
+        host-like member answers (the host, or a device of the acting host);
+        any other caller, a missing room and an ended room get the same 404.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The users.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/LoungeInvitable" }
+        "404":
+          description: No such room, or the caller is not a host of it (`not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/lounges/{id}/ws:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -4601,6 +4636,15 @@ components:
         code: { type: string }
         name: { type: string }
         item: { $ref: "#/components/schemas/LoungeItemRef" }
+    LoungeInvitable:
+      type: object
+      required: [id, name, own_access]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        own_access:
+          type: boolean
+          description: The user can see the room's current item through their own grants.
     LoungeAdminEntry:
       type: object
       required: [id, name, code, host, item_id, access, phase, members]
