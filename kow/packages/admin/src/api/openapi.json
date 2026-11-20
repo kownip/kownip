@@ -1,10 +1,10 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "moss API",
-    "version": "0.34.0",
-    "summary": "HTTP API of the moss media server.",
-    "description": "Hand-written contract for moss. It documents what the code does today,\nplus operations marked `x-status: proposed` that are specified but not\nbuilt. A test (`internal/server/openapi_test.go`) fails when the registered\nroutes and this file disagree. See `docs/api.md`.\n\n**Surfaces.** Every operation carries the tag `admin`, `user`, or both.\n`admin` is for KOW (the operations web portal). `user` is for the `nip-*`\nplayback clients. An operation tagged only `user` must never be needed by\nan admin tool, and a user token must never be accepted by an operation\ntagged only `admin`.\n\n**Auth.** Every operation needs a signed-in user (`bearerAuth` or\n`cookieAuth`) and answers 401 `unauthenticated` without one, except those\nmarked `security: []`: the health check, the server information\n(`/api/v1/server`), `login`, `logout`, the setup operations and the signed\n`/video/` link. `/metrics` keeps its own\n`adminToken`, which is not enforced yet. Operations tagged only `admin`\nalso need an administrator and answer 403 `forbidden` otherwise.\n\n**Conventions.** Everything under `/api/v1/` is JSON. Errors use the\n`Error` body; clients branch on `error.code`, never on `message`. Lists\nare `{\"items\": [...]}` and are `[]`, never `null`. Pagination is cursor\nbased. Ids are opaque UUID strings. Within v1 only additive changes are\nmade, except the ones the changelog below lists.\n\n**Changelog.**\n\n- 0.34.0: the job routes are served by the persistent task scheduler\n  (breaking inside v1; kow is the only consumer of them). Jobs and their\n  logs now survive a restart, so the \"held in memory only\" rule and the\n  client rule to drop cached jobs when `server.started_at` changes are\n  gone. `Job` gains `priority`, `tasks` counters, `created_by` and\n  `warnings`. The start routes (`startScan`, `startMetadataRefresh`,\n  `reindexSearch`) answer 202 with the job plus `promoted`, and no longer\n  answer 409 `already_running`: a start while a job of the same kind and\n  key is active joins it and raises it. Scan `progress` is now the walk\n  (`phase`, `found`, `dir`); probing progress is the job's `tasks`\n  counters. Stored job log entries are kept by count and age (see the\n  jobs settings). New operations: `promoteJob`, `listJobTasks`, `getTask`,\n  `retryTask`, `getQueue`, `streamQueueLogs`, `refreshTitleMetadata` and\n  `listLibraryFiles`. `Library` gains `auto_metadata`. New settings:\n  the four task lane sizes, task aging, job and log retention, and the\n  TMDB rate, burst and share. `KOWNIP_JOBS_CONCURRENCY` and\n  `KOWNIP_JOBS_LOG_ENTRIES` are gone.\n\n**Root documents.** `/openapi.yaml` and `/openapi.json` serve this spec\nitself, the same content in two formats, at the root and not under\n`/api/v1/`. They are admin-only (`admin` tag): a signed-in administrator\nneeds one, and a non-administrator gets 403 `forbidden`. `info.version`\nin the served copy is the version of the running build.\n\n**Web app.** When `KOWNIP_SERVER_WEB_DIR` is set, `/app/` serves that directory\n(the KOW bundle), `/` redirects to `/app/`, and `/admin` and `/admin/`\nredirect to `/app/#/admin/`. Those are browser pages, not operations, so\nthey are not listed here. Without `KOWNIP_SERVER_WEB_DIR` none of them exist.\n",
+    "title": "kownip API",
+    "version": "0.40.0",
+    "summary": "HTTP API of the kownip media server.",
+    "description": "Hand-written contract for kownip. It documents what the code does today,\nplus operations marked `x-status: proposed` that are specified but not\nbuilt. A test (`internal/server/openapi_test.go`) fails when the registered\nroutes and this file disagree. See `docs/api.md`.\n\n**Surfaces.** Every operation carries the tag `admin`, `user`, or both.\n`admin` is for the admin portal. `user` is for the `nip-*`\nplayback clients. An operation tagged only `user` must never be needed by\nan admin tool, and a user token must never be accepted by an operation\ntagged only `admin`.\n\n**Auth.** Every operation needs a signed-in user (`bearerAuth` or\n`cookieAuth`) and answers 401 `unauthenticated` without one, except those\nmarked `security: []`: the health check, the server information\n(`/api/v1/server`), `login`, `logout`, the setup operations and the signed\n`/video/` link. `/metrics` keeps its own\n`adminToken`, which is not enforced yet. Operations tagged only `admin`\nalso need an administrator and answer 403 `forbidden` otherwise.\n\n**Conventions.** Everything under `/api/v1/` is JSON. Errors use the\n`Error` body; clients branch on `error.code`, never on `message`. Lists\nare `{\"items\": [...]}` and are `[]`, never `null`. Pagination is cursor\nbased. Ids are opaque UUID strings. Within v1 only additive changes are\nmade, except the ones the changelog below lists.\n\n**Changelog.**\n\n- 0.34.0: the job routes are served by the persistent task scheduler\n  (breaking inside v1; the admin portal is the only consumer of them). Jobs and their\n  logs now survive a restart, so the \"held in memory only\" rule and the\n  client rule to drop cached jobs when `server.started_at` changes are\n  gone. `Job` gains `priority`, `tasks` counters, `created_by` and\n  `warnings`. The start routes (`startScan`, `startMetadataRefresh`,\n  `reindexSearch`) answer 202 with the job plus `promoted`, and no longer\n  answer 409 `already_running`: a start while a job of the same kind and\n  key is active joins it and raises it. Scan `progress` is now the walk\n  (`phase`, `found`, `dir`); probing progress is the job's `tasks`\n  counters. Stored job log entries are kept by count and age (see the\n  jobs settings). New operations: `promoteJob`, `listJobTasks`, `getTask`,\n  `retryTask`, `getQueue`, `streamQueueLogs`, `refreshTitleMetadata` and\n  `listLibraryFiles`. `Library` gains `auto_metadata`. New settings:\n  the four task lane sizes, task aging, job and log retention, and the\n  TMDB rate, burst and share. `KOWNIP_JOBS_CONCURRENCY` and\n  `KOWNIP_JOBS_LOG_ENTRIES` are gone.\n\n**Root documents.** `/openapi.yaml` and `/openapi.json` serve this spec\nitself, the same content in two formats, at the root and not under\n`/api/v1/`. They are admin-only (`admin` tag): a signed-in administrator\nneeds one, and a non-administrator gets 403 `forbidden`. `info.version`\nin the served copy is the version of the running build.\n\n**Web app.** When `KOWNIP_SERVER_WEB_DIR` is set, `/app/` serves that directory\n(the web app bundle), `/` redirects to `/app/`, and `/admin` and `/admin/`\nredirect to `/app/#/admin/`. Those are browser pages, not operations, so\nthey are not listed here. Without `KOWNIP_SERVER_WEB_DIR` none of them exist.\n",
     "license": {
       "name": "Unlicensed (placeholder)"
     }
@@ -12,7 +12,7 @@
   "servers": [
     {
       "url": "{scheme}://{host}",
-      "description": "The address of this moss server. It is a deployment choice (`KOWNIP_SERVER_HTTP_ADDR`\nand whatever sits in front of it), so set `scheme` and `host` for the\nserver you call. No public host is known, so the default is the local\naddress; it is not a guess at where a server runs.\n",
+      "description": "The address of this kownip server. It is a deployment choice (`KOWNIP_SERVER_HTTP_ADDR`\nand whatever sits in front of it), so set `scheme` and `host` for the\nserver you call. No public host is known, so the default is the local\naddress; it is not a guess at where a server runs.\n",
       "variables": {
         "scheme": {
           "default": "http",
@@ -23,7 +23,7 @@
         },
         "host": {
           "default": "localhost:8080",
-          "description": "Host and port, for example `moss.lan:8080`."
+          "description": "Host and port, for example `kownip.lan:8080`."
         }
       }
     }
@@ -31,7 +31,7 @@
   "tags": [
     {
       "name": "admin",
-      "description": "Server administration. For KOW."
+      "description": "Server administration. For the admin portal."
     },
     {
       "name": "user",
@@ -55,7 +55,7 @@
       "get": {
         "operationId": "getHealth",
         "summary": "Health check",
-        "description": "Pings the database. Needs no credentials, and stays that way for the\nlife of v1: monitors and KOW may call it without signing in.\n",
+        "description": "Pings the database. Needs no credentials, and stays that way for the\nlife of v1: monitors and the admin portal may call it without signing in.\n",
         "tags": [
           "admin",
           "ops"
@@ -91,7 +91,7 @@
       "get": {
         "operationId": "getServerInfo",
         "summary": "Server name, version and spec version",
-        "description": "What a client shows before anyone signs in. `name` is the\n`KOWNIP_SERVER_NAME` setting, an empty string when it is unset; a client\nthen shows `moss`. `version` is the moss build and `spec_version` the\nversion of this spec the server serves. Read-only: it says nothing\nabout libraries, users or the admin dashboard. It needs no credentials,\nsigned in or not.\n",
+        "description": "What a client shows before anyone signs in. `name` is the\n`KOWNIP_SERVER_NAME` setting, an empty string when it is unset; a client\nthen shows `kownip`. `version` is the kownip build and `spec_version` the\nversion of this spec the server serves. Read-only: it says nothing\nabout libraries, users or the admin dashboard. It needs no credentials,\nsigned in or not.\n",
         "tags": [
           "admin",
           "user"
@@ -204,7 +204,7 @@
                 "schema": {
                   "type": "string"
                 },
-                "example": "# HELP moss_http_requests_in_flight HTTP requests being served.\n# TYPE moss_http_requests_in_flight gauge\nmoss_http_requests_in_flight 1\n"
+                "example": "# HELP kownip_http_requests_in_flight HTTP requests being served.\n# TYPE kownip_http_requests_in_flight gauge\nkownip_http_requests_in_flight 1\n"
               }
             }
           }
@@ -215,7 +215,7 @@
       "get": {
         "operationId": "getDashboard",
         "summary": "Aggregated dashboard",
-        "description": "One call that gives KOW everything its\nfirst screen needs, so the browser does not stitch several calls\ntogether. KOW should poll it no more often than every 2 seconds. This\nis documented, not enforced: the server does not rate-limit it. Every field is built from data moss already has: the database\nping from `/healthz`, the job list, the activity ring, the library\nlist, per-library item counts, and the build and start time of the\nrunning server.\n\nA section that cannot be built is reported in `unavailable` and left\nout of the body, so one failing part does not hide the rest.\n`libraries`, `library_counts`, `resources`, `metadata_providers` and\n`streams` can fail this way. A database that does not answer shows as\n`health.status: unhealthy` and the response is still 200.\n",
+        "description": "One call that gives the admin portal everything its\nfirst screen needs, so the browser does not stitch several calls\ntogether. The admin portal should poll it no more often than every 2 seconds. This\nis documented, not enforced: the server does not rate-limit it. Every field is built from data kownip already has: the database\nping from `/healthz`, the job list, the activity ring, the library\nlist, per-library item counts, and the build and start time of the\nrunning server.\n\nA section that cannot be built is reported in `unavailable` and left\nout of the body, so one failing part does not hide the rest.\n`libraries`, `library_counts`, `resources`, `metadata_providers` and\n`streams` can fail this way. A database that does not answer shows as\n`health.status: unhealthy` and the response is still 200.\n",
         "tags": [
           "admin"
         ],
@@ -278,7 +278,7 @@
       "get": {
         "operationId": "getConfig",
         "summary": "Read the server settings",
-        "description": "Every setting moss reads from its environment, with the value in effect,\nwhere that value came from, and whether it can be changed over the API.\nKOW renders its settings screen from this list, so a setting added to\nmoss shows up here without a KOW release.\n\n`source` says which layer won: `stored` (set through `patchConfig`),\n`env` (a `KOWNIP_*` variable) or `default`. A stored value beats the\nenvironment, and the environment beats the default.\n\nSecrets (`KOWNIP_PLAYBACK_SIGNING_KEY`, `KOWNIP_METADATA_TMDB_API_KEY`, and their `_FILE`\nforms) are never returned: their rows have `type: secret`, no `value`,\nand `set` says whether one is configured. Settings the API cannot change\n(`KOWNIP_SERVER_DATA_DIR`, the database, the listen address, `KOWNIP_TRANSCODE_FFMPEG_PATH`,\nsecrets) are listed with `writable: false`.\n",
+        "description": "Every setting kownip reads from its environment, with the value in effect,\nwhere that value came from, and whether it can be changed over the API.\nThe admin portal renders its settings screen from this list, so a setting added to\nkownip shows up here without a release of the admin portal.\n\n`source` says which layer won: `file` (set through `patchConfig` and\nkept in the settings file), `stored` (a secret set through\n`patchConfig` and kept in the database), `env` (a `KOWNIP_*` variable)\nor `default`. A `file` or `stored` value beats the environment, and\nthe environment beats the default.\n\nSecrets are never returned: their rows have `type: secret`, no\n`value`, and `set` says whether one is configured. The metadata API keys\n(`KOWNIP_METADATA_TMDB_API_KEY`, `KOWNIP_METADATA_TVDB_API_KEY`) are writable secrets: send a\nstring to store one (it applies at once, and is never shown again) or\n`null` to remove it, which falls back to the environment, a key file or\nthe key built into the server. The `_FILE` forms of the secrets and the settings the API\ncannot change (`KOWNIP_SERVER_DATA_DIR`, the database, the listen address,\n`KOWNIP_SERVER_CONFIG`) are listed with `writable: false`. kownip makes its own\nplayback signing key at every start; it is not a setting.\n\n`KOWNIP_METADATA_PROVIDER` picks the metadata server: `tmdb`, `tvdb`, or\n`hybrid` (movies from TMDB, series from TVDB). A server with no key is\nskipped, never replaced by the other one.\n",
         "tags": [
           "admin"
         ],
@@ -312,7 +312,7 @@
       "patch": {
         "operationId": "patchConfig",
         "summary": "Change runtime settings",
-        "description": "Sets, or with `null` resets, one or more writable settings and returns\nthe whole `Config` as `getConfig` would. The request is all-or-nothing:\nif any key or value is rejected, nothing changes.\n\nOnly the keys in `ConfigPatch` are accepted. A key that exists but is\nnot writable, and an unknown key, are both `400 invalid_setting` with\nthe key in `details`. A value of the wrong type or outside its range\n(`KOWNIP_JOBS_WORKERS` below 0, an unknown log level, a bad duration)\nis `400 invalid_value`, with the key and the reason in `details`. `null`\nremoves the stored value, so the setting falls back to the environment\nor the default.\n\nA change applies at once, without a restart, unless the setting's\n`restart_required` is true. It never interrupts work already running:\njobs and streams that started under the old limit keep going, and the\nnew limit applies to the next ones. `KOWNIP_PLAYBACK_LINK_TTL` only\naffects links issued after the change.\n\n`KOWNIP_TRANSCODE_WORK_DIR` is the one path setting that can be changed.\nIt must be an absolute path. A directory that does not exist is created\nwith mode 0700. An existing one must be a directory, be empty (or be the\ndirectory the process already uses), and be writable by moss; moss\nproves that by creating and removing a temporary file. The stored path\nhas symlinks and `..` resolved. A directory that is a library root, lies\ninside one, or contains one is refused, because a scan would index vod's\nsegments. Each refusal is `400 invalid_value` with the key and the reason\nin `details`, and nothing is stored or created. At startup, a stored value\nthat fails these checks is ignored for that run, so the environment or\ndefault applies and `source` says so; the stored row is kept, and a\nnon-empty directory carrying vod's `.vod-transcode` marker is accepted.\n\nThe new directory takes effect at the next restart: vod takes its work\ndir when its engine is built, so `restart_required` is true until then\nand running streams keep using the old directory. Moss never deletes\nfiles in the old directory, and it does not move segments. Orphaned\nsegments there are vod's to remove: vod clears a directory it created\nwhen it is started on that directory again, and does not touch anything\nelse. With `KOWNIP_TRANSCODE_CACHE_BYTES` at 0, the cache cap is derived\nfrom the new directory's filesystem at the next start, and finished\nsegments already cached stay in the old folder.\n\nUntil accounts exist, this operation is accepted only from a loopback\naddress; any other peer gets `403 loopback_only`. The restriction goes\naway when `adminToken` is enforced.\n",
+        "description": "Sets, or with `null` resets, one or more writable settings and returns\nthe whole `Config` as `getConfig` would. The request is all-or-nothing:\nif any key or value is rejected, nothing changes.\n\nOnly the keys in `ConfigPatch` are accepted. A key that exists but is\nnot writable, and an unknown key, are both `400 invalid_setting` with\nthe key in `details`. A value of the wrong type or outside its range\n(`KOWNIP_JOBS_WORKERS` below 0, an unknown log level, a bad duration)\nis `400 invalid_value`, with the key and the reason in `details`. `null`\nremoves the stored value, so the setting falls back to the environment\nor the default.\n\nA change applies at once, without a restart, unless the setting's\n`restart_required` is true. It never interrupts work already running:\njobs and streams that started under the old limit keep going, and the\nnew limit applies to the next ones. `KOWNIP_PLAYBACK_LINK_TTL` only\naffects links issued after the change.\n\n`KOWNIP_TRANSCODE_WORK_DIR` is the one path setting that can be changed.\nIt must be an absolute path. A directory that does not exist is created\nwith mode 0700. An existing one must be a directory, be empty (or be the\ndirectory the process already uses), and be writable by kownip; kownip\nproves that by creating and removing a temporary file. The stored path\nhas symlinks and `..` resolved. A directory that is a library root, lies\ninside one, or contains one is refused, because a scan would index vod's\nsegments. Each refusal is `400 invalid_value` with the key and the reason\nin `details`, and nothing is stored or created. At startup, a stored value\nthat fails these checks is ignored for that run, so the environment or\ndefault applies and `source` says so; the stored row is kept, and a\nnon-empty directory carrying vod's `.vod-transcode` marker is accepted.\n\nThe new directory takes effect at the next restart: vod takes its work\ndir when its engine is built, so `restart_required` is true until then\nand running streams keep using the old directory. kownip never deletes\nfiles in the old directory, and it does not move segments. Orphaned\nsegments there are vod's to remove: vod clears a directory it created\nwhen it is started on that directory again, and does not touch anything\nelse. With `KOWNIP_TRANSCODE_CACHE_BYTES` at 0, the cache cap is derived\nfrom the new directory's filesystem at the next start, and finished\nsegments already cached stay in the old folder.\n\nUntil accounts exist, this operation is accepted only from a loopback\naddress; any other peer gets `403 loopback_only`. The restriction goes\naway when `adminToken` is enforced.\n",
         "tags": [
           "admin"
         ],
@@ -361,7 +361,7 @@
       "get": {
         "operationId": "getMetricsHistory",
         "summary": "Metrics history",
-        "description": "The last 24 hours of process samples, one every 10 seconds, held in\nmemory. A request takes the most recent `window`, cut into buckets of\n`step`; a bucket holds the average of the samples in it, and `samples`\nis oldest first. The history starts when the server starts and is lost\non restart; `server.started_at` on the dashboard says when that was.\n\n`cpu.process_pct` is the CPU of the moss process and its live child\nprocesses (ffmpeg, run by vod, is the main one), in percent of one core,\nso it can exceed 100. `cpu.host_pct` is the whole machine in percent,\n0 to 100, and is omitted when the host reading could not be taken.\n\n`net.out_bytes_per_s` is the media bytes moss sent on `/video/` per\nsecond. It is not the network card's traffic: headers, API responses\nand other traffic are not counted.\n\nA bucket in which the sampler took no sample, because it was not\nrunning or the reading failed, is `null` in `samples`. `streams` and\n`transcodes` count the open playback sessions at the time of the\nsample; see `getStreams`.\n",
+        "description": "The last 24 hours of process samples, one every 10 seconds, held in\nmemory. A request takes the most recent `window`, cut into buckets of\n`step`; a bucket holds the average of the samples in it, and `samples`\nis oldest first. The history starts when the server starts and is lost\non restart; `server.started_at` on the dashboard says when that was.\n\n`cpu.process_pct` is the CPU of the kownip process and its live child\nprocesses (ffmpeg, run by vod, is the main one), in percent of one core,\nso it can exceed 100. `cpu.host_pct` is the whole machine in percent,\n0 to 100, and is omitted when the host reading could not be taken.\n\n`net.out_bytes_per_s` is the media bytes kownip sent on `/video/` per\nsecond. It is not the network card's traffic: headers, API responses\nand other traffic are not counted.\n\nA bucket in which the sampler took no sample, because it was not\nrunning or the reading failed, is `null` in `samples`. `streams` and\n`transcodes` count the open playback sessions at the time of the\nsample; see `getStreams`.\n",
         "tags": [
           "admin"
         ],
@@ -452,11 +452,1200 @@
         }
       }
     },
+    "/api/v1/admin/schedules": {
+      "get": {
+        "operationId": "listSchedules",
+        "summary": "Scheduled work and when it runs next",
+        "description": "Every timer kownip runs: the changes feed, the title sweep, the history\nprune, and one library scan per library. `last_run` is when the pass\nlast ran since start (null if it has not run). `next_run` is the next\nplanned time (null if none is planned). `next_run_reason` says why.\n`cadence_s` is the period in seconds, or null when the work has none.\n`runs_as_task` is true when a run shows in the task list.\nServer timers come first, then library scans by library name.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The schedules.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schedules"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/schedules/check": {
+      "post": {
+        "operationId": "checkSchedule",
+        "summary": "Check a schedule and list its next runs",
+        "description": "Reads a schedule text exactly as the settings and library APIs do, and returns\nhow kownip would store it and when it would run next, in the server time zone.\nNothing is saved. An invalid text is refused with 400 `invalid_schedule` and a\nmessage for the person who typed it.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "schedule"
+                ],
+                "properties": {
+                  "schedule": {
+                    "type": "string",
+                    "examples": [
+                      "0 3 * * *"
+                    ]
+                  },
+                  "allow_manual": {
+                    "type": "boolean",
+                    "description": "Whether `manual` is valid. Default false."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The schedule is valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "schedule",
+                    "kind",
+                    "time_zone",
+                    "next_runs"
+                  ],
+                  "properties": {
+                    "schedule": {
+                      "type": "string",
+                      "description": "The canonical text."
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "interval",
+                        "cron",
+                        "manual"
+                      ]
+                    },
+                    "time_zone": {
+                      "type": "string"
+                    },
+                    "next_runs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/qualities": {
+      "get": {
+        "operationId": "listQualities",
+        "summary": "The quality list with size limits",
+        "description": "The fixed list of qualities, worst first (the order is the default\nrank). Each has a stable `key`, a display `name`, the size `limits` in\neffect and the built-in `defaults`. Limits are in MB per minute of\nruntime. `preferred` and `max` are null when there is none. `customized`\nis true when an administrator changed the limits.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The qualities.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Quality"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/qualities/{key}": {
+      "parameters": [
+        {
+          "name": "key",
+          "in": "path",
+          "required": true,
+          "description": "The quality key, for example `webdl-1080p`.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "setQualityLimits",
+        "summary": "Set the size limits of a quality",
+        "description": "Limits equal to the built-in ones are stored as no change. `min` must be\n0 or more, and not above `preferred` or `max`; `preferred` must not be\nabove `max`. A bad set is `invalid_size_limits`.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SizeLimits"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The quality with its new limits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quality"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "resetQualityLimits",
+        "summary": "Return a quality to its built-in size limits",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Reset."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/qualities/{key}/title": {
+      "parameters": [
+        {
+          "name": "key",
+          "in": "path",
+          "required": true,
+          "description": "The quality key, for example `webdl-1080p`.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "setQualityTitle",
+        "summary": "Set the title of a quality",
+        "description": "The title is the text the `{Quality Title}` and `{Quality Full}` naming\ntokens use for the quality. The title is trimmed.\nAn empty title, or one equal to the quality's name, clears it. A title of\nmore than 100 characters is `invalid_title`. Resetting the size limits\nkeeps the title.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "title"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "maxLength": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The quality with its new title.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quality"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/naming": {
+      "get": {
+        "operationId": "getNaming",
+        "summary": "File naming settings",
+        "description": "The formats and options that name movie and episode files and their\nfolders. One set serves movies and shows. The tokens follow Sonarr and\nRadarr, so a format string from either works here. Before anything is\nsaved the defaults are those apps' defaults. `tokens` lists the token\nnames each kind of format accepts.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The settings, with the tokens each format accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NamingSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setNaming",
+        "summary": "Save the file naming settings",
+        "description": "Replaces the settings. A setting that breaks a rule is a 400\n`invalid_naming`; `details.violations` lists each `field` and the\nmessage the apps give (`Must contain season and episode numbers OR\nOriginal Title`, and so on). A token no format kind knows is refused\n(the apps would render it empty).\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NamingConfig"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NamingSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/naming/test": {
+      "post": {
+        "operationId": "testNaming",
+        "summary": "Show the names the settings make",
+        "description": "With no ids, names a built-in sample movie, series and episode. With\n`movie_id` it names that movie's first file and its folder; with\n`episode_id`, that episode's first file, its series folder and its\nseason folder. `config` tries settings without saving them; it is\nchecked as `setNaming` checks it. Reads no files and writes nothing.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "config": {
+                    "$ref": "#/components/schemas/NamingConfig"
+                  },
+                  "movie_id": {
+                    "type": "string"
+                  },
+                  "episode_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The names. A name is absent when nothing made it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NamingTest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/libraries/{id}/rename-preview": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "previewRename",
+        "summary": "Preview a rename of a library's files",
+        "description": "Says what a rename would do. Nothing on disk or in the catalog changes.\nEach file is named by the saved settings from what moss knows: its\ncurrent name (parsed for the release group, quality, edition and\nrevision), its probe data and the title's metadata. The result lists\nevery file that is not already named right, with a `status`:\n`move`; `collision` (the new path is taken on disk or by another file\nin the plan); `too_long`; `missing_metadata` (no name could be built);\n`unsafe` (the path would leave the library). Subtitle and `.nfo` files\nnamed after the video are listed as `extras` and move with it.\n\nBy default a file keeps its folder, as in Sonarr and Radarr. With\n`folders` it moves into the movie folder, or the series folder and\nseason folder, the settings make. The `plan_id` is good for ten\nminutes.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "folders": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The plan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenamePreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/libraries/{id}/rename": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "applyRename",
+        "summary": "Do a previewed rename",
+        "description": "Does the `move` items of a plan from `previewRename`. A plan is used\nonce; an unknown, used or old plan, or one of another library, is 404.\nA library with a scan or refresh queued, running or paused is 409\n`library_busy`; a folder the server cannot write to is 403\n`files_not_writable`. Each file is checked again first: a file or\nrecord that changed since the preview is `changed` and left alone. A\nfile is never replaced. The file and its record move together and the\nrecord keeps its id, so watch progress is kept; emptied folders are\nremoved.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "plan_id"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "plan_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What happened to each file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RenameResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "A scan or refresh of the library is queued, running or paused (`library_busy`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/quality-profiles": {
+      "get": {
+        "operationId": "listQualityProfiles",
+        "summary": "Quality profiles",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every profile, ordered by name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/QualityProfile"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createQualityProfile",
+        "summary": "Create a quality profile",
+        "description": "A profile that breaks a rule is `invalid_profile`; `error.details.reason`\nis one of `empty_name`, `no_items`, `empty_item`, `unnamed_group`,\n`bad_group_name`, `duplicate_quality`, `nothing_allowed`,\n`cutoff_out_of_range`, `cutoff_not_allowed`, `min_upgrade_below_one`,\n`score_cutoff_below_min`, `duplicate_score`, `score_too_large`,\n`size_not_in_profile`, `duplicate_size`, `invalid_size`. The three size\nreasons also set `error.details.quality` to the quality key. A score for\na custom format that does not exist is `unknown_format`\n(`error.details.format` is the id). A name another profile has\n(ignoring case) is `profile_name_taken`.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QualityProfileInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new profile.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QualityProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/ProfileNameTaken"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/quality-profiles/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getQualityProfile",
+        "summary": "A quality profile",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The profile.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QualityProfile"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceQualityProfile",
+        "summary": "Replace a quality profile",
+        "description": "Same checks and error codes as `createQualityProfile`.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QualityProfileInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The changed profile.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QualityProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/ProfileNameTaken"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteQualityProfile",
+        "summary": "Delete a quality profile",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/custom-formats": {
+      "get": {
+        "operationId": "listCustomFormats",
+        "summary": "Custom formats",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every custom format, ordered by name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CustomFormat"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createCustomFormat",
+        "summary": "Create a custom format",
+        "description": "A format that breaks a rule is `invalid_format`; `error.details.reason`\nis one of `empty_name`, `no_conditions`, `too_many_conditions`,\n`empty_value`, `bad_pattern`, `unknown_key`, `bad_range`, `no_bounds`,\n`name_too_long`, and `error.details.condition` is the 0-based index of the condition at\nfault, or null. A name another format has (ignoring case) is\n`format_name_taken`.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomFormatInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new format.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomFormat"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/FormatNameTaken"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/custom-formats/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getCustomFormat",
+        "summary": "A custom format",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The format.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomFormat"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceCustomFormat",
+        "summary": "Replace a custom format",
+        "description": "Same checks and error codes as `createCustomFormat`.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomFormatInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The changed format.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomFormat"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/FormatNameTaken"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteCustomFormat",
+        "summary": "Delete a custom format",
+        "description": "Also removes the format's score from every quality profile that has\none.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/custom-format-tests": {
+      "post": {
+        "operationId": "testCustomFormats",
+        "summary": "Test a release name against the custom formats",
+        "description": "Parses a release name and says which stored formats match it and what\neach quality profile scores it. `format` is an unsaved format to test\nalong with the stored ones; `draft_matches` then says if it matches.\nA format that breaks a rule is `invalid_format`, as for\n`createCustomFormat`. A name that is empty or over 1000 bytes is\n`invalid_release_name`.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "The release name."
+                  },
+                  "size_bytes": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "description": "The size, when known."
+                  },
+                  "flags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Flags the indexer set, for example `freeleech`."
+                  },
+                  "format": {
+                    "$ref": "#/components/schemas/CustomFormatInput"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What the name says and what it matches.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomFormatTest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/transcode/hardware": {
+      "get": {
+        "operationId": "getTranscodeHardware",
+        "summary": "Hardware encoders found on the host",
+        "description": "What vod's startup probe found about the host's hardware video\nencoders. vod really encodes a few seconds of test video with each\ncandidate, checks that the output sits on the segment grid, and\nrecords how fast it ran. kownip only reports it.\n\n`enabled` is false when transcoding is off (no ffmpeg). `active` is the\nbackend new streams use; it is empty when streams are encoded in\nsoftware, which is the case when `KOWNIP_TRANSCODE_HWACCEL` is `none`, when no\nbackend passed, or while the probe is still running. `backends` is empty\nin those cases too. A backend that failed carries a `reason`\n(`encoder_missing`, `device_missing`, `permission_denied`,\n`driver_error`, `session_limit`, `grid_failed`, `timeout` or `unknown`)\nand a `detail` taken from ffmpeg's output. `experimental` means the\nproject has not verified that backend on real hardware. `speed` is video\nseconds encoded per wall second at 1080p, and `first_segment` the\nseconds to the first segment.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The probe report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscodeHardware"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/api/v1/admin/fs": {
       "get": {
         "operationId": "listDirectories",
         "summary": "List the subdirectories of a host directory",
-        "description": "One directory of the host's filesystem, for the admin surface's\ndirectory picker (KOW's Add library drawer). The answer is `path` (cleaned,\nwith symlinks and `..` resolved), `parent` (null at `/`) and `entries`,\nthe directories inside it sorted by name, each as `{name, path}` where\n`path` is absolute and resolved: the value to send back as a library's\n`root_path`.\n\n`path` is omitted to mean `/`. It must be absolute and free of NUL bytes.\nFiles, sizes, contents and timestamps are never returned, and nothing is\nwritten. A symlink to a directory is listed under its link name with its\nresolved path; a broken link, or a link to a file, is skipped.\n\nOne directory is read per request, with no recursion. At most 1000\nentries are returned. `truncated` is true when a directory beyond the\ncap exists in the listing; the total is not counted. To narrow the\nlisting, request a child's `path`. There is no name filter yet.\n\nThe operation exposes the host's directory names, so it is\nloopback-only (`403 loopback_only`) until accounts exist, like\n`patchConfig`, but unlike `patchConfig` the read is gated too: GET is\nrefused from a remote address as well.\n",
+        "description": "One directory of the host's filesystem, for the admin surface's\ndirectory picker (the Add library drawer of the admin portal). The answer is `path` (cleaned,\nwith symlinks and `..` resolved), `parent` (null at `/`) and `entries`,\nthe directories inside it sorted by name, each as `{name, path}` where\n`path` is absolute and resolved: the value to send back as a library's\n`root_path`.\n\n`path` is omitted to mean `/`. It must be absolute and free of NUL bytes.\nFiles, sizes, contents and timestamps are never returned, and nothing is\nwritten. A symlink to a directory is listed under its link name with its\nresolved path; a broken link, or a link to a file, is skipped.\n\nOne directory is read per request, with no recursion. At most 1000\nentries are returned. `truncated` is true when a directory beyond the\ncap exists in the listing; the total is not counted. To narrow the\nlisting, request a child's `path`. There is no name filter yet.\n\nThe operation exposes the host's directory names, so it is\nloopback-only (`403 loopback_only`) until accounts exist, like\n`patchConfig`, but unlike `patchConfig` the read is gated too: GET is\nrefused from a remote address as well.\n",
         "tags": [
           "admin"
         ],
@@ -640,7 +1829,7 @@
       "get": {
         "operationId": "previewLibraryImport",
         "summary": "Detect what a folder is, and preview a bulk import from it",
-        "description": "Says what `path` is. `shape` is `library` for one library (a folder of\nfilms, or of shows), `collection` for a media root whose subfolders are\neach a library (Movies, TV, Anime), and `empty` when no video file was\nfound. `kind`, `confidence` and `reason` are the guess for `path` itself\nas a library, and `existing_library` is set when it already is one.\n\nFor a `collection`, `items` looks at the subfolders of `path`, one level\ndown, and answers each as a candidate library; otherwise `items` is\nempty. A candidate holds: its name (the folder name), its absolute `root_path`\n(symlinks resolved, the value to send to `importLibraries`) and a guess\nat its `kind`. Nothing is written.\n\nThe guess reads a bounded sample of the folder tree, never file\ncontents. Season folders and episode-numbered file names (`S01E02`,\n`1x02`) mean `shows`; so do folders that hold only more folders with\nvideo in them, and folders of many small video files. A folder of\nfolders that each hold a few video files is `movies`, and so are loose\nlarge video files without episode numbers. `confidence` is `high`,\n`medium` or `low` (a mixed folder is `low`), and `reason` says what the\nguess rests on. `kind` is null when no video file was found.\n\n`recommended` is false for folders an import should leave out by\ndefault: hidden or `_`-prefixed folders, folders without video, and\nfolders already used as a library root (`existing_library`).\n\nLike `listDirectories`, it names host directories, so it is\nloopback-only (`403 loopback_only`) until accounts exist.\n",
+        "description": "Says what `path` is. `shape` is `library` for one library (a folder of\nfilms, or of shows), `collection` for a media root whose subfolders are\neach a library (Movies, TV, Anime), and `empty` when no video file was\nfound. `kind`, `confidence` and `reason` are the guess for `path` itself\nas a library, and `existing_library` is set when it already is one.\n\nFor a `collection`, `items` looks at the subfolders of `path`, one level\ndown, and answers each as a candidate library; otherwise `items` is\nempty. A candidate holds: its name (the folder name), its absolute `root_path`\n(symlinks resolved, the value to send to `importLibraries`) and a guess\nat its `kind`. Nothing is written.\n\nThe guess reads a bounded sample of the folder tree, never file\ncontents. Season folders and episode-numbered file names (`S01E02`,\n`1x02`) mean `shows`; so do folders that hold only more folders with\nvideo in them, and folders of many small video files. A folder of\nfolders that each hold a few video files is `movies`, and so are loose\nlarge video files without episode numbers. `confidence` is `high`,\n`medium` or `low` (a mixed folder is `low`), and `reason` says what the\nguess rests on. `kind` is null when no video file was found.\n\n`recommended` is false for folders an import should leave out by\ndefault: hidden or `_`-prefixed folders, folders without video, and\nfolders already used as a library root (`existing_library`). A folder\nthe detector is not sure of is not recommended either, with a `note`\nsaying why: a low-confidence guess, or a folder that does not look\nlike its own library (loose files beside real libraries). The admin\ndecides; nothing is chosen for them.\n\nA media root counts as a `collection` when most of its video-bearing\nsubfolders look like libraries, so one odd folder does not turn the\nwhole root into a single `library`.\n\nLike `listDirectories`, it names host directories, so it is\nloopback-only (`403 loopback_only`) until accounts exist.\n",
         "tags": [
           "admin"
         ],
@@ -715,7 +1904,7 @@
       "post": {
         "operationId": "importLibraries",
         "summary": "Create several libraries at once",
-        "description": "Creates one library per item, each checked exactly as `createLibrary`\nchecks a single one. It is not all-or-nothing: a folder that fails does\nnot stop the others, and the answer holds one result per item, in\nrequest order. `scan_interval_s` applies to every library created, with\nthe meaning it has on `createLibrary`.\n\nA result is `created` (with the `library`), `exists` (another library\nalready uses the `root_path`) or `failed` (with an `error` code such as\n`invalid_kind` or `invalid_root_path`). The status is 200 whatever the\nmix of results, so a repeated import is safe. Nothing is scanned; start\nscans with `startScan`.\n\nThe answer is 400 `invalid_items` when `items` is empty or holds more\nthan 200 folders.\n",
+        "description": "Creates one library per item, each checked exactly as `createLibrary`\nchecks a single one. It is not all-or-nothing: a folder that fails does\nnot stop the others, and the answer holds one result per item, in\nrequest order. `scan_schedule` (or the older `scan_interval_s`) applies to\nevery library created, with the meaning it has on `createLibrary`.\n\nA result is `created` (with the `library`), `exists` (another library\nalready uses the `root_path`) or `failed` (with an `error` code such as\n`invalid_kind` or `invalid_root_path`). The status is 200 whatever the\nmix of results, so a repeated import is safe. Nothing is scanned; start\nscans with `startScan`.\n\nThe answer is 400 `invalid_items` when `items` is empty or holds more\nthan 200 folders.\n",
         "tags": [
           "admin"
         ],
@@ -802,8 +1991,8 @@
       },
       "patch": {
         "operationId": "updateLibrary",
-        "summary": "Rename a library or change its scan interval",
-        "description": "At least one of `name` and `scan_interval_s` is required. `kind` and\n`root_path` are immutable after creation: items and files are keyed by\n`library_id` and the path relative to the root, so a PATCH that names\neither is refused with 400 (`invalid_json`, unknown field). To move a\nlibrary, delete it and create it again.\n",
+        "summary": "Rename a library or change its scan schedule",
+        "description": "At least one of `name`, `scan_schedule` and `scan_interval_s` is required. `kind` and\n`root_path` are immutable after creation: items and files are keyed by\n`library_id` and the path relative to the root, so a PATCH that names\neither is refused with 400 (`invalid_json`, unknown field). To move a\nlibrary, delete it and create it again.\n",
         "tags": [
           "admin"
         ],
@@ -2368,7 +3557,7 @@
     "/api/v1/rows": {
       "get": {
         "operationId": "listRows",
-        "summary": "List the rows moss offers",
+        "summary": "List the rows kownip offers",
         "description": "The rows a client can show, in display order. Each is an `id`, a\n`title` and the `sort` its titles are in. The list is the same for\nevery user; what a user sees in a row is decided by `getRow`.\n",
         "tags": [
           "user"
@@ -2827,6 +4016,138 @@
         }
       }
     },
+    "/api/v1/series/{id}/episodes": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "season",
+          "in": "query",
+          "required": false,
+          "description": "Only the episodes of this season number (0 is specials). `seasons` always lists every season.",
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "listSeriesEpisodes",
+        "summary": "List every episode of a series, owned or not",
+        "description": "Merges the library's episodes with the provider's guide, so episodes the server does not hold (or that have not aired) are listed too. Seasons are in number order with specials (0) last; episodes are in season order, then number. Without a stored guide only the owned episodes appear.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The seasons and episodes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "seasons",
+                    "items"
+                  ],
+                  "properties": {
+                    "seasons": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SeriesSeasonItem"
+                      }
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SeriesEpisodeItem"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/series/{id}/languages": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getSeriesLanguages",
+        "summary": "Get languages available in a series",
+        "description": "Distinct normalized audio and subtitle language codes found on live,\nprobed episode files across the series. A language may be absent from\nindividual episodes. Untagged and undetermined tracks are omitted.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The languages found in the series.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "audio",
+                    "subtitle"
+                  ],
+                  "properties": {
+                    "audio": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "subtitle": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/api/v1/series/{id}/progress": {
       "parameters": [
         {
@@ -2856,58 +4177,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SeriesProgress"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        }
-      }
-    },
-    "/api/v1/seasons/{id}/episodes": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/Id"
-        }
-      ],
-      "get": {
-        "operationId": "listEpisodes",
-        "summary": "List the episodes of a season",
-        "tags": [
-          "user",
-          "admin"
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          },
-          {
-            "cookieAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "All episodes of the season, in order.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "items"
-                  ],
-                  "properties": {
-                    "items": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/EpisodeListItem"
-                      }
-                    }
-                  }
                 }
               }
             }
@@ -2966,7 +4235,7 @@
       "get": {
         "operationId": "search",
         "summary": "Search titles, episodes and libraries",
-        "description": "Type-ahead and results-page search over what the caller may see:\nmovies, series and episodes that have been scanned and matched to\nmetadata and still have a file, plus libraries. Hits from libraries\nthe caller cannot see never appear, and neither cursors nor anything\nelse counts them. There are no totals; page with `next_cursor`.\n\nMatching is by word prefix, folded for case and accents (`amelie`\nfinds Amélie, `bat` finds Batman but `atma` does not), and a title's\nhyphenated or dotted words also match written together (`spiderman`\nfinds Spider-Man). Every word of `q` must match. Text is plain: no\noperators, and quotes or symbols are ignored. `S02E03` (any case,\noptional space) restricts the hits to that episode number, and the\nremaining words then also match the series title. A 4-digit year in\n`q` ranks titles of that year first. Typos are not tolerated.\nCJK and Thai text matches only at the start of a run of characters.\n\nOrder: `tier` (`exact` title, `title_prefix`, `word_prefix` of the\ntitle, then `other` fields), then movies and series before\nepisodes, then a matching year, then relevance, then sort title.\nLibraries always come after every title. Relevance statistics are\ncomputed over the whole index, including titles the caller cannot\nsee; this affects order only.\n\nStored metadata of titles no library holds (from `searchOnline`) is\nsearched too, as `discovery` hits after the owned hits of each tier. A\ntitle held by a library the caller can see appears once, as that\nlibrary's hit; one held only by hidden libraries is a plain discovery\nhit. `library_id` returns owned hits only.\n\nEntries of the user settings registry (`listUserSettings`) come last,\nas `kind: setting`, matched on name and label, then description, with\ntypos tolerated.\n\nBuild links from `kind` and `id` (and `parent.id` for an episode):\n`getMovie`, `getSeries`, `getEpisode`, `getLibrary`,\n`getTitleMetadata` for discovery hits.\n",
+        "description": "Type-ahead and results-page search over what the caller may see:\nmovies, series and episodes that have been scanned and matched to\nmetadata and still have a file, plus libraries. Hits from libraries\nthe caller cannot see never appear, and neither cursors nor anything\nelse counts them. There are no totals; page with `next_cursor`.\n\nMatching is by word prefix, folded for case and accents (`amelie`\nfinds Amélie, `bat` finds Batman but `atma` does not), and a title's\nhyphenated or dotted words also match written together (`spiderman`\nfinds Spider-Man). Every word of `q` must match. Text is plain: no\noperators, and quotes or symbols are ignored. `S02E03` (any case,\noptional space) restricts the hits to that episode number, and the\nremaining words then also match the series title. A 4-digit year in\n`q` ranks titles of that year first. Typos are not tolerated.\nCJK and Thai text matches only at the start of a run of characters.\n\nOrder: `tier` (`exact` title, `title_prefix`, `word_prefix` of the\ntitle, then `other` fields), then movies and series before\nepisodes, then a matching year, then relevance, then sort title.\nLibraries always come after every title. Relevance statistics are\ncomputed over the whole index, including titles the caller cannot\nsee; this affects order only.\n\nStored metadata of titles no library holds (from `searchOnline`) is\nsearched too, as `discovery` hits after the owned hits of each tier. A\ntitle held by a library the caller can see appears once, as that\nlibrary's hit; one held only by hidden libraries is a plain discovery\nhit. `library_id` returns owned hits only.\n\nSettings come last, as `kind: setting`, matched on name and label, then\ndescription, with typos tolerated. They are the caller's own user\nsettings (`listUserSettings`, ids `user.settings.*`) and, for an\nadministrator, the server settings (ids `admin.settings.*`). The scope\nis the first part of `id`, and the subtitle starts with `Settings` or\n`Server settings`. Values are never searched. A query with a dot\nsearches by area: `playback.` lists the area, `playback.link` matches\nthe words inside it (typos allowed there, not in the area, which is an\nexact or prefix match), and `user.` or `admin.` limit the scope. The\nword `settings` is not typed. A leading `kownip` word is ignored, so\n`KOWNIP_PLAYBACK_LINK_TTL` and `playback link ttl` find the same\nsetting. Areas and keys for suggestions: `listSettingAreas`.\n\nBuild links from `kind` and `id` (and `parent.id` for an episode):\n`getMovie`, `getSeries`, `getEpisode`, `getLibrary`,\n`getTitleMetadata` for discovery hits.\n",
         "tags": [
           "user",
           "admin"
@@ -3068,6 +4337,101 @@
         }
       }
     },
+    "/api/v1/search/areas": {
+      "get": {
+        "operationId": "listSettingAreas",
+        "summary": "List the settings areas for search suggestions",
+        "description": "The areas of the settings `search` can find, and per area the keys the\ncaller may find: user settings for everyone, server settings too for an\nadministrator. A client suggests `<area>.` and `<area>.<key>` from it.\nAreas are sorted by name and keys by `id`.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The areas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "area",
+                          "keys"
+                        ],
+                        "properties": {
+                          "area": {
+                            "type": "string",
+                            "examples": [
+                              "playback"
+                            ]
+                          },
+                          "keys": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "id",
+                                "key",
+                                "label",
+                                "scope"
+                              ],
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "description": "The registry name, as in a `setting` hit.",
+                                  "examples": [
+                                    "user.settings.playback.audio_language"
+                                  ]
+                                },
+                                "key": {
+                                  "type": "string",
+                                  "description": "The part of `id` after the area.",
+                                  "examples": [
+                                    "audio_language"
+                                  ]
+                                },
+                                "label": {
+                                  "type": "string"
+                                },
+                                "scope": {
+                                  "type": "string",
+                                  "enum": [
+                                    "user",
+                                    "admin"
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
     "/api/v1/admin/search/reindex": {
       "post": {
         "operationId": "reindexSearch",
@@ -3119,7 +4483,7 @@
       "get": {
         "operationId": "searchOnline",
         "summary": "Search the metadata providers",
-        "description": "Asks every configured metadata provider (TMDB today) for `q`, stores\nevery result as a `titles_metadata` row, and answers once all of them\nhave replied. Type-ahead (`search`) never calls the providers; this\nruns only when a user asks to search online. Results already held by a\nlibrary the caller can see come back as that library's hit; the rest\nare `discovery` hits, which `search` finds afterwards without asking\nthe providers again.\n\nThe same query (per provider, kind and year) is answered from memory\nfor 10 minutes. Users who are not administrators need online search\nallowed (`admin.settings.search.online_for_users`, on by default) and\nare limited to `admin.settings.search.online_per_minute` provider\nrequests a minute; answers from memory do not count.\n",
+        "description": "Asks the metadata provider the administrator chose (TMDB, TVDB, or both under `hybrid`, which uses TMDB for movies and TVDB for series; `KOWNIP_METADATA_PROVIDER`) for `q`, stores\nevery result as a `titles_metadata` row, and answers once all of them\nhave replied. Type-ahead (`search`) never calls the providers; this\nruns only when a user asks to search online. Results already held by a\nlibrary the caller can see come back as that library's hit; the rest\nare `discovery` hits, which `search` finds afterwards without asking\nthe providers again.\n\nThe same query (per provider, kind and year) is answered from memory\nfor 10 minutes. Users who are not administrators need online search\nallowed (`admin.settings.search.online_for_users`, on by default) and\nare limited to `admin.settings.search.online_per_minute` provider\nrequests a minute; answers from memory do not count.\n",
         "tags": [
           "user",
           "admin"
@@ -3504,6 +4868,40 @@
         }
       }
     },
+    "/images/movies/{id}/logo": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getMovieLogo",
+        "summary": "Movie title logo",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Image"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/images/series/{id}/poster": {
       "parameters": [
         {
@@ -3572,6 +4970,40 @@
         }
       }
     },
+    "/images/series/{id}/logo": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getSeriesLogo",
+        "summary": "Series title logo",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Image"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/images/seasons/{id}/poster": {
       "parameters": [
         {
@@ -3581,6 +5013,57 @@
       "get": {
         "operationId": "getSeasonPoster",
         "summary": "Season poster",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Image"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/images/series/{id}/episodes/{season}/{number}/thumb": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "season",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        },
+        {
+          "name": "number",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getGuideEpisodeThumb",
+        "summary": "Thumbnail of an episode the provider lists",
+        "description": "The still of an episode in the series' guide, whether or not the\nlibrary holds the episode. `SeriesEpisodeItem.thumb_url` points here for\nan episode without a file.\n",
         "tags": [
           "user",
           "admin"
@@ -3649,7 +5132,7 @@
       "post": {
         "operationId": "startPlayback",
         "summary": "Start playback of a movie or episode",
-        "description": "Picks a file and a delivery target for the client profile and returns a\nsigned media URL. Clients must use the returned URLs as they are and\nnever build `/video` URLs themselves.\n",
+        "description": "Picks a file and a delivery target for the client profile and returns a\nsigned media URL. Clients must use the returned URLs as they are and\nnever build `/video` URLs themselves.\n\nA file the scan has not probed yet is probed right away, and the\nrequest waits for it for up to 30 seconds. A file whose earlier probe\nfailed is probed again on every request. `playable` on list items\nsays whether a probe result exists; it does not stop a client from\nasking to play.\n",
         "tags": [
           "user",
           "admin"
@@ -3700,7 +5183,7 @@
             }
           },
           "409": {
-            "description": "The item has no files (`no_playable_file`) or the file has not been\nprobed (`not_probed`).\n",
+            "description": "The item has no files (`no_playable_file`).\n",
             "content": {
               "application/json": {
                 "schema": {
@@ -3710,7 +5193,7 @@
             }
           },
           "422": {
-            "description": "Nothing the client can play (`cannot_play`). `details.reasons` is a\nlist of `UnavailableTrack`. A requested `burn_subtitle` that cannot\nbe served (transcoding disabled, or the engine cannot burn that\ntrack) is refused here with the burned track's reason; there is no\nfallback to playback without it.\n",
+            "description": "The file could not be probed (`probe_failed`); the next request\ntries again. Or: nothing the client can play (`cannot_play`).\n`details.reasons` is a list of `UnavailableTrack`. When the\nselected video or audio codec is outside the client's profile and\nthe server cannot convert it, the stream is refused rather than\nremuxed, and `message` names the codec. A requested `burn_subtitle`\nthat cannot\nbe served (transcoding disabled, or the engine cannot burn that\ntrack) is refused here with the burned track's reason; there is no\nfallback to playback without it.\n",
             "content": {
               "application/json": {
                 "schema": {
@@ -3720,7 +5203,7 @@
             }
           },
           "503": {
-            "description": "Transcoding is at capacity (`transcode_busy`). This is the only\nretryable playback answer; a remux is never refused. The suggested\nwait is in `details.retry_after_s`, in seconds, and is also sent as\nthe `Retry-After` header.\n",
+            "description": "Transcoding is at capacity (`transcode_busy`), or the on-demand\nprobe took longer than 30 seconds (`probe_timeout`; the probe\ncarries on in the background and a retry may find it done).\n`transcode_busy` carries a suggested wait in `details.retry_after_s`,\nin seconds, also sent as the `Retry-After` header; a remux is\nnever refused for capacity.\n",
             "headers": {
               "Retry-After": {
                 "description": "Suggested wait before retrying, in seconds.",
@@ -3874,7 +5357,7 @@
           "name": "key",
           "in": "path",
           "required": true,
-          "description": "The preference: `subtitle-style`, `appearance`\n(`{\"version\": 1, \"scheme\": \"ocean\"}`, room for more appearance settings\nin the same document), `audio-language` or\n`subtitle-language` (`{\"version\": 1, \"language\": \"en\"}`), or `playback`,\nthe playback document. The user settings registry names\n(`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;\nsee `listUserSettings`) are accepted as aliases. Any other key answers 404\n`unknown_preference`.\n\n`playback` is one document for the playback settings:\n`{\"version\": 1, \"audio\": {\"language\": \"ja\"}, \"subtitles\": {\"mode\": \"foreign_only\", \"language\": \"en\"}, \"autoplay_next_episode\": true}`.\nIt is opaque except for the three fields moss reads when it picks\ntracks for playback: `audio.language`, `subtitles.mode` and\n`subtitles.language`. Those are the only fields moss acts on. Every\nother field, including `autoplay_next_episode`, is read by clients, not\nmoss. Each field is optional.\n- `audio.language` and `subtitles.language`: an ISO 639 code, or\n  `original`, the language of the file's default audio track (no\n  language when the file has none).\n- `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the\n  chosen audio is not in `subtitles.language`; with no language they\n  stay off) or `always`.\nPlayback takes the request's own `preferences` first, then this\ndocument field by field, then the older `audio-language` and\n`subtitle-language` keys for a language the document leaves out, then\nthe server defaults. A document moss cannot read (not an object, a\nfield of the wrong type or value, or no `version` of at least 1) is\nignored by playback, which uses the next source instead.\n",
+          "description": "The preference: `subtitle-style`, `appearance`\n(`{\"version\": 1, \"scheme\": \"ocean\"}`, room for more appearance settings\nin the same document), `audio-language` or\n`subtitle-language` (`{\"version\": 1, \"language\": \"en\"}`), or `playback`,\nthe playback document, or `item-subtitle-{item_id}` for a per-item subtitle choice\n(up to 256 bytes; item IDs contain letters, digits, underscores or hyphens).\n`series-playback-{series_id}` stores per-user series defaults (up to 256 bytes),\nfor example `{\"version\":1,\"audioLanguage\":\"ja\",\"subtitleLanguage\":\"en\"}`.\nBoth language fields are optional. They override the account defaults for that\nseries; a subtitle language enables subtitles for its episodes. Explicit\nplayback request choices take precedence. The user settings registry names\n(`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;\nsee `listUserSettings`) are accepted as aliases. Any other key answers 404\n`unknown_preference`.\n\n`playback` is one document for the playback settings:\n`{\"version\": 1, \"audio\": {\"language\": \"ja\"}, \"subtitles\": {\"mode\": \"foreign_only\", \"language\": \"en\"}, \"autoplay_next_episode\": true}`.\nIt is opaque except for the three fields kownip reads when it picks\ntracks for playback: `audio.language`, `subtitles.mode` and\n`subtitles.language`. Those are the only fields kownip acts on. Every\nother field, including `autoplay_next_episode`, is read by clients, not\nkownip. Each field is optional.\n- `audio.language` and `subtitles.language`: an ISO 639 code, or\n  `original`, the language of the file's default audio track (no\n  language when the file has none).\n- `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the\n  chosen audio is not in `subtitles.language`; with no language they\n  stay off) or `always`.\nPlayback takes the request's own `preferences` first, then this\ndocument field by field, then the older `audio-language` and\n`subtitle-language` keys for a language the document leaves out, then\nthe server defaults. A document kownip cannot read (not an object, a\nfield of the wrong type or value, or no `version` of at least 1) is\nignored by playback, which uses the next source instead.\n",
           "schema": {
             "type": "string",
             "examples": [
@@ -3889,7 +5372,7 @@
       "get": {
         "operationId": "getPreference",
         "summary": "Get one of the signed-in user's preferences",
-        "description": "The document the user saved under `key`, so it follows them to any\ndevice. moss returns it as it was saved and does not read inside it.\n",
+        "description": "The document the user saved under `key`, so it follows them to any\ndevice. kownip returns it as it was saved and does not read inside it.\n",
         "tags": [
           "admin",
           "user"
@@ -3931,7 +5414,7 @@
       "put": {
         "operationId": "putPreference",
         "summary": "Save one of the signed-in user's preferences",
-        "description": "Replaces what was stored. `value` must be a JSON object with a\nwhole-number `version` of at least 1, and no larger than 8 KiB for\n`subtitle-style` and `playback`, 2 KiB for `appearance`, and 64 bytes\nfor the language keys. moss checks only that; the client that owns the\ndocument defines the rest, so the shape can change without a moss\nrelease. The fields of `playback` that moss reads are described on the\n`key` parameter; moss does not check their values when it stores them,\nand playback ignores a document whose fields it cannot use.\n",
+        "description": "Replaces what was stored. `value` must be a JSON object with a\nwhole-number `version` of at least 1, and no larger than 8 KiB for\n`subtitle-style` and `playback`, 2 KiB for `appearance`, and 64 bytes\nfor the language keys, and 256 bytes for an `item-subtitle-{item_id}` or `series-playback-{series_id}` key. kownip checks only that; the client that owns the\ndocument defines the rest, so the shape can change without a kownip\nrelease. The fields of `playback` that kownip reads are described on the\n`key` parameter; kownip does not check their values when it stores them,\nand playback ignores a document whose fields it cannot use.\n",
         "tags": [
           "admin",
           "user"
@@ -4230,7 +5713,7 @@
       "post": {
         "operationId": "setup",
         "summary": "Create the first administrator",
-        "description": "Needs the setup code moss logs at startup while no user exists, or\n`KOWNIP_ACCOUNTS_SETUP_CODE` when set. Creates an admin and signs them in like\n`login` (token and cookie). Works from any address: the code is the\nguard. Once any user exists it answers 409.\n",
+        "description": "Open to any client while no user exists: the first request creates an\nadmin and signs them in like `login` (token and cookie). Two requests\nat the same time create one admin; the other answers 409. Once any user\nexists it answers 409.\n",
         "tags": [
           "admin",
           "user"
@@ -4243,16 +5726,11 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "setup_code",
                   "username",
                   "display_name",
                   "password"
                 ],
                 "properties": {
-                  "setup_code": {
-                    "type": "string",
-                    "format": "password"
-                  },
                   "username": {
                     "type": "string"
                   },
@@ -4281,16 +5759,6 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
-          },
-          "403": {
-            "description": "The setup code is wrong (`invalid_setup_code`).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
           },
           "409": {
             "description": "A user already exists (`already_set_up`).",
@@ -5269,6 +6737,26 @@
           }
         }
       },
+      "FormatNameTaken": {
+        "description": "Another custom format has that name (`format_name_taken`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ProfileNameTaken": {
+        "description": "Another profile has that name (`profile_name_taken`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "RoleNameTaken": {
         "description": "Another role has that name (`role_name_taken`).",
         "content": {
@@ -5663,6 +7151,7 @@
           "storage_type",
           "root_path",
           "scan_interval_s",
+          "scan_schedule",
           "created_at",
           "can_delete_files",
           "auto_metadata"
@@ -5692,7 +7181,11 @@
           },
           "scan_interval_s": {
             "type": "integer",
-            "description": "Seconds between periodic scans; 0 means manual only."
+            "description": "Seconds between periodic scans; 0 means manual only, or a cron schedule (see `scan_schedule`)."
+          },
+          "scan_schedule": {
+            "type": "string",
+            "description": "When the library is scanned on its own: an interval such as `6h0m0s`, a cron\nschedule such as `0 3 * * *` (in the server time zone), or `manual`.\n"
           },
           "last_scan_at": {
             "type": "string",
@@ -5787,12 +7280,15 @@
             "description": "Absolute path to an existing directory."
           },
           "scan_interval_s": {
-            "description": "Left out, the library gets the server's default for new libraries\n(`KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL`, manual unless an admin changed it).\nSent as 0, it gets manual scans whatever the default is.\n",
+            "description": "Left out, the library gets the server's default for new libraries\n(`KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE`, manual unless an admin changed it).\nSent as 0, it gets manual scans whatever the default is. `scan_schedule` wins if both are sent.\n",
             "allOf": [
               {
                 "$ref": "#/components/schemas/ScanInterval"
               }
             ]
+          },
+          "scan_schedule": {
+            "$ref": "#/components/schemas/ScanSchedule"
           }
         }
       },
@@ -5845,6 +7341,9 @@
                 "$ref": "#/components/schemas/ScanInterval"
               }
             ]
+          },
+          "scan_schedule": {
+            "$ref": "#/components/schemas/ScanSchedule"
           }
         }
       },
@@ -6067,10 +7566,23 @@
           "scan_interval_s": {
             "$ref": "#/components/schemas/ScanInterval"
           },
+          "scan_schedule": {
+            "$ref": "#/components/schemas/ScanSchedule"
+          },
           "auto_metadata": {
             "type": "boolean"
           }
         }
+      },
+      "ScanSchedule": {
+        "type": "string",
+        "description": "When a library is scanned on its own: an interval of 1m to 365 days such as `6h`,\na standard 5-field cron schedule such as `0 3 * * *` or a shortcut (`@hourly`,\n`@daily`, `@midnight`, `@weekly`, `@monthly`, `@yearly`, `@annually`), or `manual`.\nCron runs in the server time zone (`KOWNIP_SERVER_TIMEZONE`). A cron time that kownip\nmissed is skipped. Libraries on one schedule start a few minutes apart. An invalid\ntext is refused with 400 `invalid_scan_schedule` and a message.\n",
+        "examples": [
+          "6h",
+          "0 3 * * *",
+          "@daily",
+          "manual"
+        ]
       },
       "ScanInterval": {
         "type": "integer",
@@ -6139,7 +7651,7 @@
           },
           "created_by": {
             "type": "string",
-            "description": "The user id that started the job. Omitted when moss started it."
+            "description": "The user id that started the job. Omitted when kownip started it."
           },
           "created_at": {
             "type": "string",
@@ -6588,7 +8100,7 @@
       },
       "Config": {
         "type": "object",
-        "description": "The server settings, ordered as moss lists them. The set of keys can\ngrow; read the list, do not hard-code it.\n",
+        "description": "The server settings, ordered as kownip lists them. The set of keys can\ngrow; read the list, do not hard-code it.\n",
         "required": [
           "items"
         ],
@@ -6645,6 +8157,7 @@
               "integer",
               "string",
               "duration",
+              "schedule",
               "enum",
               "path",
               "secret"
@@ -6669,6 +8182,7 @@
           "source": {
             "type": "string",
             "enum": [
+              "file",
               "stored",
               "env",
               "default"
@@ -6676,7 +8190,7 @@
             "description": "Which layer supplied the value in effect."
           },
           "default": {
-            "description": "The value used when neither `stored` nor `env` supplies one. Absent when the default is computed.",
+            "description": "The value used when none of `file`, `stored` and `env` supplies one. Absent when the default is computed.",
             "oneOf": [
               {
                 "type": "integer"
@@ -6696,7 +8210,7 @@
           },
           "restart_required": {
             "type": "boolean",
-            "description": "The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `KOWNIP_TRANSCODE_WORK_DIR` until the next start; false for every other key today."
+            "description": "The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `KOWNIP_TRANSCODE_WORK_DIR` while the value in effect differs from the one the process started with (it goes false again if the value is changed back); false for every other key today."
           },
           "minimum": {
             "type": "integer",
@@ -6785,6 +8299,13 @@
               "null"
             ],
             "description": "Job log lines older than this are deleted, as a duration such as `168h`; never longer than the job age."
+          },
+          "KOWNIP_METADATA_CHANGES_SCHEDULE": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When kownip asks the metadata provider which titles changed and refreshes them, as an interval such as `24h` (at least `1m`) or a cron schedule such as `0 3 * * *`. An interval also runs at start when overdue; a missed cron time is skipped."
           },
           "KOWNIP_METADATA_TMDB_RATE": {
             "type": [
@@ -6912,20 +8433,48 @@
             ],
             "description": "The name of this server, shown on the admin dashboard. Empty for none."
           },
-          "KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL": {
+          "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The scan schedule a new library gets when its create request leaves `scan_schedule` and `scan_interval_s` out, as an interval, a cron schedule or `manual`. Existing libraries keep theirs."
+          },
+          "KOWNIP_SERVER_TIMEZONE": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The time zone cron schedules run in, as an IANA name such as `Europe/London`. Empty uses the host's zone."
+          },
+          "KOWNIP_METADATA_PROVIDER": {
             "type": [
               "string",
               "null"
             ],
             "enum": [
-              "manual",
-              "15m",
-              "1h",
-              "6h",
-              "24h",
+              "tmdb",
+              "tvdb",
+              "hybrid",
               null
             ],
-            "description": "The scan interval a new library gets when its create request leaves `scan_interval_s` out. Existing libraries keep theirs."
+            "description": "The metadata server. `tmdb` matches movies and series at TMDB; `tvdb`\nmatches both at TVDB; `hybrid` matches movies at TMDB and series at\nTVDB. Applies to the next refresh and the next online search; titles\nalready described keep their metadata until refreshed. Default `tmdb`.\n"
+          },
+          "KOWNIP_METADATA_TMDB_API_KEY": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 512,
+            "description": "Your own TMDB API key (a v3 key or a v4 read token). `null` removes it. Never returned."
+          },
+          "KOWNIP_METADATA_TVDB_API_KEY": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 512,
+            "description": "Your TVDB v4 project API key. `null` removes it. Never returned."
           }
         }
       },
@@ -7037,7 +8586,7 @@
           },
           "changed": {
             "type": "integer",
-            "description": "Timed refresh only, titles the provider's changes feed named that moss holds."
+            "description": "Timed refresh only, titles the provider's changes feed named that kownip holds."
           },
           "failed": {
             "type": "integer",
@@ -7141,6 +8690,10 @@
           },
           "burn_subtitle": {
             "type": "integer"
+          },
+          "encoder": {
+            "type": "string",
+            "description": "On a transcode start: the hardware backend the stream encodes with. Omitted for software."
           },
           "duration_ms": {
             "type": "integer",
@@ -7291,7 +8844,7 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "More kinds may be added; skip hits of kinds you do not know.\n`setting` hits are entries of the user settings registry: `id` is the\nsetting's `name`.\n",
+            "description": "More kinds may be added; skip hits of kinds you do not know.\n`setting` hits are entries of the user settings registry\n(`user.settings.*`) or, for an administrator, the server settings\nregistry (`admin.settings.*`): `id` is the setting's `name`.\n",
             "examples": [
               "movie",
               "series",
@@ -7391,7 +8944,8 @@
           "name": {
             "type": "string",
             "examples": [
-              "tmdb"
+              "tmdb",
+              "tvdb"
             ]
           },
           "ok": {
@@ -7973,6 +9527,73 @@
           }
         ]
       },
+      "Credit": {
+        "type": "object",
+        "required": [
+          "provider",
+          "provider_id",
+          "credit_id",
+          "name",
+          "original_name",
+          "gender",
+          "known_for_department",
+          "popularity",
+          "profile_path",
+          "character",
+          "department",
+          "job",
+          "order",
+          "episode_count"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "provider_id": {
+            "type": "string"
+          },
+          "credit_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "original_name": {
+            "type": "string"
+          },
+          "gender": {
+            "type": "integer"
+          },
+          "known_for_department": {
+            "type": "string"
+          },
+          "popularity": {
+            "type": "number"
+          },
+          "profile_path": {
+            "type": "string",
+            "description": "A provider path: for `tmdb` relative to its image host; for `tvdb` an absolute URL."
+          },
+          "character": {
+            "type": "string"
+          },
+          "department": {
+            "type": "string"
+          },
+          "job": {
+            "type": "string"
+          },
+          "order": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "episode_count": {
+            "type": "integer"
+          }
+        }
+      },
       "Movie": {
         "type": "object",
         "required": [
@@ -8003,6 +9624,20 @@
           "files"
         ],
         "properties": {
+          "cast": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/Credit"
+            }
+          },
+          "crew": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/Credit"
+            }
+          },
           "id": {
             "type": "string"
           },
@@ -8088,6 +9723,10 @@
           },
           "backdrop_url": {
             "type": "string"
+          },
+          "logo_url": {
+            "type": "string",
+            "description": "Transparent title logo, when available."
           },
           "added_at": {
             "type": "string",
@@ -8178,6 +9817,20 @@
           "updated_at"
         ],
         "properties": {
+          "cast": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/Credit"
+            }
+          },
+          "crew": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/Credit"
+            }
+          },
           "id": {
             "type": "string"
           },
@@ -8238,6 +9891,20 @@
           "seasons"
         ],
         "properties": {
+          "cast": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/Credit"
+            }
+          },
+          "crew": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/Credit"
+            }
+          },
           "id": {
             "type": "string"
           },
@@ -8313,6 +9980,10 @@
           "backdrop_url": {
             "type": "string"
           },
+          "logo_url": {
+            "type": "string",
+            "description": "Transparent title logo, when available."
+          },
           "added_at": {
             "type": "string",
             "format": "date-time"
@@ -8330,27 +10001,68 @@
           }
         }
       },
-      "EpisodeListItem": {
+      "SeriesSeasonItem": {
         "type": "object",
         "required": [
-          "id",
-          "season_id",
-          "series_id",
           "number",
           "title",
-          "match_status",
-          "playable",
-          "added_at"
+          "episode_count",
+          "available_count"
         ],
         "properties": {
           "id": {
+            "type": "string",
+            "description": "Present when the library holds the season."
+          },
+          "number": {
+            "type": "integer"
+          },
+          "title": {
             "type": "string"
+          },
+          "overview": {
+            "type": "string"
+          },
+          "air_date": {
+            "type": "string"
+          },
+          "poster_url": {
+            "type": "string"
+          },
+          "episode_count": {
+            "type": "integer",
+            "description": "Episodes owned or listed by the provider."
+          },
+          "available_count": {
+            "type": "integer",
+            "description": "Episodes with at least one file."
+          }
+        }
+      },
+      "SeriesEpisodeItem": {
+        "type": "object",
+        "required": [
+          "series_id",
+          "season_number",
+          "number",
+          "title",
+          "availability",
+          "playable",
+          "files"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Absent unless the library holds the episode."
           },
           "season_id": {
             "type": "string"
           },
           "series_id": {
             "type": "string"
+          },
+          "season_number": {
+            "type": "integer"
           },
           "number": {
             "type": "integer"
@@ -8370,6 +10082,15 @@
           "runtime_s": {
             "type": "integer"
           },
+          "availability": {
+            "type": "string",
+            "enum": [
+              "available",
+              "missing",
+              "unaired"
+            ],
+            "description": "`available` has a file; `missing` has aired (or is owned without a file) and has none; `unaired` is listed with a future or unknown date.\n"
+          },
           "match_status": {
             "type": "string"
           },
@@ -8378,6 +10099,12 @@
           },
           "playable": {
             "type": "boolean"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VideoFile"
+            }
           },
           "added_at": {
             "type": "string",
@@ -8404,6 +10131,20 @@
           "files"
         ],
         "properties": {
+          "cast": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/Credit"
+            }
+          },
+          "crew": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/Credit"
+            }
+          },
           "id": {
             "type": "string"
           },
@@ -8507,12 +10248,14 @@
           "max_width": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 16384
+            "maximum": 16384,
+            "description": "The widest picture the client can decode; 0 or absent means no\nlimit. Treated as a hard limit, like `video_codecs`: a selected\nvideo wider than this is downscaled by a transcode\n(`transcode_reason: resolution`), and if no transcode is\navailable the start is refused with `cannot_play`.\n"
           },
           "max_height": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 16384
+            "maximum": 16384,
+            "description": "The tallest picture the client can decode. Same rules as `max_width`."
           },
           "subtitle_formats": {
             "type": "array",
@@ -8564,7 +10307,7 @@
           },
           "file_id": {
             "type": "string",
-            "description": "A specific file of the item. Omit to let moss choose."
+            "description": "A specific file of the item. Omit to let kownip choose."
           },
           "quality": {
             "type": "string",
@@ -8576,6 +10319,11 @@
             ],
             "default": "original",
             "description": "`original` plays the file as it is (remux) and transcodes only when\nthe client cannot play it. A preset forces a transcode capped at\nthat height and a matching bitrate. Unknown values, including\n`auto`, are rejected with `invalid_quality`. When the server has\ntranscoding disabled, selection behaves as it did before this\nfield existed.\n"
+          },
+          "subtitle_track": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Select a specific subtitle track by its per-file `Track.number`,\noverriding subtitle language and mode preferences. An unknown track\nor a non-subtitle track is rejected with `invalid_subtitle`. Cannot\nbe combined with `burn_subtitle`.\n"
           },
           "burn_subtitle": {
             "type": "integer",
@@ -8651,9 +10399,30 @@
           "unavailable",
           "resume_position_ms",
           "next_episode",
-          "mode"
+          "mode",
+          "processing"
         ],
         "properties": {
+          "processing": {
+            "type": "object",
+            "description": "Processing of selected tracks; a field is omitted when no track of that type is selected.",
+            "properties": {
+              "video": {
+                "type": "string",
+                "enum": [
+                  "remux",
+                  "transcode"
+                ]
+              },
+              "audio": {
+                "type": "string",
+                "enum": [
+                  "remux",
+                  "transcode"
+                ]
+              }
+            }
+          },
           "mode": {
             "type": "string",
             "enum": [
@@ -8666,10 +10435,11 @@
             "type": "string",
             "enum": [
               "codec_unsupported",
+              "resolution",
               "quality",
               "burn_subtitle"
             ],
-            "description": "Why moss chose to transcode. Present only when `mode` is\n`transcode`. `burn_subtitle` wins over `quality` when both are\nrequested.\n"
+            "description": "Why kownip chose to transcode. Present only when `mode` is\n`transcode`. `codec_unsupported`: a selected track's codec is\noutside the client's profile. `resolution`: only the video's size\nis over the profile's `max_width` or `max_height`; a codec problem\non any track reports `codec_unsupported` instead. `burn_subtitle`\nwins over `quality` when both are requested.\n"
           },
           "url": {
             "type": "string",
@@ -8718,7 +10488,7 @@
             }
           },
           "subtitle": {
-            "description": "The chosen subtitle track as a file the client renders itself:\n`format: ass` is a complete .ass document for libass (ASS and SSA\ntracks in Matroska or WebM), `format: pgs` is a raw .sup stream\nfor a bitmap renderer (PGS tracks in Matroska). Otherwise null,\nso a client that cannot render a format ignores the object. It\nis also null for a track burned into the picture (`transcode_reason: burn_subtitle`).\nA transcoded stream with a selected text track keeps its document:\nit is served from the source file, next to the manifest.\n",
+            "description": "The chosen subtitle track as a file the client renders itself:\n`format: ass` is a complete .ass document for libass (ASS and SSA\ntracks in Matroska or WebM), `format: vtt` is a complete WebVTT\ndocument (SRT and WebVTT tracks in Matroska or WebM), and\n`format: pgs` is a raw .sup stream for a bitmap renderer (PGS\ntracks in Matroska). Otherwise null,\nso a client that cannot render a format ignores the object. It\nis also null for a track burned into the picture (`transcode_reason: burn_subtitle`).\nA transcoded stream with a selected text track keeps its document:\nit is served from the source file.\n",
             "oneOf": [
               {
                 "type": "null"
@@ -8739,7 +10509,8 @@
                     "type": "string",
                     "enum": [
                       "ass",
-                      "pgs"
+                      "pgs",
+                      "vtt"
                     ]
                   },
                   "codec": {
@@ -8794,7 +10565,7 @@
           },
           "version": {
             "type": "string",
-            "description": "The moss build version, or `dev`."
+            "description": "The kownip build version, or `dev`."
           },
           "spec_version": {
             "type": "string",
@@ -9097,6 +10868,1296 @@
           }
         }
       },
+      "TranscodeHardware": {
+        "description": "Body of `getTranscodeHardware`.",
+        "type": "object",
+        "required": [
+          "enabled",
+          "active",
+          "backends"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Transcoding is on."
+          },
+          "active": {
+            "type": "string",
+            "description": "The backend new streams use; empty means software."
+          },
+          "backends": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TranscodeBackend"
+            }
+          }
+        }
+      },
+      "TranscodeBackend": {
+        "type": "object",
+        "required": [
+          "name",
+          "usable",
+          "experimental",
+          "codecs",
+          "speed",
+          "first_segment"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "videotoolbox, qsv, vaapi, nvenc, amf, rkmpp, v4l2m2m or software."
+          },
+          "usable": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it is not usable. Omitted when it is."
+          },
+          "detail": {
+            "type": "string",
+            "description": "The tail of ffmpeg's error output."
+          },
+          "experimental": {
+            "type": "boolean",
+            "description": "Not verified on real hardware by the project."
+          },
+          "codecs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Output codecs that passed the probe."
+          },
+          "speed": {
+            "type": "number",
+            "description": "Video seconds per wall second at 1080p."
+          },
+          "first_segment": {
+            "type": "number",
+            "description": "Seconds to the first segment."
+          }
+        }
+      },
+      "Schedules": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Schedule"
+            }
+          }
+        }
+      },
+      "Schedule": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "scope",
+          "schedule",
+          "cadence_s",
+          "last_run",
+          "next_run",
+          "runs_as_task"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Timer id, or the library id for a scan."
+          },
+          "label": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "server",
+              "library"
+            ]
+          },
+          "library_id": {
+            "type": "string",
+            "description": "Set when scope is library."
+          },
+          "schedule": {
+            "type": "string",
+            "description": "The schedule as text: an interval such as `6h0m0s`, a cron schedule, or `manual`."
+          },
+          "cadence_s": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Period in seconds; null for a cron schedule or manual."
+          },
+          "last_run": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "next_run": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "next_run_reason": {
+            "type": "string",
+            "description": "Why next_run has this value. May be absent."
+          },
+          "runs_as_task": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SizeLimits": {
+        "description": "Size limits in MB per minute of runtime.",
+        "type": "object",
+        "required": [
+          "min",
+          "preferred",
+          "max"
+        ],
+        "properties": {
+          "min": {
+            "type": "number",
+            "minimum": 0,
+            "description": "0 means no minimum."
+          },
+          "preferred": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "The size that ranks first among equal releases. Null for none."
+          },
+          "max": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Null means no maximum."
+          }
+        }
+      },
+      "Quality": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "title",
+          "limits",
+          "defaults",
+          "customized"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Stable key, for example `webdl-1080p`."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name, for example `WEBDL-1080p`."
+          },
+          "title": {
+            "type": "string",
+            "description": "The title for file naming: the one the administrator set, or the name."
+          },
+          "limits": {
+            "$ref": "#/components/schemas/SizeLimits"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/SizeLimits"
+          },
+          "customized": {
+            "type": "boolean"
+          }
+        }
+      },
+      "QualityProfileItem": {
+        "description": "One step of a profile. A step with one quality has no `name`; a group\nhas a name, and its qualities rank the same.\n",
+        "type": "object",
+        "required": [
+          "qualities",
+          "allowed"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "qualities": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "description": "A quality key."
+            }
+          },
+          "allowed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "FormatScore": {
+        "type": "object",
+        "required": [
+          "format",
+          "score"
+        ],
+        "properties": {
+          "format": {
+            "type": "string",
+            "description": "The custom format id."
+          },
+          "score": {
+            "type": "integer",
+            "minimum": -1000000,
+            "maximum": 1000000
+          }
+        }
+      },
+      "FormatScores": {
+        "description": "Limits on the sum of the scores of the custom formats a release\nmatches.\n",
+        "type": "object",
+        "required": [
+          "min",
+          "cutoff",
+          "min_upgrade"
+        ],
+        "properties": {
+          "min": {
+            "type": "integer",
+            "description": "A release below this score is refused."
+          },
+          "cutoff": {
+            "type": "integer",
+            "description": "A file at or above this score is not upgraded. 0 means no cutoff."
+          },
+          "min_upgrade": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "An upgrade must raise the score by at least this much."
+          }
+        }
+      },
+      "QualityProfileInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "items",
+          "cutoff",
+          "upgrade_allowed"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "items": {
+            "description": "The steps, worst first.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/QualityProfileItem"
+            }
+          },
+          "cutoff": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The index of the item that is good enough. It must be an allowed item."
+          },
+          "upgrade_allowed": {
+            "type": "boolean"
+          },
+          "formats": {
+            "$ref": "#/components/schemas/FormatScores"
+          },
+          "scores": {
+            "description": "The score each custom format adds when a release matches it. A\nformat with no entry adds nothing. At most one entry per format;\neach score is between -1000000 and 1000000.\n",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormatScore"
+            }
+          },
+          "sizes": {
+            "description": "Size limits for single qualities. An entry replaces the global\nlimits of that quality for this profile only; a quality with no\nentry uses the global limits. Each quality must be in one of the\nprofile's items and appear once, and the numbers follow the same\nrules as `setQualityLimits`. Absent means none.\n",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QualityProfileSize"
+            }
+          }
+        }
+      },
+      "QualityProfileSize": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SizeLimits"
+          },
+          {
+            "type": "object",
+            "required": [
+              "quality"
+            ],
+            "properties": {
+              "quality": {
+                "type": "string",
+                "description": "A quality key. It must be in one of the profile's items. A group name is not accepted."
+              }
+            }
+          }
+        ]
+      },
+      "QualityProfile": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/QualityProfileInput"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "formats",
+              "scores",
+              "sizes",
+              "created_at",
+              "updated_at"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        ]
+      },
+      "ConditionFlags": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "A name for the person who edits the format. It has no effect on a match. Empty or absent means no name."
+          },
+          "negate": {
+            "type": "boolean",
+            "default": false,
+            "description": "Flip the result of the test."
+          },
+          "required": {
+            "type": "boolean",
+            "default": false,
+            "description": "The group of this type matches only if this condition matches."
+          }
+        }
+      },
+      "TitleCondition": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ConditionFlags"
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "pattern"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "title"
+                ]
+              },
+              "pattern": {
+                "type": "string",
+                "maxLength": 500,
+                "description": "A regular expression on the whole release name. Case does not matter. No look-around or back-references."
+              }
+            }
+          }
+        ]
+      },
+      "GroupCondition": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ConditionFlags"
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "pattern"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "group"
+                ]
+              },
+              "pattern": {
+                "type": "string",
+                "maxLength": 500,
+                "description": "A regular expression on the release group."
+              }
+            }
+          }
+        ]
+      },
+      "EditionCondition": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ConditionFlags"
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "pattern"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "edition"
+                ]
+              },
+              "pattern": {
+                "type": "string",
+                "maxLength": 500,
+                "description": "A regular expression on the edition words."
+              }
+            }
+          }
+        ]
+      },
+      "LanguageCondition": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ConditionFlags"
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "value"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "language"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "description": "A language name, for example `French`. Case does not matter."
+              }
+            }
+          }
+        ]
+      },
+      "SourceCondition": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ConditionFlags"
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "value"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "source"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "enum": [
+                  "unknown",
+                  "cam",
+                  "telesync",
+                  "telecine",
+                  "workprint",
+                  "screener",
+                  "regional",
+                  "sdtv",
+                  "hdtv",
+                  "dvd",
+                  "web-dl",
+                  "webrip",
+                  "bluray"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "ResolutionCondition": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ConditionFlags"
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "value"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "resolution"
+                ]
+              },
+              "value": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Vertical resolution, for example 1080."
+              }
+            }
+          }
+        ]
+      },
+      "ModifierCondition": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ConditionFlags"
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "value"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "modifier"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "remux",
+                  "br-disk",
+                  "dvd-r",
+                  "raw-hd"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "SizeCondition": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ConditionFlags"
+          },
+          {
+            "type": "object",
+            "description": "A release of unknown size does not match. At least one bound is needed.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "size"
+                ]
+              },
+              "min_gb": {
+                "type": "number",
+                "minimum": 0
+              },
+              "max_gb": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          }
+        ]
+      },
+      "YearCondition": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ConditionFlags"
+          },
+          {
+            "type": "object",
+            "description": "A name with no year does not match. At least one bound is needed.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "year"
+                ]
+              },
+              "min": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "max": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        ]
+      },
+      "IndexerFlagCondition": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ConditionFlags"
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "value"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "indexer_flag"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "description": "A flag the indexer set, for example `freeleech`. Case does not matter."
+              }
+            }
+          }
+        ]
+      },
+      "ReleaseTypeCondition": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ConditionFlags"
+          },
+          {
+            "type": "object",
+            "required": [
+              "type",
+              "value"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "release_type"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "enum": [
+                  "single_episode",
+                  "multi_episode",
+                  "season_pack"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "FormatCondition": {
+        "description": "One test on a release. The format matches when every type group\nmatches. In a group, no `required` condition may fail and at least one\ncondition must match (after `negate`).\n",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TitleCondition"
+          },
+          {
+            "$ref": "#/components/schemas/GroupCondition"
+          },
+          {
+            "$ref": "#/components/schemas/EditionCondition"
+          },
+          {
+            "$ref": "#/components/schemas/LanguageCondition"
+          },
+          {
+            "$ref": "#/components/schemas/SourceCondition"
+          },
+          {
+            "$ref": "#/components/schemas/ResolutionCondition"
+          },
+          {
+            "$ref": "#/components/schemas/ModifierCondition"
+          },
+          {
+            "$ref": "#/components/schemas/SizeCondition"
+          },
+          {
+            "$ref": "#/components/schemas/YearCondition"
+          },
+          {
+            "$ref": "#/components/schemas/IndexerFlagCondition"
+          },
+          {
+            "$ref": "#/components/schemas/ReleaseTypeCondition"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "title": "#/components/schemas/TitleCondition",
+            "group": "#/components/schemas/GroupCondition",
+            "edition": "#/components/schemas/EditionCondition",
+            "language": "#/components/schemas/LanguageCondition",
+            "source": "#/components/schemas/SourceCondition",
+            "resolution": "#/components/schemas/ResolutionCondition",
+            "modifier": "#/components/schemas/ModifierCondition",
+            "size": "#/components/schemas/SizeCondition",
+            "year": "#/components/schemas/YearCondition",
+            "indexer_flag": "#/components/schemas/IndexerFlagCondition",
+            "release_type": "#/components/schemas/ReleaseTypeCondition"
+          }
+        }
+      },
+      "NamingConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "replace_illegal": {
+            "type": "boolean",
+            "description": "Replace illegal characters (on) or remove them (off)."
+          },
+          "colon": {
+            "description": "How a `:` in a title is replaced: `delete`, `dash`, `space_dash`,\n`space_dash_space`, `smart` (`: ` becomes ` - `, then `:` becomes\n`-`), or `{\"custom\": \"text\"}`.\n",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "delete",
+                  "dash",
+                  "space_dash",
+                  "space_dash_space",
+                  "smart"
+                ]
+              },
+              {
+                "type": "object",
+                "required": [
+                  "custom"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "custom": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          },
+          "multi_episode": {
+            "type": "string",
+            "enum": [
+              "extend",
+              "duplicate",
+              "repeat",
+              "scene",
+              "range",
+              "prefixed_range"
+            ]
+          },
+          "movie_file": {
+            "type": "string"
+          },
+          "movie_folder": {
+            "type": "string"
+          },
+          "standard_episode": {
+            "type": "string"
+          },
+          "daily_episode": {
+            "type": "string"
+          },
+          "anime_episode": {
+            "type": "string"
+          },
+          "series_folder": {
+            "type": "string"
+          },
+          "season_folder": {
+            "type": "string"
+          },
+          "specials_folder": {
+            "type": "string"
+          },
+          "movie_default_group": {
+            "type": "string",
+            "description": "What a bare `{Release Group}` renders in a movie name when the file has no group."
+          },
+          "episode_default_group": {
+            "type": "string",
+            "description": "The same for episode names."
+          }
+        }
+      },
+      "NamingSettings": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/NamingConfig"
+          },
+          {
+            "type": "object",
+            "required": [
+              "tokens"
+            ],
+            "properties": {
+              "tokens": {
+                "type": "object",
+                "required": [
+                  "movie_file",
+                  "movie_folder",
+                  "episode_file",
+                  "series_folder",
+                  "season_folder"
+                ],
+                "properties": {
+                  "movie_file": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "movie_folder": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "episode_file": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "series_folder": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "season_folder": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "NamingTest": {
+        "type": "object",
+        "properties": {
+          "movie_file": {
+            "type": "string"
+          },
+          "movie_folder": {
+            "type": "string"
+          },
+          "episode_file": {
+            "type": "string"
+          },
+          "series_folder": {
+            "type": "string"
+          },
+          "season_folder": {
+            "type": "string"
+          }
+        }
+      },
+      "RenameItem": {
+        "type": "object",
+        "required": [
+          "file_id",
+          "from",
+          "to",
+          "status",
+          "extras"
+        ],
+        "properties": {
+          "file_id": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string",
+            "description": "The path now",
+            "relative to the library root.": null
+          },
+          "to": {
+            "type": "string",
+            "description": "The path after",
+            "relative to the library root.": null
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "move",
+              "unchanged",
+              "collision",
+              "too_long",
+              "missing_metadata",
+              "unsafe"
+            ]
+          },
+          "extras": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "from",
+                "to"
+              ],
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "RenamePreview": {
+        "type": "object",
+        "required": [
+          "plan_id",
+          "library_id",
+          "folders",
+          "counts",
+          "items"
+        ],
+        "properties": {
+          "plan_id": {
+            "type": "string"
+          },
+          "library_id": {
+            "type": "string"
+          },
+          "folders": {
+            "type": "boolean"
+          },
+          "counts": {
+            "type": "object",
+            "required": [
+              "move",
+              "unchanged",
+              "collision",
+              "too_long",
+              "missing_metadata",
+              "unsafe"
+            ],
+            "properties": {
+              "move": {
+                "type": "integer"
+              },
+              "unchanged": {
+                "type": "integer"
+              },
+              "collision": {
+                "type": "integer"
+              },
+              "too_long": {
+                "type": "integer"
+              },
+              "missing_metadata": {
+                "type": "integer"
+              },
+              "unsafe": {
+                "type": "integer"
+              }
+            }
+          },
+          "items": {
+            "type": "array",
+            "description": "Every file that is not already named right.",
+            "items": {
+              "$ref": "#/components/schemas/RenameItem"
+            }
+          }
+        }
+      },
+      "RenameResult": {
+        "type": "object",
+        "required": [
+          "moved",
+          "changed",
+          "failed",
+          "results"
+        ],
+        "properties": {
+          "moved": {
+            "type": "integer"
+          },
+          "changed": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "file_id",
+                "from",
+                "to",
+                "result"
+              ],
+              "properties": {
+                "file_id": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "result": {
+                  "type": "string",
+                  "enum": [
+                    "moved",
+                    "changed",
+                    "failed"
+                  ]
+                },
+                "error": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "CustomFormatInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "conditions"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "conditions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 40,
+            "items": {
+              "$ref": "#/components/schemas/FormatCondition"
+            }
+          },
+          "include_in_name": {
+            "type": "boolean",
+            "default": false,
+            "description": "Put the format's name in a file name when a release matches it\n(the `{Custom Formats}` token). Sonarr and Radarr call it \"Include\ncustom format when renaming\".\n"
+          }
+        }
+      },
+      "CustomFormat": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CustomFormatInput"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "created_at",
+              "updated_at"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        ]
+      },
+      "CustomFormatTest": {
+        "type": "object",
+        "required": [
+          "parsed",
+          "matches",
+          "draft_matches",
+          "profiles"
+        ],
+        "properties": {
+          "parsed": {
+            "type": "object",
+            "required": [
+              "title",
+              "year",
+              "quality",
+              "source",
+              "resolution",
+              "modifier",
+              "group",
+              "edition",
+              "languages",
+              "release_type"
+            ],
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "year": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "quality": {
+                "type": "string",
+                "description": "A quality key."
+              },
+              "source": {
+                "type": "string"
+              },
+              "resolution": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "modifier": {
+                "type": "string"
+              },
+              "group": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "edition": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "languages": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "release_type": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "single_episode",
+                  "multi_episode",
+                  "season_pack",
+                  null
+                ]
+              }
+            }
+          },
+          "matches": {
+            "description": "The stored formats the name matches.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "draft_matches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the unsaved `format` matches. Null when none was sent."
+          },
+          "profiles": {
+            "description": "What each profile scores the name.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "profile_id",
+                "profile_name",
+                "score",
+                "allowed"
+              ],
+              "properties": {
+                "profile_id": {
+                  "type": "string"
+                },
+                "profile_name": {
+                  "type": "string"
+                },
+                "score": {
+                  "type": "integer"
+                },
+                "allowed": {
+                  "type": "boolean",
+                  "description": "The score reaches the profile's minimum."
+                }
+              }
+            }
+          }
+        }
+      },
       "Streams": {
         "description": "Body of `getStreams`, and the dashboard's `streams` section. `items` is\ncapped at 50; `active` and `transcodes` count every open session.\n",
         "type": "object",
@@ -9176,6 +12237,7 @@
             "type": "string",
             "enum": [
               "codec_unsupported",
+              "resolution",
               "quality",
               "burn_subtitle"
             ],
@@ -9542,7 +12604,7 @@
           },
           "resources": {
             "type": "object",
-            "description": "Process and storage figures. Absent when the whole section cannot\nbe built, which also lists `resources` in `unavailable`. A part\nthat fails alone is omitted and the rest stays: `data_dir` when\nthe data directory's filesystem cannot be read, `library_roots`\nwhen the library list cannot be. CPU usage is not reported: moss\ndoes not sample it.\n",
+            "description": "Process and storage figures. Absent when the whole section cannot\nbe built, which also lists `resources` in `unavailable`. A part\nthat fails alone is omitted and the rest stays: `data_dir` when\nthe data directory's filesystem cannot be read, `library_roots`\nwhen the library list cannot be. CPU usage is not reported: kownip\ndoes not sample it.\n",
             "properties": {
               "memory": {
                 "type": "object",
@@ -9630,7 +12692,7 @@
                 "last_success_at": {
                   "type": "string",
                   "format": "date-time",
-                  "description": "Not reported yet: moss tracks refresh jobs per library, not outcomes per provider."
+                  "description": "Not reported yet: kownip tracks refresh jobs per library, not outcomes per provider."
                 },
                 "last_error": {
                   "type": "string",

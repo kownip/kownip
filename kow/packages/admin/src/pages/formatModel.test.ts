@@ -29,7 +29,7 @@ test('a new condition starts with the first choice of a pick and nothing else', 
 
 test('a format on the wire reads into the editor and writes back the same', () => {
   const wire: CustomFormat = {
-    id: 'f1', name: 'Mixed', created_at: '', updated_at: '',
+    id: 'f1', name: 'Mixed', include_in_name: true, created_at: '', updated_at: '',
     conditions: [
       { type: 'title', pattern: 'remux', required: true, negate: false },
       { type: 'group', pattern: '^grp$', negate: true, required: false },
@@ -50,7 +50,7 @@ test('a format on the wire reads into the editor and writes back the same', () =
   expect(d.conditions[7]).toMatchObject({ min: '2', max: '40.5' })
   expect(d.conditions[8]).toMatchObject({ min: '1', max: '' })
   expect(problemWith(d)).toBeUndefined()
-  expect(toInput(d)).toEqual({ name: 'Mixed', conditions: wire.conditions })
+  expect(toInput(d)).toEqual({ name: 'Mixed', include_in_name: true, conditions: wire.conditions })
 })
 
 test('text is trimmed on the way out and a blank bound is left out', () => {
@@ -175,7 +175,7 @@ test('a format clones with "- Copy"', () => {
 
 test('a format exports as JSON that imports back to the same format', () => {
   const text = exportJson(HDR)
-  expect(JSON.parse(text)).toEqual({ name: 'HDR', conditions: HDR.conditions })
+  expect(JSON.parse(text)).toEqual({ name: 'HDR', include_in_name: HDR.include_in_name ?? false, conditions: HDR.conditions })
   const back = parseImport(text)
   expect('draft' in back && toInput(back.draft)).toEqual(JSON.parse(text))
 })

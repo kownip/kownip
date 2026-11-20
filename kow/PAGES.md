@@ -65,6 +65,15 @@ key and where the value comes from on the left, and the control on the right (un
 - These preferences live in this browser only: `localStorage` under `kow.prefs`, handled by
   `packages/admin/src/prefs.ts`; the Advanced switch is under `kow.settings.advanced`.
 
+### Time and schedule inputs
+
+- A `duration` setting uses `DurationInput` (a whole number and a unit). A `schedule` setting, and a
+  library's scan schedule, use `ScheduleInput` (`components/`): a preset menu, or custom text that is a
+  duration (`6h`), a 5-field cron line or an alias (`@daily`).
+- `ScheduleInput` sends each text to `POST /api/v1/admin/schedules/check`. A bad text shows moss's
+  message under the field and is not saved; a good cron text shows the next runs in the server time
+  zone. Pass `allowManual` where `manual` (no automatic run) is an answer.
+
 ## Acquisition
 
 `packages/admin/src/pages/Acquisition.tsx` (route `/acquisition`) sets the rules moss uses to pick a release.

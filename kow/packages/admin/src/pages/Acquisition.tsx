@@ -206,9 +206,7 @@ export function Acquisition() {
                 </ul>
               </Surface>
               <p className="acq-sizes-help">Each limit is for one minute. kownip multiplies it by the runtime of the film or episode.</p>
-              <p className="acq-sizes-help acq-not-built" role="note">
-                <span className="acq-soon">Not built yet</span> A title is the name of the quality in file names. File naming is not built yet, so a title has no effect.
-              </p>
+              <p className="acq-sizes-help">A title is the name of the quality in file names, for the {'{Quality Title}'} and {'{Quality Full}'} tokens.</p>
               </>
             )}
           </div>
