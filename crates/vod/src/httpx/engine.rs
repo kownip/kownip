@@ -125,6 +125,7 @@ pub struct Engine {
     pub cache: MetadataCache,
     pub counters: ReadCounters,
     max_metadata_size: u64,
+    ignore_edit_list: bool,
     revalidate: Option<Duration>,
     flights: Mutex<HashMap<Id, Arc<Flight>>>,
     loads: AtomicU64,
@@ -161,6 +162,7 @@ impl Engine {
             cache: MetadataCache::new(64),
             counters: ReadCounters::default(),
             max_metadata_size: 64 << 20,
+            ignore_edit_list: false,
             revalidate: Some(Duration::from_secs(2)),
             flights: Mutex::new(HashMap::new()),
             loads: AtomicU64::new(0),
@@ -210,6 +212,14 @@ impl Engine {
         self.transcode = Some(runtime);
     }
     /// None requests a version check on every load; zero restores the default.
+    /// Mirrors nginx-vod-module's `vod_ignore_edit_list`. Set it before the
+    /// engine serves: parsed assets are cached with the setting in force.
+    pub fn set_ignore_edit_list(&mut self, ignore: bool) {
+        self.ignore_edit_list = ignore;
+    }
+    pub fn parse_flags(&self) -> u32 {
+        super::container::parse_flags(self.ignore_edit_list)
+    }
     pub fn set_revalidate_after(&mut self, interval: Option<Duration>) {
         self.revalidate = interval.map(|d| {
             if d.is_zero() {
@@ -566,6 +576,7 @@ impl Engine {
             file,
             id,
             self.max_metadata_size,
+            self.ignore_edit_list,
         )?;
         let asset = Asset::from_loaded(id.clone(), file, loaded);
         let mut save = None;

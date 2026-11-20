@@ -529,6 +529,7 @@ mod tests {
                 &file,
                 &crate::source::Id::from(name),
                 64 << 20,
+                false,
             )
             .unwrap()
             {
@@ -606,6 +607,7 @@ mod tests {
             &file,
             &crate::source::Id::from("test.vtt"),
             64 << 20,
+            false,
         )
         .unwrap()
         {
@@ -625,6 +627,7 @@ mod tests {
             &MemoryFile(b"unknown".to_vec()),
             &crate::source::Id::from("x"),
             64 << 20,
+            false,
         ) {
             Err(e) => e,
             Ok(_) => panic!("expected error"),

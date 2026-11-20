@@ -38,11 +38,18 @@ pub fn load_file(
     file: &dyn File,
     id: &Id,
     max_metadata_size: u64,
+    ignore_edit_list: bool,
 ) -> Result<LoadedFile> {
     let head = counters.read_head(file, id)?;
-    if let Some(container) =
-        load_container_tracks(counters, logger, file, id, &head, max_metadata_size)?
-    {
+    if let Some(container) = load_container_tracks(
+        counters,
+        logger,
+        file,
+        id,
+        &head,
+        max_metadata_size,
+        ignore_edit_list,
+    )? {
         return Ok(LoadedFile::Container(Box::new(container)));
     }
     let mut data = vec![0; file.size() as usize];
@@ -74,6 +81,16 @@ pub fn load_file(
     })
 }
 
+/// The parse flags the engine adds to every parse, as nginx-vod-module's
+/// `conf->parse_flags` does: edit lists are honoured unless `vod_ignore_edit_list`.
+pub fn parse_flags(ignore_edit_list: bool) -> u32 {
+    if ignore_edit_list {
+        0
+    } else {
+        media::PARSE_FLAG_EDIT_LIST
+    }
+}
+
 struct NullCache;
 impl media::ReadCacheState for NullCache {
     fn reset(&mut self) {}
@@ -88,6 +105,7 @@ pub fn load_container_tracks(
     id: &Id,
     head: &[u8],
     max_metadata_size: u64,
+    ignore_edit_list: bool,
 ) -> Result<Option<ContainerTracks>> {
     let Some((format, mut reader)) = identify_container(head, max_metadata_size)? else {
         return Ok(None);
@@ -105,7 +123,8 @@ pub fn load_container_tracks(
         clip_to: media::UNBOUNDED_CLIP_TO,
         max_frame_count: 1 << 20,
         max_frames_size: 1 << 60,
-        parse_type: media::PARSE_FLAG_FRAMES_ALL
+        parse_type: parse_flags(ignore_edit_list)
+            | media::PARSE_FLAG_FRAMES_ALL
             | media::PARSE_FLAG_DURATION_LIMITS
             | media::PARSE_FLAG_INITIAL_PTS_DELAY
             | media::PARSE_FLAG_EXTRA_DATA
@@ -401,5 +420,25 @@ mod tests {
         sub.media_info.duration_millis = 3000;
         assert_eq!(asset_total_duration(&[video, sub.clone()]), 2000);
         assert_eq!(asset_total_duration(&[sub]), 3000);
+    }
+}
+
+#[cfg(test)]
+mod edit_list_flag_tests {
+    use super::*;
+
+    #[test]
+    fn parse_flags_follow_ignore_edit_list() {
+        assert_ne!(parse_flags(false) & media::PARSE_FLAG_EDIT_LIST, 0);
+        assert_eq!(parse_flags(true) & media::PARSE_FLAG_EDIT_LIST, 0);
+    }
+
+    #[test]
+    fn engine_honours_edit_lists_by_default() {
+        let source = std::sync::Arc::new(crate::source::DirSource::new(String::from(".")));
+        let mut engine = super::super::Engine::new(source, 4000).unwrap();
+        assert_ne!(engine.parse_flags() & media::PARSE_FLAG_EDIT_LIST, 0);
+        engine.set_ignore_edit_list(true);
+        assert_eq!(engine.parse_flags() & media::PARSE_FLAG_EDIT_LIST, 0);
     }
 }

@@ -391,6 +391,12 @@ const FLAGS: &[FlagDef] = &[
         default: None,
     },
     FlagDef {
+        name: "ignore-edit-list",
+        kind: "",
+        usage: "ignore MP4 edit lists (vod_ignore_edit_list); by default they are honoured",
+        default: None,
+    },
+    FlagDef {
         name: "index-db",
         kind: "string",
         usage: "path to a SQLite database for the persistent MKV index (empty = memory tier only)",
@@ -598,6 +604,7 @@ struct OptionsFlags {
     listen: String,
     segment_duration: u64,
     cache_validate: bool,
+    ignore_edit_list: bool,
     revalidate: Revalidate,
     index_db: String,
     close_timeout: Duration,
@@ -622,6 +629,7 @@ fn parse_args(args: &[String]) -> Result<OptionsFlags, ParseOutcome> {
         listen: "127.0.0.1:8080".into(),
         segment_duration: 4000,
         cache_validate: false,
+        ignore_edit_list: false,
         revalidate: Revalidate::Default,
         index_db: String::new(),
         close_timeout: Duration::from_secs(30),
@@ -681,7 +689,11 @@ fn parse_args(args: &[String]) -> Result<OptionsFlags, ParseOutcome> {
                 Some(raw) => parse_go_bool(raw)
                     .ok_or_else(|| invalid_flag_value(name, raw, "parse error"))?,
             };
-            o.cache_validate = on;
+            if name == "ignore-edit-list" {
+                o.ignore_edit_list = on;
+            } else {
+                o.cache_validate = on;
+            }
             continue;
         }
         let raw = value.expect("a non-bool flag has a value");
@@ -868,6 +880,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         authorizer: bearer_authorizer(&flags.auth_token),
         logger: Some(logger.clone()),
         close_timeout: flags.close_timeout,
+        ignore_edit_list: flags.ignore_edit_list,
         transcode,
         ..Default::default()
     }) {

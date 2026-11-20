@@ -107,6 +107,9 @@ pub struct Options {
     pub close_timeout: Duration,
     /// Configures on-demand transcoding. The zero value disables it.
     pub transcode: TranscodeOptions,
+    /// nginx-vod-module's `vod_ignore_edit_list`. False (the default) honours
+    /// MP4 edit lists: empty edits and a positive media time shape the timeline.
+    pub ignore_edit_list: bool,
 }
 
 /// TranscodeOptions configures on-demand transcoding. Every zero value is the
@@ -549,6 +552,7 @@ pub fn new(opts: Options) -> Result<Engine> {
             &error,
         )
     })?;
+    engine.set_ignore_edit_list(opts.ignore_edit_list);
     match opts.revalidate_after {
         Revalidate::Default => engine.set_revalidate_after(Some(Duration::ZERO)),
         Revalidate::Every => engine.set_revalidate_after(None),
