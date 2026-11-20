@@ -1956,6 +1956,200 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lounges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the rooms the caller may join
+         * @description A room is listed only to a user who can see its item. `join` says how
+         *     the entry appears to the caller: `open`, `invited` (a closed or hidden
+         *     room the caller is invited to or is a member of) or `locked` (closed,
+         *     needs the code). `item` is present only for `open` and `invited`
+         *     entries. Hidden rooms are listed only to members and invitees. Order:
+         *     `invited`, `open`, `locked`, then by name.
+         */
+        get: operations["listLounges"];
+        put?: never;
+        /**
+         * Create a Lounge Room
+         * @description Creates a room that plays `item_id` and makes the caller its host. A
+         *     user is in at most one room at a time. Without `name` the server picks
+         *     one. `file_id` picks a file the way `startPlayback` does.
+         *     The caller needs access to the item, the same rule as `startPlayback`.
+         */
+        post: operations["createLounge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lounges/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's room
+         * @description The room the caller is a member of, so a client can open it again on
+         *     start-up.
+         */
+        get: operations["getCurrentLounge"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lounges/by-code/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview a room by its join code
+         * @description For a join page. The code is read without regard to case, dashes or
+         *     spaces. Knowing the code allows the title. An unknown code and an ended
+         *     room answer the same 404. Wrong codes are limited to 5 per minute per
+         *     user.
+         */
+        get: operations["getLoungeByCode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lounges/{id}/invitable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Users a host can invite to the room
+         * @description Every enabled user on the server who is not a member of the room and
+         *     is not the caller, sorted by name. `own_access` says whether the user
+         *     can see the room's current item through their own grants. Only a
+         *     host-like member answers (the host, or a device of the acting host);
+         *     any other caller, a missing room and an ended room get the same 404.
+         */
+        get: operations["listLoungeInvitable"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lounges/{id}/ws": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The room socket (WebSocket)
+         * @description Upgrades to a WebSocket. Optional query `code` is the join code.
+         *     Before the upgrade: a request with an `Origin` header must carry the
+         *     host and port of the request's own `Host` (case-insensitive, scheme
+         *     ignored, default ports 80 and 443 ignored), else 403
+         *     `forbidden_origin`; a client without `Origin` (not a browser) is allowed.
+         *     An unknown room is 404 and a wrong `code` counts toward the 5 per
+         *     minute limit of `getLoungeByCode` (429 `rate_limited`).
+         *
+         *     Frames are JSON text, `{"t": "<type>", ...}`, snake_case keys. Times
+         *     are epoch milliseconds of the server clock, positions are
+         *     milliseconds, `c0` is echoed untouched. The first client frame must
+         *     be `hello` within 10 s, else `error {code: "bad_hello"}` and close. The
+         *     member id is `{user_id}:{device_id}`.
+         *
+         *     Client to server: `hello {device_id, caps:{rate}, engine}`,
+         *     `ping {c0}`, `play {seen_rev}`, `pause {seen_rev}`,
+         *     `seek {position_ms}`, `ready {rev, position_ms}`,
+         *     `buffering {position_ms}`, `buffered {position_ms}`,
+         *     `in_sync {position_ms, at}`, `restarting {}`, `cant_play {reason}`,
+         *     `rejoin_gate {}`, `report {position_ms, at}`, `wait_for {member}`,
+         *     `resume_now {}`, `next_now {}`, `cancel_next {}`,
+         *     `next_decision {choice: share|without|stop}`, `share {user_ids}`,
+         *     `share_decision {user_id, allow}`, `invite {user_ids}`,
+         *     `uninvite {user_id}`, `kick {member}`, `transfer {member}`,
+         *     `transfer_acting {member}`, `leave {}`,
+         *     `set_settings {name?, control?, stall_policy?, auto_next?, access?,
+         *     max_members?, gate_timeout_ms?}`.
+         *
+         *     Server to client: `welcome {member_id, server_now, room}` (first frame
+         *     of a joined socket), `pong {c0, s1, s2}` (`s1` when the ping arrived,
+         *     `s2` when the pong left), `state {room}` after every revision,
+         *     `members {members}`, `resync {}`, `error {code}`,
+         *     `join_prompt {members}`, `share_prompt {kind: join|next, users:
+         *     [{user_id, name}], item_id, shareable}`, `pending {reason: "approval"}`,
+         *     `removed {reason}`, `ended {reason}`. `room` is `LoungeRoom` and each
+         *     member is `LoungeMember`.
+         *
+         *     A user without access who joins with a valid code gets `pending` and
+         *     waits for the host (`share_decision`); then `welcome`, or
+         *     `error {code: "need_share"}` and a close. Join errors are
+         *     `error {code}` then a close: `need_code`, `need_share`, `full`,
+         *     `refused`, `bad_hello`, `rate_limited`. A frame that does not parse or
+         *     is unknown gets `error {code: "bad_message"}` and the socket stays
+         *     open. `removed` and `ended` are followed by a close.
+         *
+         *     Limits: text frames only (a binary frame closes with 1003), 4 KiB
+         *     per message (more closes with 1009), 20 messages per second (more
+         *     sends `error {code: "rate_limited"}` and closes with 1008). The server
+         *     sends a WebSocket Ping frame every 20 s and closes a connection that
+         *     has been silent for 45 s. When the socket closes the member goes
+         *     offline but stays in the room.
+         */
+        get: operations["connectLounge"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/lounges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every Lounge Room
+         * @description Every room, hidden ones included, with its code and members.
+         */
+        get: operations["listAdminLounges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/search": {
         parameters: {
             query?: never;
@@ -2598,6 +2792,130 @@ export interface components {
             /** @description The episode to watch next. Absent when there is none (see the operation). */
             next_episode_id?: string;
         };
+        LoungeCreate: {
+            item_id: string;
+            /** @description A file of the item; the default file when omitted. */
+            file_id?: string;
+            /** @description 1 to 40 characters after trimming; generated when omitted. */
+            name?: string;
+        };
+        LoungeCreated: {
+            id: string;
+            /** @description The join code. */
+            code: string;
+            name: string;
+        };
+        LoungeUserRef: {
+            id: string;
+            name: string;
+        };
+        LoungeItemRef: {
+            id: string;
+            /** @description For an episode, the series, the episode code and its title. */
+            title: string;
+            /** @enum {string} */
+            kind: "movie" | "episode";
+        };
+        LoungeListEntry: {
+            id: string;
+            name: string;
+            host: components["schemas"]["LoungeUserRef"];
+            member_count: number;
+            /** @enum {string} */
+            join: "open" | "invited" | "locked";
+            /** @description The room has reached `max_members`. */
+            full: boolean;
+            /** @description Present for `open` and `invited` entries only. */
+            item?: components["schemas"]["LoungeItemRef"];
+        };
+        LoungePreview: {
+            id: string;
+            name: string;
+            host: components["schemas"]["LoungeUserRef"];
+            member_count: number;
+            item: components["schemas"]["LoungeItemRef"];
+        };
+        LoungeCurrent: {
+            id: string;
+            code: string;
+            name: string;
+            item: components["schemas"]["LoungeItemRef"];
+        };
+        LoungeInvitable: {
+            id: string;
+            name: string;
+            /** @description The user can see the room's current item through their own grants. */
+            own_access: boolean;
+        };
+        LoungeAdminEntry: {
+            id: string;
+            name: string;
+            code: string;
+            host: components["schemas"]["LoungeUserRef"];
+            item_id: string;
+            /** @enum {string} */
+            access: "open" | "closed" | "hidden";
+            /** @enum {string} */
+            phase: "paused" | "playing" | "waiting" | "ended";
+            /** @description One entry per user; `connected` when any device is. */
+            members: {
+                user_id: string;
+                name: string;
+                connected: boolean;
+            }[];
+        };
+        LoungeSettings: {
+            name: string;
+            /** @enum {string} */
+            control: "everyone" | "host";
+            /** @enum {string} */
+            stall_policy: "pause_once" | "never" | "always";
+            auto_next: boolean;
+            /** @enum {string} */
+            access: "open" | "closed" | "hidden";
+            max_members: number;
+            gate_timeout_ms: number;
+        };
+        /** @description The room state of a `welcome` or `state` frame. */
+        LoungeRoom: {
+            rev: number;
+            name: string;
+            item_id: string;
+            file_id: string;
+            /** @enum {string} */
+            phase: "paused" | "playing" | "waiting" | "ended";
+            /** @description While `waiting`, whether play follows the gate. */
+            resume?: boolean;
+            /** @description While `waiting`, when the gate gives up (epoch ms). */
+            deadline?: number;
+            position_ms: number;
+            /** @description The server time (epoch ms) `position_ms` applies to. */
+            anchor: number;
+            settings: components["schemas"]["LoungeSettings"];
+            /** @description The host's user id. */
+            host: string;
+            /** @description The member id acting as host while the host is away. */
+            acting_host?: string;
+            waiting_on: string[];
+            /** @description The member id whose command (play, pause, seek, next_now, cancel_next, resume_now, wait_for) made the last playback change. Absent when the room changed on its own (a gate pass, a stall, the item ending, the up-next switch). */
+            changed_by?: string;
+            up_next?: {
+                item_id: string;
+                at?: number;
+            };
+        };
+        /** @description One device of a `members` frame. */
+        LoungeMember: {
+            id: string;
+            user_id: string;
+            name: string;
+            connected: boolean;
+            /** @enum {string} */
+            gate: "normal" | "joining" | "catch_up";
+            stalled: boolean;
+            own_access: boolean;
+            cant_play?: string;
+        };
         /**
          * @description Every non-2xx JSON response. Internal errors are `internal` with a
          *     generic message; details stay in the server log.
@@ -2695,6 +3013,8 @@ export interface components {
              *     Off, new titles stay unmatched until an admin refreshes metadata.
              */
             auto_metadata: boolean;
+            /** @description Members of a Lounge Room may watch this library's titles through a room pass. */
+            lounge_sharing: boolean;
             /**
              * @description Whether the server can write to the library's folder, which is what
              *     deleting the library's files (`delete_files` on `deleteLibrary`) needs.
@@ -2835,6 +3155,7 @@ export interface components {
             scan_interval_s?: components["schemas"]["ScanInterval"];
             scan_schedule?: components["schemas"]["ScanSchedule"];
             auto_metadata?: boolean;
+            lounge_sharing?: boolean;
         };
         /**
          * @description When a library is scanned on its own: an interval of 1m to 365 days such as `6h`,
@@ -3889,6 +4210,8 @@ export interface components {
             preferences?: components["schemas"]["Preferences"];
             /** @description A specific file of the item. Omit to let kownip choose. */
             file_id?: string;
+            /** @description A Lounge Room id. Lets a member without library access play the room's current item with a room pass. */
+            lounge?: string;
             /**
              * @description `original` plays the file as it is (remux) and transcodes only when
              *     the client cannot play it. A preset forces a transcode capped at
@@ -7567,6 +7890,270 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+        };
+    };
+    listLounges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rooms. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["LoungeListEntry"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    createLounge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoungeCreate"];
+            };
+        };
+        responses: {
+            /** @description The room. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoungeCreated"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            /** @description The item does not exist or the caller cannot see it (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller is already in a room (`user_in_room`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /**
+             * @description The item has no playable file (`no_file`) or the name is not
+             *     allowed (`bad_name`: empty, over 40 characters or with control
+             *     characters).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getCurrentLounge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The room. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoungeCurrent"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description The caller is in no room (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getLoungeByCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The preview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoungePreview"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description No room has this code (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many wrong codes (`rate_limited`). */
+            429: {
+                headers: {
+                    /** @description Seconds to wait. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listLoungeInvitable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The users. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["LoungeInvitable"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description No such room, or the caller is not a host of it (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    connectLounge: {
+        parameters: {
+            query?: {
+                /** @description The join code, for a closed or hidden room. */
+                code?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching to the WebSocket protocol. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description The `Origin` is not the server's own (`forbidden_origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unknown room (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many wrong codes (`rate_limited`). */
+            429: {
+                headers: {
+                    /** @description Seconds to wait. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listAdminLounges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rooms. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["LoungeAdminEntry"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     adminSearch: {
