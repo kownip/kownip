@@ -354,7 +354,8 @@ pub fn key_frame_grid(tracks: &[media::Track]) -> Option<(Vec<u32>, i64)> {
         .iter()
         .find(|t| t.media_info.media_type == media::MediaType::Video)?;
     let scale = video.media_info.timescale as u64;
-    if scale == 0 || video.frames.is_empty() {
+    // A leading empty edit shifts the track; the reference does not align then.
+    if scale == 0 || video.frames.is_empty() || video.first_frame_time_offset != 0 {
         return None;
     }
     let mut bounds = Vec::new();
@@ -385,9 +386,13 @@ pub fn slice_frames(
     let mut result = Vec::new();
     let mut first_dts = 0;
     let mut first_index = 0;
+    let mut empty_dts = None;
     for (index, frame) in track.frames.iter().enumerate() {
         let start = dts;
         dts = dts.wrapping_add(frame.duration as u64);
+        if start >= start_tick && empty_dts.is_none() {
+            empty_dts = Some(start);
+        }
         if start < start_tick || start >= end_tick {
             continue;
         }
@@ -396,6 +401,11 @@ pub fn slice_frames(
             first_index = index as u32;
         }
         result.push(*frame);
+    }
+    if result.is_empty() {
+        // As the reference: an empty slice still sits at the first frame at or
+        // after its start (mp4_parser.c:923), or at the track's end.
+        first_dts = empty_dts.unwrap_or(dts);
     }
     (result, first_dts, first_index)
 }
@@ -426,6 +436,7 @@ impl Engine {
         grid: Option<(Vec<u32>, i64)>,
     ) -> Option<(u64, u64)> {
         let (durations, offset) = grid.map_or((None, 0), |(d, o)| (Some(d), o));
+        let aligned = durations.is_some();
         let mut timing = super::clip_timing(total_millis);
         timing.total_duration = total_millis;
         let params = crate::segment::ClipRangesParams {
@@ -435,7 +446,9 @@ impl Engine {
             first_key_frame_offset: offset,
             key_frame_durations: durations,
             allow_last_segment: true,
-            last_segment_end: 0,
+            // The reference leaves the last segment unbounded (ngx_http_vod_module.c:1625);
+            // the key-frame aligner compares it as i64, so aligned sets keep 0 (the end time).
+            last_segment_end: if aligned { 0 } else { u64::MAX },
             initial_segment_index: 0,
             time: 0,
         };
@@ -476,7 +489,9 @@ impl Engine {
             .tokens
             .as_ref()
             .map_or(0, |tokens| tokens.segment_index);
-        self.segment_range(total, index, grid).unwrap_or((0, 0))
+        // The last segment is unbounded when unaligned; report where it really ends.
+        self.segment_range(total, index, grid)
+            .map_or((0, 0), |(start, end)| (start, end.min(total)))
     }
 
     /// Build one HLS fMP4 or DASH fragment from a leased source handle.
@@ -1066,6 +1081,62 @@ impl Engine {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    fn video_track(first_offset: u64, keys: &[u32]) -> media::Track {
+        let mut track = media::Track::default();
+        track.media_info.media_type = media::MediaType::Video;
+        track.media_info.timescale = 1000;
+        track.first_frame_time_offset = first_offset;
+        track.frames = keys
+            .iter()
+            .map(|&k| media::Frame {
+                key_frame: k,
+                duration: 1000,
+                size: 1,
+                ..Default::default()
+            })
+            .collect();
+        track
+    }
+
+    #[test]
+    fn key_frame_grid_none_after_leading_empty_edit() {
+        let keys = [1, 0, 1, 0];
+        assert!(key_frame_grid(&[video_track(0, &keys)]).is_some());
+        assert!(key_frame_grid(&[video_track(500, &keys)]).is_none());
+    }
+
+    #[test]
+    fn empty_slice_sits_at_first_frame_at_or_after_start() {
+        let track = video_track(0, &[1, 0, 1, 0]);
+        // Frames start at 0, 1000, 2000, 3000. The slice [1500, 1900) holds none.
+        let (frames, first_dts, _) = slice_frames(&track, 1500, 1900);
+        assert!(frames.is_empty());
+        assert_eq!(first_dts, 2000);
+        // Past the end: the track's end.
+        let (frames, first_dts, _) = slice_frames(&track, 9000, 9500);
+        assert!(frames.is_empty());
+        assert_eq!(first_dts, 4000);
+        // A non-empty slice keeps its own first frame.
+        let (frames, first_dts, _) = slice_frames(&track, 1000, 3000);
+        assert_eq!(frames.len(), 2);
+        assert_eq!(first_dts, 1000);
+    }
+
+    #[test]
+    fn last_segment_end_unbounded_only_when_unaligned() {
+        let engine = Engine::new(
+            Arc::new(crate::source::DirSource::new(String::from("."))),
+            4000,
+        )
+        .unwrap();
+        let (_, end) = engine.segment_range(10_000, 2, None).unwrap();
+        assert_eq!(end, u64::MAX);
+        let (_, end) = engine
+            .segment_range(10_000, 2, Some((vec![4000, 4000, 2000], 0)))
+            .unwrap();
+        assert_ne!(end, u64::MAX);
+    }
     #[test]
     fn subtitle_bodies_match_go_server() {
         use std::io::{Read, Write};
