@@ -4,6 +4,12 @@
 //! commands and control). It does no I/O and reads no clock; later layers
 //! (stalls, persistence, transport) drive it with events.
 
+pub mod actor;
+pub mod deps;
 pub mod names;
+pub mod registry;
 pub mod room;
 pub mod store;
+
+#[cfg(test)]
+mod mem_store;

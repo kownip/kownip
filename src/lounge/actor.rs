@@ -1,0 +1,656 @@
+//! One tokio task per room. It owns the [`Room`], feeds it messages and
+//! timer ticks, routes what the room emits to the connected devices, and
+//! saves the room when it changes.
+
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::sync::Arc;
+use std::time::Duration as StdDuration;
+
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::{interval_at, sleep, Instant, MissedTickBehavior};
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+
+use super::deps::{Clock, Deps};
+use super::room::{
+    Caps, Command, Event, ListEntry, MemberId, MemberView, NextItem, Out, Room, SavedRoom,
+    Snapshot, UserId,
+};
+use super::store::RoomStore;
+use crate::timestamp::Duration;
+
+/// Events a device may fall behind by before it is dropped (plan 3.10).
+const EVENT_QUEUE: usize = 64;
+/// How many messages may wait for the room.
+const INBOX: usize = 256;
+/// How often a room with connected devices records that it is alive.
+const HEARTBEAT: StdDuration = StdDuration::from_secs(30);
+/// The pause before the next tick when a tick did not move the wake time.
+const STUCK_BACKOFF_MS: u64 = 250;
+
+/// What the room tells one connected device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerEvent {
+    /// The member list.
+    Members(Vec<MemberView>),
+    /// The device should fetch the current state again.
+    Resync,
+    /// A command was rejected.
+    Error(&'static str),
+    /// Joiners the host may wait for (host devices only).
+    JoinPrompt(Vec<MemberId>),
+    /// The host is asked to share an item (host devices only).
+    SharePrompt {
+        /// `"next"` or `"join"`.
+        kind: &'static str,
+        /// The users without access.
+        users: Vec<UserId>,
+        /// The item.
+        item_id: String,
+    },
+    /// The user was removed from the room; the connection closes.
+    Removed(&'static str),
+    /// The room ended; the connection closes.
+    Ended(&'static str),
+}
+
+/// Who connects and how.
+#[derive(Debug, Clone)]
+pub struct ConnectRequest {
+    /// The device id.
+    pub member_id: MemberId,
+    /// The account.
+    pub user_id: UserId,
+    /// The display name.
+    pub name: String,
+    /// Player capabilities.
+    pub caps: Caps,
+    /// The user came in with the join code.
+    pub has_code: bool,
+}
+
+/// Why a connection was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinError {
+    /// The room has no free place.
+    Full,
+    /// The join code is needed.
+    NeedCode,
+    /// The user has no access; the host must share the item.
+    NeedShare,
+    /// The room is over or gone.
+    Refused,
+}
+
+/// The host's answer to a join request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinOutcome {
+    /// The host allowed it.
+    Approved,
+    /// The host refused, the request timed out or the room ended.
+    Denied,
+}
+
+enum Msg {
+    Connect {
+        req: ConnectRequest,
+        reply: oneshot::Sender<Result<Parts, JoinError>>,
+    },
+    Event(Event),
+    Disconnect {
+        member: MemberId,
+        gen: u64,
+    },
+    RequestJoin {
+        user_id: UserId,
+        name: String,
+        reply: oneshot::Sender<JoinOutcome>,
+    },
+    List {
+        user_id: UserId,
+        own_access: bool,
+        reply: oneshot::Sender<Option<ListEntry>>,
+    },
+}
+
+struct Parts {
+    gen: u64,
+    events: mpsc::Receiver<ServerEvent>,
+    snapshot: watch::Receiver<Snapshot>,
+}
+
+/// A way to talk to a room's actor.
+#[derive(Clone)]
+pub struct RoomHandle {
+    id: String,
+    code: String,
+    tx: mpsc::Sender<Msg>,
+    snap: watch::Receiver<Snapshot>,
+}
+
+impl RoomHandle {
+    /// The room id.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The join code.
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+
+    /// Connects a device. The room decides whether the user may join.
+    pub async fn connect(&self, req: ConnectRequest) -> Result<Connection, JoinError> {
+        let member = req.member_id.clone();
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Msg::Connect { req, reply })
+            .await
+            .map_err(|_| JoinError::Refused)?;
+        let parts = rx.await.map_err(|_| JoinError::Refused)??;
+        Ok(Connection {
+            snapshot: parts.snapshot,
+            events: parts.events,
+            member,
+            gen: parts.gen,
+            tx: self.tx.clone(),
+        })
+    }
+
+    /// Asks to join without access and waits for the host's answer. The room
+    /// times the request out itself.
+    pub async fn request_join(&self, user_id: &str, name: &str) -> JoinOutcome {
+        let (reply, rx) = oneshot::channel();
+        let msg = Msg::RequestJoin {
+            user_id: user_id.to_string(),
+            name: name.to_string(),
+            reply,
+        };
+        if self.tx.send(msg).await.is_err() {
+            return JoinOutcome::Denied;
+        }
+        rx.await.unwrap_or(JoinOutcome::Denied)
+    }
+
+    /// How the room appears in `user_id`'s list, if it does.
+    pub async fn list_entry(&self, user_id: &str, own_access: bool) -> Option<ListEntry> {
+        let (reply, rx) = oneshot::channel();
+        let msg = Msg::List {
+            user_id: user_id.to_string(),
+            own_access,
+            reply,
+        };
+        self.tx.send(msg).await.ok()?;
+        rx.await.ok().flatten()
+    }
+
+    /// The current state.
+    pub async fn snapshot(&self) -> Snapshot {
+        self.snapshot_now()
+    }
+
+    /// The current state, without waiting.
+    pub fn snapshot_now(&self) -> Snapshot {
+        self.snap.borrow().clone()
+    }
+
+    /// Feeds the room an event, such as an access change.
+    pub async fn send_event(&self, ev: Event) {
+        let _ = self.tx.send(Msg::Event(ev)).await;
+    }
+
+    /// Whether the room's actor has stopped.
+    pub fn is_closed(&self) -> bool {
+        self.tx.is_closed()
+    }
+}
+
+/// One device's link to a room. Dropping it disconnects the device.
+pub struct Connection {
+    /// The room state, shared by all connections.
+    pub snapshot: watch::Receiver<Snapshot>,
+    /// What the room tells this device.
+    pub events: mpsc::Receiver<ServerEvent>,
+    member: MemberId,
+    gen: u64,
+    tx: mpsc::Sender<Msg>,
+}
+
+impl Connection {
+    /// The device id.
+    pub fn member_id(&self) -> &str {
+        &self.member
+    }
+
+    /// Sends a playback command as this device.
+    pub async fn send(&self, cmd: Command) {
+        let event = Event::Command {
+            member: self.member.clone(),
+            command: cmd,
+        };
+        let _ = self.tx.send(Msg::Event(event)).await;
+    }
+
+    /// Reports a round-trip measurement.
+    pub async fn rtt(&self, rtt: StdDuration) {
+        let event = Event::Rtt {
+            member: self.member.clone(),
+            rtt: Duration::from_std(rtt),
+        };
+        let _ = self.tx.send(Msg::Event(event)).await;
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        let msg = Msg::Disconnect {
+            member: self.member.clone(),
+            gen: self.gen,
+        };
+        if let Err(mpsc::error::TrySendError::Full(msg)) = self.tx.try_send(msg) {
+            let tx = self.tx.clone();
+            if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                rt.spawn(async move {
+                    let _ = tx.send(msg).await;
+                });
+            }
+        }
+    }
+}
+
+struct ConnEntry {
+    gen: u64,
+    user_id: UserId,
+    tx: mpsc::Sender<ServerEvent>,
+}
+
+/// What a saved room is compared by: a change in any part is worth a save.
+type Fingerprint = (u64, Vec<UserId>, Vec<UserId>, Vec<UserId>);
+
+fn fingerprint(saved: &SavedRoom) -> Fingerprint {
+    (
+        saved.rev,
+        saved.members.iter().map(|m| m.user_id.clone()).collect(),
+        saved.invited.clone(),
+        saved.passes.clone(),
+    )
+}
+
+enum Work {
+    Event(Event),
+    NeedNext,
+}
+
+struct Actor {
+    room: Room,
+    store: Arc<dyn RoomStore>,
+    deps: Arc<dyn Deps>,
+    clock: Clock,
+    inbox: mpsc::Receiver<Msg>,
+    snap_tx: watch::Sender<Snapshot>,
+    conns: HashMap<MemberId, ConnEntry>,
+    next_gen: u64,
+    waiters: HashMap<UserId, Vec<oneshot::Sender<JoinOutcome>>>,
+    saved: Fingerprint,
+    ended: bool,
+    id: String,
+}
+
+/// What an actor runs on.
+pub(crate) struct Env {
+    pub store: Arc<dyn RoomStore>,
+    pub deps: Arc<dyn Deps>,
+    pub clock: Clock,
+    pub token: CancellationToken,
+}
+
+/// Starts the actor for `room` on `tracker`. `ended` is the flag from
+/// [`Room::restore`]. `on_stop` runs when the actor has stopped.
+pub(crate) fn spawn(
+    room: Room,
+    ended: bool,
+    env: Env,
+    tracker: &TaskTracker,
+    on_stop: impl FnOnce() + Send + 'static,
+) -> RoomHandle {
+    let Env {
+        store,
+        deps,
+        clock,
+        token,
+    } = env;
+    let now = clock();
+    let saved = room.save(now);
+    let (tx, inbox) = mpsc::channel(INBOX);
+    let (snap_tx, snap) = watch::channel(room.snapshot());
+    let handle = RoomHandle {
+        id: saved.id.clone(),
+        code: saved.code.clone(),
+        tx,
+        snap,
+    };
+    let actor = Actor {
+        saved: fingerprint(&saved),
+        id: saved.id,
+        room,
+        store,
+        deps,
+        clock,
+        inbox,
+        snap_tx,
+        conns: HashMap::new(),
+        next_gen: 0,
+        waiters: HashMap::new(),
+        ended: false,
+    };
+    tracker.spawn(async move {
+        actor.run(ended, token).await;
+        on_stop();
+    });
+    handle
+}
+
+impl Actor {
+    async fn run(mut self, restored_ended: bool, token: CancellationToken) {
+        if restored_ended {
+            self.process(Work::NeedNext).await;
+        }
+        let mut heartbeat = interval_at(Instant::now() + HEARTBEAT, HEARTBEAT);
+        heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut stuck = false;
+        while !self.ended {
+            let now = (self.clock)();
+            let wait = self.room.next_wake().map(|t| {
+                let ms = (t.0 - now.0).max(0) as u64;
+                if stuck && ms == 0 {
+                    STUCK_BACKOFF_MS
+                } else {
+                    ms
+                }
+            });
+            tokio::select! {
+                _ = token.cancelled() => {
+                    self.save_now().await;
+                    return;
+                }
+                msg = self.inbox.recv() => {
+                    let Some(msg) = msg else {
+                        self.save_now().await;
+                        return;
+                    };
+                    stuck = false;
+                    self.handle_msg(msg).await;
+                }
+                _ = async {
+                    match wait {
+                        Some(ms) => sleep(StdDuration::from_millis(ms)).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {
+                    self.process(Work::Event(Event::Tick)).await;
+                    let now = (self.clock)();
+                    stuck = self.room.next_wake().is_some_and(|t| t <= now);
+                }
+                _ = heartbeat.tick() => {
+                    if !self.conns.is_empty() {
+                        let now = (self.clock)();
+                        if let Err(e) = self.store.touch(&self.id, now).await {
+                            tracing::warn!("lounge {}: touch: {e}", self.id);
+                        }
+                    }
+                }
+            }
+        }
+        if let Err(e) = self.store.delete(&self.id).await {
+            tracing::warn!("lounge {}: delete: {e}", self.id);
+        }
+    }
+
+    async fn handle_msg(&mut self, msg: Msg) {
+        match msg {
+            Msg::Connect { req, reply } => {
+                let result = self.connect(req).await;
+                let _ = reply.send(result);
+            }
+            Msg::Event(event) => self.process(Work::Event(event)).await,
+            Msg::Disconnect { member, gen } => {
+                if self.conns.get(&member).is_some_and(|c| c.gen == gen) {
+                    self.conns.remove(&member);
+                    self.process(Work::Event(Event::Disconnect { member }))
+                        .await;
+                }
+            }
+            Msg::RequestJoin {
+                user_id,
+                name,
+                reply,
+            } => {
+                self.waiters.entry(user_id.clone()).or_default().push(reply);
+                self.process(Work::Event(Event::JoinRequest { user_id, name }))
+                    .await;
+            }
+            Msg::List {
+                user_id,
+                own_access,
+                reply,
+            } => {
+                let _ = reply.send(self.room.list_entry(&user_id, own_access));
+            }
+        }
+    }
+
+    async fn connect(&mut self, req: ConnectRequest) -> Result<Parts, JoinError> {
+        let item_id = self.room.snapshot().item_id;
+        let own_access = self.deps.own_access(&req.user_id, &item_id).await;
+        match self
+            .room
+            .join_decision(&req.user_id, own_access, req.has_code)
+        {
+            super::room::JoinDecision::Allow => {}
+            super::room::JoinDecision::Full => return Err(JoinError::Full),
+            super::room::JoinDecision::NeedCode => return Err(JoinError::NeedCode),
+            super::room::JoinDecision::NeedShare => return Err(JoinError::NeedShare),
+            super::room::JoinDecision::Refuse => return Err(JoinError::Refused),
+        }
+        let (tx, events) = mpsc::channel(EVENT_QUEUE);
+        self.next_gen += 1;
+        let gen = self.next_gen;
+        self.conns.insert(
+            req.member_id.clone(),
+            ConnEntry {
+                gen,
+                user_id: req.user_id.clone(),
+                tx: tx.clone(),
+            },
+        );
+        let before = self.room.member_views();
+        let join = Event::Join {
+            member: req.member_id.clone(),
+            user_id: req.user_id,
+            name: req.name,
+            caps: req.caps,
+            own_access,
+            via_code: req.has_code,
+        };
+        self.process(Work::Event(join)).await;
+        let views = self.room.member_views();
+        if views == before {
+            // No broadcast reached the new device; it still needs the list.
+            let _ = tx.try_send(ServerEvent::Members(views));
+        }
+        Ok(Parts {
+            gen,
+            events,
+            snapshot: self.snap_tx.subscribe(),
+        })
+    }
+
+    /// Runs one piece of work and everything it causes, then saves.
+    async fn process(&mut self, first: Work) {
+        let mut queue = VecDeque::from([first]);
+        while let Some(work) = queue.pop_front() {
+            let now = (self.clock)();
+            let outs = match work {
+                Work::Event(event) => self.room.handle(now, event),
+                Work::NeedNext => {
+                    if let Some(event) = self.next_candidate().await {
+                        queue.push_back(Work::Event(event));
+                    }
+                    continue;
+                }
+            };
+            self.route(outs, &mut queue);
+            if self.ended {
+                self.waiters.clear();
+                return;
+            }
+        }
+        self.persist().await;
+    }
+
+    /// Looks up the next item and who cannot watch it.
+    async fn next_candidate(&self) -> Option<Event> {
+        let snap = self.room.snapshot();
+        let next = self.deps.next_item(&snap.item_id).await?;
+        let users: BTreeSet<UserId> = self
+            .room
+            .member_views()
+            .into_iter()
+            .map(|m| m.user_id)
+            .collect();
+        let mut no_access = Vec::new();
+        for user in users {
+            if !self.deps.own_access(&user, &next.item_id).await && !self.room.has_pass(&user) {
+                no_access.push(user);
+            }
+        }
+        let deciding = snap
+            .acting_host
+            .as_deref()
+            .and_then(|id| self.room.member(id))
+            .map(|m| m.user_id.clone())
+            .unwrap_or(snap.host);
+        let host_has_access = self.deps.own_access(&deciding, &next.item_id).await;
+        Some(Event::NextCandidate(Some(NextItem {
+            item_id: next.item_id,
+            file_id: next.file_id,
+            duration_ms: next.duration_ms,
+            no_access,
+            host_has_access,
+        })))
+    }
+
+    /// Delivers the room's outputs. A device whose queue is full is dropped
+    /// and the room is told it disconnected.
+    fn route(&mut self, outs: Vec<Out>, queue: &mut VecDeque<Work>) {
+        let mut slow: Vec<MemberId> = Vec::new();
+        for out in outs {
+            match out {
+                Out::State(snapshot) => {
+                    self.snap_tx.send_replace(snapshot);
+                }
+                Out::Members(views) => {
+                    for (id, c) in &self.conns {
+                        if c.tx.try_send(ServerEvent::Members(views.clone())).is_err() {
+                            slow.push(id.clone());
+                        }
+                    }
+                }
+                Out::Resync { member } => {
+                    self.send_to(&member, ServerEvent::Resync, &mut slow);
+                }
+                Out::Error { member, code } => {
+                    self.send_to(&member, ServerEvent::Error(code), &mut slow);
+                }
+                Out::JoinPrompt { members } => {
+                    self.send_to_hosts(ServerEvent::JoinPrompt(members), &mut slow);
+                }
+                Out::SharePrompt {
+                    kind,
+                    users,
+                    item_id,
+                } => {
+                    let ev = ServerEvent::SharePrompt {
+                        kind,
+                        users,
+                        item_id,
+                    };
+                    self.send_to_hosts(ev, &mut slow);
+                }
+                Out::Removed { user_id, reason } => {
+                    let ids: Vec<MemberId> = self
+                        .conns
+                        .iter()
+                        .filter(|(_, c)| c.user_id == user_id)
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    for id in ids {
+                        if let Some(c) = self.conns.remove(&id) {
+                            let _ = c.tx.try_send(ServerEvent::Removed(reason));
+                        }
+                    }
+                }
+                Out::Ended { reason } => {
+                    for c in self.conns.values() {
+                        let _ = c.tx.try_send(ServerEvent::Ended(reason));
+                    }
+                    self.conns.clear();
+                    self.ended = true;
+                }
+                Out::NeedNext => queue.push_back(Work::NeedNext),
+                Out::JoinApproved { user_id } => self.resolve(&user_id, JoinOutcome::Approved),
+                Out::JoinDenied { user_id } => self.resolve(&user_id, JoinOutcome::Denied),
+            }
+        }
+        slow.sort();
+        slow.dedup();
+        for member in slow {
+            if self.conns.remove(&member).is_some() {
+                queue.push_back(Work::Event(Event::Disconnect { member }));
+            }
+        }
+    }
+
+    fn send_to(&self, member: &str, event: ServerEvent, slow: &mut Vec<MemberId>) {
+        if let Some(c) = self.conns.get(member) {
+            if c.tx.try_send(event).is_err() {
+                slow.push(member.to_string());
+            }
+        }
+    }
+
+    fn send_to_hosts(&self, event: ServerEvent, slow: &mut Vec<MemberId>) {
+        for (id, c) in &self.conns {
+            if self.room.is_host_like(id) && c.tx.try_send(event.clone()).is_err() {
+                slow.push(id.clone());
+            }
+        }
+    }
+
+    fn resolve(&mut self, user_id: &str, outcome: JoinOutcome) {
+        for waiter in self.waiters.remove(user_id).unwrap_or_default() {
+            let _ = waiter.send(outcome);
+        }
+    }
+
+    /// Saves the room if its rev, members, invites or passes changed.
+    async fn persist(&mut self) {
+        let saved = self.room.save((self.clock)());
+        let fp = fingerprint(&saved);
+        if fp == self.saved {
+            return;
+        }
+        match self.store.save(&saved).await {
+            Ok(()) => self.saved = fp,
+            Err(e) => tracing::warn!("lounge {}: save: {e}", self.id),
+        }
+    }
+
+    /// Saves the room once, whatever changed, as the actor stops.
+    async fn save_now(&mut self) {
+        let saved = self.room.save((self.clock)());
+        if let Err(e) = self.store.save(&saved).await {
+            tracing::warn!("lounge {}: save: {e}", self.id);
+        }
+    }
+}

@@ -66,6 +66,7 @@ chrono = "0.4.45"
 iana-time-zone = "0.1.65"
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
 # Lets tests/, benches/ and examples/ use src/mock/ without a feature flag.
 moss = { path = ".", features = ["mock"] }

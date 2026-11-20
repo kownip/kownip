@@ -539,6 +539,8 @@ pub enum Event {
     NextCandidate(Option<NextItem>),
     /// Time passed; see [`Room::next_wake`].
     Tick,
+    /// The room sat idle too long; it ends with reason `"idle"`.
+    Expire,
 }
 
 /// The room state as members see it.
@@ -927,6 +929,7 @@ impl Room {
             }
             Event::NextCandidate(candidate) => self.next_candidate(now, candidate),
             Event::Tick => self.tick(now),
+            Event::Expire => self.end_room("idle"),
         }
     }
 
@@ -1143,6 +1146,12 @@ impl Room {
                 cant_play: m.cant_play.clone(),
             })
             .collect()
+    }
+
+    /// Whether the device may act as host: the host's own device or the
+    /// acting host.
+    pub fn is_host_like(&self, member: &str) -> bool {
+        self.is_host(member)
     }
 
     /// A member by id.

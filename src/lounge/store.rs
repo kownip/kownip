@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use async_trait::async_trait;
 use thiserror::Error;
 
 use super::room::{SavedMember, SavedPhase, SavedRoom, Settings};
@@ -23,6 +24,46 @@ pub enum StoreError {
 }
 
 type Result<T> = std::result::Result<T, StoreError>;
+
+/// What the room actor and registry need from storage. [`Store`] is the real
+/// one; tests use an in-memory stand-in.
+#[async_trait]
+pub trait RoomStore: Send + Sync {
+    /// Saves a room with its members, invites and passes.
+    async fn save(&self, room: &SavedRoom) -> Result<()>;
+    /// Records that the room was active at `last_active_at`.
+    async fn touch(&self, id: &str, last_active_at: Timestamp) -> Result<()>;
+    /// Deletes a room and what hangs off it.
+    async fn delete(&self, id: &str) -> Result<()>;
+    /// Every saved room.
+    async fn load_all(&self) -> Result<Vec<SavedRoom>>;
+    /// The ids of rooms last active before `cutoff`.
+    async fn idle_since(&self, cutoff: Timestamp) -> Result<Vec<String>>;
+    /// The room `user` is a member of, if any.
+    async fn room_of_user(&self, user_id: &str) -> Result<Option<String>>;
+}
+
+#[async_trait]
+impl RoomStore for Store {
+    async fn save(&self, room: &SavedRoom) -> Result<()> {
+        Store::save(self, room).await
+    }
+    async fn touch(&self, id: &str, last_active_at: Timestamp) -> Result<()> {
+        Store::touch(self, id, last_active_at).await
+    }
+    async fn delete(&self, id: &str) -> Result<()> {
+        Store::delete(self, id).await
+    }
+    async fn load_all(&self) -> Result<Vec<SavedRoom>> {
+        Store::load_all(self).await
+    }
+    async fn idle_since(&self, cutoff: Timestamp) -> Result<Vec<String>> {
+        Store::idle_since(self, cutoff).await
+    }
+    async fn room_of_user(&self, user_id: &str) -> Result<Option<String>> {
+        Store::room_of_user(self, user_id).await
+    }
+}
 
 /// Reads and writes saved rooms.
 pub struct Store {
