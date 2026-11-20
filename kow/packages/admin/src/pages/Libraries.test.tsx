@@ -1676,3 +1676,26 @@ test('the naming stage says what was detected, in plain words', async () => {
   expect(within(dialog).getByText(/We looked inside and detected that it's a Movie library\. 38 of 40 sampled folders hold only a few video files each \(one folder per film\)\. Change anything that is not right\./)).toBeInTheDocument()
 })
 
+
+test('the Lounge sharing switch saves lounge_sharing, and a rename alone leaves it out', async () => {
+  stub(
+    {
+      '/api/v1/libraries': () => json({ items: [lib('a', 'Films', { lounge_sharing: false })] }),
+      '/api/v1/jobs': () => json({ items: [] }),
+      '/api/v1/libraries/a/scan': notFound,
+    },
+    { 'PATCH /api/v1/libraries/a': () => json(lib('a', 'Films', { lounge_sharing: true })) },
+  )
+  renderLibraries()
+  await screen.findByText('Films')
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Edit library' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Films' })
+  const sharing = within(dialog).getByRole('switch', { name: /Allow sharing in Lounge Rooms/ })
+  expect(sharing).not.toBeChecked()
+  fireEvent.click(sharing)
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(true))
+  const patch = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PATCH')
+  expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ name: 'Films', scan_interval_s: 21600, auto_metadata: true, lounge_sharing: true })
+})

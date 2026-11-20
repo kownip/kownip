@@ -395,7 +395,7 @@ In the player (`PlayerLounge.tsx`): a member strip in the head (four faces, "+N"
 time (share, join, then drift; the drift prompt counts down from 5 s and answers sync), a waiting screen that names who the room waits
 for ("Resume now" for the host), and play, skip and seek off for guests when control is host-only. The title page has
 "Start a Lounge Room" (a name, then create). `#/lounge/:code` previews a room and joins on one tap (`JoinPage`). A member of
-a room this page has not entered sees a "Resume Lounge Room" card.
+a room this page has not entered sees a "Resume Lounge Room" card. The library edit drawer has the switch "Allow sharing in Lounge Rooms" (`lounge_sharing`, sent only when changed).
 
 ## Checking a page
 

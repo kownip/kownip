@@ -21,6 +21,7 @@ export function LibraryEditDrawer({ library, onClose }: LibraryEditDrawerProps) 
   const [scanSchedule, setScanSchedule] = useState(scheduleOf(library))
   const [scheduleOk, setScheduleOk] = useState(true)
   const [autoMetadata, setAutoMetadata] = useState(library.auto_metadata)
+  const [loungeSharing, setLoungeSharing] = useState(library.lounge_sharing ?? false)
   const [formError, setFormError] = useState<string>()
 
   const editError = update.isError ? mutationMessage(update.error, 'update') : undefined
@@ -49,7 +50,11 @@ export function LibraryEditDrawer({ library, onClose }: LibraryEditDrawerProps) 
     }
     setFormError(undefined)
     update.mutate(
-      { id: library.id, patch: { name: trimmed, scan_schedule: scanSchedule, auto_metadata: autoMetadata } },
+      {
+        id: library.id,
+        // The sharing setting goes only when it changed, so saving a rename never touches it.
+        patch: { name: trimmed, scan_schedule: scanSchedule, auto_metadata: autoMetadata, ...(loungeSharing !== (library.lounge_sharing ?? false) ? { lounge_sharing: loungeSharing } : {}) },
+      },
       { onSuccess: () => setSaved(true) },
     )
   }
@@ -85,6 +90,19 @@ export function LibraryEditDrawer({ library, onClose }: LibraryEditDrawerProps) 
               onChange={(e) => { setAutoMetadata(e.target.checked); clearErrors() }}
             />
             <span>Automatically look up metadata</span>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={loungeSharing}
+              onChange={(e) => { setLoungeSharing(e.target.checked); clearErrors() }}
+              aria-describedby={`${noteId}-lounge`}
+            />
+            <span>Allow sharing in Lounge Rooms</span>
+            <span className="field-hint" id={`${noteId}-lounge`}>
+              A host can share titles from this library with people who cannot open it.
+            </span>
           </label>
           <div className="field">
             <label>
