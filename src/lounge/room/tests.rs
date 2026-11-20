@@ -816,7 +816,11 @@ fn short_stall_changes_nothing_in_the_room() {
     let outs = sim.buffered("b");
     assert_eq!(members_outs(&outs), 1);
     assert!(!sim.room.member_views()[1].stalled);
-    assert_eq!(sim.room.next_wake(), None);
+    // Only the end of the item is left to wake for.
+    assert_eq!(
+        sim.room.next_wake(),
+        Some(Timestamp(before.anchor.0 + DURATION - before.position_ms))
+    );
     sim.advance(5_000);
     assert!(sim.event(Event::Tick).is_empty());
     assert_eq!(sim.snap(), before);
@@ -949,7 +953,12 @@ fn buffering_outside_play_or_normal_is_ignored() {
     // c's join prompt is the only wake left; let it expire.
     sim.advance(JOIN_PROMPT);
     sim.event(Event::Tick);
-    assert_eq!(sim.room.next_wake(), None);
+    let snap = sim.snap();
+    // Only the end of the item is left to wake for.
+    assert_eq!(
+        sim.room.next_wake(),
+        Some(Timestamp(snap.anchor.0 + DURATION - snap.position_ms))
+    );
 }
 
 #[test]
@@ -1516,4 +1525,214 @@ fn only_a_host_may_wait_for_a_joiner_or_resume() {
     let outs = sim.cmd("b", Command::ResumeNow);
     assert!(has_error(&outs, "not_allowed"));
     assert_eq!(sim.snap().phase, Phase::Playing);
+}
+
+// ---- item end and up next ----
+
+fn next_item(no_access: &[&str], host_has_access: bool) -> NextItem {
+    NextItem {
+        item_id: "item2".into(),
+        file_id: "file2".into(),
+        duration_ms: 300_000,
+        no_access: no_access.iter().map(|u| u.to_string()).collect(),
+        host_has_access,
+    }
+}
+
+fn has_out(outs: &[Out], f: impl Fn(&Out) -> bool) -> bool {
+    outs.iter().any(f)
+}
+
+impl Sim {
+    /// Members play to the end of the item; the room is Ended.
+    fn ended_with(members: &[&str]) -> Sim {
+        let mut sim = Sim::playing_with(members);
+        sim.advance(DURATION);
+        let outs = sim.event(Event::Tick);
+        assert!(has_out(&outs, |o| matches!(o, Out::NeedNext)));
+        assert_eq!(sim.snap().phase, Phase::Ended);
+        sim
+    }
+
+    fn candidate(&mut self, item: NextItem) -> Vec<Out> {
+        self.event(Event::NextCandidate(Some(item)))
+    }
+}
+
+#[test]
+fn reaching_the_duration_ends_the_item_and_asks_for_the_next() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    let snap = sim.snap();
+    assert_eq!(
+        sim.room.next_wake(),
+        Some(Timestamp(snap.anchor.0 + DURATION - snap.position_ms))
+    );
+    let rev = snap.rev;
+    sim.advance(DURATION);
+    let outs = sim.event(Event::Tick);
+    assert!(has_out(&outs, |o| matches!(o, Out::NeedNext)));
+    let snap = sim.snap();
+    assert_eq!(snap.phase, Phase::Ended);
+    assert_eq!(snap.position_ms, DURATION);
+    assert_eq!(snap.rev, rev + 1);
+    assert_eq!(sim.room.next_wake(), None);
+}
+
+#[test]
+fn seeking_to_the_end_ends_the_item_without_a_gate() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    let outs = sim.seek("a", DURATION - 500);
+    assert!(has_out(&outs, |o| matches!(o, Out::NeedNext)));
+    assert_eq!(sim.snap().phase, Phase::Ended);
+    assert_eq!(sim.snap().position_ms, DURATION);
+}
+
+#[test]
+fn a_candidate_with_full_access_starts_the_countdown_and_the_switch() {
+    let mut sim = Sim::ended_with(&["a", "b"]);
+    let rev = sim.rev();
+    sim.candidate(next_item(&[], true));
+    let up = sim.snap().up_next.unwrap();
+    assert_eq!(up.item_id, "item2");
+    assert_eq!(up.at, Some(Timestamp(sim.now.0 + UP_NEXT)));
+    assert_eq!(sim.rev(), rev + 1);
+    assert_eq!(sim.room.next_wake(), up.at);
+
+    sim.advance(UP_NEXT);
+    sim.event(Event::Tick);
+    let snap = sim.snap();
+    assert_eq!(snap.item_id, "item2");
+    assert_eq!(snap.file_id, "file2");
+    assert_eq!(snap.position_ms, 0);
+    assert_eq!(snap.up_next, None);
+    assert!(matches!(snap.phase, Phase::Waiting { resume: true, .. }));
+    sim.ready("a");
+    sim.ready("b");
+    assert_eq!(sim.snap().phase, Phase::Playing);
+}
+
+#[test]
+fn cancel_next_keeps_the_room_ended() {
+    let mut sim = Sim::ended_with(&["a", "b"]);
+    sim.candidate(next_item(&[], true));
+    sim.cmd("b", Command::CancelNext);
+    assert_eq!(sim.snap().up_next, None);
+    assert_eq!(sim.snap().phase, Phase::Ended);
+    assert_eq!(sim.room.next_wake(), None);
+}
+
+#[test]
+fn next_now_switches_at_once() {
+    let mut sim = Sim::ended_with(&["a", "b"]);
+    sim.candidate(next_item(&[], true));
+    sim.cmd("b", Command::NextNow);
+    assert_eq!(sim.snap().item_id, "item2");
+    assert!(matches!(
+        sim.snap().phase,
+        Phase::Waiting { resume: true, .. }
+    ));
+}
+
+#[test]
+fn members_without_access_hold_the_countdown_until_the_host_decides() {
+    let mut sim = Sim::ended_with(&["a", "b", "c"]);
+    let outs = sim.candidate(next_item(&["c"], true));
+    assert!(has_out(&outs, |o| matches!(
+        o,
+        Out::SharePrompt { kind: "next", users, item_id } if users == &["c".to_string()] && item_id == "item2"
+    )));
+    assert_eq!(sim.snap().up_next.unwrap().at, None);
+    assert_eq!(sim.room.next_wake(), None);
+    sim.cmd("a", Command::NextNow);
+    assert_eq!(sim.snap().item_id, "item");
+
+    // Only a host may decide.
+    let outs = sim.cmd(
+        "b",
+        Command::NextDecision {
+            choice: NextChoice::Share,
+        },
+    );
+    assert!(has_error(&outs, "not_allowed"));
+
+    sim.cmd(
+        "a",
+        Command::NextDecision {
+            choice: NextChoice::Share,
+        },
+    );
+    assert!(sim.snap().up_next.unwrap().at.is_some());
+    sim.cmd("a", Command::NextNow);
+    assert!(sim.room.has_pass("c"));
+    assert!(sim.room.member("c").is_some());
+}
+
+#[test]
+fn continuing_without_them_removes_those_users() {
+    let mut sim = Sim::ended_with(&["a", "b", "c"]);
+    sim.candidate(next_item(&["c"], true));
+    let outs = sim.cmd(
+        "a",
+        Command::NextDecision {
+            choice: NextChoice::Without,
+        },
+    );
+    assert!(has_out(&outs, |o| matches!(
+        o,
+        Out::Removed { user_id, reason: "no_access" } if user_id == "c"
+    )));
+    assert!(sim.room.member("c").is_none());
+    assert!(sim.snap().up_next.unwrap().at.is_some());
+}
+
+#[test]
+fn stopping_clears_the_up_next_item() {
+    let mut sim = Sim::ended_with(&["a", "b", "c"]);
+    sim.candidate(next_item(&["c"], true));
+    sim.cmd(
+        "a",
+        Command::NextDecision {
+            choice: NextChoice::Stop,
+        },
+    );
+    assert_eq!(sim.snap().up_next, None);
+    assert_eq!(sim.snap().phase, Phase::Ended);
+}
+
+#[test]
+fn a_host_without_access_ends_the_room_unless_someone_acts_for_them() {
+    let mut sim = Sim::ended_with(&["a", "b"]);
+    let outs = sim.candidate(next_item(&[], false));
+    assert!(has_out(&outs, |o| matches!(
+        o,
+        Out::Ended {
+            reason: "host_no_access"
+        }
+    )));
+    assert!(sim.event(Event::Tick).is_empty());
+
+    let mut sim = Sim::playing_with(&["a", "b", "c"]);
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert!(sim.acting().is_some());
+    sim.advance(DURATION);
+    sim.event(Event::Tick);
+    assert_eq!(sim.snap().phase, Phase::Ended);
+    let outs = sim.candidate(next_item(&[], false));
+    assert!(!has_out(&outs, |o| matches!(o, Out::Ended { .. })));
+    assert_eq!(sim.snap().up_next, None);
+}
+
+#[test]
+fn auto_next_off_or_no_candidate_stays_ended() {
+    let mut sim = Sim::ended_with(&["a", "b"]);
+    sim.room.settings.auto_next = false;
+    sim.candidate(next_item(&[], true));
+    assert_eq!(sim.snap().up_next, None);
+
+    let mut sim = Sim::ended_with(&["a", "b"]);
+    sim.event(Event::NextCandidate(None));
+    assert_eq!(sim.snap().up_next, None);
+    assert_eq!(sim.snap().phase, Phase::Ended);
 }

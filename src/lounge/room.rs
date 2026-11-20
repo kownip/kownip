@@ -2,7 +2,7 @@
 //! outputs to broadcast. A later actor owns the clock, sends `Event::Tick` at
 //! or after [`Room::next_wake`], and fans the outputs out.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::timestamp::{Duration, Timestamp, MILLISECOND, SECOND};
 
@@ -37,6 +37,10 @@ pub const AWAY_GRACE: i64 = 30_000;
 pub const JOIN_PROMPT: i64 = 10_000;
 /// The gate deadline when the host waits for a joiner, in ms.
 pub const JOIN_WAIT_TIMEOUT: i64 = 30_000;
+/// A seek this close (ms) to the end, or past it, ends the item.
+pub const END_EPSILON_MS: i64 = 1_000;
+/// The up-next countdown, in ms.
+pub const UP_NEXT: i64 = 10_000;
 /// Stands for "never seen" when a host has no device in the room.
 const NEVER_SEEN: i64 = i64::MIN / 2;
 
@@ -224,6 +228,50 @@ pub struct RoomInit {
     pub settings: Settings,
 }
 
+/// The item that follows the current one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NextItem {
+    /// The item.
+    pub item_id: String,
+    /// The file to play.
+    pub file_id: String,
+    /// The item length in ms.
+    pub duration_ms: i64,
+    /// Member users without their own access to it.
+    pub no_access: Vec<UserId>,
+    /// Whether the user who decides (the acting host's user if set, else the
+    /// host) has their own access to it.
+    pub host_has_access: bool,
+}
+
+/// The host's answer when members cannot access the next item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NextChoice {
+    /// Share the item with them for this room.
+    Share,
+    /// Continue and remove them.
+    Without,
+    /// Do not continue.
+    Stop,
+}
+
+/// The next item and when the room switches to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UpNext {
+    item: NextItem,
+    /// `None` while the countdown waits for the host.
+    at: Option<Timestamp>,
+}
+
+/// The next item as members see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpNextView {
+    /// The item.
+    pub item_id: String,
+    /// When the room switches; `None` while it waits for the host.
+    pub at: Option<Timestamp>,
+}
+
 /// A member's playback command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -296,6 +344,15 @@ pub enum Command {
     },
     /// A host device ends the gate now.
     ResumeNow,
+    /// A host device answers the share question about the next item.
+    NextDecision {
+        /// The answer.
+        choice: NextChoice,
+    },
+    /// Switch to the next item now.
+    NextNow,
+    /// Drop the next item.
+    CancelNext,
 }
 
 /// An input to the room.
@@ -333,6 +390,8 @@ pub enum Event {
         /// The command.
         command: Command,
     },
+    /// The next item, as the actor found it after `Out::NeedNext`.
+    NextCandidate(Option<NextItem>),
     /// Time passed; see [`Room::next_wake`].
     Tick,
 }
@@ -362,6 +421,8 @@ pub struct Snapshot {
     pub acting_host: Option<MemberId>,
     /// Gate members not yet ready, sorted by id. Empty outside Waiting.
     pub waiting_on: Vec<MemberId>,
+    /// The next item, once the room knows it.
+    pub up_next: Option<UpNextView>,
 }
 
 /// An output of the room.
@@ -385,6 +446,24 @@ pub enum Out {
     JoinPrompt {
         /// The joiners.
         members: Vec<MemberId>,
+    },
+    /// The item ended; the actor answers with `Event::NextCandidate`.
+    NeedNext,
+    /// Ask the host to share an item with users who cannot access it.
+    SharePrompt {
+        /// What the question is about: `"next"`.
+        kind: &'static str,
+        /// The users without access.
+        users: Vec<UserId>,
+        /// The item.
+        item_id: String,
+    },
+    /// A user was removed from the room.
+    Removed {
+        /// The user.
+        user_id: UserId,
+        /// Why.
+        reason: &'static str,
     },
     /// Reject a command.
     Error {
@@ -429,6 +508,13 @@ pub struct Room {
     pending_prompt: Vec<(MemberId, Timestamp)>,
     /// Joiners the host chose to wait for in the current gate.
     waited_for: Vec<MemberId>,
+    up_next: Option<UpNext>,
+    /// Users who get a room pass for the next item.
+    next_passes: BTreeSet<UserId>,
+    /// Users who may stream the current item without their own access.
+    passes: BTreeSet<UserId>,
+    /// Set once the room has emitted `Out::Ended`.
+    over: bool,
 }
 
 impl Member {
@@ -470,6 +556,10 @@ impl Room {
             last_seek: None,
             pending_prompt: Vec::new(),
             waited_for: Vec::new(),
+            up_next: None,
+            next_passes: BTreeSet::new(),
+            passes: BTreeSet::new(),
+            over: false,
         }
     }
 
@@ -477,14 +567,17 @@ impl Room {
     /// `State` when the snapshot changed, then `Members` when the member
     /// list changed.
     pub fn handle(&mut self, now: Timestamp, event: Event) -> Vec<Out> {
-        if self.phase == Phase::Ended {
+        if self.over {
             return Vec::new();
         }
         let before = self.snapshot();
         let before_members = self.member_views();
         let before_prompt = self.prompt_ids();
         let mut outs = self.apply(now, event);
-        if self.phase != Phase::Ended {
+        if outs.iter().any(|o| matches!(o, Out::Ended { .. })) {
+            self.over = true;
+        }
+        if !self.over {
             self.update_acting(now);
         }
         let after = self.snapshot();
@@ -562,8 +655,12 @@ impl Room {
                     Command::Restarting => self.restarting(now, &member),
                     Command::WaitFor { member: target } => self.wait_for(now, &member, &target),
                     Command::ResumeNow => self.resume_now(now, &member),
+                    Command::NextDecision { choice } => self.next_decision(now, &member, choice),
+                    Command::NextNow => self.controlled(&member, |r| r.next_now(now)),
+                    Command::CancelNext => self.controlled(&member, |r| r.cancel_next()),
                 }
             }
+            Event::NextCandidate(candidate) => self.next_candidate(now, candidate),
             Event::Tick => self.tick(now),
         }
     }
@@ -590,7 +687,16 @@ impl Room {
             host: self.host.clone(),
             acting_host: self.acting_host.clone(),
             waiting_on,
+            up_next: self.up_next.as_ref().map(|u| UpNextView {
+                item_id: u.item.item_id.clone(),
+                at: u.at,
+            }),
         }
+    }
+
+    /// Whether `user` has a room pass for the current item.
+    pub fn has_pass(&self, user: &str) -> bool {
+        self.passes.contains(user)
     }
 
     /// The media position at `t`.
@@ -623,7 +729,10 @@ impl Room {
             .iter()
             .map(|(_, at)| *at)
             .min_by_key(|t| t.0);
-        [gate, stall, prompt, self.handoff_wake()]
+        let end = (self.phase == Phase::Playing)
+            .then(|| Timestamp(self.anchor.0 + self.duration_ms - self.position_ms));
+        let next = self.up_next.as_ref().and_then(|u| u.at);
+        [gate, stall, prompt, end, next, self.handoff_wake()]
             .into_iter()
             .flatten()
             .min_by_key(|t| t.0)
@@ -1112,8 +1221,139 @@ impl Room {
 
     fn tick(&mut self, now: Timestamp) -> Vec<Out> {
         self.pending_prompt.retain(|(_, at)| now < *at);
+        if self.phase == Phase::Playing
+            && now.0 >= self.anchor.0 + self.duration_ms - self.position_ms
+        {
+            return self.end_item(now);
+        }
         self.tick_stalls(now);
-        self.tick_gate(now)
+        let outs = self.tick_gate(now);
+        let due = self
+            .up_next
+            .as_ref()
+            .is_some_and(|u| u.at.is_some_and(|at| now >= at));
+        if self.phase == Phase::Ended && due {
+            self.switch_item(now);
+        }
+        outs
+    }
+
+    /// The item reached its end: stop and ask for the next one.
+    fn end_item(&mut self, now: Timestamp) -> Vec<Out> {
+        self.phase = Phase::Ended;
+        self.position_ms = self.duration_ms;
+        self.anchor = now;
+        self.last_seek = None;
+        self.waited_for.clear();
+        self.bump(false);
+        vec![Out::NeedNext]
+    }
+
+    fn next_candidate(&mut self, now: Timestamp, candidate: Option<NextItem>) -> Vec<Out> {
+        let Some(item) = candidate else {
+            return Vec::new();
+        };
+        if self.phase != Phase::Ended || !self.settings.auto_next {
+            return Vec::new();
+        }
+        if !item.host_has_access {
+            if self.acting_host.is_some() {
+                return Vec::new();
+            }
+            return vec![Out::Ended {
+                reason: "host_no_access",
+            }];
+        }
+        if item.no_access.is_empty() {
+            self.up_next = Some(UpNext {
+                item,
+                at: Some(Timestamp(now.0 + UP_NEXT)),
+            });
+            self.bump(true);
+            return Vec::new();
+        }
+        let out = Out::SharePrompt {
+            kind: "next",
+            users: item.no_access.clone(),
+            item_id: item.item_id.clone(),
+        };
+        self.up_next = Some(UpNext { item, at: None });
+        self.bump(true);
+        vec![out]
+    }
+
+    fn next_decision(&mut self, now: Timestamp, sender: &str, choice: NextChoice) -> Vec<Out> {
+        if !self.is_host(sender) {
+            return Self::error(sender, "not_allowed");
+        }
+        let users = match &self.up_next {
+            Some(UpNext { item, at: None }) if self.phase == Phase::Ended => item.no_access.clone(),
+            _ => return Vec::new(),
+        };
+        let countdown = Some(Timestamp(now.0 + UP_NEXT));
+        let mut outs = Vec::new();
+        match choice {
+            NextChoice::Stop => self.up_next = None,
+            NextChoice::Share => {
+                self.next_passes.extend(users);
+                if let Some(u) = &mut self.up_next {
+                    u.at = countdown;
+                }
+            }
+            NextChoice::Without => {
+                for user in users {
+                    self.remove_user(now, &user);
+                    outs.push(Out::Removed {
+                        user_id: user,
+                        reason: "no_access",
+                    });
+                }
+                if let Some(u) = &mut self.up_next {
+                    u.at = countdown;
+                }
+            }
+        }
+        self.bump(true);
+        outs
+    }
+
+    fn next_now(&mut self, now: Timestamp) -> Vec<Out> {
+        if self.phase == Phase::Ended && self.up_next.as_ref().is_some_and(|u| u.at.is_some()) {
+            self.switch_item(now);
+        }
+        Vec::new()
+    }
+
+    fn cancel_next(&mut self) -> Vec<Out> {
+        if self.phase == Phase::Ended && self.up_next.take().is_some() {
+            self.bump(true);
+        }
+        Vec::new()
+    }
+
+    /// Moves the room to the up-next item, in a gate that resumes.
+    fn switch_item(&mut self, now: Timestamp) {
+        let Some(up) = self.up_next.take() else {
+            return;
+        };
+        let item = up.item;
+        for m in self.members.values_mut() {
+            m.own_access = !item.no_access.contains(&m.user_id);
+        }
+        self.item_id = item.item_id;
+        self.file_id = item.file_id;
+        self.duration_ms = item.duration_ms;
+        self.passes = std::mem::take(&mut self.next_passes);
+        self.position_ms = 0;
+        self.anchor = now;
+        self.phase = Phase::Waiting {
+            resume: true,
+            deadline: Timestamp(now.0 + self.gate_timeout_ms()),
+        };
+        self.last_seek = None;
+        self.last_toggle = None;
+        self.waited_for.clear();
+        self.bump(false);
     }
 
     fn tick_gate(&mut self, now: Timestamp) -> Vec<Out> {
@@ -1283,6 +1523,9 @@ impl Room {
             return Vec::new();
         }
         let target = position_ms.clamp(0, self.duration_ms.max(0));
+        if target >= self.duration_ms - END_EPSILON_MS {
+            return self.end_item(now);
+        }
         let merge = matches!(self.phase, Phase::Waiting { .. })
             && self
                 .last_seek
