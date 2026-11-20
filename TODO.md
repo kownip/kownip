@@ -10,23 +10,9 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 Design and reasons: `docs/release-choice.md` (read it first). Sonarr, Radarr and
 Prowlarr source for reference: `../reference/` (read only). All three are GPL-3.0
 and moss has no license yet: learn the rules from them, but copy no regex, code
-or test file. Items 1 to 5 are pure functions on text: no network, no download
+or test file. Item 1 (the release name parser, `src/release/`) is done. Items 2 to 5 are pure functions on text: no network, no download
 client. Request flow and indexer client come last.
 
-- [ ] **1. Release name parser (movies and episodes).** Built in
-  `src/release/` (token-based, no regex; plan in `docs/release-parser-plan.md`).
-  It also covers the episode forms of item 5 (season and episode, multi-episode,
-  season and multi-season packs, daily, mini-series, absolute numbers), because
-  the real data is mostly episodes. Output: title and alternate titles, year,
-  episodes, source, resolution, modifier and quality, codec, bit depth, HDR,
-  audio and channels, service, languages, edition, revision, group, IMDb and
-  TMDB id, hardcoded subtitles, and a junk result for empty, hashed and
-  password names.
-  Gate: `tests/release_corpus.rs`: every hand-checked case in
-  `tests/release_corpus/hand.jsonl` passes; agreement with Sonarr and Radarr
-  labels on the sample in `tests/release_corpus/arr.jsonl` stays above the
-  floors in the test; random and very long input does not panic and stays
-  linear; `make check` green.
 - [ ] **2. Quality list, quality profile and upgrade rules.** The fixed quality
   list (source, resolution, modifier), profile (ordered items and groups, allowed
   flag, cutoff, upgrade switch), quality sizes in MB per minute of runtime, and
