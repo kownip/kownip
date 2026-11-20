@@ -1,6 +1,18 @@
 import { getConfig } from '../config'
 import type { components } from './schema'
 
+/** Every `error.code` moss can send, from the spec. */
+export type ErrorCode = components['schemas']['ErrorCode']
+
+/** Where a failed request went, for the error report. Never holds a body or query values. */
+export interface RequestInfo {
+  method: string
+  /** The path without the query string. */
+  path: string
+  /** The query parameter names only. */
+  queryKeys: string[]
+}
+
 /** Non-2xx moss response. Branch on `code`, never on `message` (API.md). */
 export class ApiError extends Error {
   readonly status: number
@@ -8,13 +20,113 @@ export class ApiError extends Error {
   readonly details: unknown
   /** Seconds to wait, from the `Retry-After` header (a 429 carries it). */
   readonly retryAfter?: number
-  constructor(status: number, code: string, message: string, details?: unknown, retryAfter?: number) {
+  /** The id moss gave the request (`error.request_id`, else the `X-Request-Id` header). */
+  readonly requestId?: string
+  /** When the response came. */
+  readonly at: Date
+  /** The request that failed. */
+  readonly request?: RequestInfo
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details?: unknown,
+    retryAfter?: number,
+    extra?: { requestId?: string; request?: RequestInfo; at?: Date },
+  ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
     this.details = details
     this.retryAfter = retryAfter
+    this.requestId = extra?.requestId
+    this.request = extra?.request
+    this.at = extra?.at ?? new Date()
+  }
+}
+
+/** The server did not answer: the fetch failed, or a proxy answered 502, 503 or 504 without a moss error body. */
+export class NetworkError extends Error {
+  /** The proxy's status, when one answered. */
+  readonly status?: number
+  readonly at: Date
+  readonly request?: RequestInfo
+  constructor(message: string, status?: number, request?: RequestInfo) {
+    super(message)
+    this.name = 'NetworkError'
+    this.status = status
+    this.request = request
+    this.at = new Date()
+  }
+}
+
+/** The request info for `path`: the query values are left out. */
+export function requestInfo(method: string | undefined, path: string): RequestInfo {
+  const [bare, query = ''] = path.split('?', 2)
+  const keys = query ? [...new URLSearchParams(query).keys()] : []
+  return { method: (method ?? 'GET').toUpperCase(), path: bare ?? path, queryKeys: [...new Set(keys)] }
+}
+
+/** One failed request, kept in memory for the error report. */
+export interface FailedRequest extends RequestInfo {
+  status?: number
+  code: string
+  requestId?: string
+  at: Date
+}
+
+const RECENT_MAX = 20
+const recent: FailedRequest[] = []
+
+/** The last failed requests, oldest first. Nothing leaves the browser from here. */
+export function recentFailures(): readonly FailedRequest[] {
+  return recent
+}
+
+function remember(err: ApiError | NetworkError) {
+  if (!err.request) return
+  recent.push({
+    ...err.request,
+    status: err.status,
+    code: err instanceof ApiError ? err.code : 'network',
+    requestId: err instanceof ApiError ? err.requestId : undefined,
+    at: err.at,
+  })
+  if (recent.length > RECENT_MAX) recent.splice(0, recent.length - RECENT_MAX)
+}
+
+/** Builds the error for a non-2xx response from its parsed body. Shared by `request` and the event stream. */
+export function errorFromResponse(res: Response, payload: unknown, request: RequestInfo): ApiError | NetworkError {
+  const err = (payload as components['schemas']['Error'] | undefined)?.error
+  const requestId = err?.request_id ?? res.headers.get('X-Request-Id') ?? undefined
+  if (!err && [502, 503, 504].includes(res.status)) {
+    const failure = new NetworkError("Can't reach the server.", res.status, request)
+    remember(failure)
+    return failure
+  }
+  const wait = Number(res.headers.get('Retry-After'))
+  const failure = new ApiError(
+    res.status,
+    err?.code ?? 'unknown',
+    err?.message ?? res.statusText,
+    err?.details,
+    Number.isFinite(wait) && wait > 0 ? wait : undefined,
+    { requestId, request },
+  )
+  remember(failure)
+  return failure
+}
+
+/** Runs `fetch`, turning a failure to connect into a `NetworkError`. An abort stays an abort. */
+export async function fetchOrNetworkError(url: string, init: RequestInit, request: RequestInfo): Promise<Response> {
+  try {
+    return await fetch(url, init)
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e
+    const failure = new NetworkError("Can't reach the server.", undefined, request)
+    remember(failure)
+    throw failure
   }
 }
 
@@ -30,7 +142,8 @@ export async function request<T>(
   init?: { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown; priority?: RequestPriority },
 ): Promise<T> {
   const body = init?.body
-  const res = await fetch(`${getConfig().apiBase}${path}`, {
+  const info = requestInfo(init?.method, path)
+  const res = await fetchOrNetworkError(`${getConfig().apiBase}${path}`, {
     method: init?.method,
     priority: init?.priority,
     headers: {
@@ -38,7 +151,7 @@ export async function request<T>(
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
-  })
+  }, info)
   const text = await res.text()
   let payload: unknown
   try {
@@ -47,17 +160,9 @@ export async function request<T>(
     payload = undefined
   }
   if (!res.ok) {
-    const err = (payload as components['schemas']['Error'] | undefined)?.error
-    const code = err?.code ?? 'unknown'
-    if (res.status === 401 && code === 'unauthenticated') onUnauthenticated?.()
-    const wait = Number(res.headers.get('Retry-After'))
-    throw new ApiError(
-      res.status,
-      code,
-      err?.message ?? res.statusText,
-      err?.details,
-      Number.isFinite(wait) && wait > 0 ? wait : undefined,
-    )
+    const failure = errorFromResponse(res, payload, info)
+    if (failure instanceof ApiError && res.status === 401 && failure.code === 'unauthenticated') onUnauthenticated?.()
+    throw failure
   }
   return payload as T
 }

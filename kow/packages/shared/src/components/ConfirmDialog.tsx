@@ -20,6 +20,14 @@ export interface ConfirmDialogProps {
   confirmDisabled?: boolean
   /** Where focus goes when the opener is no longer in the page as the dialog closes. */
   returnFocus?: RefObject<HTMLElement | null>
+  /** The cancel button's label; "Cancel" by default ("Close" when nothing is undone). */
+  cancelLabel?: string
+  /** More buttons, placed before Cancel (Copy, Download). */
+  actions?: ReactNode
+  /** Leaves out the confirm button, for a dialog that only shows things. */
+  hideConfirm?: boolean
+  /** A wider dialog, for text to read (a report). */
+  wide?: boolean
 }
 
 /** A small centred dialog over the page or the drawer, with Cancel first and the confirm action last. Enter confirms and
@@ -37,6 +45,10 @@ export function ConfirmDialog({
   pendingLabel,
   confirmDisabled = false,
   returnFocus,
+  cancelLabel = 'Cancel',
+  actions,
+  hideConfirm = false,
+  wide = false,
 }: ConfirmDialogProps) {
   const dialog = useRef<HTMLDivElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
@@ -96,18 +108,24 @@ export function ConfirmDialog({
       dialog.current?.focus()
       return
     }
-    // Focus can be on the dialog itself, not only on one of its buttons: the pending state moves
+    // Focus can be on the dialog itself, not only on one of its controls: the pending state moves
     // it there, and it stays there when the requests settle. Handle that case in both directions,
-    // or Shift+Tab escapes to the page behind.
+    // or Shift+Tab escapes to the page behind. The cycle runs over every enabled control inside.
+    const controls = Array.from(
+      dialog.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), a[href], summary, [tabindex="0"]',
+      ) ?? [],
+    )
+    const first = controls[0]
+    const last = controls[controls.length - 1]
     const active = document.activeElement
     if (e.shiftKey) {
-      if (active === cancel.current || active === dialog.current) {
+      if (active === first || active === dialog.current) {
         e.preventDefault()
-        confirm.current?.focus()
+        last?.focus()
       }
-    } else if (active === confirm.current || active === dialog.current) {
+    } else if (active === last || active === dialog.current) {
       e.preventDefault()
-      const first = cancel.current?.disabled ? confirm.current : cancel.current
       first?.focus()
     }
   }
@@ -119,7 +137,7 @@ export function ConfirmDialog({
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
       <div
         ref={dialog}
-        className="confirm"
+        className={`confirm${wide ? ' wide' : ''}`}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -131,6 +149,7 @@ export function ConfirmDialog({
         <h2 id={titleId}>{title}</h2>
         <div className="confirm-body" id={bodyId}>{children}</div>
         <div className="confirm-actions">
+          {actions && <div className="confirm-extra">{actions}</div>}
           <button
             ref={cancel}
             type="button"
@@ -139,18 +158,20 @@ export function ConfirmDialog({
             disabled={pending}
             onClick={() => cancelNow.current()}
           >
-            Cancel
+            {cancelLabel}
           </button>
-          <button
-            ref={confirm}
-            type="button"
-            className={`btn${tone === 'danger' ? ' danger' : ' primary'}`}
-            disabled={pending || confirmDisabled}
-            aria-busy={pending || undefined}
-            onClick={onConfirm}
-          >
-            {pending ? pendingLabel ?? `${confirmLabel}…` : confirmLabel}
-          </button>
+          {!hideConfirm && (
+            <button
+              ref={confirm}
+              type="button"
+              className={`btn${tone === 'danger' ? ' danger' : ' primary'}`}
+              disabled={pending || confirmDisabled}
+              aria-busy={pending || undefined}
+              onClick={onConfirm}
+            >
+              {pending ? pendingLabel ?? `${confirmLabel}…` : confirmLabel}
+            </button>
+          )}
         </div>
       </div>
     </div>
