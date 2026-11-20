@@ -174,6 +174,7 @@ impl RequestLog for TracingRequestLog {
     fn handler_panic(&self, ids: &RequestId, method: &str, path: &str, panic: &str) {
         tracing::error!(
             request_id = %ids.id,
+            client_request_id = ids.client.as_deref(),
             method = %method,
             path = %path,
             panic = %panic,
