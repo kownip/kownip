@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import {
   AccountMenu, BrowseIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HeroTitle, HomeIcon, InfoIcon, Keycap, KowMark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon, ShortcutsIcon, SkeletonBar,
-  PosterArt, UsersIcon, clearRecentSearches, getConfig, isKeyboardInput, mockMessage, placeOn, request, posterSrc, listSettingAreas, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
+  PosterArt, clearRecentSearches, getConfig, isKeyboardInput, mockMessage, placeOn, request, posterSrc, listSettingAreas, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
   useAuth, useMagnifier, useToast, type components, type SearchHit,
 } from '@kow/shared'
 import { ChromeProvider, useChrome, type Chrome } from './chrome'
@@ -20,6 +20,7 @@ import { openTitle, pendingCardShelf, rememberCardFocus, restoreCardFocus, type 
 import { prefetchTitle } from '../title/prefetch'
 import { useLoadingId, usePlay } from '../player/context'
 import { useHomeScopes } from './homeScopes'
+import { LoungeWidget } from '../lounge/LoungeWidget'
 import './HomePage.css'
 
 
@@ -785,13 +786,6 @@ export function TopNav({ current = 'home' }: { current?: 'home' | 'browse' | 'se
   )
 }
 
-/** The Watch party button, shown beside the account menu. */
-export function WatchPartyButton() {
-  const { Round } = useChrome()
-  const toast = useToast()
-  return <Round label="Watch party" dot onClick={() => toast(mockMessage('Watch party'))}><UsersIcon /></Round>
-}
-
 export function TopBar() {
   const { Bar } = useChrome()
   const { state } = useAuth()
@@ -801,7 +795,7 @@ export function TopBar() {
       <a className="hm-brand" href="#/" aria-label="kownip home"><KowMark /><span className="wm">kownip</span></a>
       <TopNav />
       <div className="hm-tools">
-        <WatchPartyButton />
+        <LoungeWidget />
         <AccountMenu keyboardNavigation
           navigate={navigate}
           onSettings={state.status === 'signedIn' && state.user.is_admin ? () => navigate('/admin') : undefined}

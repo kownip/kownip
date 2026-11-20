@@ -384,6 +384,13 @@ If a page needs a value that is not a token, add the token and document it in `T
 - Keyboard: toolbar buttons, menus (arrows, Home, End, Escape) and rows all work.
 - Every icon-only control has an accessible name.
 
+## The Lounge widget
+
+`LoungeWidget` sits in the Shell `actions` slot (and the Home top bar). Not in a room it lists rooms (a locked room asks for
+its code in place), takes a code, and says "Start a room from a title's page." In a room it shows the name, title, state
+line, members with marks, the code (Copy), Invite, Open player and Leave (a host is told who takes over). Settings are
+read-only unless the user is the host or acting host. On a phone the panel is a bottom sheet. Tests: `LoungeWidget.test.tsx`.
+
 ## Checking a page
 
 1. Tests next to the page (`*.test.tsx`): toolbar order and dividers, selection and bulk

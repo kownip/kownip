@@ -2,7 +2,7 @@
 // The driver is the only code that changes play state or position inside a room.
 import type { Clock } from './clock'
 import { initialState, step, type Effect, type LocalPlayer, type State } from './controller'
-import type { ClientMsg, GateState, Member, Room, ServerMsg } from './protocol'
+import type { ClientMsg, GateState, Id, Member, Room, ServerMsg } from './protocol'
 import { mediaFailure } from '../player/mediaError'
 import { seekTo } from '../player/time'
 
@@ -57,7 +57,7 @@ type VideoFrameElement = HTMLVideoElement & {
 export class Driver implements EventListenerObject {
   room: Room | null = null
   members: Member[] = []
-  memberId: number | null = null
+  memberId: Id | null = null
   listeners: DriverListeners = {}
   mutedFallback = false
   cannotSync = false
@@ -110,6 +110,11 @@ export class Driver implements EventListenerObject {
 
   get seekEstimateMs(): number {
     return this.seekEstimate[this.kind].value
+  }
+
+  /** The moss clock now, in epoch ms. */
+  serverNow(): number {
+    return this.clock.serverNow()
   }
 
   get gate(): GateState {

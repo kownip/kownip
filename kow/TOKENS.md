@@ -398,6 +398,14 @@ and `--ground`; a required chip uses `--pill-positive-*` and a negated chip `--p
 chip is `data-material="tip"`. `CloneIcon` (`packages/shared/src/icons/`) is the Clone button. The size slider's track is a
 curve (value to the power 1/1.1), and the size-per-hour tip under a size field is also `data-material="tip"`. The profile editor's size rows (`.psize-*`, in `ProfileSizeRow.css`) use `--control` borders, with `--accent` on a row that has its own limits. A "Not built yet" tag (`.acq-soon`, in `Acquisition.css`) uses `--pill-warning-*`.
 
+## Added with the Lounge widget
+
+`LoungeWidget` (`apps/app/src/lounge/`, with `LoungeWidget.css`): no new tokens. The header button is the round `icon-btn`
+with a count badge (`--accent` on `--ground`) and a pulse (`--accent`, `--dur-loop`, `--ease-in-out`) when a prompt waits.
+The panel is a `Glass role="menu"` popover, or a `Drawer` on a phone; rows are `data-material="well"`. Marks use
+`--pill-neutral-*` and `--pill-warning-*`; errors `--pill-negative-ink`. New icons: `LoungeIcon` and `CrownIcon`
+(`packages/shared/src/icons/`, 20px, stroke 1.5).
+
 ## Not yet done
 
 - Icon set: one set, not chosen.

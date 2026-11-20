@@ -5,7 +5,8 @@ import { MemoryRouter } from 'react-router'
 import { useContext, type ReactNode } from 'react'
 import { PlayerProvider } from './PlayerHost'
 import { TransportContext } from './transport'
-import { LoungeContext, useLounge, type Lounge } from '../lounge/useLounge'
+import { LoungeContext, useLounge } from '../lounge/useLounge'
+import { makeLounge } from '../lounge/testing'
 import { LoungeProvider } from '../lounge/LoungeProvider'
 import { requestPlayback, saveProgress } from '../title/playback'
 
@@ -51,11 +52,7 @@ function installMedia() {
 }
 const advance = async (ms: number) => { for (let i = 0; i < Math.max(ms, 1); i++) await act(() => vi.advanceTimersByTimeAsync(1)) }
 
-const lounge = (o: Partial<Lounge> = {}): Lounge => ({
-  room: null, members: [], memberId: null, drift: null, joinPrompt: null, sharePrompt: null, closed: null,
-  mutedFallback: false, cannotSync: false, passOnly: false, send: () => {}, answerPrompt: () => {},
-  dismissJoinPrompt: () => {}, dismissSharePrompt: () => {}, userGesture: () => {}, reportFailure: () => {}, ...o,
-})
+const lounge = makeLounge
 
 async function open(wrap: (c: ReactNode) => ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })

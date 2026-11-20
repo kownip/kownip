@@ -1,6 +1,9 @@
 // Wire types for the lounge socket (moss docs/lounge-rooms.md, section 4.1).
 // Times are epoch ms of the moss clock. Positions are ms.
 
+/** moss sends ids as strings (the pinned spec). Numbers stay allowed so a fixture can use them. */
+export type Id = string | number
+
 export type Phase = 'paused' | 'playing' | 'waiting' | 'ended'
 export type GateState = 'normal' | 'joining' | 'catch_up'
 
@@ -17,23 +20,23 @@ export interface Settings {
 export interface Room {
   rev: number
   name: string
-  item_id: number
-  file_id: number
+  item_id: Id
+  file_id: Id
   phase: Phase
   resume?: boolean
   deadline?: number
   position_ms: number
   anchor: number
   settings: Settings
-  host: number
-  acting_host?: number
-  waiting_on: number[]
-  up_next?: { item_id: number; at?: number }
+  host: Id
+  acting_host?: Id
+  waiting_on: Id[]
+  up_next?: { item_id: Id; at?: number }
 }
 
 export interface Member {
-  id: number
-  user_id: number
+  id: Id
+  user_id: Id
   name: string
   connected: boolean
   gate: GateState
@@ -56,23 +59,23 @@ export type ClientMsg =
   | { t: 'cant_play'; reason: string }
   | { t: 'rejoin_gate' }
   | { t: 'report'; position_ms: number; at: number }
-  | { t: 'wait_for'; member: number }
+  | { t: 'wait_for'; member: Id }
   | { t: 'resume_now' }
   | { t: 'next_now' }
   | { t: 'cancel_next' }
   | { t: 'next_decision'; choice: 'share' | 'without' | 'stop' }
-  | { t: 'share'; user_ids: number[] }
-  | { t: 'share_decision'; user_id: number; allow: boolean }
-  | { t: 'invite'; user_ids: number[] }
-  | { t: 'uninvite'; user_id: number }
-  | { t: 'kick'; member: number }
-  | { t: 'transfer'; member: number }
-  | { t: 'transfer_acting'; member: number }
+  | { t: 'share'; user_ids: Id[] }
+  | { t: 'share_decision'; user_id: Id; allow: boolean }
+  | { t: 'invite'; user_ids: Id[] }
+  | { t: 'uninvite'; user_id: Id }
+  | { t: 'kick'; member: Id }
+  | { t: 'transfer'; member: Id }
+  | { t: 'transfer_acting'; member: Id }
   | { t: 'leave' }
   | { t: 'set_settings'; settings: Partial<Settings> }
 
 export type ServerMsg =
-  | { t: 'welcome'; member_id: number; server_now: number; room: Room }
+  | { t: 'welcome'; member_id: Id; server_now: number; room: Room }
   | { t: 'pong'; c0: number; s1: number; s2: number }
   | { t: 'state'; room: Room }
   | { t: 'members'; members: Member[] }
@@ -83,9 +86,10 @@ export type ServerMsg =
       t: 'share_prompt'
       kind: 'join' | 'next'
       users: unknown[]
-      item_id: number
+      item_id: Id
       shareable: boolean
     }
+  | { t: 'pending'; reason: string }
   | { t: 'removed'; reason: string }
   | { t: 'ended'; reason: string }
 
@@ -94,6 +98,7 @@ type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const isStr = (v: unknown): v is string => typeof v === 'string'
+const isId = (v: unknown): v is Id => isStr(v) || isNum(v)
 const PHASES = ['paused', 'playing', 'waiting', 'ended']
 const GATES = ['normal', 'joining', 'catch_up']
 
@@ -111,7 +116,7 @@ function isRoom(v: unknown): v is Room {
 }
 
 function isMember(v: unknown): v is Member {
-  return isObj(v) && isNum(v.id) && isStr(v.gate) && GATES.includes(v.gate)
+  return isObj(v) && isId(v.id) && isStr(v.gate) && GATES.includes(v.gate)
 }
 
 // Returns null for unknown or malformed text. Never throws.
@@ -125,7 +130,7 @@ export function parseServer(text: string): ServerMsg | null {
   if (!isObj(m) || !isStr(m.t)) return null
   switch (m.t) {
     case 'welcome':
-      return isNum(m.member_id) && isNum(m.server_now) && isRoom(m.room)
+      return isId(m.member_id) && isNum(m.server_now) && isRoom(m.room)
         ? (m as unknown as ServerMsg)
         : null
     case 'pong':
@@ -147,10 +152,11 @@ export function parseServer(text: string): ServerMsg | null {
     case 'share_prompt':
       return (m.kind === 'join' || m.kind === 'next') &&
         Array.isArray(m.users) &&
-        isNum(m.item_id) &&
+        isId(m.item_id) &&
         typeof m.shareable === 'boolean'
         ? (m as unknown as ServerMsg)
         : null
+    case 'pending':
     case 'removed':
     case 'ended':
       return isStr(m.reason) ? (m as unknown as ServerMsg) : null

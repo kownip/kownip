@@ -13,6 +13,7 @@ import { LibraryPage } from './libraries/LibraryPage'
 import { PlayerProvider } from './player/PlayerHost'
 import { tokensChrome } from './home/TokensChrome'
 import { AdminRoutes, loadAdmin } from './adminChunk'
+import { LoungeRoot } from './lounge/session'
 import { KeyboardTip } from './help/KeyboardTip'
 
 /** The admin portal is its own chunk: a viewer who never opens /admin never downloads it. Once it is loaded (a
@@ -133,10 +134,12 @@ export function App() {
     <QueryClientProvider client={client}>
       <AuthProvider>
         <HashRouter useTransitions={false}>
-          <PlayerProvider>
-            <AppRoutes />
-            <KeyboardTip />
-          </PlayerProvider>
+          <LoungeRoot>
+            <PlayerProvider>
+              <AppRoutes />
+              <KeyboardTip />
+            </PlayerProvider>
+          </LoungeRoot>
         </HashRouter>
       </AuthProvider>
     </QueryClientProvider>

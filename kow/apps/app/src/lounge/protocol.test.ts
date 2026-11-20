@@ -29,6 +29,7 @@ describe('parseServer', () => {
       p({ t: 'share_prompt', kind: 'join', users: [], item_id: 1, shareable: true })?.t,
     ).toBe('share_prompt')
     expect(p({ t: 'removed', reason: 'kick' })?.t).toBe('removed')
+    expect(p({ t: 'pending', reason: 'approval' })?.t).toBe('pending')
     expect(p({ t: 'ended', reason: 'idle' })?.t).toBe('ended')
   })
 
