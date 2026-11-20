@@ -1,0 +1,160 @@
+// Wire types for the lounge socket (moss docs/lounge-rooms.md, section 4.1).
+// Times are epoch ms of the moss clock. Positions are ms.
+
+export type Phase = 'paused' | 'playing' | 'waiting' | 'ended'
+export type GateState = 'normal' | 'joining' | 'catch_up'
+
+export interface Settings {
+  name: string
+  control: 'everyone' | 'host'
+  stall_policy: 'pause_once' | 'never' | 'always'
+  auto_next: boolean
+  access: 'open' | 'closed' | 'hidden'
+  max_members: number
+  gate_timeout_ms: number
+}
+
+export interface Room {
+  rev: number
+  name: string
+  item_id: number
+  file_id: number
+  phase: Phase
+  resume?: boolean
+  deadline?: number
+  position_ms: number
+  anchor: number
+  settings: Settings
+  host: number
+  acting_host?: number
+  waiting_on: number[]
+  up_next?: { item_id: number; at?: number }
+}
+
+export interface Member {
+  id: number
+  user_id: number
+  name: string
+  connected: boolean
+  gate: GateState
+  stalled: boolean
+  own_access: boolean
+  cant_play?: string
+}
+
+export type ClientMsg =
+  | { t: 'hello'; device_id: string; caps: { rate: boolean }; engine: string }
+  | { t: 'ping'; c0: number }
+  | { t: 'play'; seen_rev: number }
+  | { t: 'pause'; seen_rev: number }
+  | { t: 'seek'; position_ms: number }
+  | { t: 'ready'; rev: number; position_ms: number }
+  | { t: 'buffering'; position_ms: number }
+  | { t: 'buffered'; position_ms: number }
+  | { t: 'in_sync'; position_ms: number; at: number }
+  | { t: 'restarting' }
+  | { t: 'cant_play'; reason: string }
+  | { t: 'rejoin_gate' }
+  | { t: 'report'; position_ms: number; at: number }
+  | { t: 'wait_for'; member: number }
+  | { t: 'resume_now' }
+  | { t: 'next_now' }
+  | { t: 'cancel_next' }
+  | { t: 'next_decision'; choice: 'share' | 'without' | 'stop' }
+  | { t: 'share'; user_ids: number[] }
+  | { t: 'share_decision'; user_id: number; allow: boolean }
+  | { t: 'invite'; user_ids: number[] }
+  | { t: 'uninvite'; user_id: number }
+  | { t: 'kick'; member: number }
+  | { t: 'transfer'; member: number }
+  | { t: 'transfer_acting'; member: number }
+  | { t: 'leave' }
+  | { t: 'set_settings'; settings: Partial<Settings> }
+
+export type ServerMsg =
+  | { t: 'welcome'; member_id: number; server_now: number; room: Room }
+  | { t: 'pong'; c0: number; s1: number; s2: number }
+  | { t: 'state'; room: Room }
+  | { t: 'members'; members: Member[] }
+  | { t: 'resync' }
+  | { t: 'error'; code: string }
+  | { t: 'join_prompt'; members: Member[] }
+  | {
+      t: 'share_prompt'
+      kind: 'join' | 'next'
+      users: unknown[]
+      item_id: number
+      shareable: boolean
+    }
+  | { t: 'removed'; reason: string }
+  | { t: 'ended'; reason: string }
+
+type Obj = Record<string, unknown>
+
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const isStr = (v: unknown): v is string => typeof v === 'string'
+const PHASES = ['paused', 'playing', 'waiting', 'ended']
+const GATES = ['normal', 'joining', 'catch_up']
+
+function isRoom(v: unknown): v is Room {
+  if (!isObj(v)) return false
+  return (
+    isNum(v.rev) &&
+    isNum(v.position_ms) &&
+    isNum(v.anchor) &&
+    isStr(v.phase) &&
+    PHASES.includes(v.phase) &&
+    isObj(v.settings) &&
+    Array.isArray(v.waiting_on)
+  )
+}
+
+function isMember(v: unknown): v is Member {
+  return isObj(v) && isNum(v.id) && isStr(v.gate) && GATES.includes(v.gate)
+}
+
+// Returns null for unknown or malformed text. Never throws.
+export function parseServer(text: string): ServerMsg | null {
+  let m: unknown
+  try {
+    m = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!isObj(m) || !isStr(m.t)) return null
+  switch (m.t) {
+    case 'welcome':
+      return isNum(m.member_id) && isNum(m.server_now) && isRoom(m.room)
+        ? (m as unknown as ServerMsg)
+        : null
+    case 'pong':
+      return isNum(m.c0) && isNum(m.s1) && isNum(m.s2) ? (m as unknown as ServerMsg) : null
+    case 'state':
+      return isRoom(m.room) ? (m as unknown as ServerMsg) : null
+    case 'members':
+      return Array.isArray(m.members) && m.members.every(isMember)
+        ? (m as unknown as ServerMsg)
+        : null
+    case 'resync':
+      return { t: 'resync' }
+    case 'error':
+      return isStr(m.code) ? (m as unknown as ServerMsg) : null
+    case 'join_prompt':
+      return Array.isArray(m.members) && m.members.every(isMember)
+        ? (m as unknown as ServerMsg)
+        : null
+    case 'share_prompt':
+      return (m.kind === 'join' || m.kind === 'next') &&
+        Array.isArray(m.users) &&
+        isNum(m.item_id) &&
+        typeof m.shareable === 'boolean'
+        ? (m as unknown as ServerMsg)
+        : null
+    case 'removed':
+    case 'ended':
+      return isStr(m.reason) ? (m as unknown as ServerMsg) : null
+    default:
+      return null
+  }
+}
