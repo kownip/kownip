@@ -839,8 +839,19 @@ impl Engine {
                         lang = short.into();
                     }
                 }
+                // A track that starts late (a shifted track, an empty edit)
+                // ends at its offset plus its frames; the manifest must reach it.
+                let mut info = track.media_info.clone();
+                let mut total_frames_duration = track.total_frames_duration;
+                if track.first_frame_time_offset != 0 {
+                    total_frames_duration =
+                        total_frames_duration.wrapping_add(track.first_frame_time_offset);
+                    info.duration_millis = super::track_set_end_millis(std::slice::from_ref(track))
+                        .try_into()
+                        .unwrap_or(u32::MAX);
+                }
                 crate::dash::Track {
-                    info: track.media_info.clone(),
+                    info,
                     index: track.index,
                     rfc5646_lang: lang,
                     subtitle_token: if embedded
@@ -851,7 +862,7 @@ impl Engine {
                         String::new()
                     },
                     frames: track.frames.clone(),
-                    total_frames_duration: track.total_frames_duration,
+                    total_frames_duration,
                     ..Default::default()
                 }
             })
