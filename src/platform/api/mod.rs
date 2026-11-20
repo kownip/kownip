@@ -3,6 +3,7 @@
 
 pub mod codes;
 pub mod conditional;
+pub mod invalid;
 pub mod query;
 pub mod requestid;
 
@@ -18,6 +19,7 @@ use thiserror::Error as ThisError;
 
 pub use codes::ErrorCode;
 pub use conditional::{revalidate_version, write_conditional_json, Revalidate};
+pub use invalid::{invalid_cursor, Expected, Got, Invalid};
 pub use query::{bad_query_string, Query};
 
 /// The largest accepted JSON request body.
@@ -290,12 +292,8 @@ where
     T: DeserializeOwned,
 {
     let body = read_body(request.into_body()).await?;
-    let text = std::str::from_utf8(&body).map_err(|e| {
-        Failure::Api(bad_request(
-            ErrorCode::InvalidJson,
-            format!("invalid JSON body: {e}"),
-        ))
-    })?;
+    let text = std::str::from_utf8(&body)
+        .map_err(|e| Failure::Api(malformed_body(format!("invalid JSON body: {e}"))))?;
 
     let mut unknown: Option<String> = None;
     let mut deserializer = serde_json::Deserializer::from_str(text);
@@ -304,26 +302,28 @@ where
             unknown = Some(path.to_string());
         }
     })
-    .map_err(|e| {
-        Failure::Api(bad_request(
-            ErrorCode::InvalidJson,
-            format!("invalid JSON body: {e}"),
-        ))
-    })?;
+    .map_err(|e| Failure::Api(malformed_body(format!("invalid JSON body: {e}"))))?;
     if let Some(path) = unknown {
-        return Err(Failure::Api(bad_request(
-            ErrorCode::InvalidJson,
-            format!("invalid JSON body: unknown field {path:?}"),
-        )));
+        return Err(Failure::Api(unknown_field(path)));
     }
     deserializer.end().map_err(|e| {
         tracing::debug!(error = %e, "api: extra JSON value");
-        Failure::Api(bad_request(
-            ErrorCode::InvalidJson,
-            "request body must hold a single JSON value",
-        ))
+        Failure::Api(malformed_body("request body must hold a single JSON value"))
     })?;
     Ok(value)
+}
+
+/// A 400 `invalid_json` for a body that does not decode. `details.field` is
+/// `"body"`.
+pub fn malformed_body(message: impl Into<String>) -> Error {
+    Invalid::new("body", Expected::Object, Got::Malformed).error(ErrorCode::InvalidJson, message)
+}
+
+/// A 400 `invalid_json` for a field the body type does not have.
+/// `details.field` is its path.
+pub fn unknown_field(path: String) -> Error {
+    let message = format!("invalid JSON body: unknown field {path:?}");
+    Invalid::new(path, Expected::Object, Got::Unknown).error(ErrorCode::InvalidJson, message)
 }
 
 /// Reads up to [`MAX_BODY_BYTES`] of the request body, for handlers that

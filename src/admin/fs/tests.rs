@@ -383,6 +383,20 @@ async fn http_errors() {
         assert_eq!(status, *want_status, "{name}");
         assert_eq!(body["error"]["code"], *code, "{name}");
     }
+
+    // A 400 names the field and the rule.
+    for (path, expected, got) in [
+        ("srv/media".to_string(), "absolute_path", "invalid"),
+        (String::new(), "absolute_path", "missing"),
+        (root.join("file.txt"), "directory", "invalid"),
+    ] {
+        let (_, body, _) = get(&Handler::new(), &format!("?path={}", esc(&path)), None).await;
+        assert_eq!(
+            body["error"]["details"],
+            serde_json::json!({"field": "path", "expected": expected, "got_kind": got}),
+            "{path:?}"
+        );
+    }
 }
 
 #[tokio::test]

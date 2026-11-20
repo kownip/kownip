@@ -291,11 +291,15 @@ impl Handler {
         };
         match filter.min_level.as_str() {
             "" | "debug" | "info" | "warn" | "error" => Ok(filter),
-            _ => Err(api::bad_request(
-                api::ErrorCode::InvalidLevel,
-                "level must be debug, info, warn or error",
-            )
-            .into()),
+            _ => Err(
+                api::Invalid::new("level", api::Expected::OneOf, api::Got::Unknown)
+                    .allowed(["debug", "info", "warn", "error"])
+                    .error(
+                        api::ErrorCode::InvalidLevel,
+                        "level must be debug, info, warn or error",
+                    )
+                    .into(),
+            ),
         }
     }
 }

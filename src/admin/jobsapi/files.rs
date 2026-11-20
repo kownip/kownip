@@ -101,11 +101,15 @@ impl Handler {
             state = "unprobed".to_string();
         }
         if state != "unprobed" && state != "failed" {
-            return Err(api::bad_request(
-                api::ErrorCode::InvalidState,
-                "state must be unprobed or failed",
-            )
-            .into());
+            return Err(
+                api::Invalid::new("state", api::Expected::OneOf, api::Got::Unknown)
+                    .allowed(["unprobed", "failed"])
+                    .error(
+                        api::ErrorCode::InvalidState,
+                        "state must be unprobed or failed",
+                    )
+                    .into(),
+            );
         }
         let limit = super::parse_limit(&query, 100, 500)?;
         let after = query.get("after").unwrap_or("").to_string();

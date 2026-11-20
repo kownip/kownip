@@ -133,12 +133,18 @@ impl Handler {
     pub(super) async fn test_release(&self, request: Request) -> Result<Response, Failure> {
         let input: TestInput = api::decode_json(request).await?;
         if input.name.trim().is_empty() || input.name.len() > MAX_NAME {
-            return Err(api::bad_request(
-                api::ErrorCode::InvalidReleaseName,
-                format!("The release name needs 1 to {MAX_NAME} bytes."),
-            )
-            .with_details(serde_json::json!({ "field": "name" }))
-            .into());
+            let got = if input.name.trim().is_empty() {
+                api::Got::Missing
+            } else {
+                api::Got::TooLong
+            };
+            return Err(api::Invalid::new("name", api::Expected::String, got)
+                .range(1, MAX_NAME)
+                .error(
+                    api::ErrorCode::InvalidReleaseName,
+                    format!("The release name needs 1 to {MAX_NAME} bytes."),
+                )
+                .into());
         }
         if let Some(draft) = &input.format {
             check_format(draft)?;

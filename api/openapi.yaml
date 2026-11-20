@@ -4079,6 +4079,16 @@ components:
                 `not_found` it names the missing resource:
                 `{"resource": "library", "id": "..."}`. A path no route serves
                 is `{"resource": "endpoint"}` with no `id`.
+
+                A 400 that names one field is a `ValidationDetails`, for
+                example `{"field": "limit", "expected": "integer",
+                "got_kind": "out_of_range", "min": 1, "max": 200}`. This
+                covers `invalid_json`, `empty_patch`, `not_a_directory` and
+                every `invalid_*` code except these, which keep their own
+                shape: `invalid_setting` (`key` or `keys`), `invalid_value`
+                (`key`, `reason`), `invalid_profile` (`reason`, `quality`) and
+                `invalid_format` (`reason`, `condition`). `invalid_query_string`
+                has no `details`.
             request_id:
               type: string
               description: |
@@ -4086,6 +4096,43 @@ components:
                 `X-Request-Id` response header. Quote it when reporting a
                 problem. Present on errors written while serving a request;
                 do not assume it is always there.
+    ValidationDetails:
+      description: |
+        The `details` of a 400 that names one field. The bad value is never
+        sent back. `min` and `max` bound the value of an `integer` or `year`,
+        the length of a `string`, and the item count of a `list`.
+      type: object
+      required: [field, expected, got_kind]
+      properties:
+        field:
+          type: string
+          description: |
+            The field, query parameter or header, such as `limit` or
+            `root_path`. `body` means the whole JSON body. A nested field is
+            dotted (`value.version`). An unknown JSON field is named as sent,
+            cut to 64 characters.
+        expected:
+          type: string
+          enum: [string, integer, year, duration, cursor, absolute_path, directory, one_of, list, object, path_id]
+          description: |
+            The kind of value the field takes. `one_of` lists the values in
+            `allowed`. `path_id` is the id in the request path.
+        got_kind:
+          type: string
+          enum: [missing, too_long, out_of_range, not_a_number, malformed, unknown, mismatch, invalid]
+          description: |
+            What was wrong. `missing`: not sent, empty or blank. `too_long`:
+            longer, or with more items, than `max`. `out_of_range`: a number
+            outside `min` and `max`. `not_a_number`: not a whole number.
+            `malformed`: could not be decoded. `unknown`: not in `allowed`, or
+            a field the server does not know. `mismatch`: differs from the
+            path. `invalid`: breaks another rule; `message` says which.
+        min: { type: integer, format: int64 }
+        max: { type: integer, format: int64 }
+        allowed:
+          type: array
+          items: { type: string }
+          description: The values the field takes, for `one_of`.
     # BEGIN generated ErrorCode: run `UPDATE_SPEC=1 cargo test spec_error_codes`
     ErrorCode:
       type: string

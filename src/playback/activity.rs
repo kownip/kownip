@@ -549,11 +549,15 @@ fn parse_limit(raw: Option<&str>) -> Result<usize, api::Failure> {
     };
     match raw.parse::<i64>() {
         Ok(n) if (1..=RING_SIZE as i64).contains(&n) => Ok(n as usize),
-        _ => Err(api::bad_request(
-            api::ErrorCode::InvalidLimit,
-            format!("limit must be between 1 and {RING_SIZE}"),
-        )
-        .into()),
+        _ => Err(
+            api::Invalid::new("limit", api::Expected::Integer, api::Got::of_integer(raw))
+                .range(1, RING_SIZE)
+                .error(
+                    api::ErrorCode::InvalidLimit,
+                    format!("limit must be between 1 and {RING_SIZE}"),
+                )
+                .into(),
+        ),
     }
 }
 

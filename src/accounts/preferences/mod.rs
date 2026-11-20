@@ -311,25 +311,28 @@ fn known(key: &str) -> std::result::Result<usize, api::Failure> {
 /// `version` of at least 1. Nothing else inside is read.
 fn validate(value: &str, limit: usize) -> std::result::Result<(), api::Failure> {
     if value.is_empty() {
-        return Err(api::Failure::Api(api::bad_request(
-            api::ErrorCode::InvalidPreference,
-            "value is required",
-        )));
+        return Err(api::Failure::Api(value_required()));
     }
     if value.len() > limit {
-        return Err(api::Failure::Api(api::bad_request(
-            api::ErrorCode::InvalidPreference,
-            format!("value exceeds {limit} bytes"),
-        )));
+        return Err(api::Failure::Api(
+            api::Invalid::new("value", api::Expected::Object, api::Got::TooLong)
+                .max(limit)
+                .error(
+                    api::ErrorCode::InvalidPreference,
+                    format!("value exceeds {limit} bytes"),
+                ),
+        ));
     }
     let parsed: std::result::Result<serde_json::Value, _> = serde_json::from_str(value);
     let object = match parsed {
         Ok(serde_json::Value::Object(object)) => object,
         _ => {
-            return Err(api::Failure::Api(api::bad_request(
-                api::ErrorCode::InvalidPreference,
-                "value must be a JSON object",
-            )))
+            return Err(api::Failure::Api(
+                api::Invalid::new("value", api::Expected::Object, api::Got::Invalid).error(
+                    api::ErrorCode::InvalidPreference,
+                    "value must be a JSON object",
+                ),
+            ))
         }
     };
     // The raw text, so "1" (a string) and 1.5 are refused as well as 0.
@@ -338,12 +341,22 @@ fn validate(value: &str, limit: usize) -> std::result::Result<(), api::Failure> 
         _ => false,
     };
     if !version_ok {
-        return Err(api::Failure::Api(api::bad_request(
-            api::ErrorCode::InvalidPreference,
-            "value must have a whole-number version of at least 1",
-        )));
+        return Err(api::Failure::Api(
+            api::Invalid::new("value.version", api::Expected::Integer, api::Got::Invalid)
+                .min(1)
+                .error(
+                    api::ErrorCode::InvalidPreference,
+                    "value must have a whole-number version of at least 1",
+                ),
+        ));
     }
     Ok(())
+}
+
+/// A 400 `invalid_preference` for an empty or missing value.
+fn value_required() -> api::Error {
+    api::Invalid::new("value", api::Expected::Object, api::Got::Missing)
+        .error(api::ErrorCode::InvalidPreference, "value is required")
 }
 
 /// Removes insignificant whitespace from a JSON document, keeping key order and
@@ -433,12 +446,9 @@ impl Handler {
         let key = resolve(key);
         let limit = known(&key)?;
         let body: PutBody = decode(body)?;
-        let value = body.value.ok_or_else(|| {
-            api::Failure::Api(api::bad_request(
-                api::ErrorCode::InvalidPreference,
-                "value is required",
-            ))
-        })?;
+        let value = body
+            .value
+            .ok_or_else(|| api::Failure::Api(value_required()))?;
         validate(value.get(), limit)?;
         let compacted = compact(value.get());
         if let Err(e) = self.store.put(&user.id, &key, &compacted).await {
@@ -509,12 +519,8 @@ impl Handler {
 struct PreferenceJsonError(String);
 
 fn decode<T: serde::de::DeserializeOwned>(body: Vec<u8>) -> std::result::Result<T, api::Failure> {
-    let text = std::str::from_utf8(&body).map_err(|e| {
-        api::Failure::Api(api::bad_request(
-            api::ErrorCode::InvalidJson,
-            format!("invalid JSON body: {e}"),
-        ))
-    })?;
+    let text = std::str::from_utf8(&body)
+        .map_err(|e| api::Failure::Api(api::malformed_body(format!("invalid JSON body: {e}"))))?;
     let mut deserializer = serde_json::Deserializer::from_str(text);
     let mut unknown: Option<String> = None;
     let value: T = serde_ignored::deserialize(&mut deserializer, |path| {
@@ -522,17 +528,9 @@ fn decode<T: serde::de::DeserializeOwned>(body: Vec<u8>) -> std::result::Result<
             unknown = Some(path.to_string());
         }
     })
-    .map_err(|e| {
-        api::Failure::Api(api::bad_request(
-            api::ErrorCode::InvalidJson,
-            format!("invalid JSON body: {e}"),
-        ))
-    })?;
+    .map_err(|e| api::Failure::Api(api::malformed_body(format!("invalid JSON body: {e}"))))?;
     if let Some(path) = unknown {
-        return Err(api::Failure::Api(api::bad_request(
-            api::ErrorCode::InvalidJson,
-            format!("invalid JSON body: unknown field {path:?}"),
-        )));
+        return Err(api::Failure::Api(api::unknown_field(path)));
     }
     Ok(value)
 }

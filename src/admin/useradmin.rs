@@ -109,18 +109,17 @@ impl Handler {
         let mut limit = DEFAULT_LIMIT;
         if let Some(raw) = query.get("limit") {
             if !raw.is_empty() {
-                let n: i64 = raw.parse().map_err(|_| {
-                    api::bad_request(
-                        api::ErrorCode::InvalidLimit,
-                        format!("limit must be between 1 and {MAX_LIMIT}"),
-                    )
-                })?;
+                let invalid = |got| {
+                    api::Invalid::new("limit", api::Expected::Integer, got)
+                        .range(1, MAX_LIMIT)
+                        .error(
+                            api::ErrorCode::InvalidLimit,
+                            format!("limit must be between 1 and {MAX_LIMIT}"),
+                        )
+                };
+                let n: i64 = raw.parse().map_err(|_| invalid(api::Got::NotANumber))?;
                 if !(1..=MAX_LIMIT).contains(&n) {
-                    return Err(api::bad_request(
-                        api::ErrorCode::InvalidLimit,
-                        format!("limit must be between 1 and {MAX_LIMIT}"),
-                    )
-                    .into());
+                    return Err(invalid(api::Got::OutOfRange).into());
                 }
                 limit = n;
             }
@@ -130,12 +129,8 @@ impl Handler {
             if !raw.is_empty() {
                 let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
                     .decode(raw)
-                    .map_err(|_| {
-                        api::bad_request(api::ErrorCode::InvalidCursor, "cursor is malformed")
-                    })?;
-                after = String::from_utf8(decoded).map_err(|_| {
-                    api::bad_request(api::ErrorCode::InvalidCursor, "cursor is malformed")
-                })?;
+                    .map_err(|_| api::invalid_cursor())?;
+                after = String::from_utf8(decoded).map_err(|_| api::invalid_cursor())?;
             }
         }
         let mut page = self
@@ -307,9 +302,9 @@ struct PatchRequest {
 /// Turns a users error into its API error; anything else is internal. `id`
 /// is the user the request named; without one a `NotFound` is internal.
 fn map_error(error: users::Error, id: Option<&str>) -> Failure {
-    let invalid = |field: &str, message: String| {
-        api::bad_request(api::ErrorCode::InvalidUser, message)
-            .with_details(serde_json::json!({ "field": field }))
+    let invalid = |field: &'static str, message: String| {
+        api::Invalid::new(field, api::Expected::String, api::Got::Invalid)
+            .error(api::ErrorCode::InvalidUser, message)
             .into()
     };
     match &error {

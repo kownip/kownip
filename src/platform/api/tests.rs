@@ -221,6 +221,74 @@ async fn decodes_json_bodies() {
     }
 }
 
+#[test]
+fn validation_details_shape() {
+    let error = Invalid::new("limit", Expected::Integer, Got::OutOfRange)
+        .range(1, 200)
+        .error(ErrorCode::InvalidLimit, "limit must be between 1 and 200");
+    assert_eq!(error.status, StatusCode::BAD_REQUEST);
+    let details: Value = serde_json::from_str(error.details.as_ref().unwrap().get()).unwrap();
+    // Keys in this order, and no value echoed back.
+    assert_eq!(
+        error.details.as_ref().unwrap().get(),
+        r#"{"field":"limit","expected":"integer","got_kind":"out_of_range","min":1,"max":200}"#
+    );
+    assert_eq!(details["field"], "limit");
+
+    let error = Invalid::new("kind", Expected::OneOf, Got::Unknown)
+        .allowed(["movie", "series"])
+        .error(ErrorCode::InvalidKind, "kind must be movie or series");
+    assert_eq!(
+        error.details.as_ref().unwrap().get(),
+        r#"{"field":"kind","expected":"one_of","got_kind":"unknown","allowed":["movie","series"]}"#
+    );
+
+    // A long field name (a client's unknown key) is cut.
+    let long = "k".repeat(500);
+    let error =
+        Invalid::new(long, Expected::Object, Got::Unknown).error(ErrorCode::InvalidJson, "x");
+    let details: Value = serde_json::from_str(error.details.as_ref().unwrap().get()).unwrap();
+    assert_eq!(details["field"].as_str().unwrap().chars().count(), 64);
+
+    assert_eq!(Got::of_integer("0"), Got::OutOfRange);
+    assert_eq!(Got::of_integer("-3"), Got::OutOfRange);
+    assert_eq!(Got::of_integer("x"), Got::NotANumber);
+    assert_eq!(Got::of_integer(""), Got::NotANumber);
+
+    let details: Value =
+        serde_json::from_str(invalid_cursor().details.as_ref().unwrap().get()).unwrap();
+    assert_eq!(
+        details,
+        serde_json::json!({"field": "cursor", "expected": "cursor", "got_kind": "malformed"})
+    );
+}
+
+#[tokio::test]
+async fn json_errors_name_the_field() {
+    let details = |failure: Failure| -> Value {
+        let Failure::Api(error) = failure else {
+            panic!("not an API error: {failure}");
+        };
+        serde_json::from_str(error.details.expect("details").get()).unwrap()
+    };
+    let Err(failure) = decode_json::<NameBody>(post(r#"{"name":"x","nmae":"y"}"#)).await else {
+        panic!("decoded an unknown field");
+    };
+    assert_eq!(
+        details(failure),
+        serde_json::json!({"field": "nmae", "expected": "object", "got_kind": "unknown"})
+    );
+    // The bad value is not echoed back.
+    let Err(failure) = decode_json::<NameBody>(post(r#"{"name": 12345}"#)).await else {
+        panic!("decoded a number as a name");
+    };
+    let got = details(failure);
+    assert_eq!(
+        got,
+        serde_json::json!({"field": "body", "expected": "object", "got_kind": "malformed"})
+    );
+}
+
 #[tokio::test]
 async fn mux_routes_are_sorted_and_serve() {
     let mut m = Mux::new();

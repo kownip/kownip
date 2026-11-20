@@ -158,10 +158,18 @@ impl Handler {
         {
             if !raw.is_empty() {
                 after = parse_after(raw).map_err(|_| {
-                    Failure::Api(api::bad_request(
-                        api::ErrorCode::InvalidLastEventId,
-                        "Last-Event-ID must be a non-negative integer",
-                    ))
+                    Failure::Api(
+                        api::Invalid::new(
+                            "Last-Event-ID",
+                            api::Expected::Integer,
+                            api::Got::of_integer(raw),
+                        )
+                        .min(0)
+                        .error(
+                            api::ErrorCode::InvalidLastEventId,
+                            "Last-Event-ID must be a non-negative integer",
+                        ),
+                    )
                 })?;
             }
         }
@@ -317,11 +325,15 @@ fn parse_after(raw: &str) -> Result<i64, Failure> {
     }
     match raw.parse::<i64>() {
         Ok(n) if n >= 0 => Ok(n),
-        _ => Err(api::bad_request(
-            api::ErrorCode::InvalidAfter,
-            "after must be a non-negative integer",
-        )
-        .into()),
+        _ => Err(
+            api::Invalid::new("after", api::Expected::Integer, api::Got::of_integer(raw))
+                .min(0)
+                .error(
+                    api::ErrorCode::InvalidAfter,
+                    "after must be a non-negative integer",
+                )
+                .into(),
+        ),
     }
 }
 
@@ -331,10 +343,14 @@ fn parse_log_limit(raw: &str) -> Result<i64, Failure> {
     }
     match raw.parse::<i64>() {
         Ok(n) if (1..=MAX_LOG_LIMIT).contains(&n) => Ok(n),
-        _ => Err(api::bad_request(
-            api::ErrorCode::InvalidLimit,
-            format!("limit must be between 1 and {MAX_LOG_LIMIT}"),
-        )
-        .into()),
+        _ => Err(
+            api::Invalid::new("limit", api::Expected::Integer, api::Got::of_integer(raw))
+                .range(1, MAX_LOG_LIMIT)
+                .error(
+                    api::ErrorCode::InvalidLimit,
+                    format!("limit must be between 1 and {MAX_LOG_LIMIT}"),
+                )
+                .into(),
+        ),
     }
 }

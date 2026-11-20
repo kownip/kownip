@@ -168,8 +168,8 @@ impl Handler {
         let limits: SizeLimits = api::decode_json(request).await?;
         limits.validate().map_err(|e| {
             Failure::from(
-                api::bad_request(api::ErrorCode::InvalidSizeLimits, e.text())
-                    .with_details(serde_json::json!({ "field": "limits" })),
+                api::Invalid::new("limits", api::Expected::Object, api::Got::Invalid)
+                    .error(api::ErrorCode::InvalidSizeLimits, e.text()),
             )
         })?;
         // Limits equal to the built-in ones are stored as no change.
@@ -213,11 +213,12 @@ impl Handler {
         let title = body.title.trim();
         if title.chars().count() > MAX_TITLE {
             return Err(Failure::from(
-                api::bad_request(
-                    api::ErrorCode::InvalidTitle,
-                    "a quality title has at most 100 characters",
-                )
-                .with_details(serde_json::json!({ "field": "title" })),
+                api::Invalid::new("title", api::Expected::String, api::Got::TooLong)
+                    .max(MAX_TITLE)
+                    .error(
+                        api::ErrorCode::InvalidTitle,
+                        "a quality title has at most 100 characters",
+                    ),
             ));
         }
         // An empty title, or the quality's own name, is stored as no change.

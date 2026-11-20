@@ -1373,10 +1373,20 @@ async fn password(service: &auth::Service, request: Request) -> Response {
             .into(),
         ),
         Err(auth::Error::Users(e @ users::Error::InvalidPassword(_))) => api::write_error(
-            api::bad_request(api::ErrorCode::InvalidPassword, e.to_string()).into(),
+            invalid_string(
+                "new_password",
+                api::ErrorCode::InvalidPassword,
+                e.to_string(),
+            )
+            .into(),
         ),
         Err(e) => api::finish(Err(Failure::internal(e))),
     }
+}
+
+/// A 400 for a text field that breaks a users rule; the message says which.
+fn invalid_string(field: &'static str, code: api::ErrorCode, message: String) -> api::Error {
+    api::Invalid::new(field, api::Expected::String, api::Got::Invalid).error(code, message)
 }
 
 #[derive(Serialize)]
@@ -1562,10 +1572,10 @@ async fn setup(service: &auth::Service, request: Request) -> Response {
             .into(),
         ),
         Err(auth::Error::Users(e @ users::Error::InvalidUsername(_))) => api::write_error(
-            api::bad_request(api::ErrorCode::InvalidUsername, e.to_string()).into(),
+            invalid_string("username", api::ErrorCode::InvalidUsername, e.to_string()).into(),
         ),
         Err(auth::Error::Users(e @ users::Error::InvalidPassword(_))) => api::write_error(
-            api::bad_request(api::ErrorCode::InvalidPassword, e.to_string()).into(),
+            invalid_string("password", api::ErrorCode::InvalidPassword, e.to_string()).into(),
         ),
         Err(e) => api::finish(Err(Failure::internal(e))),
     }

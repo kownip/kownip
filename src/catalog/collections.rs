@@ -225,7 +225,13 @@ fn parse_page(raw: &str) -> R<PageParams> {
             match raw_limit.parse::<i64>() {
                 Ok(n) if (1..=MAX_LIMIT).contains(&n) => params.limit = n,
                 _ => {
-                    return Err(api::bad_request(
+                    return Err(api::Invalid::new(
+                        "limit",
+                        api::Expected::Integer,
+                        api::Got::of_integer(raw_limit),
+                    )
+                    .range(1, MAX_LIMIT)
+                    .error(
                         api::ErrorCode::InvalidLimit,
                         format!("limit must be between 1 and {MAX_LIMIT}"),
                     )
@@ -239,7 +245,13 @@ fn parse_page(raw: &str) -> R<PageParams> {
             match raw_min.parse::<i64>() {
                 Ok(n) if (1..=MAX_MIN_ITEMS).contains(&n) => params.min_items = n,
                 _ => {
-                    return Err(api::bad_request(
+                    return Err(api::Invalid::new(
+                        "min_items",
+                        api::Expected::Integer,
+                        api::Got::of_integer(raw_min),
+                    )
+                    .range(1, MAX_MIN_ITEMS)
+                    .error(
                         api::ErrorCode::InvalidMinItems,
                         format!("min_items must be between 1 and {MAX_MIN_ITEMS}"),
                     )
@@ -294,20 +306,12 @@ fn decode_cursor(raw: &str) -> R<(String, String)> {
     if raw.is_empty() {
         return Ok((String::new(), String::new()));
     }
-    let decoded = URL_SAFE_NO_PAD.decode(raw).map_err(|_| {
-        api::Failure::Api(api::bad_request(
-            api::ErrorCode::InvalidCursor,
-            "cursor is malformed",
-        ))
-    })?;
-    let text = String::from_utf8(decoded).map_err(|_| {
-        api::Failure::Api(api::bad_request(
-            api::ErrorCode::InvalidCursor,
-            "cursor is malformed",
-        ))
-    })?;
+    let decoded = URL_SAFE_NO_PAD
+        .decode(raw)
+        .map_err(|_| api::Failure::Api(api::invalid_cursor()))?;
+    let text = String::from_utf8(decoded).map_err(|_| api::Failure::Api(api::invalid_cursor()))?;
     match text.split_once('\u{0}') {
         Some((name, id)) => Ok((name.to_string(), id.to_string())),
-        None => Err(api::bad_request(api::ErrorCode::InvalidCursor, "cursor is malformed").into()),
+        None => Err(api::invalid_cursor().into()),
     }
 }

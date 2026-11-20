@@ -710,22 +710,35 @@ impl Handler {
 
         let Some(profile) = body.profile.take() else {
             return Err(
-                api::bad_request(api::ErrorCode::InvalidProfile, "profile is required").into(),
+                api::Invalid::new("profile", api::Expected::Object, api::Got::Missing)
+                    .error(api::ErrorCode::InvalidProfile, "profile is required")
+                    .into(),
             );
         };
-        profile
-            .validate()
-            .map_err(|e| api::bad_request(api::ErrorCode::InvalidProfile, e.to_string()))?;
-        body.preferences
-            .validate()
-            .map_err(|e| api::bad_request(api::ErrorCode::InvalidPreferences, e.to_string()))?;
-        let quality = selection::parse_quality(&body.quality)
-            .map_err(|e| api::bad_request(api::ErrorCode::InvalidQuality, e.to_string()))?;
+        profile.validate().map_err(|e| {
+            api::Invalid::new("profile", api::Expected::Object, api::Got::Invalid)
+                .error(api::ErrorCode::InvalidProfile, e.to_string())
+        })?;
+        body.preferences.validate().map_err(|e| {
+            api::Invalid::new("preferences", api::Expected::Object, api::Got::Invalid)
+                .error(api::ErrorCode::InvalidPreferences, e.to_string())
+        })?;
+        let quality = selection::parse_quality(&body.quality).map_err(|e| {
+            api::Invalid::new("quality", api::Expected::OneOf, api::Got::Unknown)
+                .allowed(["original", "1080p", "720p", "480p"])
+                .error(api::ErrorCode::InvalidQuality, e.to_string())
+        })?;
         let mut burn = 0;
         if let Some(requested) = body.burn_subtitle {
             burn = requested;
             if burn < 1 {
-                return Err(api::bad_request(
+                return Err(api::Invalid::new(
+                    "burn_subtitle",
+                    api::Expected::Integer,
+                    api::Got::OutOfRange,
+                )
+                .min(1)
+                .error(
                     api::ErrorCode::InvalidSubtitle,
                     "burn_subtitle must be a subtitle track number",
                 )
@@ -734,22 +747,33 @@ impl Handler {
         }
         if let Some(requested) = body.subtitle_track {
             if requested < 1 || body.burn_subtitle.is_some() {
-                return Err(api::bad_request(
-                    api::ErrorCode::InvalidSubtitle,
-                    "subtitle_track must be a subtitle track number and cannot be combined with burn_subtitle",
-                )
-                .into());
+                let got = if requested < 1 {
+                    api::Got::OutOfRange
+                } else {
+                    api::Got::Invalid
+                };
+                return Err(api::Invalid::new("subtitle_track", api::Expected::Integer, got)
+                    .min(1)
+                    .error(
+                        api::ErrorCode::InvalidSubtitle,
+                        "subtitle_track must be a subtitle track number and cannot be combined with burn_subtitle",
+                    )
+                    .into());
             }
             body.preferences.subtitle_track = requested;
         }
 
         let client_name = body.client_name.trim().to_string();
         if client_name.chars().count() > MAX_CLIENT_NAME {
-            return Err(api::bad_request(
-                api::ErrorCode::InvalidClientName,
-                format!("client_name must be at most {MAX_CLIENT_NAME} characters"),
-            )
-            .into());
+            return Err(
+                api::Invalid::new("client_name", api::Expected::String, api::Got::TooLong)
+                    .max(MAX_CLIENT_NAME)
+                    .error(
+                        api::ErrorCode::InvalidClientName,
+                        format!("client_name must be at most {MAX_CLIENT_NAME} characters"),
+                    )
+                    .into(),
+            );
         }
 
         // One connection for the reads before the engine hop (O34): the item,
@@ -859,7 +883,14 @@ impl Handler {
         let selection = match answers.selection {
             Ok(selection) => selection,
             Err(selection::Error::InvalidSubtitle(e)) => {
-                return Err(api::bad_request(api::ErrorCode::InvalidSubtitle, e).into())
+                // Only a burn request is checked against the file's tracks.
+                return Err(api::Invalid::new(
+                    "burn_subtitle",
+                    api::Expected::Integer,
+                    api::Got::Invalid,
+                )
+                .error(api::ErrorCode::InvalidSubtitle, e)
+                .into());
             }
             Err(selection::Error::CannotPlay(e)) => return Err(cannot_play(&e).into()),
             // Profile and preference validation already happened above, so this

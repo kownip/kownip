@@ -468,7 +468,20 @@ impl Handler {
                     match JobState::parse(part) {
                         Some(state) => states.push(state),
                         None => {
-                            return Err(api::bad_request(
+                            return Err(api::Invalid::new(
+                                "state",
+                                api::Expected::OneOf,
+                                api::Got::Unknown,
+                            )
+                            .allowed([
+                                "queued",
+                                "running",
+                                "paused",
+                                "completed",
+                                "failed",
+                                "canceled",
+                            ])
+                            .error(
                                 api::ErrorCode::InvalidState,
                                 "state must be a comma-separated list of queued, running, paused, completed, failed, canceled",
                             )
@@ -624,10 +637,12 @@ impl Handler {
             if let Some(priority) = body.priority {
                 if !priority.is_empty() {
                     wanted = Priority::parse(&priority).ok_or_else(|| {
-                        api::bad_request(
-                            api::ErrorCode::InvalidPriority,
-                            "priority must be one of idle, background, normal, requested",
-                        )
+                        api::Invalid::new("priority", api::Expected::OneOf, api::Got::Unknown)
+                            .allowed(["idle", "background", "normal", "requested"])
+                            .error(
+                                api::ErrorCode::InvalidPriority,
+                                "priority must be one of idle, background, normal, requested",
+                            )
                     })?;
                 }
             }
@@ -920,11 +935,13 @@ pub(crate) fn internal(error: impl std::fmt::Display) -> Failure {
 /// A task state from a query value, or `invalid_state`.
 pub(crate) fn task_state(raw: &str) -> Result<TaskState, Failure> {
     TaskState::parse(raw).ok_or_else(|| {
-        api::bad_request(
-            api::ErrorCode::InvalidState,
-            "state must be pending, running, failed or canceled",
-        )
-        .into()
+        api::Invalid::new("state", api::Expected::OneOf, api::Got::Unknown)
+            .allowed(["pending", "running", "failed", "canceled"])
+            .error(
+                api::ErrorCode::InvalidState,
+                "state must be pending, running, failed or canceled",
+            )
+            .into()
     })
 }
 
@@ -935,10 +952,14 @@ pub(crate) fn parse_limit(query: &Query, default: i64, max: i64) -> Result<i64, 
     };
     match raw.parse::<i64>() {
         Ok(n) if (1..=max).contains(&n) => Ok(n),
-        _ => Err(api::bad_request(
-            api::ErrorCode::InvalidLimit,
-            format!("limit must be between 1 and {max}"),
-        )
-        .into()),
+        _ => Err(
+            api::Invalid::new("limit", api::Expected::Integer, api::Got::of_integer(raw))
+                .range(1, max)
+                .error(
+                    api::ErrorCode::InvalidLimit,
+                    format!("limit must be between 1 and {max}"),
+                )
+                .into(),
+        ),
     }
 }

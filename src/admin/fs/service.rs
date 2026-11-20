@@ -50,16 +50,21 @@ impl Service {
     /// answer always names the directory moss would scan.
     pub fn list(&self, p: &str) -> Result<Listing, Failure> {
         if p.contains('\0') {
-            return Err(Failure::Api(api::bad_request(
-                api::ErrorCode::InvalidPath,
-                "path contains a NUL byte",
-            )));
+            return Err(Failure::Api(
+                api::Invalid::new("path", api::Expected::AbsolutePath, api::Got::Invalid)
+                    .error(api::ErrorCode::InvalidPath, "path contains a NUL byte"),
+            ));
         }
         if !Path::new(p).is_absolute() {
-            return Err(Failure::Api(api::bad_request(
-                api::ErrorCode::InvalidPath,
-                "path must be absolute",
-            )));
+            let got = if p.is_empty() {
+                api::Got::Missing
+            } else {
+                api::Got::Invalid
+            };
+            return Err(Failure::Api(
+                api::Invalid::new("path", api::Expected::AbsolutePath, got)
+                    .error(api::ErrorCode::InvalidPath, "path must be absolute"),
+            ));
         }
         // Not cleaned first: a lexical `..` after a symlink would name the
         // wrong directory. `canonicalize` resolves `..` against the real
@@ -68,10 +73,9 @@ impl Service {
         let meta = std::fs::metadata(&resolved).map_err(|e| path_error(p, e))?;
         let resolved = resolved.to_string_lossy().into_owned();
         if !meta.is_dir() {
-            return Err(Failure::Api(api::error(
-                api::ErrorCode::NotADirectory,
-                format!("{resolved} is not a directory"),
-            )));
+            return Err(Failure::Api(not_a_directory(format!(
+                "{resolved} is not a directory"
+            ))));
         }
         let mut dirents: Vec<(String, PathBuf)> = Vec::new();
         let read = std::fs::read_dir(&resolved).map_err(|e| path_error(p, e))?;
@@ -142,6 +146,12 @@ pub fn parent_of(resolved: &str) -> Option<String> {
     }
 }
 
+/// A 400 `not_a_directory` for the `path` query value.
+fn not_a_directory(message: String) -> api::Error {
+    api::Invalid::new("path", api::Expected::Directory, api::Got::Invalid)
+        .error(api::ErrorCode::NotADirectory, message)
+}
+
 /// Maps a filesystem error on `p` to the API error for it. Anything else is
 /// internal: the detail goes to the log, not the client.
 pub(crate) fn path_error(p: &str, error: std::io::Error) -> Failure {
@@ -154,10 +164,9 @@ pub(crate) fn path_error(p: &str, error: std::io::Error) -> Failure {
             api::ErrorCode::PermissionDenied,
             format!("permission denied: {p}"),
         )),
-        ErrorKind::NotADirectory => Failure::Api(api::error(
-            api::ErrorCode::NotADirectory,
-            format!("{p} is not a directory"),
-        )),
+        ErrorKind::NotADirectory => {
+            Failure::Api(not_a_directory(format!("{p} is not a directory")))
+        }
         _ => Failure::internal(super::super::settings::Error::new(format!(
             "fs: list {p}: {error}"
         ))),

@@ -182,14 +182,22 @@ impl Handler {
         let values = Query::parse(request.uri().query().unwrap_or_default())?;
         let q = values.get("q").unwrap_or_default().trim().to_string();
         if q.is_empty() {
-            return Err(api::bad_request(api::ErrorCode::InvalidQuery, "q is required").into());
+            return Err(
+                api::Invalid::new("q", api::Expected::String, api::Got::Missing)
+                    .error(api::ErrorCode::InvalidQuery, "q is required")
+                    .into(),
+            );
         }
         if q.chars().count() > MAX_QUERY_LEN {
-            return Err(api::bad_request(
-                api::ErrorCode::InvalidQuery,
-                format!("q must be at most {MAX_QUERY_LEN} characters"),
-            )
-            .into());
+            return Err(
+                api::Invalid::new("q", api::Expected::String, api::Got::TooLong)
+                    .max(MAX_QUERY_LEN)
+                    .error(
+                        api::ErrorCode::InvalidQuery,
+                        format!("q must be at most {MAX_QUERY_LEN} characters"),
+                    )
+                    .into(),
+            );
         }
         let mut limit = DEFAULT_LIMIT;
         if let Some(raw) = values.get("limit") {
@@ -197,7 +205,13 @@ impl Handler {
                 match raw.parse::<i64>() {
                     Ok(n) if (1..=MAX_LIMIT).contains(&n) => limit = n,
                     _ => {
-                        return Err(api::bad_request(
+                        return Err(api::Invalid::new(
+                            "limit",
+                            api::Expected::Integer,
+                            api::Got::of_integer(raw),
+                        )
+                        .range(1, MAX_LIMIT)
+                        .error(
                             api::ErrorCode::InvalidLimit,
                             format!("limit must be between 1 and {MAX_LIMIT}"),
                         )

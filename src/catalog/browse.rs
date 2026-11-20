@@ -348,15 +348,19 @@ impl Handler {
         let values = Query::parse(&query)?;
         if let Some(sort) = values.get("sort") {
             if sort != template.sort.as_str() {
-                return Err(api::bad_request(
-                    api::ErrorCode::InvalidSort,
-                    format!(
-                        "row {} is sorted by {}",
-                        template.id,
-                        template.sort.as_str()
-                    ),
-                )
-                .into());
+                return Err(
+                    api::Invalid::new("sort", api::Expected::OneOf, api::Got::Unknown)
+                        .allowed([template.sort.as_str()])
+                        .error(
+                            api::ErrorCode::InvalidSort,
+                            format!(
+                                "row {} is sorted by {}",
+                                template.id,
+                                template.sort.as_str()
+                            ),
+                        )
+                        .into(),
+                );
             }
         }
         let lq = parse_list_query(&query, template.sort)?;
@@ -603,7 +607,9 @@ impl Handler {
         let only = match Query::parse(request.uri().query().unwrap_or(""))?.get("season") {
             None | Some("") => None,
             Some(raw) => Some(raw.parse::<i64>().map_err(|_| -> Failure {
-                api::bad_request(api::ErrorCode::InvalidSeason, "season must be a number").into()
+                api::Invalid::new("season", api::Expected::Integer, api::Got::NotANumber)
+                    .error(api::ErrorCode::InvalidSeason, "season must be a number")
+                    .into()
             })?),
         };
         let mut conn = self.acquire().await?;
@@ -1164,11 +1170,14 @@ impl Handler {
         let body: ShortcutPatch = api::decode_json(request).await?;
         if let Some(body_id) = &body.id {
             if *body_id != id {
-                return Err(api::bad_request(
-                    api::ErrorCode::InvalidId,
-                    "the id in the body must match the path",
-                )
-                .into());
+                return Err(
+                    api::Invalid::new("id", api::Expected::PathId, api::Got::Mismatch)
+                        .error(
+                            api::ErrorCode::InvalidId,
+                            "the id in the body must match the path",
+                        )
+                        .into(),
+                );
             }
         }
         let name = check_shortcut(body.name, body.filter.as_ref(), body.position)?;
@@ -1781,7 +1790,7 @@ fn not_found(resource: &'static str, id: &str) -> Failure {
 }
 
 fn invalid_cursor() -> Failure {
-    api::bad_request(api::ErrorCode::InvalidCursor, "cursor is malformed").into()
+    api::invalid_cursor().into()
 }
 
 fn internal(message: &str) -> Failure {
@@ -1802,10 +1811,12 @@ fn parse_list_query(raw: &str, default_sort: TitleSort) -> R<ListQuery> {
     if let Some(value) = query.get("sort") {
         if !value.is_empty() {
             sort = parse_title_sort(value).ok_or_else(|| {
-                api::bad_request(
-                    api::ErrorCode::InvalidSort,
-                    "sort must be added_desc, release_desc, rating_desc or title",
-                )
+                api::Invalid::new("sort", api::Expected::OneOf, api::Got::Unknown)
+                    .allowed(["added_desc", "release_desc", "rating_desc", "title"])
+                    .error(
+                        api::ErrorCode::InvalidSort,
+                        "sort must be added_desc, release_desc, rating_desc or title",
+                    )
             })?;
         }
     }
@@ -1821,11 +1832,15 @@ fn parse_list_query(raw: &str, default_sort: TitleSort) -> R<ListQuery> {
     }
     let search = query.get("q").unwrap_or("").to_string();
     if search.chars().count() > MAX_QUERY_LEN {
-        return Err(api::bad_request(
-            api::ErrorCode::InvalidQuery,
-            format!("q must be at most {MAX_QUERY_LEN} characters"),
-        )
-        .into());
+        return Err(
+            api::Invalid::new("q", api::Expected::String, api::Got::TooLong)
+                .max(MAX_QUERY_LEN)
+                .error(
+                    api::ErrorCode::InvalidQuery,
+                    format!("q must be at most {MAX_QUERY_LEN} characters"),
+                )
+                .into(),
+        );
     }
     Ok(ListQuery {
         limit,
@@ -1844,11 +1859,15 @@ fn parse_limit(raw: Option<&str>) -> R<i64> {
     }
     match raw.parse::<i64>() {
         Ok(n) if (1..=MAX_LIMIT).contains(&n) => Ok(n),
-        _ => Err(api::bad_request(
-            api::ErrorCode::InvalidLimit,
-            format!("limit must be between 1 and {MAX_LIMIT}"),
-        )
-        .into()),
+        _ => Err(
+            api::Invalid::new("limit", api::Expected::Integer, api::Got::of_integer(raw))
+                .range(1, MAX_LIMIT)
+                .error(
+                    api::ErrorCode::InvalidLimit,
+                    format!("limit must be between 1 and {MAX_LIMIT}"),
+                )
+                .into(),
+        ),
     }
 }
 
@@ -1856,38 +1875,49 @@ fn parse_title_filter(raw: &str) -> R<TitleFilter> {
     let query = Query::parse(raw)?;
     let mut filter = TitleFilter::default();
     if query.has("q") {
-        return Err(api::bad_request(
-            api::ErrorCode::InvalidQuery,
-            "q is only accepted on a library's titles",
-        )
-        .into());
+        return Err(
+            api::Invalid::new("q", api::Expected::String, api::Got::Unknown)
+                .error(
+                    api::ErrorCode::InvalidQuery,
+                    "q is only accepted on a library's titles",
+                )
+                .into(),
+        );
     }
     let kind = query.get("kind").unwrap_or("");
     match kind {
         "" | TITLE_MOVIE | TITLE_SERIES => filter.kind = kind.to_string(),
         _ => {
-            return Err(api::bad_request(
-                api::ErrorCode::InvalidKind,
-                "kind must be movie or series",
-            )
-            .into());
+            return Err(
+                api::Invalid::new("kind", api::Expected::OneOf, api::Got::Unknown)
+                    .allowed([TITLE_MOVIE, TITLE_SERIES])
+                    .error(api::ErrorCode::InvalidKind, "kind must be movie or series")
+                    .into(),
+            );
         }
     }
     let libraries = query.all("library_id");
     if libraries.len() > MAX_LIBRARY_FILTER {
-        return Err(api::bad_request(
-            api::ErrorCode::InvalidLibraryId,
-            format!("at most {MAX_LIBRARY_FILTER} library_id values"),
-        )
-        .into());
+        return Err(
+            api::Invalid::new("library_id", api::Expected::List, api::Got::TooLong)
+                .max(MAX_LIBRARY_FILTER)
+                .error(
+                    api::ErrorCode::InvalidLibraryId,
+                    format!("at most {MAX_LIBRARY_FILTER} library_id values"),
+                )
+                .into(),
+        );
     }
     for id in &libraries {
         if id.is_empty() {
-            return Err(api::bad_request(
-                api::ErrorCode::InvalidLibraryId,
-                "library_id must not be empty",
-            )
-            .into());
+            return Err(
+                api::Invalid::new("library_id", api::Expected::String, api::Got::Missing)
+                    .error(
+                        api::ErrorCode::InvalidLibraryId,
+                        "library_id must not be empty",
+                    )
+                    .into(),
+            );
         }
     }
     filter.library_ids = libraries;
@@ -1896,7 +1926,13 @@ fn parse_title_filter(raw: &str) -> R<TitleFilter> {
             match raw_year.parse::<i64>() {
                 Ok(year) if (1..=9999).contains(&year) => filter.year = year,
                 _ => {
-                    return Err(api::bad_request(
+                    return Err(api::Invalid::new(
+                        "year",
+                        api::Expected::Year,
+                        api::Got::of_integer(raw_year),
+                    )
+                    .range(1, 9999)
+                    .error(
                         api::ErrorCode::InvalidYear,
                         "year must be a four-digit year",
                     )
@@ -1916,11 +1952,15 @@ fn parse_title_filter(raw: &str) -> R<TitleFilter> {
     ] {
         let value = value.unwrap_or("");
         if value.chars().count() > MAX_QUERY_LEN {
-            return Err(api::bad_request(
-                code,
-                format!("{name} must be at most {MAX_QUERY_LEN} characters"),
-            )
-            .into());
+            return Err(
+                api::Invalid::new(name, api::Expected::String, api::Got::TooLong)
+                    .max(MAX_QUERY_LEN)
+                    .error(
+                        code,
+                        format!("{name} must be at most {MAX_QUERY_LEN} characters"),
+                    )
+                    .into(),
+            );
         }
         match name {
             "tag" => filter.tag = value.to_string(),
@@ -2022,11 +2062,18 @@ fn check_shortcut(
             let trimmed = name.trim().to_string();
             let count = trimmed.chars().count();
             if count == 0 || count > MAX_SHORTCUT_NAME {
-                return Err(api::bad_request(
-                    api::ErrorCode::InvalidName,
-                    format!("name must be 1 to {MAX_SHORTCUT_NAME} characters"),
-                )
-                .into());
+                let got = if count == 0 {
+                    api::Got::Missing
+                } else {
+                    api::Got::TooLong
+                };
+                return Err(api::Invalid::new("name", api::Expected::String, got)
+                    .range(1, MAX_SHORTCUT_NAME)
+                    .error(
+                        api::ErrorCode::InvalidName,
+                        format!("name must be 1 to {MAX_SHORTCUT_NAME} characters"),
+                    )
+                    .into());
             }
             Some(trimmed)
         }
@@ -2059,7 +2106,13 @@ fn check_shortcut(
     }
     if let Some(position) = position {
         if !(0..=MAX_POSITION).contains(&position) {
-            return Err(api::bad_request(
+            return Err(api::Invalid::new(
+                "position",
+                api::Expected::Integer,
+                api::Got::OutOfRange,
+            )
+            .range(0, MAX_POSITION)
+            .error(
                 api::ErrorCode::InvalidPosition,
                 format!("position must be between 0 and {MAX_POSITION}"),
             )

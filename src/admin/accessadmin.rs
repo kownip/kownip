@@ -255,13 +255,13 @@ struct LibraryAccessBody {
 
 /// Rejects a replace request that omits a list, so a typo cannot wipe the
 /// existing grants.
-fn missing(field: &str) -> Failure {
-    api::bad_request(
-        api::ErrorCode::InvalidAccess,
-        format!("{field} is required"),
-    )
-    .with_details(serde_json::json!({ "field": field }))
-    .into()
+fn missing(field: &'static str) -> Failure {
+    api::Invalid::new(field, api::Expected::List, api::Got::Missing)
+        .error(
+            api::ErrorCode::InvalidAccess,
+            format!("{field} is required"),
+        )
+        .into()
 }
 
 /// Turns an access error into its API error; anything else is internal.
@@ -277,8 +277,8 @@ fn map_error(error: access::Error) -> Failure {
         )
         .into(),
         access::Error::InvalidName(message) => {
-            api::bad_request(api::ErrorCode::InvalidRole, message.clone())
-                .with_details(serde_json::json!({ "field": "name" }))
+            api::Invalid::new("name", api::Expected::String, api::Got::Invalid)
+                .error(api::ErrorCode::InvalidRole, message.clone())
                 .into()
         }
         _ => Failure::internal(error),

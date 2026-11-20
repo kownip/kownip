@@ -520,14 +520,22 @@ impl Handler {
         let values = QueryString::parse(request.uri().query().unwrap_or_default())?;
         let text = values.get("q").unwrap_or_default().trim().to_string();
         if fold(&text).is_empty() {
-            return Err(api::bad_request(api::ErrorCode::InvalidQuery, "q is required").into());
+            return Err(
+                api::Invalid::new("q", api::Expected::String, api::Got::Missing)
+                    .error(api::ErrorCode::InvalidQuery, "q is required")
+                    .into(),
+            );
         }
         if text.chars().count() > MAX_QUERY_LEN {
-            return Err(api::bad_request(
-                api::ErrorCode::InvalidQuery,
-                format!("q must be at most {MAX_QUERY_LEN} characters"),
-            )
-            .into());
+            return Err(
+                api::Invalid::new("q", api::Expected::String, api::Got::TooLong)
+                    .max(MAX_QUERY_LEN)
+                    .error(
+                        api::ErrorCode::InvalidQuery,
+                        format!("q must be at most {MAX_QUERY_LEN} characters"),
+                    )
+                    .into(),
+            );
         }
         let mut kinds = vec![KIND_MOVIE.to_string(), KIND_SERIES.to_string()];
         if values.has("kind") {
@@ -536,10 +544,13 @@ impl Handler {
                 for k in value.split(',') {
                     let k = k.trim();
                     if k != KIND_MOVIE && k != KIND_SERIES {
-                        return Err(api::bad_request(
-                            api::ErrorCode::InvalidKind,
-                            "kind must be movie or series",
+                        return Err(api::Invalid::new(
+                            "kind",
+                            api::Expected::OneOf,
+                            api::Got::Unknown,
                         )
+                        .allowed([KIND_MOVIE, KIND_SERIES])
+                        .error(api::ErrorCode::InvalidKind, "kind must be movie or series")
                         .into());
                     }
                     if !kinds.iter().any(|x| x == k) {
@@ -554,10 +565,13 @@ impl Handler {
                 match raw.parse::<i64>() {
                     Ok(n) if (1800..=2200).contains(&n) => year = n,
                     _ => {
-                        return Err(api::bad_request(
-                            api::ErrorCode::InvalidYear,
-                            "year must be a 4-digit year",
+                        return Err(api::Invalid::new(
+                            "year",
+                            api::Expected::Year,
+                            api::Got::of_integer(raw),
                         )
+                        .range(1800, 2200)
+                        .error(api::ErrorCode::InvalidYear, "year must be a 4-digit year")
                         .into())
                     }
                 }

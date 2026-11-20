@@ -125,18 +125,36 @@ impl Handler {
         let user = identity::user_from(request.extensions()).cloned();
         let body: PutBody = api::decode_json(request).await?;
         let (Some(position), Some(duration)) = (body.position_ms, body.duration_ms) else {
-            return Err(api::bad_request(
-                api::ErrorCode::InvalidPosition,
-                "position_ms and duration_ms are required",
-            )
-            .into());
+            let field = if body.position_ms.is_none() {
+                "position_ms"
+            } else {
+                "duration_ms"
+            };
+            return Err(
+                api::Invalid::new(field, api::Expected::Integer, api::Got::Missing)
+                    .error(
+                        api::ErrorCode::InvalidPosition,
+                        "position_ms and duration_ms are required",
+                    )
+                    .into(),
+            );
         };
         if position < 0 || duration <= 0 || position > duration {
-            return Err(api::bad_request(
-                api::ErrorCode::InvalidPosition,
-                "duration_ms must be positive and position_ms must be between 0 and duration_ms",
-            )
-            .into());
+            // The field to fix: a bad duration first, since position is
+            // checked against it.
+            let invalid = if duration <= 0 {
+                api::Invalid::new("duration_ms", api::Expected::Integer, api::Got::OutOfRange)
+                    .min(1)
+            } else {
+                api::Invalid::new("position_ms", api::Expected::Integer, api::Got::OutOfRange)
+                    .range(0, duration)
+            };
+            return Err(invalid
+                .error(
+                    api::ErrorCode::InvalidPosition,
+                    "duration_ms must be positive and position_ms must be between 0 and duration_ms",
+                )
+                .into());
         }
 
         let (kind, exists) = self.items.item_kind(&id).await.map_err(catalog_internal)?;
@@ -432,11 +450,15 @@ fn parse_limit(raw: Option<&str>) -> Result<i64, Failure> {
     };
     match raw.parse::<i64>() {
         Ok(n) if (1..=MAX_LIMIT).contains(&n) => Ok(n),
-        _ => Err(api::bad_request(
-            api::ErrorCode::InvalidLimit,
-            format!("limit must be between 1 and {MAX_LIMIT}"),
-        )
-        .into()),
+        _ => Err(
+            api::Invalid::new("limit", api::Expected::Integer, api::Got::of_integer(raw))
+                .range(1, MAX_LIMIT)
+                .error(
+                    api::ErrorCode::InvalidLimit,
+                    format!("limit must be between 1 and {MAX_LIMIT}"),
+                )
+                .into(),
+        ),
     }
 }
 

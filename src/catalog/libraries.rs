@@ -196,20 +196,23 @@ impl Handler {
         let name = body.name.trim().to_string();
         let name_chars = name.chars().count();
         if name_chars == 0 || name_chars > MAX_NAME_LEN {
-            return Err(api::bad_request(
-                api::ErrorCode::InvalidName,
-                format!("name is required and at most {MAX_NAME_LEN} characters"),
-            )
-            .into());
+            return Err(invalid_name(name_chars).into());
         }
         match body.kind.as_str() {
             KIND_MOVIES | KIND_SHOWS => {}
             _ => {
-                return Err(api::bad_request(
-                    api::ErrorCode::InvalidKind,
-                    format!("kind must be {KIND_MOVIES:?} or {KIND_SHOWS:?}"),
-                )
-                .into())
+                let got = if body.kind.is_empty() {
+                    api::Got::Missing
+                } else {
+                    api::Got::Unknown
+                };
+                return Err(api::Invalid::new("kind", api::Expected::OneOf, got)
+                    .allowed([KIND_MOVIES, KIND_SHOWS])
+                    .error(
+                        api::ErrorCode::InvalidKind,
+                        format!("kind must be {KIND_MOVIES:?} or {KIND_SHOWS:?}"),
+                    )
+                    .into());
             }
         }
         let mut scan_interval = match &self.default_scan_interval {
@@ -222,17 +225,30 @@ impl Handler {
         validate_scan_interval(scan_interval)?;
         let path = Path::new(&body.root_path);
         if !path.is_absolute() {
-            return Err(api::bad_request(
-                api::ErrorCode::InvalidRootPath,
-                "root_path must be an absolute path",
-            )
-            .into());
+            let got = if body.root_path.is_empty() {
+                api::Got::Missing
+            } else {
+                api::Got::Invalid
+            };
+            return Err(
+                api::Invalid::new("root_path", api::Expected::AbsolutePath, got)
+                    .error(
+                        api::ErrorCode::InvalidRootPath,
+                        "root_path must be an absolute path",
+                    )
+                    .into(),
+            );
         }
         let root = clean_path(path);
         match std::fs::metadata(&root) {
             Ok(metadata) if metadata.is_dir() => {}
             _ => {
-                return Err(api::bad_request(
+                return Err(api::Invalid::new(
+                    "root_path",
+                    api::Expected::Directory,
+                    api::Got::Invalid,
+                )
+                .error(
                     api::ErrorCode::InvalidRootPath,
                     "root_path is not an existing directory",
                 )
@@ -272,11 +288,15 @@ impl Handler {
             .to_string();
         let body: PatchRequest = api::decode_json(request).await?;
         if body.name.is_none() && body.scan_interval_s.is_none() && body.auto_metadata.is_none() {
-            return Err(api::bad_request(
-                api::ErrorCode::EmptyPatch,
-                "patch must set name, scan_interval_s or auto_metadata",
-            )
-            .into());
+            return Err(
+                api::Invalid::new("body", api::Expected::Object, api::Got::Missing)
+                    .allowed(["name", "scan_interval_s", "auto_metadata"])
+                    .error(
+                        api::ErrorCode::EmptyPatch,
+                        "patch must set name, scan_interval_s or auto_metadata",
+                    )
+                    .into(),
+            );
         }
         let mut patch = LibraryPatch {
             auto_metadata: body.auto_metadata,
@@ -286,11 +306,7 @@ impl Handler {
             let name = name.trim().to_string();
             let count = name.chars().count();
             if count == 0 || count > MAX_NAME_LEN {
-                return Err(api::bad_request(
-                    api::ErrorCode::InvalidName,
-                    format!("name is required and at most {MAX_NAME_LEN} characters"),
-                )
-                .into());
+                return Err(invalid_name(count).into());
             }
             patch.name = Some(name);
         }
@@ -386,13 +402,33 @@ fn validate_scan_interval(seconds: i64) -> R<()> {
     if seconds == 0 || (MIN_SCAN_INTERVAL_S..=MAX_SCAN_INTERVAL_S).contains(&seconds) {
         return Ok(());
     }
-    Err(api::bad_request(
-        api::ErrorCode::InvalidScanInterval,
-        format!(
-            "scan_interval_s must be 0 (manual scans) or between {MIN_SCAN_INTERVAL_S} and {MAX_SCAN_INTERVAL_S} seconds"
-        ),
+    // 0 is also allowed: it means manual scans only (see the message).
+    Err(
+        api::Invalid::new("scan_interval_s", api::Expected::Integer, api::Got::OutOfRange)
+            .range(MIN_SCAN_INTERVAL_S, MAX_SCAN_INTERVAL_S)
+            .error(
+                api::ErrorCode::InvalidScanInterval,
+                format!(
+                    "scan_interval_s must be 0 (manual scans) or between {MIN_SCAN_INTERVAL_S} and {MAX_SCAN_INTERVAL_S} seconds"
+                ),
+            )
+            .into(),
     )
-    .into())
+}
+
+/// A 400 `invalid_name` for a library name of `chars` characters.
+fn invalid_name(chars: usize) -> api::Error {
+    let got = if chars == 0 {
+        api::Got::Missing
+    } else {
+        api::Got::TooLong
+    };
+    api::Invalid::new("name", api::Expected::String, got)
+        .range(1, MAX_NAME_LEN)
+        .error(
+            api::ErrorCode::InvalidName,
+            format!("name is required and at most {MAX_NAME_LEN} characters"),
+        )
 }
 
 #[derive(Deserialize)]
@@ -726,7 +762,11 @@ impl Handler {
         let values = api::Query::parse(request.uri().query().unwrap_or_default())?;
         let p = values.get("path").unwrap_or_default();
         if p.is_empty() {
-            return Err(api::bad_request(api::ErrorCode::InvalidPath, "path is required").into());
+            return Err(
+                api::Invalid::new("path", api::Expected::AbsolutePath, api::Got::Missing)
+                    .error(api::ErrorCode::InvalidPath, "path is required")
+                    .into(),
+            );
         }
         let listing = self.dirs.list(p)?;
         let existing = self
@@ -837,11 +877,18 @@ impl Handler {
     pub async fn import_libraries(&self, request: Request) -> R<Response> {
         let body: ImportRequest = api::decode_json(request).await?;
         if body.items.is_empty() || body.items.len() > MAX_IMPORT_ITEMS {
-            return Err(api::bad_request(
-                api::ErrorCode::InvalidItems,
-                format!("items must hold 1 to {MAX_IMPORT_ITEMS} folders"),
-            )
-            .into());
+            let got = if body.items.is_empty() {
+                api::Got::Missing
+            } else {
+                api::Got::TooLong
+            };
+            return Err(api::Invalid::new("items", api::Expected::List, got)
+                .range(1, MAX_IMPORT_ITEMS)
+                .error(
+                    api::ErrorCode::InvalidItems,
+                    format!("items must hold 1 to {MAX_IMPORT_ITEMS} folders"),
+                )
+                .into());
         }
         let mut results = Vec::with_capacity(body.items.len());
         for item in &body.items {
