@@ -143,6 +143,12 @@ impl Env {
         .expect("allowed")
     }
 
+    /// Serves through the production request log, which writes `tracing`
+    /// events, instead of the captured app log.
+    pub(crate) async fn use_tracing_request_log(&mut self) {
+        self.router = server_from_app(&self.app).await.into_router();
+    }
+
     /// Sends a request as the admin.
     pub(crate) async fn call(
         &self,

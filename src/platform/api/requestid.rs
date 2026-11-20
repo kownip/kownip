@@ -7,6 +7,7 @@ use ::http::{HeaderName, HeaderValue};
 use axum::extract::Request;
 use axum::middleware::Next;
 use axum::response::Response;
+use tracing::Instrument as _;
 
 /// The response header that carries the id.
 pub const HEADER: HeaderName = HeaderName::from_static("x-request-id");
@@ -82,7 +83,19 @@ pub async fn assign(request: Request, next: Next) -> Response {
         client: request.headers().get(&HEADER).and_then(clean_client_id),
     };
     let header = HeaderValue::from_str(&ids.id).ok();
-    let mut response = scope(ids, next.run(request)).await;
+    // The request span carries the ids into every event of the request,
+    // also in work it hands to other tasks; `user_id` is filled once the
+    // session is known. Only the stored log reads it.
+    let span = tracing::info_span!(
+        target: crate::platform::logs::REQUEST_TARGET,
+        "request",
+        request_id = %ids.id,
+        client_request_id = ids.client.as_deref(),
+        method = %request.method(),
+        path = %request.uri().path(),
+        user_id = tracing::field::Empty,
+    );
+    let mut response = scope(ids, next.run(request).instrument(span)).await;
     if let Some(value) = header {
         response.headers_mut().insert(HEADER, value);
     }

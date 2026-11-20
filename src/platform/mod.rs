@@ -8,6 +8,7 @@ pub mod db;
 pub mod identity;
 pub mod languagecode;
 pub mod logging;
+pub mod logs;
 pub mod metrics;
 pub mod registry;
 pub mod secrets;

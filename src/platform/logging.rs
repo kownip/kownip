@@ -64,6 +64,21 @@ impl fmt::Display for Level {
 pub trait Handle: Send + Sync {
     /// Switches the filter to `level`.
     fn set_level(&self, level: Level);
+    /// Applies one `KOWNIP_LOGS_*` setting: retention, stderr, the debug
+    /// window. The default ignores it.
+    fn set_logs_setting(&self, key: &str, value: &crate::platform::config::SettingValue) {
+        let _ = (key, value);
+    }
+    /// Runs the stored log's retention purge now and waits for it. `None`
+    /// when there is no stored log. It blocks: call it off the runtime.
+    fn purge(&self) -> Option<crate::platform::logs::PurgeReport> {
+        None
+    }
+    /// The end of the debug logging window, if one is set (also after it
+    /// passed, until the setting is cleared).
+    fn debug_until(&self) -> Option<crate::timestamp::Timestamp> {
+        None
+    }
 }
 
 /// A handle for callers that have no subscriber, such as tests and the

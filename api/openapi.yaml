@@ -4969,6 +4969,30 @@ components:
         KOWNIP_SERVER_LOG_LEVEL:
           type: [string, "null"]
           enum: [debug, info, warn, error, null]
+        KOWNIP_LOGS_STDERR:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: Whether log lines also go to stderr.
+        KOWNIP_LOGS_MAX_SIZE_MB:
+          type: [integer, "null"]
+          minimum: 1
+          description: The largest size of the stored log (`logs.db`) in MB; over it the oldest rows go, lowest priority first. Job logs do not count.
+        KOWNIP_LOGS_MAX_AGE_LOW:
+          type: [string, "null"]
+          description: Debug rows older than this are deleted from the stored log, as a duration such as `48h`.
+        KOWNIP_LOGS_MAX_AGE_NORMAL:
+          type: [string, "null"]
+          description: Info rows and request lines older than this are deleted, as a duration such as `336h`.
+        KOWNIP_LOGS_MAX_AGE_HIGH:
+          type: [string, "null"]
+          description: Warnings, errors and panics older than this are deleted, as a duration such as `2160h`.
+        KOWNIP_LOGS_DEBUG_UNTIL:
+          type: [string, "null"]
+          description: |
+            Debug lines go to the stored log and `moss.log` until this UTC time
+            (RFC 3339). A duration such as `1h` means that long from now and is
+            stored as the time it ends. An empty string turns it off; moss clears
+            it once the time has passed. stderr keeps `KOWNIP_SERVER_LOG_LEVEL`.
         KOWNIP_TRANSCODE_MAX_STREAMS:
           type: [integer, "null"]
           minimum: 0

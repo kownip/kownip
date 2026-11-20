@@ -89,3 +89,7 @@ overflow-checks = false
 [[bench]]
 name = "parse_and_fold"
 harness = false
+
+[[bench]]
+name = "request_logging"
+harness = false

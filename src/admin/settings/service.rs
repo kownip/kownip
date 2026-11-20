@@ -60,6 +60,10 @@ pub trait Applier: Send + Sync {
     fn set_log_level(&self, level: Level) {
         let _ = level;
     }
+    /// A `KOWNIP_LOGS_*` setting: retention, stderr, the debug window.
+    fn set_logs_setting(&self, key: &str, value: &SettingValue) {
+        let _ = (key, value);
+    }
     /// `KOWNIP_TRANSCODE_MAX_STREAMS`.
     fn set_transcode_max_streams(&self, n: i64) {
         let _ = n;
@@ -358,6 +362,7 @@ impl Service {
         };
         match r.key() {
             "KOWNIP_SERVER_LOG_LEVEL" => applier.set_log_level(Level::parse(r.value.text())),
+            key if key.starts_with("KOWNIP_LOGS_") => applier.set_logs_setting(key, &r.value),
             "KOWNIP_TRANSCODE_MAX_STREAMS" => applier.set_transcode_max_streams(r.value.integer()),
             "KOWNIP_TRANSCODE_MAX_CONCURRENT" => {
                 applier.set_transcode_max_concurrent(r.value.integer())

@@ -146,6 +146,12 @@ pub trait RequestLog: Send + Sync {
     fn wants_api_log(&self) -> bool {
         true
     }
+    /// Whether every request is logged. When not, only failed (4xx, 5xx)
+    /// and slow requests are, so a `warn` level keeps the fast path for
+    /// normal traffic.
+    fn wants_every_request(&self) -> bool {
+        true
+    }
 }
 
 /// Writes the request log through `tracing`.
@@ -160,15 +166,31 @@ impl RequestLog for TracingRequestLog {
         status: u16,
         duration_ms: i64,
     ) {
-        tracing::info!(
-            request_id = %ids.id,
-            client_request_id = ids.client.as_deref(),
-            method = %method,
-            path = %path,
-            status = status,
-            duration_ms,
-            "api request"
-        );
+        // Failed and slow requests are warnings, so a `warn` level stores
+        // them; every request line keeps the normal priority.
+        if status >= 400 || duration_ms >= crate::platform::logs::SLOW_REQUEST_MS {
+            tracing::warn!(
+                request_id = %ids.id,
+                client_request_id = ids.client.as_deref(),
+                method = %method,
+                path = %path,
+                status = status,
+                duration_ms,
+                priority = crate::platform::logs::priority::NORMAL,
+                "api request"
+            );
+        } else {
+            tracing::info!(
+                request_id = %ids.id,
+                client_request_id = ids.client.as_deref(),
+                method = %method,
+                path = %path,
+                status = status,
+                duration_ms,
+                priority = crate::platform::logs::priority::NORMAL,
+                "api request"
+            );
+        }
     }
 
     fn handler_panic(&self, ids: &RequestId, method: &str, path: &str, panic: &str) {
@@ -193,9 +215,13 @@ impl RequestLog for TracingRequestLog {
     }
 
     fn wants_api_log(&self) -> bool {
-        // The same targets the two events below record with.
-        tracing::enabled!(target: "moss::server", tracing::Level::INFO)
+        // The target the events above record with.
+        tracing::enabled!(target: "moss::server", tracing::Level::WARN)
             || tracing::enabled!(target: "moss::server", tracing::Level::ERROR)
+    }
+
+    fn wants_every_request(&self) -> bool {
+        tracing::enabled!(target: "moss::server", tracing::Level::INFO)
     }
 }
 
@@ -592,21 +618,31 @@ async fn access_log(
     if !log.wants_api_log() {
         return next.run(request).await;
     }
-    let path = request.uri().path().to_string();
-    let method = request.method().as_str().to_string();
+    let every = log.wants_every_request();
+    // Cheap clones (the URI shares its bytes); text is made only for a line
+    // that is written.
+    let method = request.method().clone();
+    let uri = request.uri().clone();
     let started = std::time::Instant::now();
     let response = next.run(request).await;
-    let ids = current_ids();
-    if let Some(cause) = response.extensions().get::<api::InternalCause>() {
-        log.internal_error(&ids, &method, &path, &cause.to_string());
+    let duration_ms = started.elapsed().as_millis() as i64;
+    let status = response.status().as_u16();
+    let cause = response
+        .extensions()
+        .get::<api::InternalCause>()
+        .map(|cause| cause.to_string());
+    if !every
+        && cause.is_none()
+        && status < 400
+        && duration_ms < crate::platform::logs::SLOW_REQUEST_MS
+    {
+        return response;
     }
-    log.api_request(
-        &ids,
-        &method,
-        &path,
-        response.status().as_u16(),
-        started.elapsed().as_millis() as i64,
-    );
+    let ids = current_ids();
+    if let Some(cause) = cause {
+        log.internal_error(&ids, method.as_str(), uri.path(), &cause);
+    }
+    log.api_request(&ids, method.as_str(), uri.path(), status, duration_ms);
     response
 }
 
@@ -1139,6 +1175,8 @@ async fn authenticate(
     let result = state.auth.authenticate(&token).await;
     match result {
         Ok(resolved) => {
+            // The request span's user, for the stored request rows.
+            tracing::Span::current().record("user_id", resolved.user.id.as_str());
             if resolved.renewed && from_cookie {
                 let cookie = auth::session_cookie(
                     state.auth.config().cookie_secure,
@@ -1656,6 +1694,8 @@ mod app_tests;
 mod app_tests_access;
 #[cfg(test)]
 mod app_tests_enforce;
+#[cfg(test)]
+mod app_tests_logs;
 #[cfg(test)]
 mod app_tests_online;
 #[cfg(test)]
