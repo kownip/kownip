@@ -31,6 +31,15 @@ pub enum LimitsError {
 }
 
 impl LimitsError {
+    /// A stable code, for the API.
+    pub fn code(self) -> &'static str {
+        match self {
+            LimitsError::NotANumber => "not_a_number",
+            LimitsError::MinAbove => "min_above",
+            LimitsError::PreferredAbove => "preferred_above",
+        }
+    }
+
     /// A short text for people.
     pub fn text(self) -> &'static str {
         match self {
@@ -65,6 +74,15 @@ impl SizeLimits {
     }
 }
 
+/// The runtime a release covers, in minutes: `episodes` (0 counts as 1) times
+/// the runtime of one, or [`DEFAULT_RUNTIME_MINUTES`] when that is not known.
+pub fn total_minutes(runtime_minutes: Option<f64>, episodes: u32) -> f64 {
+    let runtime = runtime_minutes
+        .filter(|r| r.is_finite() && *r > 0.0)
+        .unwrap_or(DEFAULT_RUNTIME_MINUTES);
+    runtime * f64::from(episodes.max(1))
+}
+
 /// The result of a size check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SizeCheck {
@@ -92,10 +110,7 @@ pub fn check_size(
     let Some(bytes) = size_bytes else {
         return SizeCheck::Pass;
     };
-    let runtime = runtime_minutes
-        .filter(|r| r.is_finite() && *r > 0.0)
-        .unwrap_or(DEFAULT_RUNTIME_MINUTES);
-    let per_minute = bytes as f64 / BYTES_PER_MB / (runtime * f64::from(episodes.max(1)));
+    let per_minute = bytes as f64 / BYTES_PER_MB / total_minutes(runtime_minutes, episodes);
     if per_minute < limits.min {
         SizeCheck::TooSmall
     } else if limits.max.is_some_and(|m| per_minute > m) {
@@ -116,9 +131,6 @@ pub fn distance_from_preferred(
 ) -> Option<f64> {
     let preferred = limits.preferred?;
     let bytes = size_bytes?;
-    let runtime = runtime_minutes
-        .filter(|r| r.is_finite() && *r > 0.0)
-        .unwrap_or(DEFAULT_RUNTIME_MINUTES);
-    let per_minute = bytes as f64 / BYTES_PER_MB / (runtime * f64::from(episodes.max(1)));
+    let per_minute = bytes as f64 / BYTES_PER_MB / total_minutes(runtime_minutes, episodes);
     Some((per_minute - preferred).abs())
 }

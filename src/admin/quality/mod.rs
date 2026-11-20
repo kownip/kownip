@@ -5,9 +5,13 @@
 //! - `GET /api/v1/admin/qualities`: the list, with limits in effect.
 //! - `PUT /api/v1/admin/qualities/{key}`: set a quality's size limits.
 //! - `DELETE /api/v1/admin/qualities/{key}`: return it to the built-in limits.
+//! - `PUT /api/v1/admin/qualities/{key}/title`: set its title (for file
+//!   naming). An empty title, or one equal to the name, clears it.
 //! - `GET`, `POST /api/v1/admin/quality-profiles`; `GET`, `PUT`, `DELETE
 //!   /api/v1/admin/quality-profiles/{id}`.
+//! - Custom formats and the release test route: see [`formats`].
 
+mod formats;
 pub mod store;
 
 use std::sync::Arc;
@@ -28,9 +32,21 @@ use crate::timestamp::Timestamp;
 struct QualityBody {
     key: &'static str,
     name: &'static str,
+    /// The title in effect: the one the administrator set, or the name.
+    title: String,
     limits: SizeLimits,
     defaults: SizeLimits,
     customized: bool,
+}
+
+/// The longest quality title, in characters.
+const MAX_TITLE: usize = 100;
+
+/// The body of `PUT /qualities/{key}/title`.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TitleBody {
+    title: String,
 }
 
 /// A profile as the routes show it: its id, then the profile's own fields.
@@ -58,6 +74,12 @@ fn profile_response(status: StatusCode, stored: &StoredProfile) -> Response {
 fn map_error(error: Error) -> Failure {
     match error {
         Error::NotFound => api::not_found("not found").into(),
+        Error::FormatNameTaken => api::conflict(
+            "format_name_taken",
+            "another custom format already has that name",
+        )
+        .with_details(serde_json::json!({ "field": "name" }))
+        .into(),
         Error::NameTaken => api::conflict(
             "profile_name_taken",
             "another profile already has that name",
@@ -94,19 +116,28 @@ impl Handler {
         route!("GET /api/v1/admin/qualities", list_qualities);
         route!("PUT /api/v1/admin/qualities/{key}", put_limits);
         route!("DELETE /api/v1/admin/qualities/{key}", reset_limits);
+        route!("PUT /api/v1/admin/qualities/{key}/title", put_title);
         route!("GET /api/v1/admin/quality-profiles", list_profiles);
         route!("POST /api/v1/admin/quality-profiles", create_profile);
         route!("GET /api/v1/admin/quality-profiles/{id}", get_profile);
         route!("PUT /api/v1/admin/quality-profiles/{id}", put_profile);
         route!("DELETE /api/v1/admin/quality-profiles/{id}", delete_profile);
+        route!("GET /api/v1/admin/custom-formats", list_formats);
+        route!("POST /api/v1/admin/custom-formats", create_format);
+        route!("GET /api/v1/admin/custom-formats/{id}", get_format);
+        route!("PUT /api/v1/admin/custom-formats/{id}", put_format);
+        route!("DELETE /api/v1/admin/custom-formats/{id}", delete_format);
+        route!("POST /api/v1/admin/custom-format-tests", test_release);
     }
 
     async fn list_qualities(&self, _request: Request) -> Result<Response, Failure> {
         let overrides = self.store.size_overrides().await.map_err(map_error)?;
+        let titles = self.store.titles().await.map_err(map_error)?;
         let items: Vec<QualityBody> = Quality::all()
             .map(|q| QualityBody {
                 key: q.key(),
                 name: q.name(),
+                title: titles.get(&q).cloned().unwrap_or_else(|| q.name().into()),
                 limits: overrides
                     .get(&q)
                     .copied()
@@ -141,13 +172,55 @@ impl Handler {
         }
         Ok(api::write_json(
             StatusCode::OK,
-            &QualityBody {
-                key: quality.key(),
-                name: quality.name(),
-                limits,
-                defaults: quality.default_limits(),
-                customized: limits != quality.default_limits(),
-            },
+            &self.quality_body(quality).await?,
+        ))
+    }
+
+    /// One quality as the list route shows it, read from the store.
+    async fn quality_body(&self, quality: Quality) -> Result<QualityBody, Failure> {
+        let overrides = self.store.size_overrides().await.map_err(map_error)?;
+        let titles = self.store.titles().await.map_err(map_error)?;
+        Ok(QualityBody {
+            key: quality.key(),
+            name: quality.name(),
+            title: titles
+                .get(&quality)
+                .cloned()
+                .unwrap_or_else(|| quality.name().into()),
+            limits: overrides
+                .get(&quality)
+                .copied()
+                .unwrap_or_else(|| quality.default_limits()),
+            defaults: quality.default_limits(),
+            customized: overrides.contains_key(&quality),
+        })
+    }
+
+    async fn put_title(&self, request: Request) -> Result<Response, Failure> {
+        let quality = quality_param(&request)?;
+        let body: TitleBody = api::decode_json(request).await?;
+        let title = body.title.trim();
+        if title.chars().count() > MAX_TITLE {
+            return Err(Failure::from(
+                api::bad_request(
+                    "invalid_title",
+                    "a quality title has at most 100 characters",
+                )
+                .with_details(serde_json::json!({ "field": "title" })),
+            ));
+        }
+        // An empty title, or the quality's own name, is stored as no change.
+        if title.is_empty() || title == quality.name() {
+            self.store.reset_title(quality).await.map_err(map_error)?;
+        } else {
+            self.store
+                .set_title(quality, title)
+                .await
+                .map_err(map_error)?;
+        }
+        Ok(api::write_json(
+            StatusCode::OK,
+            &self.quality_body(quality).await?,
         ))
     }
 
@@ -182,6 +255,7 @@ impl Handler {
 
     async fn create_profile(&self, request: Request) -> Result<Response, Failure> {
         let profile = read_profile(request).await?;
+        self.check_scores(&profile).await?;
         let id = crate::catalog::new_id();
         let stored = self
             .store
@@ -194,12 +268,29 @@ impl Handler {
     async fn put_profile(&self, request: Request) -> Result<Response, Failure> {
         let id = id_param(&request);
         let profile = read_profile(request).await?;
+        self.check_scores(&profile).await?;
         let stored = self
             .store
             .update_profile(&id, &profile, Timestamp::now())
             .await
             .map_err(map_error)?;
         Ok(profile_response(StatusCode::OK, &stored))
+    }
+
+    /// A score may name only a custom format that exists.
+    async fn check_scores(&self, profile: &Profile) -> Result<(), Failure> {
+        if profile.scores.is_empty() {
+            return Ok(());
+        }
+        let known = self.store.list_formats().await.map_err(map_error)?;
+        match profile
+            .scores
+            .iter()
+            .find(|s| !known.iter().any(|f| f.id == s.format))
+        {
+            Some(s) => Err(formats::unknown_format(&s.format)),
+            None => Ok(()),
+        }
     }
 
     async fn delete_profile(&self, request: Request) -> Result<Response, Failure> {
@@ -232,8 +323,12 @@ async fn read_profile(request: Request) -> Result<Profile, Failure> {
     let profile: Profile = api::decode_json(request).await?;
     profile.validate().map_err(|e| {
         Failure::from(
-            api::bad_request("invalid_profile", e.to_string())
-                .with_details(serde_json::json!({ "reason": e.code() })),
+            api::bad_request("invalid_profile", e.to_string()).with_details(match e.quality() {
+                Some(quality) => {
+                    serde_json::json!({ "reason": e.code(), "quality": quality.key() })
+                }
+                None => serde_json::json!({ "reason": e.code() }),
+            }),
         )
     })?;
     Ok(profile)

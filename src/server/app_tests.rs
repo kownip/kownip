@@ -402,6 +402,21 @@ async fn routes() {
         "GET /api/v1/libraries/{id}/metadata/refresh",
         "POST /api/v1/metadata/{id}/refresh",
         "GET /api/v1/libraries/{id}/files",
+        "GET /api/v1/admin/qualities",
+        "PUT /api/v1/admin/qualities/{key}",
+        "DELETE /api/v1/admin/qualities/{key}",
+        "PUT /api/v1/admin/qualities/{key}/title",
+        "GET /api/v1/admin/quality-profiles",
+        "POST /api/v1/admin/quality-profiles",
+        "GET /api/v1/admin/quality-profiles/{id}",
+        "PUT /api/v1/admin/quality-profiles/{id}",
+        "DELETE /api/v1/admin/quality-profiles/{id}",
+        "GET /api/v1/admin/custom-formats",
+        "POST /api/v1/admin/custom-formats",
+        "GET /api/v1/admin/custom-formats/{id}",
+        "PUT /api/v1/admin/custom-formats/{id}",
+        "DELETE /api/v1/admin/custom-formats/{id}",
+        "POST /api/v1/admin/custom-format-tests",
     ]
     .iter()
     .map(|route| (*route).to_string())

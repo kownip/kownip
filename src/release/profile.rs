@@ -6,7 +6,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use super::format::{total_score, FormatScore, MAX_SCORE};
 use super::quality::Quality;
+use super::size::{LimitsError, SizeLimits};
 
 /// One step of a profile. A step holds one quality, or a named group of
 /// qualities that rank the same (a group of `WEBDL-1080p` and `WEBRip-1080p`
@@ -22,7 +24,19 @@ pub struct Item {
     pub allowed: bool,
 }
 
-/// Format score settings. All off (0) until custom formats exist.
+/// The size limits a profile sets for one quality, in MB per minute of
+/// runtime. They replace the global limits of that quality for this profile.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct QualitySize {
+    /// The quality. It must be in one of the profile's items.
+    pub quality: Quality,
+    /// The limits.
+    #[serde(flatten)]
+    pub limits: SizeLimits,
+}
+
+/// Format score settings: three limits on the sum of the scores of the
+/// custom formats a release matches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FormatScores {
     /// A release below this score is refused.
@@ -44,7 +58,7 @@ impl Default for FormatScores {
 }
 
 /// A quality profile. Items go from worst to best: a later item ranks higher.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
     /// The name people see. Unique among profiles.
     pub name: String,
@@ -58,6 +72,14 @@ pub struct Profile {
     /// The format score settings.
     #[serde(default)]
     pub formats: FormatScores,
+    /// The score each custom format adds when a release matches it. A format
+    /// with no entry adds nothing.
+    #[serde(default)]
+    pub scores: Vec<FormatScore>,
+    /// Size limits for single qualities. A quality with no entry uses the
+    /// global limits.
+    #[serde(default)]
+    pub sizes: Vec<QualitySize>,
 }
 
 /// Why a profile is not valid.
@@ -85,9 +107,29 @@ pub enum ProfileError {
     MinUpgradeBelowOne,
     /// The score cutoff is set and below the minimum score.
     ScoreCutoffBelowMin,
+    /// A format has two scores.
+    DuplicateScore(String),
+    /// A score, or a score setting, is beyond the limit.
+    ScoreTooLarge,
+    /// A size limit is for a quality that no item of the profile holds.
+    SizeNotInProfile(Quality),
+    /// A quality has two size limits.
+    DuplicateSize(Quality),
+    /// The limits of a quality are not usable.
+    InvalidSize(Quality, LimitsError),
 }
 
 impl ProfileError {
+    /// The quality a size error is about.
+    pub fn quality(&self) -> Option<Quality> {
+        match self {
+            ProfileError::SizeNotInProfile(q)
+            | ProfileError::DuplicateSize(q)
+            | ProfileError::InvalidSize(q, _) => Some(*q),
+            _ => None,
+        }
+    }
+
     /// A stable code, for the API.
     pub fn code(&self) -> &'static str {
         match self {
@@ -102,6 +144,11 @@ impl ProfileError {
             ProfileError::CutoffNotAllowed => "cutoff_not_allowed",
             ProfileError::MinUpgradeBelowOne => "min_upgrade_below_one",
             ProfileError::ScoreCutoffBelowMin => "score_cutoff_below_min",
+            ProfileError::DuplicateScore(_) => "duplicate_score",
+            ProfileError::ScoreTooLarge => "score_too_large",
+            ProfileError::SizeNotInProfile(_) => "size_not_in_profile",
+            ProfileError::DuplicateSize(_) => "duplicate_size",
+            ProfileError::InvalidSize(..) => "invalid_size",
         }
     }
 }
@@ -128,6 +175,20 @@ impl fmt::Display for ProfileError {
             ProfileError::ScoreCutoffBelowMin => {
                 f.write_str("The cutoff score must not be below the minimum score.")
             }
+            ProfileError::DuplicateScore(_) => {
+                f.write_str("A custom format has more than one score.")
+            }
+            ProfileError::ScoreTooLarge => write!(
+                f,
+                "A score or score setting must be between -{MAX_SCORE} and {MAX_SCORE}."
+            ),
+            ProfileError::SizeNotInProfile(q) => {
+                write!(f, "{q} has size limits but is not in the profile.")
+            }
+            ProfileError::DuplicateSize(q) => {
+                write!(f, "{q} has more than one set of size limits.")
+            }
+            ProfileError::InvalidSize(q, e) => write!(f, "{q}: {}", e.text()),
         }
     }
 }
@@ -170,6 +231,32 @@ impl Profile {
             Some(item) if !item.allowed => return Err(ProfileError::CutoffNotAllowed),
             Some(_) => {}
         }
+        let too_large = |v: i32| v.unsigned_abs() > MAX_SCORE as u32;
+        if too_large(self.formats.min)
+            || too_large(self.formats.cutoff)
+            || too_large(self.formats.min_upgrade)
+            || self.scores.iter().any(|s| too_large(s.score))
+        {
+            return Err(ProfileError::ScoreTooLarge);
+        }
+        let mut scored = HashSet::new();
+        for s in &self.scores {
+            if !scored.insert(s.format.as_str()) {
+                return Err(ProfileError::DuplicateScore(s.format.clone()));
+            }
+        }
+        let mut sized = HashSet::new();
+        for s in &self.sizes {
+            if !qualities.contains(&s.quality) {
+                return Err(ProfileError::SizeNotInProfile(s.quality));
+            }
+            if !sized.insert(s.quality) {
+                return Err(ProfileError::DuplicateSize(s.quality));
+            }
+            s.limits
+                .validate()
+                .map_err(|e| ProfileError::InvalidSize(s.quality, e))?;
+        }
         if self.formats.min_upgrade < 1 {
             return Err(ProfileError::MinUpgradeBelowOne);
         }
@@ -204,5 +291,15 @@ impl Profile {
     pub fn cutoff_met(&self, quality: Quality, format_score: i32) -> bool {
         self.quality_cutoff_met(quality)
             && (self.formats.cutoff <= 0 || format_score >= self.formats.cutoff)
+    }
+
+    /// The score of a release that matches the custom formats `matched` (ids).
+    pub fn format_score(&self, matched: &[&str]) -> i32 {
+        total_score(&self.scores, matched)
+    }
+
+    /// Whether a release with `format_score` reaches the minimum score.
+    pub fn score_allows(&self, format_score: i32) -> bool {
+        format_score >= self.formats.min
     }
 }

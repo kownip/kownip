@@ -39,6 +39,49 @@ pub enum Source {
     Bluray,
 }
 
+impl Source {
+    /// The stable text key, as stored in a custom format.
+    pub fn key(self) -> &'static str {
+        match self {
+            Source::Unknown => "unknown",
+            Source::Cam => "cam",
+            Source::Telesync => "telesync",
+            Source::Telecine => "telecine",
+            Source::Workprint => "workprint",
+            Source::Screener => "screener",
+            Source::Regional => "regional",
+            Source::Sdtv => "sdtv",
+            Source::Hdtv => "hdtv",
+            Source::Dvd => "dvd",
+            Source::WebDl => "web-dl",
+            Source::WebRip => "webrip",
+            Source::Bluray => "bluray",
+        }
+    }
+
+    /// Every source.
+    pub const ALL: [Source; 13] = [
+        Source::Unknown,
+        Source::Cam,
+        Source::Telesync,
+        Source::Telecine,
+        Source::Workprint,
+        Source::Screener,
+        Source::Regional,
+        Source::Sdtv,
+        Source::Hdtv,
+        Source::Dvd,
+        Source::WebDl,
+        Source::WebRip,
+        Source::Bluray,
+    ];
+
+    /// The source with this key.
+    pub fn from_key(key: &str) -> Option<Source> {
+        Source::ALL.into_iter().find(|s| s.key() == key)
+    }
+}
+
 /// A qualifier that changes which named quality a source gives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Modifier {
@@ -53,6 +96,33 @@ pub enum Modifier {
     DvdR,
     /// A raw HD transport stream.
     RawHd,
+}
+
+impl Modifier {
+    /// The stable text key, as stored in a custom format.
+    pub fn key(self) -> &'static str {
+        match self {
+            Modifier::None => "none",
+            Modifier::Remux => "remux",
+            Modifier::BrDisk => "br-disk",
+            Modifier::DvdR => "dvd-r",
+            Modifier::RawHd => "raw-hd",
+        }
+    }
+
+    /// Every modifier.
+    pub const ALL: [Modifier; 5] = [
+        Modifier::None,
+        Modifier::Remux,
+        Modifier::BrDisk,
+        Modifier::DvdR,
+        Modifier::RawHd,
+    ];
+
+    /// The modifier with this key.
+    pub fn from_key(key: &str) -> Option<Modifier> {
+        Modifier::ALL.into_iter().find(|m| m.key() == key)
+    }
 }
 
 /// One of the fixed named qualities.

@@ -11,11 +11,16 @@
 //! The rules follow what Sonarr and Radarr accept (the names they see are the
 //! same), but the code and tables are our own: see `docs/release-choice.md`.
 
+mod decision;
 mod episode;
+mod format;
+mod numbering;
 mod profile;
 mod quality;
+mod rank;
 mod reason;
 mod size;
+mod terms;
 mod token;
 mod upgrade;
 mod words;
@@ -23,17 +28,33 @@ mod words;
 use std::borrow::Cow;
 
 #[cfg(test)]
+mod decision_tests;
+#[cfg(test)]
+mod format_tests;
+#[cfg(test)]
+mod numbering_tests;
+#[cfg(test)]
 mod profile_tests;
 #[cfg(test)]
 mod tests;
 
-pub use profile::{FormatScores, Item, Profile, ProfileError};
+pub use decision::{
+    decide, score_of, Blocked, Context, Decision, Protocol, Rejection, RejectionCode, Release,
+};
+pub use format::{
+    total_score, Candidate, Compiled, Condition, CustomFormat, FormatError, FormatScore, FormatSet,
+    Kind, ReleaseType, MAX_CONDITIONS, MAX_CONDITION_NAME, MAX_PATTERN, MAX_SCORE,
+};
+pub use numbering::{resolve, Guide, GuideEpisode, Missing, Resolution, Resolved, SceneRule};
+pub use profile::{FormatScores, Item, Profile, ProfileError, QualitySize};
 pub use quality::{Modifier, Quality, Source};
+pub use rank::{rank, Decided};
 pub use reason::Reason;
 pub use size::{
-    check_size, distance_from_preferred, LimitsError, SizeCheck, SizeLimits,
+    check_size, distance_from_preferred, total_minutes, LimitsError, SizeCheck, SizeLimits,
     DEFAULT_RUNTIME_MINUTES,
 };
+pub use terms::{CompiledProfile, ReleaseProfile, TermError, TermSet, TermVerdict, MAX_TERMS};
 pub use upgrade::{is_upgrade, Held, Propers};
 
 use episode::SeasonEpisodes;

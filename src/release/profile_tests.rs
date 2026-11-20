@@ -32,6 +32,8 @@ fn profile() -> Profile {
         cutoff: 2,
         upgrade_allowed: true,
         formats: FormatScores::default(),
+        scores: Vec::new(),
+        sizes: Vec::new(),
     }
 }
 
@@ -332,6 +334,7 @@ fn every_profile_error_is_reachable() {
         }),
         ProfileError::ScoreCutoffBelowMin
     );
+    // The format score errors are in `format_tests.rs`.
 }
 
 #[test]
@@ -355,6 +358,91 @@ fn a_named_item_of_one_quality_is_valid_and_errors_have_text() {
         assert!(!e.to_string().is_empty());
         assert!(!e.code().is_empty());
     }
+}
+
+fn sized(q: Quality, l: SizeLimits) -> QualitySize {
+    QualitySize {
+        quality: q,
+        limits: l,
+    }
+}
+
+#[test]
+fn size_limits_of_a_profile_are_checked() {
+    let ok = limits(5.0, Some(10.0), Some(20.0));
+    let bad = |sizes: Vec<QualitySize>| {
+        let mut p = profile();
+        p.sizes = sizes;
+        p.validate()
+    };
+    // A quality inside a group, and one alone, may have limits.
+    assert_eq!(bad(vec![sized(WebRip1080p, ok), sized(Sdtv, ok)]), Ok(()));
+    assert_eq!(
+        bad(vec![sized(Cam, ok)]),
+        Err(ProfileError::SizeNotInProfile(Cam))
+    );
+    assert_eq!(
+        bad(vec![sized(Sdtv, ok), sized(Sdtv, ok)]),
+        Err(ProfileError::DuplicateSize(Sdtv))
+    );
+    assert_eq!(
+        bad(vec![sized(Sdtv, limits(30.0, None, Some(20.0)))]),
+        Err(ProfileError::InvalidSize(Sdtv, LimitsError::MinAbove))
+    );
+    assert_eq!(
+        bad(vec![sized(Sdtv, limits(-1.0, None, None))]),
+        Err(ProfileError::InvalidSize(Sdtv, LimitsError::NotANumber))
+    );
+    let e = ProfileError::InvalidSize(Sdtv, LimitsError::PreferredAbove);
+    assert_eq!(e.quality(), Some(Sdtv));
+    assert_eq!(e.code(), "invalid_size");
+    assert_eq!(ProfileError::DuplicateSize(Sdtv).code(), "duplicate_size");
+    assert_eq!(
+        ProfileError::SizeNotInProfile(Cam).code(),
+        "size_not_in_profile"
+    );
+    assert_eq!(ProfileError::NothingAllowed.quality(), None);
+    for e in [
+        e,
+        ProfileError::DuplicateSize(Sdtv),
+        ProfileError::SizeNotInProfile(Cam),
+    ] {
+        assert!(!e.to_string().is_empty());
+    }
+    for e in [
+        LimitsError::NotANumber,
+        LimitsError::MinAbove,
+        LimitsError::PreferredAbove,
+    ] {
+        assert!(!e.code().is_empty());
+    }
+}
+
+#[test]
+fn a_profile_without_sizes_in_its_body_has_none() {
+    let p: Profile = serde_json::from_str(
+        r#"{"name":"x","items":[{"qualities":["sdtv"],"allowed":true}],"cutoff":0,"upgrade_allowed":false}"#,
+    )
+    .unwrap();
+    assert!(p.sizes.is_empty());
+    let with: Profile = serde_json::from_str(
+        r#"{"name":"x","items":[{"qualities":["sdtv"],"allowed":true}],"cutoff":0,"upgrade_allowed":false,
+            "sizes":[{"quality":"sdtv","min":1,"preferred":null,"max":9}]}"#,
+    )
+    .unwrap();
+    assert_eq!(with.sizes, vec![sized(Sdtv, limits(1.0, None, Some(9.0)))]);
+    assert_eq!(with.validate(), Ok(()));
+    let json = serde_json::to_value(&with).unwrap();
+    assert_eq!(
+        json["sizes"][0],
+        serde_json::json!({"quality":"sdtv","min":1.0,"preferred":null,"max":9.0})
+    );
+    // A group name is not a quality: the body does not decode.
+    assert!(serde_json::from_str::<Profile>(
+        r#"{"name":"x","items":[{"qualities":["sdtv"],"allowed":true}],"cutoff":0,"upgrade_allowed":false,
+            "sizes":[{"quality":"WEB 1080p","min":1,"preferred":null,"max":9}]}"#,
+    )
+    .is_err());
 }
 
 #[test]

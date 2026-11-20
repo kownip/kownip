@@ -384,3 +384,628 @@ async fn an_invalid_profile_names_its_reason() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn a_profile_keeps_its_size_limits_and_a_bad_one_names_its_quality() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    let url = "/api/v1/admin/quality-profiles";
+    let post = |body: Value| call(&app, Method::POST, url, Some(body), ADMIN);
+
+    // A profile with no sizes lists an empty set.
+    let (status, plain) = post(profile("Plain")).await;
+    assert_eq!(status, StatusCode::CREATED, "{plain}");
+    assert_eq!(plain["sizes"], json!([]));
+
+    let mut sized = profile("Sized");
+    sized["sizes"] = json!([
+        {"quality": "sdtv", "min": 1, "preferred": 5, "max": 20},
+        {"quality": "webrip-1080p", "min": 10, "preferred": null, "max": null},
+    ]);
+    let (status, created) = post(sized.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["sizes"], sized["sizes"]);
+    let id = created["id"].as_str().unwrap();
+    let uri = format!("{url}/{id}");
+    let (_, read) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(read["sizes"], sized["sizes"]);
+
+    // A change replaces the set, and an empty set clears it.
+    sized["sizes"] = json!([{"quality": "sdtv", "min": 2, "preferred": null, "max": 9}]);
+    let (status, put) = call(&app, Method::PUT, &uri, Some(sized.clone()), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{put}");
+    assert_eq!(put["sizes"], sized["sizes"]);
+    sized["sizes"] = json!([]);
+    let (_, put) = call(&app, Method::PUT, &uri, Some(sized), ADMIN).await;
+    assert_eq!(put["sizes"], json!([]));
+
+    // Each refusal names its reason and the quality.
+    let refused = |sizes: Value, reason: &'static str, quality: &'static str| {
+        let mut body = profile("Bad");
+        body["sizes"] = sizes;
+        let app = &app;
+        async move {
+            let (status, err) = call(app, Method::POST, url, Some(body), ADMIN).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+            assert_eq!(err["error"]["code"], "invalid_profile");
+            assert_eq!(err["error"]["details"]["reason"], reason);
+            assert_eq!(err["error"]["details"]["quality"], quality);
+        }
+    };
+    refused(
+        json!([{"quality": "bluray-1080p", "min": 1, "preferred": null, "max": null}]),
+        "size_not_in_profile",
+        "bluray-1080p",
+    )
+    .await;
+    refused(
+        json!([
+            {"quality": "sdtv", "min": 1, "preferred": null, "max": null},
+            {"quality": "sdtv", "min": 2, "preferred": null, "max": null},
+        ]),
+        "duplicate_size",
+        "sdtv",
+    )
+    .await;
+    refused(
+        json!([{"quality": "webdl-720p", "min": 30, "preferred": null, "max": 20}]),
+        "invalid_size",
+        "webdl-720p",
+    )
+    .await;
+
+    // A group name is not a quality: the body does not decode.
+    let mut group = profile("Bad");
+    group["sizes"] = json!([{"quality": "WEB 1080p", "min": 1, "preferred": null, "max": null}]);
+    let (status, err) = post(group).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(err["error"]["code"], "invalid_json");
+}
+
+#[tokio::test]
+async fn a_title_is_set_trimmed_listed_and_cleared() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    let uri = "/api/v1/admin/qualities/webdl-1080p/title";
+    let find = |list: &Value| {
+        list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["key"] == "webdl-1080p")
+            .unwrap()
+            .clone()
+    };
+    let (_, list) = call(&app, Method::GET, "/api/v1/admin/qualities", None, ADMIN).await;
+    assert_eq!(find(&list)["title"], "WEBDL-1080p");
+
+    let (status, body) = call(
+        &app,
+        Method::PUT,
+        uri,
+        Some(json!({"title": "  Web 1080  "})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["title"], "Web 1080");
+    assert_eq!(body["name"], "WEBDL-1080p");
+    let (_, list) = call(&app, Method::GET, "/api/v1/admin/qualities", None, ADMIN).await;
+    assert_eq!(find(&list)["title"], "Web 1080");
+
+    // The limits are not touched by a title.
+    assert_eq!(find(&list)["customized"], false);
+
+    // The quality's own name, or nothing, clears the title.
+    for clear in ["", "WEBDL-1080p"] {
+        call(
+            &app,
+            Method::PUT,
+            uri,
+            Some(json!({"title": "Web 1080"})),
+            ADMIN,
+        )
+        .await;
+        let (status, body) =
+            call(&app, Method::PUT, uri, Some(json!({"title": clear})), ADMIN).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["title"], "WEBDL-1080p");
+    }
+    // Resetting the limits keeps the title.
+    call(
+        &app,
+        Method::PUT,
+        uri,
+        Some(json!({"title": "Web 1080"})),
+        ADMIN,
+    )
+    .await;
+    call(
+        &app,
+        Method::DELETE,
+        "/api/v1/admin/qualities/webdl-1080p",
+        None,
+        ADMIN,
+    )
+    .await;
+    let (_, list) = call(&app, Method::GET, "/api/v1/admin/qualities", None, ADMIN).await;
+    assert_eq!(find(&list)["title"], "Web 1080");
+}
+
+#[tokio::test]
+async fn bad_titles_and_unknown_qualities_are_refused() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    let uri = "/api/v1/admin/qualities/webdl-1080p/title";
+    let (status, body) = call(
+        &app,
+        Method::PUT,
+        uri,
+        Some(json!({"title": "t".repeat(101)})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], "invalid_title");
+    let (status, _) = call(&app, Method::PUT, uri, Some(json!({"name": "x"})), ADMIN).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        "/api/v1/admin/qualities/nope/title",
+        Some(json!({"title": "x"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(&app, Method::PUT, uri, Some(json!({"title": "x"})), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+// --- custom formats ---------------------------------------------------------------
+
+const FORMATS: &str = "/api/v1/admin/custom-formats";
+
+fn format(name: &str) -> Value {
+    json!({
+        "name": name,
+        "conditions": [
+            {"type": "modifier", "value": "remux", "required": true},
+            {"type": "title", "pattern": "dts", "negate": false},
+        ],
+    })
+}
+
+async fn make_format(app: &axum::Router, name: &str) -> String {
+    let (status, body) = call(app, Method::POST, FORMATS, Some(format(name)), ADMIN).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    body["id"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn the_format_routes_need_an_administrator() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    for (method, uri) in [
+        (Method::GET, FORMATS),
+        (Method::POST, FORMATS),
+        (Method::PUT, "/api/v1/admin/custom-formats/x"),
+        (Method::DELETE, "/api/v1/admin/custom-formats/x"),
+        (Method::POST, "/api/v1/admin/custom-format-tests"),
+    ] {
+        let (status, _) = call(&app, method.clone(), uri, None, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {uri}");
+        let (status, _) = call(&app, method.clone(), uri, None, Some(false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_format_is_created_read_changed_listed_and_deleted() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    let id = make_format(&app, "Remux DTS").await;
+    let uri = format!("{FORMATS}/{id}");
+
+    let (status, read) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(read["name"], "Remux DTS");
+    assert_eq!(read["conditions"][0]["required"], true);
+    assert_eq!(read["conditions"][1]["pattern"], "dts");
+    assert!(read["created_at"].is_string());
+
+    let mut changed = format("Remux or DTS");
+    changed["conditions"].as_array_mut().unwrap().pop();
+    let (status, put) = call(&app, Method::PUT, &uri, Some(changed), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{put}");
+    assert_eq!(put["name"], "Remux or DTS");
+    assert_eq!(put["conditions"].as_array().unwrap().len(), 1);
+
+    make_format(&app, "alpha").await;
+    let (_, list) = call(&app, Method::GET, FORMATS, None, ADMIN).await;
+    let names: Vec<&str> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["alpha", "Remux or DTS"]);
+
+    let (status, _) = call(&app, Method::DELETE, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    for method in [Method::GET, Method::DELETE] {
+        let (status, _) = call(&app, method, &uri, None, ADMIN).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let (status, _) = call(&app, Method::PUT, &uri, Some(format("x")), ADMIN).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_format_name_is_unique_ignoring_case() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    let a = make_format(&app, "HDR").await;
+    let (status, body) = call(&app, Method::POST, FORMATS, Some(format(" hdr ")), ADMIN).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"]["code"], "format_name_taken");
+    assert_eq!(body["error"]["details"]["field"], "name");
+    let b = make_format(&app, "Atmos").await;
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        &format!("{FORMATS}/{b}"),
+        Some(format("hdr")),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    // A format may keep its own name.
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        &format!("{FORMATS}/{a}"),
+        Some(format("HDR")),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_invalid_format_names_its_reason_and_condition() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    let cases = [
+        (
+            json!({"name": "x", "conditions": []}),
+            "no_conditions",
+            Value::Null,
+        ),
+        (
+            json!({"name": " ", "conditions": [{"type": "resolution", "value": 720}]}),
+            "empty_name",
+            Value::Null,
+        ),
+        (
+            json!({"name": "x", "conditions": [
+                {"type": "resolution", "value": 720},
+                {"type": "title", "pattern": "(oops"},
+            ]}),
+            "bad_pattern",
+            json!(1),
+        ),
+        (
+            json!({"name": "x", "conditions": [{"type": "source", "value": "vhs"}]}),
+            "unknown_key",
+            json!(0),
+        ),
+        (
+            json!({"name": "x", "conditions": [{"type": "size", "min_gb": 5, "max_gb": 1}]}),
+            "bad_range",
+            json!(0),
+        ),
+    ];
+    for (body, reason, condition) in cases {
+        let (status, got) = call(&app, Method::POST, FORMATS, Some(body.clone()), ADMIN).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(got["error"]["code"], "invalid_format");
+        assert_eq!(got["error"]["details"]["reason"], reason, "{body}");
+        assert_eq!(got["error"]["details"]["condition"], condition, "{body}");
+    }
+    // A condition type that does not exist, and a field that does not belong.
+    for body in [
+        json!({"name": "x", "conditions": [{"type": "colour", "value": "red"}]}),
+        json!({"name": "x", "conditions": [{"type": "resolution", "value": 720, "x": 1}]}),
+        json!({"name": "x", "conditions": [{"type": "resolution", "value": 720}], "y": 1}),
+    ] {
+        let (status, got) = call(&app, Method::POST, FORMATS, Some(body.clone()), ADMIN).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(got["error"]["code"], "invalid_json", "{body}");
+    }
+    let (_, list) = call(&app, Method::GET, FORMATS, None, ADMIN).await;
+    assert!(list["items"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_condition_name_is_kept_and_a_long_one_is_refused() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    let body = json!({"name": "x", "conditions": [
+        {"type": "resolution", "value": 720},
+        {"type": "modifier", "value": "remux", "name": "Is a remux"},
+    ]});
+    let (status, created) = call(&app, Method::POST, FORMATS, Some(body), ADMIN).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_str().unwrap();
+    let (_, got) = call(&app, Method::GET, &format!("{FORMATS}/{id}"), None, ADMIN).await;
+    assert!(got["conditions"][0].get("name").is_none());
+    assert_eq!(got["conditions"][1]["name"], "Is a remux");
+
+    let long = "n".repeat(101);
+    let body = json!({"name": "y", "conditions": [
+        {"type": "resolution", "value": 720},
+        {"type": "resolution", "value": 1080, "name": long},
+    ]});
+    let (status, got) = call(&app, Method::POST, FORMATS, Some(body), ADMIN).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(got["error"]["code"], "invalid_format");
+    assert_eq!(got["error"]["details"]["reason"], "name_too_long");
+    assert_eq!(got["error"]["details"]["condition"], 1);
+}
+
+fn scored_profile(name: &str, scores: Value) -> Value {
+    let mut p = profile(name);
+    p["scores"] = scores;
+    p
+}
+
+#[tokio::test]
+async fn a_profile_keeps_its_format_scores_and_refuses_unknown_formats() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    let format_id = make_format(&app, "HDR").await;
+    let profiles = "/api/v1/admin/quality-profiles";
+
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        profiles,
+        Some(scored_profile(
+            "HD",
+            json!([{"format": format_id, "score": -40}]),
+        )),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(
+        created["scores"],
+        json!([{"format": format_id, "score": -40}])
+    );
+    let uri = format!("{profiles}/{}", created["id"].as_str().unwrap());
+    let (_, read) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(read["scores"][0]["score"], -40);
+
+    // A profile written without scores shows an empty list.
+    let (_, plain) = call(&app, Method::POST, profiles, Some(profile("SD")), ADMIN).await;
+    assert_eq!(plain["scores"], json!([]));
+
+    let unknown = scored_profile("X", json!([{"format": "nope", "score": 1}]));
+    for (method, uri) in [
+        (Method::POST, profiles.to_string()),
+        (Method::PUT, uri.clone()),
+    ] {
+        let (status, body) = call(&app, method, &uri, Some(unknown.clone()), ADMIN).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"]["code"], "unknown_format");
+        assert_eq!(body["error"]["details"]["format"], "nope");
+    }
+    // The rule on one format with two scores is the profile's own.
+    let twice = scored_profile(
+        "Y",
+        json!([{"format": format_id, "score": 1}, {"format": format_id, "score": 2}]),
+    );
+    let (status, body) = call(&app, Method::POST, profiles, Some(twice), ADMIN).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["details"]["reason"], "duplicate_score");
+    let (_, read) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(
+        read["scores"][0]["score"], -40,
+        "a refused update changes nothing"
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_format_removes_its_scores_from_every_profile() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    let keep = make_format(&app, "Keep").await;
+    let drop = make_format(&app, "Drop").await;
+    let profiles = "/api/v1/admin/quality-profiles";
+    let both = json!([{"format": keep, "score": 5}, {"format": drop, "score": 9}]);
+    let (_, a) = call(
+        &app,
+        Method::POST,
+        profiles,
+        Some(scored_profile("A", both)),
+        ADMIN,
+    )
+    .await;
+    let only_keep = json!([{"format": keep, "score": 7}]);
+    let (_, b) = call(
+        &app,
+        Method::POST,
+        profiles,
+        Some(scored_profile("B", only_keep)),
+        ADMIN,
+    )
+    .await;
+
+    let (status, _) = call(
+        &app,
+        Method::DELETE,
+        &format!("{FORMATS}/{drop}"),
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (_, a) = call(
+        &app,
+        Method::GET,
+        &format!("{profiles}/{}", a["id"].as_str().unwrap()),
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(a["scores"], json!([{"format": keep, "score": 5}]));
+    let (_, b) = call(
+        &app,
+        Method::GET,
+        &format!("{profiles}/{}", b["id"].as_str().unwrap()),
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(b["scores"], json!([{"format": keep, "score": 7}]));
+}
+
+#[tokio::test]
+async fn the_test_route_parses_matches_and_scores_per_profile() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    let remux = make_format(&app, "Remux").await;
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        FORMATS,
+        Some(
+            json!({"name": "Free", "conditions": [{"type": "indexer_flag", "value": "freeleech"}]}),
+        ),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    // Remux needs a REMUX modifier and a DTS word (the helper's two conditions
+    // are different types, so both must hold).
+    let profiles = "/api/v1/admin/quality-profiles";
+    let (_, p) = call(
+        &app,
+        Method::POST,
+        profiles,
+        Some(scored_profile(
+            "Strict",
+            json!([{"format": remux, "score": 25}]),
+        )),
+        ADMIN,
+    )
+    .await;
+    let mut floor = scored_profile("Floor", json!([{"format": remux, "score": 25}]));
+    floor["formats"] = json!({"min": 10, "cutoff": 0, "min_upgrade": 1});
+    call(&app, Method::POST, profiles, Some(floor), ADMIN).await;
+
+    let test = "/api/v1/admin/custom-format-tests";
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        test,
+        Some(json!({"name": "The.Movie.2020.1080p.BluRay.REMUX.AVC.DTS-HD.MA-GRP"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["parsed"]["title"], "The Movie");
+    assert_eq!(body["parsed"]["year"], 2020);
+    assert_eq!(body["parsed"]["quality"], "remux-1080p");
+    assert_eq!(body["parsed"]["group"], "GRP");
+    assert_eq!(body["parsed"]["modifier"], "remux");
+    assert_eq!(body["matches"], json!([{"id": remux, "name": "Remux"}]));
+    assert!(body["draft_matches"].is_null());
+    let by_name = |n: &str| {
+        body["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["profile_name"] == n)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by_name("Strict")["score"], 25);
+    assert_eq!(by_name("Strict")["allowed"], true);
+    assert_eq!(by_name("Strict")["profile_id"], p["id"]);
+
+    // A name that matches nothing scores 0; the profile with a minimum of 10
+    // refuses it.
+    let (_, none) = call(
+        &app,
+        Method::POST,
+        test,
+        Some(json!({"name": "The.Movie.2020.1080p.WEB-DL.x264-GRP", "size_bytes": 1000})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(none["matches"], json!([]));
+    let floor = none["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["profile_name"] == "Floor")
+        .unwrap();
+    assert_eq!(
+        (floor["score"].as_i64(), floor["allowed"].as_bool()),
+        (Some(0), Some(false))
+    );
+
+    // Indexer flags reach the formats, and an unsaved format is tested too.
+    let (_, flagged) = call(
+        &app,
+        Method::POST,
+        test,
+        Some(json!({
+            "name": "The.Movie.2020.1080p.WEB-DL.x264-GRP",
+            "flags": ["FreeLeech"],
+            "format": {"name": "Draft", "conditions": [{"type": "source", "value": "web-dl"}]},
+        })),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(flagged["matches"][0]["name"], "Free");
+    assert_eq!(flagged["draft_matches"], true);
+    let (_, miss) = call(
+        &app,
+        Method::POST,
+        test,
+        Some(json!({
+            "name": "The.Movie.2020.1080p.WEB-DL.x264-GRP",
+            "format": {"name": "Draft", "conditions": [{"type": "source", "value": "bluray"}]},
+        })),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(miss["draft_matches"], false);
+}
+
+#[tokio::test]
+async fn the_test_route_refuses_bad_input() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    let test = "/api/v1/admin/custom-format-tests";
+    for name in ["", "   ", &"a".repeat(1001)] {
+        let (status, body) =
+            call(&app, Method::POST, test, Some(json!({"name": name})), ADMIN).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"]["code"], "invalid_release_name");
+    }
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        test,
+        Some(json!({"name": "x", "format": {"name": "d", "conditions": []}})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], "invalid_format");
+}
