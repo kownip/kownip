@@ -49,7 +49,7 @@ MEDIA := avc_aac avc_aac_faststart avc_aac_allkey avc_aac_negcts avc_aac_vfr \
 
 .PHONY: help corpus corpus-verify corpus-restore corpus-cache \
         oracle serve serve-if-needed stop-serve dump clean \
-        check-oracle check-url check-grammar check-goldens check-webm \
+        check-oracle check-url check-grammar check-goldens check-goldens-editlist editlist-verify editlist-restore check-webm \
         check-subtitles check-subtitles-server check-player check-player-url check-real check-verifier \
         capture-goldens selftest \
         check-differential-a check-differential-ref-vs-ffmpeg \
@@ -153,6 +153,33 @@ check-goldens:
 	@python3 $(HERE)/tools/check_freshness.py --quiet || \
 	 (echo "restart the reference container first"; exit 2)
 	@python3 $(HERE)/verifier/verify_goldens.py http://127.0.0.1:$(REF_PORT) $(HERE)/goldens/reference
+
+# Edit-list goldens: captured from a second reference build that honours MP4
+# edit lists (vod_ignore_edit_list off):
+#   docker build -f tests/reference/Dockerfile --build-arg IGNORE_EDIT_LIST=0 -t vod-reference-editlist .
+#   docker run -d --name vod-ref-editlist -p 8003:8001 \
+#     -v $PWD/tests/corpus/editlist/nonzero_start.mp4:/web/content/nonzero_start.mp4:ro \
+#     -v $PWD/tests/corpus/editlist/editlist.mp4:/web/content/editlist.mp4:ro vod-reference-editlist
+#   REF_BASE=http://127.0.0.1:8003 CORPUS=<dir with corpus mp4s + tests/corpus/editlist/*.mp4> \
+#     EXTS=mp4 NO_DURATION_CHECK=1 GOLDENS=$PWD/tests/goldens/editlist bash tests/capture_goldens.sh
+# The fixtures come from regression/harness/timeline.py (make_timeline_fixtures in
+# the vod-test repo); ffmpeg does not reproduce them, so files.sha256 pins them.
+EDITLIST_DIR := $(HERE)/corpus/editlist
+editlist-verify:
+	@cd $(EDITLIST_DIR) && shasum -a 256 -c files.sha256
+
+editlist-restore:
+	@cd $(EDITLIST_DIR) && for f in $$(awk '{print $$2}' files.sha256); do \
+		[ -f $$f ] || cp "$(HOME)/.cache/kownip-vod/editlist/$$f" $$f; done
+	@$(MAKE) --no-print-directory editlist-verify
+
+# vod (edit lists honoured, the default) against the edit-list goldens. Pass
+# BASE=http://127.0.0.1:<port> of a vod started with -root over the corpus MP4s
+# plus tests/corpus/editlist. Known failures until the empty-edit fixes land:
+# nonzero_start.mp4 hlsfmp4 and dash, and hevc_aac.mp4 (also fails the old goldens).
+check-goldens-editlist:
+	@test -n "$(BASE)" || { echo "check-goldens-editlist: pass BASE=http://127.0.0.1:<port> (a running vod server)"; exit 2; }
+	@python3 $(HERE)/verifier/verify_goldens.py $(BASE) $(HERE)/goldens/editlist/reference
 
 selftest:
 	@bash $(HERE)/selftest/run.sh

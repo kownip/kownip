@@ -1,0 +1,166 @@
+{
+  "captured_from": "http://127.0.0.1:8003",
+  "input_file": "avc_ac3.mp4",
+  "input_sha256": "9c63f773bfde316e71fe55c4e84743cde4b5c50ddb7566ec637d64dbe0e8249c",
+  "manifest_basename": "manifest.mpd",
+  "manifest_url": "http://127.0.0.1:8003/local/dash/content/avc_ac3.mp4/manifest.mpd",
+  "media_duration": 0.0,
+  "protocol": "dash",
+  "representations": [
+    {
+      "codecs": "avc1.42c01e",
+      "id": "v1-x3",
+      "init": {
+        "has_mvex": true,
+        "major_brand": "iso5",
+        "stsd_sha256": {
+          "1": "7f73c1572656be49fb29859e8378e4f2324dce700c7ba50cf8727b7b41c61251"
+        },
+        "tracks": [
+          {
+            "channels": null,
+            "handler": "vide",
+            "height": 360,
+            "sample_entry": "avc1",
+            "timescale": 90000,
+            "track_id": 1,
+            "width": 640
+          }
+        ],
+        "url": "init-v1-x3.mp4"
+      },
+      "init_url": "init-v1-x3.mp4",
+      "kind": "dash-mp4",
+      "mime_type": "video/mp4",
+      "segment_count": 3,
+      "segments": [
+        {
+          "declared_duration": 4.0,
+          "index": 1,
+          "streams": {
+            "mp4:repv1-x3:1": {
+              "end_dts": 360000,
+              "frame_duration": 3000.0,
+              "max_pts": 357000,
+              "media_type": "video",
+              "min_pts": 0,
+              "sample_count": 120,
+              "start_dts": 0
+            }
+          },
+          "url": "fragment-1-v1-x3.m4s"
+        },
+        {
+          "declared_duration": 4.0,
+          "index": 2,
+          "streams": {
+            "mp4:repv1-x3:1": {
+              "end_dts": 720000,
+              "frame_duration": 3000.0,
+              "max_pts": 717000,
+              "media_type": "video",
+              "min_pts": 360000,
+              "sample_count": 120,
+              "start_dts": 360000
+            }
+          },
+          "url": "fragment-2-v1-x3.m4s"
+        },
+        {
+          "declared_duration": 4.0,
+          "index": 3,
+          "streams": {
+            "mp4:repv1-x3:1": {
+              "end_dts": 1080000,
+              "frame_duration": 3000.0,
+              "max_pts": 1077000,
+              "media_type": "video",
+              "min_pts": 720000,
+              "sample_count": 120,
+              "start_dts": 720000
+            }
+          },
+          "url": "fragment-3-v1-x3.m4s"
+        }
+      ]
+    },
+    {
+      "codecs": "ac-3",
+      "id": "a1-x3",
+      "init": {
+        "has_mvex": true,
+        "major_brand": "iso5",
+        "stsd_sha256": {
+          "1": "3e9a241df0c035c0e4d499c3ab228a1b35dd0751722c43ea7f8fed053609e238"
+        },
+        "tracks": [
+          {
+            "channels": 1,
+            "handler": "soun",
+            "height": null,
+            "sample_entry": "ac-3",
+            "timescale": 90000,
+            "track_id": 1,
+            "width": null
+          }
+        ],
+        "url": "init-a1-x3.mp4"
+      },
+      "init_url": "init-a1-x3.mp4",
+      "kind": "dash-mp4",
+      "mime_type": "audio/mp4",
+      "segment_count": 3,
+      "segments": [
+        {
+          "declared_duration": 4.0,
+          "index": 1,
+          "streams": {
+            "mp4:repa1-x3:1": {
+              "end_dts": 360000,
+              "frame_duration": 2880.0,
+              "max_pts": 357120,
+              "media_type": "audio",
+              "min_pts": 0,
+              "sample_count": 125,
+              "start_dts": 0
+            }
+          },
+          "url": "fragment-1-a1-x3.m4s"
+        },
+        {
+          "declared_duration": 4.0,
+          "index": 2,
+          "streams": {
+            "mp4:repa1-x3:1": {
+              "end_dts": 720000,
+              "frame_duration": 2880.0,
+              "max_pts": 717120,
+              "media_type": "audio",
+              "min_pts": 360000,
+              "sample_count": 125,
+              "start_dts": 360000
+            }
+          },
+          "url": "fragment-2-a1-x3.m4s"
+        },
+        {
+          "declared_duration": 4.0,
+          "index": 3,
+          "streams": {
+            "mp4:repa1-x3:1": {
+              "end_dts": 1080000,
+              "frame_duration": 2880.0,
+              "max_pts": 1077120,
+              "media_type": "audio",
+              "min_pts": 720000,
+              "sample_count": 125,
+              "start_dts": 720000
+            }
+          },
+          "url": "fragment-3-a1-x3.m4s"
+        }
+      ]
+    }
+  ],
+  "source": "reference"
+}

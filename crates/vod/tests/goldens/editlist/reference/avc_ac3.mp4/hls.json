@@ -1,0 +1,97 @@
+{
+  "captured_from": "http://127.0.0.1:8003",
+  "input_file": "avc_ac3.mp4",
+  "input_sha256": "9c63f773bfde316e71fe55c4e84743cde4b5c50ddb7566ec637d64dbe0e8249c",
+  "manifest_basename": "index.m3u8",
+  "manifest_url": "http://127.0.0.1:8003/local/hls/content/avc_ac3.mp4/index.m3u8",
+  "media_duration": 0.0,
+  "protocol": "hls",
+  "representations": [
+    {
+      "id": "media",
+      "init": null,
+      "init_url": null,
+      "kind": "hls-ts",
+      "manifest_url": "index.m3u8",
+      "segment_count": 3,
+      "segments": [
+        {
+          "declared_duration": 4.0,
+          "index": 1,
+          "streams": {
+            "ts:0xc0": {
+              "end_dts": 371970.0,
+              "frame_duration": 8640.0,
+              "max_pts": 363330,
+              "media_type": "audio",
+              "min_pts": 9090,
+              "sample_count": 42,
+              "start_dts": 9090
+            },
+            "ts:0xe0": {
+              "end_dts": 369090.0,
+              "frame_duration": 3000.0,
+              "max_pts": 366090,
+              "media_type": "video",
+              "min_pts": 9090,
+              "sample_count": 120,
+              "start_dts": 9090
+            }
+          },
+          "url": "seg-1-v1-a1.ts"
+        },
+        {
+          "declared_duration": 4.0,
+          "index": 2,
+          "streams": {
+            "ts:0xc0": {
+              "end_dts": 731970.0,
+              "frame_duration": 8640.0,
+              "max_pts": 723330,
+              "media_type": "audio",
+              "min_pts": 369090,
+              "sample_count": 42,
+              "start_dts": 369090
+            },
+            "ts:0xe0": {
+              "end_dts": 729090.0,
+              "frame_duration": 3000.0,
+              "max_pts": 726090,
+              "media_type": "video",
+              "min_pts": 369090,
+              "sample_count": 120,
+              "start_dts": 369090
+            }
+          },
+          "url": "seg-2-v1-a1.ts"
+        },
+        {
+          "declared_duration": 4.0,
+          "index": 3,
+          "streams": {
+            "ts:0xc0": {
+              "end_dts": 1091970.0,
+              "frame_duration": 8640.0,
+              "max_pts": 1083330,
+              "media_type": "audio",
+              "min_pts": 729090,
+              "sample_count": 42,
+              "start_dts": 729090
+            },
+            "ts:0xe0": {
+              "end_dts": 1089090.0,
+              "frame_duration": 3000.0,
+              "max_pts": 1086090,
+              "media_type": "video",
+              "min_pts": 729090,
+              "sample_count": 120,
+              "start_dts": 729090
+            }
+          },
+          "url": "seg-3-v1-a1.ts"
+        }
+      ]
+    }
+  ],
+  "source": "reference"
+}

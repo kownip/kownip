@@ -1,0 +1,141 @@
+{
+  "captured_from": "http://127.0.0.1:8003",
+  "input_file": "avc_aac_movtext.mp4",
+  "input_sha256": "3d00eb0738d0e5f99e60a57eff305a7ff7e2f5ceea65f1db4abdfd7a48d6955f",
+  "manifest_basename": "index.m3u8",
+  "manifest_url": "http://127.0.0.1:8003/local/hlsfmp4/content/avc_aac_movtext.mp4/index.m3u8",
+  "media_duration": 0.0,
+  "protocol": "hlsfmp4",
+  "representations": [
+    {
+      "id": "media",
+      "init": {
+        "has_mvex": true,
+        "major_brand": "isom",
+        "stsd_sha256": {
+          "1": "8d8534b9c27e7c3ffed1e38fd8c718a7d3b9f6e3dff23faa3dc70bf4bc966a5b",
+          "2": "3f8221df33e1fff1bedb9f68174ce1e276d8bf64fe468c24c5f9fdcff65d5e40"
+        },
+        "tracks": [
+          {
+            "channels": null,
+            "handler": "vide",
+            "height": 360,
+            "sample_entry": "avc1",
+            "timescale": 90000,
+            "track_id": 1,
+            "width": 640
+          },
+          {
+            "channels": 2,
+            "handler": "soun",
+            "height": null,
+            "sample_entry": "mp4a",
+            "timescale": 90000,
+            "track_id": 2,
+            "width": null
+          }
+        ],
+        "url": "init-v1-a1.mp4"
+      },
+      "init_url": "init-v1-a1.mp4",
+      "kind": "hls-fmp4",
+      "manifest_url": "index.m3u8",
+      "segment_count": 4,
+      "segments": [
+        {
+          "declared_duration": 4.0,
+          "index": 1,
+          "streams": {
+            "mp4:1": {
+              "end_dts": 360000,
+              "frame_duration": 3000.0,
+              "max_pts": 357000,
+              "media_type": "video",
+              "min_pts": 0,
+              "sample_count": 120,
+              "start_dts": 0
+            },
+            "mp4:2": {
+              "end_dts": 360960,
+              "frame_duration": 1920.0,
+              "max_pts": 359040,
+              "media_type": "audio",
+              "min_pts": 0,
+              "sample_count": 188,
+              "start_dts": 0
+            }
+          },
+          "url": "seg-1-v1-a1.m4s"
+        },
+        {
+          "declared_duration": 4.0,
+          "index": 2,
+          "streams": {
+            "mp4:1": {
+              "end_dts": 720000,
+              "frame_duration": 3000.0,
+              "max_pts": 717000,
+              "media_type": "video",
+              "min_pts": 360000,
+              "sample_count": 120,
+              "start_dts": 360000
+            },
+            "mp4:2": {
+              "end_dts": 720000,
+              "frame_duration": 1920.0,
+              "max_pts": 718080,
+              "media_type": "audio",
+              "min_pts": 360960,
+              "sample_count": 187,
+              "start_dts": 360960
+            }
+          },
+          "url": "seg-2-v1-a1.m4s"
+        },
+        {
+          "declared_duration": 4.0,
+          "index": 3,
+          "streams": {
+            "mp4:1": {
+              "end_dts": 1080000,
+              "frame_duration": 3000.0,
+              "max_pts": 1077000,
+              "media_type": "video",
+              "min_pts": 720000,
+              "sample_count": 120,
+              "start_dts": 720000
+            },
+            "mp4:2": {
+              "end_dts": 1080960,
+              "frame_duration": 1920.0,
+              "max_pts": 1079040,
+              "media_type": "audio",
+              "min_pts": 720000,
+              "sample_count": 188,
+              "start_dts": 720000
+            }
+          },
+          "url": "seg-3-v1-a1.m4s"
+        },
+        {
+          "declared_duration": 0.021,
+          "index": 4,
+          "streams": {
+            "mp4:2": {
+              "end_dts": 1081920,
+              "frame_duration": 960.0,
+              "max_pts": 1080960,
+              "media_type": "audio",
+              "min_pts": 1080960,
+              "sample_count": 1,
+              "start_dts": 1080960
+            }
+          },
+          "url": "seg-4-v1-a1.m4s"
+        }
+      ]
+    }
+  ],
+  "source": "reference"
+}

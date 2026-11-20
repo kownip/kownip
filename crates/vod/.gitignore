@@ -10,6 +10,9 @@ reference/nginx-vod-module/
 # the exact bytes the goldens were captured from, so drift is detectable
 # without storing the media.
 tests/corpus/files/
+# Timeline fixtures for the edit-list goldens (ffmpeg does not reproduce them
+# byte for byte): files.sha256 pins them, the cache restores them.
+tests/corpus/editlist/*.mp4
 # Real-world fixture cut from a user's library (third-party media, ~277 MB):
 # tracked is only tests/corpus/make_real_fixture.sh, which pins both hashes.
 tests/corpus/real/

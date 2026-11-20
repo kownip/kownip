@@ -22,7 +22,8 @@
 # that fails validation is NOT written - a loud warning names the
 # input/protocol instead.
 #
-# Env overrides: REF_BASE, FF_BASE, CORPUS, GOLDENS, PYTHON.
+# Env overrides: REF_BASE, FF_BASE, CORPUS, GOLDENS, PYTHON, EXTS (default "mp4 mkv"),
+# NO_DURATION_CHECK (non-empty disables the duration self-check).
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -58,7 +59,10 @@ ok=0
 warned=0
 declare -a WARNINGS
 
-for f in "$CORPUS"/*.mp4 "$CORPUS"/*.mkv; do
+EXTS="${EXTS:-mp4 mkv}"
+files=()
+for ext in $EXTS; do files+=("$CORPUS"/*."$ext"); done
+for f in "${files[@]}"; do
   [ -e "$f" ] || continue
   file="$(basename "$f")"
   sha="$(shasum -a 256 "$f" | awk '{print $1}')"
@@ -69,6 +73,12 @@ for f in "$CORPUS"/*.mp4 "$CORPUS"/*.mkv; do
     printf 'WARNING: NOT capturing %s - ffprobe gives no duration\n' "$file"
     continue
   fi
+
+  # The edit-list reference (vod_ignore_edit_list off) legitimately serves a
+  # timeline whose length differs from the file's container duration (an empty
+  # edit adds time, an offset media_time can add pre-roll), so the 5% duration
+  # self-check is switched off for that capture (0 disables it).
+  [ -n "${NO_DURATION_CHECK:-}" ] && dur=0
 
   for proto in hls hlsfmp4 dash; do
     if [[ "$file" == *.mp4 ]]; then

@@ -89,6 +89,14 @@ COPY --from=build /usr/local/sbin/nginx /usr/local/sbin/nginx
 COPY tests/corpus/files /web/content
 
 COPY tests/reference/nginx.conf /usr/local/nginx/conf/nginx.conf
+# IGNORE_EDIT_LIST=0 builds the second reference configuration, the one that
+# honours MP4 edit lists (nginx-vod-module's own default). The default, 1, is
+# the committed nginx.conf untouched.
+ARG IGNORE_EDIT_LIST=1
+RUN if [ "$IGNORE_EDIT_LIST" = "0" ]; then \
+        sed -i 's/^\(\s*\)vod_ignore_edit_list on;/\1vod_ignore_edit_list off;/' /usr/local/nginx/conf/nginx.conf \
+        && grep -q 'vod_ignore_edit_list off;' /usr/local/nginx/conf/nginx.conf; \
+    fi
 COPY tests/reference/docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
 
