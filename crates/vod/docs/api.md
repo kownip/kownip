@@ -159,6 +159,43 @@ matrix advertises (h264, hevc, av1, vp8, vp9) are present. Misconfiguration is a
 startup error, not a first-play surprise. An unknown `Storage`, a negative
 duration or count, and a `Preset` that is not an x264 name are also errors.
 
+### Edit lists
+
+An MP4 `elst` box can start a track later than its first sample. vod honours
+it unless `-ignore-edit-list` is set (Options `IgnoreEditList`, the same switch
+as nginx-vod-module's `vod_ignore_edit_list`). A leading empty edit is handled
+as in nginx-vod-module (the track starts later by the empty duration). A first
+non-empty edit with `media_time > 0` and no empty edit before it is handled
+per track, by its size, and this is where vod deliberately differs:
+
+- `media_time` of 100 ms or less (B-frame delay, audio priming): every sample
+  is kept and the track's timestamps move earlier by its own `media_time`, so
+  that presentation time `media_time` is the start of the timeline.
+- `media_time` over 100 ms (a file cut at a non-key frame): video starts at the
+  first key frame whose presentation time is at or after `media_time`; audio
+  starts at its first sample at or after it. Earlier samples are not output.
+  Then the track moves earlier by its own `media_time`. The declared duration
+  is the sum of the samples that are output.
+- A negative composition offset (`ctts` version 1) is undone in the same way:
+  the pts of every sample is raised by the delay, so the track moves earlier by
+  that delay too.
+- No track is moved by another track's offset, so the difference between the
+  tracks is the one the source has. A timestamp cannot be negative, so all
+  tracks move later by one common constant (never more than the largest shift).
+  Only differences between timestamps are meaningful.
+- Matroska has no edit list, but its demuxer raises every pts by the B-frame
+  delay in the same way (`min_pts_delay`); the same per-track shift is applied.
+
+nginx-vod-module with `vod_ignore_edit_list off` ignores a positive
+`media_time` and plays from sample 0, which leaves video about one B-frame
+delay (60 to 80 ms) behind the audio on B-frame files, and keeps the pre-roll
+of a cut file. vod is not byte-identical to it for these files. The tests that
+compare against the reference use `-ignore-edit-list` for exact bytes, and for
+the other files they compare each track sample by sample (same count, sizes,
+bytes, key frames) with timestamps equal up to one constant per track
+(`tests/verifier/verify_goldens.py --timing-tolerant`). The reason: correct
+audio/video timing is worth more than byte parity with the reference.
+
 ## 3. MediaInfo
 
 ```go
@@ -725,7 +762,7 @@ commands in `docs/request-flow.md` keep working. Library-only for now.
 
 Flags: `-root`, `-listen`, `-segment-duration`, `-revalidate`, `-index-db
 <path>` (a SQLite file; the command, unlike the library, imports the driver),
-`-close-timeout`, `-pprof`, `-ignore-edit-list` (off by default, so MP4 edit lists are honoured as in nginx-vod-module; `vod_ignore_edit_list`), `-log-level` (`debug`, `info`, `warn` or `error`;
+`-close-timeout`, `-pprof`, `-ignore-edit-list` (off by default, so MP4 edit lists are honoured; see "Edit lists" in section 2), `-log-level` (`debug`, `info`, `warn` or `error`;
 `debug` logs every request), and the transcode flags: `-ffmpeg <path>` (empty
 disables transcoding; a bare name is resolved through `PATH`),
 `-transcode-storage disk|memory`, `-transcode-dir <path>`,

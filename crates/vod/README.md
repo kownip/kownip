@@ -36,7 +36,7 @@ grammar as a compatibility shim.
 Flags (see `--help` for all): `-root`, `-listen`, `-segment-duration`,
 `-revalidate`, `-index-db` (SQLite file for the persistent MKV index),
 `-close-timeout`, `-log-level`, `-ignore-edit-list` (off by default: MP4 edit
-lists are honoured, as nginx-vod-module does; on is `vod_ignore_edit_list on`), and the transcode flags `-ffmpeg`,
+lists are honoured, by track, which differs from nginx-vod-module; see "Edit lists" in `docs/api.md`), and the transcode flags `-ffmpeg`,
 `-transcode-storage`, `-transcode-dir`, `-transcode-cache`, `-transcode-max`
 and `-hwaccel*`.
 
