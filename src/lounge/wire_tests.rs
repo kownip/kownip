@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 
 use super::*;
-use crate::lounge::room::{Settings, UpNextView};
+use crate::lounge::room::{NamedUser, Settings, UpNextView};
 use crate::timestamp::Timestamp;
 
 fn parse(v: Value) -> ClientMsg {
@@ -377,11 +377,14 @@ fn room_events_become_frames() {
     assert_eq!(
         to_value(&ServerMsg::from_event(&ServerEvent::SharePrompt {
             kind: "join",
-            users: vec!["u".into()],
+            users: vec![NamedUser {
+                user_id: "u".into(),
+                name: "Uma".into()
+            }],
             item_id: "i".into(),
             shareable: true
         })),
-        json!({"t":"share_prompt","kind":"join","users":["u"],"item_id":"i","shareable":true})
+        json!({"t":"share_prompt","kind":"join","users":[{"user_id":"u","name":"Uma"}],"item_id":"i","shareable":true})
     );
     assert_eq!(
         to_value(&ServerMsg::from_event(&ServerEvent::Removed("kicked"))),

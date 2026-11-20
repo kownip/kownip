@@ -579,6 +579,15 @@ pub struct Snapshot {
     pub up_next: Option<UpNextView>,
 }
 
+/// A user and the name to show for them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedUser {
+    /// Account id.
+    pub user_id: UserId,
+    /// Display name.
+    pub name: String,
+}
+
 /// An output of the room.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Out {
@@ -608,7 +617,7 @@ pub enum Out {
         /// What the question is about: `"next"` or `"join"`.
         kind: &'static str,
         /// The users without access.
-        users: Vec<UserId>,
+        users: Vec<NamedUser>,
         /// The item.
         item_id: String,
     },
@@ -1690,6 +1699,22 @@ impl Room {
         Vec::new()
     }
 
+    /// The name to show for a user: a pending request's name, a member's, or
+    /// the account id when the room knows neither.
+    fn name_of(&self, user_id: &str) -> String {
+        self.join_requests
+            .iter()
+            .find(|r| r.user_id == user_id)
+            .map(|r| r.name.clone())
+            .or_else(|| {
+                self.members
+                    .values()
+                    .find(|m| m.user_id == user_id)
+                    .map(|m| m.name.clone())
+            })
+            .unwrap_or_else(|| user_id.to_string())
+    }
+
     fn invite(&mut self, sender: &str, user_ids: Vec<UserId>) -> Vec<Out> {
         if !self.is_host(sender) {
             return Self::error(sender, "not_allowed");
@@ -1722,9 +1747,10 @@ impl Room {
             name,
             expires: Timestamp(now.0 + JOIN_REQUEST_TTL),
         });
+        let name = self.name_of(&user_id);
         vec![Out::SharePrompt {
             kind: "join",
-            users: vec![user_id],
+            users: vec![NamedUser { user_id, name }],
             item_id: self.item_id.clone(),
         }]
     }
@@ -1941,7 +1967,14 @@ impl Room {
         }
         let out = Out::SharePrompt {
             kind: "next",
-            users: item.no_access.clone(),
+            users: item
+                .no_access
+                .iter()
+                .map(|u| NamedUser {
+                    user_id: u.clone(),
+                    name: self.name_of(u),
+                })
+                .collect(),
             item_id: item.item_id.clone(),
         };
         self.up_next = Some(UpNext { item, at: None });

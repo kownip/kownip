@@ -13,8 +13,8 @@ use tokio_util::task::TaskTracker;
 
 use super::deps::{Clock, Deps};
 use super::room::{
-    Caps, Command, Conn, Event, Gate, ListEntry, MemberId, MemberView, NextChoice, NextItem, Out,
-    Phase, Room, SavedRoom, Snapshot, UserId,
+    Caps, Command, Conn, Event, Gate, ListEntry, MemberId, MemberView, NamedUser, NextChoice,
+    NextItem, Out, Phase, Room, SavedRoom, Snapshot, UserId,
 };
 use super::store::RoomStore;
 use crate::timestamp::{Duration, Timestamp};
@@ -44,7 +44,7 @@ pub enum ServerEvent {
         /// `"next"` or `"join"`.
         kind: &'static str,
         /// The users without access.
-        users: Vec<UserId>,
+        users: Vec<NamedUser>,
         /// The item.
         item_id: String,
         /// Whether the item's library allows sharing. When false the host

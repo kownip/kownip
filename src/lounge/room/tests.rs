@@ -1641,7 +1641,7 @@ fn members_without_access_hold_the_countdown_until_the_host_decides() {
     let outs = sim.candidate(next_item(&["c"], true));
     assert!(has_out(&outs, |o| matches!(
         o,
-        Out::SharePrompt { kind: "next", users, item_id } if users == &["c".to_string()] && item_id == "item2"
+        Out::SharePrompt { kind: "next", users, item_id } if users.iter().map(|u| u.user_id.as_str()).collect::<Vec<_>>() == ["c"] && item_id == "item2"
     )));
     assert_eq!(sim.snap().up_next.unwrap().at, None);
     assert_eq!(sim.room.next_wake(), None);
@@ -1960,7 +1960,7 @@ fn a_join_request_is_answered_by_the_host() {
     });
     assert!(has_out(&outs, |o| matches!(
         o,
-        Out::SharePrompt { kind: "join", users, item_id } if users == &["x".to_string()] && item_id == "item"
+        Out::SharePrompt { kind: "join", users, item_id } if users.len() == 1 && users[0].user_id == "x" && users[0].name == "Xi" && item_id == "item"
     )));
     let outs = sim.cmd(
         "b",

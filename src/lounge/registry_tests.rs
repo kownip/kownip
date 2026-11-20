@@ -265,7 +265,13 @@ async fn a_join_request_is_approved_by_the_host() {
         _ => None,
     })
     .await;
-    assert_eq!(users, vec!["u2".to_string()]);
+    assert_eq!(
+        users,
+        vec![crate::lounge::room::NamedUser {
+            user_id: "u2".into(),
+            name: "u2".into()
+        }]
+    );
     a.send(Command::ShareDecision {
         user_id: "u2".into(),
         allow: true,

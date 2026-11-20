@@ -132,6 +132,15 @@ impl From<&Snapshot> for RoomOut {
     }
 }
 
+/// A user in a share prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UserOut {
+    /// Account id.
+    pub user_id: String,
+    /// Display name.
+    pub name: String,
+}
+
 /// One entry of `members`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MemberOut {
@@ -218,7 +227,7 @@ pub enum ServerMsg {
         /// `join` or `next`.
         kind: String,
         /// The users without access.
-        users: Vec<String>,
+        users: Vec<UserOut>,
         /// The item.
         item_id: String,
         /// Whether the library allows sharing.
@@ -267,7 +276,13 @@ impl ServerMsg {
                 shareable,
             } => ServerMsg::SharePrompt {
                 kind: (*kind).to_string(),
-                users: users.clone(),
+                users: users
+                    .iter()
+                    .map(|u| UserOut {
+                        user_id: u.user_id.clone(),
+                        name: u.name.clone(),
+                    })
+                    .collect(),
                 item_id: item_id.clone(),
                 shareable: *shareable,
             },

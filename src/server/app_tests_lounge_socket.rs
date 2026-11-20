@@ -468,7 +468,10 @@ async fn a_user_without_access_waits_for_the_host() {
     );
     let prompt = recv_t(&mut host, "share_prompt").await;
     assert_eq!(prompt["kind"], "join");
-    assert_eq!(prompt["users"], json!([fx.outsider_id]));
+    assert_eq!(
+        prompt["users"],
+        json!([{"user_id": fx.outsider_id, "name": "outsider"}])
+    );
     send(
         &mut host,
         json!({"t":"share_decision","user_id":fx.outsider_id,"allow":true}),

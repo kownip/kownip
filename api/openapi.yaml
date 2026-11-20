@@ -3222,8 +3222,8 @@ paths:
         of a joined socket), `pong {c0, s1, s2}` (`s1` when the ping arrived,
         `s2` when the pong left), `state {room}` after every revision,
         `members {members}`, `resync {}`, `error {code}`,
-        `join_prompt {members}`, `share_prompt {kind: join|next, users,
-        item_id, shareable}`, `pending {reason: "approval"}`,
+        `join_prompt {members}`, `share_prompt {kind: join|next, users:
+        [{user_id, name}], item_id, shareable}`, `pending {reason: "approval"}`,
         `removed {reason}`, `ended {reason}`. `room` is `LoungeRoom` and each
         member is `LoungeMember`.
 
