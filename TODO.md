@@ -19,19 +19,6 @@ or test file. Items 1 to 5 (the release name parser, the quality list, profile a
   fake feed. Write the gate with the item, after the download source choice in
   `docs/backlog.md` ("Download sources and subtitle fetching") is made.
 
-- [ ] **7. Per-profile size limits** (moss part; the kow dialog follows in `kow/TODO.md`). Design:
-  `docs/acquisition-single-set.md` section 3.2. A profile gets `sizes: [{ quality, min, preferred, max }]`, an
-  override for each quality it lists; no entry means the global table. Old stored bodies read as no overrides
-  (`#[serde(default)]`, no migration). Same `SizeLimits::validate()` as the global limits; a quality must be
-  one of the profile's items and appear once. A group name or unknown key fails as a bad body (the field is the
-  `Quality` enum). A refusal names the quality (`details.quality`) with new reason codes. `limits_of` takes the
-  profile and reads its entry first, then the global table; it serves both the size check
-  (`src/release/decision.rs`) and the preferred-size ranking (`src/release/rank.rs`). `Profile` stops deriving
-  `Eq` (`f64`); update the struct literals in the tests. The global table and the quality routes do not change.
-  Update `api/openapi.yaml` (profile body, new refusal reasons). Gate: unit tests that an override beats the global
-  table, that no override falls back, that an old body still loads, and decision tests for a release that
-  passes the global limits but fails the override (and the reverse), and a ranking test that prefers the override's preferred size; API tests for create, change, read-back
-  and each refusal; `make check`.
 - [ ] **8. File naming and renaming** ([#6](https://github.com/kownip/moss/issues/6), high priority; does not wait for item 6). Naming
   tokens (title, year, season, episode, quality title, release group, custom formats with an "Include custom
   format when renaming" switch), a rename step with a preview, rules for illegal characters, path length and
@@ -43,7 +30,7 @@ or test file. Items 1 to 5 (the release name parser, the quality list, profile a
   Each profile has `applies_to`: `movies`, `shows` or `both` (default `both`); a profile applies only to a candidate of that kind (`docs/acquisition-single-set.md` section 3.3). Add a table, CRUD routes under `/api/v1/admin/release-profiles`, a spec entry, and a way to test a release
   name against a profile. Gate: API tests for create, read, change, delete and every refusal reason; a test that a `shows` profile ignores a film and a `both` profile applies to both; tests that a film release meets a `release_type` condition as false and a negated one as true (absent field);
   `make check`. The kow screen follows in `kow/TODO.md`.
-- [ ] **10. Importer from Radarr and Sonarr: design first.** Write `docs/importer.md` after items 7 and 9; no code
+- [ ] **10. Importer from Radarr and Sonarr: design first.** Write `docs/importer.md` after item 9 (item 7, per-profile sizes, is done); no code
   in this item. Rules already decided are in `docs/acquisition-single-set.md` section 4 (one pool, sizes become
   per-profile overrides, suffix or merge on a name clash, unknown qualities and look-around patterns reported).
   Also needed: a mapping table for sources, modifiers, languages and indexer flags, and a rule for each setting
