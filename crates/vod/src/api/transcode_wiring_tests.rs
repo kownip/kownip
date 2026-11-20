@@ -235,3 +235,33 @@ fn hls_playlist_reaches_the_shifted_audio_end() {
     let last = *playlist.last().unwrap();
     assert!(last > 0.05, "last segment declared {last} s: {playlist:?}");
 }
+
+/// A video that starts 5 s in (an empty edit) ends at 10 s. The DASH manifest
+/// must list segments up to that end for the video, as it does for the audio.
+#[test]
+fn dash_manifest_reaches_the_end_of_a_late_starting_video() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/editlist");
+    if !root.join("nonzero_start.mp4").is_file() {
+        return;
+    }
+    let engine = new(Options {
+        root: root.to_string_lossy().into_owned(),
+        ..Default::default()
+    })
+    .unwrap();
+    let mpd = String::from_utf8(get_ok(&engine, "/dash/nonzero_start.mp4/manifest.mpd")).unwrap();
+    let mut totals = Vec::new();
+    for set in mpd.split("<AdaptationSet").skip(1) {
+        let mut total = 0u64;
+        for s in set.split("<S ").skip(1) {
+            let attr = |name: &str| -> Option<u64> {
+                let rest = s.split(&format!("{name}=\"")).nth(1)?;
+                rest.split('"').next()?.parse().ok()
+            };
+            total += attr("d").unwrap() * (attr("r").unwrap_or(0) + 1);
+        }
+        totals.push(total);
+    }
+    assert_eq!(totals.len(), 2, "{mpd}");
+    assert!(totals.iter().all(|&t| t >= 10_000), "{totals:?}");
+}

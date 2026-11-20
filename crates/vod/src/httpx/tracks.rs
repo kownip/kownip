@@ -331,3 +331,54 @@ pub fn manifest_durations(
         0,
     )
 }
+
+#[cfg(test)]
+mod timeline_total_tests {
+    use super::*;
+
+    /// A 1 kHz audio track of `count` frames of `frame` ms, starting `offset` ms in.
+    fn track(offset: u64, count: usize, frame: u32) -> media::Track {
+        let mut t = media::Track::default();
+        t.media_info.timescale = 1000;
+        t.first_frame_time_offset = offset;
+        t.frames = vec![
+            media::Frame {
+                duration: frame,
+                ..Default::default()
+            };
+            count
+        ];
+        t.total_frames_duration = u64::from(frame) * count as u64;
+        t
+    }
+
+    #[test]
+    fn drops_a_trailing_segment_that_no_frame_starts_in() {
+        // The last frame starts at 11990 and ends at 12020, just past the
+        // 12000 boundary; no frame starts in [12000, 16000).
+        let t = track(20, 400, 30);
+        assert_eq!(track_set_end_millis(std::slice::from_ref(&t)), 12_020);
+        assert_eq!(
+            timeline_total_millis(4000, std::slice::from_ref(&t)),
+            12_000
+        );
+    }
+
+    #[test]
+    fn keeps_a_trailing_segment_a_frame_starts_in() {
+        // The last frame starts at 12021 and ends at 12064: it needs segment 4.
+        let t = track(21, 573, 21);
+        let end = track_set_end_millis(std::slice::from_ref(&t));
+        assert!(end > 12_021, "{end}");
+        assert_eq!(timeline_total_millis(4000, std::slice::from_ref(&t)), end);
+    }
+
+    #[test]
+    fn zero_segment_size_and_no_frames_use_the_end() {
+        let t = track(10, 5, 10);
+        assert_eq!(timeline_total_millis(0, std::slice::from_ref(&t)), 60);
+        let mut empty = track(10, 0, 10);
+        empty.total_frames_duration = 0;
+        assert_eq!(timeline_total_millis(4000, &[empty]), 10);
+    }
+}
