@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kownip API
-  version: 0.39.0
+  version: 0.40.0
   summary: HTTP API of the kownip media server.
   description: |
     Hand-written contract for kownip. It documents what the code does today,
@@ -603,8 +603,8 @@ paths:
       operationId: setQualityTitle
       summary: Set the title of a quality
       description: |
-        The title is the text file naming uses for the quality. File naming is
-        not built yet, so a title has no effect on files. The title is trimmed.
+        The title is the text the `{Quality Title}` and `{Quality Full}` naming
+        tokens use for the quality. The title is trimmed.
         An empty title, or one equal to the quality's name, clears it. A title of
         more than 100 characters is `invalid_title`. Resetting the size limits
         keeps the title.
@@ -636,6 +636,198 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/admin/naming:
+    get:
+      operationId: getNaming
+      summary: File naming settings
+      description: |
+        The formats and options that name movie and episode files and their
+        folders. One set serves movies and shows. The tokens follow Sonarr and
+        Radarr, so a format string from either works here. Before anything is
+        saved the defaults are those apps' defaults. `tokens` lists the token
+        names each kind of format accepts.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The settings, with the tokens each format accepts.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NamingSettings" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      operationId: setNaming
+      summary: Save the file naming settings
+      description: |
+        Replaces the settings. A setting that breaks a rule is a 400
+        `invalid_naming`; `details.violations` lists each `field` and the
+        message the apps give (`Must contain season and episode numbers OR
+        Original Title`, and so on). A token no format kind knows is refused
+        (the apps would render it empty).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NamingConfig" }
+      responses:
+        "200":
+          description: The saved settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NamingSettings" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/naming/test:
+    post:
+      operationId: testNaming
+      summary: Show the names the settings make
+      description: |
+        With no ids, names a built-in sample movie, series and episode. With
+        `movie_id` it names that movie's first file and its folder; with
+        `episode_id`, that episode's first file, its series folder and its
+        season folder. `config` tries settings without saving them; it is
+        checked as `setNaming` checks it. Reads no files and writes nothing.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                config: { $ref: "#/components/schemas/NamingConfig" }
+                movie_id: { type: string }
+                episode_id: { type: string }
+      responses:
+        "200":
+          description: The names. A name is absent when nothing made it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NamingTest" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/libraries/{id}/rename-preview:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      operationId: previewRename
+      summary: Preview a rename of a library's files
+      description: |
+        Says what a rename would do. Nothing on disk or in the catalog changes.
+        Each file is named by the saved settings from what moss knows: its
+        current name (parsed for the release group, quality, edition and
+        revision), its probe data and the title's metadata. The result lists
+        every file that is not already named right, with a `status`:
+        `move`; `collision` (the new path is taken on disk or by another file
+        in the plan); `too_long`; `missing_metadata` (no name could be built);
+        `unsafe` (the path would leave the library). Subtitle and `.nfo` files
+        named after the video are listed as `extras` and move with it.
+
+        By default a file keeps its folder, as in Sonarr and Radarr. With
+        `folders` it moves into the movie folder, or the series folder and
+        season folder, the settings make. The `plan_id` is good for ten
+        minutes.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                folders: { type: boolean, default: false }
+      responses:
+        "200":
+          description: The plan.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenamePreview" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/libraries/{id}/rename:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      operationId: applyRename
+      summary: Do a previewed rename
+      description: |
+        Does the `move` items of a plan from `previewRename`. A plan is used
+        once; an unknown, used or old plan, or one of another library, is 404.
+        A library with a scan or refresh queued, running or paused is 409
+        `library_busy`; a folder the server cannot write to is 403
+        `files_not_writable`. Each file is checked again first: a file or
+        record that changed since the preview is `changed` and left alone. A
+        file is never replaced. The file and its record move together and the
+        record keeps its id, so watch progress is kept; emptied folders are
+        removed.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan_id]
+              additionalProperties: false
+              properties:
+                plan_id: { type: string }
+      responses:
+        "200":
+          description: What happened to each file.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenameResult" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: A scan or refresh of the library is queued, running or paused (`library_busy`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/quality-profiles:
     get:
       operationId: listQualityProfiles
@@ -5921,7 +6113,7 @@ components:
       properties:
         key: { type: string, description: "Stable key, for example `webdl-1080p`." }
         name: { type: string, description: "Display name, for example `WEBDL-1080p`." }
-        title: { type: string, description: "The title for file naming: the one the administrator set, or the name. File naming is not built yet." }
+        title: { type: string, description: "The title for file naming: the one the administrator set, or the name." }
         limits: { $ref: "#/components/schemas/SizeLimits" }
         defaults: { $ref: "#/components/schemas/SizeLimits" }
         customized: { type: boolean }
@@ -6131,6 +6323,123 @@ components:
           year: "#/components/schemas/YearCondition"
           indexer_flag: "#/components/schemas/IndexerFlagCondition"
           release_type: "#/components/schemas/ReleaseTypeCondition"
+    NamingConfig:
+      type: object
+      additionalProperties: false
+      properties:
+        replace_illegal:
+          type: boolean
+          description: Replace illegal characters (on) or remove them (off).
+        colon:
+          description: |
+            How a `:` in a title is replaced: `delete`, `dash`, `space_dash`,
+            `space_dash_space`, `smart` (`: ` becomes ` - `, then `:` becomes
+            `-`), or `{"custom": "text"}`.
+          oneOf:
+            - type: string
+              enum: [delete, dash, space_dash, space_dash_space, smart]
+            - type: object
+              required: [custom]
+              additionalProperties: false
+              properties:
+                custom: { type: string }
+        multi_episode:
+          type: string
+          enum: [extend, duplicate, repeat, scene, range, prefixed_range]
+        movie_file: { type: string }
+        movie_folder: { type: string }
+        standard_episode: { type: string }
+        daily_episode: { type: string }
+        anime_episode: { type: string }
+        series_folder: { type: string }
+        season_folder: { type: string }
+        specials_folder: { type: string }
+        movie_default_group:
+          type: string
+          description: What a bare `{Release Group}` renders in a movie name when the file has no group.
+        episode_default_group:
+          type: string
+          description: The same for episode names.
+    NamingSettings:
+      allOf:
+        - $ref: "#/components/schemas/NamingConfig"
+        - type: object
+          required: [tokens]
+          properties:
+            tokens:
+              type: object
+              required: [movie_file, movie_folder, episode_file, series_folder, season_folder]
+              properties:
+                movie_file: { type: array, items: { type: string } }
+                movie_folder: { type: array, items: { type: string } }
+                episode_file: { type: array, items: { type: string } }
+                series_folder: { type: array, items: { type: string } }
+                season_folder: { type: array, items: { type: string } }
+    NamingTest:
+      type: object
+      properties:
+        movie_file: { type: string }
+        movie_folder: { type: string }
+        episode_file: { type: string }
+        series_folder: { type: string }
+        season_folder: { type: string }
+    RenameItem:
+      type: object
+      required: [file_id, from, to, status, extras]
+      properties:
+        file_id: { type: string }
+        from: { type: string, description: The path now, relative to the library root. }
+        to: { type: string, description: The path after, relative to the library root. }
+        status:
+          type: string
+          enum: [move, unchanged, collision, too_long, missing_metadata, unsafe]
+        extras:
+          type: array
+          items:
+            type: object
+            required: [from, to]
+            properties:
+              from: { type: string }
+              to: { type: string }
+    RenamePreview:
+      type: object
+      required: [plan_id, library_id, folders, counts, items]
+      properties:
+        plan_id: { type: string }
+        library_id: { type: string }
+        folders: { type: boolean }
+        counts:
+          type: object
+          required: [move, unchanged, collision, too_long, missing_metadata, unsafe]
+          properties:
+            move: { type: integer }
+            unchanged: { type: integer }
+            collision: { type: integer }
+            too_long: { type: integer }
+            missing_metadata: { type: integer }
+            unsafe: { type: integer }
+        items:
+          type: array
+          description: Every file that is not already named right.
+          items: { $ref: "#/components/schemas/RenameItem" }
+    RenameResult:
+      type: object
+      required: [moved, changed, failed, results]
+      properties:
+        moved: { type: integer }
+        changed: { type: integer }
+        failed: { type: integer }
+        results:
+          type: array
+          items:
+            type: object
+            required: [file_id, from, to, result]
+            properties:
+              file_id: { type: string }
+              from: { type: string }
+              to: { type: string }
+              result: { type: string, enum: [moved, changed, failed] }
+              error: { type: string }
     CustomFormatInput:
       type: object
       required: [name, conditions]
@@ -6141,6 +6450,13 @@ components:
           minItems: 1
           maxItems: 40
           items: { $ref: "#/components/schemas/FormatCondition" }
+        include_in_name:
+          type: boolean
+          default: false
+          description: |
+            Put the format's name in a file name when a release matches it
+            (the `{Custom Formats}` token). Sonarr and Radarr call it "Include
+            custom format when renaming".
     CustomFormat:
       allOf:
         - $ref: "#/components/schemas/CustomFormatInput"
