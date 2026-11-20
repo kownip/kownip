@@ -120,6 +120,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0027_naming_config",
         include_str!("../../../migrations/0027_naming_config.sql"),
     ),
+    (
+        "0028_lounges",
+        include_str!("../../../migrations/0028_lounges.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";

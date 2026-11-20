@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
+
 use super::names;
 use crate::timestamp::{Duration, Timestamp, MILLISECOND, SECOND};
 
@@ -42,11 +44,14 @@ pub const JOIN_WAIT_TIMEOUT: i64 = 30_000;
 pub const END_EPSILON_MS: i64 = 1_000;
 /// The up-next countdown, in ms.
 pub const UP_NEXT: i64 = 10_000;
+/// A room nobody touched for this long (ms) is ended and deleted: 7 days.
+pub const ROOM_IDLE_END: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Stands for "never seen" when a host has no device in the room.
 const NEVER_SEEN: i64 = i64::MIN / 2;
 
 /// Who may send play, pause and seek.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Control {
     /// Every member.
     Everyone,
@@ -55,7 +60,8 @@ pub enum Control {
 }
 
 /// What a long stall does to the room. Stored only in this step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum StallPolicy {
     /// Pause the room once, then the member catches up alone.
     PauseOnce,
@@ -66,7 +72,8 @@ pub enum StallPolicy {
 }
 
 /// Who can find and join the room. Stored only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Access {
     /// Listed with its title.
     Open,
@@ -77,7 +84,7 @@ pub enum Access {
 }
 
 /// Room settings.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     /// The room name.
     pub name: String,
@@ -92,7 +99,23 @@ pub struct Settings {
     /// Member cap.
     pub max_members: u8,
     /// How long the gate waits for members who are not ready.
+    #[serde(with = "duration_ms")]
     pub gate_timeout: Duration,
+}
+
+/// Stores a `Duration` as whole milliseconds.
+mod duration_ms {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    use crate::timestamp::{Duration, MILLISECOND};
+
+    pub fn serialize<S: Serializer>(d: &Duration, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_i64(d.0 / MILLISECOND.0)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Duration, D::Error> {
+        Ok(Duration(i64::deserialize(d)?.saturating_mul(MILLISECOND.0)))
+    }
 }
 
 impl Default for Settings {
@@ -618,9 +641,7 @@ struct Toggle {
 /// One room.
 #[derive(Debug, Clone)]
 pub struct Room {
-    #[allow(dead_code)]
     id: String,
-    #[allow(dead_code)]
     code: String,
     host: UserId,
     item_id: String,
@@ -631,6 +652,7 @@ pub struct Room {
     position_ms: i64,
     anchor: Timestamp,
     rev: u64,
+    created_at: Timestamp,
     members: BTreeMap<MemberId, Member>,
     acting_host: Option<MemberId>,
     last_toggle: Option<Toggle>,
@@ -666,6 +688,95 @@ fn ms(d: Duration) -> i64 {
     d.0 / MILLISECOND.0
 }
 
+/// The id of the placeholder device a restored room holds for `user`.
+fn restored_id(user: &str) -> MemberId {
+    format!("restored:{user}")
+}
+
+/// A room's phase as saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedPhase {
+    /// Stopped.
+    Paused,
+    /// Playing.
+    Playing,
+    /// Waiting for members.
+    Waiting,
+    /// The item finished.
+    Ended,
+}
+
+impl SavedPhase {
+    /// The stored text.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SavedPhase::Paused => "paused",
+            SavedPhase::Playing => "playing",
+            SavedPhase::Waiting => "waiting",
+            SavedPhase::Ended => "ended",
+        }
+    }
+
+    /// Parses the stored text.
+    pub fn parse(text: &str) -> Option<SavedPhase> {
+        Some(match text {
+            "paused" => SavedPhase::Paused,
+            "playing" => SavedPhase::Playing,
+            "waiting" => SavedPhase::Waiting,
+            "ended" => SavedPhase::Ended,
+            _ => return None,
+        })
+    }
+}
+
+/// A saved member: one per user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedMember {
+    /// Account id.
+    pub user_id: UserId,
+    /// Display name of the user's earliest device.
+    pub name: String,
+    /// When the user first joined.
+    pub joined_at: Timestamp,
+}
+
+/// A room as stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedRoom {
+    /// Room id.
+    pub id: String,
+    /// Join code.
+    pub code: String,
+    /// The host's account id.
+    pub host: UserId,
+    /// The item.
+    pub item_id: String,
+    /// The file.
+    pub file_id: String,
+    /// The item length in ms.
+    pub duration_ms: i64,
+    /// Settings.
+    pub settings: Settings,
+    /// The phase.
+    pub phase: SavedPhase,
+    /// Position in ms at `anchor`.
+    pub position_ms: i64,
+    /// The time `position_ms` applies to.
+    pub anchor: Timestamp,
+    /// State revision.
+    pub rev: u64,
+    /// When the room was created.
+    pub created_at: Timestamp,
+    /// When the room last changed or had a member.
+    pub last_active_at: Timestamp,
+    /// The member users.
+    pub members: Vec<SavedMember>,
+    /// Invited users.
+    pub invited: Vec<UserId>,
+    /// Users with a room pass for the item.
+    pub passes: Vec<UserId>,
+}
+
 impl Room {
     /// A new room, waiting for its first member.
     pub fn new(now: Timestamp, init: RoomInit) -> Room {
@@ -685,6 +796,7 @@ impl Room {
             },
             anchor: now,
             rev: 1,
+            created_at: now,
             members: BTreeMap::new(),
             acting_host: None,
             last_toggle: None,
@@ -816,6 +928,125 @@ impl Room {
             Event::NextCandidate(candidate) => self.next_candidate(now, candidate),
             Event::Tick => self.tick(now),
         }
+    }
+
+    /// The room as stored. Call it only on a room that is not over.
+    pub fn save(&self, now: Timestamp) -> SavedRoom {
+        debug_assert!(!self.over, "a room that is over is not saved");
+        let mut by_user: BTreeMap<&str, &Member> = BTreeMap::new();
+        for m in self.members.values() {
+            let slot = by_user.entry(m.user_id.as_str()).or_insert(m);
+            if (m.joined_at.0, &m.id) < (slot.joined_at.0, &slot.id) {
+                *slot = m;
+            }
+        }
+        let mut members: Vec<SavedMember> = by_user
+            .values()
+            .map(|m| SavedMember {
+                user_id: m.user_id.clone(),
+                name: m.name.clone(),
+                joined_at: m.joined_at,
+            })
+            .collect();
+        members.sort_by(|a, b| (a.joined_at.0, &a.user_id).cmp(&(b.joined_at.0, &b.user_id)));
+        SavedRoom {
+            id: self.id.clone(),
+            code: self.code.clone(),
+            host: self.host.clone(),
+            item_id: self.item_id.clone(),
+            file_id: self.file_id.clone(),
+            duration_ms: self.duration_ms,
+            settings: self.settings.clone(),
+            phase: match self.phase {
+                Phase::Paused => SavedPhase::Paused,
+                Phase::Playing => SavedPhase::Playing,
+                Phase::Waiting { .. } => SavedPhase::Waiting,
+                Phase::Ended => SavedPhase::Ended,
+            },
+            position_ms: self.position_ms,
+            anchor: self.anchor,
+            rev: self.rev,
+            created_at: self.created_at,
+            last_active_at: now,
+            members,
+            invited: self.invited.iter().cloned().collect(),
+            passes: self.passes.iter().cloned().collect(),
+        }
+    }
+
+    /// A room rebuilt from storage after a restart. Playing and Waiting come
+    /// back Paused (Playing at the position it had at `last_active_at`);
+    /// members come back as Away placeholder devices. The flag is true when
+    /// the item had ended: the actor asks for the next item again.
+    pub fn restore(saved: SavedRoom, now: Timestamp) -> (Room, bool) {
+        let duration = saved.duration_ms.max(0);
+        let (phase, position_ms) = match saved.phase {
+            SavedPhase::Playing => {
+                let at = saved.last_active_at;
+                let position = if at < saved.anchor {
+                    saved.position_ms
+                } else {
+                    (saved.position_ms + (at.0 - saved.anchor.0)).clamp(0, duration)
+                };
+                (Phase::Paused, position)
+            }
+            SavedPhase::Waiting | SavedPhase::Paused => (Phase::Paused, saved.position_ms),
+            SavedPhase::Ended => (Phase::Ended, saved.position_ms),
+        };
+        let members = saved
+            .members
+            .into_iter()
+            .map(|m| {
+                let id = restored_id(&m.user_id);
+                let member = Member {
+                    id: id.clone(),
+                    user_id: m.user_id,
+                    name: m.name,
+                    caps: Caps { rate: false },
+                    conn: Conn::Away {
+                        since: saved.last_active_at,
+                    },
+                    rtt: Duration::ZERO,
+                    gate: Gate::Joining,
+                    ready_rev: None,
+                    joined_at: m.joined_at,
+                    own_access: true,
+                    cant_play: None,
+                    stalled_since: None,
+                    stall_counted: false,
+                    long_stalls: Vec::new(),
+                };
+                (id, member)
+            })
+            .collect();
+        let ended = phase == Phase::Ended;
+        let room = Room {
+            id: saved.id,
+            code: saved.code,
+            host: saved.host,
+            item_id: saved.item_id,
+            file_id: saved.file_id,
+            duration_ms: saved.duration_ms,
+            settings: saved.settings,
+            phase,
+            position_ms,
+            anchor: now,
+            rev: saved.rev,
+            created_at: saved.created_at,
+            members,
+            acting_host: None,
+            last_toggle: None,
+            last_seek: None,
+            pending_prompt: Vec::new(),
+            waited_for: Vec::new(),
+            up_next: None,
+            next_passes: BTreeSet::new(),
+            passes: saved.passes.into_iter().collect(),
+            over: false,
+            invited: saved.invited.into_iter().collect(),
+            join_requests: Vec::new(),
+        };
+        (room, ended)
     }
 
     /// The current state.
@@ -1159,6 +1390,12 @@ impl Room {
         via_code: bool,
     ) -> Vec<Out> {
         let key = id.clone();
+        // A device of this user takes over the restored placeholder, which
+        // never sent anything, and keeps its place in the join order.
+        let placeholder = (id != restored_id(&user_id))
+            .then(|| self.members.remove(&restored_id(&user_id)))
+            .flatten()
+            .map(|m| m.joined_at);
         if via_code {
             self.invited.insert(user_id.clone());
         }
@@ -1187,7 +1424,7 @@ impl Room {
                         rtt: Duration::ZERO,
                         gate: Gate::Joining,
                         ready_rev: None,
-                        joined_at: now,
+                        joined_at: placeholder.unwrap_or(now),
                         own_access,
                         cant_play: None,
                         stalled_since: None,

@@ -2194,3 +2194,145 @@ fn switching_items_clears_cant_play() {
     assert_eq!(sim.snap().item_id, "item2");
     assert!(sim.room.member("b").unwrap().cant_play.is_none());
 }
+
+// ---- save and restore ----
+
+#[test]
+fn save_keeps_one_member_per_user_with_the_earliest_device() {
+    let mut sim = Sim::new();
+    sim.join("a");
+    sim.advance(1_000);
+    sim.join("b");
+    sim.advance(1_000);
+    sim.event(Event::Join {
+        member: "b2".into(),
+        user_id: "b".into(),
+        name: "second".into(),
+        caps: Caps { rate: true },
+        own_access: true,
+        via_code: false,
+    });
+    let now = Timestamp(T0 + 9_000);
+    let saved = sim.room.save(now);
+    assert_eq!(saved.last_active_at, now);
+    assert_eq!(saved.created_at, Timestamp(T0));
+    let users: Vec<(&str, &str, i64)> = saved
+        .members
+        .iter()
+        .map(|m| (m.user_id.as_str(), m.name.as_str(), m.joined_at.0))
+        .collect();
+    assert_eq!(users, [("u-host", "a", T0), ("b", "b", T0 + 1_000)]);
+}
+
+fn restored(saved: SavedRoom) -> (Room, bool) {
+    Room::restore(saved, Timestamp(T0 + 100_000))
+}
+
+#[test]
+fn a_playing_room_restores_paused_at_the_projected_position() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.advance(10_000);
+    let anchor = sim.snap().anchor;
+    let start = sim.snap().position_ms;
+    let mut saved = sim.room.save(sim.now);
+    let (room, ended) = restored(saved.clone());
+    assert!(!ended);
+    let snap = room.snapshot();
+    assert_eq!(snap.phase, Phase::Paused);
+    assert_eq!(snap.position_ms, start + (sim.now.0 - anchor.0));
+    assert_eq!(snap.rev, saved.rev);
+    assert_eq!(snap.acting_host, None);
+    // Activity before the anchor keeps the saved position.
+    saved.last_active_at = Timestamp(anchor.0 - 10);
+    assert_eq!(restored(saved).0.snapshot().position_ms, start);
+}
+
+#[test]
+fn a_waiting_room_restores_paused_at_its_position() {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    sim.seek("a", 42_000);
+    assert!(matches!(sim.snap().phase, Phase::Waiting { .. }));
+    let (room, ended) = restored(sim.room.save(sim.now));
+    assert!(!ended);
+    assert_eq!(room.snapshot().phase, Phase::Paused);
+    assert_eq!(room.snapshot().position_ms, 42_000);
+}
+
+#[test]
+fn an_ended_room_restores_ended_and_asks_for_the_next_item() {
+    let sim = Sim::ended_with(&["a", "b"]);
+    let (room, ended) = restored(sim.room.save(sim.now));
+    assert!(ended);
+    let snap = room.snapshot();
+    assert_eq!(snap.phase, Phase::Ended);
+    assert_eq!(snap.up_next, None);
+}
+
+#[test]
+fn restored_members_are_away_joining_placeholders() {
+    let sim = Sim::paused_with(&["a", "b"]);
+    let saved = sim.room.save(sim.now);
+    let (room, _) = restored(saved.clone());
+    let m = room.member("restored:b").expect("placeholder");
+    assert_eq!(
+        m.conn,
+        Conn::Away {
+            since: saved.last_active_at
+        }
+    );
+    assert_eq!(m.gate, Gate::Joining);
+    assert!(m.own_access);
+    assert_eq!(m.joined_at, saved.members[1].joined_at);
+    assert!(room.member_views().iter().all(|v| !v.connected));
+}
+
+#[test]
+fn a_device_replaces_the_restored_placeholder_and_keeps_its_place() {
+    let sim = Sim::paused_with(&["a", "b"]);
+    let (mut room, _) = restored(sim.room.save(sim.now));
+    let b_joined = room.member("restored:b").unwrap().joined_at;
+    room.handle(
+        Timestamp(T0 + 101_000),
+        Event::Join {
+            member: "b-dev".into(),
+            user_id: "b".into(),
+            name: "b".into(),
+            caps: Caps { rate: true },
+            own_access: true,
+            via_code: false,
+        },
+    );
+    assert!(room.member("restored:b").is_none());
+    assert_eq!(room.member("b-dev").unwrap().joined_at, b_joined);
+    assert!(room.member("restored:u-host").is_some());
+}
+
+#[test]
+fn acting_host_order_keeps_joined_at_after_restore() {
+    let mut sim = Sim::new();
+    sim.join("a");
+    sim.advance(1_000);
+    sim.join("b");
+    sim.advance(1_000);
+    sim.join("c");
+    let (mut room, _) = Room::restore(sim.room.save(sim.now), Timestamp(sim.now.0 + 1_000));
+    // Both reconnect soon after the save, before the host handoff delay.
+    let t = Timestamp(sim.now.0 + 1_000);
+    // c reconnects before b, but b joined first.
+    for user in ["c", "b"] {
+        room.handle(
+            t,
+            Event::Join {
+                member: format!("{user}-dev"),
+                user_id: user.into(),
+                name: user.into(),
+                caps: Caps { rate: true },
+                own_access: true,
+                via_code: false,
+            },
+        );
+    }
+    let later = Timestamp(sim.now.0 + HANDOFF_DELAY + 1);
+    room.handle(later, Event::Tick);
+    assert_eq!(room.snapshot().acting_host.as_deref(), Some("b-dev"));
+}

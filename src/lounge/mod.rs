@@ -6,3 +6,4 @@
 
 pub mod names;
 pub mod room;
+pub mod store;
