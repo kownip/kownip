@@ -1,5 +1,5 @@
 import { trackNote } from './trackNote'
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, getConfig } from '@kow/shared'
@@ -16,7 +16,8 @@ import { attachPlayback } from './engine'
 import { mediaFailure, type PlaybackFailure } from './mediaError'
 import { Subtitles } from './subtitles/Subtitles'
 import { ManifestSubtitles } from './subtitles/ManifestSubtitles'
-import { fraction, nextSpeed, seekTo, stamp } from './time'
+import { fraction, nextSpeed, stamp } from './time'
+import { TransportContext } from './transport'
 import './PlayerHost.css'
 
 const IDLE_MS = 3000
@@ -249,6 +250,10 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const bar = useRef<HTMLDivElement>(null)
   const idle = useRef<number>(0)
   const cast = useCast(video)
+  const make = useContext(TransportContext)
+  // The transport only reads the ref when a command runs, never during render.
+  // eslint-disable-next-line react-hooks/refs
+  const transport = useMemo(() => make(() => video.current), [make])
 
   const demo = isDemo(session.id)
   const [fetched, setFetched] = useState<{ url: string }>()
@@ -458,8 +463,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     const el = video.current
     if (!el || !intro) return
     if (el.readyState > 0) resume.current = !el.paused
-    el.pause()
-  }, [intro])
+    transport.pause('auto')
+  }, [intro, transport])
   // ...and once the screen is gone the picture fades in (`--dur-base` on .pl-video) and only then starts.
   useEffect(() => {
     const el = video.current
@@ -469,14 +474,14 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     const later = (fn: () => void, ms: number) => { ts.push(window.setTimeout(fn, reduce ? 0 : ms)) }
     // Paused when it arrived (or the user paused during the fade): there is nothing to fade out, hand over the controls.
     if (!resume.current) later(() => setOpening(false), 0)
-    later(() => { if (el.paused && resume.current) void el.play().catch(() => {
+    later(() => { if (el.paused && resume.current) void transport.play('auto').catch(() => {
       // A browser that won't start the sound unasked still starts the picture, muted; the volume button turns it back on.
       setMuted(true)
       el.muted = true
-      void el.play().catch(() => {})
+      void transport.play('auto').catch(() => {})
     }) }, FADE_MS)
     return () => ts.forEach((t) => window.clearTimeout(t))
-  }, [intro, started])
+  }, [intro, started, transport])
   // The button bounces out only once the picture is really playing, HOLD_MS after the first frame moves.
   useEffect(() => {
     if (opening === false || intro || !rolling) return
@@ -521,14 +526,13 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const hush = ringing && !peek
   if (!ringing && peek) setPeek(false)
   const pauseLoading = () => {
-    v().pause()
+    transport.pause('user')
     if (handoff.current) handoff.current.play = false // a quality change still loading must not start playing either
     setPeek(true)
   }
-  const toggle = () => { if (locked) return; const el = v(); if (el.paused) void el.play(); else el.pause() }
+  const toggle = () => { if (locked) return; const el = v(); if (el.paused) void transport.play('user'); else transport.pause('user') }
   const skip = (by: number) => {
-    v().currentTime = seekTo(v().currentTime, by, v().duration)
-    setTime(v().currentTime)
+    setTime(transport.skip(by, 'user'))
     const dir = by < 0 ? -1 : 1
     setHop((h) => ({ dir, n: (h?.n ?? 0) + 1, total: h && !h.done && h.dir === dir ? h.total + Math.abs(by) : Math.abs(by) }))
     window.clearTimeout(tally.current)
@@ -630,7 +634,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     const f = fraction(e.clientX, r.left, r.width)
     setScrub(f)
     // The bar follows `time`, which only moves on the video's next timeupdate; set it now so it stays where the viewer clicked.
-    if (e.type === 'pointerup') { v().currentTime = f * length; setTime(f * length); setScrub(undefined) }
+    if (e.type === 'pointerup') { transport.seek(f * length, 'user'); setTime(f * length); setScrub(undefined) }
   }
 
   const shown = scrub !== undefined ? scrub * length : time
@@ -651,8 +655,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           const h = handoff.current
           handoff.current = null
           const at = h ? h.at : session.start / 1000
-          if (at > 0) el.currentTime = at
-          if (h?.play) void el.play().catch(() => {})
+          if (at > 0) transport.seek(at, 'auto')
+          if (h?.play) void transport.play('auto').catch(() => {})
         }}
         onTimeUpdate={(e) => { setTime(e.currentTarget.currentTime); const b = e.currentTarget.buffered; setBuffered(b.length ? b.end(b.length - 1) : 0) }}
         onLoadedData={() => setStarted(true)} onPlay={() => setPlaying(true)} onPause={() => { setPlaying(false); setUp(true); save() }}
