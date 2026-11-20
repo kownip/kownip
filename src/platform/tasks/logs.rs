@@ -152,7 +152,15 @@ impl LogHub {
 
     /// Records `e` for the live stream and, when `store` is set and the line
     /// belongs to a job, for the stored log. A slow subscriber loses lines.
-    pub fn publish(&self, e: LogEvent, store: bool) {
+    /// The line is scrubbed first, so the live stream never shows a secret.
+    pub fn publish(&self, mut e: LogEvent, store: bool) {
+        if let std::borrow::Cow::Owned(clean) = crate::platform::logs::scrub::scrub(&e.line.message)
+        {
+            e.line.message = clean;
+        }
+        if let Some(attrs) = e.line.attrs.as_mut() {
+            crate::platform::logs::scrub::scrub_json(attrs);
+        }
         let Ok(mut inner) = self.inner.lock() else {
             return;
         };

@@ -338,7 +338,7 @@ struct State {
 
 impl Control {
     /// Sets both filters from the state and the debug window. The debug
-    /// window raises the stored log only; stderr follows the level setting.
+    /// window raises both outputs; stderr still shows nothing when it is off.
     fn apply(&self, now_ms: i64) {
         let until = self.debug_until_ms.load(Ordering::Relaxed);
         let debug = until > now_ms;
@@ -352,7 +352,7 @@ impl Control {
             let _ = handle.reload(store_targets(stored));
         }
         if let Some(handle) = &self.stderr {
-            let _ = handle.reload(stderr_targets(level, stderr));
+            let _ = handle.reload(stderr_targets(stored, stderr));
         }
     }
 

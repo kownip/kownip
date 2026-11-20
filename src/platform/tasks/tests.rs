@@ -2066,6 +2066,33 @@ async fn insert_job_records_the_request_id() {
     assert_eq!(read(outside.id).await, None);
 }
 
+/// The live log stream gets scrubbed lines too, not only the stored log.
+#[test]
+fn live_log_stream_scrubs_secrets() {
+    let hub = super::logs::LogHub::new(10);
+    let mut rx = hub.subscribe(LogFilter::default());
+    hub.publish(
+        LogEvent {
+            line: LogLine {
+                message: "GET /3/movie?api_key=s3cr3t".to_string(),
+                attrs: Some(json!({"token": "s3cr3t"})),
+                ..LogLine::default()
+            },
+            task_id: "t1".to_string(),
+            ..LogEvent::default()
+        },
+        false,
+    );
+    let event = rx.try_recv().expect("live line");
+    assert!(
+        !event.line.message.contains("s3cr3t"),
+        "{}",
+        event.line.message
+    );
+    let attrs = event.line.attrs.expect("attrs").to_string();
+    assert!(!attrs.contains("s3cr3t"), "{attrs}");
+}
+
 /// Job log lines go through the log scrubber before they are stored.
 #[tokio::test]
 async fn append_logs_scrubs_secrets() {
