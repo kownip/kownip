@@ -7,10 +7,12 @@
 pub mod actor;
 pub mod catalog_deps;
 pub mod deps;
+pub mod http;
 pub mod names;
 pub mod registry;
 pub mod room;
 pub mod store;
+pub mod wire;
 
 #[cfg(test)]
 mod mem_store;

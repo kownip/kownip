@@ -299,6 +299,13 @@ impl Registry {
             .cloned()
     }
 
+    /// Every live room, hidden ones included, ordered by id (admin list).
+    pub fn all(&self) -> Vec<RoomHandle> {
+        let mut all = self.handles();
+        all.sort_by(|a, b| a.id().cmp(b.id()));
+        all
+    }
+
     /// The rooms `user_id` may see, with how each appears to them.
     pub async fn list(&self, user_id: &str) -> Vec<(RoomHandle, ListEntry)> {
         let mut out = Vec::new();

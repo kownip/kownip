@@ -115,6 +115,9 @@ enum Msg {
         reply: oneshot::Sender<Option<ListEntry>>,
     },
     Recheck,
+    Members {
+        reply: oneshot::Sender<Vec<MemberView>>,
+    },
     PassCheck {
         user_id: UserId,
         reply: oneshot::Sender<Option<PassInfo>>,
@@ -201,6 +204,15 @@ impl RoomHandle {
         };
         self.tx.send(msg).await.ok()?;
         rx.await.ok().flatten()
+    }
+
+    /// The members, by join order. Empty when the room has stopped.
+    pub async fn members(&self) -> Vec<MemberView> {
+        let (reply, rx) = oneshot::channel();
+        if self.tx.send(Msg::Members { reply }).await.is_err() {
+            return Vec::new();
+        }
+        rx.await.unwrap_or_default()
     }
 
     /// The room's current item and file, and whether `user_id` is a member
@@ -487,6 +499,9 @@ impl Actor {
                 let _ = reply.send(self.room.list_entry(&user_id, own_access));
             }
             Msg::Recheck => self.recheck().await,
+            Msg::Members { reply } => {
+                let _ = reply.send(self.room.member_views());
+            }
             Msg::PassCheck { user_id, reply } => {
                 let snap = self.room.snapshot();
                 let member = self

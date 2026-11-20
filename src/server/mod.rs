@@ -370,6 +370,21 @@ impl Server {
             );
         }
 
+        // The Lounge Rooms routes.
+        if let (Some(lounges), Some(store), Some(access)) = (
+            deps.lounges.clone(),
+            deps.catalog.clone(),
+            deps.access.clone(),
+        ) {
+            Arc::new(crate::lounge::http::Handler::new(
+                lounges,
+                store,
+                Arc::clone(&deps.users),
+                access,
+            ))
+            .routes(&mut mux);
+        }
+
         // The job, task and queue routes (admin only), with the scan and
         // metadata collaborators when they are available.
         let mut jobs = None;
@@ -1584,6 +1599,8 @@ mod app_tests_access;
 mod app_tests_enforce;
 #[cfg(test)]
 mod app_tests_lounge;
+#[cfg(test)]
+mod app_tests_lounge_api;
 #[cfg(test)]
 mod app_tests_online;
 #[cfg(test)]

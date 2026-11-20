@@ -21,7 +21,7 @@ struct Fx {
     _guest: Connection,
 }
 
-async fn movie(env: &Env, lib: &str, title: &str) -> String {
+pub(super) async fn movie(env: &Env, lib: &str, title: &str) -> String {
     let store = &env.app.store;
     let mut movie = catalog::Movie {
         library_id: lib.to_string(),
@@ -50,7 +50,7 @@ async fn movie(env: &Env, lib: &str, title: &str) -> String {
     movie.id
 }
 
-fn connect(member: &str, user: &str) -> ConnectRequest {
+pub(super) fn connect(member: &str, user: &str) -> ConnectRequest {
     ConnectRequest {
         member_id: member.to_string(),
         user_id: user.to_string(),
