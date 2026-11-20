@@ -133,6 +133,19 @@ pub(super) fn validate_stco(name: &str, p: &[u8], last_chunk: u32) -> Result<(u3
 }
 
 // port of mp4_parser_find_stss_entry (vod/mp4/mp4_parser_base.c:484)
+/// The last key frame at or before `frame_index` (0 when there is none).
+fn prev_stss_key(frame_index: u32, first: &[u8], entries: u32) -> u32 {
+    let idx = find_stss_entry(frame_index, first, entries);
+    let key = |i: u32| be32(&first[i as usize * 4..]).wrapping_sub(1);
+    if idx < entries && key(idx) == frame_index {
+        frame_index
+    } else if idx == 0 || entries == 0 {
+        0
+    } else {
+        key(idx.min(entries) - 1)
+    }
+}
+
 fn find_stss_entry(frame_index: u32, first: &[u8], entries: u32) -> u32 {
     let target = frame_index.wrapping_add(1);
     let mut left = 0i64;
@@ -245,6 +258,19 @@ struct FramesCtx {
     clip_from: u64,
     stss_pos: Vec<u8>,
     stss_entries: u32,
+    /// Key frames of a video track that an edit list trims: the cut starts at
+    /// the key frame before it, never after it.
+    trim_stss_pos: Vec<u8>,
+    trim_stss_entries: u32,
+    /// The video track's pre-roll (its cut minus the key frame it starts at), in
+    /// ticks of `trim_shift_timescale`. Every trimmed track is moved later by it
+    /// so that no time is negative.
+    trim_shift: u64,
+    trim_shift_timescale: u32,
+    /// An earlier track was trimmed, so later tracks must not inherit its cut.
+    trim_seen: bool,
+    /// This track is trimmed by its own edit-list media_time.
+    trimmed: bool,
     clip_to: u32,
     first_time_offset: u64,
     clip_from_frame_offset: i32,
@@ -650,6 +676,26 @@ fn parse_stts_duration_only(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Res
     Ok(())
 }
 
+/// An edit list that starts a track's media later than this is honoured by
+/// trimming the track. The reference ignores a positive media_time; shorter
+/// ones are kept as the reference has them (they are encoder delay).
+pub(super) const TRIM_THRESHOLD_MS: u64 = 100;
+
+/// The pre-roll in milliseconds an edit list asks to skip at the start of a
+/// track, or 0. Only a plain positive media_time counts, not one that follows
+/// an empty edit.
+pub(super) fn edit_list_trim_ms(info: &media::MediaInfo) -> u32 {
+    if info.empty_duration != 0 || info.start_time <= 0 || info.timescale == 0 {
+        return 0;
+    }
+    let ms = info.start_time as u64 * 1000 / info.timescale as u64;
+    if ms > TRIM_THRESHOLD_MS {
+        ms as u32
+    } else {
+        0
+    }
+}
+
 // port of mp4_parser_parse_stts_atom (vod/mp4/mp4_parser.c:670)
 fn parse_stts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error> {
     let p = a.payload(moov);
@@ -699,7 +745,38 @@ fn parse_stts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
             frame_index = frame_index.wrapping_add(skip);
             accum = accum.wrapping_add(skip as u64 * dur as u64);
         }
-        if c.stss_entries != 0 {
+        if c.trim_stss_entries != 0 {
+            // Start at the key frame before the cut and keep the cut itself at
+            // the media_time: the frames in between are pre-roll.
+            let key = prev_stss_key(frame_index, &c.trim_stss_pos, c.trim_stss_entries);
+            cur = 0;
+            (count, dur) = stts_entry(p, cur);
+            frame_index = 0;
+            accum = if empty > c.info.start_time {
+                empty.wrapping_sub(c.info.start_time) as u64
+            } else {
+                0
+            };
+            next_accum = accum.wrapping_add(dur as u64 * count as u64);
+            while key >= frame_index.wrapping_add(count) {
+                frame_index = frame_index.wrapping_add(count);
+                accum = next_accum;
+                cur += 1;
+                if cur >= entries {
+                    return Err(bad_data!("stts atom ended before the trim key frame"));
+                }
+                (count, dur) = stts_entry(p, cur);
+                next_accum = accum.wrapping_add(dur as u64 * count as u64);
+            }
+            let skip = key.wrapping_sub(frame_index);
+            count = count.wrapping_sub(skip);
+            frame_index = key;
+            accum = accum.wrapping_add(skip as u64 * dur as u64);
+            // Segment ranges count from the key frame; the cut stays at media_time.
+            c.clip_from = accum.wrapping_mul(c.rng.timescale as u64) / timescale as u64;
+            c.trim_shift = clip_from.saturating_sub(accum);
+            c.trim_shift_timescale = timescale;
+        } else if c.stss_entries != 0 {
             let idx = find_stss_entry(frame_index, &c.stss_pos, c.stss_entries);
             if idx >= c.stss_entries {
                 c.rng.start = 0;
@@ -913,6 +990,21 @@ fn parse_stts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
     }
     c.total_duration = accum.wrapping_sub(c.first_time_offset);
     c.first_time_offset = c.first_time_offset.wrapping_sub(clip_from_accum);
+    if c.trimmed {
+        // Time zero is the video's key frame. A track's own cut sits at its
+        // pre-roll's end: its first frame is offset from the cut, and every
+        // track moves later by the video's pre-roll.
+        let shift = if c.trim_shift_timescale == 0 {
+            0
+        } else {
+            c.trim_shift.wrapping_mul(timescale as u64) / c.trim_shift_timescale as u64
+        };
+        c.first_time_offset = c
+            .first_time_offset
+            .wrapping_add(c.clip_from_frame_offset as i64 as u64)
+            .wrapping_add(shift);
+        c.clip_from_frame_offset = 0;
+    }
     c.frames = frames;
     c.clip_to = if clip_to != u64::MAX
         && (cur >= entries || accum.wrapping_sub(clip_from_accum) > clip_to.wrapping_sub(clip_from))
@@ -1003,6 +1095,19 @@ fn read_frames_impl(
     };
     for (ti, tm) in tracks.iter_mut().enumerate() {
         fc.info = tm.info.clone();
+        let trim = if p.clip_from == 0 {
+            edit_list_trim_ms(&fc.info)
+        } else {
+            0
+        };
+        fc.trim_seen |= trim != 0;
+        if p.clip_from == 0 && fc.trim_seen {
+            // Each track is trimmed by its own media_time, not moved to a common cut.
+            fc.clip_from_ms = trim;
+            fc.clip_from = fc.clip_from_ms as u64 * rng.timescale as u64 / 1000;
+            fc.rng = rng;
+            fc.trimmed = trim != 0;
+        }
         fc.stss_pos.clear();
         fc.stss_entries = 0;
         fc.stss_start_index = 0;
@@ -1012,6 +1117,19 @@ fn read_frames_impl(
         fc.clip_to = media::UNBOUNDED_CLIP_TO;
         fc.first_time_offset = 0;
         fc.clip_from_frame_offset = 0;
+        fc.trim_stss_pos.clear();
+        fc.trim_stss_entries = 0;
+        if p.clip_from == 0
+            && fc.clip_from_ms != 0
+            && tm.info.media_type == media::MediaType::Video
+            && tm.trak.stss.present()
+        {
+            let data = tm.trak.stss.payload(&bm.moov);
+            if let Ok(entries) = validate_stss(data) {
+                fc.trim_stss_entries = entries;
+                fc.trim_stss_pos = data[8..].to_vec();
+            }
+        }
         fc.frames.clear();
         fc.total_size = 0;
         fc.total_duration = 0;
@@ -1283,6 +1401,98 @@ mod frame_tests {
         assert_eq!(result.tracks.len(), 1);
         assert_eq!(result.track_count[media::MediaType::Video.0 as usize], 1);
         assert_eq!(result.total_track_count, 0);
+    }
+    fn stts_atom(count: u32, dur: u32) -> (Vec<u8>, AtomInfo) {
+        let mut p = [0u8; 16];
+        p[4..8].copy_from_slice(&1u32.to_be_bytes());
+        p[8..12].copy_from_slice(&count.to_be_bytes());
+        p[12..16].copy_from_slice(&dur.to_be_bytes());
+        atom(&p, b"stts")
+    }
+    fn trim_info(timescale: u32, start_time: i64) -> media::MediaInfo {
+        media::MediaInfo {
+            timescale,
+            start_time,
+            ..Default::default()
+        }
+    }
+    // One stts entry, 1-based key frames given as frame indexes.
+    fn trimmed_ctx(info: media::MediaInfo, keys: &[u32], shift: u64, shift_ts: u32) -> FramesCtx {
+        let trim = edit_list_trim_ms(&info);
+        FramesCtx {
+            max_frame_count: 1000000,
+            max_frames_size: 1 << 60,
+            clip_to_ms: media::UNBOUNDED_CLIP_TO,
+            rng: media::Range {
+                timescale: 1000,
+                end: u64::MAX,
+                ..Default::default()
+            },
+            clip_from_ms: trim,
+            clip_from: trim as u64,
+            trimmed: trim != 0,
+            trim_shift: shift,
+            trim_shift_timescale: shift_ts,
+            trim_stss_pos: keys.iter().flat_map(|k| (k + 1).to_be_bytes()).collect(),
+            trim_stss_entries: if trim != 0 { keys.len() as u32 } else { 0 },
+            info,
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn edit_list_trim_threshold_is_100_ms() {
+        // 99 ms and 100 ms at 12800 Hz are left as the reference has them.
+        assert_eq!(edit_list_trim_ms(&trim_info(12800, 1267)), 0);
+        assert_eq!(edit_list_trim_ms(&trim_info(12800, 1280)), 0);
+        assert_eq!(edit_list_trim_ms(&trim_info(12800, 1293)), 101);
+        assert_eq!(edit_list_trim_ms(&trim_info(12800, 7424)), 580);
+        assert_eq!(edit_list_trim_ms(&trim_info(48000, 25008)), 521);
+        // Not a plain positive media_time.
+        assert_eq!(edit_list_trim_ms(&trim_info(12800, 0)), 0);
+        let mut after_empty = trim_info(12800, 7424);
+        after_empty.empty_duration = 1000;
+        assert_eq!(edit_list_trim_ms(&after_empty), 0);
+    }
+    #[test]
+    fn short_media_time_keeps_every_frame_at_its_time() {
+        let (bytes, a) = stts_atom(100, 512);
+        let mut c = trimmed_ctx(trim_info(12800, 1267), &[0, 25, 50, 75], 0, 0);
+        parse_stts(&bytes, &a, &mut c).unwrap();
+        assert_eq!((c.first_frame, c.frames.len()), (0, 100));
+        assert_eq!((c.first_time_offset, c.clip_from_frame_offset), (0, 0));
+    }
+    #[test]
+    fn media_time_over_100_ms_starts_video_at_the_key_frame_before_it() {
+        // 101 ms: the first key frame is the cut itself's key frame.
+        let (bytes, a) = stts_atom(100, 512);
+        let mut c = trimmed_ctx(trim_info(12800, 1293), &[0, 25, 50, 75], 0, 0);
+        parse_stts(&bytes, &a, &mut c).unwrap();
+        assert_eq!((c.first_frame, c.frames.len()), (0, 100));
+        assert_eq!(c.trim_shift, 1292);
+        assert_eq!((c.first_time_offset, c.clip_from_frame_offset), (0, 0));
+        // 1.3 s: the key frame at 1.0 s, 300 ms of pre-roll kept in front of the cut.
+        let mut c = trimmed_ctx(trim_info(12800, 16640), &[0, 25, 50, 75], 0, 0);
+        parse_stts(&bytes, &a, &mut c).unwrap();
+        assert_eq!((c.first_frame, c.frames.len()), (25, 75));
+        assert_eq!(c.trim_shift, 3840);
+        assert_eq!((c.first_time_offset, c.clip_from_frame_offset), (0, 0));
+    }
+    #[test]
+    fn each_track_is_trimmed_by_its_own_media_time() {
+        // editlist.mp4: video 0.58 s at 12800 Hz, audio 0.521 s at 48000 Hz.
+        let (bytes, a) = stts_atom(100, 512);
+        let mut video = trimmed_ctx(trim_info(12800, 7424), &[0, 25, 50, 75], 0, 0);
+        parse_stts(&bytes, &a, &mut video).unwrap();
+        assert_eq!((video.first_frame, video.trim_shift), (0, 7424));
+        assert_eq!(video.first_time_offset, 0);
+        let (bytes, a) = stts_atom(400, 1024);
+        let mut audio = trimmed_ctx(trim_info(48000, 25008), &[], 7424, 12800);
+        parse_stts(&bytes, &a, &mut audio).unwrap();
+        // Audio keeps its own cut: 25 frames (0.5333 s) are dropped, not the
+        // video's 0.58 s. The first audio frame sits 592 ticks after its cut,
+        // plus the video's pre-roll (580 ms) in the shared timeline.
+        assert_eq!(audio.first_frame, 25);
+        assert_eq!(audio.first_time_offset, 592 + 580 * 48);
     }
     // TestZeroDurationStts from internal/mp4/edge_test.go.
     #[test]

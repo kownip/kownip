@@ -71,6 +71,16 @@ FLAVOR_TEMPLATES = {
 
 DEFAULT_TEMPLATE = FLAVOR_TEMPLATES["reference"]
 
+# Inputs where vod differs from the reference on purpose. A difference here is
+# reported as ALLOWED and does not fail the run; a match is still a MATCH.
+ALLOWED_DEVIATIONS = {
+    "editlist.mp4": (
+        "vod trims a positive edit-list media_time longer than 100 ms; the "
+        "reference ignores it (its audio and video start at 0, 8.6 s declared "
+        "against 8.1 s of picture)"
+    ),
+}
+
 
 def build_url(template, base, flavor, protocol, input_file):
     proto_path, manifest = FLAVORS[flavor][protocol]
@@ -400,7 +410,7 @@ def cmd_verify(args):
         print("no goldens found under %s" % args.goldens_dir)
         return 2
     client = http.Client()
-    matched = failed = 0
+    matched = failed = allowed = 0
     failures = []
     for path in sorted(goldens):
         with open(path) as f:
@@ -418,7 +428,10 @@ def cmd_verify(args):
                 print("  - %s" % e)
             continue
         diffs = diff_reps(golden["representations"], reps)
-        if diffs:
+        if diffs and input_file in ALLOWED_DEVIATIONS:
+            allowed += 1
+            print("ALLOWED %s: %s" % (label, ALLOWED_DEVIATIONS[input_file]))
+        elif diffs:
             failed += 1
             failures.append(label)
             print("FAIL %s" % label)
@@ -430,7 +443,7 @@ def cmd_verify(args):
             matched += 1
             print("MATCH %s" % label)
     print("")
-    print("goldens: matched %d, failed %d" % (matched, failed))
+    print("goldens: matched %d, failed %d, allowed deviations %d" % (matched, failed, allowed))
     if failures:
         print("failures:")
         for fl in failures:
