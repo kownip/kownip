@@ -641,7 +641,17 @@ impl Handler {
             error,
         };
         match self.catalog.get_video_file(&item.file_id).await {
-            Ok(file) if file.rel_path == item.from && file.removed_at.0 == 0 => {}
+            Ok(file) if file.rel_path == item.from && file.removed_at.0 == 0 => {
+                // A file whose size is not the scanned size changed on disk
+                // after the preview: the next scan decides, not a rename.
+                let on_disk = root.join(&item.from);
+                match tokio::fs::metadata(&on_disk).await {
+                    Ok(meta) if file.size >= 0 && meta.len() as i64 != file.size => {
+                        return outcome("changed", None)
+                    }
+                    _ => {}
+                }
+            }
             Ok(_) | Err(crate::catalog::Error::NotFound) => return outcome("changed", None),
             Err(e) => return outcome("failed", Some(e.to_string())),
         }

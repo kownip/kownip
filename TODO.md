@@ -22,14 +22,14 @@ or test file. Items 1 to 5 (the release name parser, the quality list, profile a
 - [ ] **8. File naming and renaming** ([#6](https://github.com/kownip/moss/issues/6), high priority; does not wait for item 6). Naming
   tokens (title, year, season, episode, quality title, release group, custom formats with an "Include custom
   format when renaming" switch), a rename step with a preview, rules for illegal characters, path length and
-  collisions. Design: `docs/file-naming.md` (one set of five formats in `settings`; Sonarr/Radarr token syntax; preview then apply by plan id; the switch is a column on each custom format).
+  collisions. Design: `docs/file-naming.md` and `docs/file-naming-parity.md` (one config row in `naming_config`; Sonarr/Radarr token syntax; preview then apply by plan id; the switch `include_in_name` lives in each custom format's JSON).
   Build in this order, each step with its tests, `make check` at the end:
   1. Token parser and renderer (`src/naming/`): every token in the doc, `:N` pad and truncate, unknown token refused at save. Tests: each token on a movie and an episode; pad; truncate from start and end; unknown token; empty token collapses its separator.
   2. Cleaning: illegal characters (replace or remove), reserved names, trailing dot and space, 255-byte components, root-escape refusal (`..`, absolute). Tests for each, including a multi-byte cut on a character boundary.
-  3. Migration 0026: `custom_formats.include_in_name`; `{Custom Formats}` and `{Custom Format:Name}`. Tests: switch off lists nothing; on lists the matching format; spec field round-trips.
+  3. `include_in_name` on custom formats (no migration); `{Custom Formats}` and `{Custom Format:Name}`. Tests: switch off lists nothing; on lists the matching format; spec field round-trips.
   4. Settings and `POST /admin/naming/test`. Tests: read, change, refusals, sample output.
   5. Plan and apply: `rename-preview` and `rename` (statuses `move`, `unchanged`, `collision`, `too_long`, `missing_metadata`); the row's `rel_path` and the file move together; sidecars move; stale plan, running scan and unwritable folder refused. Tests on a temp library: movie, episode, collision on disk, collision inside a plan, nothing changes without apply, `video_files.id` and watch progress kept, the next scan finds no new file.
-  6. Spec, then kow: remove the "Not built yet" note (`kow/TODO.md` item 4) once this ships.
+  6. Spec, then kow: done (note removed, switch in the format editor). Left: a kow naming settings screen and rename dialog.
   Gate: all six steps' tests pass, `make check` clean, and a manual rename of a copy of `.content` shows old and new names before and nothing changed until apply.
 - [ ] **9. Release profiles: storage, admin API and test route.** (Does not wait for item 6.) `src/release/terms.rs` has the matching
   (must contain, must not contain; no preferred terms); nothing stores or serves it. Before building,

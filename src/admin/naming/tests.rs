@@ -81,7 +81,7 @@ async fn call(
 fn write(root: &Path, rel: &str) {
     let path = root.join(rel);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, b"x").unwrap();
+    std::fs::write(path, [b'x'; 100]).unwrap();
 }
 
 fn exists(root: &Path, rel: &str) -> bool {
@@ -710,6 +710,41 @@ async fn a_file_that_changed_after_the_preview_is_left_alone() {
     .await;
     assert_eq!(done["moved"], 0);
     assert_eq!(done["changed"], 1);
+    let row = env.catalog.get_video_file(&file.id).await.unwrap();
+    assert_eq!(row.rel_path, "Heat.1995.1080p.BluRay.x264-GRP.mkv");
+}
+
+#[tokio::test]
+async fn a_file_whose_size_changed_after_the_preview_is_left_alone() {
+    let env = env().await;
+    let films = env.library("movies").await;
+    let file = env
+        .film(&films, "Heat", 1995, "Heat.1995.1080p.BluRay.x264-GRP.mkv")
+        .await;
+    let (_, preview) = call(
+        &env.app,
+        Method::POST,
+        &preview_uri(&films),
+        Some(json!({})),
+        ADMIN,
+    )
+    .await;
+    let path = env.root.path().join("Heat.1995.1080p.BluRay.x264-GRP.mkv");
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.extend_from_slice(b"more");
+    std::fs::write(&path, bytes).unwrap();
+    let plan_id = preview["plan_id"].as_str().unwrap();
+    let (_, done) = call(
+        &env.app,
+        Method::POST,
+        &rename_uri(&films),
+        Some(json!({"plan_id": plan_id})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(done["moved"], 0);
+    assert_eq!(done["changed"], 1);
+    assert!(path.exists());
     let row = env.catalog.get_video_file(&file.id).await.unwrap();
     assert_eq!(row.rel_path, "Heat.1995.1080p.BluRay.x264-GRP.mkv");
 }
