@@ -19,6 +19,9 @@ import { ManifestSubtitles } from './subtitles/ManifestSubtitles'
 import { fraction, nextSpeed, stamp } from './time'
 import { TransportContext } from './transport'
 import { useLounge } from '../lounge/useLounge'
+import { LoungeWidget } from '../lounge/LoungeWidget'
+import { canControl, findMe } from '../lounge/roster'
+import { MemberStrip, PlayerLounge } from '../lounge/PlayerLounge'
 import './PlayerHost.css'
 
 const IDLE_MS = 3000
@@ -49,9 +52,9 @@ const PLAYER_KEYS: [string, string][] = [
   ['⇧N', 'Next episode · Coming soon'], ['Esc', 'Close a menu or stop playback'],
 ]
 
-function Btn({ label, onClick, className = '', ping, tip, children }: { label: string; onClick: () => void; className?: string; ping?: number; tip?: boolean; children: ReactNode }) {
+function Btn({ label, onClick, className = '', ping, tip, disabled, children }: { label: string; onClick: () => void; className?: string; ping?: number; tip?: boolean; disabled?: boolean; children: ReactNode }) {
   return (
-    <button type="button" className={`kow-glass kow-glass--control pl-btn ${className}`} data-material="control" aria-label={label} title={tip ? undefined : label} onClick={onClick}>
+    <button type="button" className={`kow-glass kow-glass--control pl-btn ${className}`} data-material="control" aria-label={label} title={disabled ? 'Only the host can do this' : tip ? undefined : label} disabled={disabled} onClick={onClick}>
       {/* Every use of the button (a click or its shortcut) replays a press: `ping` counts them. */}
       {ping === undefined ? children : <span key={ping} className="pl-ping" data-on={ping ? '' : undefined}>{children}</span>}
       {/* `tip`: the name in a tooltip of our own, below the button, shown at once on hover or keyboard focus. */}
@@ -536,6 +539,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     if (handoff.current) handoff.current.play = false // a quality change still loading must not start playing either
     setPeek(true)
   }
+  // In a room where only the host controls playback, the play, skip and seek controls are off for everyone else.
+  const hostOnly = !!lounge?.room && !canControl(lounge.room, findMe(lounge.members, lounge.memberId))
   const toggle = () => { if (locked) return; const el = v(); if (el.paused) void transport.play('user'); else transport.pause('user') }
   const skip = (by: number) => {
     setTime(transport.skip(by, 'user'))
@@ -636,6 +641,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const spaceUp = (e: KeyboardEvent) => { if (e.key === ' ' && !(e.target as HTMLElement).closest('[role="menu"]')) e.preventDefault() }
 
   const drag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (hostOnly) return
     const r = bar.current!.getBoundingClientRect()
     const f = fraction(e.clientX, r.left, r.width)
     setScrub(f)
@@ -700,7 +706,9 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           <div className="pl-head">
             <Btn label="Back" tip onClick={stop}><BackIcon /></Btn>
             <div className="pl-name"><b>{session.title || 'Playing'}</b>{session.sub && <span>{session.sub}</span>}</div>
+            {lounge?.room && <MemberStrip members={lounge.members} room={lounge.room} />}
           </div>
+          <PlayerLounge />
 
           {hud && (
             <div className="kow-glass kow-glass--toast pl-hud" data-material="toast" data-done={hud.done || undefined} aria-hidden="true">
@@ -712,14 +720,14 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           {toast && <div className="kow-glass kow-glass--toast pl-toast" data-material="toast" role="status">{toast}</div>}
 
           <div className="pl-mid">
-            <Btn label={`Back ${SKIP} seconds`} onClick={() => skip(-SKIP)}><span key={hop?.dir === -1 ? hop.n : 0} className="pl-hop" data-dir={hop?.dir === -1 ? -1 : undefined}><SkipBackIcon /></span></Btn>
-            <Btn label={playing && !opening ? 'Pause' : 'Play'} onClick={toggle} className="pl-big"><span className="pl-swap" data-icon={playing && !opening ? 'pause' : 'play'}><PlayIcon /><PauseIcon /></span></Btn>
-            <Btn label={`Forward ${SKIP} seconds`} onClick={() => skip(SKIP)}><span key={hop?.dir === 1 ? hop.n : 0} className="pl-hop" data-dir={hop?.dir === 1 ? 1 : undefined}><SkipForwardIcon /></span></Btn>
+            <Btn disabled={hostOnly} label={`Back ${SKIP} seconds`} onClick={() => skip(-SKIP)}><span key={hop?.dir === -1 ? hop.n : 0} className="pl-hop" data-dir={hop?.dir === -1 ? -1 : undefined}><SkipBackIcon /></span></Btn>
+            <Btn disabled={hostOnly} label={playing && !opening ? 'Pause' : 'Play'} onClick={toggle} className="pl-big"><span className="pl-swap" data-icon={playing && !opening ? 'pause' : 'play'}><PlayIcon /><PauseIcon /></span></Btn>
+            <Btn disabled={hostOnly} label={`Forward ${SKIP} seconds`} onClick={() => skip(SKIP)}><span key={hop?.dir === 1 ? hop.n : 0} className="pl-hop" data-dir={hop?.dir === 1 ? 1 : undefined}><SkipForwardIcon /></span></Btn>
             {hop && <div className="pl-tally" data-dir={hop.dir} data-done={hop.done || undefined} aria-hidden="true"><span key={hop.n}>{hop.dir < 0 ? '−' : '+'}{hop.total}s</span></div>}
           </div>
 
           <div className="pl-foot" style={css}>
-            <div ref={bar} className="pl-track" role="slider" tabIndex={0} aria-label="Seek" aria-valuemin={0} aria-valuemax={Math.round(length)} aria-valuenow={Math.round(shown)}
+            <div ref={bar} className="pl-track" role="slider" tabIndex={0} aria-label="Seek" aria-disabled={hostOnly || undefined} aria-valuemin={0} aria-valuemax={Math.round(length)} aria-valuenow={Math.round(shown)}
               aria-valuetext={`${stamp(shown)} of ${stamp(length)}`}
               onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); drag(e) }} onPointerMove={(e) => { if (scrub !== undefined) drag(e) }} onPointerUp={drag}>
               <i className="pl-loaded" /><i className="pl-played" /><em />
@@ -734,6 +742,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
                   onChange={(e) => { const x = Number(e.target.value); v().volume = x; if (x > 0 && muted) setMuted(false) }} />
               </div>
               <span className="pl-sp" />
+              {lounge && <LoungeWidget variant="player" />}
               {cast.can && <Btn label="Cast to a screen" onClick={cast.open}><CastIcon /></Btn>}
               <Menu label="Video quality" triggerLabel="Video quality" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={(o) => { menuUp.current = o; wake() }}
                 items={[{ group: 'Video quality' }, ...qualities.map((q) => ({ label: q.label, checked: q.id === shownQuality, onSelect: () => pickQuality(q.id) }))]} footer={videoNote}><QualityIcon /></Menu>

@@ -1,0 +1,157 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { LoungeContext, type Lounge } from './useLounge'
+import { MemberStrip, PlayerLounge, PromptQueue } from './PlayerLounge'
+import { diffNotices, promptQueue } from './roster'
+import { makeLounge, makeMember, makeRoom } from './testing'
+
+afterEach(() => { cleanup(); vi.useRealTimers() })
+
+const me = makeMember()
+const sam = makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })
+const room = (lounge: Partial<Lounge> = {}, r = {}) => makeLounge({ room: makeRoom(r), memberId: 'u1:d1', members: [me, sam], ...lounge })
+const show = (l: Lounge) => render(<LoungeContext.Provider value={l}><PlayerLounge /></LoungeContext.Provider>)
+
+test('queue order: share, join, then drift', () => {
+  expect(promptQueue({ sharePrompt: {}, joinPrompt: [], drift: 4000 })).toEqual(['share', 'join', 'drift'])
+  expect(promptQueue({ sharePrompt: null, joinPrompt: null, drift: null })).toEqual([])
+})
+
+test('only one prompt shows at a time, the first in the queue', () => {
+  const l = room({ joinPrompt: [sam], drift: 3000 })
+  render(<PromptQueue lounge={l} />)
+  expect(screen.getByRole('alertdialog', { name: 'Someone joined' })).toBeTruthy()
+  expect(screen.queryByRole('alertdialog', { name: 'You are out of sync' })).toBeNull()
+})
+
+test('a guest sees the drift prompt but not the host questions', () => {
+  render(<PromptQueue lounge={room({ joinPrompt: [sam], drift: 3000 }, { host: 'u2' })} />)
+  expect(screen.getByRole('alertdialog', { name: 'You are out of sync' })).toBeTruthy()
+})
+
+test('join prompt: wait for them, or keep playing', () => {
+  const l = room({ joinPrompt: [sam] })
+  l.send = vi.fn()
+  l.dismissJoinPrompt = vi.fn()
+  render(<PromptQueue lounge={l} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Wait for them' }))
+  expect(l.send).toHaveBeenCalledWith({ t: 'wait_for', member: 'u2:d2' })
+  expect(l.dismissJoinPrompt).toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Keep playing' }))
+  expect(l.dismissJoinPrompt).toHaveBeenCalledTimes(2)
+})
+
+test('share prompt for a join: share or do not share', () => {
+  const l = room({ sharePrompt: { t: 'share_prompt', kind: 'join', users: [{ id: 'u9', name: 'Kim' }], item_id: 'm1', shareable: true } })
+  l.send = vi.fn()
+  l.dismissSharePrompt = vi.fn()
+  render(<PromptQueue lounge={l} />)
+  expect(screen.getByText(/Kim wants to join/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Share it' }))
+  expect(l.send).toHaveBeenCalledWith({ t: 'share_decision', user_id: 'u9', allow: true })
+  expect(l.dismissSharePrompt).toHaveBeenCalled()
+})
+
+test('share prompt for the next episode: share, go without, or stop', () => {
+  const l = room({ sharePrompt: { t: 'share_prompt', kind: 'next', users: [{ id: 'u9', name: 'Kim' }], item_id: 'm2', shareable: true } })
+  l.send = vi.fn()
+  render(<PromptQueue lounge={l} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Go without them' }))
+  expect(l.send).toHaveBeenCalledWith({ t: 'next_decision', choice: 'without' })
+  fireEvent.click(screen.getByRole('button', { name: 'Stop here' }))
+  expect(l.send).toHaveBeenCalledWith({ t: 'next_decision', choice: 'stop' })
+  fireEvent.click(screen.getByRole('button', { name: 'Share it' }))
+  expect(l.send).toHaveBeenCalledWith({ t: 'next_decision', choice: 'share' })
+})
+
+test('a share prompt that cannot be shared offers no share button', () => {
+  render(<PromptQueue lounge={room({ sharePrompt: { t: 'share_prompt', kind: 'join', users: [], item_id: 'm1', shareable: false } })} />)
+  expect(screen.queryByRole('button', { name: 'Share it' })).toBeNull()
+})
+
+test('the drift prompt answers sync by itself when the countdown ends', () => {
+  vi.useFakeTimers()
+  const l = room({ drift: 8000 })
+  l.answerPrompt = vi.fn()
+  render(<PromptQueue lounge={l} />)
+  expect(screen.getByText('You are 8 s behind the room.')).toBeTruthy()
+  act(() => { vi.advanceTimersByTime(4000) })
+  expect(l.answerPrompt).not.toHaveBeenCalled()
+  act(() => { vi.advanceTimersByTime(1500) })
+  expect(l.answerPrompt).toHaveBeenCalledWith('sync')
+  expect(l.answerPrompt).toHaveBeenCalledTimes(1)
+})
+
+test('the drift prompt: stay here answers stay and stops the countdown', () => {
+  vi.useFakeTimers()
+  const l = room({ drift: 8000 })
+  l.answerPrompt = vi.fn()
+  render(<PromptQueue lounge={l} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Stay here' }))
+  act(() => { vi.advanceTimersByTime(8000) })
+  expect(l.answerPrompt).toHaveBeenCalledTimes(1)
+  expect(l.answerPrompt).toHaveBeenCalledWith('stay')
+})
+
+test('waiting screen names who the room waits for; the host can resume now', () => {
+  const l = room({}, { phase: 'waiting', waiting_on: ['u2:d2'] })
+  l.send = vi.fn()
+  show(l)
+  expect(screen.getByText('Waiting for Sam…')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Resume now' }))
+  expect(l.send).toHaveBeenCalledWith({ t: 'resume_now' })
+})
+
+test('a guest sees the waiting names but no Resume now', () => {
+  show(room({}, { phase: 'waiting', waiting_on: ['u2:d2'], host: 'u2' }))
+  expect(screen.getByText('Waiting for Sam…')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Resume now' })).toBeNull()
+})
+
+test('the one waited for is told so, with no Resume now', () => {
+  show(room({}, { phase: 'waiting', waiting_on: ['u1:d1'] }))
+  expect(screen.getByText('The room is waiting for you.')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Resume now' })).toBeNull()
+})
+
+test('a member without access waits for the host to share', () => {
+  show(makeLounge({ pending: true }))
+  expect(screen.getByText('Waiting for the host to share this title with you.')).toBeTruthy()
+})
+
+test('a muted start asks for a tap', () => {
+  const l = room({ mutedFallback: true })
+  l.userGesture = vi.fn()
+  show(l)
+  fireEvent.click(screen.getByRole('button', { name: 'Tap to unmute' }))
+  expect(l.userGesture).toHaveBeenCalled()
+})
+
+test('member strip: four faces, the rest as +N, and marks in the label', () => {
+  const many = Array.from({ length: 7 }, (_, i) => makeMember({ id: `u${i}:d`, user_id: `u${i}`, name: `P${i}`, connected: i !== 1, stalled: i === 2 }))
+  render(<MemberStrip members={many} room={makeRoom()} />)
+  expect(screen.getAllByRole('listitem')).toHaveLength(5)
+  expect(screen.getByText('+3')).toBeTruthy()
+  expect(screen.getByText('P1, Offline')).toBeTruthy()
+  expect(screen.getByText('P2, Behind')).toBeTruthy()
+  expect(screen.getByText('P0')).toBeTruthy()
+})
+
+test('notices name who joined or left and what the room did', () => {
+  expect(diffNotices([me], [me, sam], 'playing', 'playing')).toEqual(['Sam joined'])
+  expect(diffNotices([me, sam], [me], 'playing', 'playing')).toEqual(['Sam left'])
+  expect(diffNotices([me], [me], 'playing', 'waiting')).toEqual(['Waiting for the room'])
+  expect(diffNotices([me], [me], 'playing', 'paused')).toEqual(['Paused'])
+  expect(diffNotices([], [me], null, 'playing')).toEqual([])
+})
+
+test('a notice shows for a few seconds', () => {
+  vi.useFakeTimers()
+  const first = room()
+  const view = render(<LoungeContext.Provider value={first}><PlayerLounge /></LoungeContext.Provider>)
+  const third = makeMember({ id: 'u3:d3', user_id: 'u3', name: 'Kim' })
+  view.rerender(<LoungeContext.Provider value={{ ...first, members: [me, sam, third] }}><PlayerLounge /></LoungeContext.Provider>)
+  expect(screen.getByText('Kim joined')).toBeTruthy()
+  act(() => { vi.advanceTimersByTime(4100) })
+  expect(screen.queryByText('Kim joined')).toBeNull()
+})

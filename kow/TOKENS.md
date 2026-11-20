@@ -405,6 +405,7 @@ with a count badge (`--accent` on `--ground`) and a pulse (`--accent`, `--dur-lo
 The panel is a `Glass role="menu"` popover, or a `Drawer` on a phone; rows are `data-material="well"`. Marks use
 `--pill-neutral-*` and `--pill-warning-*`; errors `--pill-negative-ink`. New icons: `LoungeIcon` and `CrownIcon`
 (`packages/shared/src/icons/`, 20px, stroke 1.5).
+The player overlays (`PlayerLounge.css`) use `toast` and `sheet` materials; the member dot is `--warning`, the counter `--control`.
 
 ## Not yet done
 

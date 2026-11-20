@@ -391,6 +391,12 @@ its code in place), takes a code, and says "Start a room from a title's page." I
 line, members with marks, the code (Copy), Invite, Open player and Leave (a host is told who takes over). Settings are
 read-only unless the user is the host or acting host. On a phone the panel is a bottom sheet. Tests: `LoungeWidget.test.tsx`.
 
+In the player (`PlayerLounge.tsx`): a member strip in the head (four faces, "+N", a dot for a mark), short notices, one prompt at a
+time (share, join, then drift; the drift prompt counts down from 5 s and answers sync), a waiting screen that names who the room waits
+for ("Resume now" for the host), and play, skip and seek off for guests when control is host-only. The title page has
+"Start a Lounge Room" (a name, then create). `#/lounge/:code` previews a room and joins on one tap (`JoinPage`). A member of
+a room this page has not entered sees a "Resume Lounge Room" card.
+
 ## Checking a page
 
 1. Tests next to the page (`*.test.tsx`): toolbar order and dividers, selection and bulk

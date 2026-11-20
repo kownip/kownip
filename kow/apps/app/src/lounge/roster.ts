@@ -91,3 +91,31 @@ export function joinErrorText(code: string): string {
     default: return 'Could not join the room.'
   }
 }
+
+/** Short lines for what changed between two member lists and two phases, for the player's notices. */
+export function diffNotices(prev: Member[], next: Member[], before: Room['phase'] | null, after: Room['phase'] | null): string[] {
+  const out: string[] = []
+  const had = (list: Member[], m: Member) => list.some((p) => sameId(p.id, m.id))
+  const joined = next.filter((m) => !had(prev, m)).map((m) => m.name)
+  const left = prev.filter((m) => !had(next, m)).map((m) => m.name)
+  if (prev.length && joined.length) out.push(`${joinNames(joined)} joined`)
+  if (left.length) out.push(`${joinNames(left)} left`)
+  if (before && after && before !== after) {
+    if (after === 'waiting') out.push('Waiting for the room')
+    else if (before === 'waiting' && after === 'playing') out.push('Playing again')
+    else if (after === 'paused') out.push('Paused')
+    else if (after === 'playing') out.push('Playing')
+  }
+  return out
+}
+
+export type PromptKind = 'share' | 'join' | 'drift'
+
+/** Which prompts wait, in the order they are shown: what needs a decision from the host first, the drift question last. */
+export function promptQueue(l: { sharePrompt: unknown; joinPrompt: unknown; drift: number | null }): PromptKind[] {
+  const q: PromptKind[] = []
+  if (l.sharePrompt) q.push('share')
+  if (l.joinPrompt) q.push('join')
+  if (l.drift !== null) q.push('drift')
+  return q
+}

@@ -67,3 +67,8 @@
 .lg-start-label { display: block; margin-bottom: 6px; color: var(--muted); font-size: var(--fs-xs); }
 .lg-start-input { width: 100%; }
 .lg-start-problem { margin: 8px 0 0; color: var(--pill-negative-ink); font-size: var(--fs-sm); }
+
+/* The join page and the resume card. */
+.lg-join { display: grid; gap: 12px; justify-items: start; max-width: 420px; }
+.lg-join h2 { margin: 0; font-size: var(--fs-md); }
+.lg-resume { position: fixed; z-index: 52; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 10px; width: min(420px, calc(100vw - 24px)); padding: 10px 12px; color: var(--text); font-size: var(--fs-sm); }

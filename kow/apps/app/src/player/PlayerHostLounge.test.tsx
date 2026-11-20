@@ -6,7 +6,7 @@ import { useContext, type ReactNode } from 'react'
 import { PlayerProvider } from './PlayerHost'
 import { TransportContext } from './transport'
 import { LoungeContext, useLounge } from '../lounge/useLounge'
-import { makeLounge } from '../lounge/testing'
+import { makeLounge, makeMember, makeRoom, settings } from '../lounge/testing'
 import { LoungeProvider } from '../lounge/LoungeProvider'
 import { requestPlayback, saveProgress } from '../title/playback'
 
@@ -112,6 +112,23 @@ describe('PlayerHost in a lounge', () => {
     vi.mocked(requestPlayback).mockRejectedValueOnce(new Error('down'))
     await open((c) => <LoungeContext.Provider value={lounge({ reportFailure })}>{c}</LoungeContext.Provider>)
     expect(reportFailure).toHaveBeenCalledWith("The server didn't start the stream. Check that it is reachable.")
+  })
+})
+
+describe('host-only control', () => {
+  const room = (control: 'host' | 'everyone', host: string) => lounge({
+    room: makeRoom({ host, settings: { ...settings, control } }), memberId: 'u1:d1', members: [makeMember(), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })],
+  })
+
+  it('turns off play, skip and seek for a guest', async () => {
+    await open((c) => <LoungeContext.Provider value={room('host', 'u2')}>{c}</LoungeContext.Provider>)
+    for (const name of ['Play', 'Back 10 seconds', 'Forward 10 seconds']) expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByRole('slider', { name: 'Seek' }).getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('leaves them on for the host', async () => {
+    await open((c) => <LoungeContext.Provider value={room('host', 'u1')}>{c}</LoungeContext.Provider>)
+    expect((screen.getByRole('button', { name: 'Play' }) as HTMLButtonElement).disabled).toBe(false)
   })
 })
 
