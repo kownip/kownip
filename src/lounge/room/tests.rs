@@ -57,6 +57,7 @@ impl Sim {
             name: member.into(),
             caps: Caps { rate: true },
             own_access: true,
+            via_code: false,
         })
     }
 
@@ -995,6 +996,7 @@ impl Sim {
             name: member.into(),
             caps: Caps { rate: true },
             own_access,
+            via_code: false,
         })
     }
 
@@ -1735,4 +1737,444 @@ fn auto_next_off_or_no_candidate_stays_ended() {
     sim.event(Event::NextCandidate(None));
     assert_eq!(sim.snap().up_next, None);
     assert_eq!(sim.snap().phase, Phase::Ended);
+}
+
+// ---- settings, invites and access ----
+
+fn patch() -> SettingsPatch {
+    SettingsPatch::default()
+}
+
+impl Sim {
+    fn join_code(&mut self, member: &str, user: &str) -> Vec<Out> {
+        self.event(Event::Join {
+            member: member.into(),
+            user_id: user.into(),
+            name: member.into(),
+            caps: Caps { rate: true },
+            own_access: true,
+            via_code: true,
+        })
+    }
+
+    fn set(&mut self, member: &str, p: SettingsPatch) -> Vec<Out> {
+        self.cmd(member, Command::SetSettings(p))
+    }
+
+    fn access(&mut self, access: Access) {
+        self.set(
+            "a",
+            SettingsPatch {
+                access: Some(access),
+                ..patch()
+            },
+        );
+    }
+
+    fn decision(&self, user: &str) -> JoinDecision {
+        self.room.join_decision(user, true, false)
+    }
+}
+
+#[test]
+fn settings_are_changed_by_hosts_only() {
+    let mut sim = host_room(Control::Everyone);
+    let rev = sim.rev();
+    let outs = sim.set(
+        "c",
+        SettingsPatch {
+            name: Some("Nope".into()),
+            ..patch()
+        },
+    );
+    assert!(has_error(&outs, "not_allowed"));
+    assert_eq!(sim.rev(), rev);
+
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    let rev = sim.rev();
+    let outs = sim.set(
+        "b",
+        SettingsPatch {
+            name: Some("  Movie night ".into()),
+            control: Some(Control::Host),
+            auto_next: Some(false),
+            max_members: Some(10),
+            gate_timeout: Some(Duration(10 * SECOND.0)),
+            ..patch()
+        },
+    );
+    assert!(has_out(&outs, |o| matches!(o, Out::State(_))));
+    let snap = sim.snap();
+    assert_eq!(snap.rev, rev + 1);
+    assert_eq!(snap.settings.name, "Movie night");
+    assert_eq!(snap.settings.control, Control::Host);
+    assert!(!snap.settings.auto_next);
+    assert_eq!(snap.settings.max_members, 10);
+    assert_eq!(snap.settings.gate_timeout, Duration(10 * SECOND.0));
+}
+
+#[test]
+fn invalid_settings_change_nothing() {
+    let mut sim = host_room(Control::Everyone);
+    let before = sim.snap();
+    let bad = [
+        SettingsPatch {
+            max_members: Some(1),
+            ..patch()
+        },
+        SettingsPatch {
+            max_members: Some(17),
+            ..patch()
+        },
+        SettingsPatch {
+            max_members: Some(2), // three users are in the room
+            ..patch()
+        },
+        SettingsPatch {
+            gate_timeout: Some(Duration(2 * SECOND.0)),
+            ..patch()
+        },
+        SettingsPatch {
+            gate_timeout: Some(Duration(31 * SECOND.0)),
+            ..patch()
+        },
+        SettingsPatch {
+            name: Some(String::new()),
+            ..patch()
+        },
+        SettingsPatch {
+            name: Some("ok".into()),
+            gate_timeout: Some(Duration(2 * SECOND.0)),
+            ..patch()
+        },
+    ];
+    for p in bad {
+        let outs = sim.set("a", p);
+        assert!(has_error(&outs, "invalid"));
+        assert_eq!(sim.snap(), before);
+    }
+}
+
+#[test]
+fn join_decision_covers_every_answer() {
+    let mut sim = host_room(Control::Everyone);
+    assert_eq!(sim.decision("x"), JoinDecision::Allow);
+    assert_eq!(
+        sim.room.join_decision("x", false, false),
+        JoinDecision::NeedShare
+    );
+
+    sim.access(Access::Closed);
+    assert_eq!(sim.decision("x"), JoinDecision::NeedCode);
+    assert_eq!(sim.room.join_decision("x", true, true), JoinDecision::Allow);
+    assert_eq!(sim.decision("b"), JoinDecision::Allow); // a member
+    sim.cmd(
+        "a",
+        Command::Invite {
+            user_ids: vec!["x".into()],
+        },
+    );
+    assert_eq!(sim.decision("x"), JoinDecision::Allow);
+    sim.cmd(
+        "a",
+        Command::Uninvite {
+            user_id: "x".into(),
+        },
+    );
+    assert_eq!(sim.decision("x"), JoinDecision::NeedCode);
+    let outs = sim.cmd(
+        "b",
+        Command::Invite {
+            user_ids: vec!["x".into()],
+        },
+    );
+    assert!(has_error(&outs, "not_allowed"));
+
+    sim.set(
+        "a",
+        SettingsPatch {
+            max_members: Some(3),
+            ..patch()
+        },
+    );
+    assert_eq!(sim.decision("x"), JoinDecision::Full);
+    assert_eq!(sim.decision("b"), JoinDecision::Allow);
+
+    sim.event(Event::FileGone);
+    assert_eq!(sim.decision("b"), JoinDecision::Refuse);
+}
+
+#[test]
+fn a_code_join_invites_and_leaving_keeps_the_invite_but_a_kick_drops_it() {
+    let mut sim = host_room(Control::Everyone);
+    sim.access(Access::Closed);
+    sim.join_code("x", "x");
+    assert_eq!(sim.decision("y"), JoinDecision::NeedCode);
+    sim.cmd("x", Command::Leave);
+    assert_eq!(sim.decision("x"), JoinDecision::Allow);
+
+    sim.join_as("x", "x", true);
+    sim.cmd("a", Command::Kick { member: "x".into() });
+    assert_eq!(sim.decision("x"), JoinDecision::NeedCode);
+}
+
+#[test]
+fn list_entries_follow_access_and_invites() {
+    let mut sim = host_room(Control::Everyone);
+    let open = sim.room.list_entry("x", true).unwrap();
+    assert_eq!(open.join, ListJoin::Open);
+    assert!(open.show_title && !open.full);
+    assert_eq!(sim.room.list_entry("x", false), None);
+
+    sim.access(Access::Closed);
+    let locked = sim.room.list_entry("x", true).unwrap();
+    assert_eq!(locked.join, ListJoin::Locked);
+    assert!(!locked.show_title);
+    assert_eq!(
+        sim.room.list_entry("b", true).unwrap().join,
+        ListJoin::Invited
+    );
+
+    sim.access(Access::Hidden);
+    assert_eq!(sim.room.list_entry("x", true), None);
+    sim.cmd(
+        "a",
+        Command::Invite {
+            user_ids: vec!["x".into()],
+        },
+    );
+    let invited = sim.room.list_entry("x", true).unwrap();
+    assert_eq!(invited.join, ListJoin::Invited);
+    assert!(invited.show_title);
+}
+
+#[test]
+fn a_join_request_is_answered_by_the_host() {
+    let mut sim = host_room(Control::Everyone);
+    let outs = sim.event(Event::JoinRequest {
+        user_id: "x".into(),
+        name: "Xi".into(),
+    });
+    assert!(has_out(&outs, |o| matches!(
+        o,
+        Out::SharePrompt { kind: "join", users, item_id } if users == &["x".to_string()] && item_id == "item"
+    )));
+    let outs = sim.cmd(
+        "b",
+        Command::ShareDecision {
+            user_id: "x".into(),
+            allow: true,
+        },
+    );
+    assert!(has_error(&outs, "not_allowed"));
+    let outs = sim.cmd(
+        "a",
+        Command::ShareDecision {
+            user_id: "x".into(),
+            allow: true,
+        },
+    );
+    assert!(has_out(&outs, |o| matches!(
+        o,
+        Out::JoinApproved { user_id } if user_id == "x"
+    )));
+    assert!(sim.room.has_pass("x"));
+    assert_eq!(
+        sim.room.join_decision("x", false, true),
+        JoinDecision::Allow
+    );
+    assert_eq!(sim.room.next_wake(), None);
+
+    sim.event(Event::JoinRequest {
+        user_id: "y".into(),
+        name: "Yo".into(),
+    });
+    let outs = sim.cmd(
+        "a",
+        Command::ShareDecision {
+            user_id: "y".into(),
+            allow: false,
+        },
+    );
+    assert!(has_out(&outs, |o| matches!(
+        o,
+        Out::JoinDenied { user_id } if user_id == "y"
+    )));
+    assert!(!sim.room.has_pass("y"));
+}
+
+#[test]
+fn a_join_request_times_out_after_sixty_seconds() {
+    let mut sim = host_room(Control::Everyone);
+    sim.event(Event::JoinRequest {
+        user_id: "x".into(),
+        name: "Xi".into(),
+    });
+    assert_eq!(sim.room.next_wake(), Some(Timestamp(sim.now.0 + 60_000)));
+    sim.advance(59_999);
+    assert!(sim.event(Event::Tick).is_empty());
+    sim.advance(1);
+    let outs = sim.event(Event::Tick);
+    assert!(has_out(&outs, |o| matches!(
+        o,
+        Out::JoinDenied { user_id } if user_id == "x"
+    )));
+    assert!(sim.event(Event::Tick).is_empty());
+}
+
+#[test]
+fn lost_access_removes_a_member_unless_they_hold_a_pass() {
+    let mut sim = host_room(Control::Everyone);
+    let outs = sim.event(Event::AccessChanged {
+        user_id: "c".into(),
+        own_access: false,
+    });
+    assert!(has_out(&outs, |o| matches!(
+        o,
+        Out::Removed { user_id, reason: "access_revoked" } if user_id == "c"
+    )));
+    assert!(sim.room.member("c").is_none());
+
+    sim.cmd(
+        "a",
+        Command::Share {
+            user_ids: vec!["b".into()],
+        },
+    );
+    let outs = sim.event(Event::AccessChanged {
+        user_id: "b".into(),
+        own_access: false,
+    });
+    assert!(!has_out(&outs, |o| matches!(o, Out::Removed { .. })));
+    assert!(!sim.room.member("b").unwrap().own_access);
+}
+
+#[test]
+fn the_host_losing_access_ends_the_room_and_an_acting_host_is_replaced() {
+    let mut sim = host_room(Control::Everyone);
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    sim.event(Event::AccessChanged {
+        user_id: "b".into(),
+        own_access: false,
+    });
+    assert!(sim.room.member("b").is_none());
+    assert_eq!(sim.acting().as_deref(), Some("c"));
+
+    let outs = sim.event(Event::AccessChanged {
+        user_id: "u-host".into(),
+        own_access: false,
+    });
+    assert!(has_out(&outs, |o| matches!(
+        o,
+        Out::Ended {
+            reason: "host_no_access"
+        }
+    )));
+    assert_eq!(sim.snap().phase, Phase::Ended);
+    assert!(sim.event(Event::Tick).is_empty());
+}
+
+#[test]
+fn a_pass_holder_who_was_acting_host_hands_the_role_on() {
+    let mut sim = host_room(Control::Everyone);
+    sim.cmd(
+        "a",
+        Command::Share {
+            user_ids: vec!["b".into()],
+        },
+    );
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    sim.event(Event::AccessChanged {
+        user_id: "b".into(),
+        own_access: false,
+    });
+    assert_eq!(sim.acting().as_deref(), Some("c"));
+}
+
+#[test]
+fn turning_sharing_off_removes_pass_only_members() {
+    let mut sim = host_room(Control::Everyone);
+    sim.cmd(
+        "a",
+        Command::Share {
+            user_ids: vec!["d".into()],
+        },
+    );
+    sim.join_as("d", "d", false);
+    assert!(sim.room.has_pass("d"));
+    let outs = sim.event(Event::SharingDisabled);
+    assert!(has_out(&outs, |o| matches!(
+        o,
+        Out::Removed { user_id, reason: "sharing_off" } if user_id == "d"
+    )));
+    assert!(sim.room.member("d").is_none());
+    assert!(sim.room.member("b").is_some());
+    assert!(!sim.room.has_pass("d"));
+}
+
+#[test]
+fn a_missing_file_ends_the_room() {
+    let mut sim = host_room(Control::Everyone);
+    let outs = sim.event(Event::FileGone);
+    assert!(has_out(&outs, |o| matches!(
+        o,
+        Out::Ended {
+            reason: "file_gone"
+        }
+    )));
+    assert_eq!(sim.snap().phase, Phase::Ended);
+}
+
+#[test]
+fn a_member_who_cannot_play_never_blocks_a_gate() {
+    let mut sim = Sim::paused_with(&["a", "b", "c"]);
+    sim.seek("a", 5_000);
+    let outs = sim.cmd(
+        "c",
+        Command::CantPlay {
+            reason: "codec".into(),
+        },
+    );
+    assert!(has_out(&outs, |o| matches!(o, Out::Members(_))));
+    assert_eq!(
+        sim.room.member_views()[2].cant_play.as_deref(),
+        Some("codec")
+    );
+    sim.ready("a");
+    sim.ready("b");
+    assert_eq!(sim.snap().phase, Phase::Paused);
+
+    // Later gates leave it out too, until its stream restarts.
+    sim.seek("a", 9_000);
+    assert_eq!(
+        sim.snap().waiting_on,
+        vec!["a".to_string(), "b".to_string()]
+    );
+    sim.cmd("c", Command::Restarting);
+    assert_eq!(sim.room.member("c").unwrap().cant_play, None);
+    assert_eq!(sim.gate_of("c"), Gate::Joining);
+}
+
+#[test]
+fn a_cant_play_member_is_cleared_by_in_sync() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.join("c");
+    sim.cmd(
+        "c",
+        Command::CantPlay {
+            reason: "codec".into(),
+        },
+    );
+    sim.in_sync("c", 0);
+    assert_eq!(sim.room.member("c").unwrap().cant_play, None);
+    assert_eq!(sim.gate_of("c"), Gate::Normal);
 }

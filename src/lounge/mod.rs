@@ -4,4 +4,5 @@
 //! commands and control). It does no I/O and reads no clock; later layers
 //! (stalls, persistence, transport) drive it with events.
 
+pub mod names;
 pub mod room;

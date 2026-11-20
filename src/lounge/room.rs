@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::names;
 use crate::timestamp::{Duration, Timestamp, MILLISECOND, SECOND};
 
 /// A member's connection id within a room.
@@ -126,6 +127,74 @@ pub enum Phase {
     Ended,
 }
 
+/// A partial update of the settings; `None` leaves a field as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SettingsPatch {
+    /// The room name.
+    pub name: Option<String>,
+    /// Who may control playback.
+    pub control: Option<Control>,
+    /// Stall handling.
+    pub stall_policy: Option<StallPolicy>,
+    /// Move to the next episode together.
+    pub auto_next: Option<bool>,
+    /// Visibility.
+    pub access: Option<Access>,
+    /// Member cap.
+    pub max_members: Option<u8>,
+    /// How long the gate waits for members who are not ready.
+    pub gate_timeout: Option<Duration>,
+}
+
+/// What the transport layer does with a join attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinDecision {
+    /// Let the user in.
+    Allow,
+    /// Ask for the join code.
+    NeedCode,
+    /// The user has no access; the host must share the item.
+    NeedShare,
+    /// The room has no free place.
+    Full,
+    /// The room is over.
+    Refuse,
+}
+
+/// How a listed room can be joined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListJoin {
+    /// Anyone with access.
+    Open,
+    /// The user is invited or already a member.
+    Invited,
+    /// A code is needed.
+    Locked,
+}
+
+/// A room as listed to one user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListEntry {
+    /// How the user can join.
+    pub join: ListJoin,
+    /// The room is at its member cap.
+    pub full: bool,
+    /// The title may be shown.
+    pub show_title: bool,
+}
+
+/// A user without access who asked to join.
+#[derive(Debug, Clone)]
+struct JoinRequest {
+    user_id: UserId,
+    #[allow(dead_code)]
+    name: String,
+    expires: Timestamp,
+}
+
+/// How long a join request waits for the host, in ms.
+pub const JOIN_REQUEST_TTL: i64 = 60_000;
+
 /// A member's connection state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Conn {
@@ -180,6 +249,8 @@ pub struct Member {
     /// The member can access the item through their own library grants
     /// (not a room pass).
     pub own_access: bool,
+    /// Why the member's device cannot play the file.
+    pub cant_play: Option<String>,
     /// When the member's current stall started.
     pub stalled_since: Option<Timestamp>,
     /// The current stall already reached `STALL_GRACE` and was handled.
@@ -205,6 +276,8 @@ pub struct MemberView {
     pub stalled: bool,
     /// Whether the member has their own access to the item.
     pub own_access: bool,
+    /// Why the member's device cannot play the file.
+    pub cant_play: Option<String>,
 }
 
 /// What a room starts from.
@@ -353,6 +426,35 @@ pub enum Command {
     NextNow,
     /// Drop the next item.
     CancelNext,
+    /// A host device changes settings.
+    SetSettings(SettingsPatch),
+    /// A host device invites users.
+    Invite {
+        /// The users.
+        user_ids: Vec<UserId>,
+    },
+    /// A host device withdraws an invite.
+    Uninvite {
+        /// The user.
+        user_id: UserId,
+    },
+    /// A host device shares the current item with users.
+    Share {
+        /// The users.
+        user_ids: Vec<UserId>,
+    },
+    /// A host device answers a join request.
+    ShareDecision {
+        /// The asking user.
+        user_id: UserId,
+        /// Let them in.
+        allow: bool,
+    },
+    /// The sender's device cannot play the file.
+    CantPlay {
+        /// Why.
+        reason: String,
+    },
 }
 
 /// An input to the room.
@@ -370,7 +472,27 @@ pub enum Event {
         caps: Caps,
         /// The member can access the item through their own grants.
         own_access: bool,
+        /// The user came in with the join code.
+        via_code: bool,
     },
+    /// A user without access asks to join.
+    JoinRequest {
+        /// The asking user.
+        user_id: UserId,
+        /// Their display name.
+        name: String,
+    },
+    /// A user's own access to the item changed.
+    AccessChanged {
+        /// The user.
+        user_id: UserId,
+        /// Whether they have their own access now.
+        own_access: bool,
+    },
+    /// The library no longer allows sharing.
+    SharingDisabled,
+    /// The file is gone.
+    FileGone,
     /// A member's connection dropped.
     Disconnect {
         /// Connection id.
@@ -451,7 +573,7 @@ pub enum Out {
     NeedNext,
     /// Ask the host to share an item with users who cannot access it.
     SharePrompt {
-        /// What the question is about: `"next"`.
+        /// What the question is about: `"next"` or `"join"`.
         kind: &'static str,
         /// The users without access.
         users: Vec<UserId>,
@@ -464,6 +586,16 @@ pub enum Out {
         user_id: UserId,
         /// Why.
         reason: &'static str,
+    },
+    /// A join request was approved.
+    JoinApproved {
+        /// The user.
+        user_id: UserId,
+    },
+    /// A join request was denied or timed out.
+    JoinDenied {
+        /// The user.
+        user_id: UserId,
     },
     /// Reject a command.
     Error {
@@ -515,6 +647,9 @@ pub struct Room {
     passes: BTreeSet<UserId>,
     /// Set once the room has emitted `Out::Ended`.
     over: bool,
+    /// Users the host invited.
+    invited: BTreeSet<UserId>,
+    join_requests: Vec<JoinRequest>,
 }
 
 impl Member {
@@ -560,6 +695,8 @@ impl Room {
             next_passes: BTreeSet::new(),
             passes: BTreeSet::new(),
             over: false,
+            invited: BTreeSet::new(),
+            join_requests: Vec::new(),
         }
     }
 
@@ -604,7 +741,15 @@ impl Room {
                 name,
                 caps,
                 own_access,
-            } => self.join(now, member, user_id, name, caps, own_access),
+                via_code,
+            } => self.join(now, member, user_id, name, caps, own_access, via_code),
+            Event::JoinRequest { user_id, name } => self.join_request(now, user_id, name),
+            Event::AccessChanged {
+                user_id,
+                own_access,
+            } => self.access_changed(now, &user_id, own_access),
+            Event::SharingDisabled => self.sharing_disabled(now),
+            Event::FileGone => self.end_room("file_gone"),
             Event::Disconnect { member } => self.disconnect(now, &member),
             Event::Rtt { member, rtt } => {
                 if let Some(m) = self.members.get_mut(&member) {
@@ -658,6 +803,14 @@ impl Room {
                     Command::NextDecision { choice } => self.next_decision(now, &member, choice),
                     Command::NextNow => self.controlled(&member, |r| r.next_now(now)),
                     Command::CancelNext => self.controlled(&member, |r| r.cancel_next()),
+                    Command::SetSettings(patch) => self.set_settings(&member, patch),
+                    Command::Invite { user_ids } => self.invite(&member, user_ids),
+                    Command::Uninvite { user_id } => self.uninvite(&member, &user_id),
+                    Command::Share { user_ids } => self.share(&member, user_ids),
+                    Command::ShareDecision { user_id, allow } => {
+                        self.share_decision(&member, user_id, allow)
+                    }
+                    Command::CantPlay { reason } => self.cant_play(now, &member, reason),
                 }
             }
             Event::NextCandidate(candidate) => self.next_candidate(now, candidate),
@@ -732,7 +885,12 @@ impl Room {
         let end = (self.phase == Phase::Playing)
             .then(|| Timestamp(self.anchor.0 + self.duration_ms - self.position_ms));
         let next = self.up_next.as_ref().and_then(|u| u.at);
-        [gate, stall, prompt, end, next, self.handoff_wake()]
+        let request = self
+            .join_requests
+            .iter()
+            .map(|r| r.expires)
+            .min_by_key(|t| t.0);
+        [gate, stall, prompt, end, next, request, self.handoff_wake()]
             .into_iter()
             .flatten()
             .min_by_key(|t| t.0)
@@ -751,6 +909,7 @@ impl Room {
                 gate: m.gate,
                 stalled: m.stalled_since.is_some(),
                 own_access: m.own_access,
+                cant_play: m.cant_play.clone(),
             })
             .collect()
     }
@@ -855,6 +1014,7 @@ impl Room {
     fn gate_members(&self) -> impl Iterator<Item = &Member> {
         self.members.values().filter(|m| {
             m.conn == Conn::Connected
+                && m.cant_play.is_none()
                 && (m.gate == Gate::Normal
                     || (m.gate == Gate::Joining && self.waited_for.contains(&m.id)))
         })
@@ -987,6 +1147,7 @@ impl Room {
 
     // ---- rules ----
 
+    #[allow(clippy::too_many_arguments)]
     fn join(
         &mut self,
         now: Timestamp,
@@ -995,8 +1156,12 @@ impl Room {
         name: String,
         caps: Caps,
         own_access: bool,
+        via_code: bool,
     ) -> Vec<Out> {
         let key = id.clone();
+        if via_code {
+            self.invited.insert(user_id.clone());
+        }
         let prompt = match self.members.get_mut(&id) {
             Some(m) => {
                 let long_away =
@@ -1024,6 +1189,7 @@ impl Room {
                         ready_rev: None,
                         joined_at: now,
                         own_access,
+                        cant_play: None,
                         stalled_since: None,
                         stall_counted: false,
                         long_stalls: Vec::new(),
@@ -1119,6 +1285,7 @@ impl Room {
         if sender_user == Some(user.as_str()) || (user == self.host && !host_device) {
             return Self::error(sender, "not_allowed");
         }
+        self.invited.remove(&user);
         self.remove_user(now, &user);
         Vec::new()
     }
@@ -1169,12 +1336,247 @@ impl Room {
             .map(|m| m.user_id.clone())
     }
 
+    fn member_users(&self) -> usize {
+        self.members
+            .values()
+            .map(|m| m.user_id.as_str())
+            .collect::<BTreeSet<_>>()
+            .len()
+    }
+
+    fn is_member_user(&self, user: &str) -> bool {
+        self.members.values().any(|m| m.user_id == user)
+    }
+
+    /// What the transport layer should do with a join attempt. Pure.
+    pub fn join_decision(&self, user_id: &str, own_access: bool, has_code: bool) -> JoinDecision {
+        let member = self.is_member_user(user_id);
+        if self.over {
+            JoinDecision::Refuse
+        } else if !member && self.member_users() >= usize::from(self.settings.max_members) {
+            JoinDecision::Full
+        } else if !own_access && !self.has_pass(user_id) {
+            JoinDecision::NeedShare
+        } else if self.settings.access != Access::Open
+            && !self.invited.contains(user_id)
+            && !member
+            && !has_code
+        {
+            JoinDecision::NeedCode
+        } else {
+            JoinDecision::Allow
+        }
+    }
+
+    /// How the room appears in `user_id`'s list, if it does. Pure.
+    pub fn list_entry(&self, user_id: &str, own_access: bool) -> Option<ListEntry> {
+        if !own_access || self.over {
+            return None;
+        }
+        let known = self.invited.contains(user_id) || self.is_member_user(user_id);
+        let join = match self.settings.access {
+            Access::Open => ListJoin::Open,
+            Access::Hidden if !known => return None,
+            _ if known => ListJoin::Invited,
+            _ => ListJoin::Locked,
+        };
+        Some(ListEntry {
+            join,
+            full: self.member_users() >= usize::from(self.settings.max_members),
+            show_title: join != ListJoin::Locked,
+        })
+    }
+
+    fn set_settings(&mut self, sender: &str, patch: SettingsPatch) -> Vec<Out> {
+        if !self.is_host(sender) {
+            return Self::error(sender, "not_allowed");
+        }
+        let name = match &patch.name {
+            Some(n) => match names::validate(n) {
+                Ok(v) => Some(v),
+                Err(_) => return Self::error(sender, "invalid"),
+            },
+            None => None,
+        };
+        if let Some(max) = patch.max_members {
+            if !(2..=16).contains(&max) || usize::from(max) < self.member_users() {
+                return Self::error(sender, "invalid");
+            }
+        }
+        if let Some(t) = patch.gate_timeout {
+            if t < Duration(3 * SECOND.0) || t > Duration(30 * SECOND.0) {
+                return Self::error(sender, "invalid");
+            }
+        }
+        if let Some(n) = name {
+            self.settings.name = n;
+        }
+        if let Some(v) = patch.control {
+            self.settings.control = v;
+        }
+        if let Some(v) = patch.stall_policy {
+            self.settings.stall_policy = v;
+        }
+        if let Some(v) = patch.auto_next {
+            self.settings.auto_next = v;
+        }
+        if let Some(v) = patch.access {
+            self.settings.access = v;
+        }
+        if let Some(v) = patch.max_members {
+            self.settings.max_members = v;
+        }
+        if let Some(v) = patch.gate_timeout {
+            self.settings.gate_timeout = v;
+        }
+        self.bump(true);
+        Vec::new()
+    }
+
+    fn invite(&mut self, sender: &str, user_ids: Vec<UserId>) -> Vec<Out> {
+        if !self.is_host(sender) {
+            return Self::error(sender, "not_allowed");
+        }
+        self.invited.extend(user_ids);
+        Vec::new()
+    }
+
+    fn uninvite(&mut self, sender: &str, user: &str) -> Vec<Out> {
+        if !self.is_host(sender) {
+            return Self::error(sender, "not_allowed");
+        }
+        self.invited.remove(user);
+        Vec::new()
+    }
+
+    fn share(&mut self, sender: &str, user_ids: Vec<UserId>) -> Vec<Out> {
+        if !self.is_host(sender) {
+            return Self::error(sender, "not_allowed");
+        }
+        self.invited.extend(user_ids.iter().cloned());
+        self.passes.extend(user_ids);
+        Vec::new()
+    }
+
+    fn join_request(&mut self, now: Timestamp, user_id: UserId, name: String) -> Vec<Out> {
+        self.join_requests.retain(|r| r.user_id != user_id);
+        self.join_requests.push(JoinRequest {
+            user_id: user_id.clone(),
+            name,
+            expires: Timestamp(now.0 + JOIN_REQUEST_TTL),
+        });
+        vec![Out::SharePrompt {
+            kind: "join",
+            users: vec![user_id],
+            item_id: self.item_id.clone(),
+        }]
+    }
+
+    fn share_decision(&mut self, sender: &str, user_id: UserId, allow: bool) -> Vec<Out> {
+        if !self.is_host(sender) {
+            return Self::error(sender, "not_allowed");
+        }
+        let before = self.join_requests.len();
+        self.join_requests.retain(|r| r.user_id != user_id);
+        if self.join_requests.len() == before {
+            return Self::error(sender, "not_eligible");
+        }
+        if allow {
+            self.invited.insert(user_id.clone());
+            self.passes.insert(user_id.clone());
+            vec![Out::JoinApproved { user_id }]
+        } else {
+            vec![Out::JoinDenied { user_id }]
+        }
+    }
+
+    fn cant_play(&mut self, now: Timestamp, id: &str, reason: String) -> Vec<Out> {
+        if let Some(m) = self.members.get_mut(id) {
+            m.cant_play = Some(reason);
+            m.stalled_since = None;
+        }
+        if matches!(self.phase, Phase::Waiting { .. }) && self.gate_satisfied() {
+            self.pass_gate(now);
+        }
+        Vec::new()
+    }
+
+    /// Ends the room for everyone.
+    fn end_room(&mut self, reason: &'static str) -> Vec<Out> {
+        self.phase = Phase::Ended;
+        self.up_next = None;
+        self.bump(false);
+        vec![Out::Ended { reason }]
+    }
+
+    fn access_changed(&mut self, now: Timestamp, user: &str, own_access: bool) -> Vec<Out> {
+        let mut present = false;
+        for m in self.members.values_mut().filter(|m| m.user_id == user) {
+            m.own_access = own_access;
+            present = true;
+        }
+        if own_access {
+            return Vec::new();
+        }
+        if user == self.host {
+            return self.end_room("host_no_access");
+        }
+        if !present {
+            return Vec::new();
+        }
+        if self.has_pass(user) {
+            let acting_user = self
+                .acting_host
+                .as_ref()
+                .and_then(|a| self.members.get(a))
+                .map(|m| m.user_id.as_str());
+            if acting_user == Some(user) {
+                // `update_acting` picks the next one right after this event.
+                self.acting_host = None;
+                self.bump(true);
+            }
+            return Vec::new();
+        }
+        self.remove_user(now, user);
+        vec![Out::Removed {
+            user_id: user.to_string(),
+            reason: "access_revoked",
+        }]
+    }
+
+    fn sharing_disabled(&mut self, now: Timestamp) -> Vec<Out> {
+        let users: Vec<UserId> = self
+            .passes
+            .iter()
+            .filter(|u| {
+                self.members
+                    .values()
+                    .any(|m| &m.user_id == *u && !m.own_access)
+            })
+            .cloned()
+            .collect();
+        self.passes.clear();
+        let mut outs = Vec::new();
+        for user in users {
+            self.remove_user(now, &user);
+            outs.push(Out::Removed {
+                user_id: user,
+                reason: "sharing_off",
+            });
+        }
+        outs
+    }
+
     fn buffering(&mut self, now: Timestamp, id: &str) -> Vec<Out> {
         if self.phase != Phase::Playing {
             return Vec::new();
         }
         if let Some(m) = self.members.get_mut(id) {
-            if m.conn == Conn::Connected && m.gate == Gate::Normal && m.stalled_since.is_none() {
+            if m.conn == Conn::Connected
+                && m.gate == Gate::Normal
+                && m.cant_play.is_none()
+                && m.stalled_since.is_none()
+            {
                 m.stalled_since = Some(now);
                 m.stall_counted = false;
             }
@@ -1221,13 +1623,21 @@ impl Room {
 
     fn tick(&mut self, now: Timestamp) -> Vec<Out> {
         self.pending_prompt.retain(|(_, at)| now < *at);
+        let mut outs = Vec::new();
+        for r in self.join_requests.iter().filter(|r| now >= r.expires) {
+            outs.push(Out::JoinDenied {
+                user_id: r.user_id.clone(),
+            });
+        }
+        self.join_requests.retain(|r| now < r.expires);
         if self.phase == Phase::Playing
             && now.0 >= self.anchor.0 + self.duration_ms - self.position_ms
         {
-            return self.end_item(now);
+            outs.extend(self.end_item(now));
+            return outs;
         }
         self.tick_stalls(now);
-        let outs = self.tick_gate(now);
+        outs.extend(self.tick_gate(now));
         let due = self
             .up_next
             .as_ref()
@@ -1295,6 +1705,7 @@ impl Room {
         match choice {
             NextChoice::Stop => self.up_next = None,
             NextChoice::Share => {
+                self.invited.extend(users.iter().cloned());
                 self.next_passes.extend(users);
                 if let Some(u) = &mut self.up_next {
                     u.at = countdown;
@@ -1376,11 +1787,12 @@ impl Room {
         let Some(m) = self.members.get_mut(id) else {
             return Vec::new();
         };
-        if m.gate != Gate::Joining {
+        if m.gate != Gate::Joining && m.cant_play.is_none() {
             return Vec::new();
         }
         if (position_ms - expected).abs() <= READY_TOLERANCE_MS {
             m.gate = Gate::Normal;
+            m.cant_play = None;
             Vec::new()
         } else {
             vec![Out::Resync {
@@ -1392,6 +1804,7 @@ impl Room {
     fn restarting(&mut self, now: Timestamp, id: &str) -> Vec<Out> {
         if let Some(m) = self.members.get_mut(id) {
             m.gate = Gate::Joining;
+            m.cant_play = None;
             m.ready_rev = None;
             m.stalled_since = None;
         }
