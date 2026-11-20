@@ -111,6 +111,8 @@ pub struct Deps {
     pub streams_positions: Option<Arc<dyn crate::admin::streams::Positions>>,
     /// Mounts the user administration routes. It needs `access`.
     pub useradmin: bool,
+    /// The Lounge Rooms, told when access or a library changes.
+    pub lounges: Option<crate::lounge::registry::Registry>,
     /// Mounts the role and library-grant administration routes.
     pub accessadmin: bool,
     /// The scan/metadata busy check a library delete goes through.
@@ -362,6 +364,7 @@ impl Server {
                 crate::catalog::RouteOptions {
                     busy: deps.libraries_busy.clone(),
                     invalidator: deps.libraries_invalidator.clone(),
+                    lounges: deps.lounges.clone(),
                     default_scan_schedule: deps.library_scan_schedule.clone(),
                 },
             );
@@ -456,12 +459,15 @@ impl Server {
         if deps.useradmin {
             if let Some(access) = deps.access.clone() {
                 crate::admin::useradmin::Handler::new(Arc::clone(&deps.users), access)
+                    .with_lounges(deps.lounges.clone())
                     .routes(&mut mux);
             }
         }
         if deps.accessadmin {
             if let Some(access) = deps.access.clone() {
-                crate::admin::accessadmin::Handler::new(access).routes(&mut mux);
+                crate::admin::accessadmin::Handler::new(access)
+                    .with_lounges(deps.lounges.clone())
+                    .routes(&mut mux);
             }
         }
         crate::admin::dashboard::Handler::new(dashboard_sources(&deps, jobs.as_ref()))
@@ -883,6 +889,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             Arc::clone(&app.progress),
         ))),
         useradmin: true,
+        lounges: Some(app.lounges.as_ref().clone()),
         accessadmin: true,
         libraries_busy: Some(busy),
         libraries_invalidator: Some(invalidator),

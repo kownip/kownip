@@ -114,6 +114,7 @@ enum Msg {
         own_access: bool,
         reply: oneshot::Sender<Option<ListEntry>>,
     },
+    Recheck,
     PassCheck {
         user_id: UserId,
         reply: oneshot::Sender<Option<PassInfo>>,
@@ -212,6 +213,12 @@ impl RoomHandle {
         };
         self.tx.send(msg).await.ok()?;
         rx.await.ok().flatten()
+    }
+
+    /// Asks the room to check its members' access and the item's sharing
+    /// again. It returns once the request is queued.
+    pub async fn recheck(&self) {
+        let _ = self.tx.send(Msg::Recheck).await;
     }
 
     /// The current state.
@@ -479,6 +486,7 @@ impl Actor {
             } => {
                 let _ = reply.send(self.room.list_entry(&user_id, own_access));
             }
+            Msg::Recheck => self.recheck().await,
             Msg::PassCheck { user_id, reply } => {
                 let snap = self.room.snapshot();
                 let member = self
@@ -492,6 +500,35 @@ impl Actor {
                     holds_pass: member && self.room.has_pass(&user_id),
                 }));
             }
+        }
+    }
+
+    /// Tells the room each member's current own access and whether the item
+    /// may still be shared.
+    async fn recheck(&mut self) {
+        let item = self.room.snapshot().item_id;
+        let users: BTreeSet<UserId> = self
+            .room
+            .member_views()
+            .into_iter()
+            .map(|m| m.user_id)
+            .collect();
+        let mut events = Vec::new();
+        for user_id in users {
+            let own_access = self.deps.own_access(&user_id, &item).await;
+            events.push(Event::AccessChanged {
+                user_id,
+                own_access,
+            });
+        }
+        if !self.deps.shareable(&item).await {
+            events.push(Event::SharingDisabled);
+        }
+        for event in events {
+            if self.ended {
+                return;
+            }
+            self.process(Work::Event(event)).await;
         }
     }
 

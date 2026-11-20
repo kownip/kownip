@@ -382,6 +382,7 @@ async fn library_delete_refused_while_scan_active() {
                 Arc::new(IgnoreInvalidations) as Arc<dyn crate::catalog::libraries::Invalidator>
             ),
             default_scan_schedule: None,
+            lounges: None,
         },
     );
 

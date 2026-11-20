@@ -9,6 +9,7 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::access;
+use crate::lounge::registry::Registry;
 use crate::platform::api::{self, Failure};
 use crate::server::{add, Level};
 use crate::timestamp::Timestamp;
@@ -18,12 +19,28 @@ use super::useradmin::or_empty;
 /// Serves `/api/v1/admin/roles` and the per-user and per-library grants.
 pub struct Handler {
     access: Arc<access::Service>,
+    lounges: Option<Registry>,
 }
 
 impl Handler {
     /// Builds the handler over `access`.
     pub fn new(access: Arc<access::Service>) -> Handler {
-        Handler { access }
+        Handler {
+            access,
+            lounges: None,
+        }
+    }
+
+    /// Has the Lounge Rooms check their members again after a grant changes.
+    pub fn with_lounges(mut self, lounges: Option<Registry>) -> Handler {
+        self.lounges = lounges;
+        self
+    }
+
+    fn access_changed(&self) {
+        if let Some(lounges) = &self.lounges {
+            lounges.recheck_soon();
+        }
     }
 
     /// Registers the endpoints on `mux`.
@@ -137,6 +154,7 @@ impl Handler {
         if let Err(e) = self.access.delete_role(&id).await {
             return Err(map_error(e));
         }
+        self.access_changed();
         let mut response = Response::new(axum::body::Body::empty());
         *response.status_mut() = StatusCode::NO_CONTENT;
         Ok(response)
@@ -167,6 +185,7 @@ impl Handler {
         if let Err(e) = self.access.set_user_roles(&id, &role_ids).await {
             return Err(map_error(e));
         }
+        self.access_changed();
         let ids = match self.access.user_roles(&id).await {
             Ok(ids) => ids,
             Err(e) => return Err(map_error(e)),
@@ -209,6 +228,7 @@ impl Handler {
         {
             return Err(map_error(e));
         }
+        self.access_changed();
         let (roles, users) = match self.access.library_access(&id).await {
             Ok(pair) => pair,
             Err(e) => return Err(map_error(e)),

@@ -663,6 +663,8 @@ pub struct RouteOptions {
     /// The scan interval a new library gets when its create request names
     /// none.
     pub default_scan_schedule: Option<std::sync::Arc<dyn Fn() -> String + Send + Sync>>,
+    /// The Lounge Rooms, told when a library changes or goes.
+    pub lounges: Option<crate::lounge::registry::Registry>,
 }
 
 /// [`routes`] with the app's extras. Go's `libraries.New(...).WithDelete(a,
@@ -683,7 +685,9 @@ pub fn routes_with(
         collections::Handler::new(std::sync::Arc::clone(&store)).with_access(access.clone()),
     );
     let mut libraries_handler =
-        libraries::Handler::new(std::sync::Arc::clone(&store)).with_access(access);
+        libraries::Handler::new(std::sync::Arc::clone(&store))
+            .with_access(access)
+            .with_lounges(options.lounges.clone());
     if options.busy.is_some() || options.invalidator.is_some() {
         libraries_handler =
             libraries_handler.with_delete(options.busy, options.invalidator, data_dir);

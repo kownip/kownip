@@ -535,6 +535,7 @@ async fn test_deps() -> DepsFixture {
             Arc::clone(&progress_store),
         )) as Arc<dyn crate::admin::streams::Positions>),
         useradmin: true,
+        lounges: None,
         accessadmin: true,
         libraries_busy: Some(Arc::new(NotBusy) as Arc<dyn crate::catalog::libraries::Busy>),
         libraries_invalidator: Some(
@@ -610,6 +611,7 @@ async fn test_server(secure_cookie: bool) -> TestServer {
         streams_source: None,
         streams_positions: None,
         useradmin: false,
+        lounges: None,
         accessadmin: false,
         libraries_busy: None,
         libraries_invalidator: None,

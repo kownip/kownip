@@ -23,6 +23,9 @@ const CODE_LEN: usize = 10;
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// How often the idle sweep runs.
 const SWEEP_EVERY: StdDuration = StdDuration::from_secs(60 * 60);
+/// How often every room checks its members' access again, as a safety net
+/// for changes no hook reported.
+const RECHECK_EVERY: StdDuration = StdDuration::from_secs(60);
 
 /// Why a room could not be created.
 #[derive(Debug, Error)]
@@ -150,6 +153,17 @@ impl Registry {
                 tokio::select! {
                     _ = sweeper.shared.token.cancelled() => return,
                     _ = tick.tick() => sweeper.sweep_once().await,
+                }
+            }
+        });
+        let checker = registry.clone();
+        registry.shared.tracker.spawn(async move {
+            let mut tick = interval_at(Instant::now() + RECHECK_EVERY, RECHECK_EVERY);
+            tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    _ = checker.shared.token.cancelled() => return,
+                    _ = tick.tick() => checker.recheck_all().await,
                 }
             }
         });
@@ -345,6 +359,42 @@ impl Registry {
                 }
             }
         }
+    }
+
+    /// Has every room check its members' access and the item's sharing again.
+    /// Each room answers in its own time.
+    pub async fn recheck_all(&self) {
+        for handle in self.handles() {
+            handle.recheck().await;
+        }
+    }
+
+    /// Ends the rooms whose current file is one of `file_ids`.
+    pub async fn file_gone(&self, file_ids: &[String]) {
+        for handle in self.handles() {
+            if file_ids.contains(&handle.snapshot_now().file_id) {
+                handle.send_event(Event::FileGone).await;
+            }
+        }
+    }
+
+    /// [`Self::recheck_all`] in the background, for a request that changed
+    /// access or a library.
+    pub fn recheck_soon(&self) {
+        let this = self.clone();
+        self.shared.tracker.spawn(async move {
+            this.recheck_all().await;
+        });
+    }
+
+    /// [`Self::file_gone`] then [`Self::recheck_all`] in the background, for
+    /// files a scan or a library delete removed.
+    pub fn files_gone_soon(&self, file_ids: Vec<String>) {
+        let this = self.clone();
+        self.shared.tracker.spawn(async move {
+            this.file_gone(&file_ids).await;
+            this.recheck_all().await;
+        });
     }
 
     /// Stops every actor; each saves its room once. Returns when all stopped.

@@ -868,7 +868,10 @@ impl App {
         )
         .await
         {
-            Ok(lounges) => Arc::new(lounges),
+            Ok(lounges) => {
+                scanner.set_lounges(lounges.clone());
+                Arc::new(lounges)
+            }
             Err(e) => {
                 database.close().await;
                 return Err(format!("app: lounges: {e}").into());

@@ -209,6 +209,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         streams_source: None,
         streams_positions: None,
         useradmin: false,
+        lounges: None,
         accessadmin: false,
         libraries_busy: None,
         libraries_invalidator: None,

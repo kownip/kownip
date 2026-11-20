@@ -62,6 +62,7 @@ pub struct Handler {
     delete_configured: bool,
     /// Lists the folders an import offers.
     dirs: crate::admin::fs::Service,
+    lounges: Option<crate::lounge::registry::Registry>,
 }
 
 impl Handler {
@@ -76,7 +77,14 @@ impl Handler {
             data_dir: String::new(),
             delete_configured: false,
             dirs: crate::admin::fs::Service::new(crate::admin::fs::MAX_ENTRIES),
+            lounges: None,
         }
+    }
+
+    /// Has the Lounge Rooms react to library changes and deletes.
+    pub fn with_lounges(mut self, lounges: Option<crate::lounge::registry::Registry>) -> Handler {
+        self.lounges = lounges;
+        self
     }
 
     /// Limits the list and detail to what `access` allows.
@@ -311,6 +319,9 @@ impl Handler {
             Err(Error::NotFound) => return Err(api::not_found("library not found").into()),
             Err(e) => return Err(Failure::internal(e)),
         };
+        if let Some(lounges) = &self.lounges {
+            lounges.recheck_soon();
+        }
         let counts = match self.store.library_counts_for(&library.id).await {
             Ok(counts) => counts,
             Err(e) => return Err(Failure::internal(e)),
@@ -371,6 +382,9 @@ impl Handler {
             Err(Error::NotFound) => return Err(api::not_found("library not found").into()),
             Err(e) => return Err(Failure::internal(e)),
         };
+        if let Some(lounges) = &self.lounges {
+            lounges.files_gone_soon(deleted.file_ids.clone());
+        }
         if let Some(invalidator) = &self.invalidator {
             for file_id in &deleted.file_ids {
                 invalidator.invalidate(file_id).await;
