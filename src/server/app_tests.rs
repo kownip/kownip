@@ -418,6 +418,11 @@ async fn routes() {
         "PUT /api/v1/admin/custom-formats/{id}",
         "DELETE /api/v1/admin/custom-formats/{id}",
         "POST /api/v1/admin/custom-format-tests",
+        "GET /api/v1/admin/naming",
+        "PUT /api/v1/admin/naming",
+        "POST /api/v1/admin/naming/test",
+        "POST /api/v1/admin/libraries/{id}/rename-preview",
+        "POST /api/v1/admin/libraries/{id}/rename",
     ]
     .iter()
     .map(|route| (*route).to_string())

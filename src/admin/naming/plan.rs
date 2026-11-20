@@ -229,6 +229,13 @@ pub fn move_file(root: &Path, from: &str, to: &str) -> io::Result<()> {
     let target = root.join(to);
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)?;
+        let real_root = fs::canonicalize(root)?;
+        if !fs::canonicalize(parent)?.starts_with(&real_root) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the new path is outside the library",
+            ));
+        }
     }
     if key(from) == key(to) {
         let temporary = temporary_name(&source);

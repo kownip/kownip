@@ -177,7 +177,12 @@ fn season_and_episode_numbers() {
     ];
     for (format, want) in cases {
         assert_eq!(
-            build(&std_cfg(format), &south_park(), &[e.clone()], &file()),
+            build(
+                &std_cfg(format),
+                &south_park(),
+                std::slice::from_ref(&e),
+                &file()
+            ),
             want,
             "{format}"
         );
@@ -266,17 +271,17 @@ fn daily_format_and_air_date() {
         ..Config::default()
     };
     assert_eq!(
-        build(&cfg, &s, &[e.clone()], &file()),
+        build(&cfg, &s, std::slice::from_ref(&e), &file()),
         "The Daily Show with Jon Stewart - 2012-12-13 - Kristen Stewart"
     );
     cfg.daily_episode = "{Series Title} - {Air.Date} - {Episode Title}".into();
     assert_eq!(
-        build(&cfg, &s, &[e.clone()], &file()),
+        build(&cfg, &s, std::slice::from_ref(&e), &file()),
         "The Daily Show with Jon Stewart - 2012.12.13 - Kristen Stewart"
     );
     cfg.daily_episode = "{Series Title} - {Air Date} - {Episode Title}".into();
     assert_eq!(
-        build(&cfg, &s, &[e.clone()], &file()),
+        build(&cfg, &s, std::slice::from_ref(&e), &file()),
         "The Daily Show with Jon Stewart - 2012 12 13 - Kristen Stewart"
     );
     // A special uses the standard format.
@@ -413,10 +418,16 @@ fn absolute_format_selection() {
             anime_episode: anime_fmt.into(),
             ..Config::default()
         };
-        assert_eq!(build(&cfg, &anime, &[e.clone()], &f), want, "{anime_fmt}");
+        assert_eq!(
+            build(&cfg, &anime, std::slice::from_ref(e), &f),
+            want,
+            "{anime_fmt}"
+        );
     }
-    let mut cfg = Config::default();
-    cfg.anime_episode = "{Series Title} S{season:00}E{episode:00}".into();
+    let mut cfg = Config {
+        anime_episode: "{Series Title} S{season:00}E{episode:00}".into(),
+        ..Config::default()
+    };
     assert!(!cfg.requires_absolute_episode_number());
     cfg.anime_episode = "{Series Title} {absolute:00}".into();
     assert!(cfg.requires_absolute_episode_number());

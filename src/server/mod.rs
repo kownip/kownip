@@ -29,7 +29,7 @@ use crate::timestamp::Timestamp;
 
 /// `info.version` of `api/openapi.yaml`, the contract this binary serves. The
 /// spec test fails when the two drift apart.
-pub const SPEC_VERSION: &str = "0.39.0";
+pub const SPEC_VERSION: &str = "0.40.0";
 
 /// The metadata sources and whether each is configured, read on every
 /// dashboard request.
@@ -432,6 +432,16 @@ impl Server {
             deps.db.clone(),
         ))
         .routes(&mut mux);
+        if let Some(catalog) = deps.catalog.clone() {
+            crate::admin::naming::Handler::new(
+                crate::admin::naming::store::Store::new(deps.db.clone()),
+                crate::admin::quality::store::Store::new(deps.db.clone()),
+                catalog,
+            )
+            .with_busy(deps.libraries_busy.clone())
+            .with_invalidator(deps.libraries_invalidator.clone())
+            .routes(&mut mux);
+        }
         if let Some((registry, libraries)) = deps.schedules.clone() {
             crate::admin::schedules::Handler::new(registry, libraries).routes(&mut mux);
         }
@@ -813,7 +823,8 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     };
     let library_scan_schedule = {
         let app = Arc::clone(app);
-        Arc::new(move || app.library_scan_schedule_default()) as Arc<dyn Fn() -> String + Send + Sync>
+        Arc::new(move || app.library_scan_schedule_default())
+            as Arc<dyn Fn() -> String + Send + Sync>
     };
     let invalidator: Arc<dyn crate::catalog::libraries::Invalidator> =
         Arc::new(EngineInvalidator {

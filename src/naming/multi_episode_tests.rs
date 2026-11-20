@@ -15,7 +15,8 @@ fn original_title_fallback_rules() {
     };
     let mut daily_ep = ep(15, 6, Some(123), "City Sushi");
     daily_ep.air_date = Some("2022-04-28".into());
-    let cases: [(SeriesKind, &str, &str, Option<&str>, bool, &str); 10] = [
+    type Case<'a> = (SeriesKind, &'a str, &'a str, Option<&'a str>, bool, &'a str);
+    let cases: [Case; 10] = [
         (
             SeriesKind::Standard,
             "{Series Title} - S{season:00}E{episode:00} - {Episode Title} {[Original Title]}",

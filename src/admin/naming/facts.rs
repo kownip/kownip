@@ -111,7 +111,9 @@ pub(super) fn media_facts(tracks: &[Track], bit_depth: Option<u8>) -> Option<Med
         audio_codec: audio.and_then(|t| some(&t.codec)),
         audio_codec_id: None,
         audio_profile: audio.and_then(|t| some(&t.profile)),
-        audio_channels: audio.and_then(|t| u8::try_from(t.channels).ok()).filter(|c| *c > 0),
+        audio_channels: audio
+            .and_then(|t| u8::try_from(t.channels).ok())
+            .filter(|c| *c > 0),
         audio_languages: languages("audio"),
         subtitle_languages: languages("subtitle"),
     })

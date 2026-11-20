@@ -10,6 +10,7 @@ pub mod fs;
 pub mod hardware;
 pub mod jobsapi;
 pub mod metricshistory;
+pub mod naming;
 pub mod peer;
 pub mod quality;
 pub mod schedules;
