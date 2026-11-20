@@ -900,6 +900,20 @@ impl FrameParser {
                 t.first_frame_time_offset = tc.first_timecode;
             }
         }
+        // The demuxer raised every presentation time by the largest negative
+        // delay; the timestamps move back by it (see `media::shift_tracks`).
+        let shifts: Vec<u64> = self
+            .contexts
+            .iter()
+            .map(|tc| {
+                if tc.subtitle {
+                    0
+                } else {
+                    tc.min_pts_delay.min(0).unsigned_abs()
+                }
+            })
+            .collect();
+        crate::media::shift_tracks(&mut md.tracks, &shifts);
         if md.duration_unknown {
             let end = self
                 .av

@@ -1,6 +1,15 @@
 use super::*;
 use std::path::PathBuf;
 
+/// The reference ignores edit lists (`vod_ignore_edit_list on`), and the byte
+/// fixtures come from it, so these tests parse the same way.
+fn reference_options() -> ParseOptions {
+    ParseOptions {
+        parse_type: DEFAULT_PARSE_TYPE & !crate::media::PARSE_FLAG_EDIT_LIST,
+        ..Default::default()
+    }
+}
+
 // TestGoldenFixtures from internal/mp4/reader_test.go.
 #[test]
 fn golden_fixtures() {
@@ -34,7 +43,7 @@ fn golden_fixtures() {
         )
         .unwrap();
         let tracks =
-            parse_file(&data, ParseOptions::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            parse_file(&data, reference_options()).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(golden["source"], "ffprobe");
         let expected = golden["tracks"].as_array().unwrap();
         assert_eq!(tracks.tracks.len(), expected.len(), "{name}: track count");
@@ -159,7 +168,7 @@ fn init_segment_reference_bytes() {
         ),
     ] {
         let bytes = std::fs::read(corpus.join(fixture)).unwrap();
-        let parsed = parse_file(&bytes, ParseOptions::default()).unwrap();
+        let parsed = parse_file(&bytes, reference_options()).unwrap();
         let tracks = parsed
             .tracks
             .into_iter()
@@ -310,7 +319,7 @@ fn single_track_fragment_headers_reference_bytes() {
         ),
     ] {
         let data = std::fs::read(corpus.join(fixture)).unwrap();
-        let track = parse_file(&data, ParseOptions::default())
+        let track = parse_file(&data, reference_options())
             .unwrap()
             .tracks
             .into_iter()
@@ -411,7 +420,7 @@ fn multi_track_seg0_byte_identical() {
                 .join("tests/corpus/files")
         });
     let data = std::fs::read(corpus.join("avc_aac.mp4")).unwrap();
-    let parsed = parse_file(&data, ParseOptions::default()).unwrap();
+    let parsed = parse_file(&data, reference_options()).unwrap();
     let mut tracks = Vec::new();
     for t in parsed.tracks {
         let old = t.media_info.timescale;
@@ -478,7 +487,7 @@ fn test_corpus() -> PathBuf {
 }
 fn synth_track(fixture: &str, ty: crate::media::MediaType) -> crate::media::Track {
     let bytes = std::fs::read(test_corpus().join(fixture)).unwrap();
-    let mut t = parse_file(&bytes, ParseOptions::default())
+    let mut t = parse_file(&bytes, reference_options())
         .unwrap()
         .tracks
         .into_iter()
@@ -617,7 +626,7 @@ fn synth_audio_entry_without_extra_data() {
 #[test]
 fn frame_offsets_are_file_offsets() {
     let data = std::fs::read(test_corpus().join("avc_aac.mp4")).unwrap();
-    let tracks = parse_file(&data, ParseOptions::default()).unwrap();
+    let tracks = parse_file(&data, reference_options()).unwrap();
     for track in tracks.tracks {
         for f in track.frames {
             assert!(f.offset != 0 || f.size == 0);
@@ -643,7 +652,7 @@ fn absent_stss_all_key() {
     {
         assert!(!collect_trak_atoms(&data, a).unwrap().stss.present());
     }
-    let tracks = parse_file(&data, ParseOptions::default()).unwrap();
+    let tracks = parse_file(&data, reference_options()).unwrap();
     for track in tracks.tracks {
         assert_eq!(track.key_frame_count, track.frame_count);
         for f in track.frames {
@@ -691,7 +700,7 @@ fn fragmented_rejected() {
     let mut data = std::fs::read(test_corpus().join("avc_aac.mp4")).unwrap();
     assert_eq!(&data[44..48], b"mdat");
     data[44..48].copy_from_slice(b"moof");
-    assert!(parse_file(&data, ParseOptions::default())
+    assert!(parse_file(&data, reference_options())
         .unwrap_err()
         .is(&ERR_FRAGMENTED));
 }
@@ -699,11 +708,9 @@ fn fragmented_rejected() {
 fn truncated_moov_rejected() {
     let data = std::fs::read(test_corpus().join("avc_aac.mp4")).unwrap();
     for cut in [100, 1] {
-        assert!(
-            parse_file(&data[..data.len() - cut], ParseOptions::default())
-                .unwrap_err()
-                .is(&ERR_BAD_DATA)
-        );
+        assert!(parse_file(&data[..data.len() - cut], reference_options())
+            .unwrap_err()
+            .is(&ERR_BAD_DATA));
     }
 }
 #[test]
@@ -714,7 +721,7 @@ fn unrecognized_rejected() {
         .err()
         .unwrap()
         .is(&crate::media::ERR_NOT_THIS_FORMAT));
-    assert!(parse_file(&data, ParseOptions::default())
+    assert!(parse_file(&data, reference_options())
         .unwrap_err()
         .is(&crate::media::ERR_NOT_THIS_FORMAT));
 }
@@ -757,7 +764,7 @@ fn parse_with_range(
         clip_to: media::UNBOUNDED_CLIP_TO,
         max_frame_count: 1000000,
         max_frames_size: 1 << 60,
-        parse_type: DEFAULT_PARSE_TYPE,
+        parse_type: DEFAULT_PARSE_TYPE & !media::PARSE_FLAG_EDIT_LIST,
         codecs_mask: u64::MAX,
         ..Default::default()
     };
@@ -868,7 +875,7 @@ fn mutations() {
         ) {
             continue;
         }
-        let result = parse_file(&data, ParseOptions::default());
+        let result = parse_file(&data, reference_options());
         if name == "CANT_FIND_FTYP" || name == "BAD_MEDIA_TYPE" {
             let tracks = result.unwrap_or_else(|e| panic!("{name}: {e}"));
             if name == "BAD_MEDIA_TYPE" {
@@ -1029,7 +1036,7 @@ fn mov_text_tracks_from_corpus_mp4() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
         Err(e) => panic!("{e}"),
     };
-    let tracks = parse_file(&data, ParseOptions::default()).unwrap().tracks;
+    let tracks = parse_file(&data, reference_options()).unwrap().tracks;
     assert_eq!(tracks.len(), 4);
     let subs: Vec<_> = tracks
         .iter()
@@ -1106,7 +1113,7 @@ fn text_sample_entries_recognised_but_not_converted() {
             }
         }
         assert!(found);
-        let tracks = parse_file(&data, ParseOptions::default()).unwrap().tracks;
+        let tracks = parse_file(&data, reference_options()).unwrap().tracks;
         let subs: Vec<_> = tracks
             .iter()
             .filter(|t| t.media_info.media_type == MediaType::Subtitle)
@@ -1209,7 +1216,7 @@ fn long_duration_init_boxes_walk() {
 fn init_size_arithmetic() {
     for fixture in ["avc_aac.mp4", "hevc_aac.mp4", "avc_ac3.mp4"] {
         let data = std::fs::read(test_corpus().join(fixture)).unwrap();
-        let mut tracks = parse_file(&data, ParseOptions::default()).unwrap().tracks;
+        let mut tracks = parse_file(&data, reference_options()).unwrap().tracks;
         for t in &mut tracks {
             t.raw_stsd.clear();
             t.media_info.timescale = 90000;
@@ -1247,7 +1254,7 @@ fn corpus_audio_init_sample_entries_iso() {
             continue;
         }
         let data = std::fs::read(&path).unwrap();
-        let tracks = parse_file(&data, ParseOptions::default())
+        let tracks = parse_file(&data, reference_options())
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         for t in tracks
             .tracks
@@ -1290,7 +1297,7 @@ fn corpus_audio_init_sample_entries_iso() {
 #[test]
 fn bunny_quicktime_audio_synthesised() {
     let data = std::fs::read(test_corpus().join("bunny_qt.mov")).unwrap();
-    let tracks = parse_file(&data, ParseOptions::default()).unwrap().tracks;
+    let tracks = parse_file(&data, reference_options()).unwrap().tracks;
     let audio = tracks
         .iter()
         .find(|t| t.media_info.media_type == crate::media::MediaType::Audio)
@@ -1379,7 +1386,7 @@ fn mov_text_title_from_udta() {
         return;
     }
     let data = std::fs::read(output).unwrap();
-    let tracks = parse_file(&data, ParseOptions::default()).unwrap().tracks;
+    let tracks = parse_file(&data, reference_options()).unwrap().tracks;
     let subs: Vec<_> = tracks
         .iter()
         .filter(|t| t.media_info.media_type == crate::media::MediaType::Subtitle)
@@ -1413,7 +1420,7 @@ fn golden_files_exist() {
 }
 
 fn multi_segment(data: &[u8], seg: u32) -> FragmentParams {
-    let parsed = parse_file(data, ParseOptions::default()).unwrap();
+    let parsed = parse_file(data, reference_options()).unwrap();
     let mut tracks = Vec::new();
     for t in parsed.tracks {
         let old = t.media_info.timescale;
@@ -1548,7 +1555,7 @@ fn multi_track_invariants() {
 fn multi_track_pre_roll() {
     let data = std::fs::read(test_corpus().join("avc_aac.mp4")).unwrap();
     let mut p = multi_segment(&data, 1);
-    let video = parse_file(&data, ParseOptions::default())
+    let video = parse_file(&data, reference_options())
         .unwrap()
         .tracks
         .into_iter()
@@ -1605,7 +1612,7 @@ fn single_segment(
     version: u32,
     raw_delay: u64,
 ) -> FragmentParams {
-    let t = parse_file(data, ParseOptions::default())
+    let t = parse_file(data, reference_options())
         .unwrap()
         .tracks
         .into_iter()
@@ -1705,4 +1712,164 @@ fn trun_v0_and_styp_v1() {
         + moof
         + 8;
     assert_eq!(header[trun], 0);
+}
+
+/// avc_aac.mp4 with the single elst entry of track 0 (video) and track 1
+/// (audio) set to the given media_time in milliseconds, converted to each
+/// track's own timescale.
+fn with_media_times(video_ms: u64, audio_ms: u64) -> Vec<u8> {
+    let mut data = std::fs::read(test_corpus().join("avc_aac.mp4")).unwrap();
+    let ref_tracks = parse_file(&data, reference_options()).unwrap().tracks;
+    let scales: Vec<u64> = ref_tracks
+        .iter()
+        .map(|t| t.media_info.timescale as u64)
+        .collect();
+    let positions: Vec<usize> = (0..data.len() - 4)
+        .filter(|&i| &data[i..i + 4] == b"elst")
+        .collect();
+    assert_eq!(positions.len(), 2);
+    for (k, at) in positions.into_iter().enumerate() {
+        let ticks = ([video_ms, audio_ms][k] * scales[k]).div_ceil(1000);
+        let version = data[at + 4];
+        assert_eq!(be32(&data[at + 8..]), 1);
+        if version == 0 {
+            data[at + 16..at + 20].copy_from_slice(&(ticks as u32).to_be_bytes());
+        } else {
+            data[at + 20..at + 28].copy_from_slice(&ticks.to_be_bytes());
+        }
+    }
+    data
+}
+
+fn pick(tracks: &[crate::media::Track], ty: crate::media::MediaType) -> &crate::media::Track {
+    tracks
+        .iter()
+        .find(|t| t.media_info.media_type == ty)
+        .unwrap()
+}
+
+fn us(ticks: u64, track: &crate::media::Track) -> i64 {
+    (ticks as i128 * 1_000_000 / track.media_info.timescale as i128) as i64
+}
+
+fn parse_honouring(data: &[u8]) -> Vec<crate::media::Track> {
+    parse_file(data, ParseOptions::default()).unwrap().tracks
+}
+
+fn first_key_at_or_after(t: &crate::media::Track, ms: u64) -> usize {
+    let mut dts = t.first_frame_time_offset;
+    for (i, f) in t.frames.iter().enumerate() {
+        let pts = dts + f.pts_delay as u64;
+        dts += f.duration as u64;
+        if f.key_frame != 0 && pts * 1000 >= ms * t.media_info.timescale as u64 {
+            return i;
+        }
+    }
+    panic!("no key frame at or after {ms} ms");
+}
+
+fn first_frame_at_or_after(t: &crate::media::Track, ms: u64) -> usize {
+    let mut dts = t.first_frame_time_offset;
+    for (i, f) in t.frames.iter().enumerate() {
+        let pts = dts + f.pts_delay as u64;
+        dts += f.duration as u64;
+        if pts * 1000 >= ms * t.media_info.timescale as u64 {
+            return i;
+        }
+    }
+    panic!("no frame at or after {ms} ms");
+}
+
+// Rule 1: an edit-list media_time of 100 ms or less is a codec delay. Every
+// frame stays and the track moves earlier by its own media_time.
+#[test]
+fn short_media_time_shifts_without_dropping() {
+    let data = with_media_times(99, 99);
+    let base = parse_file(&data, reference_options()).unwrap().tracks;
+    let out = parse_honouring(&data);
+    for ty in [
+        crate::media::MediaType::Video,
+        crate::media::MediaType::Audio,
+    ] {
+        let (r, o) = (pick(&base, ty), pick(&out, ty));
+        assert_eq!(o.frame_count, r.frame_count);
+        assert_eq!(o.first_frame_index, 0);
+        assert_eq!(o.total_frames_duration, r.total_frames_duration);
+    }
+    // Both tracks moved by 99 ms (to the tick), so their relative timing is
+    // the one the reference has.
+    let rel = |ts: &[crate::media::Track]| {
+        us(
+            pick(ts, crate::media::MediaType::Video).first_frame_time_offset,
+            pick(ts, crate::media::MediaType::Video),
+        ) - us(
+            pick(ts, crate::media::MediaType::Audio).first_frame_time_offset,
+            pick(ts, crate::media::MediaType::Audio),
+        )
+    };
+    assert!(
+        (rel(&out) - rel(&base)).abs() < 100,
+        "{} vs {}",
+        rel(&out),
+        rel(&base)
+    );
+}
+
+// Rule 2: above 100 ms the video starts at the first key frame at or after
+// media_time and the earlier frames are not output.
+#[test]
+fn long_media_time_drops_to_the_next_key_frame() {
+    let data = with_media_times(101, 0);
+    let base = parse_file(&data, reference_options()).unwrap().tracks;
+    let out = parse_honouring(&data);
+    let (rv, ov) = (
+        pick(&base, crate::media::MediaType::Video),
+        pick(&out, crate::media::MediaType::Video),
+    );
+    let k = first_key_at_or_after(rv, 101);
+    assert!(k > 0);
+    assert_eq!(ov.frame_count as usize, rv.frame_count as usize - k);
+    assert!(ov.frames[0].key_frame != 0);
+    assert_eq!(ov.frames[0].offset, rv.frames[k].offset);
+    // The declared duration follows the frames that are output.
+    let dropped: u64 = rv.frames[..k].iter().map(|f| f.duration as u64).sum();
+    assert_eq!(ov.total_frames_duration, rv.total_frames_duration - dropped);
+    // The audio, with media_time 0, is not touched.
+    let (ra, oa) = (
+        pick(&base, crate::media::MediaType::Audio),
+        pick(&out, crate::media::MediaType::Audio),
+    );
+    assert_eq!(oa.frame_count, ra.frame_count);
+}
+
+// Each track moves by its own media_time; no track is moved by another's.
+#[test]
+fn each_track_moves_by_its_own_media_time() {
+    let (video_ms, audio_ms) = (99, 150);
+    let data = with_media_times(video_ms, audio_ms);
+    let base = parse_file(&data, reference_options()).unwrap().tracks;
+    let out = parse_honouring(&data);
+    let (rv, ov) = (
+        pick(&base, crate::media::MediaType::Video),
+        pick(&out, crate::media::MediaType::Video),
+    );
+    let (ra, oa) = (
+        pick(&base, crate::media::MediaType::Audio),
+        pick(&out, crate::media::MediaType::Audio),
+    );
+    // Video: 99 ms keeps every frame. Audio: 150 ms drops the samples that
+    // start before it.
+    assert_eq!(ov.frame_count, rv.frame_count);
+    let k = first_frame_at_or_after(ra, audio_ms);
+    assert!(k > 0);
+    assert_eq!(oa.first_frame_index as usize, k);
+    assert_eq!(oa.frame_count as usize, ra.frame_count as usize - k);
+    // Presentation time minus media_time, per track, is the output origin. The
+    // two origins differ by the same amount as in the source.
+    let origin_v = us(rv.first_frame_time_offset, rv) - video_ms as i64 * 1000;
+    let kept_a: u64 = ra.frames[..k].iter().map(|f| f.duration as u64).sum();
+    let origin_a = us(ra.first_frame_time_offset + kept_a, ra) - audio_ms as i64 * 1000;
+    let want = origin_v - origin_a;
+    let got = us(ov.first_frame_time_offset, ov) - us(oa.first_frame_time_offset, oa);
+    assert!((got - want).abs() < 100, "{got} vs {want}");
 }

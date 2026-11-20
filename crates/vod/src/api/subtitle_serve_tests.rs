@@ -292,6 +292,17 @@ fn engine_for(dir: &Path) -> Engine {
     .unwrap()
 }
 
+/// For tests that compare an MP4's cues with the same cues in MKV: the MP4's
+/// edit list would move its set by the audio priming.
+fn engine_ignoring_edit_lists(dir: &Path) -> Engine {
+    new(Options {
+        root: dir.to_string_lossy().into_owned(),
+        ignore_edit_list: true,
+        ..Default::default()
+    })
+    .unwrap()
+}
+
 fn get(engine: &Engine, path: &str) -> (u16, String, Vec<u8>) {
     let req = crate::httpx::Request {
         method: "GET".into(),
@@ -859,7 +870,7 @@ fn mov_text_renditions() {
     let Some((dir, mp4_name, mkv_name)) = mov_text_pair() else {
         return;
     };
-    let engine = engine_for(dir.path());
+    let engine = engine_ignoring_edit_lists(dir.path());
 
     let info = probe(&engine, mp4_name);
     assert_eq!(info.container, "mp4");

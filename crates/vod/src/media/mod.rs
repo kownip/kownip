@@ -534,3 +534,40 @@ pub enum MediaSetType {
 pub fn track_mask_get_set_bits(m: &TrackMask) -> u32 {
     m.iter().map(|w| w.count_ones()).sum()
 }
+
+/// Moves each track earlier by its own `shifts` entry (in the track's ticks)
+/// so that the same presentation time sits at the same place in every track:
+/// an MP4 edit list's media_time, and the amount a demuxer raised the
+/// presentation times to avoid a negative delay (B-frame reorder). A track
+/// then starts before zero when its first sample is before that time, so one
+/// constant, the same for all tracks, moves the set later by as much as the
+/// worst track needs. A/V sync is the difference between the shifts and stays
+/// as the source has it. Nothing moves when every shift is 0.
+pub fn shift_tracks(tracks: &mut [Track], shifts: &[u64]) {
+    let mut late_us = 0u64;
+    for (t, &shift) in tracks.iter().zip(shifts) {
+        let scale = t.media_info.timescale as u64;
+        if shift > t.first_frame_time_offset && scale != 0 {
+            let need = shift - t.first_frame_time_offset;
+            late_us = late_us.max(need.wrapping_mul(1_000_000).div_ceil(scale));
+        }
+    }
+    if late_us == 0 && shifts.iter().all(|&s| s == 0) {
+        return;
+    }
+    let late_ms = late_us.div_ceil(1000) as i64;
+    for (t, &shift) in tracks.iter_mut().zip(shifts) {
+        let scale = t.media_info.timescale as u64;
+        let late = (late_us * scale).div_ceil(1_000_000);
+        t.first_frame_time_offset = t
+            .first_frame_time_offset
+            .wrapping_add(late)
+            .wrapping_sub(shift);
+        if !t.subtitle_blocks.is_empty() && scale != 0 {
+            let delta = late_ms - rescale_time(shift, t.media_info.timescale, 1000) as i64;
+            for b in &mut t.subtitle_blocks {
+                b.start_ms = (b.start_ms as i64 + delta).max(0) as u32;
+            }
+        }
+    }
+}
