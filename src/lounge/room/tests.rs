@@ -1,0 +1,708 @@
+//! Room state machine tests.
+
+use super::*;
+
+const T0: i64 = 1_793_275_200_000;
+const DURATION: i64 = 600_000;
+
+struct Sim {
+    room: Room,
+    now: Timestamp,
+}
+
+impl Sim {
+    fn with(settings: Settings, start_ms: i64) -> Sim {
+        let now = Timestamp(T0);
+        let room = Room::new(
+            now,
+            RoomInit {
+                id: "r1".into(),
+                code: "ABC".into(),
+                host: "u-host".into(),
+                item_id: "item".into(),
+                file_id: "file".into(),
+                duration_ms: DURATION,
+                start_ms,
+                settings,
+            },
+        );
+        Sim { room, now }
+    }
+
+    fn new() -> Sim {
+        Sim::with(Settings::default(), 0)
+    }
+
+    fn advance(&mut self, ms: i64) {
+        self.now = Timestamp(self.now.0 + ms);
+    }
+
+    fn event(&mut self, event: Event) -> Vec<Out> {
+        self.room.handle(self.now, event)
+    }
+
+    fn cmd(&mut self, member: &str, command: Command) -> Vec<Out> {
+        self.event(Event::Command {
+            member: member.into(),
+            command,
+        })
+    }
+
+    fn join(&mut self, member: &str) -> Vec<Out> {
+        // The host member is "a"; everyone else is a plain user.
+        let user_id = if member == "a" { "u-host" } else { member };
+        self.event(Event::Join {
+            member: member.into(),
+            user_id: user_id.into(),
+            name: member.into(),
+            caps: Caps { rate: true },
+        })
+    }
+
+    fn rtt(&mut self, member: &str, ms: i64) {
+        self.event(Event::Rtt {
+            member: member.into(),
+            rtt: Duration(ms * MILLISECOND.0),
+        });
+    }
+
+    fn rev(&self) -> u64 {
+        self.room.snapshot().rev
+    }
+
+    fn pos(&self) -> i64 {
+        self.room.snapshot().position_ms
+    }
+
+    fn ready(&mut self, member: &str) -> Vec<Out> {
+        let (rev, position_ms) = (self.rev(), self.pos());
+        self.cmd(member, Command::Ready { rev, position_ms })
+    }
+
+    fn play(&mut self, member: &str) -> Vec<Out> {
+        let seen_rev = self.rev();
+        self.cmd(member, Command::Play { seen_rev })
+    }
+
+    fn pause(&mut self, member: &str) -> Vec<Out> {
+        let seen_rev = self.rev();
+        self.cmd(
+            member,
+            Command::Pause {
+                seen_rev,
+                position_ms: None,
+            },
+        )
+    }
+
+    fn seek(&mut self, member: &str, position_ms: i64) -> Vec<Out> {
+        self.cmd(member, Command::Seek { position_ms })
+    }
+
+    fn snap(&self) -> Snapshot {
+        self.room.snapshot()
+    }
+
+    /// Members join and settle: the room ends Paused.
+    fn paused_with(members: &[&str]) -> Sim {
+        let mut sim = Sim::new();
+        for m in members {
+            sim.join(m);
+        }
+        for m in members {
+            sim.ready(m);
+        }
+        assert_eq!(sim.snap().phase, Phase::Paused);
+        sim
+    }
+
+    /// Members join, settle and play; the lead has elapsed.
+    fn playing_with(members: &[&str]) -> Sim {
+        let mut sim = Sim::paused_with(members);
+        sim.play(members[0]);
+        assert_eq!(sim.snap().phase, Phase::Playing);
+        sim.advance(2_000);
+        sim
+    }
+}
+
+fn last_snapshot(outs: &[Out]) -> Option<Snapshot> {
+    outs.iter().rev().find_map(|o| match o {
+        Out::State(s) => Some(s.clone()),
+        _ => None,
+    })
+}
+
+fn states(outs: &[Out]) -> usize {
+    outs.iter().filter(|o| matches!(o, Out::State(_))).count()
+}
+
+#[test]
+fn new_room_waits_then_host_ready_pauses() {
+    let mut sim = Sim::new();
+    let s = sim.snap();
+    assert_eq!(s.rev, 1);
+    assert_eq!(
+        s.phase,
+        Phase::Waiting {
+            resume: false,
+            deadline: Timestamp(T0 + 5_000)
+        }
+    );
+    assert_eq!(s.anchor, Timestamp(T0));
+    assert_eq!(sim.room.next_wake(), Some(Timestamp(T0 + 5_000)));
+
+    let outs = sim.join("a");
+    assert_eq!(states(&outs), 1);
+    assert_eq!(sim.rev(), 2);
+    assert_eq!(sim.room.member("a").unwrap().gate, Gate::Joining);
+    assert_eq!(
+        sim.snap().phase,
+        Phase::Waiting {
+            resume: false,
+            deadline: Timestamp(T0 + 5_000)
+        }
+    );
+
+    let outs = sim.ready("a");
+    assert_eq!(states(&outs), 1);
+    assert_eq!(sim.room.member("a").unwrap().gate, Gate::Normal);
+    assert_eq!(sim.snap().phase, Phase::Paused);
+    assert_eq!(sim.room.next_wake(), None);
+}
+
+#[test]
+fn start_position_is_clamped() {
+    assert_eq!(Sim::with(Settings::default(), -5).pos(), 0);
+    assert_eq!(Sim::with(Settings::default(), DURATION + 9).pos(), DURATION);
+}
+
+#[test]
+fn position_at_respects_anchor_and_duration() {
+    let mut sim = Sim::with(Settings::default(), 10_000);
+    sim.join("a");
+    sim.ready("a");
+    sim.play("a");
+    let s = sim.snap();
+    assert_eq!(s.phase, Phase::Playing);
+    assert_eq!(s.anchor, Timestamp(T0 + 300));
+    assert_eq!(sim.room.position_at(Timestamp(T0)), 10_000);
+    assert_eq!(sim.room.position_at(Timestamp(T0 + 300)), 10_000);
+    assert_eq!(sim.room.position_at(Timestamp(T0 + 1_300)), 11_000);
+    assert_eq!(sim.room.position_at(Timestamp(T0 + 10_000_000)), DURATION);
+}
+
+fn lead_for(rtt: i64) -> i64 {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    sim.rtt("a", rtt / 2);
+    sim.rtt("b", rtt);
+    sim.play("a");
+    let s = sim.snap();
+    assert_eq!(s.phase, Phase::Playing);
+    s.anchor.0 - sim.now.0
+}
+
+#[test]
+fn play_lead_follows_the_slowest_rtt() {
+    assert_eq!(lead_for(100), 300);
+    assert_eq!(lead_for(1000), 1000);
+    assert_eq!(lead_for(4000), 1500);
+}
+
+#[test]
+fn seek_during_play_waits_for_everyone() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    let before = sim.rev();
+    let outs = sim.seek("a", 90_000);
+    assert_eq!(states(&outs), 1);
+    let s = sim.snap();
+    assert_eq!(s.rev, before + 1);
+    assert_eq!(s.position_ms, 90_000);
+    assert!(matches!(s.phase, Phase::Waiting { resume: true, .. }));
+    assert_eq!(s.waiting_on, vec!["a".to_string(), "b".to_string()]);
+
+    let outs = sim.ready("a");
+    assert_eq!(states(&outs), 1);
+    assert_eq!(sim.snap().waiting_on, vec!["b".to_string()]);
+    assert_eq!(sim.snap().rev, before + 1);
+
+    sim.rtt("b", 700);
+    let outs = sim.ready("b");
+    assert_eq!(states(&outs), 1);
+    let s = sim.snap();
+    assert_eq!(s.phase, Phase::Playing);
+    assert_eq!(s.position_ms, 90_000);
+    assert_eq!(s.anchor, Timestamp(sim.now.0 + 700));
+    assert!(s.waiting_on.is_empty());
+}
+
+#[test]
+fn seek_clamps_the_target() {
+    let mut sim = Sim::paused_with(&["a"]);
+    sim.seek("a", -4);
+    assert_eq!(sim.pos(), 0);
+    sim.advance(1_000);
+    sim.seek("a", DURATION * 2);
+    assert_eq!(sim.pos(), DURATION);
+}
+
+#[test]
+fn gate_timeout_moves_slow_members_to_catch_up() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.seek("a", 5_000);
+    sim.ready("a");
+    let deadline = match sim.snap().phase {
+        Phase::Waiting { deadline, .. } => deadline,
+        p => panic!("{p:?}"),
+    };
+    assert_eq!(sim.room.next_wake(), Some(deadline));
+
+    sim.advance(4_999);
+    let rev = sim.rev();
+    assert!(sim.event(Event::Tick).is_empty());
+    assert_eq!(sim.rev(), rev);
+
+    sim.advance(1);
+    assert_eq!(sim.now, deadline);
+    let outs = sim.event(Event::Tick);
+    assert_eq!(states(&outs), 1);
+    assert_eq!(sim.snap().phase, Phase::Playing);
+    assert_eq!(sim.room.member("b").unwrap().gate, Gate::CatchUp);
+    assert_eq!(sim.room.member("a").unwrap().gate, Gate::Normal);
+
+    // b no longer holds later gates.
+    sim.advance(1_000);
+    sim.seek("a", 7_000);
+    assert_eq!(sim.snap().waiting_on, vec!["a".to_string()]);
+    sim.ready("a");
+    assert_eq!(sim.snap().phase, Phase::Playing);
+}
+
+#[test]
+fn stale_or_distant_ready_is_ignored() {
+    let mut sim = Sim::new();
+    sim.join("a");
+    let rev = sim.rev();
+    assert!(sim
+        .cmd(
+            "a",
+            Command::Ready {
+                rev: rev - 1,
+                position_ms: 0
+            }
+        )
+        .is_empty());
+    assert!(sim
+        .cmd(
+            "a",
+            Command::Ready {
+                rev,
+                position_ms: 600
+            }
+        )
+        .is_empty());
+    assert_eq!(sim.room.member("a").unwrap().gate, Gate::Joining);
+    assert!(!sim
+        .cmd(
+            "a",
+            Command::Ready {
+                rev,
+                position_ms: 500
+            }
+        )
+        .is_empty());
+}
+
+#[test]
+fn ready_is_ignored_while_playing() {
+    let mut sim = Sim::playing_with(&["a"]);
+    let rev = sim.rev();
+    assert!(sim
+        .cmd(
+            "a",
+            Command::Ready {
+                rev,
+                position_ms: 0
+            }
+        )
+        .is_empty());
+}
+
+#[test]
+fn repeated_ready_emits_nothing_when_paused() {
+    let mut sim = Sim::paused_with(&["a"]);
+    assert!(sim.ready("a").is_empty());
+}
+
+#[test]
+fn away_member_does_not_block_the_gate() {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    sim.play("a");
+    sim.advance(2_000);
+    sim.seek("a", 1_000);
+    sim.ready("a");
+    assert!(matches!(
+        sim.snap().phase,
+        Phase::Waiting { resume: true, .. }
+    ));
+
+    let outs = sim.event(Event::Disconnect { member: "b".into() });
+    assert_eq!(states(&outs), 1);
+    assert_eq!(
+        sim.room.member("b").unwrap().conn,
+        Conn::Away { since: sim.now }
+    );
+    assert_eq!(sim.snap().phase, Phase::Playing);
+}
+
+#[test]
+fn disconnect_that_does_not_pass_the_gate_still_bumps() {
+    let mut sim = Sim::paused_with(&["a", "b", "c"]);
+    sim.seek("a", 1_000);
+    sim.ready("a");
+    let rev = sim.rev();
+    let outs = sim.event(Event::Disconnect { member: "b".into() });
+    assert_eq!(states(&outs), 1);
+    assert_eq!(sim.rev(), rev + 1);
+    // a stayed ready across the bump; only c is outstanding.
+    assert_eq!(sim.snap().waiting_on, vec!["c".to_string()]);
+    assert!(sim
+        .event(Event::Disconnect { member: "b".into() })
+        .is_empty());
+}
+
+#[test]
+fn reconnect_rejoins_through_joining() {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    sim.event(Event::Disconnect { member: "b".into() });
+    sim.join("b");
+    let m = sim.room.member("b").unwrap();
+    assert_eq!(
+        (m.conn, m.gate, m.ready_rev),
+        (Conn::Connected, Gate::Joining, None)
+    );
+    sim.ready("b");
+    assert_eq!(sim.room.member("b").unwrap().gate, Gate::Normal);
+}
+
+#[test]
+fn unknown_members_are_ignored() {
+    let mut sim = Sim::paused_with(&["a"]);
+    let rev = sim.rev();
+    assert!(sim.play("zed").is_empty());
+    assert!(sim.seek("zed", 5).is_empty());
+    assert!(sim
+        .event(Event::Disconnect {
+            member: "zed".into()
+        })
+        .is_empty());
+    sim.rtt("zed", 5);
+    assert_eq!(sim.rev(), rev);
+}
+
+#[test]
+fn rtt_changes_no_rev() {
+    let mut sim = Sim::paused_with(&["a"]);
+    let rev = sim.rev();
+    sim.rtt("a", 250);
+    assert_eq!(sim.rev(), rev);
+    assert_eq!(
+        sim.room.member("a").unwrap().rtt,
+        Duration(250 * MILLISECOND.0)
+    );
+}
+
+#[test]
+fn seeks_within_the_debounce_merge() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.seek("a", 10_000);
+    let first = sim.snap();
+    sim.advance(100);
+    let outs = sim.seek("b", 20_000);
+    assert_eq!(states(&outs), 1);
+    let s = sim.snap();
+    assert_eq!(s.position_ms, 20_000);
+    assert_eq!(s.rev, first.rev + 1);
+    assert_eq!(s.phase, first.phase);
+}
+
+#[test]
+fn merged_seek_clears_ready_flags() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.seek("a", 10_000);
+    sim.ready("a");
+    sim.advance(100);
+    sim.seek("a", 20_000);
+    assert_eq!(
+        sim.snap().waiting_on,
+        vec!["a".to_string(), "b".to_string()]
+    );
+}
+
+#[test]
+fn seeks_apart_restart_the_deadline() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.seek("a", 10_000);
+    let first = sim.snap().phase;
+    sim.advance(300);
+    sim.seek("a", 20_000);
+    let second = sim.snap().phase;
+    match (first, second) {
+        (Phase::Waiting { deadline: d1, .. }, Phase::Waiting { deadline: d2, .. }) => {
+            assert_eq!(d2.0 - d1.0, 300);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn merged_seek_keeps_the_first_deadline() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.seek("a", 10_000);
+    let first = sim.snap().phase;
+    sim.advance(100);
+    sim.seek("a", 20_000);
+    assert_eq!(sim.snap().phase, first);
+}
+
+#[test]
+fn seek_while_paused_keeps_resume_false() {
+    let mut sim = Sim::paused_with(&["a"]);
+    sim.seek("a", 3_000);
+    assert!(matches!(
+        sim.snap().phase,
+        Phase::Waiting { resume: false, .. }
+    ));
+    sim.ready("a");
+    assert_eq!(sim.snap().phase, Phase::Paused);
+    assert_eq!(sim.pos(), 3_000);
+}
+
+fn pile_up() -> Sim {
+    let mut sim = Sim::playing_with(&["a", "b", "c", "d"]);
+    // Every member saw the Playing rev.
+    let seen = sim.rev();
+    let before = sim.room.position_at(sim.now);
+    let outs = sim.cmd(
+        "a",
+        Command::Pause {
+            seen_rev: seen,
+            position_ms: None,
+        },
+    );
+    assert_eq!(states(&outs), 1);
+    assert_eq!(sim.rev(), seen + 1);
+    assert_eq!(sim.pos(), before);
+    for (dt, m) in [(100, "b"), (100, "c")] {
+        sim.advance(dt);
+        let outs = sim.cmd(
+            m,
+            Command::Pause {
+                seen_rev: seen,
+                position_ms: None,
+            },
+        );
+        assert!(outs.is_empty(), "{m}");
+    }
+    assert_eq!(sim.rev(), seen + 1);
+    assert_eq!(sim.snap().phase, Phase::Paused);
+    sim
+}
+
+#[test]
+fn pause_pile_up_is_one_pause() {
+    let sim = pile_up();
+    assert_eq!(sim.snap().phase, Phase::Paused);
+}
+
+#[test]
+fn pile_up_play_from_another_member_is_resynced() {
+    let mut sim = pile_up();
+    sim.advance(600); // 800 ms after the pause
+    let outs = sim.cmd(
+        "d",
+        Command::Play {
+            seen_rev: sim.rev() - 1,
+        },
+    );
+    assert_eq!(outs, vec![Out::Resync { member: "d".into() }]);
+    assert_eq!(sim.snap().phase, Phase::Paused);
+}
+
+#[test]
+fn pauser_may_undo_at_once() {
+    let mut sim = pile_up();
+    sim.advance(300); // 500 ms after the pause
+    let outs = sim.play("a");
+    assert_eq!(states(&outs), 1);
+    assert!(matches!(
+        sim.snap().phase,
+        Phase::Waiting { resume: true, .. }
+    ));
+}
+
+#[test]
+fn pauser_with_a_stale_rev_is_resynced() {
+    let mut sim = pile_up();
+    sim.advance(300);
+    let outs = sim.cmd(
+        "a",
+        Command::Play {
+            seen_rev: sim.rev() - 1,
+        },
+    );
+    assert_eq!(outs, vec![Out::Resync { member: "a".into() }]);
+}
+
+#[test]
+fn other_member_may_play_after_the_debounce() {
+    let mut sim = pile_up();
+    sim.advance(1_300); // 1.5 s after the pause
+    let outs = sim.cmd(
+        "d",
+        Command::Play {
+            seen_rev: sim.rev() - 1,
+        },
+    );
+    assert_eq!(states(&outs), 1);
+}
+
+#[test]
+fn host_control_rejects_other_members() {
+    let mut sim = Sim::with(
+        Settings {
+            control: Control::Host,
+            ..Settings::default()
+        },
+        0,
+    );
+    sim.join("a");
+    sim.join("b");
+    sim.ready("a");
+    sim.ready("b");
+    let before = sim.snap();
+    for c in [
+        Command::Play {
+            seen_rev: before.rev,
+        },
+        Command::Pause {
+            seen_rev: before.rev,
+            position_ms: None,
+        },
+        Command::Seek { position_ms: 5_000 },
+    ] {
+        let outs = sim.cmd("b", c);
+        assert_eq!(
+            outs,
+            vec![Out::Error {
+                member: "b".into(),
+                code: "not_allowed"
+            }]
+        );
+    }
+    assert_eq!(sim.snap(), before);
+
+    let outs = sim.play("a");
+    assert_eq!(states(&outs), 1);
+    assert_eq!(sim.snap().phase, Phase::Playing);
+}
+
+#[test]
+fn acting_host_may_control() {
+    let mut sim = Sim::with(
+        Settings {
+            control: Control::Host,
+            ..Settings::default()
+        },
+        0,
+    );
+    sim.join("a");
+    sim.join("b");
+    sim.ready("a");
+    sim.ready("b");
+    sim.room.acting_host = Some("b".into());
+    assert_eq!(states(&sim.play("b")), 1);
+}
+
+#[test]
+fn pause_clears_ready_and_play_waits_again() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.pause("a");
+    assert_eq!(sim.snap().phase, Phase::Paused);
+    assert!(sim.room.member("a").unwrap().ready_rev.is_none());
+    assert!(sim.room.member("b").unwrap().ready_rev.is_none());
+
+    sim.advance(2_000);
+    sim.play("b");
+    let s = sim.snap();
+    assert!(matches!(s.phase, Phase::Waiting { resume: true, .. }));
+    assert_eq!(s.waiting_on, vec!["a".to_string(), "b".to_string()]);
+    sim.ready("a");
+    assert!(matches!(sim.snap().phase, Phase::Waiting { .. }));
+    sim.ready("b");
+    assert_eq!(sim.snap().phase, Phase::Playing);
+}
+
+#[test]
+fn pause_projects_the_position() {
+    let mut sim = Sim::playing_with(&["a"]);
+    let anchor = sim.snap().anchor;
+    let start = sim.pos();
+    sim.advance(3_000);
+    sim.pause("a");
+    assert_eq!(sim.pos(), start + (sim.now.0 - anchor.0));
+}
+
+#[test]
+fn play_and_pause_while_waiting_toggle_resume() {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    sim.seek("a", 1_000);
+    // b is not ready: Waiting{resume false}.
+    sim.ready("a");
+    sim.play("a");
+    assert!(matches!(
+        sim.snap().phase,
+        Phase::Waiting { resume: true, .. }
+    ));
+    assert!(sim.play("a").is_empty());
+    sim.advance(2_000);
+    sim.pause("a");
+    assert!(matches!(
+        sim.snap().phase,
+        Phase::Waiting { resume: false, .. }
+    ));
+    assert!(sim.pause("a").is_empty());
+    sim.ready("b");
+    assert_eq!(sim.snap().phase, Phase::Paused);
+}
+
+#[test]
+fn play_from_waiting_passes_when_everyone_is_already_ready() {
+    // Seek while paused, everyone ready except nobody: the gate is vacuous.
+    let mut sim = Sim::paused_with(&["a"]);
+    sim.seek("a", 1_000);
+    sim.ready("a"); // gate passes -> Paused again
+    assert_eq!(sim.snap().phase, Phase::Paused);
+}
+
+#[test]
+fn ended_ignores_play_pause_and_seek() {
+    // Ended is only reachable by construction here: the test module reaches
+    // into the private field.
+    let mut sim = Sim::paused_with(&["a"]);
+    sim.room.phase = Phase::Ended;
+    let rev = sim.rev();
+    assert!(sim.play("a").is_empty());
+    assert!(sim.pause("a").is_empty());
+    assert!(sim.seek("a", 1_000).is_empty());
+    assert!(sim.ready("a").is_empty());
+    assert_eq!(sim.rev(), rev);
+    assert_eq!(sim.room.next_wake(), None);
+}
+
+#[test]
+fn last_snapshot_matches_snapshot() {
+    let mut sim = Sim::new();
+    let outs = sim.join("a");
+    assert_eq!(last_snapshot(&outs), Some(sim.snap()));
+}
