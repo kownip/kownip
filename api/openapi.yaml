@@ -187,9 +187,9 @@ paths:
             text/plain:
               schema: { type: string }
               example: |
-                # HELP moss_http_requests_in_flight HTTP requests being served.
-                # TYPE moss_http_requests_in_flight gauge
-                moss_http_requests_in_flight 1
+                # HELP kownip_http_requests_in_flight HTTP requests being served.
+                # TYPE kownip_http_requests_in_flight gauge
+                kownip_http_requests_in_flight 1
   /api/v1/admin/dashboard:
     get:
       operationId: getDashboard
