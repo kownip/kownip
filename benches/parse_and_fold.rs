@@ -19,6 +19,15 @@ fn main() {
     time("scan::parse_movie", 100_000, || {
         black_box(moss::scan::parse_movie(black_box(path)));
     });
+    for name in [
+        "The.Show.S01E05.2160p.AMZN.WEB-DL.DDP5.1.HDR.H.265-GRP",
+        "Blade.Runner.2049.2017.2160p.UHD.BluRay.REMUX.HDR.HEVC.Atmos-EPSiLON",
+        "[SubsPlease] Frieren - 05 (1080p) [ABCD1234].mkv",
+    ] {
+        time("release::parse", 100_000, || {
+            black_box(moss::release::parse(black_box(name)));
+        });
+    }
     time("search::normalize::fold", 100_000, || {
         black_box(moss::search::normalize::fold(black_box(
             "Amélie – Le Fabuleux Destin",

@@ -1,0 +1,160 @@
+{"name":"The.Matrix.1999.1080p.BluRay.x264-GRP","expect":{"title":"The Matrix","year":1999,"quality":"Bluray-1080p","codec":"h264","group":"GRP","seasons":[],"episodes":[]}}
+{"name":"Blade.Runner.2049.2017.2160p.UHD.BluRay.REMUX.HDR.HEVC.Atmos-EPSiLON","expect":{"title":"Blade Runner 2049","year":2017,"quality":"Remux-2160p","hdr":["hdr10"],"audio":["atmos"],"group":"EPSiLON"}}
+{"name":"1917.2019.1080p.WEB-DL.DD5.1.H264-FGT","expect":{"title":"1917","year":2019,"quality":"WEBDL-1080p","audio":["ac3"],"channels":"5.1","group":"FGT"}}
+{"name":"2001.A.Space.Odyssey.1968.2160p.UHD.BluRay.x265-GRP","expect":{"title":"2001 A Space Odyssey","year":1968,"quality":"Bluray-2160p"}}
+{"name":"2012.2009.720p.BluRay.x264-SiNNERS","expect":{"title":"2012","year":2009,"quality":"Bluray-720p","group":"SiNNERS"}}
+{"name":"Nosferatu.1922.REMASTERED.1080p.BluRay.x264-GRP","expect":{"title":"Nosferatu","year":1922,"edition":"REMASTERED","quality":"Bluray-1080p"}}
+{"name":"Alien.1979.Directors.Cut.1080p.BluRay.x264-GRP","expect":{"title":"Alien","year":1979,"edition":"Directors Cut"}}
+{"name":"Alien.Directors.Cut.1979.1080p.BluRay.x264-GRP","expect":{"title":"Alien","year":1979,"edition":"Directors Cut"}}
+{"name":"Apocalypse.Now.Redux.1979.1080p.BluRay.x264-GRP","expect":{"title":"Apocalypse Now","year":1979,"edition":"Redux"}}
+{"name":"Movie.Title.2010.Extended.Cut.2160p.BluRay.x265-GRP","expect":{"title":"Movie Title","year":2010,"edition":"Extended Cut"}}
+{"name":"Movie.Title.2010.IMAX.2160p.WEB-DL.DDP5.1.H.265-GRP","expect":{"title":"Movie Title","edition":"IMAX","quality":"WEBDL-2160p"}}
+{"name":"Amelie.2001.FRENCH.1080p.BluRay.x264-GRP","expect":{"title":"Amelie","year":2001,"languages":["French"]}}
+{"name":"The.French.Connection.1971.1080p.BluRay.x264-GRP","expect":{"title":"The French Connection","year":1971,"languages":[]}}
+{"name":"Le.Fabuleux.Destin.d.Amelie.Poulain.2001.TRUEFRENCH.720p.BluRay.x264-GRP","expect":{"year":2001,"languages":["French"],"quality":"Bluray-720p"}}
+{"name":"Movie.2010.MULTi.1080p.BluRay.x264-GRP","expect":{"title":"Movie","multi":true}}
+{"name":"Die.Hard.1988.German.DL.1080p.BluRay.x264-GRP","expect":{"title":"Die Hard","languages":["German"],"group":"GRP"}}
+{"name":"Movie.2024.CAM.x264-GRP","expect":{"title":"Movie","year":2024,"quality":"CAM"}}
+{"name":"Movie.2024.HDCAM.x264-GRP","expect":{"quality":"CAM"}}
+{"name":"Movie.2024.TS.XviD-GRP","expect":{"title":"Movie","quality":"TELESYNC","codec":"xvid"}}
+{"name":"Movie.2024.HDTS.x264-GRP","expect":{"quality":"TELESYNC"}}
+{"name":"Movie.2024.TC.XviD-GRP","expect":{"quality":"TELECINE"}}
+{"name":"Movie.2024.DVDSCR.XviD-GRP","expect":{"quality":"DVDSCR"}}
+{"name":"Movie.2024.R5.XviD-GRP","expect":{"quality":"REGIONAL"}}
+{"name":"Movie.2024.WORKPRINT.XviD-GRP","expect":{"quality":"WORKPRINT"}}
+{"name":"Movie.2010.DVDRip.XviD-GRP","expect":{"quality":"DVD","codec":"xvid"}}
+{"name":"Movie.2010.PAL.DVDR-GRP","expect":{"quality":"DVD-R"}}
+{"name":"Movie.2010.NTSC.DVD9-GRP","expect":{"quality":"DVD-R"}}
+{"name":"Movie.2010.COMPLETE.BLURAY-GRP","expect":{"title":"Movie","quality":"BR-DISK"}}
+{"name":"Movie.2010.COMPLETE.UHD.BLURAY-GRP","expect":{"quality":"BR-DISK"}}
+{"name":"Movie.2010.BD50.1080p-GRP","expect":{"quality":"BR-DISK"}}
+{"name":"Movie.2010.1080p.BluRay.AVC.DTS-HD.MA.5.1-GRP","expect":{"quality":"Bluray-1080p","audio":["dts-hd"],"channels":"5.1"}}
+{"name":"Movie.2010.1080p.BluRay.REMUX.AVC.DTS-HD.MA.5.1-GRP","expect":{"quality":"Remux-1080p","codec":"h264","audio":["dts-hd"],"channels":"5.1","group":"GRP"}}
+{"name":"Movie.2010.720p.BluRay.Remux-GRP","expect":{"quality":"Bluray-720p"}}
+{"name":"Movie.2010.REMUX-GRP","expect":{"quality":"Remux-1080p"}}
+{"name":"Movie.2010.BDRip.x264-GRP","expect":{"quality":"Bluray-480p"}}
+{"name":"Movie.2010.1080p.BRRip.x264-GRP","expect":{"quality":"Bluray-1080p"}}
+{"name":"Movie.2010.2160p.WEB-DL.DDP5.1.Atmos.DV.HDR10.H.265-GRP","expect":{"quality":"WEBDL-2160p","hdr":["dv","hdr10"],"audio":["eac3","atmos"],"channels":"5.1","codec":"h265"}}
+{"name":"Movie.2010.2160p.WEB-DL.DV.HDR10+.H.265-GRP","expect":{"hdr":["dv","hdr10+"]}}
+{"name":"Movie.2010.1080p.WEBRip.x265-RARBG","expect":{"quality":"WEBRip-1080p","group":"RARBG"}}
+{"name":"Movie.2010.WEB-DL.x264-GRP","expect":{"quality":"WEBDL-480p"}}
+{"name":"Movie.2010.480p.WEB-DL.x264-GRP","expect":{"quality":"WEBDL-480p"}}
+{"name":"Movie.2010.1080i.HDTV.MPEG2-GRP","expect":{"quality":"HDTV-1080p","codec":"mpeg2"}}
+{"name":"Show.S01E01.HDTV.XviD-GRP","expect":{"quality":"SDTV"}}
+{"name":"Show.S01E01.720p.HDTV.x264-KILLERS","expect":{"title":"Show","seasons":[1],"episodes":[1],"quality":"HDTV-720p","group":"KILLERS"}}
+{"name":"Movie.2010.1080p.x264-GRP","expect":{"quality":"HDTV-1080p"}}
+{"name":"Movie.2010.x264-GRP","expect":{"quality":"SDTV"}}
+{"name":"Movie (2010) [1080p] [BluRay] [5.1] [YTS.MX]","expect":{"title":"Movie","year":2010,"quality":"Bluray-1080p","channels":"5.1"}}
+{"name":"Movie.Name.2010.1080p.BluRay.x264.HC-GRP","expect":{"title":"Movie Name","hardcoded_subs":"HC","group":"GRP"}}
+{"name":"Movie.2010.1080p.KORSUB.WEBRip.x264-GRP","expect":{"hardcoded_subs":"KORSUB","quality":"WEBRip-1080p"}}
+{"name":"Movie.2010.PROPER.1080p.BluRay.x264-GRP","expect":{"version":2,"repack":false,"real":0}}
+{"name":"Movie.2010.REPACK.1080p.BluRay.x264-GRP","expect":{"version":2,"repack":true}}
+{"name":"Movie.2010.REAL.PROPER.1080p.BluRay.x264-GRP","expect":{"version":2,"real":1}}
+{"name":"Movie.2010.REAL.REAL.PROPER.1080p.BluRay.x264-GRP","expect":{"real":2}}
+{"name":"Movie.Real.Steel.2011.1080p.BluRay.x264-GRP","expect":{"real":0,"title":"Movie Real Steel"}}
+{"name":"The Matrix (1999) {imdb-tt0133093} [Bluray-1080p]","expect":{"title":"The Matrix","year":1999,"imdb":"tt0133093","quality":"Bluray-1080p"}}
+{"name":"The Matrix (1999) {tmdb-603}","expect":{"title":"The Matrix","year":1999,"tmdb":603}}
+{"name":"Movie.AKA.Other.Movie.2010.1080p.BluRay.x264-GRP","expect":{"title":"Movie","alt_titles":["Other Movie"],"year":2010}}
+{"name":"S.W.A.T.2017.S01E01.1080p.WEB.x264-GRP","expect":{"title":"S.W.A.T","year":2017,"seasons":[1],"episodes":[1]}}
+{"name":"Marvels.Agents.of.S.H.I.E.L.D.S01E01.720p.HDTV.x264-KILLERS","expect":{"title":"Marvels Agents of S.H.I.E.L.D","seasons":[1],"episodes":[1]}}
+{"name":"Spider-Man.No.Way.Home.2021.2160p.WEB-DL.DDP5.1.HDR.HEVC-GRP","expect":{"title":"Spider-Man No Way Home","year":2021}}
+{"name":"9-1-1.S04E01.1080p.WEB.H264-GRP","expect":{"title":"9-1-1","seasons":[4],"episodes":[1]}}
+{"name":"24.S01E01.720p.BluRay.x264-GRP","expect":{"title":"24","year":null,"seasons":[1],"episodes":[1]}}
+{"name":"1923.S01E01.2160p.WEB.H265-GRP","expect":{"title":"1923","year":null,"quality":"WEBDL-2160p"}}
+{"name":"Doctor.Who.2005.S13E01.1080p.WEB.H264-GRP","expect":{"title":"Doctor Who","year":2005,"seasons":[13],"episodes":[1]}}
+{"name":"The.Office.US.S02E20.1080p.BluRay.REMUX.AVC.DTS-HD.MA.5.1-NOGRP","expect":{"title":"The Office US","quality":"Remux-1080p","group":"NOGRP"}}
+{"name":"Show.S01E01E02.720p.HDTV.x264-GRP","expect":{"seasons":[1],"episodes":[1,2]}}
+{"name":"Show.S01E01-E03.720p.HDTV.x264-GRP","expect":{"seasons":[1],"episodes":[1,2,3],"group":"GRP"}}
+{"name":"Show.S01E01-03.720p.HDTV.x264-GRP","expect":{"seasons":[1],"episodes":[1,2,3]}}
+{"name":"Show.S01E01-E02-E03.720p.HDTV.x264-GRP","expect":{"episodes":[1,2,3]}}
+{"name":"Show.1x01x02.720p.HDTV.x264-GRP","expect":{"seasons":[1],"episodes":[1,2]}}
+{"name":"Show.1x05.Episode.Title.720p.HDTV.x264-GRP","expect":{"title":"Show","seasons":[1],"episodes":[5]}}
+{"name":"Show.S01E05.Episode.5.1080p.NF.WEB-DL.DDP2.0.x264-GRP","expect":{"episodes":[5],"service":"NF","channels":"2.0"}}
+{"name":"Show.S01.1080p.BluRay.x264-GRP","expect":{"title":"Show","seasons":[1],"episodes":[],"full_season":true}}
+{"name":"Show.Season.1.1080p.WEB-DL.DDP5.1.H.264-GRP","expect":{"title":"Show","seasons":[1],"full_season":true}}
+{"name":"Show.Season.01-03.1080p.WEB-DL.H.264-GRP","expect":{"seasons":[1,2,3],"full_season":true}}
+{"name":"Show.S01-S05.COMPLETE.1080p.BluRay.x264-GRP","expect":{"title":"Show","seasons":[1,2,3,4,5],"complete":true}}
+{"name":"Show.S01-05.1080p.BluRay.x264-GRP","expect":{"seasons":[1,2,3,4,5]}}
+{"name":"Show.S01.S02.1080p.BluRay.x264-GRP","expect":{"seasons":[1,2]}}
+{"name":"Show Seasons 1 to 3 1080p BluRay x264-GRP","expect":{"title":"Show","seasons":[1,2,3]}}
+{"name":"Show.Complete.Series.1080p.BluRay.x264-GRP","expect":{"title":"Show","complete":true,"seasons":[]}}
+{"name":"Show.2019.S01.COMPLETE.2160p.NF.WEB-DL.DDP5.1.H.265-GRP","expect":{"title":"Show","year":2019,"seasons":[1],"full_season":true,"complete":true}}
+{"name":"Show.S01E01-E10.1080p.WEB.h264-GRP","expect":{"episodes":[1,2,3,4,5,6,7,8,9,10]}}
+{"name":"Show.S00E01.Special.720p.WEB.h264-GRP","expect":{"seasons":[0],"episodes":[1]}}
+{"name":"Show (2019) S01E01 1080p WEB H264-GRP","expect":{"title":"Show","year":2019,"seasons":[1],"episodes":[1],"group":"GRP"}}
+{"name":"Show_S01E01_1080p_WEB_H264-GRP","expect":{"title":"Show","seasons":[1],"episodes":[1],"quality":"WEBDL-1080p"}}
+{"name":"Show - S01E01 - Episode Title [1080p WEB-DL]","expect":{"title":"Show","seasons":[1],"episodes":[1],"quality":"WEBDL-1080p"}}
+{"name":"Show.S2024E05.1080p.WEB.h264-GRP","expect":{"seasons":[2024],"episodes":[5]}}
+{"name":"Supernatural.S08.13.Everybody.Hates.Hitler.1080p.BluRay.x264-GRP","expect":{"seasons":[8],"episodes":[13]}}
+{"name":"The.Daily.Show.2024.05.12.Guest.Name.720p.WEB.h264-GRP","expect":{"title":"The Daily Show","air_date":"2024-05-12","year":null}}
+{"name":"WWE.Raw.2024-01-15.720p.WEB.h264-GRP","expect":{"title":"WWE Raw","air_date":"2024-01-15"}}
+{"name":"Show.12.05.2024.720p.WEB.h264-GRP","expect":{"title":"Show","air_date":"2024-05-12"}}
+{"name":"[SubsPlease] Frieren - 05 (1080p) [ABCD1234].mkv","expect":{"title":"Frieren","absolute":[5],"group":"SubsPlease","resolution":1080,"extension":"mkv"}}
+{"name":"[HorribleSubs] One Piece - 1071 [1080p].mkv","expect":{"title":"One Piece","absolute":[1071],"group":"HorribleSubs"}}
+{"name":"[Group] Some Show - 05v2 [720p]","expect":{"title":"Some Show","absolute":[5],"version":2}}
+{"name":"[Judas] Bleach - 251","expect":{"title":"Bleach","absolute":[251],"group":"Judas"}}
+{"name":"[Reaktor].Death.Note-E36.[1080p][x265][10-bit][Dual-Audio]","expect":{"title":"Death Note","absolute":[36],"dual":true,"bit_depth":10,"group":"Reaktor"}}
+{"name":"[Pookie] Haikyuu!! S3 - 04 [BD 1920x1080 x264 FLAC]","expect":{"seasons":[3],"episodes":[4],"quality":"Bluray-1080p"}}
+{"name":"[Cleo]Dr.Stone-13.Dual.Audio.10bit.BD1080p.x265","expect":{"absolute":[13],"quality":"Bluray-1080p","group":"Cleo"}}
+{"name":"[Erai-raws] Tensei Shitara Slime Datta Ken 4th Season - 12 [1080p CR WEB-DL AVC AAC][MultiSub][8553AB2E]","expect":{"title":"Tensei Shitara Slime Datta Ken 4th Season","absolute":[12],"service":"CR","quality":"WEBDL-1080p","group":"Erai-raws"}}
+{"name":"【字幕组】Show - 01 [1080p]","expect":{"title":"Show","absolute":[1],"group":"字幕组"}}
+{"name":"Show.S01E05.2160p.HMAX.WEB-DL.DDP5.1.H.265-WADU","expect":{"service":"MAX","quality":"WEBDL-2160p","group":"WADU"}}
+{"name":"Show.S01E01.1080p.WEB.h264-EDITH","expect":{"group":"EDITH","quality":"WEBDL-1080p"}}
+{"name":"Show.S01E01.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb-WhiteRev","expect":{"group":"NTb"}}
+{"name":"Show.S01E01.1080p.WEB.x264-GRP-Obfuscated","expect":{"group":"GRP"}}
+{"name":"Show.S01E01.1080p.WEB.x264-GRP[rarbg]","expect":{"group":"GRP"}}
+{"name":"Show.S01E16.1080p.Viki.WEB-DL.AAC2.0.H.264-unco@AvistaZ","expect":{"group":"unco"}}
+{"name":"Show.S01E01.1080p.WEB-DL","expect":{"group":null,"quality":"WEBDL-1080p"}}
+{"name":"Show.S01E01.720p.HDTV.x264","expect":{"group":null}}
+{"name":"Show.S01E01.1080p.BluRay.DTS-HD","expect":{"group":null,"audio":["dts-hd"]}}
+{"name":"Show.S01E50.1080p.10bit.x264.FLAC.2.0-[Vodes]","expect":{"group":"Vodes","audio":["flac"],"channels":"2.0"}}
+{"name":"Friends.S09E12.1080p.Bluray.5.1.x265-LION[UTR].mkv","expect":{"group":"UTR","channels":"5.1"}}
+{"name":"Movie.2010.1080p.BluRay.x264-E.N.D","expect":{"group":"E.N.D"}}
+{"name":"Show.S01E01.1080p.WEB.H264-GRP.REPACK","expect":{"group":"GRP","repack":true}}
+{"name":"Show.S01E01.GERMAN.DL.720p.WEB.x264-GRP","expect":{"languages":["German"],"title":"Show"}}
+{"name":"The.Big.Bang.Theory.S06E02.iTALiAN.MULTi.1080p.WEB.x264-GRP","expect":{"languages":["Italian"],"multi":true}}
+{"name":"bTN-462H.LD-BEW.p0801.10E10S.lybonrehC","expect":{"title":"Chernobyl","seasons":[1],"episodes":[1],"quality":"WEBDL-1080p","group":"NTb"}}
+{"name":"","expect":{"junk":"Empty"}}
+{"name":"....---___","expect":{"junk":"Empty"}}
+{"name":".mkv","expect":{"junk":"Empty"}}
+{"name":"a3f5b9c2d4e6f8a1b3c5d7e9f1a2b3c4","expect":{"junk":"Obfuscated"}}
+{"name":"w9rL3wLn3D9cAPSC6hkB80657C3unYor.mkv","expect":{"junk":"Obfuscated"}}
+{"name":"Movie.2010.1080p yEnc password protected","expect":{"junk":"Password"}}
+{"name":"/mnt/media/tv/Show/Season 1/Show.S01E01.1080p.WEB.h264-GRP.mkv","expect":{"title":"Show","seasons":[1],"episodes":[1],"extension":"mkv","group":"GRP"}}
+{"name":"C:\\Media\\Movies\\Movie (2010)\\Movie.2010.1080p.BluRay.x264-GRP.mkv","expect":{"title":"Movie","year":2010,"group":"GRP"}}
+{"name":"[01/20] - \"Show.S01E01.1080p.WEB.h264-GRP.mkv.001\" yEnc","expect":{"title":"Show","seasons":[1],"episodes":[1],"group":"GRP"}}
+{"name":"Show S01E07 1080p WEB H264-GRP (Alt Title, Dual-Audio) [1/9] - \"Show.S01E07.cut","expect":{"title":"Show","seasons":[1],"episodes":[7]}}
+{"name":"Show (2024) S01E05 (2160p AMZN WEB-DL H265 SDR DDP 5.1 English - HONE)","expect":{"group":"HONE","quality":"WEBDL-2160p","languages":["English"]}}
+{"name":"www.Torrenting.com - Show.S01E01.1080p.WEB.h264-GRP","expect":{"title":"Show","group":"GRP"}}
+{"name":"[LostYears] Show - S01E21 (WEB 1080p x264 AAC/EAC3) [Dual-Audio]","expect":{"title":"Show","seasons":[1],"episodes":[21],"junk":null}}
+{"name":"Amélie.2001.1080p.BluRay.x264-GRP","expect":{"title":"Amélie","year":2001}}
+{"name":"Show.Part.1.720p.HDTV.x264-GRP","expect":{"title":"Show Part 1","part":1}}
+{"name":"Show.1of6.720p.HDTV.x264-GRP","expect":{"title":"Show","part":1}}
+{"name":"Inception (2010)","expect":{"title":"Inception","year":2010,"quality":"Unknown","junk":null}}
+{"name":"Movie.2010.1080p.BluRay.TrueHD.7.1.Atmos.x264-GRP","expect":{"audio":["truehd","atmos"],"channels":"7.1"}}
+{"name":"Movie.2010.1080p.AMZN.WEB-DL.DD+5.1.H.264-GRP","expect":{"audio":["eac3"],"channels":"5.1","service":"AMZN","codec":"h264"}}
+{"name":"Movie.2010.1080p.BluRay.Hi10P.AV1.Opus-GRP","expect":{"bit_depth":10,"codec":"av1"}}
+{"name":"Movie.2010.2160p.UHD.BluRay.x265.10bit.HDR.DTS-HD.MA.7.1-GRP","expect":{"quality":"Bluray-2160p","bit_depth":10,"channels":"7.1"}}
+{"name":"Show.S01E01.1080p.DSNP.WEB-DL.DDP5.1.H.264-GRP","expect":{"service":"DSNP"}}
+{"name":"Madam.Secretary-S03E05-The.French.Revolution.[WEBDL-1080p][EAC3.5.1][h264]","expect":{"title":"Madam Secretary","seasons":[3],"episodes":[5],"quality":"WEBDL-1080p"}}
+{"name":"Show.COMPLETE.S01-S03.1080p.BluRay.x264-GRP","expect":{"title":"Show","seasons":[1,2,3],"complete":true}}
+{"name":"The.Complete.Guide.2010.1080p.BluRay.x264-GRP","expect":{"title":"The Complete Guide","year":2010}}
+{"name":"Harry.Potter.and.the.Deathly.Hallows.Part.1.2010.1080p.BluRay.x264-GRP","expect":{"title":"Harry Potter and the Deathly Hallows Part 1","year":2010}}
+{"name":"Show.S01E05a.720p.HDTV.x264-GRP","expect":{"title":"Show"}}
+{"name":"Show.S01E05.720p.HDTV.x264-GRP tt1234567","expect":{"imdb":"tt1234567","group":"GRP"}}
+{"name":"1080p.BluRay.x264-GRP","expect":{"title":"","quality":"Bluray-1080p","group":"GRP","junk":null}}
+{"name":"S01E01","expect":{"title":"","seasons":[1],"episodes":[1],"junk":null}}
+{"name":"Show","expect":{"title":"Show","quality":"Unknown","junk":null}}
+{"name":"12345678901234567890","expect":{"junk":"Obfuscated"}}
+{"name":"abc.def","expect":{"title":"abc def","junk":null}}
+{"name":"   ","expect":{"junk":"Empty"}}
+{"name":"[]()","expect":{"junk":"Empty"}}
+{"name":"Show.S01E01.1080p.WEB.h264-GRP.mkv.part01.rar","expect":{"title":"Show","group":"GRP","extension":"mkv"}}
+{"name":"Show.S01E01.1080p.WEB.h264-GRP.vol03+04.par2","expect":{"title":"Show","group":"GRP"}}
+{"name":"<TOWN><www.town.ag > Show.S01E01.720p.HDTV.x264-GRP","expect":{"title":"Show","seasons":[1],"episodes":[1]}}
+{"name":"Doctor.Who.2005-2022.S02E05.540p.iP.WEB-DL.AAC2.0.x264-GRP","expect":{"title":"Doctor Who","year":2005,"quality":"WEBDL-480p","service":"iP"}}
+{"name":"Band.of.Brothers.2001.E05.Crossroads.720p.BluRay.x264-GRP","expect":{"title":"Band of Brothers","year":2001,"seasons":[1],"episodes":[5]}}
+{"name":"Game.of.Thrones.Complete.Season.1-6.1080p.x265","expect":{"title":"Game of Thrones","seasons":[1,2,3,4,5,6],"complete":true}}
+{"name":"Band of Brothers (2001) - S01E06 - Bastogne (1080p BluRay x265 afm72)","expect":{"group":"afm72","quality":"Bluray-1080p"}}
+{"name":"Chernobyl (2019) S01 EP05.mkv","expect":{"seasons":[1],"episodes":[5],"quality":"HDTV-720p"}}
+{"name":"The.Sopranos.S05.COMPLETE.German.English.1999-2007.DVDRiP.XviD-XC [09/22] - \"Sopranos.S05E09.Altes.Le","expect":{"title":"The Sopranos","seasons":[5],"quality":"DVD","group":"XC"}}

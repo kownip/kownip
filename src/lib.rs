@@ -25,6 +25,7 @@ pub mod admin;
 pub mod app;
 pub mod catalog;
 pub mod metadata;
+pub mod release;
 pub mod scan;
 pub mod search;
 pub mod server;
