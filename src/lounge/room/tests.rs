@@ -56,6 +56,7 @@ impl Sim {
             user_id: user_id.into(),
             name: member.into(),
             caps: Caps { rate: true },
+            own_access: true,
         })
     }
 
@@ -137,6 +138,10 @@ fn states(outs: &[Out]) -> usize {
     outs.iter().filter(|o| matches!(o, Out::State(_))).count()
 }
 
+fn members_outs(outs: &[Out]) -> usize {
+    outs.iter().filter(|o| matches!(o, Out::Members(_))).count()
+}
+
 #[test]
 fn new_room_waits_then_host_ready_pauses() {
     let mut sim = Sim::new();
@@ -153,8 +158,9 @@ fn new_room_waits_then_host_ready_pauses() {
     assert_eq!(sim.room.next_wake(), Some(Timestamp(T0 + 5_000)));
 
     let outs = sim.join("a");
-    assert_eq!(states(&outs), 1);
-    assert_eq!(sim.rev(), 2);
+    assert_eq!(states(&outs), 0);
+    assert_eq!(members_outs(&outs), 1);
+    assert_eq!(sim.rev(), 1);
     assert_eq!(sim.room.member("a").unwrap().gate, Gate::Joining);
     assert_eq!(
         sim.snap().phase,
@@ -166,6 +172,7 @@ fn new_room_waits_then_host_ready_pauses() {
 
     let outs = sim.ready("a");
     assert_eq!(states(&outs), 1);
+    assert_eq!(members_outs(&outs), 1);
     assert_eq!(sim.room.member("a").unwrap().gate, Gate::Normal);
     assert_eq!(sim.snap().phase, Phase::Paused);
     assert_eq!(sim.room.next_wake(), None);
@@ -356,14 +363,16 @@ fn away_member_does_not_block_the_gate() {
 }
 
 #[test]
-fn disconnect_that_does_not_pass_the_gate_still_bumps() {
+fn disconnect_that_does_not_pass_the_gate_keeps_the_rev() {
     let mut sim = Sim::paused_with(&["a", "b", "c"]);
     sim.seek("a", 1_000);
     sim.ready("a");
     let rev = sim.rev();
     let outs = sim.event(Event::Disconnect { member: "b".into() });
+    // waiting_on shrank: the same rev, a new state, and a member change.
     assert_eq!(states(&outs), 1);
-    assert_eq!(sim.rev(), rev + 1);
+    assert_eq!(members_outs(&outs), 1);
+    assert_eq!(sim.rev(), rev);
     // a stayed ready across the bump; only c is outstanding.
     assert_eq!(sim.snap().waiting_on, vec!["c".to_string()]);
     assert!(sim
@@ -703,6 +712,62 @@ fn ended_ignores_play_pause_and_seek() {
 #[test]
 fn last_snapshot_matches_snapshot() {
     let mut sim = Sim::new();
-    let outs = sim.join("a");
+    sim.join("a");
+    let outs = sim.ready("a");
     assert_eq!(last_snapshot(&outs), Some(sim.snap()));
+}
+
+#[test]
+fn join_changes_members_not_the_revision() {
+    let mut sim = Sim::paused_with(&["a"]);
+    let rev = sim.rev();
+    let outs = sim.join("b");
+    assert_eq!(states(&outs), 0);
+    assert_eq!(members_outs(&outs), 1);
+    assert_eq!(sim.rev(), rev);
+    match &outs[0] {
+        Out::Members(v) => {
+            assert_eq!(v.len(), 2);
+            assert_eq!(v[1].id, "b");
+            assert_eq!(v[1].gate, Gate::Joining);
+            assert!(v[1].connected && v[1].own_access && !v[1].stalled);
+        }
+        o => panic!("{o:?}"),
+    }
+}
+
+#[test]
+fn promotion_emits_members_and_no_state_when_waiting_on_is_unchanged() {
+    let mut sim = Sim::paused_with(&["a"]);
+    sim.join("b");
+    let rev = sim.rev();
+    let outs = sim.ready("b");
+    assert_eq!(states(&outs), 0);
+    assert_eq!(members_outs(&outs), 1);
+    assert_eq!(sim.rev(), rev);
+    assert_eq!(sim.room.member("b").unwrap().gate, Gate::Normal);
+}
+
+#[test]
+fn promotion_during_a_gate_adds_no_state_when_waiting_on_is_the_same() {
+    let mut sim = Sim::paused_with(&["a"]);
+    sim.seek("a", 1_000);
+    sim.join("b");
+    let outs = sim.ready("b");
+    // b was not in the gate as Joining and is ready as Normal: waiting_on
+    // stays [a].
+    assert_eq!(members_outs(&outs), 1);
+    assert_eq!(states(&outs), 0);
+    assert_eq!(sim.snap().waiting_on, vec!["a".to_string()]);
+}
+
+#[test]
+fn members_are_listed_by_join_order_then_id() {
+    let mut sim = Sim::new();
+    sim.join("b");
+    sim.join("a");
+    sim.advance(10);
+    sim.join("c");
+    let ids: Vec<_> = sim.room.member_views().into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, vec!["a", "b", "c"]);
 }

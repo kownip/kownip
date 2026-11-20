@@ -155,6 +155,30 @@ pub struct Member {
     pub ready_rev: Option<u64>,
     /// When the member joined.
     pub joined_at: Timestamp,
+    /// The member can access the item through their own library grants
+    /// (not a room pass).
+    pub own_access: bool,
+    /// When the member's current stall started.
+    pub stalled_since: Option<Timestamp>,
+}
+
+/// A member as listed to the room.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberView {
+    /// Connection id.
+    pub id: MemberId,
+    /// Account id.
+    pub user_id: UserId,
+    /// Display name.
+    pub name: String,
+    /// Whether a device is connected.
+    pub connected: bool,
+    /// Gate state.
+    pub gate: Gate,
+    /// Whether the member is stalled now.
+    pub stalled: bool,
+    /// Whether the member has their own access to the item.
+    pub own_access: bool,
 }
 
 /// What a room starts from.
@@ -220,6 +244,8 @@ pub enum Event {
         name: String,
         /// Player capabilities.
         caps: Caps,
+        /// The member can access the item through their own grants.
+        own_access: bool,
     },
     /// A member's connection dropped.
     Disconnect {
@@ -276,6 +302,8 @@ pub struct Snapshot {
 pub enum Out {
     /// Broadcast a new state.
     State(Snapshot),
+    /// Broadcast the member list.
+    Members(Vec<MemberView>),
     /// Send the current state to one member only.
     Resync {
         /// Recipient.
@@ -352,15 +380,33 @@ impl Room {
         }
     }
 
-    /// Applies one event and returns what to send.
+    /// Applies one event and returns what to send: any direct replies, then
+    /// `State` when the snapshot changed, then `Members` when the member
+    /// list changed.
     pub fn handle(&mut self, now: Timestamp, event: Event) -> Vec<Out> {
+        let before = self.snapshot();
+        let before_members = self.member_views();
+        let mut outs = self.apply(now, event);
+        let after = self.snapshot();
+        if after != before {
+            outs.push(Out::State(after));
+        }
+        let members = self.member_views();
+        if members != before_members {
+            outs.push(Out::Members(members));
+        }
+        outs
+    }
+
+    fn apply(&mut self, now: Timestamp, event: Event) -> Vec<Out> {
         match event {
             Event::Join {
                 member,
                 user_id,
                 name,
                 caps,
-            } => self.join(now, member, user_id, name, caps),
+                own_access,
+            } => self.join(now, member, user_id, name, caps, own_access),
             Event::Disconnect { member } => self.disconnect(now, &member),
             Event::Rtt { member, rtt } => {
                 if let Some(m) = self.members.get_mut(&member) {
@@ -433,16 +479,29 @@ impl Room {
         }
     }
 
+    /// The members, by join order.
+    pub fn member_views(&self) -> Vec<MemberView> {
+        let mut list: Vec<&Member> = self.members.values().collect();
+        list.sort_by(|a, b| (a.joined_at.0, &a.id).cmp(&(b.joined_at.0, &b.id)));
+        list.into_iter()
+            .map(|m| MemberView {
+                id: m.id.clone(),
+                user_id: m.user_id.clone(),
+                name: m.name.clone(),
+                connected: m.conn == Conn::Connected,
+                gate: m.gate,
+                stalled: m.stalled_since.is_some(),
+                own_access: m.own_access,
+            })
+            .collect()
+    }
+
     /// A member by id.
     pub fn member(&self, id: &str) -> Option<&Member> {
         self.members.get(id)
     }
 
     // ---- helpers ----
-
-    fn state(&self) -> Vec<Out> {
-        vec![Out::State(self.snapshot())]
-    }
 
     fn gate_members(&self) -> impl Iterator<Item = &Member> {
         self.members
@@ -541,6 +600,7 @@ impl Room {
         user_id: UserId,
         name: String,
         caps: Caps,
+        own_access: bool,
     ) -> Vec<Out> {
         match self.members.get_mut(&id) {
             Some(m) => {
@@ -549,6 +609,8 @@ impl Room {
                 m.ready_rev = None;
                 m.name = name;
                 m.caps = caps;
+                m.own_access = own_access;
+                m.stalled_since = None;
             }
             None => {
                 self.members.insert(
@@ -563,12 +625,13 @@ impl Room {
                         gate: Gate::Joining,
                         ready_rev: None,
                         joined_at: now,
+                        own_access,
+                        stalled_since: None,
                     },
                 );
             }
         }
-        self.bump(true);
-        self.state()
+        Vec::new()
     }
 
     fn disconnect(&mut self, now: Timestamp, id: &str) -> Vec<Out> {
@@ -578,10 +641,8 @@ impl Room {
         }
         if matches!(self.phase, Phase::Waiting { .. }) && self.gate_satisfied() {
             self.pass_gate(now);
-        } else {
-            self.bump(true);
         }
-        self.state()
+        Vec::new()
     }
 
     fn ready(&mut self, now: Timestamp, id: &str, rev: u64, position_ms: i64) -> Vec<Out> {
@@ -595,22 +656,16 @@ impl Room {
         let Some(m) = self.members.get_mut(id) else {
             return Vec::new();
         };
-        let newly = m.ready_rev != Some(current);
         m.ready_rev = Some(current);
-        let promoted = m.gate == Gate::Joining;
-        if promoted {
+        if m.gate == Gate::Joining {
             m.gate = Gate::Normal;
         }
+        // A smaller waiting_on alone does not bump the rev, so in-flight
+        // Readys stay valid.
         if matches!(self.phase, Phase::Waiting { .. }) && self.gate_satisfied() {
             self.pass_gate(now);
-        } else if promoted {
-            self.bump(true);
-        } else if newly && matches!(self.phase, Phase::Waiting { .. }) {
-            // waiting_on shrank; no rev bump so in-flight Readys stay valid.
-        } else {
-            return Vec::new();
         }
-        self.state()
+        Vec::new()
     }
 
     fn tick(&mut self, now: Timestamp) -> Vec<Out> {
@@ -627,7 +682,7 @@ impl Room {
             }
         }
         self.pass_gate(now);
-        self.state()
+        Vec::new()
     }
 
     fn play(&mut self, now: Timestamp, member: &str, seen_rev: u64) -> Vec<Out> {
@@ -673,7 +728,7 @@ impl Room {
             _ => return Vec::new(),
         }
         self.record_toggle(now, member, true);
-        self.state()
+        Vec::new()
     }
 
     fn pause(&mut self, now: Timestamp, member: &str, seen_rev: u64) -> Vec<Out> {
@@ -706,7 +761,7 @@ impl Room {
             _ => return Vec::new(),
         }
         self.record_toggle(now, member, false);
-        self.state()
+        Vec::new()
     }
 
     fn seek(&mut self, now: Timestamp, position_ms: i64) -> Vec<Out> {
@@ -732,7 +787,7 @@ impl Room {
         self.position_ms = target;
         self.anchor = now;
         self.bump(false);
-        self.state()
+        Vec::new()
     }
 }
 
