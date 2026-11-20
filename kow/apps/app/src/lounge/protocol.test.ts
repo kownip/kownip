@@ -26,11 +26,15 @@ describe('parseServer', () => {
     expect(p({ t: 'error', code: 'not_allowed' })?.t).toBe('error')
     expect(p({ t: 'join_prompt', members: [member] })?.t).toBe('join_prompt')
     expect(
-      p({ t: 'share_prompt', kind: 'join', users: [], item_id: 1, shareable: true })?.t,
+      p({ t: 'share_prompt', kind: 'join', users: [{ user_id: 'u9', name: 'Kim' }], item_id: 1, shareable: true })?.t,
     ).toBe('share_prompt')
     expect(p({ t: 'removed', reason: 'kick' })?.t).toBe('removed')
     expect(p({ t: 'pending', reason: 'approval' })?.t).toBe('pending')
     expect(p({ t: 'ended', reason: 'idle' })?.t).toBe('ended')
+  })
+
+  it('accepts a state with the member who changed it', () => {
+    expect(p({ t: 'state', room: { ...room, changed_by: 'u2:d2' } })?.t).toBe('state')
   })
 
   it('rejects malformed messages', () => {
@@ -42,6 +46,9 @@ describe('parseServer', () => {
     expect(p({ t: 'members', members: [{ id: 1, gate: 'bad' }] })).toBeNull()
     expect(p({ t: 'error' })).toBeNull()
     expect(p({ t: 'share_prompt', kind: 'x', users: [], item_id: 1, shareable: true })).toBeNull()
+    expect(p({ t: 'share_prompt', kind: 'join', users: [{ id: 'u9' }], item_id: 1, shareable: true })).toBeNull()
+    expect(p({ t: 'share_prompt', kind: 'join', users: [5], item_id: 1, shareable: true })).toBeNull()
+    expect(p({ t: 'state', room: { ...room, changed_by: {} } })).toBeNull()
     expect(p({ t: 'removed' })).toBeNull()
     expect(p({ t: 'ended', reason: 5 })).toBeNull()
   })

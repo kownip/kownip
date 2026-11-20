@@ -6,6 +6,7 @@ export type LoungeListEntry = components['schemas']['LoungeListEntry']
 export type LoungePreview = components['schemas']['LoungePreview']
 export type LoungeCurrent = components['schemas']['LoungeCurrent']
 export type LoungeCreated = components['schemas']['LoungeCreated']
+export type LoungeInvitable = components['schemas']['LoungeInvitable']
 export type LoungeItemRef = components['schemas']['LoungeItemRef']
 
 export const listLounges = () => request<{ items: LoungeListEntry[] }>('/api/v1/lounges').then((r) => r.items)
@@ -36,6 +37,14 @@ export const useLoungeList = (enabled = true) =>
 /** The room this user is a member of, or null. */
 export const useCurrentLounge = (enabled = true) =>
   useQuery({ queryKey: LOUNGE_KEYS.current, queryFn: currentLounge, enabled, staleTime: 15_000, refetchOnWindowFocus: true, retry: false })
+
+/** The users a host can invite, with whether each can open the room's title. Only a host-like member gets an answer. */
+export const useInvitable = (roomId: string | undefined) =>
+  useQuery({
+    queryKey: ['lounge-invitable', roomId],
+    queryFn: () => request<{ items: LoungeInvitable[] }>(`/api/v1/lounges/${encodeURIComponent(roomId!)}/invitable`).then((r) => r.items),
+    enabled: !!roomId, staleTime: 5_000, retry: false,
+  })
 
 export function useCreateLounge() {
   const client = useQueryClient()

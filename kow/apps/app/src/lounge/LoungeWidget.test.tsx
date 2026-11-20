@@ -149,3 +149,56 @@ test('a prompt makes the button pulse', () => {
   mount(<LoungeWidget />, { lounge: inRoom({}, {}, { joinPrompt: [makeMember({ id: 'u3:d3', user_id: 'u3', name: 'Kim' })] }) })
   expect(screen.getByRole('button', { name: /needs you/ }).getAttribute('data-pulse')).toBe('true')
 })
+
+const people = { items: [{ id: 'u5', name: 'Kim', own_access: true }, { id: 'u6', name: 'Sam Lee', own_access: false }] }
+async function openInvite(lounge: Lounge) {
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref }, '/lounges/r1/invitable': people })
+  mount(<LoungeWidget />, { lounge, session: { entered: { id: 'r1' } } })
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'Invite' }))
+  await screen.findByText('Kim')
+}
+
+test('invite lists people from the room and marks those without access', async () => {
+  await openInvite(inRoom())
+  expect(screen.getByText('No access')).toBeTruthy()
+  expect(screen.queryByText('Invites need the users list.')).toBeNull()
+})
+
+test('inviting someone with access sends invite only', async () => {
+  const lounge = inRoom()
+  lounge.send = vi.fn()
+  await openInvite(lounge)
+  fireEvent.click(screen.getByRole('button', { name: 'Invite Kim' }))
+  expect(lounge.send).toHaveBeenCalledTimes(1)
+  expect(lounge.send).toHaveBeenCalledWith({ t: 'invite', user_ids: ['u5'] })
+})
+
+test('inviting someone without access asks, then sends invite and share', async () => {
+  const lounge = inRoom()
+  lounge.send = vi.fn()
+  await openInvite(lounge)
+  fireEvent.click(screen.getByRole('button', { name: 'Invite Sam Lee' }))
+  expect(screen.getByText("Sam Lee can't access this title. Share it for this room?")).toBeTruthy()
+  expect(lounge.send).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+  expect(lounge.send).toHaveBeenNthCalledWith(1, { t: 'invite', user_ids: ['u6'] })
+  expect(lounge.send).toHaveBeenNthCalledWith(2, { t: 'share', user_ids: ['u6'] })
+})
+
+test('declining the share sends nothing', async () => {
+  const lounge = inRoom()
+  lounge.send = vi.fn()
+  await openInvite(lounge)
+  fireEvent.click(screen.getByRole('button', { name: 'Invite Sam Lee' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(lounge.send).not.toHaveBeenCalled()
+})
+
+test('an empty list says no one is left to invite', async () => {
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref }, '/lounges/r1/invitable': { items: [] } })
+  mount(<LoungeWidget />, { lounge: inRoom(), session: { entered: { id: 'r1' } } })
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'Invite' }))
+  expect(await screen.findByText('No one to invite.')).toBeTruthy()
+})

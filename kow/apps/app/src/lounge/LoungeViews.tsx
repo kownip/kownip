@@ -1,9 +1,8 @@
 // The views inside the Lounge widget: rooms to join, the room, its settings and the invite picker.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { ApiError, Avatar, BackIcon, ConfirmDialog, CrownIcon, GearIcon, Segmented, Slider, Switch, TextInput, request, useAuth, type components } from '@kow/shared'
+import { ApiError, Avatar, BackIcon, ConfirmDialog, CrownIcon, GearIcon, Segmented, Slider, Switch, TextInput } from '@kow/shared'
 import { usePlay } from '../player/context'
-import { useCurrentLounge, useLoungeList, previewLounge, type LoungeListEntry } from './api'
+import { useCurrentLounge, useInvitable, useLoungeList, previewLounge, type LoungeInvitable, type LoungeListEntry } from './api'
 import { isActing, isHost, isHostLike, findMe, joinErrorText, markOf, MARK_LABEL, sameId, stateLine, successor, type MarkKind } from './roster'
 import type { Member, Settings } from './protocol'
 import { useLoungeSession } from './session'
@@ -305,38 +304,41 @@ function SettingsView({ onBack }: { onBack: () => void }) {
 
 /* ---- invite ---- */
 
-type AdminUser = components['schemas']['AdminUser']
-
 function InviteView({ onBack }: { onBack: () => void }) {
   const lounge = useLounge()!
-  const { state } = useAuth()
-  const admin = state.status === 'signedIn' && state.user.is_admin
+  const session = useLoungeSession()
+  const id = session.entered?.id
   const [find, setFind] = useState('')
   const [sent, setSent] = useState<string[]>([])
-  // moss lists users only to an admin (`/api/v1/admin/users`); there is no users list for a normal member yet.
-  const users = useQuery({ queryKey: ['lounge-users'], queryFn: () => request<{ items: AdminUser[] }>('/api/v1/admin/users?limit=200').then((r) => r.items), enabled: admin, staleTime: 60_000, retry: false })
-  const inRoom = new Set(lounge.members.map((m) => String(m.user_id)))
-  const shown = (users.data ?? []).filter((u) => !u.disabled && !inRoom.has(u.id) && `${u.display_name} ${u.username}`.toLowerCase().includes(find.trim().toLowerCase()))
+  const [ask, setAsk] = useState<LoungeInvitable | null>(null)
+  const people = useInvitable(id)
+  const shown = (people.data ?? []).filter((u) => u.name.toLowerCase().includes(find.trim().toLowerCase()))
+  const invite = (u: LoungeInvitable, share: boolean) => {
+    lounge.send({ t: 'invite', user_ids: [u.id] })
+    if (share) lounge.send({ t: 'share', user_ids: [u.id] })
+    setSent((list) => [...list, u.id])
+    setAsk(null)
+  }
   return (
     <section className="lg-view" aria-label="Invite">
       <Head title="Invite" onBack={onBack} />
-      {!admin ? (
-        <p className="lg-note">Invites need the users list.</p>
-      ) : (
-        <>
-          <TextInput aria-label="Find a person" placeholder="Find a person" value={find} autoComplete="off" onChange={(e) => setFind(e.target.value)} />
-          <ul className="lg-members" aria-label="People">
-            {shown.map((u) => (
-              <li key={u.id} className="lg-member">
-                <span className="lg-avatar"><Avatar name={u.display_name || u.username} /></span>
-                <span className="lg-name">{u.display_name || u.username}</span>
-                <button type="button" className="btn" disabled={sent.includes(u.id)} onClick={() => { lounge.send({ t: 'invite', user_ids: [u.id] }); setSent([...sent, u.id]) }}>{sent.includes(u.id) ? 'Invited' : 'Invite'}</button>
-              </li>
-            ))}
-          </ul>
-          {users.isSuccess && shown.length === 0 && <p className="lg-note">No one to invite.</p>}
-          {users.isError && <p className="lg-note" role="alert">Could not load the people.</p>}
-        </>
+      <TextInput aria-label="Find a person" placeholder="Find a person" value={find} autoComplete="off" onChange={(e) => setFind(e.target.value)} />
+      <ul className="lg-members" aria-label="People">
+        {shown.map((u) => (
+          <li key={u.id} className="lg-member">
+            <span className="lg-avatar"><Avatar name={u.name} /></span>
+            <span className="lg-name">{u.name}</span>
+            {!u.own_access && <span className="lg-mark" data-mark="cant_play">No access</span>}
+            <button type="button" className="btn" disabled={sent.includes(u.id)} aria-label={`Invite ${u.name}`} onClick={() => (u.own_access ? invite(u, false) : setAsk(u))}>{sent.includes(u.id) ? 'Invited' : 'Invite'}</button>
+          </li>
+        ))}
+      </ul>
+      {people.isSuccess && shown.length === 0 && <p className="lg-note">No one to invite.</p>}
+      {people.isError && <p className="lg-note" role="alert">Could not load the people.</p>}
+      {ask && (
+        <ConfirmDialog layer="page" title="Share this title?" confirmLabel="Share" onCancel={() => setAsk(null)} onConfirm={() => invite(ask, true)}>
+          {ask.name} can't access this title. Share it for this room?
+        </ConfirmDialog>
       )}
     </section>
   )

@@ -92,19 +92,42 @@ export function joinErrorText(code: string): string {
   }
 }
 
-/** Short lines for what changed between two member lists and two phases, for the player's notices. */
-export function diffNotices(prev: Member[], next: Member[], before: Room['phase'] | null, after: Room['phase'] | null): string[] {
+export interface Snapshot { members: Member[]; room: Room | null }
+
+const nameOf = (members: Member[], id: Id | undefined): string | undefined => (id === undefined ? undefined : members.find((m) => sameId(m.id, id))?.name)
+
+/** One line for the last playback change, naming who made it. Nothing for your own change; a change nobody made keeps a nameless line. */
+function changeLine(prev: Room, next: Room, members: Member[], meId: Id | null): string | null {
+  if (prev.rev === next.rev) return null
+  const by = next.changed_by
+  if (by !== undefined && sameId(by, meId)) return null
+  const who = nameOf(members, by)
+  if (!who && by !== undefined) return null
+  if (String(prev.item_id) !== String(next.item_id)) return who ? `${who} started the next episode` : null
+  if (prev.phase !== next.phase) {
+    if (next.phase === 'paused') return who ? `${who} paused` : 'Paused'
+    if (next.phase === 'waiting') return who ? `${who} made the room wait` : 'Waiting for the room'
+    if (next.phase === 'playing') return who ? `${who} resumed` : prev.phase === 'waiting' ? 'Playing again' : 'Playing'
+    return null
+  }
+  if (who) {
+    const expected = prev.phase === 'playing' ? prev.position_ms + Math.max(0, next.anchor - prev.anchor) : prev.position_ms
+    if (Math.abs(next.position_ms - expected) > 1000) return `${who} skipped to ${stamp(next.position_ms / 1000)}`
+  }
+  return null
+}
+
+/** Short lines for what changed between two states of the room, for the player's notices. */
+export function diffNotices(prev: Snapshot, next: Snapshot, meId: Id | null): string[] {
   const out: string[] = []
   const had = (list: Member[], m: Member) => list.some((p) => sameId(p.id, m.id))
-  const joined = next.filter((m) => !had(prev, m)).map((m) => m.name)
-  const left = prev.filter((m) => !had(next, m)).map((m) => m.name)
-  if (prev.length && joined.length) out.push(`${joinNames(joined)} joined`)
+  const joined = next.members.filter((m) => !had(prev.members, m)).map((m) => m.name)
+  const left = prev.members.filter((m) => !had(next.members, m)).map((m) => m.name)
+  if (prev.members.length && joined.length) out.push(`${joinNames(joined)} joined`)
   if (left.length) out.push(`${joinNames(left)} left`)
-  if (before && after && before !== after) {
-    if (after === 'waiting') out.push('Waiting for the room')
-    else if (before === 'waiting' && after === 'playing') out.push('Playing again')
-    else if (after === 'paused') out.push('Paused')
-    else if (after === 'playing') out.push('Playing')
+  if (prev.room && next.room) {
+    const line = changeLine(prev.room, next.room, next.members.length ? next.members : prev.members, meId)
+    if (line) out.push(line)
   }
   return out
 }

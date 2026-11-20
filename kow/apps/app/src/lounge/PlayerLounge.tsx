@@ -1,7 +1,7 @@
 // What the room adds to the full player: who is here, what changed, the questions moss asks, and the waiting screen.
 import { useEffect, useRef, useState } from 'react'
 import { Avatar } from '@kow/shared'
-import { diffNotices, findMe, isHostLike, markOf, MARK_LABEL, namesOf, promptQueue, joinNames, sameId, type PromptKind } from './roster'
+import { diffNotices, type Snapshot, findMe, isHostLike, markOf, MARK_LABEL, namesOf, promptQueue, joinNames, sameId, type PromptKind } from './roster'
 import type { Member } from './protocol'
 import { useLounge, type Lounge } from './useLounge'
 import './PlayerLounge.css'
@@ -34,18 +34,21 @@ export function MemberStrip({ members, room }: { members: Member[]; room: NonNul
 function Notices() {
   const lounge = useLounge()
   const [line, setLine] = useState<string | null>(null)
-  const last = useRef<{ members: Member[]; phase: NonNullable<Lounge['room']>['phase'] | null }>({ members: lounge?.members ?? [], phase: lounge?.room?.phase ?? null })
+  const last = useRef<Snapshot>({ members: lounge?.members ?? [], room: lounge?.room ?? null })
+  const timer = useRef(0)
   const members = lounge?.members
-  const phase = lounge?.room?.phase ?? null
+  const room = lounge?.room ?? null
+  const memberId = lounge?.memberId ?? null
   useEffect(() => {
     if (!members) return
-    const lines = diffNotices(last.current.members, members, last.current.phase, phase)
-    last.current = { members, phase }
+    const lines = diffNotices(last.current, { members, room }, memberId)
+    last.current = { members, room }
     if (!lines.length) return
     setLine(lines.join(' · '))
-    const t = window.setTimeout(() => setLine(null), NOTICE_MS)
-    return () => window.clearTimeout(t)
-  }, [members, phase])
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setLine(null), NOTICE_MS)
+  }, [members, room, memberId])
+  useEffect(() => () => window.clearTimeout(timer.current), [])
   return line ? <div className="kow-glass kow-glass--toast pl-notice" data-material="toast" role="status">{line}</div> : null
 }
 
@@ -86,15 +89,10 @@ function JoinPrompt({ lounge }: { lounge: Lounge }) {
   )
 }
 
-const userIdOf = (u: unknown): string | number | null => {
-  const id = typeof u === 'object' && u ? (u as { id?: unknown; user_id?: unknown }).user_id ?? (u as { id?: unknown }).id : u
-  return typeof id === 'string' || typeof id === 'number' ? id : null
-}
-
 function SharePrompt({ lounge }: { lounge: Lounge }) {
   const p = lounge.sharePrompt!
-  const ids = p.users.map(userIdOf).filter((id): id is string | number => id !== null)
-  const names = joinNames(p.users.map((u) => (typeof u === 'object' && u && typeof (u as { name?: unknown }).name === 'string' ? (u as { name: string }).name : '')).filter(Boolean))
+  const ids = p.users.map((u) => u.user_id)
+  const names = joinNames(p.users.map((u) => u.name))
   const done = () => lounge.dismissSharePrompt()
   if (p.kind === 'next') {
     return (

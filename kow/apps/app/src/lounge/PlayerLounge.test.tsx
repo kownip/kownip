@@ -42,7 +42,7 @@ test('join prompt: wait for them, or keep playing', () => {
 })
 
 test('share prompt for a join: share or do not share', () => {
-  const l = room({ sharePrompt: { t: 'share_prompt', kind: 'join', users: [{ id: 'u9', name: 'Kim' }], item_id: 'm1', shareable: true } })
+  const l = room({ sharePrompt: { t: 'share_prompt', kind: 'join', users: [{ user_id: 'u9', name: 'Kim' }], item_id: 'm1', shareable: true } })
   l.send = vi.fn()
   l.dismissSharePrompt = vi.fn()
   render(<PromptQueue lounge={l} />)
@@ -53,7 +53,7 @@ test('share prompt for a join: share or do not share', () => {
 })
 
 test('share prompt for the next episode: share, go without, or stop', () => {
-  const l = room({ sharePrompt: { t: 'share_prompt', kind: 'next', users: [{ id: 'u9', name: 'Kim' }], item_id: 'm2', shareable: true } })
+  const l = room({ sharePrompt: { t: 'share_prompt', kind: 'next', users: [{ user_id: 'u9', name: 'Kim' }], item_id: 'm2', shareable: true } })
   l.send = vi.fn()
   render(<PromptQueue lounge={l} />)
   fireEvent.click(screen.getByRole('button', { name: 'Go without them' }))
@@ -137,12 +137,29 @@ test('member strip: four faces, the rest as +N, and marks in the label', () => {
   expect(screen.getByText('P0')).toBeTruthy()
 })
 
-test('notices name who joined or left and what the room did', () => {
-  expect(diffNotices([me], [me, sam], 'playing', 'playing')).toEqual(['Sam joined'])
-  expect(diffNotices([me, sam], [me], 'playing', 'playing')).toEqual(['Sam left'])
-  expect(diffNotices([me], [me], 'playing', 'waiting')).toEqual(['Waiting for the room'])
-  expect(diffNotices([me], [me], 'playing', 'paused')).toEqual(['Paused'])
-  expect(diffNotices([], [me], null, 'playing')).toEqual([])
+const snap = (members = [me, sam], r = {}) => ({ members, room: makeRoom({ rev: 1, phase: 'playing', ...r }) })
+const next = (r = {}, members = [me, sam]) => ({ members, room: makeRoom({ rev: 2, phase: 'playing', ...r }) })
+
+test('notices name who joined or left', () => {
+  expect(diffNotices({ members: [me], room: null }, { members: [me, sam], room: null }, 'u1:d1')).toEqual(['Sam joined'])
+  expect(diffNotices({ members: [me, sam], room: null }, { members: [me], room: null }, 'u1:d1')).toEqual(['Sam left'])
+  expect(diffNotices({ members: [], room: null }, { members: [me], room: null }, 'u1:d1')).toEqual([])
+})
+
+test('notices name the member who paused, resumed or skipped', () => {
+  expect(diffNotices(snap(), next({ phase: 'paused', changed_by: 'u2:d2' }), 'u1:d1')).toEqual(['Sam paused'])
+  expect(diffNotices(snap([me, sam], { phase: 'paused' }), next({ changed_by: 'u2:d2' }), 'u1:d1')).toEqual(['Sam resumed'])
+  expect(diffNotices(snap([me, sam], { phase: 'paused' }), next({ phase: 'paused', position_ms: 724_000, changed_by: 'u2:d2' }), 'u1:d1')).toEqual(['Sam skipped to 12:04'])
+  expect(diffNotices(snap(), next({ item_id: 'm2', changed_by: 'u2:d2' }), 'u1:d1')).toEqual(['Sam started the next episode'])
+})
+
+test('no notice for your own change', () => {
+  expect(diffNotices(snap(), next({ phase: 'paused', changed_by: 'u1:d1' }), 'u1:d1')).toEqual([])
+})
+
+test('an automatic change keeps the nameless text', () => {
+  expect(diffNotices(snap(), next({ phase: 'waiting' }), 'u1:d1')).toEqual(['Waiting for the room'])
+  expect(diffNotices(snap([me, sam], { phase: 'waiting' }), next(), 'u1:d1')).toEqual(['Playing again'])
 })
 
 test('a notice shows for a few seconds', () => {

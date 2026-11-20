@@ -31,6 +31,8 @@ export interface Room {
   host: Id
   acting_host?: Id
   waiting_on: Id[]
+  /** The member whose command made the last playback change; absent for an automatic change. */
+  changed_by?: Id
   up_next?: { item_id: Id; at?: number }
 }
 
@@ -85,7 +87,7 @@ export type ServerMsg =
   | {
       t: 'share_prompt'
       kind: 'join' | 'next'
-      users: unknown[]
+      users: { user_id: Id; name: string }[]
       item_id: Id
       shareable: boolean
     }
@@ -111,7 +113,8 @@ function isRoom(v: unknown): v is Room {
     isStr(v.phase) &&
     PHASES.includes(v.phase) &&
     isObj(v.settings) &&
-    Array.isArray(v.waiting_on)
+    Array.isArray(v.waiting_on) &&
+    (v.changed_by === undefined || isId(v.changed_by))
   )
 }
 
@@ -152,6 +155,7 @@ export function parseServer(text: string): ServerMsg | null {
     case 'share_prompt':
       return (m.kind === 'join' || m.kind === 'next') &&
         Array.isArray(m.users) &&
+        m.users.every((u) => isObj(u) && isId(u.user_id) && isStr(u.name)) &&
         isId(m.item_id) &&
         typeof m.shareable === 'boolean'
         ? (m as unknown as ServerMsg)
