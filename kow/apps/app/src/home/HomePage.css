@@ -163,13 +163,30 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
   .hm:not(.hm--embedded) .hm-loading > .hero + .hm-shelf { grid-row: 1; grid-column: 1; align-self: end; position: relative; z-index: 2; }
   .hm:not(.hm--embedded) .hm-main > .hero,
   .hm:not(.hm--embedded) .hm-main > [aria-busy] > .hero {
+    --hero-copy-top: 40px;
+    --hero-copy-left: calc(var(--hero-inset) + 32px);
     height: calc(100vh - var(--header-h) - var(--gap) * 2);
     min-height: 620px; margin: 0 calc(-1 * var(--pad)); border-radius: 0;
     overflow: visible; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
   }
-  .hm:not(.hm--embedded) .hm-main .hero::before, .hm:not(.hm--embedded) .hm-main .hero::after { display: none; }
+  .hm:not(.hm--embedded) .hm-main .hero::before,
+  .hm:not(.hm--embedded) .hm-main .hero::after,
+  .hm:not(.hm--embedded) .hm-main .hero-next::before { display: none; }
   .hm:not(.hm--embedded) .hm-main .hm-shelf { position: relative; z-index: 2; }
-  .hm:not(.hm--embedded) .hm-main .hero-copy { padding-left: calc(var(--hero-inset) + 32px); padding-bottom: calc(330px * var(--cs)); }
+  .hm:not(.hm--embedded) .hm-main .hero-copy {
+    padding-top: var(--hero-copy-top);
+    padding-left: var(--hero-copy-left);
+    padding-bottom: calc(330px * var(--cs) + 2 * var(--gap));
+  }
+  /* Reserve space below the Previous arrow when the copy grows. */
+  .hm:not(.hm--embedded) .hm-main > .hero:has(> .hero-previous) {
+    min-height: max(620px, calc(var(--foot) - var(--hero-copy-top) + var(--hero-btn-h) + 2.5 * var(--gap)));
+  }
+  .hm:not(.hm--embedded) .hm-main .hero-previous .hero-next-disc {
+    position: absolute;
+    left: var(--hero-copy-left);
+    top: var(--gap);
+  }
   .hm:not(.hm--embedded) .hm-main .hero-picture { left: auto; right: 0; margin: 0; background-position: center !important; mask-image: linear-gradient(90deg, transparent, #000 35%); }
   .hm:not(.hm--embedded) .hm-main .hero-fill > .hero-blur { display: none; }
   .hm:not(.hm--embedded) .hm-main .hero-wide-blur { display: block; inset: -80px; background-position: center; background-size: 100% 100%; background-repeat: no-repeat; filter: blur(80px); }
