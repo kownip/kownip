@@ -535,7 +535,12 @@ async fn test_deps() -> DepsFixture {
             Arc::clone(&progress_store),
         )) as Arc<dyn crate::admin::streams::Positions>),
         useradmin: true,
-        lounges: None,
+        lounges: Some(crate::lounge::registry::Registry::new(
+            Arc::new(crate::lounge::store::Store::new(db.db().clone())),
+            Arc::new(crate::lounge::deps::fake::FakeDeps::default()),
+            Arc::new(Timestamp::now),
+            tokio_util::sync::CancellationToken::new(),
+        )),
         accessadmin: true,
         libraries_busy: Some(Arc::new(NotBusy) as Arc<dyn crate::catalog::libraries::Busy>),
         libraries_invalidator: Some(

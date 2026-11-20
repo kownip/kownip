@@ -3045,6 +3045,261 @@ paths:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/UserSetting" }
+  /api/v1/lounges:
+    post:
+      operationId: createLounge
+      summary: Create a Lounge Room
+      description: |
+        Creates a room that plays `item_id` and makes the caller its host. A
+        user is in at most one room at a time. Without `name` the server picks
+        one. `file_id` picks a file the way `startPlayback` does.
+        The caller needs access to the item, the same rule as `startPlayback`.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoungeCreate" }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "201":
+          description: The room.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoungeCreated" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          description: The item does not exist or the caller cannot see it (`not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The caller is already in a room (`user_in_room`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: |
+            The item has no playable file (`no_file`) or the name is not
+            allowed (`bad_name`: empty, over 40 characters or with control
+            characters).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    get:
+      operationId: listLounges
+      summary: List the rooms the caller may join
+      description: |
+        A room is listed only to a user who can see its item. `join` says how
+        the entry appears to the caller: `open`, `invited` (a closed or hidden
+        room the caller is invited to or is a member of) or `locked` (closed,
+        needs the code). `item` is present only for `open` and `invited`
+        entries. Hidden rooms are listed only to members and invitees. Order:
+        `invited`, `open`, `locked`, then by name.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The rooms.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/LoungeListEntry" }
+  /api/v1/lounges/current:
+    get:
+      operationId: getCurrentLounge
+      summary: The caller's room
+      description: |
+        The room the caller is a member of, so a client can open it again on
+        start-up.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The room.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoungeCurrent" }
+        "404":
+          description: The caller is in no room (`not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/lounges/by-code/{code}:
+    get:
+      operationId: getLoungeByCode
+      summary: Preview a room by its join code
+      description: |
+        For a join page. The code is read without regard to case, dashes or
+        spaces. Knowing the code allows the title. An unknown code and an ended
+        room answer the same 404. Wrong codes are limited to 5 per minute per
+        user.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The preview.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoungePreview" }
+        "404":
+          description: No room has this code (`not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: Too many wrong codes (`rate_limited`).
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema: { type: integer }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/lounges/{id}/ws:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: connectLounge
+      summary: The room socket (WebSocket)
+      description: |
+        Upgrades to a WebSocket. Optional query `code` is the join code.
+        Before the upgrade: a request with an `Origin` header must carry the
+        origin of the request's own `Host` (the scheme is `X-Forwarded-Proto`
+        when it is `http` or `https`, else `http`), else 403
+        `forbidden_origin`; a client without `Origin` is allowed.
+        An unknown room is 404 and a wrong `code` counts toward the 5 per
+        minute limit of `getLoungeByCode` (429 `rate_limited`).
+
+        Frames are JSON text, `{"t": "<type>", ...}`, snake_case keys. Times
+        are epoch milliseconds of the server clock, positions are
+        milliseconds, `c0` is echoed untouched. The first client frame must
+        be `hello` within 10 s, else `error {code: "bad_hello"}` and close. The
+        member id is `{user_id}:{device_id}`.
+
+        Client to server: `hello {device_id, caps:{rate}, engine}`,
+        `ping {c0}`, `play {seen_rev}`, `pause {seen_rev}`,
+        `seek {position_ms}`, `ready {rev, position_ms}`,
+        `buffering {position_ms}`, `buffered {position_ms}`,
+        `in_sync {position_ms, at}`, `restarting {}`, `cant_play {reason}`,
+        `rejoin_gate {}`, `report {position_ms, at}`, `wait_for {member}`,
+        `resume_now {}`, `next_now {}`, `cancel_next {}`,
+        `next_decision {choice: share|without|stop}`, `share {user_ids}`,
+        `share_decision {user_id, allow}`, `invite {user_ids}`,
+        `uninvite {user_id}`, `kick {member}`, `transfer {member}`,
+        `transfer_acting {member}`, `leave {}`,
+        `set_settings {name?, control?, stall_policy?, auto_next?, access?,
+        max_members?, gate_timeout_ms?}`.
+
+        Server to client: `welcome {member_id, server_now, room}` (first frame
+        of a joined socket), `pong {c0, s1, s2}` (`s1` when the ping arrived,
+        `s2` when the pong left), `state {room}` after every revision,
+        `members {members}`, `resync {}`, `error {code}`,
+        `join_prompt {members}`, `share_prompt {kind: join|next, users,
+        item_id, shareable}`, `pending {reason: "approval"}`,
+        `removed {reason}`, `ended {reason}`. `room` is `LoungeRoom` and each
+        member is `LoungeMember`.
+
+        A user without access who joins with a valid code gets `pending` and
+        waits for the host (`share_decision`); then `welcome`, or
+        `error {code: "need_share"}` and a close. Join errors are
+        `error {code}` then a close: `need_code`, `need_share`, `full`,
+        `refused`, `bad_hello`, `rate_limited`. A frame that does not parse or
+        is unknown gets `error {code: "bad_message"}` and the socket stays
+        open. `removed` and `ended` are followed by a close.
+
+        Limits: text frames only (a binary frame closes with 1003), 4 KiB
+        per message (more closes with 1009), 20 messages per second (more
+        sends `error {code: "rate_limited"}` and closes with 1008). The server
+        sends a WebSocket Ping frame every 20 s and closes a connection that
+        has been silent for 45 s. When the socket closes the member goes
+        offline but stays in the room.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: code
+          in: query
+          description: The join code, for a closed or hidden room.
+          schema: { type: string }
+      responses:
+        "101":
+          description: Switching to the WebSocket protocol.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: The `Origin` is not the server's own (`forbidden_origin`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Unknown room (`not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: Too many wrong codes (`rate_limited`).
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema: { type: integer }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/lounges:
+    get:
+      operationId: listAdminLounges
+      summary: Every Lounge Room
+      description: |
+        Every room, hidden ones included, with its code and members.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The rooms.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/LoungeAdminEntry" }
   /api/v1/admin/search:
     get:
       operationId: adminSearch
@@ -4278,6 +4533,155 @@ components:
         next_episode_id:
           type: string
           description: The episode to watch next. Absent when there is none (see the operation).
+    LoungeCreate:
+      type: object
+      required: [item_id]
+      additionalProperties: false
+      properties:
+        item_id: { type: string }
+        file_id:
+          type: string
+          description: A file of the item; the default file when omitted.
+        name:
+          type: string
+          description: 1 to 40 characters after trimming; generated when omitted.
+    LoungeCreated:
+      type: object
+      required: [id, code, name]
+      properties:
+        id: { type: string }
+        code:
+          type: string
+          description: The join code.
+        name: { type: string }
+    LoungeUserRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+    LoungeItemRef:
+      type: object
+      required: [id, title, kind]
+      properties:
+        id: { type: string }
+        title:
+          type: string
+          description: For an episode, the series, the episode code and its title.
+        kind: { type: string, enum: [movie, episode] }
+    LoungeListEntry:
+      type: object
+      required: [id, name, host, member_count, join, full]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        host: { $ref: "#/components/schemas/LoungeUserRef" }
+        member_count: { type: integer }
+        join: { type: string, enum: [open, invited, locked] }
+        full:
+          type: boolean
+          description: The room has reached `max_members`.
+        item:
+          $ref: "#/components/schemas/LoungeItemRef"
+          description: Present for `open` and `invited` entries only.
+    LoungePreview:
+      type: object
+      required: [id, name, host, member_count, item]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        host: { $ref: "#/components/schemas/LoungeUserRef" }
+        member_count: { type: integer }
+        item: { $ref: "#/components/schemas/LoungeItemRef" }
+    LoungeCurrent:
+      type: object
+      required: [id, code, name, item]
+      properties:
+        id: { type: string }
+        code: { type: string }
+        name: { type: string }
+        item: { $ref: "#/components/schemas/LoungeItemRef" }
+    LoungeAdminEntry:
+      type: object
+      required: [id, name, code, host, item_id, access, phase, members]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        code: { type: string }
+        host: { $ref: "#/components/schemas/LoungeUserRef" }
+        item_id: { type: string }
+        access: { type: string, enum: [open, closed, hidden] }
+        phase: { type: string, enum: [paused, playing, waiting, ended] }
+        members:
+          type: array
+          description: One entry per user; `connected` when any device is.
+          items:
+            type: object
+            required: [user_id, name, connected]
+            properties:
+              user_id: { type: string }
+              name: { type: string }
+              connected: { type: boolean }
+    LoungeSettings:
+      type: object
+      required: [name, control, stall_policy, auto_next, access, max_members, gate_timeout_ms]
+      properties:
+        name: { type: string }
+        control: { type: string, enum: [everyone, host] }
+        stall_policy: { type: string, enum: [pause_once, never, always] }
+        auto_next: { type: boolean }
+        access: { type: string, enum: [open, closed, hidden] }
+        max_members: { type: integer }
+        gate_timeout_ms: { type: integer }
+    LoungeRoom:
+      description: The room state of a `welcome` or `state` frame.
+      type: object
+      required: [rev, name, item_id, file_id, phase, position_ms, anchor, settings, host, waiting_on]
+      properties:
+        rev: { type: integer }
+        name: { type: string }
+        item_id: { type: string }
+        file_id: { type: string }
+        phase: { type: string, enum: [paused, playing, waiting, ended] }
+        resume:
+          type: boolean
+          description: While `waiting`, whether play follows the gate.
+        deadline:
+          type: integer
+          description: While `waiting`, when the gate gives up (epoch ms).
+        position_ms: { type: integer }
+        anchor:
+          type: integer
+          description: The server time (epoch ms) `position_ms` applies to.
+        settings: { $ref: "#/components/schemas/LoungeSettings" }
+        host:
+          type: string
+          description: The host's user id.
+        acting_host:
+          type: string
+          description: The member id acting as host while the host is away.
+        waiting_on:
+          type: array
+          items: { type: string }
+        up_next:
+          type: object
+          required: [item_id]
+          properties:
+            item_id: { type: string }
+            at: { type: integer }
+    LoungeMember:
+      description: One device of a `members` frame.
+      type: object
+      required: [id, user_id, name, connected, gate, stalled, own_access]
+      properties:
+        id: { type: string }
+        user_id: { type: string }
+        name: { type: string }
+        connected: { type: boolean }
+        gate: { type: string, enum: [normal, joining, catch_up] }
+        stalled: { type: boolean }
+        own_access: { type: boolean }
+        cant_play: { type: string }
     Error:
       description: |
         Every non-2xx JSON response. Internal errors are `internal` with a
