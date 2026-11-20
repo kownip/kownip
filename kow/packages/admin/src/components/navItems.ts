@@ -4,6 +4,8 @@ export interface NavItem {
   icon: NavIconName
   label: string
   to: string
+  /** A count shown on the icon. `issues` is the number of open issues. */
+  badge?: 'issues'
 }
 
 /** Every destination, in the groups the desktop side rail separates with a divider. A new page is added
@@ -21,6 +23,8 @@ export const NAV_GROUPS: NavItem[][] = [
   ],
   [
     { icon: 'jobs', label: 'Jobs', to: '/jobs' },
+    { icon: 'issues', label: 'Issues', to: '/issues', badge: 'issues' },
+    { icon: 'logs', label: 'Logs', to: '/logs' },
     { icon: 'apidocs', label: 'Developer', to: '/developer' },
   ],
 ]

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { AddIcon, CloneIcon, ConfirmDialog, DownloadIcon, ErrorIcon, ResetIcon, SkeletonBar, Surface, Tabs, tabPanelId, useToast } from '@kow/shared'
+import { AddIcon, CloneIcon, ConfirmDialog, DownloadIcon, ErrorIcon, ResetIcon, SkeletonBar, Surface, Tabs, tabPanelId, useToast, ErrorPanel } from '@kow/shared'
 import { useQualities, useQualityProfiles, useResetQualityLimits } from '../api/quality'
 import { useCustomFormats } from '../api/formats'
 import { byName, cardChips, cardStatus, fromProfile } from './acquisitionModel'
@@ -89,13 +89,9 @@ export function Acquisition() {
           ))}
         </ul>
       ) : failed ? (
-        <Surface variant="panel" aria-label="Acquisition">
-          <div className="err" role="alert">
-            <ErrorIcon />
-            <span>Couldn't load quality profiles. Is kownip running?</span>
-            <button className="btn text" type="button" onClick={retry}>Retry</button>
-          </div>
-        </Surface>
+        <section aria-label="Acquisition">
+          <ErrorPanel error={qualitiesQ.error ?? profilesQ.error} title="Couldn't load the quality profiles" onRetry={retry} />
+        </section>
       ) : (
         <>
           <div className="acq-tabbar">

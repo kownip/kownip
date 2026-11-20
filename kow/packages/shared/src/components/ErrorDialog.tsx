@@ -169,7 +169,7 @@ function ReportView({ error, admin, onBack }: { error: ErrorDescription; admin: 
     >
       <p>Read the report before you share it. It has no passwords or keys.</p>
       {server.status === 'loading' && <p className="error-note">Loading the server log…</p>}
-      <pre className="error-report" tabIndex={0}>{text}</pre>
+      <pre className="error-report">{text}</pre>
       <p className="error-note" aria-live="polite">{note}</p>
     </ConfirmDialog>
   )

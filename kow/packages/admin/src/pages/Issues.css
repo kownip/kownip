@@ -1,0 +1,12 @@
+:where(html[data-app="admin"]) {
+/* The Issues page's own content: the error cell, and the drawer's links, note and stored report. The table,
+   toolbar, pills and drawer sections come from components/ and ListPage.css. */
+.issues-table td.name .sub { display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; color: var(--faint); font-size: var(--fs-sm); }
+.issues-table .mono, .issue-drawer .mono { font-family: var(--mono); font-size: var(--fs-xs); }
+.issue-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+.issue-note { margin: 0; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.issue-report-head { display: flex; align-items: center; gap: 10px; }
+.issue-report-head h3 { flex: 1; }
+.issue-report { margin: 0; padding: 12px 14px; border-radius: var(--radius-nested); background: var(--well); color: var(--text); font-family: var(--mono); font-size: var(--fs-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.issue-report:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+}

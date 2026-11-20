@@ -251,6 +251,48 @@ people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
   `useUsers` and `useRoles` never disagree. Create and update make a second call for roles. "Last seen" shows a
   dash until the server reports it (`MOSS-REQUESTS.md` item 15).
 
+## Errors on any page
+
+- A page that cannot load shows `ErrorPanel` (`@kow/shared`) with the react-query `error`, a title such as
+  "Couldn't load the jobs", and `onRetry`. It shows moss's message (or "Can't reach the server" for a network
+  failure), Retry and Details. An admin also sees the code and the request id.
+- A failed action shows `useErrorToast()(err, "Couldn't save …")`: a toast with a "Details" button. The toast
+  stays while the pointer or focus is on it.
+- Details opens `ErrorDialog`: code, status, request id (click to copy), time, "View report" (a preview with
+  Copy and Download; an admin's report adds the server log for the request) and "Send to admin" ("Save as
+  issue" for an admin). Send is off when the error has no request id.
+- Branch on `error.code`, never on the message. `describeError` turns any thrown value into the title and text.
+
+## Issues
+
+`packages/admin/src/pages/Issues.tsx` (route `/issues`) lists the errors people sent to the admin. It is a
+table page: title row, toolbar (filter Open, Resolved, All; table settings), `DataTable`.
+
+- **Side rail:** Issues has a badge with the open count (`ShellItem.badge`), asked for every minute and on
+  each page change. The badge is the only notification.
+- **Columns:** Status (Open is a warning pill), Error (the title over the code in mono), Sent by, Sent, and
+  Request id (hidden by default), then the row menu (Open issue, Resolve or Reopen, Delete).
+- **Drawer (`IssueDrawer.tsx`):** the facts, "View in Logs" (filtered by the request id) and "Open job",
+  the reporter's note, and the stored report with Copy and Download. The report is a snapshot: it stays after
+  the log rows are purged. Resolve or Reopen in the footer; Delete asks first.
+
+## Logs
+
+`packages/admin/src/pages/Logs.tsx` (route `/logs`) is the server log, as Sonarr and Radarr show theirs.
+
+- A status panel: disk use of the cap, how long each kind of line is kept, the last clean-up, rows not
+  stored. While debug logging is on, a banner says until when and has Stop.
+- `Tabs` (`?tab=files`): **Log** and **Files**.
+- **Log:** the toolbar filter (level, time range) and table settings; a find row (text, request id, job).
+  The filters live in the query (`?request_id=`, `?job=`, `?level=`, `?since=`, `?q=`), so an issue or a job
+  links here filtered. A text search without a range looks at the last 24 hours (moss needs a window). The
+  table shows time, level, the message over its fields, and the request id; a row opens a drawer with the
+  whole row and "Show this request". Pages are newest first with Previous and Next (cursor pages).
+- **Files:** `moss.log` and its rotated files, with View (the last 1000 lines) and Download.
+- Retention and debug logging are settings: Settings has a **Logs** tab for the `KOWNIP_LOGS_*` keys, and
+  Developer, Diagnostics has "Debug logging" (1 hour, 24 hours, Stop).
+- The job and task pages have "Download job report" and "View in Logs" (`components/JobReportActions`).
+
 ## Pre-app screens (Login, Setup, Admins only)
 
 Screens shown before there is a signed-in person are not pages in the recipe above: no header, side rail, toolbar

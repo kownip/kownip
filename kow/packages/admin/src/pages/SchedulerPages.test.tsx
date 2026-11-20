@@ -189,7 +189,7 @@ test.each([403, 500])('task load %i is a retryable error, not missing', async st
   serve({ 'GET /api/v1/tasks/t1': () => failing ? error(status) : json(task) })
   renderPage('/tasks/t1')
   const alert = await screen.findByRole('alert')
-  expect(alert).toHaveTextContent("Couldn't load the task.")
+  expect(alert).toHaveTextContent("Couldn't load the task")
   failing = false
   fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
   expect(await screen.findByRole('heading', { name: 'Probe film' })).toBeInTheDocument()

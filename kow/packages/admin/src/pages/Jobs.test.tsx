@@ -133,7 +133,7 @@ test('an empty list says moss has run nothing, and a failed load offers Retry', 
   cleanup()
   standard({ 'GET /api/v1/jobs': () => json({ error: { code: 'x', message: 'x' } }, 500) })
   renderJobs()
-  expect(await screen.findByText(/Couldn't load jobs/)).toBeInTheDocument()
+  expect(await screen.findByText(/Couldn't load the jobs/)).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
 })
 

@@ -53,6 +53,10 @@
 .side-rail-list a:hover .tip, .side-rail-list a:focus-visible .tip { opacity: 1; visibility: visible; transition-delay: 0s; }
 
 .app[data-side-rail="open"] .side-rail-list a { display: flex; justify-content: flex-start; gap: 12px; padding: 0 13px; }
+/* A count on a destination's icon (open issues). It sits on the icon's top right corner, so it stays put when the
+   side rail widens or turns into the phone tab bar. */
+.side-rail-badge { position: absolute; top: 5px; left: calc(50% + 3px); z-index: 1; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--ground); font-size: var(--fs-2xs); font-weight: 700; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
+.app[data-side-rail="open"] .side-rail-list a .side-rail-badge { left: calc(13px + var(--icon) - 6px); }
 /* The label shrinks to fit the open side rail (--len is its character count, set on the element) instead of clipping. The sum is the room beside the icon: the side rail less the margins, padding, border, icon and gap. */
 .app[data-side-rail="open"] .side-rail-list .lbl { display: block; font-size: clamp(var(--fs-xs), calc((var(--side-rail-w-open) - var(--pad) - 52px - var(--icon)) / var(--len, 12) / 0.56), var(--fs-base)); font-weight: 500; white-space: nowrap; }
 .app[data-side-rail="open"] .side-rail-list .tip { display: none; }
@@ -114,6 +118,7 @@
   .app .side-rail-toggle { display: none; }
   .side-rail-list li.more { display: block; }
   .app .side-rail-list a, .app[data-side-rail="open"] .side-rail-list a { display: grid; grid-template-columns: minmax(0, 1fr); place-items: initial; align-content: center; gap: 3px; width: 100%; height: 54px; margin: 0; padding: 0 0 3px; border: 1px solid transparent; border-radius: 27px; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+  .app .side-rail-list a .side-rail-badge, .app[data-side-rail="open"] .side-rail-list a .side-rail-badge { top: 4px; left: calc(50% + 4px); }
   /* The capsule is the .side-rail-pill, which Sidebar slides under the active link; the link itself only
      brightens. */
   .app .side-rail-list a[aria-current="page"], .app[data-side-rail="open"] .side-rail-list a[aria-current="page"] { color: var(--accent); }

@@ -12,7 +12,7 @@ import {
   StopIcon,
   Menu,
   type MenuEntry,
-  useNow,
+  useNow, ErrorPanel
 } from '@kow/shared'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
@@ -325,11 +325,7 @@ export function Jobs() {
         table([], true)
       ) : failed ? (
         <section aria-label="Jobs">
-          <div className="err" role="alert">
-            <ErrorIcon />
-            <span>Couldn't load jobs. Is kownip running?</span>
-            <button className="btn text" type="button" onClick={retry}>Retry</button>
-          </div>
+          <ErrorPanel error={jobsQ.error} title="Couldn't load the jobs" onRetry={retry} />
         </section>
       ) : rows.length === 0 ? (
         <section aria-label="Jobs">

@@ -336,7 +336,7 @@ test('Reset all asks first, then puts every changed size back', async () => {
 test('a load failure says so and offers Retry', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500 })))
   renderPage()
-  expect((await screen.findByRole('alert')).textContent).toMatch(/Couldn't load quality profiles/)
+  expect((await screen.findByRole('alert')).textContent).toMatch(/Couldn't load the quality profiles/)
   expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
 })
 

@@ -10,7 +10,7 @@ import {
   tabPanelId,
   Surface,
   ErrorIcon,
-  ResetIcon,
+  ResetIcon, ErrorPanel
 } from '@kow/shared'
 import { type ServerSetting, type SettingValue } from '../api/client'
 import { usePatchSettings, useSettings, useTranscodeHardware } from '../api/hooks'
@@ -543,13 +543,9 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
           <div className="set-skeleton" />
         </Panel>
       ) : failed ? (
-        <Surface variant="panel" aria-label="Settings">
-          <div className="err" role="alert">
-            <ErrorIcon />
-            <span>Couldn't load settings. Is kownip running?</span>
-            <button className="btn text" type="button" onClick={() => void settingsQ.refetch()}>Retry</button>
-          </div>
-        </Surface>
+        <section aria-label="Settings">
+          <ErrorPanel error={settingsQ.error} title="Couldn't load the settings" onRetry={() => void settingsQ.refetch()} />
+        </section>
       ) : (
         <>
           <div className="set-tabbar">

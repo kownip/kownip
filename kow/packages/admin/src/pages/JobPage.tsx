@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 import { AppLink, Link, libraryPath } from '../router'
-import { ApiError, BackIcon, ErrorIcon, useNow } from '@kow/shared'
+import { ApiError, BackIcon, ErrorPanel, useNow } from '@kow/shared'
+import { JobReportActions } from '../components/JobReportActions'
 import { isActiveState, useCancelJob, useJob, useJobLogs, useJobTasks, useLibraries, usePromoteJob, useQueue, useRetryTask } from '../api/hooks'
 import { PageSection } from '../components/PageSection'
 import { LiveLogPanel } from '../components/LiveLog'
@@ -189,13 +190,7 @@ export function JobPage() {
         </div>
       </div>
 
-      {failed && (
-        <div className="banner" role="alert">
-          <ErrorIcon />
-          <span>Couldn't load this job. Is kownip running?</span>
-          <button className="btn" type="button" onClick={() => void jobQ.refetch()}>Retry</button>
-        </div>
-      )}
+      {failed && <ErrorPanel error={jobQ.error} title="Couldn't load this job" onRetry={() => void jobQ.refetch()} />}
 
       {notFound ? (
         <p className="empty">
@@ -237,6 +232,7 @@ export function JobPage() {
                 {cancel.isPending ? 'Canceling…' : 'Cancel job'}
               </button>
             )}
+            <JobReportActions jobId={job.id} />
           </PageSection>
 
           {job.warnings && job.warnings.length > 0 && (

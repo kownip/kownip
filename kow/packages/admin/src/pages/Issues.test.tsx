@@ -1,0 +1,103 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router'
+import { AuthProvider } from '@kow/shared'
+import { PagesMount } from '../testMount'
+import { adminPath } from '../router'
+
+const issue = (id: string, status: 'open' | 'resolved', title: string) => ({
+  id, status, title, code: 'internal', note: id === 'i1' ? 'It broke when I pressed play' : '',
+  created_at: '2026-11-20T10:00:00Z', updated_at: '2026-11-20T10:00:00Z',
+  reporter_id: 'u1', reporter_name: 'Ann', request_id: `req-${id}`, job_id: id === 'i1' ? 'job-7' : null,
+  resolved_at: status === 'resolved' ? '2026-11-20T11:00:00Z' : null, resolved_by: null,
+})
+
+function fakeServer() {
+  let issues = [issue('i1', 'open', 'internal on GET /api/v1/items/42'), issue('i2', 'open', 'internal on GET /api/v1/movies'), issue('i3', 'resolved', 'old one')]
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
+  return vi.fn(async (url: string, init?: RequestInit) => {
+    const [path, query = ''] = url.split('?')
+    const method = init?.method ?? 'GET'
+    if (path === '/api/v1/auth/me') return json(200, { id: 'u-admin', username: 'root', display_name: 'Root', is_admin: true })
+    if (path === '/api/v1/admin/issues/summary') return json(200, { open: issues.filter((i) => i.status === 'open').length, total: issues.length })
+    if (path === '/api/v1/admin/issues') {
+      const status = new URLSearchParams(query).get('status')
+      return json(200, { items: issues.filter((i) => status === 'all' || i.status === status), next_cursor: null })
+    }
+    const one = path?.match(/^\/api\/v1\/admin\/issues\/(.+)$/)
+    if (one) {
+      const found = issues.find((i) => i.id === one[1])
+      if (!found) return json(404, { error: { code: 'not_found', message: 'issue not found' } })
+      if (method === 'PATCH') {
+        found.status = JSON.parse(String(init?.body)).status
+        return json(200, found)
+      }
+      if (method === 'DELETE') {
+        issues = issues.filter((i) => i.id !== found.id)
+        return new Response(null, { status: 204 })
+      }
+      return json(200, { ...found, report: '# moss troubleshooting report\n## Sent by\nuser: Ann' })
+    }
+    return json(404, { error: { code: 'not_found', message: 'x' } })
+  })
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  vi.stubGlobal('fetch', fakeServer())
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+function renderAt(path: string) {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AuthProvider>
+        <MemoryRouter initialEntries={[adminPath(path)]}>
+          <PagesMount />
+        </MemoryRouter>
+      </AuthProvider>
+    </QueryClientProvider>,
+  )
+}
+
+test('the side rail shows the open count on Issues', async () => {
+  renderAt('/dashboard')
+  expect(await screen.findByRole('link', { name: 'Issues, 2 open' })).toBeInTheDocument()
+})
+
+test('the list shows open issues; the filter shows resolved ones', async () => {
+  renderAt('/issues')
+  const table = await screen.findByRole('table', { name: 'Issues' })
+  expect(await within(table).findByText('internal on GET /api/v1/items/42')).toBeInTheDocument()
+  expect(within(table).queryByText('old one')).toBeNull()
+  expect(screen.getByText('2 open issues')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Filter: Open' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Resolved' }))
+  expect(await within(table).findByText('old one')).toBeInTheDocument()
+})
+
+test('an issue opens with its note, report and links, and can be resolved', async () => {
+  renderAt('/issues')
+  fireEvent.click(await screen.findByText('internal on GET /api/v1/items/42'))
+  const drawer = await screen.findByRole('dialog', { name: 'internal on GET /api/v1/items/42' })
+  expect(await within(drawer).findByText('It broke when I pressed play')).toBeInTheDocument()
+  expect(within(drawer).getByText(/moss troubleshooting report/)).toBeInTheDocument()
+  expect(within(drawer).getByRole('link', { name: 'View in Logs' })).toHaveAttribute('href', '/admin/logs?request_id=req-i1')
+  expect(within(drawer).getByRole('link', { name: 'Open job' })).toHaveAttribute('href', '/admin/jobs/job-7')
+  fireEvent.click(within(drawer).getByRole('button', { name: 'Resolve' }))
+  expect(await within(drawer).findByRole('button', { name: 'Reopen' })).toBeInTheDocument()
+})
+
+test('deleting asks first, then removes the row', async () => {
+  renderAt('/issues')
+  const table = await screen.findByRole('table', { name: 'Issues' })
+  fireEvent.click(await within(table).findByRole('button', { name: 'Actions for internal on GET /api/v1/movies' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
+  const ask = screen.getByRole('alertdialog', { name: 'Delete this issue?' })
+  fireEvent.click(within(ask).getByRole('button', { name: 'Delete' }))
+  await waitFor(() => expect(within(table).queryByText('internal on GET /api/v1/movies')).toBeNull())
+})

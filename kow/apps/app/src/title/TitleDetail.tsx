@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AddIcon, BackIcon, CheckIcon, ChevronIcon, DisclosureChevronIcon, DotsIcon, Hero, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroTitle, HeroMenu, HeroSelector, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, SkeletonBar, SubtitlesIcon,
-  getConfig, isKeyboardInput, mockMessage, posterSrc, request, useToast, type components, type MenuEntry,
+  getConfig, isKeyboardInput, mockMessage, posterSrc, request, useErrorToast, useToast, type components, type MenuEntry,
   useOriginName,
 } from '@kow/shared'
 import { TopBar } from '../home/HomePage'
@@ -84,10 +84,11 @@ function usePlayer(movieId?: string) {
 function useWatchedToggle() {
   const client = useQueryClient()
   const toast = useToast()
+  const showError = useErrorToast()
   return (itemId: string, progress: Progress | null | undefined, durationMs: number, seriesId?: string) => {
     setWatched(itemId, !progress?.watched, durationMs)
       .then(() => Promise.all([client.invalidateQueries({ queryKey: ['progress', itemId] }), ...(seriesId ? [client.invalidateQueries({ queryKey: ['series-progress', seriesId] })] : [])]))
-      .catch((err: unknown) => toast(err instanceof DemoError ? err.message : "Couldn't save that. Check that the server is reachable."))
+      .catch((err: unknown) => (err instanceof DemoError ? toast(err.message) : showError(err, "Couldn't save the watched state")))
   }
 }
 
