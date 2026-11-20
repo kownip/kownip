@@ -11,6 +11,7 @@ pub mod http;
 pub mod names;
 pub mod registry;
 pub mod room;
+pub mod socket;
 pub mod store;
 pub mod wire;
 

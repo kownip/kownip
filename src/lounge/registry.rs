@@ -94,7 +94,7 @@ fn new_code() -> String {
 
 /// A code as typed: case-insensitive, dashes and spaces ignored, and the
 /// look-alikes I, L and O read as 1, 1 and 0.
-fn normalize_code(code: &str) -> String {
+pub(crate) fn normalize_code(code: &str) -> String {
     code.chars()
         .filter(|c| *c != '-' && !c.is_whitespace())
         .map(|c| match c.to_ascii_uppercase() {

@@ -190,6 +190,7 @@ impl Handler {
                 async move { api::finish(h.by_code(r).await) }
             },
         );
+        self.socket_route(mux);
         let h = Arc::clone(self);
         add(mux, "GET /api/v1/admin/lounges", Level::Admin, move |r| {
             let h = Arc::clone(&h);
