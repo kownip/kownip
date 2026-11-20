@@ -2035,3 +2035,65 @@ async fn failed_tasks_lists_a_kinds_failures_newest_first() {
         1
     );
 }
+
+/// A job created during a request remembers the request id, so a report for
+/// the request finds its job; one created outside a request has none.
+#[tokio::test]
+async fn insert_job_records_the_request_id() {
+    use crate::platform::api::requestid::{scope, RequestId};
+    let f = Fixture::new().await;
+    let ids = RequestId {
+        id: "req-42".to_string(),
+        client: None,
+    };
+    let inside = scope(ids, f.job(scan("lib1", Priority::Normal), vec![probe("a")])).await;
+    let outside = f
+        .job(scan("lib2", Priority::Normal), vec![probe("b")])
+        .await;
+    let read = |id: String| {
+        let db = f.db.clone();
+        async move {
+            let row = db
+                .query("SELECT request_id FROM jobs WHERE id = ?")
+                .bind(id)
+                .fetch_one(&db)
+                .await
+                .expect("job row");
+            row.get_index::<Option<String>>(0).expect("request_id")
+        }
+    };
+    assert_eq!(read(inside.id).await.as_deref(), Some("req-42"));
+    assert_eq!(read(outside.id).await, None);
+}
+
+/// Job log lines go through the log scrubber before they are stored.
+#[tokio::test]
+async fn append_logs_scrubs_secrets() {
+    let f = Fixture::new().await;
+    let job = f
+        .job(scan("lib1", Priority::Normal), vec![probe("a")])
+        .await;
+    f.store
+        .append_logs(
+            &job.id,
+            &[LogLine {
+                message: "tmdb: GET /3/movie?api_key=s3cr3t failed".to_string(),
+                attrs: Some(json!({"token": "s3cr3t", "url": "/video/s3cr3t/x.m3u8"})),
+                ..LogLine::default()
+            }],
+            0,
+        )
+        .await
+        .expect("logs");
+    let row =
+        f.db.query("SELECT message, attrs FROM job_logs WHERE job_id = ?")
+            .bind(job.id.clone())
+            .fetch_one(&f.db)
+            .await
+            .expect("log row");
+    let message: String = row.get_index(0).expect("message");
+    let attrs: String = row.get_index(1).expect("attrs");
+    assert!(!message.contains("s3cr3t"), "{message}");
+    assert!(!attrs.contains("s3cr3t"), "{attrs}");
+    assert!(message.contains("api_key="), "{message}");
+}

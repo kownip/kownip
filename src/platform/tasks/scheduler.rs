@@ -1552,6 +1552,8 @@ impl Scheduler {
         }
         // Go's slog event carries the attrs; tracing only takes literal field
         // names, so they ride along as `key=value` text after the message.
+        // `task` and `job` (empty for a standalone task) link the stored app
+        // log to the job log.
         let rendered = attrs
             .iter()
             .map(|(key, value)| match value {
@@ -1567,16 +1569,16 @@ impl Scheduler {
         };
         match level {
             Level::Debug => {
-                tracing::debug!(task = %task.id, kind = %task.kind, key = %task.key, "{line}")
+                tracing::debug!(task = %task.id, job = %task.job_id, kind = %task.kind, key = %task.key, "{line}")
             }
             Level::Info => {
-                tracing::info!(task = %task.id, kind = %task.kind, key = %task.key, "{line}")
+                tracing::info!(task = %task.id, job = %task.job_id, kind = %task.kind, key = %task.key, "{line}")
             }
             Level::Warn => {
-                tracing::warn!(task = %task.id, kind = %task.kind, key = %task.key, "{line}")
+                tracing::warn!(task = %task.id, job = %task.job_id, kind = %task.kind, key = %task.key, "{line}")
             }
             Level::Error => {
-                tracing::error!(task = %task.id, kind = %task.kind, key = %task.key, "{line}")
+                tracing::error!(task = %task.id, job = %task.job_id, kind = %task.kind, key = %task.key, "{line}")
             }
         }
         let mut stored = if level >= Level::Warn {
