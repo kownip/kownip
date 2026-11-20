@@ -31,7 +31,8 @@ fi
 GO_BIN="$ROOT/target/release/vod"
 
 echo "starting the vod server on $GO..."
-"$GO_BIN" -root "$ROOT/tests/corpus/files" -listen "127.0.0.1:$VOD_PORT" \
+# -ignore-edit-list: the reference runs vod_ignore_edit_list on (tests/reference/nginx.conf).
+"$GO_BIN" -root "$ROOT/tests/corpus/files" -listen "127.0.0.1:$VOD_PORT" -ignore-edit-list \
   >/tmp/vod-player-run-go.log 2>&1 &
 GO_PID=$!
 trap 'kill $GO_PID 2>/dev/null' EXIT

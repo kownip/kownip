@@ -72,7 +72,7 @@ if ! curl -sf -o /dev/null --max-time 2 "$BASE/local/hls/content/$FIXTURE/master
     echo "real: cargo build failed" >&2
     exit 2
   fi
-  "$GOBIN" -root "$ROOT/tests/corpus/real" -listen "127.0.0.1:$PORT" >/tmp/vod-real-run.log 2>&1 &
+  "$GOBIN" -root "$ROOT/tests/corpus/real" -listen "127.0.0.1:$PORT" -ignore-edit-list >/tmp/vod-real-run.log 2>&1 &
   PID=$!
   STARTED=1
   for _ in $(seq 1 30); do

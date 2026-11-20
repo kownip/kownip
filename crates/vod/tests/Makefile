@@ -303,6 +303,8 @@ scoreboard-baseline:
 record-parity:
 	@python3 $(HERE)/parity/probe_matrix.py record --base http://127.0.0.1:$(REF_PORT)
 
+# The reference runs vod_ignore_edit_list on, so start the vod under test with
+# -ignore-edit-list for a like-for-like comparison (same for ci-server).
 check-parity:
 	@test -n "$(BASE)" || { echo "check-parity: pass BASE=http://127.0.0.1:<port> (a running vod server)"; exit 2; }
 	@python3 $(HERE)/parity/probe_matrix.py compare --base $(BASE) \
