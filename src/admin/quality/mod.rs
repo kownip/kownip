@@ -71,22 +71,33 @@ fn profile_response(status: StatusCode, stored: &StoredProfile) -> Response {
     )
 }
 
+/// Turns a store error into its API error. A `NotFound` here is a store
+/// call that should not miss, so it is internal; lookups by id go through
+/// [`lookup_error`].
 fn map_error(error: Error) -> Failure {
     match error {
-        Error::NotFound => api::not_found("not found").into(),
         Error::FormatNameTaken => api::conflict(
-            "format_name_taken",
+            api::ErrorCode::FormatNameTaken,
             "another custom format already has that name",
         )
         .with_details(serde_json::json!({ "field": "name" }))
         .into(),
         Error::NameTaken => api::conflict(
-            "profile_name_taken",
+            api::ErrorCode::ProfileNameTaken,
             "another profile already has that name",
         )
         .with_details(serde_json::json!({ "field": "name" }))
         .into(),
         other => Failure::internal(other),
+    }
+}
+
+/// [`map_error`] for a lookup of `resource` `id`: a miss is a 404 that
+/// names it.
+fn lookup_error<'a>(resource: &'static str, id: &'a str) -> impl FnOnce(Error) -> Failure + 'a {
+    move |error| match error {
+        Error::NotFound => api::not_found(resource, id, format!("{resource} not found")).into(),
+        other => map_error(other),
     }
 }
 
@@ -157,8 +168,8 @@ impl Handler {
         let limits: SizeLimits = api::decode_json(request).await?;
         limits.validate().map_err(|e| {
             Failure::from(
-                api::bad_request("invalid_size_limits", e.text())
-                    .with_details(serde_json::json!({ "field": "limits" })),
+                api::Invalid::new("limits", api::Expected::Object, api::Got::Invalid)
+                    .error(api::ErrorCode::InvalidSizeLimits, e.text()),
             )
         })?;
         // Limits equal to the built-in ones are stored as no change.
@@ -202,11 +213,12 @@ impl Handler {
         let title = body.title.trim();
         if title.chars().count() > MAX_TITLE {
             return Err(Failure::from(
-                api::bad_request(
-                    "invalid_title",
-                    "a quality title has at most 100 characters",
-                )
-                .with_details(serde_json::json!({ "field": "title" })),
+                api::Invalid::new("title", api::Expected::String, api::Got::TooLong)
+                    .max(MAX_TITLE)
+                    .error(
+                        api::ErrorCode::InvalidTitle,
+                        "a quality title has at most 100 characters",
+                    ),
             ));
         }
         // An empty title, or the quality's own name, is stored as no change.
@@ -249,7 +261,11 @@ impl Handler {
 
     async fn get_profile(&self, request: Request) -> Result<Response, Failure> {
         let id = id_param(&request);
-        let stored = self.store.get_profile(&id).await.map_err(map_error)?;
+        let stored = self
+            .store
+            .get_profile(&id)
+            .await
+            .map_err(lookup_error("profile", &id))?;
         Ok(profile_response(StatusCode::OK, &stored))
     }
 
@@ -273,7 +289,7 @@ impl Handler {
             .store
             .update_profile(&id, &profile, Timestamp::now())
             .await
-            .map_err(map_error)?;
+            .map_err(lookup_error("profile", &id))?;
         Ok(profile_response(StatusCode::OK, &stored))
     }
 
@@ -295,7 +311,10 @@ impl Handler {
 
     async fn delete_profile(&self, request: Request) -> Result<Response, Failure> {
         let id = id_param(&request);
-        self.store.delete_profile(&id).await.map_err(map_error)?;
+        self.store
+            .delete_profile(&id)
+            .await
+            .map_err(lookup_error("profile", &id))?;
         Ok(no_content())
     }
 }
@@ -314,7 +333,7 @@ fn id_param(request: &Request) -> String {
 
 fn quality_param(request: &Request) -> Result<Quality, Failure> {
     let key = crate::http::path_value(request.extensions(), "key").unwrap_or_default();
-    Quality::from_key(key).ok_or_else(|| api::not_found("no such quality").into())
+    Quality::from_key(key).ok_or_else(|| api::not_found("quality", key, "no such quality").into())
 }
 
 /// Reads and checks a profile from the body. A profile that breaks a rule is
@@ -323,12 +342,14 @@ async fn read_profile(request: Request) -> Result<Profile, Failure> {
     let profile: Profile = api::decode_json(request).await?;
     profile.validate().map_err(|e| {
         Failure::from(
-            api::bad_request("invalid_profile", e.to_string()).with_details(match e.quality() {
-                Some(quality) => {
-                    serde_json::json!({ "reason": e.code(), "quality": quality.key() })
-                }
-                None => serde_json::json!({ "reason": e.code() }),
-            }),
+            api::bad_request(api::ErrorCode::InvalidProfile, e.to_string()).with_details(
+                match e.quality() {
+                    Some(quality) => {
+                        serde_json::json!({ "reason": e.code(), "quality": quality.key() })
+                    }
+                    None => serde_json::json!({ "reason": e.code() }),
+                },
+            ),
         )
     })?;
     Ok(profile)

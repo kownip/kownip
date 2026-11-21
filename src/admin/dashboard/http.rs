@@ -473,17 +473,17 @@ pub fn parse_count(query: &Query, name: &str) -> Result<usize, Failure> {
     if raw.is_empty() {
         return Ok(DEFAULT_COUNT);
     }
-    let n: i64 = raw.parse().map_err(|_| {
-        api::bad_request(
-            "invalid_limit",
-            format!("{name} must be between 0 and {MAX_COUNT}"),
-        )
-    })?;
+    let invalid = |got| {
+        api::Invalid::new(name.to_string(), api::Expected::Integer, got)
+            .range(0, MAX_COUNT)
+            .error(
+                api::ErrorCode::InvalidLimit,
+                format!("{name} must be between 0 and {MAX_COUNT}"),
+            )
+    };
+    let n: i64 = raw.parse().map_err(|_| invalid(api::Got::NotANumber))?;
     if !(0..=MAX_COUNT as i64).contains(&n) {
-        return Err(Failure::Api(api::bad_request(
-            "invalid_limit",
-            format!("{name} must be between 0 and {MAX_COUNT}"),
-        )));
+        return Err(Failure::Api(invalid(api::Got::OutOfRange)));
     }
     Ok(n as usize)
 }

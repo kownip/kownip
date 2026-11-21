@@ -486,6 +486,12 @@ async fn test_deps() -> DepsFixture {
     let users_for_fixture = Arc::clone(&users);
     let store_for_hardware: Arc<dyn crate::vodengine::Engine> =
         Arc::new(FakeVodEngine) as Arc<dyn crate::vodengine::Engine>;
+    let diagnostics = Arc::new(crate::admin::diagnostics::Diagnostics::new(
+        Arc::new(crate::platform::logging::Memory::new()),
+        db.db().clone(),
+        "test".to_string(),
+        Timestamp::now(),
+    ));
     let deps = Deps {
         playback: Some(playback),
         progress: Some(progress),
@@ -547,7 +553,11 @@ async fn test_deps() -> DepsFixture {
             Arc::new(IgnoreInvalidations) as Arc<dyn crate::catalog::libraries::Invalidator>
         ),
         library_scan_schedule: Some(Arc::new(|| "manual".to_string())),
-        request_log: None,
+        diagnostics: Some(Arc::clone(&diagnostics)),
+        issues: Some(Arc::new(crate::admin::issues::Service::new(
+            crate::admin::issues::Store::new(db.db().clone()),
+            Arc::clone(&diagnostics),
+        ))),
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),
     };
@@ -621,7 +631,8 @@ async fn test_server(secure_cookie: bool) -> TestServer {
         libraries_busy: None,
         libraries_invalidator: None,
         library_scan_schedule: None,
-        request_log: None,
+        diagnostics: None,
+        issues: None,
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),
     };
@@ -857,7 +868,13 @@ async fn login_failures_are_identical_and_limited() {
         assert_eq!(response.status, 401);
         assert_eq!(response.error_code(), "invalid_credentials");
         assert!(session_cookie(&response).is_none());
-        bodies.push(response.body);
+        // Each request has its own id; the rest of the body must match.
+        let mut body = response.json();
+        body["error"]
+            .as_object_mut()
+            .expect("error object")
+            .remove("request_id");
+        bodies.push(body);
     }
     assert_eq!(bodies[0], bodies[1]);
     assert_eq!(bodies[0], bodies[2]);
@@ -1105,6 +1122,26 @@ async fn api_fallback_and_unknown_routes() {
         .await;
     assert_eq!(wrong_method.status, 405);
     assert!(wrong_method.header(header::ALLOW).contains("GET"));
+
+    // Every answer carries a request id: the JSON one in the body too, the
+    // plain-text 404 and 405 in the header only.
+    let request_id = header::HeaderName::from_static("x-request-id");
+    let id = fallback.header(request_id.clone());
+    assert_eq!(id.len(), 32, "{id:?}");
+    assert_eq!(fallback.json()["error"]["request_id"], id.as_str());
+    assert_eq!(
+        fallback.json()["error"]["details"],
+        serde_json::json!({"resource": "endpoint"})
+    );
+    for plain in [&unknown, &wrong_method] {
+        assert_eq!(plain.header(request_id.clone()).len(), 32);
+    }
+    // A wrong method under /api/ is the JSON 404, not a 405.
+    let api_wrong_method = server
+        .call(Method::DELETE, "/api/v1/server", None, None, None)
+        .await;
+    assert_eq!(api_wrong_method.status, 404);
+    assert_eq!(api_wrong_method.error_code(), "not_found");
 }
 
 #[tokio::test]
@@ -1683,6 +1720,8 @@ async fn video_is_mounted_without_its_prefix() {
         "video:/hls/abc/master.m3u8",
         "vod saw the path without /video and the token"
     );
+    // Media requests skip the request id: there are many per playback.
+    assert!(response.headers.get("x-request-id").is_none());
 }
 
 /// `/video` answers only to a valid signed token for the file in the path.
@@ -2031,4 +2070,26 @@ async fn client_name_flows_to_stream_item() {
         assert_eq!(view.session.client_name, "Living room TV");
     }
     assert_eq!((named, bare), (1, 1));
+}
+
+#[tokio::test]
+async fn a_renewed_cookie_keeps_the_user() {
+    let server = test_server(false).await;
+    server.create_user("alice", false).await;
+    let token = server.token("alice").await;
+    // Move the expiry to a quarter of the TTL from the login, so the next request renews it.
+    let db = server._db.db();
+    db.query("UPDATE auth_sessions SET expires_at = created_at + (expires_at - created_at) / 4")
+        .execute(db)
+        .await
+        .expect("move expiry");
+    let response = server
+        .call(Method::GET, "/api/v1/auth/me", None, None, Some(&token))
+        .await;
+    assert_eq!(response.status, 200);
+    assert_eq!(response.json()["username"], "alice");
+    assert!(
+        session_cookie(&response).is_some(),
+        "the cookie was not renewed"
+    );
 }

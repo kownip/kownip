@@ -272,7 +272,9 @@ impl Handler {
         let plan = match Plan::parse(&body.schedule, body.allow_manual) {
             Ok(plan) => plan,
             Err(message) => {
-                return api::write_error(api::bad_request("invalid_schedule", message).into())
+                return api::write_error(
+                    api::bad_request(api::ErrorCode::InvalidSchedule, message).into(),
+                )
             }
         };
         let zone = self.registry.zone();

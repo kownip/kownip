@@ -11,7 +11,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{FromRequestParts, Request};
 use axum::response::{IntoResponse, Response};
 use futures_util::FutureExt as _;
-use http::{header, HeaderMap, StatusCode};
+use http::{header, HeaderMap};
 use tokio::time::{interval_at, sleep_until, timeout, Instant, MissedTickBehavior};
 
 use super::actor::{ConnectRequest, Connection, JoinError, JoinOutcome, RoomHandle, ServerEvent};
@@ -172,15 +172,13 @@ impl Handler {
             .cloned()
             .ok_or_else(|| {
                 Failure::Api(api::error(
-                    StatusCode::UNAUTHORIZED,
-                    "unauthenticated",
+                    api::ErrorCode::Unauthenticated,
                     "sign in required",
                 ))
             })?;
         if !origin_allowed(request.headers()) {
             return Err(Failure::Api(api::error(
-                StatusCode::FORBIDDEN,
-                "forbidden_origin",
+                api::ErrorCode::ForbiddenOrigin,
                 "this origin may not open a lounge socket",
             )));
         }
@@ -191,7 +189,9 @@ impl Handler {
             .registry
             .by_id(&id)
             .filter(|room| !room.is_closed())
-            .ok_or_else(|| Failure::Api(api::not_found("no such lounge room")))?;
+            .ok_or_else(|| {
+                Failure::Api(api::not_found("lounge_room", &id, "no such lounge room"))
+            })?;
         let query = api::Query::parse(request.uri().query().unwrap_or(""))?;
         let has_code = match query.get("code") {
             Some(code) if !code.is_empty() => {

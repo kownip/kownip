@@ -450,7 +450,7 @@ impl Handler {
     pub(super) async fn load_job_by_id(&self, id: &str) -> Result<Job, Failure> {
         match self.sched.store().get_job(id).await {
             Ok(job) => Ok(job),
-            Err(tasks::Error::NotFound) => Err(api::not_found("job not found").into()),
+            Err(tasks::Error::NotFound) => Err(api::not_found("job", id, "job not found").into()),
             Err(e) => Err(internal(e)),
         }
     }
@@ -468,8 +468,21 @@ impl Handler {
                     match JobState::parse(part) {
                         Some(state) => states.push(state),
                         None => {
-                            return Err(api::bad_request(
-                                "invalid_state",
+                            return Err(api::Invalid::new(
+                                "state",
+                                api::Expected::OneOf,
+                                api::Got::Unknown,
+                            )
+                            .allowed([
+                                "queued",
+                                "running",
+                                "paused",
+                                "completed",
+                                "failed",
+                                "canceled",
+                            ])
+                            .error(
+                                api::ErrorCode::InvalidState,
                                 "state must be a comma-separated list of queued, running, paused, completed, failed, canceled",
                             )
                             .into())
@@ -512,7 +525,7 @@ impl Handler {
     async fn control(
         &self,
         request: Request,
-        code: &'static str,
+        code: api::ErrorCode,
         message: &'static str,
         ok: fn(JobState) -> bool,
         action: ControlAction,
@@ -523,7 +536,7 @@ impl Handler {
     async fn control_inner(
         &self,
         request: Request,
-        code: &'static str,
+        code: api::ErrorCode,
         message: &'static str,
         ok: fn(JobState) -> bool,
         action: ControlAction,
@@ -559,7 +572,9 @@ impl Handler {
                     &value,
                 ));
             }
-            Err(tasks::Error::NotFound) => return Err(api::not_found("job not found").into()),
+            Err(tasks::Error::NotFound) => {
+                return Err(api::not_found("job", &job.id, "job not found").into())
+            }
             Err(e) => return Err(internal(e)),
             Ok(()) => {}
         }
@@ -573,7 +588,7 @@ impl Handler {
     async fn cancel(&self, request: Request) -> Response {
         self.control(
             request,
-            "not_running",
+            api::ErrorCode::NotRunning,
             "job is already %s",
             |state| state.active(),
             ControlAction::Cancel,
@@ -584,7 +599,7 @@ impl Handler {
     async fn pause(&self, request: Request) -> Response {
         self.control(
             request,
-            "not_running",
+            api::ErrorCode::NotRunning,
             "job is already %s",
             |state| matches!(state, JobState::Queued | JobState::Running),
             ControlAction::Pause,
@@ -595,7 +610,7 @@ impl Handler {
     async fn resume(&self, request: Request) -> Response {
         self.control(
             request,
-            "not_paused",
+            api::ErrorCode::NotPaused,
             "job is %s, not paused",
             |state| state == JobState::Paused,
             ControlAction::Resume,
@@ -622,10 +637,12 @@ impl Handler {
             if let Some(priority) = body.priority {
                 if !priority.is_empty() {
                     wanted = Priority::parse(&priority).ok_or_else(|| {
-                        api::bad_request(
-                            "invalid_priority",
-                            "priority must be one of idle, background, normal, requested",
-                        )
+                        api::Invalid::new("priority", api::Expected::OneOf, api::Got::Unknown)
+                            .allowed(["idle", "background", "normal", "requested"])
+                            .error(
+                                api::ErrorCode::InvalidPriority,
+                                "priority must be one of idle, background, normal, requested",
+                            )
                     })?;
                 }
             }
@@ -634,14 +651,16 @@ impl Handler {
         if !job.state.active() {
             let value = self.job(&job).await?;
             return Err(conflict_failure_with(
-                "not_running",
+                api::ErrorCode::NotRunning,
                 "job is already %s",
                 job.state.as_str(),
                 &value,
             ));
         }
         match self.sched.promote(&job.id, wanted).await {
-            Err(tasks::Error::NotFound) => return Err(api::not_found("job not found").into()),
+            Err(tasks::Error::NotFound) => {
+                return Err(api::not_found("job", &job.id, "job not found").into())
+            }
             Err(tasks::Error::JobInactive) => {}
             Err(e) => return Err(internal(e)),
             Ok(()) => {}
@@ -663,12 +682,12 @@ enum ControlAction {
     Resume,
 }
 
-fn conflict_failure(code: &'static str, message: &'static str, state: &str) -> Failure {
+fn conflict_failure(code: api::ErrorCode, message: &'static str, state: &str) -> Failure {
     api::conflict(code, format_message(message, state)).into()
 }
 
 fn conflict_failure_with(
-    code: &'static str,
+    code: api::ErrorCode,
     message: &'static str,
     state: &str,
     details: &JobJson,
@@ -687,19 +706,26 @@ fn format_message(message: &'static str, state: &str) -> String {
 
 // --- start routes ------------------------------------------------------
 
+/// A start route's failure for library `id`.
+fn library_failure(id: &str, error: crate::catalog::Error) -> Failure {
+    match error {
+        crate::catalog::Error::NotFound => {
+            api::not_found("library", id, "library not found").into()
+        }
+        other => internal(other),
+    }
+}
+
 impl Handler {
     async fn accepted(
         &self,
         location: &str,
         job: &Job,
         promoted: bool,
-        error: Option<crate::catalog::Error>,
+        error: Option<Failure>,
     ) -> Result<Response, Failure> {
         if let Some(error) = error {
-            return Err(match error {
-                crate::catalog::Error::NotFound => api::not_found("library not found").into(),
-                other => internal(other),
-            });
+            return Err(error);
         }
         let out = self.job(job).await?;
         let body = StartedJson { job: out, promoted };
@@ -716,13 +742,13 @@ impl Handler {
 
     async fn start_scan_inner(&self, request: Request) -> Result<Response, Failure> {
         let Some(scans) = &self.scans else {
-            return Err(api::not_found("no such endpoint").into());
+            return Err(api::no_endpoint().into());
         };
         let id = path_param(&request, "id");
         let created_by = created_by(&request);
         let (job, promoted, error) = match scans.start(&id, &created_by).await {
             Ok((job, promoted)) => (job, promoted, None),
-            Err(e) => (Job::default(), false, Some(e)),
+            Err(e) => (Job::default(), false, Some(library_failure(&id, e))),
         };
         self.accepted(
             &format!("/api/v1/libraries/{id}/scan"),
@@ -739,7 +765,7 @@ impl Handler {
 
     async fn start_metadata_inner(&self, request: Request) -> Result<Response, Failure> {
         let Some(meta) = &self.meta else {
-            return Err(api::not_found("no such endpoint").into());
+            return Err(api::no_endpoint().into());
         };
         let id = path_param(&request, "id");
         let created_by = created_by(&request);
@@ -748,7 +774,7 @@ impl Handler {
             .await
         {
             Ok((job, promoted)) => (job, promoted, None),
-            Err(e) => (Job::default(), false, Some(e)),
+            Err(e) => (Job::default(), false, Some(library_failure(&id, e))),
         };
         self.accepted(
             &format!("/api/v1/libraries/{id}/metadata/refresh"),
@@ -765,7 +791,7 @@ impl Handler {
 
     async fn start_reindex_inner(&self, request: Request) -> Result<Response, Failure> {
         let Some(reindex) = &self.reindex else {
-            return Err(api::not_found("no such endpoint").into());
+            return Err(api::no_endpoint().into());
         };
         let created_by = created_by(&request);
         let (job, promoted) = reindex.start(&created_by).await.map_err(internal)?;
@@ -793,7 +819,7 @@ impl Handler {
             },
         };
         let Some(job) = job else {
-            return Err(api::not_found(missing).into());
+            return Err(api::not_found(latest.resource(), &id, missing).into());
         };
         let out = self.job(&job).await?;
         Ok(api::write_json(StatusCode::OK, &out))
@@ -825,13 +851,13 @@ impl Handler {
 
     async fn refresh_title_inner(&self, request: Request) -> Result<Response, Failure> {
         let (Some(meta), Some(titles)) = (&self.meta, &self.titles) else {
-            return Err(api::not_found("no such endpoint").into());
+            return Err(api::no_endpoint().into());
         };
         let id = path_param(&request, "id");
         match titles.title_exists(&id).await {
             Ok(_) => {}
             Err(crate::catalog::Error::NotFound) => {
-                return Err(api::not_found("title not found").into())
+                return Err(api::not_found("title", &id, "title not found").into())
             }
             Err(e) => return Err(internal(e)),
         }
@@ -848,7 +874,7 @@ impl Handler {
         }
         if queued == 0 {
             return Err(api::conflict(
-                "not_in_library",
+                api::ErrorCode::NotInLibrary,
                 "no library holds this title, so there is nothing to refresh",
             )
             .into());
@@ -864,6 +890,16 @@ impl Handler {
 enum Latest {
     Scan,
     Metadata,
+}
+
+impl Latest {
+    /// The `details.resource` of the 404 when no such job ran.
+    fn resource(&self) -> &'static str {
+        match self {
+            Latest::Scan => "scan",
+            Latest::Metadata => "metadata_refresh",
+        }
+    }
 }
 
 // --- helpers -----------------------------------------------------------
@@ -891,23 +927,22 @@ pub(crate) fn query_of(request: &Request) -> Result<Query, Failure> {
     Query::parse(request.uri().query().unwrap_or_default())
 }
 
-/// An internal failure from a store or catalog error.
+/// An internal failure from a store or catalog error. The client sees the
+/// generic 500; the cause goes to the request log.
 pub(crate) fn internal(error: impl std::fmt::Display) -> Failure {
-    Failure::Api(api::Error::new(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "internal",
-        error.to_string(),
-    ))
+    Failure::internal(api::Error::new(api::ErrorCode::Internal, error.to_string()))
 }
 
 /// A task state from a query value, or `invalid_state`.
 pub(crate) fn task_state(raw: &str) -> Result<TaskState, Failure> {
     TaskState::parse(raw).ok_or_else(|| {
-        api::bad_request(
-            "invalid_state",
-            "state must be pending, running, failed or canceled",
-        )
-        .into()
+        api::Invalid::new("state", api::Expected::OneOf, api::Got::Unknown)
+            .allowed(["pending", "running", "failed", "canceled"])
+            .error(
+                api::ErrorCode::InvalidState,
+                "state must be pending, running, failed or canceled",
+            )
+            .into()
     })
 }
 
@@ -918,10 +953,14 @@ pub(crate) fn parse_limit(query: &Query, default: i64, max: i64) -> Result<i64, 
     };
     match raw.parse::<i64>() {
         Ok(n) if (1..=max).contains(&n) => Ok(n),
-        _ => Err(api::bad_request(
-            "invalid_limit",
-            format!("limit must be between 1 and {max}"),
-        )
-        .into()),
+        _ => Err(
+            api::Invalid::new("limit", api::Expected::Integer, api::Got::of_integer(raw))
+                .range(1, max)
+                .error(
+                    api::ErrorCode::InvalidLimit,
+                    format!("limit must be between 1 and {max}"),
+                )
+                .into(),
+        ),
     }
 }

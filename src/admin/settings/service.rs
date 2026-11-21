@@ -60,6 +60,10 @@ pub trait Applier: Send + Sync {
     fn set_log_level(&self, level: Level) {
         let _ = level;
     }
+    /// A `KOWNIP_LOGS_*` setting: retention, stderr, the debug window.
+    fn set_logs_setting(&self, key: &str, value: &SettingValue) {
+        let _ = (key, value);
+    }
     /// `KOWNIP_TRANSCODE_MAX_STREAMS`.
     fn set_transcode_max_streams(&self, n: i64) {
         let _ = n;
@@ -224,8 +228,11 @@ impl Service {
 
         if patch.is_empty() {
             return Err(Failure::Api(
-                api::bad_request("invalid_setting", "at least one setting is required")
-                    .with_details(serde_json::json!({ "keys": Vec::<String>::new() })),
+                api::bad_request(
+                    api::ErrorCode::InvalidSetting,
+                    "at least one setting is required",
+                )
+                .with_details(serde_json::json!({ "keys": Vec::<String>::new() })),
             ));
         }
 
@@ -240,7 +247,7 @@ impl Service {
             if patch.contains_key(&setting.key) && *key != setting.key {
                 return Err(Failure::Api(
                     api::bad_request(
-                        "invalid_setting",
+                        api::ErrorCode::InvalidSetting,
                         format!("{key} and {} name the same setting", setting.key),
                     )
                     .with_details(serde_json::json!({ "key": key })),
@@ -355,6 +362,7 @@ impl Service {
         };
         match r.key() {
             "KOWNIP_SERVER_LOG_LEVEL" => applier.set_log_level(Level::parse(r.value.text())),
+            key if key.starts_with("KOWNIP_LOGS_") => applier.set_logs_setting(key, &r.value),
             "KOWNIP_TRANSCODE_MAX_STREAMS" => applier.set_transcode_max_streams(r.value.integer()),
             "KOWNIP_TRANSCODE_MAX_CONCURRENT" => {
                 applier.set_transcode_max_concurrent(r.value.integer())
@@ -403,7 +411,7 @@ impl Service {
 fn not_writable(key: &str) -> Failure {
     Failure::Api(
         api::bad_request(
-            "invalid_setting",
+            api::ErrorCode::InvalidSetting,
             format!("{key} is not a writable setting"),
         )
         .with_details(serde_json::json!({ "key": key })),
@@ -464,7 +472,7 @@ fn parse_change(setting: &Setting, raw: &RawValue) -> Result<Change, Failure> {
 }
 
 fn invalid_value(key: &str, reason: &str) -> api::Error {
-    api::bad_request("invalid_value", format!("{key}: {reason}"))
+    api::bad_request(api::ErrorCode::InvalidValue, format!("{key}: {reason}"))
         .with_details(serde_json::json!({ "key": key, "reason": reason }))
 }
 

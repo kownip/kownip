@@ -134,7 +134,9 @@ impl Handler {
         let id = path_param(&request, "id");
         match self.scheduler().describe(&id).await {
             Ok(info) => Ok(api::write_json(StatusCode::OK, &task_json(&info))),
-            Err(tasks::Error::NotFound) => Err(api::not_found("task not found").into()),
+            Err(tasks::Error::NotFound) => {
+                Err(api::not_found("task", &id, "task not found").into())
+            }
             Err(e) => Err(internal(e)),
         }
     }
@@ -146,14 +148,18 @@ impl Handler {
     async fn retry_task_inner(&self, request: Request) -> Result<Response, Failure> {
         let id = path_param(&request, "id");
         match self.scheduler().retry_task(&id).await {
-            Err(tasks::Error::NotFound) => return Err(api::not_found("task not found").into()),
+            Err(tasks::Error::NotFound) => {
+                return Err(api::not_found("task", &id, "task not found").into())
+            }
             Err(tasks::Error::NotFailed) => {
-                return Err(api::conflict("not_failed", "task is not failed").into())
+                return Err(api::conflict(api::ErrorCode::NotFailed, "task is not failed").into())
             }
             Err(tasks::Error::JobInactive) => {
-                return Err(
-                    api::conflict("job_inactive", "the task's job was canceled or failed").into(),
+                return Err(api::conflict(
+                    api::ErrorCode::JobInactive,
+                    "the task's job was canceled or failed",
                 )
+                .into())
             }
             Err(e) => return Err(internal(e)),
             Ok(()) => {}
@@ -286,7 +292,12 @@ impl Handler {
         match filter.min_level.as_str() {
             "" | "debug" | "info" | "warn" | "error" => Ok(filter),
             _ => Err(
-                api::bad_request("invalid_level", "level must be debug, info, warn or error")
+                api::Invalid::new("level", api::Expected::OneOf, api::Got::Unknown)
+                    .allowed(["debug", "info", "warn", "error"])
+                    .error(
+                        api::ErrorCode::InvalidLevel,
+                        "level must be debug, info, warn or error",
+                    )
                     .into(),
             ),
         }

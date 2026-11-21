@@ -54,6 +54,26 @@ pub const DEFAULT_TMDB_BURST: i64 = 40;
 /// Percent of the rate background tasks may use (KOWNIP_METADATA_TMDB_TASK_SHARE).
 pub const DEFAULT_TMDB_TASK_SHARE: i64 = 80;
 
+/// The stored log's size cap in MB (KOWNIP_LOGS_MAX_SIZE_MB).
+pub const DEFAULT_LOGS_MAX_SIZE_MB: i64 = 256;
+/// How long debug and trace rows are kept (KOWNIP_LOGS_MAX_AGE_LOW).
+pub const DEFAULT_LOGS_MAX_AGE_LOW: Duration = Duration(2 * 24 * HOUR.nanos());
+/// How long info and request rows are kept (KOWNIP_LOGS_MAX_AGE_NORMAL).
+pub const DEFAULT_LOGS_MAX_AGE_NORMAL: Duration = Duration(14 * 24 * HOUR.nanos());
+/// How long warnings, errors and panics are kept (KOWNIP_LOGS_MAX_AGE_HIGH).
+pub const DEFAULT_LOGS_MAX_AGE_HIGH: Duration = Duration(90 * 24 * HOUR.nanos());
+/// The settings key of the debug logging window.
+pub const LOGS_DEBUG_UNTIL: &str = "KOWNIP_LOGS_DEBUG_UNTIL";
+
+/// The log folder when `KOWNIP_SERVER_LOG_DIR` is unset: `logs` in the data
+/// directory.
+pub fn default_log_dir(data_dir: &str) -> String {
+    Path::new(data_dir)
+        .join("logs")
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// Covers a long film plus pauses.
 pub const DEFAULT_PLAYBACK_LINK_TTL: Duration = Duration(6 * HOUR.nanos());
 /// The gap after which a playback session is idle.
@@ -166,6 +186,21 @@ pub struct Config {
     pub db_dsn: String,
     /// KOWNIP_SERVER_LOG_LEVEL, "debug" | "info" | "warn" | "error".
     pub log_level: String,
+    /// KOWNIP_SERVER_LOG_DIR; defaults to <data dir>/logs. Holds `moss.log`.
+    pub log_dir: String,
+    /// KOWNIP_LOGS_STDERR (default true): whether log lines also go to stderr.
+    pub logs_stderr: bool,
+    /// KOWNIP_LOGS_MAX_SIZE_MB: the size cap of `logs.db`.
+    pub logs_max_size_mb: i64,
+    /// KOWNIP_LOGS_MAX_AGE_LOW: how long debug rows are kept.
+    pub logs_max_age_low: Duration,
+    /// KOWNIP_LOGS_MAX_AGE_NORMAL: how long info and request rows are kept.
+    pub logs_max_age_normal: Duration,
+    /// KOWNIP_LOGS_MAX_AGE_HIGH: how long warnings and errors are kept.
+    pub logs_max_age_high: Duration,
+    /// KOWNIP_LOGS_DEBUG_UNTIL: debug logging is on until this RFC 3339 time.
+    /// Empty means off.
+    pub logs_debug_until: String,
     /// KOWNIP_TRANSCODE_SEGMENT_DURATION_MS, 0 means vod's default (4000).
     pub segment_duration_ms: u64,
     /// KOWNIP_TRANSCODE_FFMPEG_PATH. Unset, it is the ffmpeg on PATH. Empty means
@@ -288,6 +323,13 @@ impl Default for Config {
             db_driver: String::new(),
             db_dsn: String::new(),
             log_level: String::new(),
+            log_dir: String::new(),
+            logs_stderr: false,
+            logs_max_size_mb: 0,
+            logs_max_age_low: Duration::ZERO,
+            logs_max_age_normal: Duration::ZERO,
+            logs_max_age_high: Duration::ZERO,
+            logs_debug_until: String::new(),
             segment_duration_ms: 0,
             ffmpeg_path: String::new(),
             ffmpeg_explicit: false,
@@ -447,6 +489,7 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
             ))
         })?;
     }
+    load_logs(env, &mut cfg)?;
     cfg.transcode_work_dir = Path::new(&cfg.data_dir)
         .join("transcode")
         .to_string_lossy()
@@ -563,6 +606,38 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
     }
     load_checked_settings(env, &mut cfg)?;
     Ok(cfg)
+}
+
+/// Reads the log settings from the environment, with the registry's rules.
+fn load_logs(env: &dyn Env, cfg: &mut Config) -> Result<(), Error> {
+    cfg.log_dir = default_log_dir(&cfg.data_dir);
+    if let Some(raw) = non_empty(env, "KOWNIP_SERVER_LOG_DIR") {
+        cfg.log_dir = raw;
+    }
+    cfg.logs_stderr = true;
+    cfg.logs_max_size_mb = DEFAULT_LOGS_MAX_SIZE_MB;
+    cfg.logs_max_age_low = DEFAULT_LOGS_MAX_AGE_LOW;
+    cfg.logs_max_age_normal = DEFAULT_LOGS_MAX_AGE_NORMAL;
+    cfg.logs_max_age_high = DEFAULT_LOGS_MAX_AGE_HIGH;
+    for key in [
+        "KOWNIP_LOGS_STDERR",
+        "KOWNIP_LOGS_MAX_SIZE_MB",
+        "KOWNIP_LOGS_MAX_AGE_LOW",
+        "KOWNIP_LOGS_MAX_AGE_NORMAL",
+        "KOWNIP_LOGS_MAX_AGE_HIGH",
+        LOGS_DEBUG_UNTIL,
+    ] {
+        let Some(raw) = non_empty(env, key) else {
+            continue;
+        };
+        // Cannot fail: every key in the loop is registered.
+        let s = lookup_setting(key).expect("setting is registered");
+        let v = s
+            .parse(&raw)
+            .map_err(|e| Error::msg(format!("config: {e}")))?;
+        settings::apply_value(cfg, key, &v);
+    }
+    Ok(())
 }
 
 /// Reads the playback percentages and the enum settings from the environment,
@@ -1053,6 +1128,13 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
         "KOWNIP_SERVER_DB_DRIVER" => SettingValue::Text(cfg.db_driver.clone()),
         "KOWNIP_SERVER_DB_DSN" => SettingValue::Text(cfg.db_dsn.clone()),
         "KOWNIP_SERVER_LOG_LEVEL" => SettingValue::Text(cfg.log_level.clone()),
+        "KOWNIP_SERVER_LOG_DIR" => SettingValue::Text(cfg.log_dir.clone()),
+        "KOWNIP_LOGS_STDERR" => SettingValue::Text(cfg.logs_stderr.to_string()),
+        "KOWNIP_LOGS_MAX_SIZE_MB" => SettingValue::Integer(cfg.logs_max_size_mb),
+        "KOWNIP_LOGS_MAX_AGE_LOW" => SettingValue::Text(cfg.logs_max_age_low.to_string()),
+        "KOWNIP_LOGS_MAX_AGE_NORMAL" => SettingValue::Text(cfg.logs_max_age_normal.to_string()),
+        "KOWNIP_LOGS_MAX_AGE_HIGH" => SettingValue::Text(cfg.logs_max_age_high.to_string()),
+        LOGS_DEBUG_UNTIL => SettingValue::Text(cfg.logs_debug_until.clone()),
         "KOWNIP_TRANSCODE_SEGMENT_DURATION_MS" => {
             SettingValue::Integer(cfg.segment_duration_ms as i64)
         }

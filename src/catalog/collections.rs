@@ -40,12 +40,20 @@ impl Handler {
         self
     }
 
-    async fn guard_library(&self, user: Option<&identity::User>, library_id: &str) -> R<()> {
+    /// Hides `library_id` from a user who may not see it. The 404 names the
+    /// resource the request asked for (`resource`, `id`), not the library.
+    async fn guard_library(
+        &self,
+        user: Option<&identity::User>,
+        library_id: &str,
+        resource: &'static str,
+        id: &str,
+    ) -> R<()> {
         let ok = identity::can_see(user, self.access.as_deref(), library_id)
             .await
             .map_err(Failure::Internal)?;
         if !ok {
-            return Err(api::not_found("no such library").into());
+            return Err(api::not_found(resource, id, format!("no such {resource}")).into());
         }
         Ok(())
     }
@@ -58,10 +66,12 @@ impl Handler {
             .to_string();
         let collection = match self.store.collection_by_id(&id).await {
             Ok(collection) => collection,
-            Err(Error::NotFound) => return Err(api::not_found("no such collection").into()),
+            Err(Error::NotFound) => {
+                return Err(api::not_found("collection", &id, "no such collection").into())
+            }
             Err(e) => return Err(Failure::internal(e)),
         };
-        self.guard_library(user.as_ref(), &collection.library_id)
+        self.guard_library(user.as_ref(), &collection.library_id, "collection", &id)
             .await?;
         let members = self
             .store
@@ -92,7 +102,8 @@ impl Handler {
         let library_id = crate::http::path_value(request.extensions(), "id")
             .unwrap_or_default()
             .to_string();
-        self.guard_library(user.as_ref(), &library_id).await?;
+        self.guard_library(user.as_ref(), &library_id, "library", &library_id)
+            .await?;
         let page = parse_page(request.uri().query().unwrap_or(""))?;
         let collections = self
             .store
@@ -214,8 +225,14 @@ fn parse_page(raw: &str) -> R<PageParams> {
             match raw_limit.parse::<i64>() {
                 Ok(n) if (1..=MAX_LIMIT).contains(&n) => params.limit = n,
                 _ => {
-                    return Err(api::bad_request(
-                        "invalid_limit",
+                    return Err(api::Invalid::new(
+                        "limit",
+                        api::Expected::Integer,
+                        api::Got::of_integer(raw_limit),
+                    )
+                    .range(1, MAX_LIMIT)
+                    .error(
+                        api::ErrorCode::InvalidLimit,
                         format!("limit must be between 1 and {MAX_LIMIT}"),
                     )
                     .into())
@@ -228,8 +245,14 @@ fn parse_page(raw: &str) -> R<PageParams> {
             match raw_min.parse::<i64>() {
                 Ok(n) if (1..=MAX_MIN_ITEMS).contains(&n) => params.min_items = n,
                 _ => {
-                    return Err(api::bad_request(
-                        "invalid_min_items",
+                    return Err(api::Invalid::new(
+                        "min_items",
+                        api::Expected::Integer,
+                        api::Got::of_integer(raw_min),
+                    )
+                    .range(1, MAX_MIN_ITEMS)
+                    .error(
+                        api::ErrorCode::InvalidMinItems,
                         format!("min_items must be between 1 and {MAX_MIN_ITEMS}"),
                     )
                     .into())
@@ -251,7 +274,11 @@ fn decode(raw: &str) -> Option<String> {
 }
 
 fn bad_query_string() -> Failure {
-    api::bad_request("invalid_query_string", "the query string is malformed").into()
+    api::bad_request(
+        api::ErrorCode::InvalidQueryString,
+        "the query string is malformed",
+    )
+    .into()
 }
 
 fn write_page(collections: Vec<Collection>, limit: i64) -> Response {
@@ -279,14 +306,12 @@ fn decode_cursor(raw: &str) -> R<(String, String)> {
     if raw.is_empty() {
         return Ok((String::new(), String::new()));
     }
-    let decoded = URL_SAFE_NO_PAD.decode(raw).map_err(|_| {
-        api::Failure::Api(api::bad_request("invalid_cursor", "cursor is malformed"))
-    })?;
-    let text = String::from_utf8(decoded).map_err(|_| {
-        api::Failure::Api(api::bad_request("invalid_cursor", "cursor is malformed"))
-    })?;
+    let decoded = URL_SAFE_NO_PAD
+        .decode(raw)
+        .map_err(|_| api::Failure::Api(api::invalid_cursor()))?;
+    let text = String::from_utf8(decoded).map_err(|_| api::Failure::Api(api::invalid_cursor()))?;
     match text.split_once('\u{0}') {
         Some((name, id)) => Ok((name.to_string(), id.to_string())),
-        None => Err(api::bad_request("invalid_cursor", "cursor is malformed").into()),
+        None => Err(api::invalid_cursor().into()),
     }
 }

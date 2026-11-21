@@ -117,18 +117,17 @@ impl Handler {
         let mut limit = DEFAULT_LIMIT;
         if let Some(raw) = query.get("limit") {
             if !raw.is_empty() {
-                let n: i64 = raw.parse().map_err(|_| {
-                    api::bad_request(
-                        "invalid_limit",
-                        format!("limit must be between 1 and {MAX_LIMIT}"),
-                    )
-                })?;
+                let invalid = |got| {
+                    api::Invalid::new("limit", api::Expected::Integer, got)
+                        .range(1, MAX_LIMIT)
+                        .error(
+                            api::ErrorCode::InvalidLimit,
+                            format!("limit must be between 1 and {MAX_LIMIT}"),
+                        )
+                };
+                let n: i64 = raw.parse().map_err(|_| invalid(api::Got::NotANumber))?;
                 if !(1..=MAX_LIMIT).contains(&n) {
-                    return Err(api::bad_request(
-                        "invalid_limit",
-                        format!("limit must be between 1 and {MAX_LIMIT}"),
-                    )
-                    .into());
+                    return Err(invalid(api::Got::OutOfRange).into());
                 }
                 limit = n;
             }
@@ -138,9 +137,8 @@ impl Handler {
             if !raw.is_empty() {
                 let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
                     .decode(raw)
-                    .map_err(|_| api::bad_request("invalid_cursor", "cursor is malformed"))?;
-                after = String::from_utf8(decoded)
-                    .map_err(|_| api::bad_request("invalid_cursor", "cursor is malformed"))?;
+                    .map_err(|_| api::invalid_cursor())?;
+                after = String::from_utf8(decoded).map_err(|_| api::invalid_cursor())?;
             }
         }
         let mut page = self
@@ -179,7 +177,7 @@ impl Handler {
             .await
         {
             Ok(user) => user,
-            Err(e) => return api::write_error(map_error(e)),
+            Err(e) => return api::write_error(map_error(e, None)),
         };
         match self.body(&user).await {
             Ok(out) => api::write_json(StatusCode::CREATED, &out),
@@ -193,7 +191,7 @@ impl Handler {
             .to_string();
         let user = match self.users.by_id(&id).await {
             Ok(user) => user,
-            Err(e) => return api::write_error(map_error(e)),
+            Err(e) => return api::write_error(map_error(e, Some(&id))),
         };
         match self.body(&user).await {
             Ok(out) => api::write_json(StatusCode::OK, &out),
@@ -223,7 +221,7 @@ impl Handler {
             .await
         {
             Ok(user) => user,
-            Err(e) => return api::write_error(map_error(e)),
+            Err(e) => return api::write_error(map_error(e, Some(&id))),
         };
         if let Some(lounges) = &self.lounges {
             lounges.recheck_soon();
@@ -312,21 +310,29 @@ struct PatchRequest {
     password: Option<String>,
 }
 
-/// Turns a users error into its API error; anything else is internal.
-fn map_error(error: users::Error) -> Failure {
-    let invalid = |field: &str, message: String| {
-        api::bad_request("invalid_user", message)
-            .with_details(serde_json::json!({ "field": field }))
+/// Turns a users error into its API error; anything else is internal. `id`
+/// is the user the request named; without one a `NotFound` is internal.
+fn map_error(error: users::Error, id: Option<&str>) -> Failure {
+    let invalid = |field: &'static str, message: String| {
+        api::Invalid::new(field, api::Expected::String, api::Got::Invalid)
+            .error(api::ErrorCode::InvalidUser, message)
             .into()
     };
     match &error {
-        users::Error::NotFound => api::not_found("no such user").into(),
-        users::Error::UsernameTaken => {
-            api::conflict("username_taken", "that username is already in use").into()
-        }
-        users::Error::LastAdmin => {
-            api::conflict("last_admin", "this would leave no enabled administrator").into()
-        }
+        users::Error::NotFound => match id {
+            Some(id) => api::not_found("user", id, "no such user").into(),
+            None => Failure::internal(error),
+        },
+        users::Error::UsernameTaken => api::conflict(
+            api::ErrorCode::UsernameTaken,
+            "that username is already in use",
+        )
+        .into(),
+        users::Error::LastAdmin => api::conflict(
+            api::ErrorCode::LastAdmin,
+            "this would leave no enabled administrator",
+        )
+        .into(),
         // Go passes `err.Error()`: the whole "users: invalid password: ..."
         // text, not just the reason (parity #221).
         users::Error::InvalidUsername(_) => invalid("username", error.to_string()),

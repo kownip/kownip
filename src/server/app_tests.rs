@@ -12,8 +12,12 @@ use tower::ServiceExt as _;
 use crate::app::tests::{test_config, TestLog};
 use crate::app::Log as _;
 use crate::app::{App, Deps};
+use crate::platform::api::requestid::RequestId;
 use crate::platform::config;
-use crate::server::{from_app as server_from_app, RequestLog};
+use crate::server::{
+    api_request_attrs, from_app as server_from_app, handler_panic_attrs, internal_error_attrs,
+    RequestLog,
+};
 
 use super::SPEC_VERSION;
 
@@ -35,31 +39,32 @@ struct TestRequestLog {
 }
 
 impl RequestLog for TestRequestLog {
-    fn api_request(&self, method: &str, path: &str, status: u16, duration_ms: i64) {
+    fn api_request(
+        &self,
+        ids: &RequestId,
+        method: &str,
+        path: &str,
+        status: u16,
+        code: Option<&str>,
+        duration_ms: i64,
+    ) {
         self.log.info(
             "api request",
-            &[
-                ("method", method.to_string()),
-                ("path", path.to_string()),
-                ("status", status.to_string()),
-                ("duration_ms", duration_ms.to_string()),
-            ],
+            &api_request_attrs(ids, method, path, status, code, duration_ms),
         );
     }
 
-    fn internal_error(&self, _method: &str, _path: &str, cause: &str) {
-        self.log
-            .error("api: internal error", &[("error", cause.to_string())]);
+    fn internal_error(&self, ids: &RequestId, method: &str, path: &str, cause: &str) {
+        self.log.error(
+            "api: internal error",
+            &internal_error_attrs(ids, method, path, cause),
+        );
     }
 
-    fn handler_panic(&self, method: &str, path: &str, panic: &str) {
+    fn handler_panic(&self, ids: &RequestId, method: &str, path: &str, panic: &str) {
         self.log.error(
             "handler panic",
-            &[
-                ("method", method.to_string()),
-                ("path", path.to_string()),
-                ("panic", panic.to_string()),
-            ],
+            &handler_panic_attrs(ids, method, path, panic),
         );
     }
 }
@@ -142,6 +147,12 @@ impl Env {
         )
         .await
         .expect("allowed")
+    }
+
+    /// Serves through the production request log, which writes `tracing`
+    /// events, instead of the captured app log.
+    pub(crate) async fn use_tracing_request_log(&mut self) {
+        self.router = server_from_app(&self.app).await.into_router();
     }
 
     /// Sends a request as the admin.
@@ -423,6 +434,17 @@ async fn routes() {
         "PUT /api/v1/admin/custom-formats/{id}",
         "DELETE /api/v1/admin/custom-formats/{id}",
         "POST /api/v1/admin/custom-format-tests",
+        "GET /api/v1/admin/logs",
+        "GET /api/v1/admin/logs/status",
+        "GET /api/v1/admin/logs/files",
+        "GET /api/v1/admin/logs/files/{name}",
+        "GET /api/v1/admin/diagnostics/report",
+        "POST /api/v1/issues",
+        "GET /api/v1/admin/issues",
+        "GET /api/v1/admin/issues/summary",
+        "GET /api/v1/admin/issues/{id}",
+        "PATCH /api/v1/admin/issues/{id}",
+        "DELETE /api/v1/admin/issues/{id}",
         "GET /api/v1/admin/naming",
         "PUT /api/v1/admin/naming",
         "POST /api/v1/admin/naming/test",
@@ -589,6 +611,148 @@ async fn recoverer_turns_panics_into_json() {
     assert!(
         logs.captured().contains("boom"),
         "the panic was not logged: {}",
+        logs.captured()
+    );
+}
+
+/// Sends `request` through the env's router and returns the status, the
+/// `X-Request-Id` header and the JSON body.
+async fn send_raw(env: &Env, request: Request<Body>) -> (u16, String, Value) {
+    let response = env.router.clone().oneshot(request).await.expect("response");
+    let status = response.status().as_u16();
+    let id = response
+        .headers()
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    let body = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    (
+        status,
+        id,
+        serde_json::from_slice(&body).unwrap_or(Value::Null),
+    )
+}
+
+fn is_request_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The server makes its own id, sends it in the header and the error body,
+/// and logs it. The client's id is logged as `client_request_id` only.
+#[tokio::test]
+async fn request_ids_reach_header_body_and_log() {
+    let env = new_env().await;
+    let request = Request::builder()
+        .uri("/api/v1/libraries/nope")
+        .header(header::AUTHORIZATION, format!("Bearer {}", env.token))
+        .header("x-request-id", "client-abc-123")
+        .body(Body::empty())
+        .expect("request");
+    let (status, id, body) = send_raw(&env, request).await;
+    assert_eq!(status, 404, "{body}");
+    assert!(is_request_id(&id), "header {id:?}");
+    assert_eq!(str_at(&body, &["error", "request_id"]), id);
+    assert_eq!(
+        body["error"]["details"],
+        json!({"resource": "library", "id": "nope"})
+    );
+    let logs = env.logs.captured();
+    assert!(
+        logs.contains(&format!("request_id={id}"))
+            && logs.contains("client_request_id=client-abc-123"),
+        "ids not logged:\n{logs}"
+    );
+
+    // A client id that could forge log lines is dropped.
+    let request = Request::builder()
+        .uri("/api/v1/libraries")
+        .header(header::AUTHORIZATION, format!("Bearer {}", env.token))
+        .header("x-request-id", "a b\tc")
+        .body(Body::empty())
+        .expect("request");
+    let (status, id, _) = send_raw(&env, request).await;
+    assert_eq!(status, 200);
+    assert!(is_request_id(&id), "header {id:?}");
+    assert!(
+        !env.logs.captured().contains("a b"),
+        "a raw client id was logged"
+    );
+
+    // A 401 and a 500 carry the id too, and the 500's log line names it.
+    let request = Request::builder()
+        .uri("/api/v1/libraries")
+        .body(Body::empty())
+        .expect("request");
+    let (status, id, body) = send_raw(&env, request).await;
+    assert_eq!(status, 401, "{body}");
+    assert_eq!(str_at(&body, &["error", "request_id"]), id);
+
+    env.app.db.close().await;
+    let request = Request::builder()
+        .uri("/api/v1/libraries")
+        .header(header::AUTHORIZATION, format!("Bearer {}", env.token))
+        .body(Body::empty())
+        .expect("request");
+    let (status, id, body) = send_raw(&env, request).await;
+    assert_eq!(status, 500, "{body}");
+    assert!(is_request_id(&id), "header {id:?}");
+    assert_eq!(str_at(&body, &["error", "request_id"]), id);
+    let logs = env.logs.captured();
+    assert!(
+        logs.lines()
+            .any(|l| l.contains("api: internal error") && l.contains(&format!("request_id={id}"))),
+        "the internal error does not name the request:\n{logs}"
+    );
+}
+
+/// A panic answered by the recoverer carries the request id in the body,
+/// the header and the log.
+#[tokio::test]
+async fn panics_carry_the_request_id() {
+    let logs = Arc::new(TestLog::default());
+    let router = axum::routing::Router::new()
+        .fallback(|| async {
+            panic!("boom");
+        })
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::new(TestRequestLog {
+                log: Arc::clone(&logs),
+            }) as Arc<dyn RequestLog>,
+            super::recoverer,
+        ))
+        .layer(axum::middleware::from_fn(
+            crate::platform::api::requestid::assign,
+        ));
+    let request = Request::builder()
+        .uri("/api/v1/x")
+        .body(Body::empty())
+        .expect("request");
+    let response = router.oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let id = response
+        .headers()
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    assert!(is_request_id(&id), "header {id:?}");
+    let body = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let body: Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(str_at(&body, &["error", "request_id"]), id);
+    assert!(
+        logs.captured().contains(&format!("request_id={id}")),
+        "the panic log does not name the request: {}",
         logs.captured()
     );
 }

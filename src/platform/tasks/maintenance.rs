@@ -2,6 +2,7 @@
 //! `internal/platform/tasks/maintenance.go`.
 
 use crate::platform::db::Value;
+use crate::platform::logs::scrub;
 use crate::timestamp::{Duration, Timestamp};
 
 use super::{placeholders, Error, LogLine, Result, Store};
@@ -185,10 +186,14 @@ impl Store {
                     } else {
                         line.at
                     };
+                    // Job log lines are shown in the admin portal and copied
+                    // into reports: the same scrubber as the app log.
                     let attrs = match &line.attrs {
                         None => Value::NullText,
                         Some(value) => {
-                            Value::Text(serde_json::to_string(value).unwrap_or_default())
+                            let mut value = value.clone();
+                            scrub::scrub_json(&mut value);
+                            Value::Text(serde_json::to_string(&value).unwrap_or_default())
                         }
                     };
                     built = built
@@ -196,7 +201,7 @@ impl Store {
                         .bind(last)
                         .bind(ms(at))
                         .bind(line.level.as_str())
-                        .bind(line.message.as_str())
+                        .bind(scrub::scrub(&line.message).into_owned())
                         .bind(attrs);
                 }
                 tx.execute(built)

@@ -277,6 +277,8 @@ impl Store {
                 "tasks: job needs kind, key and a valid priority".to_string(),
             ));
         }
+        // The request that asked for the job, when it runs in a request.
+        let request_id = crate::platform::api::requestid::current_id().unwrap_or_default();
         self.in_tx("insert job", async |tx| {
             let now = self.now();
             let mut active_conflict: Option<Job> = None;
@@ -285,8 +287,8 @@ impl Store {
                 let n = tx
                     .execute(
                         self.db.query(
-                            &("INSERT INTO jobs (id, kind, key, priority, state, created_by, params, created_at) \
-                             VALUES (?, ?, ?, ?, 'queued', ?, ?, ?) ON CONFLICT (kind, key) WHERE state IN "
+                            &("INSERT INTO jobs (id, kind, key, priority, state, created_by, params, created_at, request_id) \
+                             VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?) ON CONFLICT (kind, key) WHERE state IN "
                                 .to_string()
                                 + ACTIVE_JOB_SQL
                                 + " DO NOTHING"),
@@ -297,7 +299,8 @@ impl Store {
                         .bind(nj.priority.as_i64())
                         .bind(str_or_null(&nj.created_by))
                         .bind(json_or_null(nj.params.as_ref()))
-                        .bind(ms(now)),
+                        .bind(ms(now))
+                        .bind(str_or_null(&request_id)),
                     )
                     .await
                     .map_err(|e| Error::Message(format!("tasks: insert job: {e}")))?;

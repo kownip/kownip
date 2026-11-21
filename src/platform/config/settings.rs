@@ -323,6 +323,75 @@ fn registry() -> Vec<Setting> {
         .advanced()
         .writable(),
         setting(
+            "admin.settings.server.log_dir",
+            "Log folder",
+            "server",
+            SettingType::Path,
+            "The folder for the text log moss.log (10 MB per file, 5 files); defaults to <data dir>/logs. Set in the environment only.",
+        )
+        .advanced(),
+        setting(
+            "admin.settings.logs.stderr",
+            "Log to stderr",
+            "logs",
+            SettingType::Enum,
+            "Whether log lines also go to stderr, for docker logs and journald.",
+        )
+        .default_value("true")
+        .options(&["true", "false"])
+        .advanced()
+        .writable(),
+        setting(
+            "admin.settings.logs.max_size_mb",
+            "Stored log size",
+            "logs",
+            SettingType::Integer,
+            "The largest size of the stored log (logs.db) in MB. Over it, the oldest rows are deleted, lowest priority first. Job logs have their own limits and do not count.",
+        )
+        .default_value("256")
+        .min(1)
+        .advanced()
+        .writable(),
+        setting(
+            "admin.settings.logs.max_age_low",
+            "Debug log age",
+            "logs",
+            SettingType::Duration,
+            "Debug rows older than this are deleted from the stored log.",
+        )
+        .default_value("48h0m0s")
+        .advanced()
+        .writable(),
+        setting(
+            "admin.settings.logs.max_age_normal",
+            "Normal log age",
+            "logs",
+            SettingType::Duration,
+            "Normal-priority rows and request lines older than this are deleted from the stored log.",
+        )
+        .default_value("336h0m0s")
+        .advanced()
+        .writable(),
+        setting(
+            "admin.settings.logs.max_age_high",
+            "Warning log age",
+            "logs",
+            SettingType::Duration,
+            "Warnings, errors and panics older than this are deleted from the stored log.",
+        )
+        .default_value("2160h0m0s")
+        .advanced()
+        .writable(),
+        setting(
+            "admin.settings.logs.debug_until",
+            "Debug logging until",
+            "logs",
+            SettingType::Str,
+            "Debug lines go to the stored log and moss.log until this time (RFC 3339). A duration such as 1h means that long from now. Empty turns it off; it turns off by itself when the time passes.",
+        )
+        .default_value("")
+        .writable(),
+        setting(
             "admin.settings.transcode.segment_duration_ms",
             "Segment length",
             "transcode",
@@ -842,6 +911,9 @@ impl Setting {
     /// Validates `raw` as the setting's type and returns the canonical value.
     /// It applies the same rules as [`Config::validate`] for that key.
     pub fn parse(&self, raw: &str) -> Result<SettingValue, Error> {
+        if self.key == super::LOGS_DEBUG_UNTIL {
+            return parse_debug_until(&self.key, raw);
+        }
         match self.setting_type {
             SettingType::Integer => {
                 let n: i64 = raw
@@ -915,6 +987,27 @@ impl Setting {
             SettingValue::Integer(n) => n.to_string(),
             SettingValue::Text(s) => s.clone(),
         }
+    }
+}
+
+/// Reads the debug logging window: empty for off, an RFC 3339 time in UTC, or
+/// a duration from now. The canonical value is the RFC 3339 time, so a stored
+/// duration does not restart the window at each boot.
+fn parse_debug_until(key: &str, raw: &str) -> Result<SettingValue, Error> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(SettingValue::Text(String::new()));
+    }
+    if let Some(at) = crate::timestamp::Timestamp::parse_rfc3339(raw) {
+        return Ok(SettingValue::Text(at.rfc3339()));
+    }
+    match Duration::parse(raw) {
+        Ok(d) if d.nanos() > 0 => Ok(SettingValue::Text(
+            crate::timestamp::Timestamp::now().add(d).rfc3339(),
+        )),
+        _ => Err(Error::msg(format!(
+            "{key} must be empty, a UTC time such as 2026-01-02T15:04:05Z or a duration such as 1h"
+        ))),
     }
 }
 
@@ -1023,7 +1116,7 @@ pub fn apply_stored(cfg: &Config, stored: &HashMap<String, String>) -> Result<Co
     Ok(out)
 }
 
-fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
+pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
     let text = v.text();
     let int = v.integer();
     match key {
@@ -1036,6 +1129,18 @@ fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
         }
         "KOWNIP_SEARCH_ALIAS_COUNTRIES" => cfg.search_alias_countries = text.to_string(),
         "KOWNIP_SERVER_LOG_LEVEL" => cfg.log_level = text.to_string(),
+        "KOWNIP_LOGS_STDERR" => cfg.logs_stderr = text == "true",
+        "KOWNIP_LOGS_MAX_SIZE_MB" => cfg.logs_max_size_mb = int,
+        "KOWNIP_LOGS_MAX_AGE_LOW" => {
+            cfg.logs_max_age_low = Duration::parse(text).unwrap_or_default();
+        }
+        "KOWNIP_LOGS_MAX_AGE_NORMAL" => {
+            cfg.logs_max_age_normal = Duration::parse(text).unwrap_or_default();
+        }
+        "KOWNIP_LOGS_MAX_AGE_HIGH" => {
+            cfg.logs_max_age_high = Duration::parse(text).unwrap_or_default();
+        }
+        super::LOGS_DEBUG_UNTIL => cfg.logs_debug_until = text.to_string(),
         "KOWNIP_METADATA_PROVIDER" => cfg.metadata_provider = text.to_string(),
         "KOWNIP_METADATA_TMDB_API_KEY" => cfg.tmdb_api_key = Secret::new(text),
         "KOWNIP_METADATA_TVDB_API_KEY" => cfg.tvdb_api_key = Secret::new(text),
@@ -1191,6 +1296,7 @@ mod tests {
             "KOWNIP_METADATA_TVDB_BASE_URL",
             "KOWNIP_SEARCH",
             "KOWNIP_SEARCH_LATENCY",
+            "KOWNIP_LOGS",
             "KOWNIP_TEST_CORPUS",
             "KOWNIP_TEST_GO_MIGRATED_DB",
             "KOWNIP_TEST_GO_OPENAPI_JSON",
@@ -1247,6 +1353,13 @@ mod tests {
             "KOWNIP_SERVER_DB_DRIVER",
             "KOWNIP_SERVER_DB_DSN",
             "KOWNIP_SERVER_LOG_LEVEL",
+            "KOWNIP_SERVER_LOG_DIR",
+            "KOWNIP_LOGS_STDERR",
+            "KOWNIP_LOGS_MAX_SIZE_MB",
+            "KOWNIP_LOGS_MAX_AGE_LOW",
+            "KOWNIP_LOGS_MAX_AGE_NORMAL",
+            "KOWNIP_LOGS_MAX_AGE_HIGH",
+            "KOWNIP_LOGS_DEBUG_UNTIL",
             "KOWNIP_TRANSCODE_SEGMENT_DURATION_MS",
             "KOWNIP_PLAYBACK_LINK_TTL",
             "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE",
@@ -1516,6 +1629,7 @@ mod tests {
                 "KOWNIP_SERVER_DB_DRIVER",
                 "KOWNIP_SERVER_DB_DSN",
                 "KOWNIP_SERVER_HTTP_ADDR",
+                "KOWNIP_SERVER_LOG_DIR",
             ]
         );
         for s in settings().iter().filter(|s| s.startup) {
@@ -1562,6 +1676,12 @@ mod tests {
             "KOWNIP_SERVER_DB_DRIVER",
             "KOWNIP_SERVER_DB_DSN",
             "KOWNIP_SERVER_LOG_LEVEL",
+            "KOWNIP_SERVER_LOG_DIR",
+            "KOWNIP_LOGS_STDERR",
+            "KOWNIP_LOGS_MAX_SIZE_MB",
+            "KOWNIP_LOGS_MAX_AGE_LOW",
+            "KOWNIP_LOGS_MAX_AGE_NORMAL",
+            "KOWNIP_LOGS_MAX_AGE_HIGH",
             "KOWNIP_TRANSCODE_SEGMENT_DURATION_MS",
             "KOWNIP_PLAYBACK_LINK_TTL",
             "KOWNIP_TRANSCODE_FFMPEG_PATH",
@@ -1696,6 +1816,23 @@ mod tests {
             // A value stored when the blank choice still existed keeps loading,
             // as the default.
             assert_eq!(s.parse("").unwrap(), SettingValue::Text(want.to_string()));
+        }
+    }
+
+    #[test]
+    fn debug_until_takes_a_time_or_a_duration_from_now() {
+        let s = lookup_setting("KOWNIP_LOGS_DEBUG_UNTIL").expect("registered");
+        assert_eq!(s.parse("").unwrap(), SettingValue::Text(String::new()));
+        assert_eq!(
+            s.parse("2026-01-02T15:04:05.250Z").unwrap(),
+            SettingValue::Text("2026-01-02T15:04:05Z".to_string())
+        );
+        let before = crate::timestamp::Timestamp::now();
+        let value = s.parse("1h").unwrap();
+        let at = crate::timestamp::Timestamp::parse_rfc3339(value.text()).expect("a time");
+        assert!(at.0 >= before.0 + 3_599_000 && at.0 <= before.0 + 3_601_000);
+        for bad in ["soon", "-1h", "2026-01-02T15:04:05+02:00"] {
+            assert!(s.parse(bad).is_err(), "{bad}");
         }
     }
 }

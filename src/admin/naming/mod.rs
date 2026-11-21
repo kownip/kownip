@@ -120,7 +120,9 @@ fn internal(error: impl std::error::Error + Send + Sync + 'static) -> Failure {
 
 fn library_error(error: crate::catalog::Error) -> Failure {
     match error {
-        crate::catalog::Error::NotFound => api::not_found("library not found").into(),
+        crate::catalog::Error::NotFound => {
+            api::not_found("library", "", "library not found").into()
+        }
         other => Failure::internal(other),
     }
 }
@@ -180,7 +182,7 @@ fn check(config: &Config) -> Result<(), Failure> {
         .map(|v| serde_json::json!({ "field": v.field, "message": v.message }))
         .collect();
     Err(
-        api::bad_request("invalid_naming", violations[0].message.clone())
+        api::bad_request(api::ErrorCode::InvalidNaming, violations[0].message.clone())
             .with_details(serde_json::json!({ "violations": list }))
             .into(),
     )
@@ -592,13 +594,18 @@ impl Handler {
             }
         };
         let Some(plan) = plan else {
-            return Err(api::not_found("no such plan, or it is too old: preview again").into());
+            return Err(api::not_found(
+                "rename_plan",
+                &body.plan_id,
+                "no such plan, or it is too old: preview again",
+            )
+            .into());
         };
         let library = self.catalog.get_library(&id).await.map_err(library_error)?;
         if let Some(busy) = &self.busy {
             if busy.busy(&id).await {
                 return Err(api::conflict(
-                    "library_busy",
+                    api::ErrorCode::LibraryBusy,
                     "a scan or metadata refresh is queued, running or paused",
                 )
                 .into());
@@ -606,8 +613,7 @@ impl Handler {
         }
         if !can_delete_files(&library.root_path) {
             return Err(api::error(
-                StatusCode::FORBIDDEN,
-                "files_not_writable",
+                api::ErrorCode::FilesNotWritable,
                 "the server cannot write to the library's folder, so it cannot rename its files",
             )
             .into());

@@ -113,6 +113,15 @@ fn defaults() -> Config {
             .to_string_lossy()
             .into_owned(),
         log_level: "info".into(),
+        log_dir: Path::new("data")
+            .join("logs")
+            .to_string_lossy()
+            .into_owned(),
+        logs_stderr: true,
+        logs_max_size_mb: DEFAULT_LOGS_MAX_SIZE_MB,
+        logs_max_age_low: DEFAULT_LOGS_MAX_AGE_LOW,
+        logs_max_age_normal: DEFAULT_LOGS_MAX_AGE_NORMAL,
+        logs_max_age_high: DEFAULT_LOGS_MAX_AGE_HIGH,
         playback_link_ttl: DEFAULT_PLAYBACK_LINK_TTL,
         session_idle: DEFAULT_SESSION_IDLE,
         session_drop: DEFAULT_SESSION_DROP,
@@ -183,6 +192,7 @@ fn load() {
                 db_driver: "postgres".into(),
                 db_dsn: "postgres://moss@localhost/moss".into(),
                 log_level: "debug".into(),
+                log_dir: "/var/lib/moss/logs".into(),
                 segment_duration_ms: 6000,
                 playback_link_ttl: 90 * MINUTE,
                 session_idle: 45 * SECOND,

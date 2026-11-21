@@ -10,7 +10,7 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::store::StoredFormat;
-use super::{id_param, map_error, no_content, Handler};
+use super::{id_param, lookup_error, map_error, no_content, Handler};
 use crate::platform::api::{self, Failure};
 use crate::release::{parse, Candidate, Compiled, CustomFormat, FormatSet, ReleaseType};
 use crate::timestamp::Timestamp;
@@ -50,10 +50,12 @@ async fn read_format(request: Request) -> Result<CustomFormat, Failure> {
 fn check_format(format: &CustomFormat) -> Result<(), Failure> {
     format.validate().map_err(|e| {
         Failure::from(
-            api::bad_request("invalid_format", e.to_string()).with_details(serde_json::json!({
-                "reason": e.code(),
-                "condition": e.index(),
-            })),
+            api::bad_request(api::ErrorCode::InvalidFormat, e.to_string()).with_details(
+                serde_json::json!({
+                    "reason": e.code(),
+                    "condition": e.index(),
+                }),
+            ),
         )
     })
 }
@@ -86,7 +88,11 @@ impl Handler {
 
     pub(super) async fn get_format(&self, request: Request) -> Result<Response, Failure> {
         let id = id_param(&request);
-        let stored = self.store.get_format(&id).await.map_err(map_error)?;
+        let stored = self
+            .store
+            .get_format(&id)
+            .await
+            .map_err(lookup_error("format", &id))?;
         Ok(api::write_json(StatusCode::OK, &FormatBody::new(&stored)))
     }
 
@@ -111,7 +117,7 @@ impl Handler {
             .store
             .update_format(&id, &format, Timestamp::now())
             .await
-            .map_err(map_error)?;
+            .map_err(lookup_error("format", &id))?;
         Ok(api::write_json(StatusCode::OK, &FormatBody::new(&stored)))
     }
 
@@ -120,19 +126,25 @@ impl Handler {
         self.store
             .delete_format(&id, Timestamp::now())
             .await
-            .map_err(map_error)?;
+            .map_err(lookup_error("format", &id))?;
         Ok(no_content())
     }
 
     pub(super) async fn test_release(&self, request: Request) -> Result<Response, Failure> {
         let input: TestInput = api::decode_json(request).await?;
         if input.name.trim().is_empty() || input.name.len() > MAX_NAME {
-            return Err(api::bad_request(
-                "invalid_release_name",
-                format!("The release name needs 1 to {MAX_NAME} bytes."),
-            )
-            .with_details(serde_json::json!({ "field": "name" }))
-            .into());
+            let got = if input.name.trim().is_empty() {
+                api::Got::Missing
+            } else {
+                api::Got::TooLong
+            };
+            return Err(api::Invalid::new("name", api::Expected::String, got)
+                .range(1, MAX_NAME)
+                .error(
+                    api::ErrorCode::InvalidReleaseName,
+                    format!("The release name needs 1 to {MAX_NAME} bytes."),
+                )
+                .into());
         }
         if let Some(draft) = &input.format {
             check_format(draft)?;
@@ -199,7 +211,7 @@ impl Handler {
 pub(super) fn unknown_format(id: &str) -> Failure {
     Failure::from(
         api::bad_request(
-            "unknown_format",
+            api::ErrorCode::UnknownFormat,
             "a score names a custom format that does not exist",
         )
         .with_details(serde_json::json!({ "field": "scores", "format": id })),

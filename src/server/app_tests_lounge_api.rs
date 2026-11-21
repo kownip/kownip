@@ -218,7 +218,12 @@ async fn current_and_by_code() {
     let (s1, b1) = get(&env, &t_other, "/api/v1/lounges/by-code/NOSUCHCODE").await;
     let (s2, b2) = get(&env, &t_other, "/api/v1/lounges/by-code/OTHERWRONG").await;
     assert_eq!((s1, s2), (404, 404));
-    assert_eq!(b1, b2);
+    // Each answer has its own request id; the rest is the same.
+    let same = |mut body: serde_json::Value| {
+        body["error"].as_object_mut().unwrap().remove("request_id");
+        body
+    };
+    assert_eq!(same(b1), same(b2));
 }
 
 #[tokio::test]

@@ -6,12 +6,10 @@ use std::sync::Arc;
 use moss::admin::dashboard::{Memory, MemoryStats};
 use moss::app::{App, Deps};
 use moss::platform::config::{self, Config};
-use moss::platform::logging::{Handle, Level};
+use moss::platform::logging::Handle;
+use moss::platform::logs;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
-use tracing_subscriber::filter::LevelFilter;
-use tracing_subscriber::layer::SubscriberExt as _;
-use tracing_subscriber::util::SubscriberInitExt as _;
 
 /// The global allocator; its stats feed the dashboard (handoff O20).
 #[cfg(test)]
@@ -30,21 +28,43 @@ const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 
 fn main() {
     if let Err(error) = run(std::env::args().skip(1).collect()) {
-        eprintln!("system: {error}");
+        // A failure after logging started is in the log already, and on
+        // stderr unless stderr is off.
+        if error.print {
+            eprintln!("system: {}", error.message);
+        }
         std::process::exit(1);
     }
 }
 
-/// Reads the flags, sets the data directory and serves until a signal.
-fn run(args: Vec<String>) -> Result<(), String> {
+/// Why [`run`] failed, and whether `main` still has to print it.
+#[derive(Debug)]
+struct RunError {
+    message: String,
+    print: bool,
+}
+
+impl From<String> for RunError {
+    fn from(message: String) -> Self {
+        RunError {
+            message,
+            print: true,
+        }
+    }
+}
+
+/// Reads the flags, sets the data directory, starts logging and serves until
+/// a signal. Logging starts before the configuration is read, so a
+/// configuration error reaches `moss.log` and `logs.db` too.
+fn run(args: Vec<String>) -> Result<(), RunError> {
     let mut ephemeral = false;
     for arg in &args {
         match arg.as_str() {
             "-ephemeral" | "--ephemeral" => ephemeral = true,
             other if other.starts_with('-') => {
-                return Err(format!("flag provided but not defined: {other}"));
+                return Err(format!("flag provided but not defined: {other}").into());
             }
-            other => return Err(format!("unexpected argument {other:?}")),
+            other => return Err(format!("unexpected argument {other:?}").into()),
         }
     }
 
@@ -53,11 +73,26 @@ fn run(args: Vec<String>) -> Result<(), String> {
     } else {
         None
     };
-    let result = run_server();
+    let opts = logs::Options::from_env();
+    let stderr = opts.stderr;
+    let (levels, guard) = logs::init(opts);
+    logs::install_panic_hook();
+    let result = run_server(levels);
+    if let Err(error) = &result {
+        tracing::error!(target: logs::STARTUP_TARGET, "system: {error}");
+    }
+    // `process::exit` skips destructors: write the last lines now. The
+    // writer also has to stop before the temporary directory goes.
+    if let Some(guard) = guard {
+        guard.shutdown();
+    }
     if let Some(dir) = temp_dir {
         let _ = std::fs::remove_dir_all(dir);
     }
-    result
+    result.map_err(|message| RunError {
+        message,
+        print: !stderr,
+    })
 }
 
 /// Points the data directory (and so the database and the transcode work
@@ -98,11 +133,12 @@ fn moss_temp_suffix() -> u128 {
         .unwrap_or(0)
 }
 
-/// Loads the configuration, sets up logging and serves until a signal.
-fn run_server() -> Result<(), String> {
+/// Loads the configuration and serves until a signal. The app sets the level
+/// and the other log settings once the stored settings are read.
+fn run_server(handle: Arc<logs::Levels>) -> Result<(), String> {
     let cfg = config::load().map_err(|e| e.to_string())?;
     cfg.validate().map_err(|e| e.to_string())?;
-    let handle = init_logging(&cfg.log_level);
+    let handle: Arc<dyn Handle> = handle;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -119,35 +155,6 @@ fn run_server() -> Result<(), String> {
 
 /// Where the three startup lines go: Go's injected `*slog.Logger` in tests.
 pub type Note = Arc<dyn Fn(&str, bool) + Send + Sync>;
-
-/// The tracing subscriber: a reloadable level filter and a stderr fmt layer.
-fn init_logging(level: &str) -> Arc<dyn Handle> {
-    let (filter, reload) = tracing_subscriber::reload::Layer::new(LevelFilter::from_level(
-        Level::parse(level).tracing(),
-    ));
-    let _ = tracing_subscriber::registry()
-        .with(filter)
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_writer(std::io::stderr)
-                .with_target(false),
-        )
-        .try_init();
-    Arc::new(ReloadHandle { reload })
-}
-
-/// The settings service's view of the reloadable filter.
-struct ReloadHandle {
-    reload: tracing_subscriber::reload::Handle<LevelFilter, tracing_subscriber::Registry>,
-}
-
-impl Handle for ReloadHandle {
-    fn set_level(&self, level: Level) {
-        let _ = self
-            .reload
-            .modify(|filter| *filter = LevelFilter::from_level(level.tracing()));
-    }
-}
 
 /// Serves HTTP until `shutdown` ends, then shuts down in order: stop taking
 /// requests, then stop the engine and the database.

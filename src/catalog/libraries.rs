@@ -165,15 +165,19 @@ impl Handler {
             .to_string();
         let library = match self.store.get_library(&id).await {
             Ok(library) => library,
-            Err(Error::NotFound) => return Err(api::not_found("library not found").into()),
+            Err(Error::NotFound) => {
+                return Err(api::not_found("library", &id, "library not found").into())
+            }
             Err(e) => return Err(Failure::internal(e)),
         };
         if !self.visible(user.as_ref(), &library.id).await {
-            return Err(api::not_found("library not found").into());
+            return Err(api::not_found("library", &id, "library not found").into());
         }
         let counts = match self.store.library_counts_for(&library.id).await {
             Ok(counts) => counts,
-            Err(Error::NotFound) => return Err(api::not_found("library not found").into()),
+            Err(Error::NotFound) => {
+                return Err(api::not_found("library", &id, "library not found").into())
+            }
             Err(e) => return Err(Failure::internal(e)),
         };
         api::write_conditional_json(&request, &to_json(&library, Some(&counts)))
@@ -202,20 +206,23 @@ impl Handler {
         let name = body.name.trim().to_string();
         let name_chars = name.chars().count();
         if name_chars == 0 || name_chars > MAX_NAME_LEN {
-            return Err(api::bad_request(
-                "invalid_name",
-                format!("name is required and at most {MAX_NAME_LEN} characters"),
-            )
-            .into());
+            return Err(invalid_name(name_chars).into());
         }
         match body.kind.as_str() {
             KIND_MOVIES | KIND_SHOWS => {}
             _ => {
-                return Err(api::bad_request(
-                    "invalid_kind",
-                    format!("kind must be {KIND_MOVIES:?} or {KIND_SHOWS:?}"),
-                )
-                .into())
+                let got = if body.kind.is_empty() {
+                    api::Got::Missing
+                } else {
+                    api::Got::Unknown
+                };
+                return Err(api::Invalid::new("kind", api::Expected::OneOf, got)
+                    .allowed([KIND_MOVIES, KIND_SHOWS])
+                    .error(
+                        api::ErrorCode::InvalidKind,
+                        format!("kind must be {KIND_MOVIES:?} or {KIND_SHOWS:?}"),
+                    )
+                    .into());
             }
         }
         let schedule = match resolve_schedule(body.scan_schedule.as_deref(), body.scan_interval_s)?
@@ -229,18 +236,31 @@ impl Handler {
         };
         let path = Path::new(&body.root_path);
         if !path.is_absolute() {
-            return Err(api::bad_request(
-                "invalid_root_path",
-                "root_path must be an absolute path",
-            )
-            .into());
+            let got = if body.root_path.is_empty() {
+                api::Got::Missing
+            } else {
+                api::Got::Invalid
+            };
+            return Err(
+                api::Invalid::new("root_path", api::Expected::AbsolutePath, got)
+                    .error(
+                        api::ErrorCode::InvalidRootPath,
+                        "root_path must be an absolute path",
+                    )
+                    .into(),
+            );
         }
         let root = clean_path(path);
         match std::fs::metadata(&root) {
             Ok(metadata) if metadata.is_dir() => {}
             _ => {
-                return Err(api::bad_request(
-                    "invalid_root_path",
+                return Err(api::Invalid::new(
+                    "root_path",
+                    api::Expected::Directory,
+                    api::Got::Invalid,
+                )
+                .error(
+                    api::ErrorCode::InvalidRootPath,
                     "root_path is not an existing directory",
                 )
                 .into())
@@ -256,7 +276,7 @@ impl Handler {
             if library.root_path == root {
                 return Err(Failure::Api(
                     api::conflict(
-                        "library_exists",
+                        api::ErrorCode::LibraryExists,
                         format!("library {:?} already uses this root_path", library.name),
                     )
                     .with_details(serde_json::json!({"library_id": library.id})),
@@ -285,11 +305,21 @@ impl Handler {
             && body.auto_metadata.is_none()
             && body.lounge_sharing.is_none()
         {
-            return Err(api::bad_request(
-                "empty_patch",
-                "patch must set name, scan_schedule, auto_metadata or lounge_sharing",
-            )
-            .into());
+            return Err(
+                api::Invalid::new("body", api::Expected::Object, api::Got::Missing)
+                    .allowed([
+                        "name",
+                        "scan_interval_s",
+                        "scan_schedule",
+                        "auto_metadata",
+                        "lounge_sharing",
+                    ])
+                    .error(
+                        api::ErrorCode::EmptyPatch,
+                        "patch must set name, scan_schedule, auto_metadata or lounge_sharing",
+                    )
+                    .into(),
+            );
         }
         let mut patch = LibraryPatch {
             auto_metadata: body.auto_metadata,
@@ -300,11 +330,7 @@ impl Handler {
             let name = name.trim().to_string();
             let count = name.chars().count();
             if count == 0 || count > MAX_NAME_LEN {
-                return Err(api::bad_request(
-                    "invalid_name",
-                    format!("name is required and at most {MAX_NAME_LEN} characters"),
-                )
-                .into());
+                return Err(invalid_name(count).into());
             }
             patch.name = Some(name);
         }
@@ -316,7 +342,9 @@ impl Handler {
         }
         let library = match self.store.update_library(&id, &patch).await {
             Ok(library) => library,
-            Err(Error::NotFound) => return Err(api::not_found("library not found").into()),
+            Err(Error::NotFound) => {
+                return Err(api::not_found("library", &id, "library not found").into())
+            }
             Err(e) => return Err(Failure::internal(e)),
         };
         if let Some(lounges) = &self.lounges {
@@ -336,8 +364,7 @@ impl Handler {
     pub async fn delete(&self, request: Request) -> R<Response> {
         if !self.delete_configured {
             return Err(api::error(
-                StatusCode::NOT_IMPLEMENTED,
-                "not_implemented",
+                api::ErrorCode::NotImplemented,
                 "deleting libraries is not configured",
             )
             .into());
@@ -347,23 +374,23 @@ impl Handler {
             .to_string();
         let library = match self.store.get_library(&id).await {
             Ok(library) => library,
-            Err(Error::NotFound) => return Err(api::not_found("library not found").into()),
+            Err(Error::NotFound) => {
+                return Err(api::not_found("library", &id, "library not found").into())
+            }
             Err(e) => return Err(Failure::internal(e)),
         };
         let delete_files = crate::http::path_value(request.extensions(), "id").is_some()
             && query_has_true(request.uri().query().unwrap_or(""), "delete_files");
         if delete_files && !safe_root(&library.root_path) {
             return Err(api::error(
-                StatusCode::BAD_REQUEST,
-                "unsafe_root",
+                api::ErrorCode::UnsafeRoot,
                 "files are only deleted from a folder at least one level below the top of the disk",
             )
             .into());
         }
         if delete_files && !can_delete_files(&library.root_path) {
             return Err(api::error(
-                StatusCode::FORBIDDEN,
-                "files_not_writable",
+                api::ErrorCode::FilesNotWritable,
                 "the server cannot write to the library's folder, so it cannot delete its files",
             )
             .into());
@@ -371,7 +398,7 @@ impl Handler {
         if let Some(busy) = &self.busy {
             if busy.busy(&id).await {
                 return Err(api::conflict(
-                    "library_busy",
+                    api::ErrorCode::LibraryBusy,
                     "a scan or metadata refresh is queued, running or paused",
                 )
                 .into());
@@ -379,7 +406,9 @@ impl Handler {
         }
         let deleted = match self.store.delete_library(&id).await {
             Ok(deleted) => deleted,
-            Err(Error::NotFound) => return Err(api::not_found("library not found").into()),
+            Err(Error::NotFound) => {
+                return Err(api::not_found("library", &id, "library not found").into())
+            }
             Err(e) => return Err(Failure::internal(e)),
         };
         if let Some(lounges) = &self.lounges {
@@ -405,9 +434,9 @@ impl Handler {
 /// `scan_interval_s` (seconds). `None` when the request names neither.
 fn resolve_schedule(text: Option<&str>, seconds: Option<i64>) -> R<Option<Schedule>> {
     if let Some(text) = text {
-        return Schedule::parse(text, true)
-            .map(Some)
-            .map_err(|message| api::bad_request("invalid_scan_schedule", message).into());
+        return Schedule::parse(text, true).map(Some).map_err(|message| {
+            api::bad_request(api::ErrorCode::InvalidScanSchedule, message).into()
+        });
     }
     let Some(seconds) = seconds else {
         return Ok(None);
@@ -418,13 +447,33 @@ fn resolve_schedule(text: Option<&str>, seconds: Option<i64>) -> R<Option<Schedu
     if (MIN_SCAN_INTERVAL_S..=MAX_SCAN_INTERVAL_S).contains(&seconds) {
         return Ok(Some(Schedule::Every(Duration(seconds * SECOND.0))));
     }
-    Err(api::bad_request(
-        "invalid_scan_interval",
-        format!(
-            "scan_interval_s must be 0 (manual scans) or between {MIN_SCAN_INTERVAL_S} and {MAX_SCAN_INTERVAL_S} seconds"
-        ),
+    // 0 is also allowed: it means manual scans only (see the message).
+    Err(
+        api::Invalid::new("scan_interval_s", api::Expected::Integer, api::Got::OutOfRange)
+            .range(MIN_SCAN_INTERVAL_S, MAX_SCAN_INTERVAL_S)
+            .error(
+                api::ErrorCode::InvalidScanInterval,
+                format!(
+                    "scan_interval_s must be 0 (manual scans) or between {MIN_SCAN_INTERVAL_S} and {MAX_SCAN_INTERVAL_S} seconds"
+                ),
+            )
+            .into(),
     )
-    .into())
+}
+
+/// A 400 `invalid_name` for a library name of `chars` characters.
+fn invalid_name(chars: usize) -> api::Error {
+    let got = if chars == 0 {
+        api::Got::Missing
+    } else {
+        api::Got::TooLong
+    };
+    api::Invalid::new("name", api::Expected::String, got)
+        .range(1, MAX_NAME_LEN)
+        .error(
+            api::ErrorCode::InvalidName,
+            format!("name is required and at most {MAX_NAME_LEN} characters"),
+        )
 }
 
 #[derive(Deserialize)]
@@ -759,8 +808,7 @@ impl Handler {
     pub async fn import_preview(&self, request: Request) -> R<Response> {
         if !crate::admin::peer::request_is_loopback(&request) {
             return Err(api::error(
-                StatusCode::FORBIDDEN,
-                "loopback_only",
+                api::ErrorCode::LoopbackOnly,
                 "the folder import is available only from a loopback address until accounts exist",
             )
             .into());
@@ -768,7 +816,11 @@ impl Handler {
         let values = api::Query::parse(request.uri().query().unwrap_or_default())?;
         let p = values.get("path").unwrap_or_default();
         if p.is_empty() {
-            return Err(api::bad_request("invalid_path", "path is required").into());
+            return Err(
+                api::Invalid::new("path", api::Expected::AbsolutePath, api::Got::Missing)
+                    .error(api::ErrorCode::InvalidPath, "path is required")
+                    .into(),
+            );
         }
         let listing = self.dirs.list(p)?;
         let existing = self
@@ -879,11 +931,18 @@ impl Handler {
     pub async fn import_libraries(&self, request: Request) -> R<Response> {
         let body: ImportRequest = api::decode_json(request).await?;
         if body.items.is_empty() || body.items.len() > MAX_IMPORT_ITEMS {
-            return Err(api::bad_request(
-                "invalid_items",
-                format!("items must hold 1 to {MAX_IMPORT_ITEMS} folders"),
-            )
-            .into());
+            let got = if body.items.is_empty() {
+                api::Got::Missing
+            } else {
+                api::Got::TooLong
+            };
+            return Err(api::Invalid::new("items", api::Expected::List, got)
+                .range(1, MAX_IMPORT_ITEMS)
+                .error(
+                    api::ErrorCode::InvalidItems,
+                    format!("items must hold 1 to {MAX_IMPORT_ITEMS} folders"),
+                )
+                .into());
         }
         let mut results = Vec::with_capacity(body.items.len());
         for item in &body.items {
@@ -913,7 +972,7 @@ impl Handler {
             match created {
                 Err(failure) => {
                     let (code, message, internal) = match failure {
-                        Failure::Api(error) => (error.code, error.message, false),
+                        Failure::Api(error) => (error.code.as_str(), error.message, false),
                         Failure::Internal(error) => {
                             tracing::error!(
                                 path = %item.root_path,
@@ -921,14 +980,14 @@ impl Handler {
                                 "libraries: import create"
                             );
                             (
-                                "internal_error".to_string(),
+                                api::ErrorCode::Internal.as_str(),
                                 "could not create the library".to_string(),
                                 true,
                             )
                         }
                     };
                     let _ = internal;
-                    result.status = if code == "library_exists" {
+                    result.status = if code == api::ErrorCode::LibraryExists.as_str() {
                         IMPORT_EXISTS.to_string()
                     } else {
                         IMPORT_FAILED.to_string()
@@ -973,7 +1032,7 @@ struct ImportRequest {
 
 #[derive(Serialize)]
 struct ImportErrorJson {
-    code: String,
+    code: &'static str,
     message: String,
 }
 

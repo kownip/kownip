@@ -235,6 +235,7 @@ pub struct App {
     sweep: Mutex<Option<(CancellationToken, tokio::task::JoinHandle<()>)>>,
     timers: Mutex<Option<(CancellationToken, tokio::task::JoinHandle<()>)>>,
     prune: Mutex<Option<(CancellationToken, tokio::task::JoinHandle<()>)>>,
+    logs_maintenance: Mutex<Option<(CancellationToken, tokio::task::JoinHandle<()>)>>,
     credits: Mutex<Option<tokio::task::JoinHandle<()>>>,
     scan_timer: Mutex<Option<scan::TimerHandle>>,
     scheduler_run: Mutex<Option<(CancellationToken, tokio::task::JoinHandle<()>)>>,
@@ -346,6 +347,11 @@ impl App {
             .clone()
             .unwrap_or_else(|| Arc::new(logging::Memory::new()) as Arc<dyn logging::Handle>);
         log_handle.set_level(Level::parse(&cfg.log_level));
+        for s in config::settings() {
+            if s.key.starts_with("KOWNIP_LOGS_") {
+                log_handle.set_logs_setting(&s.key, &config::config_value(&cfg, &s.key));
+            }
+        }
 
         // 7. the search index, derived from the catalog.
         let search_index = Arc::new(search::Index::new(database.clone()));
@@ -854,6 +860,22 @@ impl App {
             },
         ));
 
+        // 30. the stored log's purge and the end of the debug window.
+        schedules.register(
+            "logs.purge",
+            "Stored log purge",
+            &crate::schedule::Schedule::Every(Duration(crate::timestamp::HOUR.0)),
+            false,
+        );
+        let logs_token = CancellationToken::new();
+        let logs_maintenance = start_logs_maintenance(
+            Arc::clone(&log_handle),
+            Arc::clone(&settings_service),
+            Arc::clone(&schedules),
+            crate::admin::issues::Store::new(database.clone()),
+            logs_token.clone(),
+        );
+
         let reindex = Arc::new(search::tasks::Starter::new(Arc::clone(&scheduler)));
         let lounge_deps = Arc::new(crate::lounge::catalog_deps::CatalogDeps::new(
             Arc::clone(&store),
@@ -925,6 +947,7 @@ impl App {
             sweep: Mutex::new(Some((sweep_token, sweep))),
             timers: Mutex::new(Some((timers_token, timed_handle))),
             prune: Mutex::new(Some((prune_token, prune))),
+            logs_maintenance: Mutex::new(Some((logs_token, logs_maintenance))),
             credits: Mutex::new(credits),
             scan_timer: Mutex::new(Some(scan_timer)),
             scheduler_run: Mutex::new(Some((scheduler_token, scheduler_run))),
@@ -995,6 +1018,7 @@ impl App {
         let scan_timer = self.scan_timer.lock().expect("app: scan timer").take();
         let timers = self.timers.lock().expect("app: timers").take();
         let prune = self.prune.lock().expect("app: prune").take();
+        let logs_maintenance = self.logs_maintenance.lock().expect("app: logs").take();
         let credits = self.credits.lock().expect("app: credits").take();
         let scheduler_run = self.scheduler_run.lock().expect("app: scheduler").take();
 
@@ -1013,6 +1037,10 @@ impl App {
             let _ = handle.await;
         }
         if let Some((token, handle)) = prune {
+            token.cancel();
+            let _ = handle.await;
+        }
+        if let Some((token, handle)) = logs_maintenance {
             token.cancel();
             let _ = handle.await;
         }
@@ -1198,6 +1226,10 @@ impl Applier for SettingsApplier {
 
     fn set_log_level(&self, level: Level) {
         self.level.set_level(level);
+    }
+
+    fn set_logs_setting(&self, key: &str, value: &SettingValue) {
+        self.level.set_logs_setting(key, value);
     }
 
     fn set_transcode_max_streams(&self, n: i64) {
@@ -1516,6 +1548,57 @@ fn start_title_sweep(
                         tracing::warn!(error = %e, "metadata: sweep of stored provider data failed");
                     }
                 }
+            }
+        }
+    })
+}
+
+/// Purges the stored log every hour (the first time a minute after start) and
+/// clears `KOWNIP_LOGS_DEBUG_UNTIL` once the window has passed. The filters
+/// already drop back on their own; clearing the setting tells the admin
+/// portal.
+fn start_logs_maintenance(
+    handle: Arc<dyn logging::Handle>,
+    settings: Arc<Settings>,
+    schedules: Arc<crate::admin::schedules::Registry>,
+    issues: crate::admin::issues::Store,
+    token: CancellationToken,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut next_purge = Timestamp::now().add(Duration(crate::timestamp::MINUTE.0));
+        schedules.planned("logs.purge", next_purge);
+        let mut cleared: Option<Timestamp> = None;
+        loop {
+            tokio::select! {
+                _ = token.cancelled() => return,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
+            }
+            let now = Timestamp::now();
+            if let Some(until) = handle.debug_until() {
+                // Once per window: a value from the environment stays.
+                if until <= now && cleared != Some(until) {
+                    cleared = Some(until);
+                    let patch = std::collections::BTreeMap::from([(
+                        config::LOGS_DEBUG_UNTIL.to_string(),
+                        serde_json::value::RawValue::from_string("null".to_string())
+                            .expect("null is JSON"),
+                    )]);
+                    if let Err(e) = settings.patch(patch).await {
+                        tracing::warn!(error = ?e, "logs: cannot clear the debug window");
+                    }
+                }
+            }
+            if now >= next_purge {
+                let purge = Arc::clone(&handle);
+                let _ = tokio::task::spawn_blocking(move || purge.purge()).await;
+                // Resolved issues go after a month; open ones stay.
+                let before = Timestamp(now.0 - crate::admin::issues::RESOLVED_MAX_AGE_MS);
+                if let Err(e) = issues.purge_resolved(before).await {
+                    tracing::warn!(error = %e, "issues: purge failed");
+                }
+                schedules.ran("logs.purge");
+                next_purge = Timestamp::now().add(Duration(crate::timestamp::HOUR.0));
+                schedules.planned("logs.purge", next_purge);
             }
         }
     })

@@ -459,6 +459,10 @@ async fn roles_and_grants() {
         .await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
     assert_eq!(reply.body["error"]["message"], "not found");
+    assert_eq!(
+        reply.body["error"]["details"],
+        json!({"resource": "library", "id": unknown})
+    );
 
     // DELETE /api/v1/admin/roles/{id} is 204, then 404.
     let reply = env.delete(&format!("/api/v1/admin/roles/{role}")).await;

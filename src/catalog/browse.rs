@@ -65,13 +65,15 @@ impl Handler {
         db: Option<&mut DbRef<'_>>,
         user: Option<&identity::User>,
         library_id: &str,
-        message: &str,
+        resource: &'static str,
+        id: &str,
     ) -> R<()> {
         let ok = identity::can_see_on(db, user, self.access(), library_id)
             .await
             .map_err(Failure::Internal)?;
         if !ok {
-            return Err(not_found(message));
+            // Name what the request asked for, never the hidden library.
+            return Err(not_found(resource, id));
         }
         Ok(())
     }
@@ -82,7 +84,7 @@ impl Handler {
         user: Option<&identity::User>,
         owner_kind: &str,
         owner_id: &str,
-        message: &str,
+        resource: &'static str,
     ) -> R<()> {
         if self.access.is_none() {
             return Ok(());
@@ -97,10 +99,11 @@ impl Handler {
         };
         let library_id = match library_id {
             Ok(id) => id,
-            Err(Error::NotFound) => return Err(not_found(message)),
+            Err(Error::NotFound) => return Err(not_found(resource, owner_id)),
             Err(e) => return Err(Failure::internal(e)),
         };
-        self.guard_library(db, user, &library_id, message).await
+        self.guard_library(db, user, &library_id, resource, owner_id)
+            .await
     }
 
     async fn title_scope(
@@ -198,14 +201,15 @@ impl Handler {
         let mut db = DbRef::Conn(&mut conn);
         let library = match self.store.get_library_on(&mut db, &library_id).await {
             Ok(library) => library,
-            Err(Error::NotFound) => return Err(not_found("library not found")),
+            Err(Error::NotFound) => return Err(not_found("library", &library_id)),
             Err(e) => return Err(Failure::internal(e)),
         };
         self.guard_library(
             Some(&mut db),
             user.as_ref(),
             &library_id,
-            "library not found",
+            "library",
+            &library_id,
         )
         .await?;
         let kind = match library.kind.as_str() {
@@ -338,21 +342,25 @@ impl Handler {
         let user = identity::user_from(request.extensions()).cloned();
         let id = path_param(&request, "id");
         let Some(template) = ROW_TEMPLATES.iter().find(|t| t.id == id) else {
-            return Err(not_found("row not found"));
+            return Err(not_found("row", &id));
         };
         let query = request.uri().query().unwrap_or("").to_string();
         let values = Query::parse(&query)?;
         if let Some(sort) = values.get("sort") {
             if sort != template.sort.as_str() {
-                return Err(api::bad_request(
-                    "invalid_sort",
-                    format!(
-                        "row {} is sorted by {}",
-                        template.id,
-                        template.sort.as_str()
-                    ),
-                )
-                .into());
+                return Err(
+                    api::Invalid::new("sort", api::Expected::OneOf, api::Got::Unknown)
+                        .allowed([template.sort.as_str()])
+                        .error(
+                            api::ErrorCode::InvalidSort,
+                            format!(
+                                "row {} is sorted by {}",
+                                template.id,
+                                template.sort.as_str()
+                            ),
+                        )
+                        .into(),
+                );
             }
         }
         let lq = parse_list_query(&query, template.sort)?;
@@ -410,14 +418,15 @@ impl Handler {
         let mut db = DbRef::Conn(&mut conn);
         let movie = match self.store.get_movie_on(&mut db, &id).await {
             Ok(movie) => movie,
-            Err(Error::NotFound) => return Err(not_found("movie not found")),
+            Err(Error::NotFound) => return Err(not_found("movie", &id)),
             Err(e) => return Err(Failure::internal(e)),
         };
         self.guard_library(
             Some(&mut db),
             user.as_ref(),
             &movie.library_id,
-            "movie not found",
+            "movie",
+            &id,
         )
         .await?;
         let ratings = decode_ratings(&movie.ratings)?;
@@ -479,14 +488,15 @@ impl Handler {
         let mut db = DbRef::Conn(&mut conn);
         let series = match self.store.get_series_on(&mut db, &id).await {
             Ok(series) => series,
-            Err(Error::NotFound) => return Err(not_found("series not found")),
+            Err(Error::NotFound) => return Err(not_found("series", &id)),
             Err(e) => return Err(Failure::internal(e)),
         };
         self.guard_library(
             Some(&mut db),
             user.as_ref(),
             &series.library_id,
-            "series not found",
+            "series",
+            &id,
         )
         .await?;
         let ratings = decode_ratings(&series.ratings)?;
@@ -597,21 +607,24 @@ impl Handler {
         let only = match Query::parse(request.uri().query().unwrap_or(""))?.get("season") {
             None | Some("") => None,
             Some(raw) => Some(raw.parse::<i64>().map_err(|_| -> Failure {
-                api::bad_request("invalid_season", "season must be a number").into()
+                api::Invalid::new("season", api::Expected::Integer, api::Got::NotANumber)
+                    .error(api::ErrorCode::InvalidSeason, "season must be a number")
+                    .into()
             })?),
         };
         let mut conn = self.acquire().await?;
         let mut db = DbRef::Conn(&mut conn);
         let series = match self.store.get_series_on(&mut db, &id).await {
             Ok(series) => series,
-            Err(Error::NotFound) => return Err(not_found("series not found")),
+            Err(Error::NotFound) => return Err(not_found("series", &id)),
             Err(e) => return Err(Failure::internal(e)),
         };
         self.guard_library(
             Some(&mut db),
             user.as_ref(),
             &series.library_id,
-            "series not found",
+            "series",
+            &id,
         )
         .await?;
         let stored = self
@@ -835,17 +848,11 @@ impl Handler {
         let mut db = DbRef::Conn(&mut conn);
         let episode = match self.store.get_episode_on(&mut db, &id).await {
             Ok(episode) => episode,
-            Err(Error::NotFound) => return Err(not_found("episode not found")),
+            Err(Error::NotFound) => return Err(not_found("episode", &id)),
             Err(e) => return Err(Failure::internal(e)),
         };
-        self.guard_owner(
-            Some(&mut db),
-            user.as_ref(),
-            OWNER_EPISODE,
-            &id,
-            "episode not found",
-        )
-        .await?;
+        self.guard_owner(Some(&mut db), user.as_ref(), OWNER_EPISODE, &id, "episode")
+            .await?;
         let series = self
             .store
             .get_series_on(&mut db, &episode.series_id)
@@ -901,10 +908,10 @@ impl Handler {
         let id = path_param(&request, "id");
         let series = match self.store.get_series(&id).await {
             Ok(series) => series,
-            Err(Error::NotFound) => return Err(not_found("series not found")),
+            Err(Error::NotFound) => return Err(not_found("series", &id)),
             Err(e) => return Err(Failure::internal(e)),
         };
-        self.guard_library(None, user.as_ref(), &series.library_id, "series not found")
+        self.guard_library(None, user.as_ref(), &series.library_id, "series", &id)
             .await?;
         let raw = self
             .store
@@ -940,7 +947,7 @@ impl Handler {
     ) -> R<Response> {
         let user = identity::user_from(request.extensions()).cloned();
         let id = path_param(&request, "id");
-        self.guard_owner(None, user.as_ref(), owner_kind, &id, "image not found")
+        self.guard_owner(None, user.as_ref(), owner_kind, &id, "image")
             .await?;
         self.serve_image_of(request, owner_kind, &id, image_kind)
             .await
@@ -956,9 +963,9 @@ impl Handler {
             path_param(&request, "season").parse::<i64>(),
             path_param(&request, "number").parse::<i64>(),
         ) else {
-            return Err(not_found("image not found"));
+            return Err(not_found("image", &id));
         };
-        self.guard_owner(None, user.as_ref(), OWNER_SERIES, &id, "image not found")
+        self.guard_owner(None, user.as_ref(), OWNER_SERIES, &id, "image")
             .await?;
         let row = self
             .store
@@ -966,7 +973,7 @@ impl Handler {
             .await
             .map_err(Failure::internal)?;
         let Some(row) = row else {
-            return Err(not_found("image not found"));
+            return Err(not_found("image", &id));
         };
         self.serve_image_of(request, OWNER_METADATA, &row, IMAGE_THUMB)
             .await
@@ -985,24 +992,24 @@ impl Handler {
             .await
             .map_err(Failure::internal)?;
         let Some(image) = images.iter().find(|i| i.kind == image_kind) else {
-            return Err(not_found("image not found"));
+            return Err(not_found("image", id));
         };
         // Never follow a stored path out of the data directory.
         let rel = slash_path(&image.file_path);
         if !is_local(&rel) {
-            return Err(not_found("image not found"));
+            return Err(not_found("image", id));
         }
         let Some(content_type) = image_content_type(&image.file_path) else {
-            return Err(not_found("image not found"));
+            return Err(not_found("image", id));
         };
         let path = Path::new(&self.data_dir).join(&rel);
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => bytes,
-            Err(_) => return Err(not_found("image not found")),
+            Err(_) => return Err(not_found("image", id)),
         };
         let metadata = match std::fs::metadata(&path) {
             Ok(metadata) if metadata.is_file() => metadata,
-            _ => return Err(not_found("image not found")),
+            _ => return Err(not_found("image", id)),
         };
         let modified = metadata
             .modified()
@@ -1133,7 +1140,7 @@ impl Handler {
             .map_err(Failure::internal)?;
         if existing.len() >= MAX_SHORTCUTS {
             return Err(api::bad_request(
-                "too_many_shortcuts",
+                api::ErrorCode::TooManyShortcuts,
                 format!("a user may keep at most {MAX_SHORTCUTS} shortcuts"),
             )
             .into());
@@ -1163,17 +1170,20 @@ impl Handler {
         let body: ShortcutPatch = api::decode_json(request).await?;
         if let Some(body_id) = &body.id {
             if *body_id != id {
-                return Err(api::bad_request(
-                    "invalid_id",
-                    "the id in the body must match the path",
-                )
-                .into());
+                return Err(
+                    api::Invalid::new("id", api::Expected::PathId, api::Got::Mismatch)
+                        .error(
+                            api::ErrorCode::InvalidId,
+                            "the id in the body must match the path",
+                        )
+                        .into(),
+                );
             }
         }
         let name = check_shortcut(body.name, body.filter.as_ref(), body.position)?;
         let mut shortcut = match self.store.get_shortcut(&user.id, &id).await {
             Ok(shortcut) => shortcut,
-            Err(Error::NotFound) => return Err(not_found("shortcut not found")),
+            Err(Error::NotFound) => return Err(not_found("shortcut", &id)),
             Err(e) => return Err(Failure::internal(e)),
         };
         if let Some(name) = name {
@@ -1190,7 +1200,7 @@ impl Handler {
         }
         match self.store.save_shortcut(&mut shortcut).await {
             Ok(()) => {}
-            Err(Error::NotFound) => return Err(not_found("shortcut not found")),
+            Err(Error::NotFound) => return Err(not_found("shortcut", &id)),
             Err(e) => return Err(Failure::internal(e)),
         }
         Ok(api::write_json(StatusCode::OK, &shortcut_json(&shortcut)?))
@@ -1202,7 +1212,7 @@ impl Handler {
         let id = path_param(&request, "id");
         match self.store.delete_shortcut(&user.id, &id).await {
             Ok(()) => {}
-            Err(Error::NotFound) => return Err(not_found("shortcut not found")),
+            Err(Error::NotFound) => return Err(not_found("shortcut", &id)),
             Err(e) => return Err(Failure::internal(e)),
         }
         let mut response = Response::new(Body::empty());
@@ -1693,8 +1703,7 @@ fn decode_ratings(raw: &str) -> R<Vec<RatingJson>> {
     }
     let values: Vec<serde_json::Value> = serde_json::from_str(raw).map_err(|e| {
         Failure::internal(crate::platform::api::Error::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "internal",
+            crate::platform::api::ErrorCode::Internal,
             format!("browse: decode ratings: {e}"),
         ))
     })?;
@@ -1771,22 +1780,17 @@ fn path_param(request: &Request, name: &str) -> String {
 fn signed_in(request: &Request) -> R<identity::User> {
     identity::user_from(request.extensions())
         .cloned()
-        .ok_or_else(|| {
-            api::error(
-                StatusCode::UNAUTHORIZED,
-                "unauthenticated",
-                "sign in required",
-            )
-            .into()
-        })
+        .ok_or_else(|| api::error(api::ErrorCode::Unauthenticated, "sign in required").into())
 }
 
-fn not_found(message: &str) -> Failure {
-    api::not_found(message).into()
+/// A 404 `not_found` for `resource` `id`, with the message "<resource> not
+/// found".
+fn not_found(resource: &'static str, id: &str) -> Failure {
+    api::not_found(resource, id, format!("{resource} not found")).into()
 }
 
 fn invalid_cursor() -> Failure {
-    api::bad_request("invalid_cursor", "cursor is malformed").into()
+    api::invalid_cursor().into()
 }
 
 fn internal(message: &str) -> Failure {
@@ -1807,10 +1811,12 @@ fn parse_list_query(raw: &str, default_sort: TitleSort) -> R<ListQuery> {
     if let Some(value) = query.get("sort") {
         if !value.is_empty() {
             sort = parse_title_sort(value).ok_or_else(|| {
-                api::bad_request(
-                    "invalid_sort",
-                    "sort must be added_desc, release_desc, rating_desc or title",
-                )
+                api::Invalid::new("sort", api::Expected::OneOf, api::Got::Unknown)
+                    .allowed(["added_desc", "release_desc", "rating_desc", "title"])
+                    .error(
+                        api::ErrorCode::InvalidSort,
+                        "sort must be added_desc, release_desc, rating_desc or title",
+                    )
             })?;
         }
     }
@@ -1826,11 +1832,15 @@ fn parse_list_query(raw: &str, default_sort: TitleSort) -> R<ListQuery> {
     }
     let search = query.get("q").unwrap_or("").to_string();
     if search.chars().count() > MAX_QUERY_LEN {
-        return Err(api::bad_request(
-            "invalid_query",
-            format!("q must be at most {MAX_QUERY_LEN} characters"),
-        )
-        .into());
+        return Err(
+            api::Invalid::new("q", api::Expected::String, api::Got::TooLong)
+                .max(MAX_QUERY_LEN)
+                .error(
+                    api::ErrorCode::InvalidQuery,
+                    format!("q must be at most {MAX_QUERY_LEN} characters"),
+                )
+                .into(),
+        );
     }
     Ok(ListQuery {
         limit,
@@ -1849,11 +1859,15 @@ fn parse_limit(raw: Option<&str>) -> R<i64> {
     }
     match raw.parse::<i64>() {
         Ok(n) if (1..=MAX_LIMIT).contains(&n) => Ok(n),
-        _ => Err(api::bad_request(
-            "invalid_limit",
-            format!("limit must be between 1 and {MAX_LIMIT}"),
-        )
-        .into()),
+        _ => Err(
+            api::Invalid::new("limit", api::Expected::Integer, api::Got::of_integer(raw))
+                .range(1, MAX_LIMIT)
+                .error(
+                    api::ErrorCode::InvalidLimit,
+                    format!("limit must be between 1 and {MAX_LIMIT}"),
+                )
+                .into(),
+        ),
     }
 }
 
@@ -1862,28 +1876,47 @@ fn parse_title_filter(raw: &str) -> R<TitleFilter> {
     let mut filter = TitleFilter::default();
     if query.has("q") {
         return Err(
-            api::bad_request("invalid_query", "q is only accepted on a library's titles").into(),
+            api::Invalid::new("q", api::Expected::String, api::Got::Unknown)
+                .error(
+                    api::ErrorCode::InvalidQuery,
+                    "q is only accepted on a library's titles",
+                )
+                .into(),
         );
     }
     let kind = query.get("kind").unwrap_or("");
     match kind {
         "" | TITLE_MOVIE | TITLE_SERIES => filter.kind = kind.to_string(),
         _ => {
-            return Err(api::bad_request("invalid_kind", "kind must be movie or series").into());
+            return Err(
+                api::Invalid::new("kind", api::Expected::OneOf, api::Got::Unknown)
+                    .allowed([TITLE_MOVIE, TITLE_SERIES])
+                    .error(api::ErrorCode::InvalidKind, "kind must be movie or series")
+                    .into(),
+            );
         }
     }
     let libraries = query.all("library_id");
     if libraries.len() > MAX_LIBRARY_FILTER {
-        return Err(api::bad_request(
-            "invalid_library_id",
-            format!("at most {MAX_LIBRARY_FILTER} library_id values"),
-        )
-        .into());
+        return Err(
+            api::Invalid::new("library_id", api::Expected::List, api::Got::TooLong)
+                .max(MAX_LIBRARY_FILTER)
+                .error(
+                    api::ErrorCode::InvalidLibraryId,
+                    format!("at most {MAX_LIBRARY_FILTER} library_id values"),
+                )
+                .into(),
+        );
     }
     for id in &libraries {
         if id.is_empty() {
             return Err(
-                api::bad_request("invalid_library_id", "library_id must not be empty").into(),
+                api::Invalid::new("library_id", api::Expected::String, api::Got::Missing)
+                    .error(
+                        api::ErrorCode::InvalidLibraryId,
+                        "library_id must not be empty",
+                    )
+                    .into(),
             );
         }
     }
@@ -1893,25 +1926,41 @@ fn parse_title_filter(raw: &str) -> R<TitleFilter> {
             match raw_year.parse::<i64>() {
                 Ok(year) if (1..=9999).contains(&year) => filter.year = year,
                 _ => {
-                    return Err(
-                        api::bad_request("invalid_year", "year must be a four-digit year").into(),
+                    return Err(api::Invalid::new(
+                        "year",
+                        api::Expected::Year,
+                        api::Got::of_integer(raw_year),
                     )
+                    .range(1, 9999)
+                    .error(
+                        api::ErrorCode::InvalidYear,
+                        "year must be a four-digit year",
+                    )
+                    .into())
                 }
             }
         }
     }
-    for (name, value) in [
-        ("tag", query.get("tag")),
-        ("genre", query.get("genre")),
-        ("collection_id", query.get("collection_id")),
+    for (name, code, value) in [
+        ("tag", api::ErrorCode::InvalidTag, query.get("tag")),
+        ("genre", api::ErrorCode::InvalidGenre, query.get("genre")),
+        (
+            "collection_id",
+            api::ErrorCode::InvalidCollectionId,
+            query.get("collection_id"),
+        ),
     ] {
         let value = value.unwrap_or("");
         if value.chars().count() > MAX_QUERY_LEN {
-            return Err(api::bad_request(
-                &format!("invalid_{name}"),
-                format!("{name} must be at most {MAX_QUERY_LEN} characters"),
-            )
-            .into());
+            return Err(
+                api::Invalid::new(name, api::Expected::String, api::Got::TooLong)
+                    .max(MAX_QUERY_LEN)
+                    .error(
+                        code,
+                        format!("{name} must be at most {MAX_QUERY_LEN} characters"),
+                    )
+                    .into(),
+            );
         }
         match name {
             "tag" => filter.tag = value.to_string(),
@@ -2013,11 +2062,18 @@ fn check_shortcut(
             let trimmed = name.trim().to_string();
             let count = trimmed.chars().count();
             if count == 0 || count > MAX_SHORTCUT_NAME {
-                return Err(api::bad_request(
-                    "invalid_name",
-                    format!("name must be 1 to {MAX_SHORTCUT_NAME} characters"),
-                )
-                .into());
+                let got = if count == 0 {
+                    api::Got::Missing
+                } else {
+                    api::Got::TooLong
+                };
+                return Err(api::Invalid::new("name", api::Expected::String, got)
+                    .range(1, MAX_SHORTCUT_NAME)
+                    .error(
+                        api::ErrorCode::InvalidName,
+                        format!("name must be 1 to {MAX_SHORTCUT_NAME} characters"),
+                    )
+                    .into());
             }
             Some(trimmed)
         }
@@ -2050,8 +2106,14 @@ fn check_shortcut(
     }
     if let Some(position) = position {
         if !(0..=MAX_POSITION).contains(&position) {
-            return Err(api::bad_request(
-                "invalid_position",
+            return Err(api::Invalid::new(
+                "position",
+                api::Expected::Integer,
+                api::Got::OutOfRange,
+            )
+            .range(0, MAX_POSITION)
+            .error(
+                api::ErrorCode::InvalidPosition,
                 format!("position must be between 0 and {MAX_POSITION}"),
             )
             .into());

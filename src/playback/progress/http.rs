@@ -125,30 +125,48 @@ impl Handler {
         let user = identity::user_from(request.extensions()).cloned();
         let body: PutBody = api::decode_json(request).await?;
         let (Some(position), Some(duration)) = (body.position_ms, body.duration_ms) else {
-            return Err(api::bad_request(
-                "invalid_position",
-                "position_ms and duration_ms are required",
-            )
-            .into());
+            let field = if body.position_ms.is_none() {
+                "position_ms"
+            } else {
+                "duration_ms"
+            };
+            return Err(
+                api::Invalid::new(field, api::Expected::Integer, api::Got::Missing)
+                    .error(
+                        api::ErrorCode::InvalidPosition,
+                        "position_ms and duration_ms are required",
+                    )
+                    .into(),
+            );
         };
         if position < 0 || duration <= 0 || position > duration {
-            return Err(api::bad_request(
-                "invalid_position",
-                "duration_ms must be positive and position_ms must be between 0 and duration_ms",
-            )
-            .into());
+            // The field to fix: a bad duration first, since position is
+            // checked against it.
+            let invalid = if duration <= 0 {
+                api::Invalid::new("duration_ms", api::Expected::Integer, api::Got::OutOfRange)
+                    .min(1)
+            } else {
+                api::Invalid::new("position_ms", api::Expected::Integer, api::Got::OutOfRange)
+                    .range(0, duration)
+            };
+            return Err(invalid
+                .error(
+                    api::ErrorCode::InvalidPosition,
+                    "duration_ms must be positive and position_ms must be between 0 and duration_ms",
+                )
+                .into());
         }
 
         let (kind, exists) = self.items.item_kind(&id).await.map_err(catalog_internal)?;
         if !exists {
-            return Err(api::not_found(format!("item {id:?} not found")).into());
+            return Err(api::not_found("item", &id, format!("item {id:?} not found")).into());
         }
         // The guard needs the request's identity, which decoding consumed.
         let visible = identity::visible(user.as_ref(), self.access.as_deref())
             .await
             .map_err(boxed)?;
         if self.access.is_some() && !self.can_see_item(&visible, &kind, &id).await? {
-            return Err(api::not_found(format!("item {id:?} not found")).into());
+            return Err(api::not_found("item", &id, format!("item {id:?} not found")).into());
         }
         if !body.file_id.is_empty() {
             let ok = self
@@ -158,8 +176,7 @@ impl Handler {
                 .map_err(catalog_internal)?;
             if !ok {
                 return Err(api::error(
-                    StatusCode::NOT_FOUND,
-                    "file_not_found",
+                    api::ErrorCode::FileNotFound,
                     format!("file {:?} not found for item {id:?}", body.file_id),
                 )
                 .into());
@@ -198,13 +215,13 @@ impl Handler {
         let user = identity::user_from(request.extensions()).cloned();
         let (kind, exists) = self.items.item_kind(&id).await.map_err(catalog_internal)?;
         if !exists {
-            return Err(api::not_found(format!("item {id:?} not found")).into());
+            return Err(api::not_found("item", &id, format!("item {id:?} not found")).into());
         }
         let visible = identity::visible(user.as_ref(), self.access.as_deref())
             .await
             .map_err(boxed)?;
         if self.access.is_some() && !self.can_see_item(&visible, &kind, &id).await? {
-            return Err(api::not_found(format!("item {id:?} not found")).into());
+            return Err(api::not_found("item", &id, format!("item {id:?} not found")).into());
         }
         self.store
             .delete(&user.map(|u| u.id).unwrap_or_default(), &kind, &id)
@@ -222,13 +239,13 @@ impl Handler {
         let user = identity::user_from(request.extensions()).cloned();
         let (kind, exists) = self.items.item_kind(&id).await.map_err(catalog_internal)?;
         if !exists {
-            return Err(api::not_found(format!("item {id:?} not found")).into());
+            return Err(api::not_found("item", &id, format!("item {id:?} not found")).into());
         }
         let visible = identity::visible(user.as_ref(), self.access.as_deref())
             .await
             .map_err(boxed)?;
         if self.access.is_some() && !self.can_see_item(&visible, &kind, &id).await? {
-            return Err(api::not_found(format!("item {id:?} not found")).into());
+            return Err(api::not_found("item", &id, format!("item {id:?} not found")).into());
         }
         let user_id = user.map(|u| u.id).unwrap_or_default();
         // One connection for the read (handoff O34). The item and access checks
@@ -247,8 +264,7 @@ impl Handler {
             Ok(stored) => stored,
             Err(Error::NotFound) => {
                 return Err(api::error(
-                    StatusCode::NOT_FOUND,
-                    "no_progress",
+                    api::ErrorCode::NoProgress,
                     format!("no progress stored for item {id:?}"),
                 )
                 .into())
@@ -337,7 +353,7 @@ struct ProgressError(String);
 
 fn internal(error: Error) -> Failure {
     match error {
-        Error::NotFound => api::not_found("progress not found").into(),
+        Error::NotFound => api::error(api::ErrorCode::NoProgress, "no progress stored").into(),
         Error::Db(e) => Failure::internal(ProgressError(e.to_string())),
     }
 }
@@ -434,11 +450,15 @@ fn parse_limit(raw: Option<&str>) -> Result<i64, Failure> {
     };
     match raw.parse::<i64>() {
         Ok(n) if (1..=MAX_LIMIT).contains(&n) => Ok(n),
-        _ => Err(api::bad_request(
-            "invalid_limit",
-            format!("limit must be between 1 and {MAX_LIMIT}"),
-        )
-        .into()),
+        _ => Err(
+            api::Invalid::new("limit", api::Expected::Integer, api::Got::of_integer(raw))
+                .range(1, MAX_LIMIT)
+                .error(
+                    api::ErrorCode::InvalidLimit,
+                    format!("limit must be between 1 and {MAX_LIMIT}"),
+                )
+                .into(),
+        ),
     }
 }
 

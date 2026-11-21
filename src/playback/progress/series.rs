@@ -56,7 +56,7 @@ impl Handler {
             .await
             .map_err(|e| failure("episodes", e))?;
         if !ok {
-            return Err(api::not_found(format!("series {id:?} not found")).into());
+            return Err(api::not_found("series", &id, format!("series {id:?} not found")).into());
         }
         self.guard_series(identity::user_from(request.extensions()), &id)
             .await?;
@@ -148,7 +148,7 @@ impl Handler {
             .can_see_item(&visible, catalog::OWNER_SERIES, id)
             .await?
         {
-            return Err(api::not_found(format!("series {id:?} not found")).into());
+            return Err(api::not_found("series", id, format!("series {id:?} not found")).into());
         }
         Ok(())
     }

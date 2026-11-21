@@ -48,8 +48,7 @@ impl Handler {
         // settings writes. It names host directories.
         if !peer::request_is_loopback(&request) {
             return api::write_error(Failure::Api(api::error(
-                StatusCode::FORBIDDEN,
-                "loopback_only",
+                api::ErrorCode::LoopbackOnly,
                 "the directory browser is available only from a loopback address until accounts exist",
             )));
         }

@@ -5,7 +5,8 @@ use std::fmt;
 
 use serde::Serialize;
 
-const REDACTED: &str = "[redacted]";
+/// What every secret prints as. The log scrubber uses the same text.
+pub const REDACTED: &str = "[redacted]";
 
 /// A sensitive string. Every way of printing or encoding it — `Debug`,
 /// `Display`, JSON — shows `[redacted]`; the real value is only reachable

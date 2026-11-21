@@ -93,7 +93,7 @@ impl Handler {
 
     async fn library_files_inner(&self, request: Request) -> Result<Response, Failure> {
         let Some(libraries) = self.libraries_public() else {
-            return Err(api::not_found("no such endpoint").into());
+            return Err(api::no_endpoint().into());
         };
         let query = query_of(&request)?;
         let mut state = query.get("state").unwrap_or("").to_string();
@@ -102,7 +102,13 @@ impl Handler {
         }
         if state != "unprobed" && state != "failed" {
             return Err(
-                api::bad_request("invalid_state", "state must be unprobed or failed").into(),
+                api::Invalid::new("state", api::Expected::OneOf, api::Got::Unknown)
+                    .allowed(["unprobed", "failed"])
+                    .error(
+                        api::ErrorCode::InvalidState,
+                        "state must be unprobed or failed",
+                    )
+                    .into(),
             );
         }
         let limit = super::parse_limit(&query, 100, 500)?;
@@ -110,11 +116,13 @@ impl Handler {
         let id = path_param(&request, "id");
         match libraries.get_library(&id).await {
             Ok(_) => {}
-            Err(catalog::Error::NotFound) => return Err(api::not_found("library not found").into()),
+            Err(catalog::Error::NotFound) => {
+                return Err(api::not_found("library", &id, "library not found").into())
+            }
             Err(e) => return Err(internal(e)),
         }
         let Some(probes) = self.probes_public() else {
-            return Err(api::not_found("no such endpoint").into());
+            return Err(api::no_endpoint().into());
         };
         let probes = probes.failed_probes().await.map_err(internal)?;
         let mut out = FileList {

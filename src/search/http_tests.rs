@@ -378,6 +378,35 @@ async fn http_errors() {
         assert_eq!(reply.status, 400, "GET {target} = {}", reply.text());
         assert_eq!(reply.error_code(), code, "GET {target}");
     }
+
+    // `details` names the field and the rule, never the value.
+    let long = format!("/api/v1/search?q={}", "a".repeat(201));
+    let detail_cases: Vec<(&str, serde_json::Value)> = vec![
+        (
+            "/api/v1/search?q=%20",
+            serde_json::json!({"field": "q", "expected": "string", "got_kind": "missing"}),
+        ),
+        (
+            &long,
+            serde_json::json!({"field": "q", "expected": "string", "got_kind": "too_long", "max": 200}),
+        ),
+        (
+            "/api/v1/search?q=a&limit=0",
+            serde_json::json!({"field": "limit", "expected": "integer", "got_kind": "out_of_range", "min": 1, "max": 50}),
+        ),
+        (
+            "/api/v1/search?q=a&limit=x",
+            serde_json::json!({"field": "limit", "expected": "integer", "got_kind": "not_a_number", "min": 1, "max": 50}),
+        ),
+        (
+            "/api/v1/search?q=a&cursor=e30",
+            serde_json::json!({"field": "cursor", "expected": "cursor", "got_kind": "malformed"}),
+        ),
+    ];
+    for (target, want) in detail_cases {
+        let reply = h.do_request(Method::GET, target, ADMIN).await;
+        assert_eq!(reply.json()["error"]["details"], want, "GET {target}");
+    }
     let target = format!("/api/v1/search?q={}", "é".repeat(200));
     assert_eq!(
         h.do_request(Method::GET, &target, ADMIN).await.status,

@@ -126,15 +126,14 @@ fn user_of(request: &Request) -> Result<User, Failure> {
         .cloned()
         .ok_or_else(|| {
             Failure::Api(api::error(
-                StatusCode::UNAUTHORIZED,
-                "unauthenticated",
+                api::ErrorCode::Unauthenticated,
                 "sign in required",
             ))
         })
 }
 
 fn room_not_found() -> Failure {
-    Failure::Api(api::not_found("no such lounge room"))
+    Failure::Api(api::not_found("lounge_room", "", "no such lounge room"))
 }
 
 /// The distinct users of a member list.
@@ -286,7 +285,11 @@ impl Handler {
             .item_visible(&user.id, user.is_admin, &body.item_id)
             .await?
         {
-            return Err(Failure::Api(api::not_found("no such item")));
+            return Err(Failure::Api(api::not_found(
+                "item",
+                &body.item_id,
+                "no such item",
+            )));
         }
         let host_name = if user.display_name.is_empty() {
             user.username.clone()
@@ -299,17 +302,15 @@ impl Handler {
             .await
             .map_err(|e| match e {
                 CreateError::UserInRoom => Failure::Api(api::conflict(
-                    "user_in_room",
+                    api::ErrorCode::UserInRoom,
                     "you are already in a lounge room",
                 )),
                 CreateError::NoFile => Failure::Api(api::error(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "no_file",
+                    api::ErrorCode::NoFile,
                     "the item has no playable file",
                 )),
                 CreateError::BadName(why) => Failure::Api(api::error(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "bad_name",
+                    api::ErrorCode::BadName,
                     format!("bad room name: {why}"),
                 )),
                 CreateError::Store(e) => Failure::internal(e),
@@ -445,8 +446,7 @@ impl Handler {
     pub(crate) fn rate_limited() -> Failure {
         Failure::Api(
             api::error(
-                StatusCode::TOO_MANY_REQUESTS,
-                "rate_limited",
+                api::ErrorCode::RateLimited,
                 "too many wrong codes, try again later",
             )
             .with_retry_after(CODE_WINDOW.as_secs() as i64),

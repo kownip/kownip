@@ -513,7 +513,7 @@ pub fn no_content() -> Response {
 pub fn too_many_attempts(retry_after: Duration, message: &str) -> crate::platform::api::Failure {
     let seconds = (retry_after.0 as f64 / 1_000_000_000.0).ceil() as i64;
     crate::platform::api::Failure::Api(
-        crate::platform::api::error(StatusCode::TOO_MANY_REQUESTS, "too_many_attempts", message)
+        crate::platform::api::error(crate::platform::api::ErrorCode::TooManyAttempts, message)
             .with_retry_after(seconds),
     )
 }
