@@ -1,0 +1,257 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router'
+import { PlayerProvider } from './PlayerHost'
+import { attachPlayback } from './engine'
+import { requestPlayback } from '../title/playback'
+import { TransportContext, createLocalTransport, type TransportFactory } from './transport'
+
+vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof import('./engine')>()), attachPlayback: vi.fn(() => () => {}) }))
+vi.mock('../title/api', () => ({ loadFiles: vi.fn(async () => []) }))
+vi.mock('../title/playback', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../title/playback')>()),
+  requestPlayback: vi.fn(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } })),
+  loadSubtitle: vi.fn(async () => null as never), // react-query rejects `undefined`
+  loadItemAudio: vi.fn(async () => null as never),
+  saveProgress: vi.fn(async () => ({})),
+}))
+
+// The timings of PlayerHost.tsx: TURN_MS 1100, then CLOSE_MS + 300 (220 + 300), then FADE_MS 220.
+const TURN_MS = 1100, CLOSE_MS = 220, FADE_MS = 220
+const HOLD_MS = 300, POP_MS = 380
+
+interface Fake { paused: boolean; currentTime: number; duration: number; readyState: number; volume: number; muted: boolean }
+const state = new WeakMap<HTMLMediaElement, Fake>()
+const fake = (el: HTMLMediaElement) => {
+  let s = state.get(el)
+  if (!s) { s = { paused: true, currentTime: 0, duration: NaN, readyState: 0, volume: 1, muted: false }; state.set(el, s) }
+  return s
+}
+let playResults: ('ok' | 'reject')[] = []
+let playMock: ReturnType<typeof vi.fn>
+let pauseMock: ReturnType<typeof vi.fn>
+const saved: Record<string, PropertyDescriptor | undefined> = {}
+const proto = HTMLMediaElement.prototype
+const patch = (name: string, desc: PropertyDescriptor) => { saved[name] = Object.getOwnPropertyDescriptor(proto, name); Object.defineProperty(proto, name, { configurable: true, ...desc }) }
+
+function installMedia() {
+  for (const k of ['paused', 'readyState']) patch(k, { get(this: HTMLMediaElement) { return fake(this)[k as 'paused' | 'readyState'] } })
+  patch('textTracks', { get() { return Object.assign(new EventTarget(), { length: 0 }) } })
+  patch('buffered', { get() { return { length: 0, start: () => 0, end: () => 0 } } })
+  for (const k of ['currentTime', 'duration', 'volume', 'muted'] as const) {
+    patch(k, { get(this: HTMLMediaElement) { return fake(this)[k] }, set(this: HTMLMediaElement, v: never) { if (k !== 'duration') (fake(this)[k] as unknown) = v } })
+  }
+  playMock = vi.fn(function (this: HTMLMediaElement) {
+    const next = playResults.shift() ?? 'ok'
+    if (next === 'reject') return Promise.reject(new DOMException('', 'NotAllowedError'))
+    fake(this).paused = false
+    this.dispatchEvent(new Event('play')); this.dispatchEvent(new Event('playing'))
+    return Promise.resolve()
+  })
+  pauseMock = vi.fn(function (this: HTMLMediaElement) { fake(this).paused = true; this.dispatchEvent(new Event('pause')) })
+  patch('play', { value: playMock, writable: true })
+  patch('pause', { value: pauseMock, writable: true })
+}
+function restoreMedia() {
+  for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(proto, k, d); else delete (proto as unknown as Record<string, unknown>)[k] }
+}
+
+const reduce = (on: boolean) => vi.stubGlobal('matchMedia', (query: string) => ({ matches: on, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false }))
+// One act per millisecond: React must render between two timers, or a timer set by an effect would start late.
+const advance = async (ms: number) => {
+  if (ms === 0) await act(() => vi.advanceTimersByTimeAsync(0))
+  for (let i = 0; i < ms; i++) await act(() => vi.advanceTimersByTimeAsync(1))
+}
+const video = () => document.querySelector('video')!
+const fire = (el: Element, type: string) => act(() => { el.dispatchEvent(new Event(type)) })
+const setTime = (el: HTMLMediaElement, t: number, duration = 600) => { fake(el).duration = duration; el.currentTime = t }
+const root = () => screen.getByLabelText('Player')
+const key = (k: string) => fireEvent.keyDown(root(), { key: k })
+
+async function open(path = '/watch/m1?title=Movie', transport: TransportFactory = createLocalTransport) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <TransportContext.Provider value={transport}>
+        <MemoryRouter initialEntries={[path]}><PlayerProvider><div /></PlayerProvider></MemoryRouter>
+      </TransportContext.Provider>
+    </QueryClientProvider>,
+  )
+  await advance(0)
+}
+/** Open and run the whole intro until the picture plays and the opening button is gone. */
+async function opened(path?: string) {
+  await open(path)
+  await fire(video(), 'loadeddata')
+  await advance(TURN_MS + CLOSE_MS + 300 + FADE_MS + 10) // the reduced-motion timings are shorter; this is enough for both
+  await advance(HOLD_MS + POP_MS + 100 + 10)
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  playResults = []
+  installMedia()
+  reduce(true)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  vi.mocked(attachPlayback).mockClear()
+  vi.mocked(requestPlayback).mockClear()
+})
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  restoreMedia()
+})
+
+describe('PlayerHost', () => {
+  it('resumes at the position in the URL, and leaves a zero start alone', async () => {
+    await open('/watch/m1?t=95000&title=Movie')
+    fake(video()).duration = 600
+    await fire(video(), 'loadedmetadata')
+    expect(video().currentTime).toBe(95)
+    expect(screen.getByText('Resuming at 1:35')).toBeInTheDocument()
+    cleanup()
+    await open('/watch/m2?t=0&title=Movie')
+    fake(video()).duration = 600
+    await fire(video(), 'loadedmetadata')
+    expect(video().currentTime).toBe(0)
+    expect(screen.queryByText(/Resuming/)).toBeNull()
+  })
+
+  it('holds the picture behind the loading animation, then plays', async () => {
+    reduce(false)
+    await open()
+    expect(pauseMock).toHaveBeenCalled()
+    await fire(video(), 'loadeddata')
+    // The ring turns (TURN_MS), closes (CLOSE_MS + 300), then the picture fades in (FADE_MS) before it plays.
+    const wait = TURN_MS + CLOSE_MS + 300 + FADE_MS
+    await advance(wait - 1)
+    expect(playMock).toHaveBeenCalledTimes(0)
+    await advance(1)
+    expect(playMock).toHaveBeenCalledTimes(1) // the fake play also fires `playing`
+    expect(root()).toHaveAttribute('data-opening')
+    await advance(HOLD_MS + POP_MS + 100 - 1)
+    expect(root()).toHaveAttribute('data-opening')
+    await advance(1)
+    expect(root()).not.toHaveAttribute('data-opening')
+  })
+
+  it('hands over the controls when a transport resolves the play without starting the picture', async () => {
+    // A paused Lounge Room: the room decides, so the automatic play after the loading screen does nothing.
+    const held: TransportFactory = (v) => ({ ...createLocalTransport(v), play: (origin) => (origin === 'user' ? v()!.play() : Promise.resolve()) })
+    await open(undefined, held)
+    await fire(video(), 'loadeddata')
+    await advance(TURN_MS + CLOSE_MS + 300 + FADE_MS + 10)
+    expect(playMock).not.toHaveBeenCalled()
+    expect(root()).not.toHaveAttribute('data-opening')
+    expect(root()).toHaveAttribute('data-up')
+  })
+
+  describe('quality change', () => {
+    const change = async () => {
+      vi.mocked(requestPlayback).mockResolvedValue({ url: '/stream/b.m3u8', mode: 'transcode', tracks: { audio: 1 } } as never)
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Video quality' })) })
+      await advance(0)
+      const items = screen.getAllByRole('menuitemradio')
+      await act(async () => { fireEvent.click(items.find((i) => /720/.test(i.textContent ?? '')) ?? items[1]!) })
+      await advance(0)
+    }
+    it('keeps the position and plays on if it was playing', async () => {
+      await opened()
+      setTime(video(), 42)
+      expect(vi.mocked(attachPlayback)).toHaveBeenCalledTimes(1)
+      playMock.mockClear()
+      await change()
+      expect(vi.mocked(requestPlayback)).toHaveBeenLastCalledWith('m1', expect.objectContaining({ quality: expect.not.stringMatching(/^original$/) }))
+      expect(vi.mocked(attachPlayback)).toHaveBeenCalledTimes(2)
+      setTime(video(), 0) // the new stream starts from nothing
+      await fire(video(), 'loadedmetadata')
+      expect(video().currentTime).toBe(42)
+      expect(playMock).toHaveBeenCalledTimes(1)
+    })
+    it('stays paused if it was paused', async () => {
+      await opened()
+      video().pause()
+      setTime(video(), 42)
+      playMock.mockClear()
+      await change()
+      expect(vi.mocked(attachPlayback)).toHaveBeenCalledTimes(2)
+      setTime(video(), 0)
+      await fire(video(), 'loadedmetadata')
+      expect(video().currentTime).toBe(42)
+      expect(playMock).not.toHaveBeenCalled()
+    })
+  })
+
+  it('toggles with Space and K once the opening is gone, and not before', async () => {
+    reduce(false) // with reduced motion the opening ends at once
+    await open()
+    await fire(video(), 'loadeddata')
+    key(' '); key('k') // the loading screen is up
+    expect(playMock).not.toHaveBeenCalled()
+    expect(pauseMock).toHaveBeenCalledTimes(1) // only the intro's own hold
+    await advance(TURN_MS + CLOSE_MS + 300 + FADE_MS + 10)
+    expect(playMock).toHaveBeenCalledTimes(1)
+    key(' ') // the opening button is still up
+    expect(pauseMock).toHaveBeenCalledTimes(1)
+    await advance(HOLD_MS + POP_MS + 100 + 10)
+    key(' ')
+    expect(pauseMock).toHaveBeenCalledTimes(2)
+    expect(video().paused).toBe(true)
+    key('k')
+    expect(playMock).toHaveBeenCalledTimes(2)
+    expect(video().paused).toBe(false)
+  })
+
+  it('skips with J, L and the arrows, clamped to the video', async () => {
+    await opened()
+    setTime(video(), 5)
+    key('l'); expect(video().currentTime).toBe(15)
+    key('j'); expect(video().currentTime).toBe(5)
+    key('j'); expect(video().currentTime).toBe(0)
+    key('ArrowRight'); expect(video().currentTime).toBe(5)
+    setTime(video(), 598)
+    key('ArrowRight'); expect(video().currentTime).toBe(600)
+  })
+
+  it('seeks only when the pointer is released on the bar', async () => {
+    await opened()
+    fake(video()).duration = 600
+    await fire(video(), 'loadedmetadata')
+    const track = document.querySelector('.pl-track') as HTMLElement
+    track.getBoundingClientRect = () => ({ left: 0, width: 200, top: 0, right: 200, bottom: 10, height: 10, x: 0, y: 0, toJSON() {} })
+    track.setPointerCapture = vi.fn()
+    fireEvent.pointerDown(track, { clientX: 50, pointerId: 1 })
+    fireEvent.pointerMove(track, { clientX: 80, pointerId: 1 })
+    expect(video().currentTime).toBe(0)
+    fireEvent.pointerUp(track, { clientX: 100, pointerId: 1 })
+    expect(video().currentTime).toBe(300)
+  })
+
+  it('pauses on a click while the picture is loading', async () => {
+    await opened()
+    await fire(video(), 'waiting')
+    playMock.mockClear(); pauseMock.mockClear()
+    fireEvent.click(video())
+    expect(pauseMock).toHaveBeenCalledTimes(1)
+    expect(playMock).not.toHaveBeenCalled()
+  })
+
+  describe('a browser that blocks sound', () => {
+    it('plays muted when the first play is refused', async () => {
+      playResults = ['reject', 'ok']
+      await opened()
+      expect(playMock).toHaveBeenCalledTimes(2)
+      expect(video().muted).toBe(true)
+      expect(screen.getByRole('button', { name: 'Unmute' })).toBeInTheDocument()
+    })
+    it('does not throw when both plays are refused', async () => {
+      playResults = ['reject', 'reject']
+      await opened()
+      expect(playMock).toHaveBeenCalledTimes(2)
+      expect(video().paused).toBe(true)
+    })
+  })
+})

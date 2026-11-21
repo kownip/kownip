@@ -14,7 +14,7 @@ export interface paths {
         /**
          * Health check
          * @description Pings the database. Needs no credentials, and stays that way for the
-         *     life of v1: monitors and KOW may call it without signing in.
+         *     life of v1: monitors and the admin portal may call it without signing in.
          */
         get: operations["getHealth"];
         put?: never;
@@ -36,7 +36,7 @@ export interface paths {
          * Server name, version and spec version
          * @description What a client shows before anyone signs in. `name` is the
          *     `KOWNIP_SERVER_NAME` setting, an empty string when it is unset; a client
-         *     then shows `moss`. `version` is the moss build and `spec_version` the
+         *     then shows `kownip`. `version` is the kownip build and `spec_version` the
          *     version of this spec the server serves. Read-only: it says nothing
          *     about libraries, users or the admin dashboard. It needs no credentials,
          *     signed in or not.
@@ -119,10 +119,10 @@ export interface paths {
         };
         /**
          * Aggregated dashboard
-         * @description One call that gives KOW everything its
+         * @description One call that gives the admin portal everything its
          *     first screen needs, so the browser does not stitch several calls
-         *     together. KOW should poll it no more often than every 2 seconds. This
-         *     is documented, not enforced: the server does not rate-limit it. Every field is built from data moss already has: the database
+         *     together. The admin portal should poll it no more often than every 2 seconds. This
+         *     is documented, not enforced: the server does not rate-limit it. Every field is built from data kownip already has: the database
          *     ping from `/healthz`, the job list, the activity ring, the library
          *     list, per-library item counts, and the build and start time of the
          *     running server.
@@ -151,10 +151,10 @@ export interface paths {
         };
         /**
          * Read the server settings
-         * @description Every setting moss reads from its environment, with the value in effect,
+         * @description Every setting kownip reads from its environment, with the value in effect,
          *     where that value came from, and whether it can be changed over the API.
-         *     KOW renders its settings screen from this list, so a setting added to
-         *     moss shows up here without a KOW release.
+         *     The admin portal renders its settings screen from this list, so a setting added to
+         *     kownip shows up here without a release of the admin portal.
          *
          *     `source` says which layer won: `file` (set through `patchConfig` and
          *     kept in the settings file), `stored` (a secret set through
@@ -169,7 +169,7 @@ export interface paths {
          *     `null` to remove it, which falls back to the environment, a key file or
          *     the key built into the server. The `_FILE` forms of the secrets and the settings the API
          *     cannot change (`KOWNIP_SERVER_DATA_DIR`, the database, the listen address,
-         *     `KOWNIP_SERVER_CONFIG`) are listed with `writable: false`. moss makes its own
+         *     `KOWNIP_SERVER_CONFIG`) are listed with `writable: false`. kownip makes its own
          *     playback signing key at every start; it is not a setting.
          *
          *     `KOWNIP_METADATA_PROVIDER` picks the metadata server: `tmdb`, `tvdb`, or
@@ -205,7 +205,7 @@ export interface paths {
          *     `KOWNIP_TRANSCODE_WORK_DIR` is the one path setting that can be changed.
          *     It must be an absolute path. A directory that does not exist is created
          *     with mode 0700. An existing one must be a directory, be empty (or be the
-         *     directory the process already uses), and be writable by moss; moss
+         *     directory the process already uses), and be writable by kownip; kownip
          *     proves that by creating and removing a temporary file. The stored path
          *     has symlinks and `..` resolved. A directory that is a library root, lies
          *     inside one, or contains one is refused, because a scan would index vod's
@@ -217,7 +217,7 @@ export interface paths {
          *
          *     The new directory takes effect at the next restart: vod takes its work
          *     dir when its engine is built, so `restart_required` is true until then
-         *     and running streams keep using the old directory. Moss never deletes
+         *     and running streams keep using the old directory. kownip never deletes
          *     files in the old directory, and it does not move segments. Orphaned
          *     segments there are vod's to remove: vod clears a directory it created
          *     when it is started on that directory again, and does not touch anything
@@ -247,12 +247,12 @@ export interface paths {
          *     is oldest first. The history starts when the server starts and is lost
          *     on restart; `server.started_at` on the dashboard says when that was.
          *
-         *     `cpu.process_pct` is the CPU of the moss process and its live child
+         *     `cpu.process_pct` is the CPU of the kownip process and its live child
          *     processes (ffmpeg, run by vod, is the main one), in percent of one core,
          *     so it can exceed 100. `cpu.host_pct` is the whole machine in percent,
          *     0 to 100, and is omitted when the host reading could not be taken.
          *
-         *     `net.out_bytes_per_s` is the media bytes moss sent on `/video/` per
+         *     `net.out_bytes_per_s` is the media bytes kownip sent on `/video/` per
          *     second. It is not the network card's traffic: headers, API responses
          *     and other traffic are not counted.
          *
@@ -325,7 +325,7 @@ export interface paths {
         };
         /**
          * Scheduled work and when it runs next
-         * @description Every timer moss runs: the changes feed, the title sweep, the history
+         * @description Every timer kownip runs: the changes feed, the title sweep, the history
          *     prune, and one library scan per library. `last_run` is when the pass
          *     last ran since start (null if it has not run). `next_run` is the next
          *     planned time (null if none is planned). `next_run_reason` says why.
@@ -336,6 +336,29 @@ export interface paths {
         get: operations["listSchedules"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/schedules/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a schedule and list its next runs
+         * @description Reads a schedule text exactly as the settings and library APIs do, and returns
+         *     how kownip would store it and when it would run next, in the server time zone.
+         *     Nothing is saved. An invalid text is refused with 400 `invalid_schedule` and a
+         *     message for the person who typed it.
+         */
+        post: operations["checkSchedule"];
         delete?: never;
         options?: never;
         head?: never;
@@ -405,14 +428,135 @@ export interface paths {
         get?: never;
         /**
          * Set the title of a quality
-         * @description The title is the text file naming uses for the quality. File naming is
-         *     not built yet, so a title has no effect on files. The title is trimmed.
+         * @description The title is the text the `{Quality Title}` and `{Quality Full}` naming
+         *     tokens use for the quality. The title is trimmed.
          *     An empty title, or one equal to the quality's name, clears it. A title of
          *     more than 100 characters is `invalid_title`. Resetting the size limits
          *     keeps the title.
          */
         put: operations["setQualityTitle"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/naming": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * File naming settings
+         * @description The formats and options that name movie and episode files and their
+         *     folders. One set serves movies and shows. The tokens follow Sonarr and
+         *     Radarr, so a format string from either works here. Before anything is
+         *     saved the defaults are those apps' defaults. `tokens` lists the token
+         *     names each kind of format accepts.
+         */
+        get: operations["getNaming"];
+        /**
+         * Save the file naming settings
+         * @description Replaces the settings. A setting that breaks a rule is a 400
+         *     `invalid_naming`; `details.violations` lists each `field` and the
+         *     message the apps give (`Must contain season and episode numbers OR
+         *     Original Title`, and so on). A token no format kind knows is refused
+         *     (the apps would render it empty).
+         */
+        put: operations["setNaming"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/naming/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Show the names the settings make
+         * @description With no ids, names a built-in sample movie, series and episode. With
+         *     `movie_id` it names that movie's first file and its folder; with
+         *     `episode_id`, that episode's first file, its series folder and its
+         *     season folder. `config` tries settings without saving them; it is
+         *     checked as `setNaming` checks it. Reads no files and writes nothing.
+         */
+        post: operations["testNaming"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/libraries/{id}/rename-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a rename of a library's files
+         * @description Says what a rename would do. Nothing on disk or in the catalog changes.
+         *     Each file is named by the saved settings from what moss knows: its
+         *     current name (parsed for the release group, quality, edition and
+         *     revision), its probe data and the title's metadata. The result lists
+         *     every file that is not already named right, with a `status`:
+         *     `move`; `collision` (the new path is taken on disk or by another file
+         *     in the plan); `too_long`; `missing_metadata` (no name could be built);
+         *     `unsafe` (the path would leave the library). Subtitle and `.nfo` files
+         *     named after the video are listed as `extras` and move with it.
+         *
+         *     By default a file keeps its folder, as in Sonarr and Radarr. With
+         *     `folders` it moves into the movie folder, or the series folder and
+         *     season folder, the settings make. The `plan_id` is good for ten
+         *     minutes.
+         */
+        post: operations["previewRename"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/libraries/{id}/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Do a previewed rename
+         * @description Does the `move` items of a plan from `previewRename`. A plan is used
+         *     once; an unknown, used or old plan, or one of another library, is 404.
+         *     A library with a scan or refresh queued, running or paused is 409
+         *     `library_busy`; a folder the server cannot write to is 403
+         *     `files_not_writable`. Each file is checked again first: a file or
+         *     record that changed since the preview is `changed` and left alone. A
+         *     file is never replaced. The file and its record move together and the
+         *     record keeps its id, so watch progress is kept; emptied folders are
+         *     removed.
+         */
+        post: operations["applyRename"];
         delete?: never;
         options?: never;
         head?: never;
@@ -564,7 +708,7 @@ export interface paths {
          * @description What vod's startup probe found about the host's hardware video
          *     encoders. vod really encodes a few seconds of test video with each
          *     candidate, checks that the output sits on the segment grid, and
-         *     records how fast it ran. moss only reports it.
+         *     records how fast it ran. kownip only reports it.
          *
          *     `enabled` is false when transcoding is off (no ffmpeg). `active` is the
          *     backend new streams use; it is empty when streams are encoded in
@@ -597,7 +741,7 @@ export interface paths {
         /**
          * List the subdirectories of a host directory
          * @description One directory of the host's filesystem, for the admin surface's
-         *     directory picker (KOW's Add library drawer). The answer is `path` (cleaned,
+         *     directory picker (the Add library drawer of the admin portal). The answer is `path` (cleaned,
          *     with symlinks and `..` resolved), `parent` (null at `/`) and `entries`,
          *     the directories inside it sorted by name, each as `{name, path}` where
          *     `path` is absolute and resolved: the value to send back as a library's
@@ -938,8 +1082,8 @@ export interface paths {
          * @description Creates one library per item, each checked exactly as `createLibrary`
          *     checks a single one. It is not all-or-nothing: a folder that fails does
          *     not stop the others, and the answer holds one result per item, in
-         *     request order. `scan_interval_s` applies to every library created, with
-         *     the meaning it has on `createLibrary`.
+         *     request order. `scan_schedule` (or the older `scan_interval_s`) applies to
+         *     every library created, with the meaning it has on `createLibrary`.
          *
          *     A result is `created` (with the `library`), `exists` (another library
          *     already uses the `root_path`) or `failed` (with an `error` code such as
@@ -997,8 +1141,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Rename a library or change its scan interval
-         * @description At least one of `name` and `scan_interval_s` is required. `kind` and
+         * Rename a library or change its scan schedule
+         * @description At least one of `name`, `scan_schedule` and `scan_interval_s` is required. `kind` and
          *     `root_path` are immutable after creation: items and files are keyed by
          *     `library_id` and the path relative to the root, so a PATCH that names
          *     either is refused with 400 (`invalid_json`, unknown field). To move a
@@ -1540,7 +1684,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the rows moss offers
+         * List the rows kownip offers
          * @description The rows a client can show, in display order. Each is an `id`, a
          *     `title` and the `sort` its titles are in. The list is the same for
          *     every user; what a user sees in a row is decided by `getRow`.
@@ -2033,6 +2177,200 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lounges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the rooms the caller may join
+         * @description A room is listed only to a user who can see its item. `join` says how
+         *     the entry appears to the caller: `open`, `invited` (a closed or hidden
+         *     room the caller is invited to or is a member of) or `locked` (closed,
+         *     needs the code). `item` is present only for `open` and `invited`
+         *     entries. Hidden rooms are listed only to members and invitees. Order:
+         *     `invited`, `open`, `locked`, then by name.
+         */
+        get: operations["listLounges"];
+        put?: never;
+        /**
+         * Create a Lounge Room
+         * @description Creates a room that plays `item_id` and makes the caller its host. A
+         *     user is in at most one room at a time. Without `name` the server picks
+         *     one. `file_id` picks a file the way `startPlayback` does.
+         *     The caller needs access to the item, the same rule as `startPlayback`.
+         */
+        post: operations["createLounge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lounges/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's room
+         * @description The room the caller is a member of, so a client can open it again on
+         *     start-up.
+         */
+        get: operations["getCurrentLounge"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lounges/by-code/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview a room by its join code
+         * @description For a join page. The code is read without regard to case, dashes or
+         *     spaces. Knowing the code allows the title. An unknown code and an ended
+         *     room answer the same 404. Wrong codes are limited to 5 per minute per
+         *     user.
+         */
+        get: operations["getLoungeByCode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lounges/{id}/invitable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Users a host can invite to the room
+         * @description Every enabled user on the server who is not a member of the room and
+         *     is not the caller, sorted by name. `own_access` says whether the user
+         *     can see the room's current item through their own grants. Only a
+         *     host-like member answers (the host, or a device of the acting host);
+         *     any other caller, a missing room and an ended room get the same 404.
+         */
+        get: operations["listLoungeInvitable"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lounges/{id}/ws": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The room socket (WebSocket)
+         * @description Upgrades to a WebSocket. Optional query `code` is the join code.
+         *     Before the upgrade: a request with an `Origin` header must carry the
+         *     host and port of the request's own `Host` (case-insensitive, scheme
+         *     ignored, default ports 80 and 443 ignored), else 403
+         *     `forbidden_origin`; a client without `Origin` (not a browser) is allowed.
+         *     An unknown room is 404 and a wrong `code` counts toward the 5 per
+         *     minute limit of `getLoungeByCode` (429 `rate_limited`).
+         *
+         *     Frames are JSON text, `{"t": "<type>", ...}`, snake_case keys. Times
+         *     are epoch milliseconds of the server clock, positions are
+         *     milliseconds, `c0` is echoed untouched. The first client frame must
+         *     be `hello` within 10 s, else `error {code: "bad_hello"}` and close. The
+         *     member id is `{user_id}:{device_id}`.
+         *
+         *     Client to server: `hello {device_id, caps:{rate}, engine}`,
+         *     `ping {c0}`, `play {seen_rev}`, `pause {seen_rev}`,
+         *     `seek {position_ms}`, `ready {rev, position_ms}`,
+         *     `buffering {position_ms}`, `buffered {position_ms}`,
+         *     `in_sync {position_ms, at}`, `restarting {}`, `cant_play {reason}`,
+         *     `rejoin_gate {}`, `report {position_ms, at}`, `wait_for {member}`,
+         *     `resume_now {}`, `next_now {}`, `cancel_next {}`,
+         *     `next_decision {choice: share|without|stop}`, `share {user_ids}`,
+         *     `share_decision {user_id, allow}`, `invite {user_ids}`,
+         *     `uninvite {user_id}`, `kick {member}`, `transfer {member}`,
+         *     `transfer_acting {member}`, `leave {}`,
+         *     `set_settings {name?, control?, stall_policy?, auto_next?, access?,
+         *     max_members?, gate_timeout_ms?}`.
+         *
+         *     Server to client: `welcome {member_id, server_now, room}` (first frame
+         *     of a joined socket), `pong {c0, s1, s2}` (`s1` when the ping arrived,
+         *     `s2` when the pong left), `state {room}` after every revision,
+         *     `members {members}`, `resync {}`, `error {code}`,
+         *     `join_prompt {members}`, `share_prompt {kind: join|next, users:
+         *     [{user_id, name}], item_id, shareable}`, `pending {reason: "approval"}`,
+         *     `removed {reason}`, `ended {reason}`. `room` is `LoungeRoom` and each
+         *     member is `LoungeMember`.
+         *
+         *     A user without access who joins with a valid code gets `pending` and
+         *     waits for the host (`share_decision`); then `welcome`, or
+         *     `error {code: "need_share"}` and a close. Join errors are
+         *     `error {code}` then a close: `need_code`, `need_share`, `full`,
+         *     `refused`, `bad_hello`, `rate_limited`. A frame that does not parse or
+         *     is unknown gets `error {code: "bad_message"}` and the socket stays
+         *     open. `removed` and `ended` are followed by a close.
+         *
+         *     Limits: text frames only (a binary frame closes with 1003), 4 KiB
+         *     per message (more closes with 1009), 20 messages per second (more
+         *     sends `error {code: "rate_limited"}` and closes with 1008). The server
+         *     sends a WebSocket Ping frame every 20 s and closes a connection that
+         *     has been silent for 45 s. When the socket closes the member goes
+         *     offline but stays in the room.
+         */
+        get: operations["connectLounge"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/lounges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every Lounge Room
+         * @description Every room, hidden ones included, with its code and members.
+         */
+        get: operations["listAdminLounges"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/search": {
         parameters: {
             query?: never;
@@ -2314,11 +2652,11 @@ export interface paths {
                  *
                  *     `playback` is one document for the playback settings:
                  *     `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
-                 *     It is opaque except for the three fields moss reads when it picks
+                 *     It is opaque except for the three fields kownip reads when it picks
                  *     tracks for playback: `audio.language`, `subtitles.mode` and
-                 *     `subtitles.language`. Those are the only fields moss acts on. Every
+                 *     `subtitles.language`. Those are the only fields kownip acts on. Every
                  *     other field, including `autoplay_next_episode`, is read by clients, not
-                 *     moss. Each field is optional.
+                 *     kownip. Each field is optional.
                  *     - `audio.language` and `subtitles.language`: an ISO 639 code, or
                  *       `original`, the language of the file's default audio track (no
                  *       language when the file has none).
@@ -2328,7 +2666,7 @@ export interface paths {
                  *     Playback takes the request's own `preferences` first, then this
                  *     document field by field, then the older `audio-language` and
                  *     `subtitle-language` keys for a language the document leaves out, then
-                 *     the server defaults. A document moss cannot read (not an object, a
+                 *     the server defaults. A document kownip cannot read (not an object, a
                  *     field of the wrong type or value, or no `version` of at least 1) is
                  *     ignored by playback, which uses the next source instead.
                  */
@@ -2339,7 +2677,7 @@ export interface paths {
         /**
          * Get one of the signed-in user's preferences
          * @description The document the user saved under `key`, so it follows them to any
-         *     device. moss returns it as it was saved and does not read inside it.
+         *     device. kownip returns it as it was saved and does not read inside it.
          */
         get: operations["getPreference"];
         /**
@@ -2347,10 +2685,10 @@ export interface paths {
          * @description Replaces what was stored. `value` must be a JSON object with a
          *     whole-number `version` of at least 1, and no larger than 8 KiB for
          *     `subtitle-style` and `playback`, 2 KiB for `appearance`, and 64 bytes
-         *     for the language keys, and 256 bytes for an `item-subtitle-{item_id}` or `series-playback-{series_id}` key. moss checks only that; the client that owns the
-         *     document defines the rest, so the shape can change without a moss
-         *     release. The fields of `playback` that moss reads are described on the
-         *     `key` parameter; moss does not check their values when it stores them,
+         *     for the language keys, and 256 bytes for an `item-subtitle-{item_id}` or `series-playback-{series_id}` key. kownip checks only that; the client that owns the
+         *     document defines the rest, so the shape can change without a kownip
+         *     release. The fields of `playback` that kownip reads are described on the
+         *     `key` parameter; kownip does not check their values when it stores them,
          *     and playback ignores a document whose fields it cannot use.
          */
         put: operations["putPreference"];
@@ -2820,6 +3158,130 @@ export interface components {
             /** @description The episode to watch next. Absent when there is none (see the operation). */
             next_episode_id?: string;
         };
+        LoungeCreate: {
+            item_id: string;
+            /** @description A file of the item; the default file when omitted. */
+            file_id?: string;
+            /** @description 1 to 40 characters after trimming; generated when omitted. */
+            name?: string;
+        };
+        LoungeCreated: {
+            id: string;
+            /** @description The join code. */
+            code: string;
+            name: string;
+        };
+        LoungeUserRef: {
+            id: string;
+            name: string;
+        };
+        LoungeItemRef: {
+            id: string;
+            /** @description For an episode, the series, the episode code and its title. */
+            title: string;
+            /** @enum {string} */
+            kind: "movie" | "episode";
+        };
+        LoungeListEntry: {
+            id: string;
+            name: string;
+            host: components["schemas"]["LoungeUserRef"];
+            member_count: number;
+            /** @enum {string} */
+            join: "open" | "invited" | "locked";
+            /** @description The room has reached `max_members`. */
+            full: boolean;
+            /** @description Present for `open` and `invited` entries only. */
+            item?: components["schemas"]["LoungeItemRef"];
+        };
+        LoungePreview: {
+            id: string;
+            name: string;
+            host: components["schemas"]["LoungeUserRef"];
+            member_count: number;
+            item: components["schemas"]["LoungeItemRef"];
+        };
+        LoungeCurrent: {
+            id: string;
+            code: string;
+            name: string;
+            item: components["schemas"]["LoungeItemRef"];
+        };
+        LoungeInvitable: {
+            id: string;
+            name: string;
+            /** @description The user can see the room's current item through their own grants. */
+            own_access: boolean;
+        };
+        LoungeAdminEntry: {
+            id: string;
+            name: string;
+            code: string;
+            host: components["schemas"]["LoungeUserRef"];
+            item_id: string;
+            /** @enum {string} */
+            access: "open" | "closed" | "hidden";
+            /** @enum {string} */
+            phase: "paused" | "playing" | "waiting" | "ended";
+            /** @description One entry per user; `connected` when any device is. */
+            members: {
+                user_id: string;
+                name: string;
+                connected: boolean;
+            }[];
+        };
+        LoungeSettings: {
+            name: string;
+            /** @enum {string} */
+            control: "everyone" | "host";
+            /** @enum {string} */
+            stall_policy: "pause_once" | "never" | "always";
+            auto_next: boolean;
+            /** @enum {string} */
+            access: "open" | "closed" | "hidden";
+            max_members: number;
+            gate_timeout_ms: number;
+        };
+        /** @description The room state of a `welcome` or `state` frame. */
+        LoungeRoom: {
+            rev: number;
+            name: string;
+            item_id: string;
+            file_id: string;
+            /** @enum {string} */
+            phase: "paused" | "playing" | "waiting" | "ended";
+            /** @description While `waiting`, whether play follows the gate. */
+            resume?: boolean;
+            /** @description While `waiting`, when the gate gives up (epoch ms). */
+            deadline?: number;
+            position_ms: number;
+            /** @description The server time (epoch ms) `position_ms` applies to. */
+            anchor: number;
+            settings: components["schemas"]["LoungeSettings"];
+            /** @description The host's user id. */
+            host: string;
+            /** @description The member id acting as host while the host is away. */
+            acting_host?: string;
+            waiting_on: string[];
+            /** @description The member id whose command (play, pause, seek, next_now, cancel_next, resume_now, wait_for) made the last playback change. Absent when the room changed on its own (a gate pass, a stall, the item ending, the up-next switch). */
+            changed_by?: string;
+            up_next?: {
+                item_id: string;
+                at?: number;
+            };
+        };
+        /** @description One device of a `members` frame. */
+        LoungeMember: {
+            id: string;
+            user_id: string;
+            name: string;
+            connected: boolean;
+            /** @enum {string} */
+            gate: "normal" | "joining" | "catch_up";
+            stalled: boolean;
+            own_access: boolean;
+            cant_play?: string;
+        };
         /**
          * @description Every non-2xx JSON response. Internal errors are `internal` with a
          *     generic message; details stay in the server log, found by
@@ -2916,6 +3378,7 @@ export interface components {
          *     - `invalid_limit` (400): The page size is out of range.
          *     - `invalid_min_items` (400): min_items is out of range.
          *     - `invalid_name` (400): The name is empty or too long.
+         *     - `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.
          *     - `invalid_note` (400): The note is too long.
          *     - `invalid_password` (400): The new password does not meet the rules.
          *     - `invalid_path` (400): The path is missing or invalid.
@@ -2932,6 +3395,8 @@ export interface components {
          *     - `invalid_role` (400): The role is invalid.
          *     - `invalid_root_path` (400): The library root path is invalid.
          *     - `invalid_scan_interval` (400): The scan interval is out of range.
+         *     - `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.
+         *     - `invalid_schedule` (400): The schedule is not a valid interval or cron pattern.
          *     - `invalid_season` (400): The season is not a number.
          *     - `invalid_setting` (400): The settings request is invalid.
          *     - `invalid_size_limits` (400): The size limits are invalid.
@@ -2955,6 +3420,7 @@ export interface components {
          *     - `unauthenticated` (401): No valid session was sent.
          *     - `files_not_writable` (403): The server cannot write to the library folder.
          *     - `forbidden` (403): The operation needs an administrator.
+         *     - `forbidden_origin` (403): The page origin may not open a Lounge Room socket.
          *     - `loopback_only` (403): The operation is open only from a loopback address.
          *     - `online_search_disabled` (403): Online search is turned off for users.
          *     - `permission_denied` (403): The server may not read the path.
@@ -2980,8 +3446,11 @@ export interface components {
          *     - `profile_name_taken` (409): Another profile has that name.
          *     - `role_name_taken` (409): Another role has that name.
          *     - `username_taken` (409): Another user has that username.
+         *     - `user_in_room` (409): The user is already in a Lounge Room.
          *     - `body_too_large` (413): The request body is too large.
+         *     - `bad_name` (422): The Lounge Room name is invalid.
          *     - `cannot_play` (422): No playback plan fits the file and client.
+         *     - `no_file` (422): The item has no playable file for a Lounge Room.
          *     - `probe_failed` (422): The file could not be probed.
          *     - `issues_full` (429): The issue list is full until an admin resolves or deletes issues.
          *     - `rate_limited` (429): Too many requests; wait for Retry-After.
@@ -2995,7 +3464,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_collection_id" | "invalid_cursor" | "invalid_format" | "invalid_genre" | "invalid_id" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_note" | "invalid_password" | "invalid_path" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "unauthenticated" | "files_not_writable" | "forbidden" | "loopback_only" | "online_search_disabled" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "format_name_taken" | "job_inactive" | "last_admin" | "library_busy" | "library_exists" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "profile_name_taken" | "role_name_taken" | "username_taken" | "body_too_large" | "cannot_play" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "internal" | "not_implemented" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_collection_id" | "invalid_cursor" | "invalid_format" | "invalid_genre" | "invalid_id" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_password" | "invalid_path" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "format_name_taken" | "job_inactive" | "last_admin" | "library_busy" | "library_exists" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "profile_name_taken" | "role_name_taken" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "internal" | "not_implemented" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -3060,8 +3529,13 @@ export interface components {
             /** @example local */
             storage_type: string;
             root_path: string;
-            /** @description Seconds between periodic scans; 0 means manual only. */
+            /** @description Seconds between periodic scans; 0 means manual only, or a cron schedule (see `scan_schedule`). */
             scan_interval_s: number;
+            /**
+             * @description When the library is scanned on its own: an interval such as `6h0m0s`, a cron
+             *     schedule such as `0 3 * * *` (in the server time zone), or `manual`.
+             */
+            scan_schedule: string;
             /**
              * Format: date-time
              * @description Omitted until a scan has finished.
@@ -3074,6 +3548,8 @@ export interface components {
              *     Off, new titles stay unmatched until an admin refreshes metadata.
              */
             auto_metadata: boolean;
+            /** @description Members of a Lounge Room may watch this library's titles through a room pass. */
+            lounge_sharing: boolean;
             /**
              * @description Whether the server can write to the library's folder, which is what
              *     deleting the library's files (`delete_files` on `deleteLibrary`) needs.
@@ -3119,10 +3595,11 @@ export interface components {
             root_path: string;
             /**
              * @description Left out, the library gets the server's default for new libraries
-             *     (`KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL`, manual unless an admin changed it).
-             *     Sent as 0, it gets manual scans whatever the default is.
+             *     (`KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE`, manual unless an admin changed it).
+             *     Sent as 0, it gets manual scans whatever the default is. `scan_schedule` wins if both are sent.
              */
             scan_interval_s?: components["schemas"]["ScanInterval"];
+            scan_schedule?: components["schemas"]["ScanSchedule"];
         };
         LibraryImportItem: {
             name: string;
@@ -3135,6 +3612,7 @@ export interface components {
             items: components["schemas"]["LibraryImportItem"][];
             /** @description Applies to every library created; see `LibraryCreate`. */
             scan_interval_s?: components["schemas"]["ScanInterval"];
+            scan_schedule?: components["schemas"]["ScanSchedule"];
         };
         LibraryImportResult: {
             results: {
@@ -3210,8 +3688,23 @@ export interface components {
         LibraryPatch: {
             name?: string;
             scan_interval_s?: components["schemas"]["ScanInterval"];
+            scan_schedule?: components["schemas"]["ScanSchedule"];
             auto_metadata?: boolean;
+            lounge_sharing?: boolean;
         };
+        /**
+         * @description When a library is scanned on its own: an interval of 1m to 365 days such as `6h`,
+         *     a standard 5-field cron schedule such as `0 3 * * *` or a shortcut (`@hourly`,
+         *     `@daily`, `@midnight`, `@weekly`, `@monthly`, `@yearly`, `@annually`), or `manual`.
+         *     Cron runs in the server time zone (`KOWNIP_SERVER_TIMEZONE`). A cron time that kownip
+         *     missed is skipped. Libraries on one schedule start a few minutes apart. An invalid
+         *     text is refused with 400 `invalid_scan_schedule` and a message.
+         * @example 6h
+         * @example 0 3 * * *
+         * @example @daily
+         * @example manual
+         */
+        ScanSchedule: string;
         /**
          * @description 0 for manual scans only, otherwise 60 to 31536000 seconds.
          * @default 0
@@ -3275,7 +3768,7 @@ export interface components {
              * @enum {string}
              */
             priority: "idle" | "background" | "normal" | "requested";
-            /** @description The user id that started the job. Omitted when moss started it. */
+            /** @description The user id that started the job. Omitted when kownip started it. */
             created_by?: string;
             /**
              * Format: date-time
@@ -3459,7 +3952,7 @@ export interface components {
             dir?: string;
         };
         /**
-         * @description The server settings, ordered as moss lists them. The set of keys can
+         * @description The server settings, ordered as kownip lists them. The set of keys can
          *     grow; read the list, do not hard-code it.
          */
         Config: {
@@ -3488,7 +3981,7 @@ export interface components {
              *     rows never carry a `value`.
              * @enum {string}
              */
-            type: "integer" | "string" | "duration" | "enum" | "path" | "secret";
+            type: "integer" | "string" | "duration" | "schedule" | "enum" | "path" | "secret";
             /**
              * @description The value in effect: an integer for `integer`, a string for the
              *     rest. Absent for `secret`. Empty string means unset, for example no
@@ -3560,6 +4053,12 @@ export interface components {
             KOWNIP_JOBS_MAX_AGE?: string | null;
             /** @description Job log lines older than this are deleted, as a duration such as `168h`; never longer than the job age. */
             KOWNIP_JOBS_LOG_MAX_AGE?: string | null;
+            /** @description When kownip asks the metadata provider which titles changed and refreshes them, as an interval such as `24h` (at least `1m`) or a cron schedule such as `0 3 * * *`. An interval also runs at start when overdue; a missed cron time is skipped. */
+            KOWNIP_METADATA_CHANGES_SCHEDULE?: string | null;
+            /** @description When kownip checks stored provider data for stale or removed titles, as an interval such as `24h` (at least `1m`) or a cron schedule such as `0 4 * * *`. An interval first runs a minute after start. */
+            KOWNIP_METADATA_SWEEP_SCHEDULE?: string | null;
+            /** @description When kownip deletes finished jobs, tasks and log lines past the history limits, as an interval such as `1h` (at least `1m`) or a cron schedule such as `30 * * * *`. */
+            KOWNIP_JOBS_PRUNE_SCHEDULE?: string | null;
             /** @description Requests per second sent to TMDB. */
             KOWNIP_METADATA_TMDB_RATE?: number | null;
             /** @description Requests that may go to TMDB at once. */
@@ -3616,11 +4115,10 @@ export interface components {
             KOWNIP_PLAYBACK_RESUME_MAX_PERCENT?: number | null;
             /** @description The name of this server, shown on the admin dashboard. Empty for none. */
             KOWNIP_SERVER_NAME?: string | null;
-            /**
-             * @description The scan interval a new library gets when its create request leaves `scan_interval_s` out. Existing libraries keep theirs.
-             * @enum {string|null}
-             */
-            KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL?: "manual" | "15m" | "1h" | "6h" | "24h" | null;
+            /** @description The scan schedule a new library gets when its create request leaves `scan_schedule` and `scan_interval_s` out, as an interval, a cron schedule or `manual`. Existing libraries keep theirs. */
+            KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE?: string | null;
+            /** @description The time zone cron schedules run in, as an IANA name such as `Europe/London`. Empty uses the host's zone. */
+            KOWNIP_SERVER_TIMEZONE?: string | null;
             /**
              * @description The metadata server. `tmdb` matches movies and series at TMDB; `tvdb`
              *     matches both at TVDB; `hybrid` matches movies at TMDB and series at
@@ -3682,7 +4180,7 @@ export interface components {
             matched: number;
             unmatched: number;
             skipped: number;
-            /** @description Timed refresh only, titles the provider's changes feed named that moss holds. */
+            /** @description Timed refresh only, titles the provider's changes feed named that kownip holds. */
             changed?: number;
             /** @description Tasks that failed, the job's `tasks.failed`. */
             failed: number;
@@ -4265,8 +4763,10 @@ export interface components {
         PlaybackRequest: {
             profile: components["schemas"]["ClientProfile"];
             preferences?: components["schemas"]["Preferences"];
-            /** @description A specific file of the item. Omit to let moss choose. */
+            /** @description A specific file of the item. Omit to let kownip choose. */
             file_id?: string;
+            /** @description A Lounge Room id. Lets a member without library access play the room's current item with a room pass. */
+            lounge?: string;
             /**
              * @description `original` plays the file as it is (remux) and transcodes only when
              *     the client cannot play it. A preset forces a transcode capped at
@@ -4314,6 +4814,11 @@ export interface components {
             number: number;
             reason: string;
         };
+        /**
+         * @description The episode to play next, or null when there is none. Nullable here,
+         *     not at each use, so that every generator can read it (some do not
+         *     support `oneOf` with a `null` branch).
+         */
         NextEpisode: {
             id: string;
             series_id: string;
@@ -4321,7 +4826,7 @@ export interface components {
             season_number: number;
             number: number;
             title: string;
-        };
+        } | null;
         PlaybackResponse: {
             /** @description Processing of selected tracks; a field is omitted when no track of that type is selected. */
             processing: {
@@ -4336,7 +4841,7 @@ export interface components {
              */
             mode: "remux" | "transcode";
             /**
-             * @description Why moss chose to transcode. Present only when `mode` is
+             * @description Why kownip chose to transcode. Present only when `mode` is
              *     `transcode`. `codec_unsupported`: a selected track's codec is
              *     outside the client's profile. `resolution`: only the video's size
              *     is over the profile's `max_width` or `max_height`; a codec problem
@@ -4372,23 +4877,23 @@ export interface components {
              *     A transcoded stream with a selected text track keeps its document:
              *     it is served from the source file.
              */
-            subtitle: null | {
+            subtitle: {
                 number: number;
                 /** @enum {string} */
                 format: "ass" | "pgs" | "vtt";
                 codec: string;
                 language?: string;
                 url: string;
-            };
+            } | null;
             unavailable: components["schemas"]["UnavailableTrack"][];
             /** Format: int64 */
             resume_position_ms: number | null;
-            next_episode: null | components["schemas"]["NextEpisode"];
+            next_episode: components["schemas"]["NextEpisode"];
         };
         ServerInfo: {
             /** @description The `KOWNIP_SERVER_NAME` setting; empty when unset. */
             name: string;
-            /** @description The moss build version, or `dev`. */
+            /** @description The kownip build version, or `dev`. */
             version: string;
             /** @description info.version of the spec this server serves. */
             spec_version: string;
@@ -4444,7 +4949,7 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             /** @description Null for movies and for the last episode. */
-            next_episode: null | components["schemas"]["NextEpisode"];
+            next_episode: components["schemas"]["NextEpisode"];
         };
         /**
          * @description Body of `getMetricsHistory`. `samples` is evenly spaced, oldest first,
@@ -4535,7 +5040,9 @@ export interface components {
             scope: "server" | "library";
             /** @description Set when scope is library. */
             library_id?: string;
-            /** @description Period in seconds. */
+            /** @description The schedule as text: an interval such as `6h0m0s`, a cron schedule, or `manual`. */
+            schedule: string;
+            /** @description Period in seconds; null for a cron schedule or manual. */
             cadence_s: number | null;
             /** Format: date-time */
             last_run: string | null;
@@ -4559,7 +5066,7 @@ export interface components {
             key: string;
             /** @description Display name, for example `WEBDL-1080p`. */
             name: string;
-            /** @description The title for file naming: the one the administrator set, or the name. File naming is not built yet. */
+            /** @description The title for file naming: the one the administrator set, or the name. */
             title: string;
             limits: components["schemas"]["SizeLimits"];
             defaults: components["schemas"]["SizeLimits"];
@@ -4777,9 +5284,99 @@ export interface components {
          *     condition must match (after `negate`).
          */
         FormatCondition: components["schemas"]["TitleCondition"] | components["schemas"]["GroupCondition"] | components["schemas"]["EditionCondition"] | components["schemas"]["LanguageCondition"] | components["schemas"]["SourceCondition"] | components["schemas"]["ResolutionCondition"] | components["schemas"]["ModifierCondition"] | components["schemas"]["SizeCondition"] | components["schemas"]["YearCondition"] | components["schemas"]["IndexerFlagCondition"] | components["schemas"]["ReleaseTypeCondition"];
+        NamingConfig: {
+            /** @description Replace illegal characters (on) or remove them (off). */
+            replace_illegal?: boolean;
+            /**
+             * @description How a `:` in a title is replaced: `delete`, `dash`, `space_dash`,
+             *     `space_dash_space`, `smart` (`: ` becomes ` - `, then `:` becomes
+             *     `-`), or `{"custom": "text"}`.
+             */
+            colon?: ("delete" | "dash" | "space_dash" | "space_dash_space" | "smart") | {
+                custom: string;
+            };
+            /** @enum {string} */
+            multi_episode?: "extend" | "duplicate" | "repeat" | "scene" | "range" | "prefixed_range";
+            movie_file?: string;
+            movie_folder?: string;
+            standard_episode?: string;
+            daily_episode?: string;
+            anime_episode?: string;
+            series_folder?: string;
+            season_folder?: string;
+            specials_folder?: string;
+            /** @description What a bare `{Release Group}` renders in a movie name when the file has no group. */
+            movie_default_group?: string;
+            /** @description The same for episode names. */
+            episode_default_group?: string;
+        };
+        NamingSettings: components["schemas"]["NamingConfig"] & {
+            tokens: {
+                movie_file: string[];
+                movie_folder: string[];
+                episode_file: string[];
+                series_folder: string[];
+                season_folder: string[];
+            };
+        };
+        NamingTest: {
+            movie_file?: string;
+            movie_folder?: string;
+            episode_file?: string;
+            series_folder?: string;
+            season_folder?: string;
+        };
+        RenameItem: {
+            file_id: string;
+            /** @description The path now */
+            from: string;
+            /** @description The path after */
+            to: string;
+            /** @enum {string} */
+            status: "move" | "unchanged" | "collision" | "too_long" | "missing_metadata" | "unsafe";
+            extras: {
+                from: string;
+                to: string;
+            }[];
+        };
+        RenamePreview: {
+            plan_id: string;
+            library_id: string;
+            folders: boolean;
+            counts: {
+                move: number;
+                unchanged: number;
+                collision: number;
+                too_long: number;
+                missing_metadata: number;
+                unsafe: number;
+            };
+            /** @description Every file that is not already named right. */
+            items: components["schemas"]["RenameItem"][];
+        };
+        RenameResult: {
+            moved: number;
+            changed: number;
+            failed: number;
+            results: {
+                file_id: string;
+                from: string;
+                to: string;
+                /** @enum {string} */
+                result: "moved" | "changed" | "failed";
+                error?: string;
+            }[];
+        };
         CustomFormatInput: {
             name: string;
             conditions: components["schemas"]["FormatCondition"][];
+            /**
+             * @description Put the format's name in a file name when a release matches it
+             *     (the `{Custom Formats}` token). Sonarr and Radarr call it "Include
+             *     custom format when renaming".
+             * @default false
+             */
+            include_in_name: boolean;
         };
         CustomFormat: components["schemas"]["CustomFormatInput"] & {
             id: string;
@@ -5012,7 +5609,7 @@ export interface components {
              *     be built, which also lists `resources` in `unavailable`. A part
              *     that fails alone is omitted and the rest stays: `data_dir` when
              *     the data directory's filesystem cannot be read, `library_roots`
-             *     when the library list cannot be. CPU usage is not reported: moss
+             *     when the library list cannot be. CPU usage is not reported: kownip
              *     does not sample it.
              */
             resources?: {
@@ -5064,7 +5661,7 @@ export interface components {
                 configured: boolean;
                 /**
                  * Format: date-time
-                 * @description Not reported yet: moss tracks refresh jobs per library, not outcomes per provider.
+                 * @description Not reported yet: kownip tracks refresh jobs per library, not outcomes per provider.
                  */
                 last_success_at?: string;
                 /** @description Not reported yet, for the same reason as `last_success_at`. */
@@ -5388,9 +5985,9 @@ export interface operations {
                 };
                 content: {
                     /**
-                     * @example # HELP moss_http_requests_in_flight HTTP requests being served.
-                     *     # TYPE moss_http_requests_in_flight gauge
-                     *     moss_http_requests_in_flight 1
+                     * @example # HELP kownip_http_requests_in_flight HTTP requests being served.
+                     *     # TYPE kownip_http_requests_in_flight gauge
+                     *     kownip_http_requests_in_flight 1
                      */
                     "text/plain": string;
                 };
@@ -5549,6 +6146,45 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    checkSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @example 0 3 * * * */
+                    schedule: string;
+                    /** @description Whether `manual` is valid. Default false. */
+                    allow_manual?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The schedule is valid. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The canonical text. */
+                        schedule: string;
+                        /** @enum {string} */
+                        kind: "interval" | "cron" | "manual";
+                        time_zone: string;
+                        next_runs: string[];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     listQualities: {
         parameters: {
             query?: never;
@@ -5659,6 +6295,159 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getNaming: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings, with the tokens each format accepts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NamingSettings"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setNaming: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NamingConfig"];
+            };
+        };
+        responses: {
+            /** @description The saved settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NamingSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    testNaming: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    config?: components["schemas"]["NamingConfig"];
+                    movie_id?: string;
+                    episode_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The names. A name is absent when nothing made it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NamingTest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    previewRename: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @default false */
+                    folders?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenamePreview"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    applyRename: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    plan_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description What happened to each file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenameResult"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description A scan or refresh of the library is queued, running or paused (`library_busy`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     listQualityProfiles: {
@@ -8082,6 +8871,270 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
         };
     };
+    listLounges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rooms. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["LoungeListEntry"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    createLounge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoungeCreate"];
+            };
+        };
+        responses: {
+            /** @description The room. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoungeCreated"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            /** @description The item does not exist or the caller cannot see it (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller is already in a room (`user_in_room`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /**
+             * @description The item has no playable file (`no_file`) or the name is not
+             *     allowed (`bad_name`: empty, over 40 characters or with control
+             *     characters).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getCurrentLounge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The room. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoungeCurrent"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description The caller is in no room (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getLoungeByCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The preview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoungePreview"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description No room has this code (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many wrong codes (`rate_limited`). */
+            429: {
+                headers: {
+                    /** @description Seconds to wait. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listLoungeInvitable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The users. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["LoungeInvitable"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description No such room, or the caller is not a host of it (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    connectLounge: {
+        parameters: {
+            query?: {
+                /** @description The join code, for a closed or hidden room. */
+                code?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching to the WebSocket protocol. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description The `Origin` is not the server's own (`forbidden_origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unknown room (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many wrong codes (`rate_limited`). */
+            429: {
+                headers: {
+                    /** @description Seconds to wait. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listAdminLounges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rooms. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["LoungeAdminEntry"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     adminSearch: {
         parameters: {
             query: {
@@ -8457,11 +9510,11 @@ export interface operations {
                  *
                  *     `playback` is one document for the playback settings:
                  *     `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
-                 *     It is opaque except for the three fields moss reads when it picks
+                 *     It is opaque except for the three fields kownip reads when it picks
                  *     tracks for playback: `audio.language`, `subtitles.mode` and
-                 *     `subtitles.language`. Those are the only fields moss acts on. Every
+                 *     `subtitles.language`. Those are the only fields kownip acts on. Every
                  *     other field, including `autoplay_next_episode`, is read by clients, not
-                 *     moss. Each field is optional.
+                 *     kownip. Each field is optional.
                  *     - `audio.language` and `subtitles.language`: an ISO 639 code, or
                  *       `original`, the language of the file's default audio track (no
                  *       language when the file has none).
@@ -8471,7 +9524,7 @@ export interface operations {
                  *     Playback takes the request's own `preferences` first, then this
                  *     document field by field, then the older `audio-language` and
                  *     `subtitle-language` keys for a language the document leaves out, then
-                 *     the server defaults. A document moss cannot read (not an object, a
+                 *     the server defaults. A document kownip cannot read (not an object, a
                  *     field of the wrong type or value, or no `version` of at least 1) is
                  *     ignored by playback, which uses the next source instead.
                  */
@@ -8525,11 +9578,11 @@ export interface operations {
                  *
                  *     `playback` is one document for the playback settings:
                  *     `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
-                 *     It is opaque except for the three fields moss reads when it picks
+                 *     It is opaque except for the three fields kownip reads when it picks
                  *     tracks for playback: `audio.language`, `subtitles.mode` and
-                 *     `subtitles.language`. Those are the only fields moss acts on. Every
+                 *     `subtitles.language`. Those are the only fields kownip acts on. Every
                  *     other field, including `autoplay_next_episode`, is read by clients, not
-                 *     moss. Each field is optional.
+                 *     kownip. Each field is optional.
                  *     - `audio.language` and `subtitles.language`: an ISO 639 code, or
                  *       `original`, the language of the file's default audio track (no
                  *       language when the file has none).
@@ -8539,7 +9592,7 @@ export interface operations {
                  *     Playback takes the request's own `preferences` first, then this
                  *     document field by field, then the older `audio-language` and
                  *     `subtitle-language` keys for a language the document leaves out, then
-                 *     the server defaults. A document moss cannot read (not an object, a
+                 *     the server defaults. A document kownip cannot read (not an object, a
                  *     field of the wrong type or value, or no `version` of at least 1) is
                  *     ignored by playback, which uses the next source instead.
                  */
@@ -8606,11 +9659,11 @@ export interface operations {
                  *
                  *     `playback` is one document for the playback settings:
                  *     `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
-                 *     It is opaque except for the three fields moss reads when it picks
+                 *     It is opaque except for the three fields kownip reads when it picks
                  *     tracks for playback: `audio.language`, `subtitles.mode` and
-                 *     `subtitles.language`. Those are the only fields moss acts on. Every
+                 *     `subtitles.language`. Those are the only fields kownip acts on. Every
                  *     other field, including `autoplay_next_episode`, is read by clients, not
-                 *     moss. Each field is optional.
+                 *     kownip. Each field is optional.
                  *     - `audio.language` and `subtitles.language`: an ISO 639 code, or
                  *       `original`, the language of the file's default audio track (no
                  *       language when the file has none).
@@ -8620,7 +9673,7 @@ export interface operations {
                  *     Playback takes the request's own `preferences` first, then this
                  *     document field by field, then the older `audio-language` and
                  *     `subtitle-language` keys for a language the document leaves out, then
-                 *     the server defaults. A document moss cannot read (not an object, a
+                 *     the server defaults. A document kownip cannot read (not an object, a
                  *     field of the wrong type or value, or no `version` of at least 1) is
                  *     ignored by playback, which uses the next source instead.
                  */

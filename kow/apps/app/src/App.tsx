@@ -13,6 +13,9 @@ import { LibraryPage } from './libraries/LibraryPage'
 import { PlayerProvider } from './player/PlayerHost'
 import { tokensChrome } from './home/TokensChrome'
 import { AdminRoutes, loadAdmin } from './adminChunk'
+import { LoungeRoot } from './lounge/session'
+import { LoungeBridge, ResumeCard } from './lounge/LoungeBridge'
+import { JoinPage } from './lounge/JoinPage'
 import { KeyboardTip } from './help/KeyboardTip'
 
 /** The admin portal is its own chunk: a viewer who never opens /admin never downloads it. Once it is loaded (a
@@ -120,6 +123,7 @@ export function AppRoutes() {
         <Route path="library/:id" element={<LibraryPage />} />
       </Route>
       <Route path="title/:id" element={<RequireAuth><ToastProvider><TitlePage /></ToastProvider></RequireAuth>} />
+      <Route path="lounge/:code" element={<RequireAuth><ToastProvider><JoinPage /></ToastProvider></RequireAuth>} />
       <Route path="watch/:id" element={<RequireAuth><div /></RequireAuth>} />
       <Route path="*" element={<RequireAuth><ToastProvider><HomePage chrome={tokensChrome} /></ToastProvider></RequireAuth>} />
     </Routes>
@@ -133,10 +137,14 @@ export function App() {
     <QueryClientProvider client={client}>
       <AuthProvider>
         <HashRouter useTransitions={false}>
-          <PlayerProvider>
-            <AppRoutes />
-            <KeyboardTip />
-          </PlayerProvider>
+          <LoungeRoot>
+            <PlayerProvider>
+              <AppRoutes />
+              <LoungeBridge />
+              <ResumeCard />
+              <KeyboardTip />
+            </PlayerProvider>
+          </LoungeRoot>
         </HashRouter>
       </AuthProvider>
     </QueryClientProvider>

@@ -1,0 +1,75 @@
+/* The Lounge widget: the header button, its popover (a bottom sheet on a phone) and the views inside. Surfaces are material
+   roles (Glass `menu` for the panel, `well` for rows); this file only lays them out. */
+
+.lg-btn { position: relative; }
+.lg-btn svg { width: var(--icon); height: var(--icon); }
+.lg-badge { position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--radius-control); background: var(--accent); color: var(--ground); font-size: var(--fs-2xs); font-weight: 600; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; animation: lg-pop-in var(--dur-base) var(--ease-overshoot); }
+@keyframes lg-pop-in { from { transform: scale(0.5); opacity: 0; } }
+/* A prompt waits for this person: the button breathes until it is answered. */
+.lg-btn[data-pulse] svg { animation: lg-pulse var(--dur-loop) var(--ease-in-out) infinite alternate; }
+.lg-btn[data-pulse]::after { content: ''; position: absolute; top: 4px; left: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); }
+@keyframes lg-pulse { to { transform: scale(1.18); } }
+.lg-btn--player { width: 40px; height: 40px; }
+.lg-btn--player .lg-badge { top: -4px; right: -4px; }
+
+.lg-pop { position: fixed; z-index: 52; width: min(380px, calc(100vw - 24px)); max-height: min(72vh, 560px); animation: lg-open var(--dur-fast) var(--ease-out); }
+.lg-glass { max-height: inherit; overflow-y: auto; overscroll-behavior: contain; padding: 10px; scrollbar-width: thin; scrollbar-color: var(--control) transparent; }
+@keyframes lg-open { from { opacity: 0; transform: translateY(-4px); } }
+.lg-drawer .lg-view { padding: 0; }
+.lg-drawer .drawer-head { display: none; }
+
+.lg-view { display: grid; gap: 10px; align-content: start; color: var(--text); font-size: var(--fs-sm); }
+.lg-head { display: flex; align-items: center; gap: 8px; min-height: var(--control-height); }
+.lg-head h2 { flex: 1; min-width: 0; margin: 0; padding-left: 4px; font-size: var(--fs-md); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-back, .lg-gear { width: var(--control-height); height: var(--control-height); }
+.lg-title { margin: 0; color: var(--muted); }
+.lg-state { margin: 0; font-variant-numeric: tabular-nums; }
+.lg-note { margin: 0; padding: 0 4px; color: var(--muted); }
+.lg-hint { margin: 0; padding: 0 4px; color: var(--faint); font-size: var(--fs-xs); }
+.lg-sub { margin: 4px 4px 0; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+.lg-link { padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-decoration: underline; cursor: pointer; }
+
+.lg-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--control) transparent; }
+.lg-room, .lg-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 0; border-radius: var(--radius-nested); color: var(--text); font: inherit; text-align: left; }
+.lg-room { cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft); }
+.lg-room:hover:not(:disabled) { background: var(--glass-row-hover); }
+.lg-room:disabled { opacity: 0.6; cursor: default; }
+.lg-room:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.lg-main { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.lg-main b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-main span { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-mark { flex: none; padding: 2px 8px; border-radius: var(--radius-control); background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); font-size: var(--fs-2xs); white-space: nowrap; }
+.lg-mark[data-mark="cant_play"], .lg-mark[data-mark="behind"], .lg-mark[data-mark="waited"] { background: var(--pill-warning-bg); color: var(--pill-warning-ink); }
+
+.lg-inline { display: flex; gap: 8px; }
+.lg-inline .kow-input { flex: 1; }
+
+.lg-members { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.lg-member { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 4px; }
+.lg-member[data-offline] .lg-avatar, .lg-member[data-offline] .lg-name { opacity: 0.55; }
+.lg-avatar .avatar-disc { width: 28px; height: 28px; font-size: var(--fs-2xs); }
+.lg-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-crown { display: inline-grid; color: var(--warning); }
+.lg-crown svg { width: 16px; height: 16px; }
+.lg-acts { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; padding-left: 36px; }
+.lg-acts .btn { height: 30px; padding: 0 12px; font-size: var(--fs-xs); }
+
+.lg-code { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: var(--radius-nested); }
+.lg-code span { color: var(--muted); }
+.lg-code b { flex: 1; font-family: var(--mono); font-weight: 600; letter-spacing: 0.06em; }
+.lg-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.lg-fields { display: grid; gap: 14px; }
+.lg-field { display: grid; gap: 6px; }
+.lg-field > span { color: var(--muted); font-size: var(--fs-xs); }
+
+/* The name field of the start dialog. */
+.lg-start-label { display: block; margin-bottom: 6px; color: var(--muted); font-size: var(--fs-xs); }
+.lg-start-input { width: 100%; }
+.lg-start-problem { margin: 8px 0 0; color: var(--pill-negative-ink); font-size: var(--fs-sm); }
+
+/* The join page and the resume card. */
+.lg-join { display: grid; gap: 12px; justify-items: start; max-width: 420px; }
+.lg-join h2 { margin: 0; font-size: var(--fs-md); }
+/* Above the player (z-index 60): after a reload on the watch page the card must still be reachable. */
+.lg-resume { position: fixed; z-index: 61; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 10px; width: min(420px, calc(100vw - 24px)); padding: 10px 12px; color: var(--text); font-size: var(--fs-sm); }

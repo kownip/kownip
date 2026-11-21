@@ -9,7 +9,6 @@
 .acquisition-page .acq-reset-all svg { width: 14px; height: 14px; }
 .acquisition-page .acq-sizes-help { margin: 12px 4px 0; color: var(--faint); font-size: var(--fs-sm); }
 .acquisition-page .acq-sizes-help + .acq-sizes-help { margin-top: 6px; }
-.acquisition-page .acq-soon { display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: 4px; background: var(--pill-warning-bg); color: var(--pill-warning-ink); font-size: var(--fs-xs); font-weight: 500; line-height: 18px; }
 
 .acquisition-page ul.acq-cards, .acquisition-page ul.acq-sizes { list-style: none; margin: 0; padding: 0; }
 .acquisition-page ul.acq-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-items: stretch; }

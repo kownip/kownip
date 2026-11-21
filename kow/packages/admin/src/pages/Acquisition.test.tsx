@@ -271,11 +271,10 @@ test('a quality title saves when focus leaves it, and an empty one goes back to 
   await waitFor(() => expect(field.value).toBe('WEBDL-1080p'))
 })
 
-test('the sizes tab says that file naming is not built yet', async () => {
+test('the sizes tab no longer says that file naming is not built', async () => {
   renderPage('sizes')
-  const note = await screen.findByRole('note')
-  expect(note.textContent).toContain('Not built yet')
-  expect(note.textContent).toContain('a title has no effect')
+  await screen.findByRole('list', { name: 'File size limits' })
+  expect(screen.queryByText('Not built yet')).not.toBeInTheDocument()
 })
 
 test('a wrong size stays in the field with the reason and sends nothing', async () => {

@@ -91,59 +91,36 @@ metadata provider; only `name`, `scan_interval_s` and `auto_metadata` can be pat
 - [ ] **Accept Sonarr and Radarr custom format JSON** in the format import dialog (`FormatTransfer.tsx`), as
   pasted from guides: `specifications` with `fields`. Wait for moss item 10's mapping table. Gate: converter
   tests with real exports, a report of dropped conditions in the dialog, lint and typecheck.
+- [ ] **File naming screen.** A Naming tab on Acquisition for the moss naming settings (`/admin/naming`: the five formats, colon and multi-episode options, default release groups) with a sample line from `POST /admin/naming/test`, and a rename dialog per library (preview table, then apply). Gate: model and page tests, lint and typecheck, a browser check at desktop and 390px, `PAGES.md` and `TOKENS.md` updated.
 - [ ] **Release profiles screen.** After moss item 9: a Release profiles tab on Acquisition, as cards and a dialog
   (terms with scores, required and ignored terms, an "Applies to" choice of movies, shows or both), with a test field. Gate: model and page tests, lint and
   typecheck, a browser check at desktop and 390px, `PAGES.md` and `TOKENS.md` updated.
-- [ ] **Remove the "Not built yet" note** on the Sizes tab (and the `.acq-soon` tag) when moss item 8 (file
-  naming) ships. Gate: the note and its test are gone; the title field still works.
 
 ## Lounge Rooms (synchronized group watching)
 
-Plan: `../moss/docs/lounge-rooms.md` (local file; moss does not track `*.md`).
-Approved by the user on 2026-11-20 (playback feature). Order across repos: vod
-L1 and L2, then moss L3 to L5, then L7 and L8 here. L6 has no dependency and
-can start at any time. Section numbers below are plan sections.
+Plan: `../moss/docs/lounge-rooms.md` (local only). L1 to L9 are merged. One part of the L8 gate is still open.
 
-- [ ] **L6. Transport seam in the player** (5.2). No Lounge code.
-  1. Tests that pin down `PlayerHost` as it is: resume point on load, loading
-     animation then play, quality change keeps position and play state, space
-     and `k` toggle, skip, scrub release seeks, click while loading pauses,
-     the muted fallback.
-  2. `player/transport.ts` (`LocalTransport`): `play`, `pause`, `seek`, `skip`,
-     each marked user or automatic. Every element call in `PlayerHost`
-     (`toggle`, `skip`, scrub, `pauseLoading`, the loading-screen effects, the
-     load and quality handoff) goes through it.
-  Gate: the step-1 tests pass before and after step 2; solo playback is
-  unchanged in a browser; lint and typecheck.
-- [ ] **L7. Sync client** (`apps/app/src/lounge/`, 5.1 to 5.3). After moss L5
-  and the re-pinned spec.
-  1. `clock.ts`: offset from ping and pong, 8 samples, lowest delay, monotonic
-     client clock, fast pings on change, visibility and reconnect.
-  2. `socket.ts`: `hello` with capabilities, reconnect with backoff, a new
-     `welcome` treated as a fresh join.
-  3. `controller.ts` (pure): buffer ahead then land, the drift prompt (2 s for
-     3 s; 5 s with no answer syncs up; after Stay ask again at every further
-     5 s; reset on pause/play or seek), Joining and `in_sync`.
-  4. `driver.ts` and `LoungeTransport`: `requestVideoFrameCallback` sampling,
-     measured `play()` delay, seek cost per stream type, real-stall detection,
-     reconcile on wake, muted fallback with "Tap to unmute", the loading
-     animation as the Joining screen, no pause on mini player expand, no
-     progress for room-pass members.
-  Gate: unit tests for clock and controller (every threshold, landing,
-  re-target, the prompt); two Chrome tabs start within 100 ms of each other
-  and stay within 2 s for 10 minutes; lint and typecheck.
-- [ ] **L8. Lounge UI** (5.4). After L7.
-  1. Lounge widget: header icon in `Shell` `actions` (count, pulse), the
-     not-in-a-room list with marks and join by code, the in-a-room view, the
-     settings view, the invite picker, Leave. Bottom sheet on a phone. The
-     same widget from the player's tools row.
-  2. Player: member strip, notices, the prompt slot (join, share, drift, up
-     next) with a queue, waiting screen, mini player chip, host-only disabled
-     controls.
-  3. Elsewhere: "Start a Lounge Room" on the title page (optional name), the
-     join route `#/lounge/<code>`, the auto-rejoin card, the admin library
-     setting "Allow sharing in Lounge Rooms".
-  Gate: page and component tests; a browser check at desktop and 390px;
-  manual test matrix (Chrome, Firefox, Safari on macOS, iOS Safari) with a
-  throttled network; `PAGES.md` and `TOKENS.md` updated for new patterns; lint
-  and typecheck.
+- [ ] **L8 (rest). Safari and iOS Safari matrix.** Already done: Chrome and Firefox guests (sync median 10 to 33 ms,
+  no re-land), a hidden Chrome tab, blocked autoplay, and a throttled guest (8 Mbps: the room waits for the first two
+  stalls, then the guest catches up alone). Automated Safari reported its window as hidden because the screen was
+  locked. In that state it drifted about 200 ms and was not stable. Results: `/tmp/lounge-e2e/matrix.json`.
+  Gate: with the screen unlocked, a Chrome host and a Safari guest in a visible window, 3 fresh rooms. The sync
+  median is 40 ms or less over 20 s from Play. Pause, seek, host-only controls, and leave and rejoin all pass. On a
+  real iPhone (iOS Safari), join by code, then play, pause and seek follow the host, and "Tap to unmute" works.
+  Record the numbers here or in the plan, then delete this item.
+- [ ] **L10. Lounge Rooms browser suite** (`e2e/`, Playwright, `npm run e2e`; not part of `npm test`). Replaces the
+  throwaway scripts in `/tmp/lounge-e2e`. A setup script starts moss with throwaway data (like `./dev clean`) and kow
+  dev on free ports, and creates the test users through the admin API. Two browser contexts per test (host and
+  guest), positions read through `timelineOffsetMs`. Cases: start a room and join by code (the player opens); join
+  from the room list; sync (median |host−guest| ≤ 40 ms over 20 s); pause; seek; host-only controls and settings
+  apply; leave and rejoin (one strip entry per user); the resume card after a reload; the late-joiner prompt; blocked
+  autoplay (Chrome); a hidden guest tab; no sideways overflow at 390 px on home, title, join and player pages.
+  Projects: Chromium for all cases, Firefox for the sync cases. Gate: `npm run e2e` passes 3 runs in a row on macOS;
+  each case fails when its fix is reverted (spot check: the join-by-code fix `bbbcd9a` and the flat `set_settings`
+  fix); README section on how to run it; lint and typecheck.
+- [ ] **L12. Lounge gaps found by the audit (kow part).** Plan 5.4 pieces that are not built: the Up Next prompt in
+  the prompt slot (countdown, Play now = `next_now`, Cancel = `cancel_next`, under the control policy); End room for
+  the host in the widget (confirm; not for the acting host); uninvite in the invite view; "Catching up on your own"
+  with Rejoin (`rejoin_gate`); the host's Leave confirmation names the new host; a controller test for a room that
+  pauses during a landing. Gate: component and controller tests, `wire-examples.json` re-copied from moss, lint,
+  typecheck, a browser check at 390 px and desktop.

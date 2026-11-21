@@ -51,6 +51,11 @@ Relates to "Adding multiple themes". Same blockers.
   allows up to ±2 s of drift and fixes 2 s or more by buffering ahead and landing. Plan:
   `../moss/docs/lounge-rooms.md` (5.3). Gate: two Chrome tabs, one slowed by 1.5 s, are back within 100 ms in 20 s
   with no audible pitch change, and a Safari member never changes speed.
+- **Lounge Rooms: "Tap to sync" lands at once** (found 2026-11-21). A browser that blocks all autoplay (Firefox
+  "Block audio and video") shows "Tap to sync with the room". The tap plays from the paused position for about 2 s,
+  then catches up (6–7 s in total). The tap should seek to the room position before `play()`, or land at once.
+  Gate: a Firefox guest with `media.autoplay.default = 5` is within 100 ms of the host 5 s after the tap, and plays
+  no frames from the old position.
 
 ## Client
 

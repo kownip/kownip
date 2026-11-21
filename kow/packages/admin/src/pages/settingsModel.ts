@@ -97,6 +97,8 @@ const LABELS: Record<string, string> = {
   KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS: 'Hardware Sessions',
   KOWNIP_TRANSCODE_HWACCEL_PREFER: 'Prefer',
   KOWNIP_METADATA_CHANGES_SCHEDULE: 'Metadata Change Check Schedule',
+  KOWNIP_METADATA_SWEEP_SCHEDULE: 'Stored Title Data Sweep Schedule',
+  KOWNIP_JOBS_PRUNE_SCHEDULE: 'Job History Prune Schedule',
   KOWNIP_METADATA_TMDB_RATE: 'TMDB Requests per Second',
   KOWNIP_METADATA_TMDB_BURST: 'TMDB Burst Size',
   KOWNIP_METADATA_TMDB_TASK_SHARE: 'TMDB Share for Background Lookups (%)',

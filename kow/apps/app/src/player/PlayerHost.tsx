@@ -1,5 +1,5 @@
 import { trackNote } from './trackNote'
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, getConfig } from '@kow/shared'
@@ -16,7 +16,12 @@ import { attachPlayback } from './engine'
 import { mediaFailure, type PlaybackFailure } from './mediaError'
 import { Subtitles } from './subtitles/Subtitles'
 import { ManifestSubtitles } from './subtitles/ManifestSubtitles'
-import { fraction, nextSpeed, seekTo, stamp } from './time'
+import { fraction, nextSpeed, stamp } from './time'
+import { TransportContext } from './transport'
+import { useLounge } from '../lounge/useLounge'
+import { LoungeWidget } from '../lounge/LoungeWidget'
+import { canControl, findMe } from '../lounge/roster'
+import { MemberStrip, PlayerLounge } from '../lounge/PlayerLounge'
 import './PlayerHost.css'
 
 const IDLE_MS = 3000
@@ -47,9 +52,9 @@ const PLAYER_KEYS: [string, string][] = [
   ['⇧N', 'Next episode · Coming soon'], ['Esc', 'Close a menu or stop playback'],
 ]
 
-function Btn({ label, onClick, className = '', ping, tip, children }: { label: string; onClick: () => void; className?: string; ping?: number; tip?: boolean; children: ReactNode }) {
+function Btn({ label, onClick, className = '', ping, tip, disabled, children }: { label: string; onClick: () => void; className?: string; ping?: number; tip?: boolean; disabled?: boolean; children: ReactNode }) {
   return (
-    <button type="button" className={`kow-glass kow-glass--control pl-btn ${className}`} data-material="control" aria-label={label} title={tip ? undefined : label} onClick={onClick}>
+    <button type="button" className={`kow-glass kow-glass--control pl-btn ${className}`} data-material="control" aria-label={label} title={disabled ? 'Only the host can do this' : tip ? undefined : label} disabled={disabled} onClick={onClick}>
       {/* Every use of the button (a click or its shortcut) replays a press: `ping` counts them. */}
       {ping === undefined ? children : <span key={ping} className="pl-ping" data-on={ping ? '' : undefined}>{children}</span>}
       {/* `tip`: the name in a tooltip of our own, below the button, shown at once on hover or keyboard focus. */}
@@ -249,6 +254,13 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const bar = useRef<HTMLDivElement>(null)
   const idle = useRef<number>(0)
   const cast = useCast(video)
+  const make = useContext(TransportContext)
+  const lounge = useLounge()
+  const reportFailure = useRef(lounge?.reportFailure)
+  useEffect(() => { reportFailure.current = lounge?.reportFailure })
+  // The transport only reads the ref when a command runs, never during render.
+  // eslint-disable-next-line react-hooks/refs
+  const transport = useMemo(() => make(() => video.current), [make])
 
   const demo = isDemo(session.id)
   const [fetched, setFetched] = useState<{ url: string }>()
@@ -401,10 +413,12 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
             setQuality('1080p')
             return
           }
-          setFailed({ message: code === 'probe_failed' ? 'Failed to probe this file. Try again.'
+          const message = code === 'probe_failed' ? 'Failed to probe this file. Try again.'
             : code === 'probe_timeout' ? 'Probing this file is taking too long. Try again in a moment.'
             : err instanceof ApiError && code === 'cannot_play' ? err.message
-            : "The server didn't start the stream. Check that it is reachable." })
+            : "The server didn't start the stream. Check that it is reachable."
+          setFailed({ message })
+          reportFailure.current?.(message)
           return
         }
         setQuality(was.quality)
@@ -419,12 +433,12 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
 
   const save = useCallback(() => {
     const el = video.current
-    if (!el || demo || !el.duration || !el.currentTime) return
+    if (!el || demo || lounge?.passOnly || !el.duration || !el.currentTime) return
     void saveProgress(session.id, Math.round(el.currentTime * 1000), Math.round(el.duration * 1000)).then(() => {
       void queryClient.invalidateQueries({ queryKey: ['progress', session.id] })
       void queryClient.invalidateQueries({ queryKey: ['series-progress'] })
     }).catch(() => {})
-  }, [session.id, demo, queryClient])
+  }, [session.id, demo, queryClient, lounge?.passOnly])
 
   // Save while it plays, and drop the stream when this unmounts: a removed <video> can keep fetching until it is collected.
   useEffect(() => {
@@ -458,8 +472,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     const el = video.current
     if (!el || !intro) return
     if (el.readyState > 0) resume.current = !el.paused
-    el.pause()
-  }, [intro])
+    transport.pause('auto')
+  }, [intro, transport])
   // ...and once the screen is gone the picture fades in (`--dur-base` on .pl-video) and only then starts.
   useEffect(() => {
     const el = video.current
@@ -469,14 +483,15 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     const later = (fn: () => void, ms: number) => { ts.push(window.setTimeout(fn, reduce ? 0 : ms)) }
     // Paused when it arrived (or the user paused during the fade): there is nothing to fade out, hand over the controls.
     if (!resume.current) later(() => setOpening(false), 0)
-    later(() => { if (el.paused && resume.current) void el.play().catch(() => {
+    // A Lounge Room that is paused resolves the play without starting the picture: the room decides, so hand over the controls.
+    later(() => { if (el.paused && resume.current) void transport.play('auto').then(() => { if (el.paused) setOpening(false) }, () => {
       // A browser that won't start the sound unasked still starts the picture, muted; the volume button turns it back on.
       setMuted(true)
       el.muted = true
-      void el.play().catch(() => {})
+      void transport.play('auto').catch(() => {})
     }) }, FADE_MS)
     return () => ts.forEach((t) => window.clearTimeout(t))
-  }, [intro, started])
+  }, [intro, started, transport])
   // The button bounces out only once the picture is really playing, HOLD_MS after the first frame moves.
   useEffect(() => {
     if (opening === false || intro || !rolling) return
@@ -521,14 +536,15 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const hush = ringing && !peek
   if (!ringing && peek) setPeek(false)
   const pauseLoading = () => {
-    v().pause()
+    transport.pause('user')
     if (handoff.current) handoff.current.play = false // a quality change still loading must not start playing either
     setPeek(true)
   }
-  const toggle = () => { if (locked) return; const el = v(); if (el.paused) void el.play(); else el.pause() }
+  // In a room where only the host controls playback, the play, skip and seek controls are off for everyone else.
+  const hostOnly = !!lounge?.room && !canControl(lounge.room, findMe(lounge.members, lounge.memberId))
+  const toggle = () => { if (locked) return; const el = v(); if (el.paused) void transport.play('user'); else transport.pause('user') }
   const skip = (by: number) => {
-    v().currentTime = seekTo(v().currentTime, by, v().duration)
-    setTime(v().currentTime)
+    setTime(transport.skip(by, 'user'))
     const dir = by < 0 ? -1 : 1
     setHop((h) => ({ dir, n: (h?.n ?? 0) + 1, total: h && !h.done && h.dir === dir ? h.total + Math.abs(by) : Math.abs(by) }))
     window.clearTimeout(tally.current)
@@ -626,11 +642,12 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const spaceUp = (e: KeyboardEvent) => { if (e.key === ' ' && !(e.target as HTMLElement).closest('[role="menu"]')) e.preventDefault() }
 
   const drag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (hostOnly) return
     const r = bar.current!.getBoundingClientRect()
     const f = fraction(e.clientX, r.left, r.width)
     setScrub(f)
     // The bar follows `time`, which only moves on the video's next timeupdate; set it now so it stays where the viewer clicked.
-    if (e.type === 'pointerup') { v().currentTime = f * length; setTime(f * length); setScrub(undefined) }
+    if (e.type === 'pointerup') { transport.seek(f * length, 'user'); setTime(f * length); setScrub(undefined) }
   }
 
   const shown = scrub !== undefined ? scrub * length : time
@@ -651,8 +668,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           const h = handoff.current
           handoff.current = null
           const at = h ? h.at : session.start / 1000
-          if (at > 0) el.currentTime = at
-          if (h?.play) void el.play().catch(() => {})
+          if (at > 0) transport.seek(at, 'auto')
+          if (h?.play) void transport.play('auto').catch(() => {})
         }}
         onTimeUpdate={(e) => { setTime(e.currentTarget.currentTime); const b = e.currentTarget.buffered; setBuffered(b.length ? b.end(b.length - 1) : 0) }}
         onLoadedData={() => setStarted(true)} onPlay={() => setPlaying(true)} onPause={() => { setPlaying(false); setUp(true); save() }}
@@ -690,7 +707,9 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           <div className="pl-head">
             <Btn label="Back" tip onClick={stop}><BackIcon /></Btn>
             <div className="pl-name"><b>{session.title || 'Playing'}</b>{session.sub && <span>{session.sub}</span>}</div>
+            {lounge?.room && <MemberStrip members={lounge.members} room={lounge.room} />}
           </div>
+          <PlayerLounge />
 
           {hud && (
             <div className="kow-glass kow-glass--toast pl-hud" data-material="toast" data-done={hud.done || undefined} aria-hidden="true">
@@ -702,14 +721,14 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           {toast && <div className="kow-glass kow-glass--toast pl-toast" data-material="toast" role="status">{toast}</div>}
 
           <div className="pl-mid">
-            <Btn label={`Back ${SKIP} seconds`} onClick={() => skip(-SKIP)}><span key={hop?.dir === -1 ? hop.n : 0} className="pl-hop" data-dir={hop?.dir === -1 ? -1 : undefined}><SkipBackIcon /></span></Btn>
-            <Btn label={playing && !opening ? 'Pause' : 'Play'} onClick={toggle} className="pl-big"><span className="pl-swap" data-icon={playing && !opening ? 'pause' : 'play'}><PlayIcon /><PauseIcon /></span></Btn>
-            <Btn label={`Forward ${SKIP} seconds`} onClick={() => skip(SKIP)}><span key={hop?.dir === 1 ? hop.n : 0} className="pl-hop" data-dir={hop?.dir === 1 ? 1 : undefined}><SkipForwardIcon /></span></Btn>
+            <Btn disabled={hostOnly} label={`Back ${SKIP} seconds`} onClick={() => skip(-SKIP)}><span key={hop?.dir === -1 ? hop.n : 0} className="pl-hop" data-dir={hop?.dir === -1 ? -1 : undefined}><SkipBackIcon /></span></Btn>
+            <Btn disabled={hostOnly} label={playing && !opening ? 'Pause' : 'Play'} onClick={toggle} className="pl-big"><span className="pl-swap" data-icon={playing && !opening ? 'pause' : 'play'}><PlayIcon /><PauseIcon /></span></Btn>
+            <Btn disabled={hostOnly} label={`Forward ${SKIP} seconds`} onClick={() => skip(SKIP)}><span key={hop?.dir === 1 ? hop.n : 0} className="pl-hop" data-dir={hop?.dir === 1 ? 1 : undefined}><SkipForwardIcon /></span></Btn>
             {hop && <div className="pl-tally" data-dir={hop.dir} data-done={hop.done || undefined} aria-hidden="true"><span key={hop.n}>{hop.dir < 0 ? '−' : '+'}{hop.total}s</span></div>}
           </div>
 
           <div className="pl-foot" style={css}>
-            <div ref={bar} className="pl-track" role="slider" tabIndex={0} aria-label="Seek" aria-valuemin={0} aria-valuemax={Math.round(length)} aria-valuenow={Math.round(shown)}
+            <div ref={bar} className="pl-track" role="slider" tabIndex={0} aria-label="Seek" aria-disabled={hostOnly || undefined} title={hostOnly ? 'Only the host can do this' : undefined} aria-valuemin={0} aria-valuemax={Math.round(length)} aria-valuenow={Math.round(shown)}
               aria-valuetext={`${stamp(shown)} of ${stamp(length)}`}
               onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); drag(e) }} onPointerMove={(e) => { if (scrub !== undefined) drag(e) }} onPointerUp={drag}>
               <i className="pl-loaded" /><i className="pl-played" /><em />
@@ -724,6 +743,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
                   onChange={(e) => { const x = Number(e.target.value); v().volume = x; if (x > 0 && muted) setMuted(false) }} />
               </div>
               <span className="pl-sp" />
+              {lounge && <LoungeWidget variant="player" />}
               {cast.can && <Btn label="Cast to a screen" onClick={cast.open}><CastIcon /></Btn>}
               <Menu label="Video quality" triggerLabel="Video quality" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={(o) => { menuUp.current = o; wake() }}
                 items={[{ group: 'Video quality' }, ...qualities.map((q) => ({ label: q.label, checked: q.id === shownQuality, onSelect: () => pickQuality(q.id) }))]} footer={videoNote}><QualityIcon /></Menu>

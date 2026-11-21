@@ -72,6 +72,9 @@ const isApiKey = (s: Pick<ServerSetting, 'key'>) => /^KOWNIP_METADATA_T[MV]DB_AP
 const isSearch = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).startsWith('KOWNIP_SEARCH_')
 const isStartup = (s: Pick<ServerSetting, 'key'>) => /^(KOWNIP_ACCOUNTS_COOKIE_|KOWNIP_ACCOUNTS_SETUP_)/.test(settingsKey(s.key))
 
+/** Schedule settings where `manual` (never on its own) is an answer. */
+const MANUAL_SCHEDULES = new Set(['KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE'])
+
 function SettingRow({ setting, advanced, showKey, saving, saved, error, onSave, onInvalid, options }: RowProps) {
   const labelId = useId()
   const hintId = useId()
@@ -189,6 +192,7 @@ function SettingRow({ setting, advanced, showKey, saving, saved, error, onSave, 
       <ScheduleInput
         value={draftOf(setting)}
         label={label}
+        allowManual={MANUAL_SCHEDULES.has(key)}
         disabled={saving}
         onChange={(text, valid) => { if (valid && text !== draftOf(setting)) onSave(setting.key, text) }}
       />

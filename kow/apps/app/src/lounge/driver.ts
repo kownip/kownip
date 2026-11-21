@@ -1,0 +1,749 @@
+// Binds the sync controller to one video element and one lounge socket.
+// The driver is the only code that changes play state or position inside a room.
+import type { Clock } from './clock'
+import { START_TOL, initialState, step, type Effect, type LocalPlayer, type State } from './controller'
+import type { ClientMsg, GateState, Id, Member, Room, ServerMsg } from './protocol'
+import { mediaFailure } from '../player/mediaError'
+import { seekTo } from '../player/time'
+import { elementMs, roomMs, timelineOffsetMs } from '../player/timelineOffset'
+
+export const STEP_MS = 500
+export const REPORT_MS = 5000
+export const STALL_MS = 500
+export const HOLD_MS = 2000 // after a user command, wait for the server before the controller corrects
+const EARLY_MS = 20 // setTimeout gets this close, then requestAnimationFrame
+const EXPECT_MS = 1000
+const HAVE_FUTURE_DATA = 3
+const MEDIAN = 5
+const RESIDUAL_WAIT = 1000 // after the first frame, before the start error is read
+const MAX_PLAY_DELAY = 1000
+const PROBE_TIMEOUT = 2000 // the warm-up gives up after this and the element counts as warm
+// Inaudible (-60 dB) but not zero: at volume 0 or muted the browser does not start its audio output, and
+// that start (about 100 ms) then lands on the first real play. Measured: first start error 135-146 ms
+// after a muted or volume-0 probe, 56-58 ms after this one.
+const PROBE_VOLUME = 0.001
+const PROBE_PLAY = 0.4 // seconds of media the probe plays: the decoder is warm after some frames, not the first
+const PROBE_SETTLE = 500 // without frame callbacks (hidden tab), pause this long after 'playing'
+
+interface Probe {
+  el: HTMLVideoElement
+  time: number // element time to return to
+  muted: boolean
+  volume: number
+  startedAt: number
+  timeout: ReturnType<typeof setTimeout>
+  settle: ReturnType<typeof setTimeout> | null
+  frame: number | null
+  mutedRetry: boolean
+}
+
+const hidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+
+export type StreamKind = 'remux' | 'transcode'
+
+export interface DriverSocket {
+  send(msg: ClientMsg): boolean
+  refreshClock(): void
+}
+
+export interface DriverListeners {
+  onPrompt?: (driftMs: number | null) => void
+  onMutedFallback?: () => void
+  onCannotSync?: () => void
+  onMessage?: (msg: ServerMsg) => void // after the driver has taken the room and members
+}
+
+// A running average over the last few samples, seeded with one value.
+class Average {
+  private values: number[]
+  private seeded = true
+  constructor(seed: number, private readonly keep = 5, private readonly replaceSeed = false) {
+    this.values = [seed]
+  }
+  add(v: number): void {
+    if (this.replaceSeed && this.seeded) this.values = []
+    this.seeded = false
+    this.values.push(v)
+    if (this.values.length > this.keep) this.values.shift()
+  }
+  get value(): number {
+    return this.values.reduce((a, b) => a + b, 0) / this.values.length
+  }
+}
+
+const EVENTS = [
+  'play', 'pause', 'seeking', 'seeked', 'canplay', 'playing', 'waiting',
+  'loadeddata', 'loadstart', 'emptied', 'error',
+] as const
+
+type VideoFrameElement = HTMLVideoElement & {
+  requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number }) => void) => number
+  cancelVideoFrameCallback?: (id: number) => void
+}
+
+export class Driver implements EventListenerObject {
+  room: Room | null = null
+  members: Member[] = []
+  memberId: Id | null = null
+  listeners: DriverListeners = {}
+  mutedFallback = false
+  cannotSync = false
+  extraLeadMs = 0
+  warmUp = true // play an element once, muted, before its first ready or start
+  coldDelayMs: number | null = null // play() to first frame of the last warm-up probe
+
+  private getVideo: () => HTMLVideoElement | null = () => null
+  private el: VideoFrameElement | null = null
+  private state: State = initialState
+  private answer: 'sync' | 'stay' | undefined
+  private samples: number[] = [] // media position minus client time, ms
+  private rvfc: number | null = null
+  private marks: Record<string, number> = {}
+  private holdUntil = 0
+  private stepTimer: ReturnType<typeof setInterval> | null = null
+  private reportTimer: ReturnType<typeof setInterval> | null = null
+  private stallTimer: ReturnType<typeof setTimeout> | null = null
+  private playTimer: ReturnType<typeof setTimeout> | null = null
+  private playFrame: number | null = null
+  private kind: StreamKind = 'remux'
+  private seekEstimate = { remux: new Average(3000), transcode: new Average(8000) }
+  private playDelay = new Average(0, 5, true) // the first real measure replaces the seed
+  private seekStart: number | null = null
+  private playStart: number | null = null
+  // The last playAt start, until its error against the room is read.
+  private startCheck: {
+    serverMs: number
+    positionMs: number
+    leadMs: number // how early play() was called, in ms before serverMs
+    frameDelay: number | null
+    frameAt: number | null
+  } | null = null
+  private startResidual: number | undefined
+  private warm = false // an earlier start on this element is behind us
+  private loadedOnce = false
+  private warmed = new WeakSet<HTMLVideoElement>()
+  private probing: Probe | null = null
+  private restartSent = false
+  private stallSince: number | null = null
+  private stallSent = false
+  private disposed = false
+
+  constructor(private readonly socket: DriverSocket, private readonly clock: Clock) {
+    this.stepTimer = setInterval(() => this.run(), STEP_MS)
+    this.reportTimer = setInterval(() => this.report(), REPORT_MS)
+    document.addEventListener('visibilitychange', this.wake)
+    window.addEventListener('pageshow', this.wake)
+  }
+
+  /** Gives the driver the getter of the transport factory. The element may appear later. */
+  attach(getVideo: () => HTMLVideoElement | null): void {
+    this.getVideo = getVideo
+    this.element()
+  }
+
+  setStreamKind(kind: StreamKind): void {
+    this.kind = kind
+  }
+
+  get playDelayMs(): number {
+    return this.playDelay.value
+  }
+
+  get seekEstimateMs(): number {
+    return this.seekEstimate[this.kind].value
+  }
+
+  /** The moss clock now, in epoch ms. */
+  serverNow(): number {
+    return this.clock.serverNow()
+  }
+
+  get gate(): GateState {
+    return this.members.find((m) => m.id === this.memberId)?.gate ?? 'normal'
+  }
+
+  /** True when this member may send play, pause and seek. */
+  canControl(): boolean {
+    const r = this.room
+    if (!r) return false
+    if (r.settings.control !== 'host') return true
+    const me = this.members.find((m) => m.id === this.memberId)
+    return !!me && (me.user_id === r.host || me.id === r.acting_host)
+  }
+
+  send(msg: ClientMsg): boolean {
+    return this.socket.send(msg)
+  }
+
+  // Server messages
+
+  handle(msg: ServerMsg): void {
+    if (msg.t === 'welcome') {
+      this.memberId = msg.member_id
+      this.room = msg.room
+      this.state = initialState // a new welcome is a fresh join
+      this.holdUntil = 0
+    } else if (msg.t === 'state') {
+      this.room = msg.room
+      this.holdUntil = 0
+    } else if (msg.t === 'members') {
+      this.members = msg.members
+    } else if (msg.t === 'resync') {
+      this.state = initialState
+      this.holdUntil = 0
+    }
+    if (this.room && this.room.phase !== 'playing') {
+      this.cancelPlay()
+      this.dropStart()
+    }
+    this.listeners.onMessage?.(msg)
+    this.run()
+  }
+
+  answerPrompt(a: 'sync' | 'stay'): void {
+    this.answer = a
+    this.run()
+  }
+
+  // The controller loop
+
+  private readonly wake = (): void => {
+    if (this.disposed) return
+    // The step loop and play both run in a hidden tab (on timers); only the clock refresh waits for a visible one.
+    if (!hidden()) this.socket.refreshClock()
+    this.run()
+  }
+
+  private run(): void {
+    const el = this.element()
+    const room = this.room
+    if (this.disposed || !el || !room || !this.clock.ready) return
+    this.measure()
+    this.readStart(el)
+    this.checkStall()
+    if (this.clock.now() < this.holdUntil) return
+    if (this.probing) return // the warm-up owns the element until it has paused and sought back
+    if (this.shouldProbe(el, room)) {
+      this.startProbe(el)
+      return
+    }
+    const answer = this.answer
+    this.answer = undefined
+    const startResidualMs = this.startResidual
+    this.startResidual = undefined
+    const out = step(
+      this.state,
+      {
+        room,
+        gate: this.gate,
+        serverNow: this.clock.serverNow(),
+        local: this.local(el),
+        seekEstimateMs: this.seekEstimateMs,
+        extraLeadMs: this.extraLeadMs,
+        durationMs: Number.isFinite(el.duration) ? roomMs(el.duration * 1000, timelineOffsetMs(el)) : undefined,
+        answer,
+        startResidualMs,
+      },
+      this.clock.now(),
+    )
+    this.state = out.state
+    for (const e of out.effects) this.apply(el, e)
+  }
+
+  private apply(el: HTMLVideoElement, e: Effect): void {
+    switch (e.kind) {
+      case 'pause':
+        this.cancelPlay()
+        this.dropStart()
+        this.mark('pause')
+        el.pause()
+        this.samples = []
+        break
+      case 'seek':
+        this.seekTo(el, e.toMs)
+        break
+      case 'playAt':
+        this.schedulePlay(e.serverMs, e.positionMs)
+        break
+      case 'send':
+        if (e.msg.t === 'ready' && this.cannotSync) {
+          this.state = { ...this.state, readyRev: null } // send it again after the tap
+          break
+        }
+        this.socket.send(e.msg)
+        break
+      case 'prompt':
+        this.listeners.onPrompt?.(e.driftMs)
+        break
+      case 'closePrompt':
+        this.listeners.onPrompt?.(null)
+        break
+    }
+  }
+
+  private seekTo(el: HTMLVideoElement, ms: number): void {
+    this.mark('seeking')
+    this.mark('seeked')
+    this.seekStart = this.clock.now()
+    this.samples = []
+    el.currentTime = elementMs(ms, timelineOffsetMs(el)) / 1000
+  }
+
+  // Local sampling. Positions in the room are on the stream's timeline; the element's own time is
+  // that plus the engine's offset (0 in native HLS, a little less than 0 in hls.js).
+
+  private local(el: HTMLVideoElement): LocalPlayer {
+    const t = el.currentTime * 1000
+    return {
+      positionMs: this.position(el),
+      paused: el.paused,
+      canPlay: el.readyState >= HAVE_FUTURE_DATA,
+      bufferedAheadMs: this.bufferedAhead(el, t),
+      seeking: el.seeking,
+    }
+  }
+
+  // Median of the last samples, each carried forward to now. A paused or seeking element reports its own time.
+  position(el: HTMLVideoElement): number {
+    const off = timelineOffsetMs(el)
+    if (el.paused || el.seeking) return roomMs(el.currentTime * 1000, off)
+    if (!this.el?.requestVideoFrameCallback || hidden()) this.sample(el.currentTime * 1000) // no frame callbacks in a hidden tab
+    if (this.samples.length === 0) return roomMs(el.currentTime * 1000, off)
+    const s = [...this.samples].sort((a, b) => a - b)
+    return roomMs(this.clock.now() + s[Math.floor(s.length / 2)]!, off)
+  }
+
+  private sample(mediaMs: number): void {
+    this.samples.push(mediaMs - this.clock.now())
+    if (this.samples.length > MEDIAN) this.samples.shift()
+  }
+
+  /** The element's current time as a room position. */
+  private roomPosition(el: HTMLVideoElement): number {
+    return roomMs(el.currentTime * 1000, timelineOffsetMs(el))
+  }
+
+  private bufferedAhead(el: HTMLVideoElement, ms: number): number {
+    const t = ms / 1000
+    const b = el.buffered
+    for (let i = 0; i < b.length; i++) {
+      if (b.start(i) <= t + 0.05 && b.end(i) >= t) return (b.end(i) - t) * 1000
+    }
+    return 0
+  }
+
+  private watchFrames(el: VideoFrameElement): void {
+    if (!el.requestVideoFrameCallback || this.rvfc !== null) return
+    const onFrame = (_: number, meta: { mediaTime: number }): void => {
+      this.rvfc = null
+      if (this.disposed || this.el !== el) return
+      this.sample(meta.mediaTime * 1000)
+      this.firstFrame()
+      this.rvfc = el.requestVideoFrameCallback!(onFrame)
+    }
+    this.rvfc = el.requestVideoFrameCallback(onFrame)
+  }
+
+  // Element binding
+
+  private element(): VideoFrameElement | null {
+    const el = this.disposed ? null : (this.getVideo() as VideoFrameElement | null)
+    if (el === this.el) return el
+    if (this.el) {
+      for (const t of EVENTS) this.el.removeEventListener(t, this)
+      if (this.rvfc !== null) this.el.cancelVideoFrameCallback?.(this.rvfc)
+      this.rvfc = null
+    }
+    if (this.probing && this.probing.el !== el) this.endProbe(this.probing, 'abort')
+    this.el = el
+    this.loadedOnce = false
+    this.restartSent = false
+    this.warm = false
+    this.samples = []
+    if (el) {
+      for (const t of EVENTS) el.addEventListener(t, this)
+      this.watchFrames(el)
+    }
+    return el
+  }
+
+  handleEvent(ev: Event): void {
+    const el = this.el
+    if (!el || this.disposed) return
+    const now = this.clock.now()
+    switch (ev.type) {
+      case 'pause':
+      case 'play':
+      case 'seeking':
+        // Changes the driver did not make (browser, lock screen) are never room commands.
+        // The next step compares the player with the room and corrects it.
+        if (ev.type !== 'play' && !((this.marks[ev.type] ?? 0) > now)) this.samples = []
+        break
+      case 'seeked':
+      case 'canplay':
+        this.measure()
+        break
+      case 'playing': {
+        const pr = this.probing
+        if (pr && pr.el === el && pr.frame === null && !pr.settle) pr.settle = setTimeout(() => this.endProbe(pr, 'frame'), PROBE_SETTLE)
+        this.firstFrame()
+        this.measure()
+        this.stallSince = null
+        this.recovered(el)
+        break
+      }
+      case 'waiting':
+        if (this.stallSince === null) this.stallSince = now
+        if (this.stallTimer) clearTimeout(this.stallTimer)
+        this.stallTimer = setTimeout(() => this.checkStall(), STALL_MS + 1)
+        break
+      case 'loadeddata':
+        this.loadedOnce = true
+        this.restartSent = false
+        break
+      case 'loadstart':
+      case 'emptied':
+        if (this.loadedOnce && !this.restartSent) {
+          this.warmed.delete(el) // a new source starts cold
+          this.restartSent = true
+          this.state = initialState
+          this.socket.send({ t: 'restarting' })
+        }
+        break
+      case 'error':
+        this.socket.send({ t: 'cant_play', reason: mediaFailure(el.error).message })
+        break
+    }
+    if (ev.type === 'canplay' || ev.type === 'playing') this.run()
+  }
+
+  private mark(kind: string): void {
+    this.marks[kind] = this.clock.now() + EXPECT_MS
+  }
+
+  /** True when the driver itself caused the media event of this kind a moment ago. */
+  expected(kind: string): boolean {
+    return (this.marks[kind] ?? 0) > this.clock.now()
+  }
+
+  // Measuring
+
+  private measure(): void {
+    const el = this.el
+    if (!el || this.seekStart === null) return
+    if (el.seeking || el.readyState < HAVE_FUTURE_DATA) return
+    this.seekEstimate[this.kind].add(this.clock.now() - this.seekStart)
+    this.seekStart = null
+  }
+
+  private firstFrame(): void {
+    if (this.playStart === null) return
+    const delay = this.clock.now() - this.playStart
+    this.playStart = null
+    const c = this.startCheck
+    if (c && c.frameDelay === null) {
+      c.frameDelay = delay
+      c.frameAt = this.clock.now()
+    } else {
+      this.playDelay.add(delay)
+    }
+  }
+
+  // Reads the error of a playAt start once the position is steady: the room position it should have
+  // minus the local one. The residual is how much earlier play() should have been called, so it is
+  // added to the lead that was used; the controller gets it too and may land once more.
+  private readStart(el: HTMLVideoElement): void {
+    const c = this.startCheck
+    if (!c || c.frameAt === null) return
+    const now = this.clock.now()
+    if (now - c.frameAt < RESIDUAL_WAIT || this.samples.length < MEDIAN || el.paused || el.seeking) return
+    const expected = c.positionMs + (this.clock.serverNow() - c.serverMs)
+    const residual = expected - this.position(el)
+    this.startCheck = null
+    // The first start on an element is cold (decoder set-up, not repeated after a pause or seek), so a
+    // large error there says little about the next start: the re-land's own start is the one to learn from.
+    if (this.warm || Math.abs(residual) <= START_TOL) {
+      this.playDelay.add(Math.min(MAX_PLAY_DELAY, Math.max(0, c.leadMs + residual)))
+    }
+    this.warm = true
+    this.startResidual = residual
+  }
+
+  // A pause or seek ends the check: the start no longer says anything about the play delay.
+  private dropStart(): void {
+    this.startCheck = null
+  }
+
+  // Warm-up. The first play() of an element is slow (decoder set-up that a pause or seek does not undo),
+  // so it is played once, muted, before the room needs it. While it runs the driver does not step.
+
+  private shouldProbe(el: HTMLVideoElement, room: Room): boolean {
+    if (!this.warmUp || this.warmed.has(el) || this.cannotSync || room.phase === 'ended') return false
+    if (el.readyState < HAVE_FUTURE_DATA) return false
+    if (!el.paused) {
+      this.warmed.add(el) // already playing: warm
+      return false
+    }
+    return true
+  }
+
+  private startProbe(el: VideoFrameElement): void {
+    const p: Probe = {
+      el,
+      time: el.currentTime,
+      muted: el.muted,
+      volume: el.volume,
+      startedAt: this.clock.now(),
+      timeout: setTimeout(() => this.endProbe(p, 'timeout'), PROBE_TIMEOUT),
+      settle: null,
+      frame: null,
+      mutedRetry: false,
+    }
+    this.probing = p
+    el.volume = PROBE_VOLUME
+    this.mark('play')
+    if (el.requestVideoFrameCallback && !hidden()) {
+      const onFrame = (): void => {
+        p.frame = null
+        if (el.currentTime >= p.time + PROBE_PLAY) this.endProbe(p, 'frame')
+        else p.frame = el.requestVideoFrameCallback!(onFrame)
+      }
+      p.frame = el.requestVideoFrameCallback(onFrame)
+    }
+    this.probePlay(p)
+  }
+
+  // Near-silent play first. When autoplay refuses that, play muted (video warms, audio does not);
+  // when that is refused too, skip the probe.
+  private probePlay(p: Probe): void {
+    let started: Promise<void> | undefined
+    try {
+      started = p.el.play()
+    } catch {
+      started = Promise.reject(new Error('play'))
+    }
+    started?.catch(() => {
+      if (this.probing !== p) return
+      if (p.mutedRetry) {
+        this.endProbe(p, 'refused')
+        return
+      }
+      p.mutedRetry = true
+      p.el.muted = true
+      this.mark('play')
+      this.probePlay(p)
+    })
+  }
+
+  private endProbe(p: Probe, why: 'frame' | 'timeout' | 'refused' | 'abort'): void {
+    if (this.probing !== p) return
+    this.probing = null
+    clearTimeout(p.timeout)
+    if (p.settle) clearTimeout(p.settle)
+    if (p.frame !== null) p.el.cancelVideoFrameCallback?.(p.frame)
+    this.warmed.add(p.el)
+    if (why === 'frame') this.coldDelayMs = this.clock.now() - p.startedAt
+    if (why !== 'abort') {
+      if (why !== 'refused') {
+        this.mark('pause')
+        p.el.pause()
+        this.mark('seeking')
+        this.mark('seeked')
+        p.el.currentTime = p.time
+      }
+      this.samples = []
+    }
+    p.el.muted = p.muted
+    p.el.volume = p.volume
+    if (!this.disposed) this.run()
+  }
+
+  // Stalls
+
+  private checkStall(): void {
+    const el = this.el
+    const room = this.room
+    if (!el || !room) return
+    const l = this.state.landing
+    const should =
+      room.phase === 'playing' &&
+      this.clock.serverNow() >= room.anchor &&
+      (!l || l.played) &&
+      this.playStart === null &&
+      this.started(el)
+    const stalled = should && !el.paused && !el.seeking && el.readyState < HAVE_FUTURE_DATA
+    const now = this.clock.now()
+    if (!stalled) {
+      this.stallSince = null
+      this.recovered(el)
+      return
+    }
+    if (this.stallSince === null) this.stallSince = now
+    if (!this.stallSent && now - this.stallSince > STALL_MS) {
+      this.stallSent = true
+      this.socket.send({ t: 'buffering', position_ms: Math.round(this.roomPosition(el)) })
+    }
+  }
+
+  private started(el: HTMLVideoElement): boolean {
+    return this.loadedOnce && el.currentTime > 0 && !el.paused
+  }
+
+  private recovered(el: HTMLVideoElement): void {
+    if (!this.stallSent || el.readyState < HAVE_FUTURE_DATA) return
+    this.stallSent = false
+    this.socket.send({ t: 'buffered', position_ms: Math.round(this.roomPosition(el)) })
+  }
+
+  private report(): void {
+    const el = this.el
+    if (!el || !this.room || this.room.phase !== 'playing' || el.paused) return
+    this.socket.send({
+      t: 'report',
+      position_ms: Math.round(this.position(el)),
+      at: Math.round(this.clock.serverNow()),
+    })
+  }
+
+  // Starting playback
+
+  private cancelPlay(): void {
+    if (this.playTimer) clearTimeout(this.playTimer)
+    if (this.playFrame !== null) cancelAnimationFrame(this.playFrame)
+    this.playTimer = null
+    this.playFrame = null
+  }
+
+  // Calls play() playDelayMs before the server instant: a timeout gets close, a frame callback does the rest.
+  private schedulePlay(serverMs: number, positionMs: number): void {
+    this.cancelPlay()
+    this.startCheck = { serverMs, positionMs, leadMs: 0, frameDelay: null, frameAt: null }
+    const tick = (): void => {
+      this.playTimer = null
+      this.playFrame = null
+      if (this.disposed) return
+      const left = serverMs - this.playDelay.value - this.clock.serverNow()
+      if (left <= 0) {
+        this.playStart = this.clock.now()
+        if (this.startCheck) this.startCheck.leadMs = serverMs - this.clock.serverNow()
+        void this.startPlay()
+      } else if (hidden()) {
+        this.playTimer = setTimeout(tick, left) // requestAnimationFrame does not run in a hidden document
+      } else if (left > EARLY_MS) {
+        this.playTimer = setTimeout(tick, left - EARLY_MS)
+      } else {
+        this.playFrame = requestAnimationFrame(tick)
+      }
+    }
+    tick()
+  }
+
+  // play() with the autoplay fallback: muted first, then ask for a tap.
+  async startPlay(): Promise<void> {
+    const el = this.element()
+    if (!el) return
+    if (this.probing) this.endProbe(this.probing, 'abort')
+    this.mark('play')
+    try {
+      await el.play()
+      return
+    } catch (e) {
+      if ((e as DOMException)?.name !== 'NotAllowedError') return
+    }
+    el.muted = true
+    this.mark('play')
+    try {
+      await el.play()
+      this.mutedFallback = true
+      this.listeners.onMutedFallback?.()
+    } catch {
+      this.cannotSync = true
+      this.playStart = null
+      this.startCheck = null
+      this.listeners.onCannotSync?.()
+    }
+  }
+
+  /** Call inside a tap. Retries play, unmutes after a muted fallback, then holds the room state. */
+  async userGesture(): Promise<void> {
+    const el = this.element()
+    if (!el) return
+    this.cannotSync = false
+    if (this.mutedFallback) {
+      this.mutedFallback = false
+      el.muted = false
+    }
+    await this.startPlay()
+    const r = this.room
+    if (r && !this.cannotSync && (r.phase !== 'playing' || this.clock.serverNow() < r.anchor)) {
+      this.mark('pause')
+      el.pause()
+    }
+    this.run()
+  }
+
+  // User commands (called by the lounge transport)
+
+  userPlay(): Promise<void> {
+    if (!this.canControl()) return Promise.resolve()
+    this.socket.send({ t: 'play', seen_rev: this.room!.rev })
+    this.holdUntil = this.clock.now() + HOLD_MS
+    return this.startPlay()
+  }
+
+  userPause(): void {
+    if (!this.canControl()) return
+    this.socket.send({ t: 'pause', seen_rev: this.room!.rev })
+    this.holdUntil = this.clock.now() + HOLD_MS
+    const el = this.element()
+    if (!el) return
+    if (this.probing) this.endProbe(this.probing, 'abort')
+    this.cancelPlay()
+    this.mark('pause')
+    el.pause()
+  }
+
+  userSeek(seconds: number): void {
+    if (!this.canControl()) return
+    const el = this.element()
+    if (!el) return
+    // `seconds` is on the element's timeline (the seek bar); the room gets the stream's.
+    const position = roomMs(seconds * 1000, timelineOffsetMs(el))
+    if (this.probing) this.endProbe(this.probing, 'abort')
+    this.socket.send({ t: 'seek', position_ms: Math.round(position) })
+    this.holdUntil = this.clock.now() + HOLD_MS
+    this.seekTo(el, position)
+  }
+
+  userSkip(by: number): number {
+    const el = this.element()
+    if (!el) return 0
+    if (!this.canControl()) return el.currentTime
+    const to = seekTo(el.currentTime, by, el.duration)
+    this.userSeek(to)
+    return to
+  }
+
+  /** A failure before the element plays (for example /playback refused). */
+  reportFailure(reason: string): void {
+    this.socket.send({ t: 'cant_play', reason })
+  }
+
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    if (this.stepTimer) clearInterval(this.stepTimer)
+    if (this.reportTimer) clearInterval(this.reportTimer)
+    if (this.stallTimer) clearTimeout(this.stallTimer)
+    if (this.probing) this.endProbe(this.probing, 'abort')
+    this.cancelPlay()
+    document.removeEventListener('visibilitychange', this.wake)
+    window.removeEventListener('pageshow', this.wake)
+    const el = this.el
+    if (el) {
+      for (const t of EVENTS) el.removeEventListener(t, this)
+      if (this.rvfc !== null) el.cancelVideoFrameCallback?.(this.rvfc)
+    }
+    this.el = null
+  }
+}

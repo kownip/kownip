@@ -1,0 +1,348 @@
+import { describe, expect, it } from 'vitest'
+import {
+  DRIFT_CONFIRM, DRIFT_PROMPT, HARD_SEEK, MAX_LEAD, MIN_LEAD, START_TOL,
+  expectedPosition, initialState, landingLead, step,
+  type Effect, type Input, type State,
+} from './controller'
+import type { Room } from './protocol'
+
+const room = (o: Partial<Room> = {}): Room => ({
+  rev: 1, name: 'r', item_id: 1, file_id: 1, phase: 'playing', position_ms: 10_000, anchor: 1000,
+  settings: {} as Room['settings'], host: 1, waiting_on: [], ...o,
+})
+
+type Over = Partial<Omit<Input, 'local'>> & { local?: Partial<Input['local']> }
+
+// Playing room: expected position is 10000 + (serverNow - 1000).
+const input = (o: Over = {}): Input => {
+  const { local, ...rest } = o
+  return {
+    room: room(), gate: 'normal', serverNow: 21_000,
+    local: { positionMs: 30_000, paused: false, canPlay: true, bufferedAheadMs: 10_000, seeking: false, ...local },
+    seekEstimateMs: 0, extraLeadMs: 0, ...rest,
+  }
+}
+// Local position that gives the wanted drift at serverNow 21000 (expected 30000).
+const withDrift = (d: number) => ({ positionMs: 30_000 - d })
+
+class Run {
+  state: State = initialState
+  step(i: Input, now: number): Effect[] {
+    const r = step(this.state, i, now)
+    this.state = r.state
+    return r.effects
+  }
+}
+const kinds = (e: Effect[]) => e.map((x) => x.kind)
+
+describe('expectedPosition', () => {
+  it('advances while playing', () => {
+    expect(expectedPosition(room(), 6000)).toBe(15_000)
+  })
+  it('holds before the anchor and when not playing', () => {
+    expect(expectedPosition(room(), 500)).toBe(10_000)
+    expect(expectedPosition(room({ phase: 'paused' }), 9000)).toBe(10_000)
+  })
+  it('clamps to the duration only when known', () => {
+    expect(expectedPosition(room(), 100_000, 20_000)).toBe(20_000)
+    expect(expectedPosition(room(), 100_000)).toBe(109_000)
+  })
+})
+
+describe('paused, waiting, ended', () => {
+  const paused = (o: Partial<Room> = {}) => room({ phase: 'paused', ...o })
+  it('pauses and seeks when off position', () => {
+    const r = new Run()
+    const e = r.step(input({ room: paused(), local: { positionMs: 12_000 } }), 0)
+    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 10_000 }])
+  })
+  it('seeks only beyond SETTLE', () => {
+    const r = new Run()
+    expect(kinds(r.step(input({ room: paused(), local: { positionMs: 10_040, paused: true } }), 0))).toEqual(['send'])
+    expect(kinds(new Run().step(input({ room: paused(), local: { positionMs: 10_041, paused: true } }), 0))).toEqual(['seek'])
+  })
+  it('does not seek again while seeking', () => {
+    expect(new Run().step(input({ room: paused(), local: { positionMs: 1, paused: true, seeking: true } }), 0)).toEqual([])
+  })
+  it('sends ready once per rev when settled', () => {
+    const r = new Run()
+    const i = input({ room: paused({ rev: 4 }), local: { positionMs: 10_000, paused: true } })
+    expect(r.step(i, 0)).toEqual([{ kind: 'send', msg: { t: 'ready', rev: 4, position_ms: 10_000 } }])
+    expect(r.step(i, 500)).toEqual([])
+    const j = input({ room: paused({ rev: 5 }), local: { positionMs: 10_000, paused: true } })
+    expect(kinds(r.step(j, 1000))).toEqual(['send'])
+  })
+  it('waits for canPlay before ready', () => {
+    const r = new Run()
+    const loc = { positionMs: 10_000, paused: true, canPlay: false }
+    expect(r.step(input({ room: paused(), local: loc }), 0)).toEqual([])
+    expect(kinds(r.step(input({ room: paused(), local: { ...loc, canPlay: true } }), 1))).toEqual(['send'])
+  })
+  it('works for waiting and sends no ready when ended', () => {
+    const loc = { positionMs: 10_000, paused: true }
+    expect(kinds(new Run().step(input({ room: paused({ phase: 'waiting' }), local: loc }), 0))).toEqual(['send'])
+    expect(new Run().step(input({ room: paused({ phase: 'ended' }), local: loc }), 0)).toEqual([])
+  })
+})
+
+describe('scheduled start', () => {
+  const sched = room({ anchor: 5000 })
+  it('holds, then emits playAt once per rev', () => {
+    const r = new Run()
+    const off = input({ room: sched, serverNow: 4000, local: { positionMs: 0, paused: true } })
+    expect(r.step(off, 0)).toEqual([{ kind: 'seek', toMs: 10_000 }])
+    const ok = input({ room: sched, serverNow: 4100, local: { positionMs: 10_000, paused: true } })
+    expect(r.step(ok, 100)).toEqual([{ kind: 'playAt', serverMs: 5000, positionMs: 10_000 }])
+    expect(r.step(ok, 200)).toEqual([])
+    // The driver may start early: no pause is emitted.
+    expect(r.step(input({ room: sched, serverNow: 4900, local: { positionMs: 10_010, paused: false } }), 900)).toEqual([])
+    expect(kinds(r.step(input({ room: { ...sched, rev: 2 }, serverNow: 4950, local: { positionMs: 10_000, paused: true } }), 950))).toEqual(['playAt'])
+  })
+  it('does not emit playAt before canPlay', () => {
+    const e = new Run().step(input({ room: sched, serverNow: 4000, local: { positionMs: 10_000, paused: true, canPlay: false } }), 0)
+    expect(e).toEqual([])
+  })
+})
+
+describe('drift prompt', () => {
+  it('ignores drift below HARD_SEEK', () => {
+    const r = new Run()
+    for (let t = 0; t < 10_000; t += 500) expect(r.step(input({ local: withDrift(1999) }), t)).toEqual([])
+  })
+  it('prompts after DRIFT_CONFIRM at HARD_SEEK', () => {
+    const r = new Run()
+    expect(r.step(input({ local: withDrift(HARD_SEEK) }), 0)).toEqual([])
+    expect(r.step(input({ local: withDrift(HARD_SEEK) }), DRIFT_CONFIRM - 1)).toEqual([])
+    expect(r.step(input({ local: withDrift(HARD_SEEK) }), DRIFT_CONFIRM)).toEqual([{ kind: 'prompt', driftMs: 2000 }])
+  })
+  it('restarts the confirm timer when drift drops', () => {
+    const r = new Run()
+    r.step(input({ local: withDrift(2500) }), 0)
+    r.step(input({ local: withDrift(1999) }), 2000)
+    r.step(input({ local: withDrift(2500) }), 2500)
+    expect(r.step(input({ local: withDrift(2500) }), 5499)).toEqual([])
+    expect(kinds(r.step(input({ local: withDrift(2500) }), 5500))).toEqual(['prompt'])
+  })
+  it('reports negative drift when ahead', () => {
+    const r = new Run()
+    r.step(input({ local: withDrift(-2500) }), 0)
+    expect(r.step(input({ local: withDrift(-2500) }), 3000)).toEqual([{ kind: 'prompt', driftMs: -2500 }])
+  })
+  const prompted = (): Run => {
+    const r = new Run()
+    r.step(input({ local: withDrift(2000) }), 0)
+    r.step(input({ local: withDrift(2000) }), 3000)
+    return r
+  }
+  it('lands on answer sync', () => {
+    const r = prompted()
+    const e = r.step(input({ local: withDrift(2000), answer: 'sync' }), 3100)
+    expect(kinds(e)).toEqual(['closePrompt', 'pause', 'seek'])
+  })
+  it('lands when the prompt times out at DRIFT_PROMPT', () => {
+    const r = prompted()
+    expect(r.step(input({ local: withDrift(2000) }), 3000 + DRIFT_PROMPT - 1)).toEqual([])
+    expect(kinds(r.step(input({ local: withDrift(2000) }), 3000 + DRIFT_PROMPT))).toEqual(['closePrompt', 'pause', 'seek'])
+  })
+  it('stay: asks again at +5 s, then +5 s more', () => {
+    const r = prompted()
+    expect(r.step(input({ local: withDrift(2000), answer: 'stay' }), 3100)).toEqual([{ kind: 'closePrompt' }])
+    let t = 4000
+    for (const d of [2000, 6999]) {
+      r.step(input({ local: withDrift(d) }), t)
+      expect(r.step(input({ local: withDrift(d) }), (t += 10_000))).toEqual([])
+    }
+    r.step(input({ local: withDrift(7000) }), (t += 1000))
+    expect(r.step(input({ local: withDrift(7000) }), t + DRIFT_CONFIRM)).toEqual([{ kind: 'prompt', driftMs: 7000 }])
+    t += DRIFT_CONFIRM
+    expect(r.step(input({ local: withDrift(7000), answer: 'stay' }), t)).toEqual([{ kind: 'closePrompt' }])
+    r.step(input({ local: withDrift(11_999) }), t + 1)
+    expect(r.step(input({ local: withDrift(11_999) }), t + 10_000)).toEqual([])
+    r.step(input({ local: withDrift(12_000) }), t + 11_000)
+    expect(kinds(r.step(input({ local: withDrift(12_000) }), t + 11_000 + DRIFT_CONFIRM))).toEqual(['prompt'])
+  })
+  it('a new room position resets stay and closes the prompt', () => {
+    const r = prompted()
+    // Stay first, then a seek resets: threshold is HARD_SEEK again.
+    r.step(input({ local: withDrift(2000), answer: 'stay' }), 3100)
+    const seeked = room({ rev: 2, position_ms: 50_000 })
+    // expected = 50000 + (21000-1000) = 70000; drift 2000.
+    const i = (t: number, pos: number) => input({ room: seeked, local: { positionMs: pos }, serverNow: 21_000 + t })
+    r.step(i(0, 68_000), 4000)
+    expect(kinds(r.step(i(3000, 71_000), 7000))).toEqual(['prompt'])
+  })
+  it('a new rev with the same phase, position and anchor keeps the state', () => {
+    const r = prompted()
+    r.step(input({ local: withDrift(2000), answer: 'stay' }), 3100)
+    r.step(input({ room: room({ rev: 2 }), local: withDrift(2000) }), 3200)
+    expect(r.step(input({ room: room({ rev: 2 }), local: withDrift(2000) }), 9000)).toEqual([])
+  })
+  it('closes an open prompt when the room changes', () => {
+    const r = prompted()
+    const e = r.step(input({ room: room({ rev: 2, phase: 'paused' }), local: withDrift(2000) }), 3200)
+    expect(e[0]).toEqual({ kind: 'closePrompt' })
+  })
+})
+
+describe('landing', () => {
+  const catchUp = (o: Over = {}) =>
+    input({ gate: 'catch_up', local: withDrift(HARD_SEEK), ...o })
+
+  it('computes the lead and clamps it', () => {
+    expect(landingLead(0, 0)).toBe(MIN_LEAD)
+    expect(landingLead(4000, 1800)).toBe(6000 + 1800)
+    expect(landingLead(0, 1800)).toBe(MIN_LEAD + 1800)
+    expect(landingLead(100_000, 0)).toBe(MAX_LEAD)
+  })
+  it('catch_up below HARD_SEEK does nothing, at it pauses and seeks to expected + lead', () => {
+    expect(new Run().step(catchUp({ local: withDrift(1999) }), 0)).toEqual([])
+    const e = new Run().step(catchUp({ seekEstimateMs: 4000, extraLeadMs: 1800 }), 0)
+    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 30_000 + 7800 }])
+  })
+  it('waits for the buffer, then playAt the target in server time', () => {
+    const r = new Run()
+    r.step(catchUp(), 0) // T = 33000
+    const wait = { positionMs: 33_000, paused: true, bufferedAheadMs: 4999 }
+    expect(r.step(catchUp({ serverNow: 22_000, local: wait }), 100)).toEqual([])
+    expect(r.step(catchUp({ serverNow: 22_000, local: { ...wait, bufferedAheadMs: 5000, canPlay: false } }), 200)).toEqual([])
+    const e = r.step(catchUp({ serverNow: 22_000, local: { ...wait, bufferedAheadMs: 5000 } }), 300)
+    expect(e).toEqual([{ kind: 'playAt', serverMs: 22_000 + (33_000 - 31_000), positionMs: 33_000 }])
+    expect(r.step(catchUp({ serverNow: 22_100, local: { ...wait, bufferedAheadMs: 5000 } }), 400)).toEqual([])
+  })
+  it('waits while seeking or when the player is not at the target', () => {
+    const r = new Run()
+    r.step(catchUp(), 0)
+    const ok = { positionMs: 33_000, paused: true, bufferedAheadMs: 9000 }
+    expect(r.step(catchUp({ local: { ...ok, seeking: true } }), 1)).toEqual([])
+    expect(r.step(catchUp({ local: { ...ok, positionMs: 30_000 } }), 2)).toEqual([])
+  })
+  it('re-targets with doubled lead when the room passes T, up to the cap', () => {
+    const r = new Run()
+    r.step(catchUp(), 0) // lead 3000, T 33000
+    const slow = { positionMs: 33_000, paused: true, bufferedAheadMs: 0 }
+    // expected = 33000 at serverNow 24000
+    expect(r.step(catchUp({ serverNow: 23_999, local: slow }), 1)).toEqual([])
+    let e = r.step(catchUp({ serverNow: 24_000, local: slow }), 2)
+    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 33_000 + 6000 }])
+    // T = 39000; expected passes it at serverNow 30000: lead 12000
+    e = r.step(catchUp({ serverNow: 30_000, local: slow }), 3)
+    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 39_000 + 12_000 }])
+    e = r.step(catchUp({ serverNow: 42_000, local: slow }), 4) // expected 51000
+    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 51_000 + 24_000 }])
+    e = r.step(catchUp({ serverNow: 66_000, local: slow }), 5) // expected 75000
+    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 75_000 + MAX_LEAD }])
+    e = r.step(catchUp({ serverNow: 96_000, local: slow }), 6) // expected 105000
+    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 105_000 + MAX_LEAD }])
+  })
+  it('does not play when ready but the room already passed T', () => {
+    const r = new Run()
+    r.step(catchUp(), 0)
+    const e = r.step(catchUp({ serverNow: 24_000, local: { positionMs: 33_000, paused: true, bufferedAheadMs: 9000 } }), 1)
+    expect(kinds(e)).toEqual(['pause', 'seek'])
+  })
+  it('starts over when the room position changes', () => {
+    const r = new Run()
+    r.step(catchUp(), 0)
+    const paused = room({ rev: 2, phase: 'paused', position_ms: 5000 })
+    const e = r.step(catchUp({ room: paused, local: { positionMs: 33_000, paused: true } }), 1)
+    expect(e).toEqual([{ kind: 'seek', toMs: 5000 }])
+    // Back to playing: a fresh landing, not the old one.
+    const playing = room({ rev: 3, position_ms: 5000, anchor: 20_000 })
+    const e2 = r.step(catchUp({ room: playing, serverNow: 41_000, local: { positionMs: 5000, paused: true } }), 2)
+    expect(e2).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 5000 + 21_000 + MIN_LEAD }])
+  })
+  it('resumes normal drift handling once playing again', () => {
+    const r = new Run()
+    r.step(catchUp(), 0)
+    const ok = { positionMs: 33_000, paused: true, bufferedAheadMs: 9000 }
+    r.step(catchUp({ serverNow: 22_000, local: ok }), 1)
+    expect(r.step(catchUp({ serverNow: 22_500, local: { ...ok, paused: true } }), 2)).toEqual([])
+    expect(r.step(catchUp({ serverNow: 33_000, local: { ...ok, paused: false, positionMs: 42_000 } }), 3)).toEqual([])
+  })
+})
+
+describe('joining', () => {
+  const join = (o: Over = {}) => input({ gate: 'joining', ...o })
+
+  it('lands when paused, without any prompt', () => {
+    const e = new Run().step(join({ local: { paused: true, positionMs: 0 } }), 0)
+    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 30_000 + MIN_LEAD }])
+  })
+  it('lands when playing but off by more than READY_TOL', () => {
+    expect(kinds(new Run().step(join({ local: withDrift(501) }), 0))).toEqual(['pause', 'seek'])
+  })
+  it('sends in_sync once after SYNC_CONFIRM within READY_TOL', () => {
+    const r = new Run()
+    const i = (t: number, d = 500) => join({ serverNow: 21_000 + t, local: { positionMs: 30_000 + t - d } })
+    expect(r.step(i(0), 0)).toEqual([])
+    expect(r.step(i(1999), 1999)).toEqual([])
+    const e = r.step(i(2000), 2000)
+    expect(e).toEqual([{ kind: 'send', msg: { t: 'in_sync', position_ms: 32_000 - 500, at: 23_000 } }])
+    expect(r.step(i(2500), 2500)).toEqual([])
+  })
+  it('restarts the confirm timer when drift leaves READY_TOL... by landing', () => {
+    const r = new Run()
+    r.step(join({ local: withDrift(0) }), 0)
+    expect(kinds(r.step(join({ local: withDrift(501) }), 1000))).toEqual(['pause', 'seek'])
+  })
+  it('lands, plays and then confirms in_sync', () => {
+    const r = new Run()
+    r.step(join({ local: { paused: true, positionMs: 0 } }), 0) // T = 33000
+    const ready = { paused: true, positionMs: 33_000, bufferedAheadMs: 6000 }
+    expect(kinds(r.step(join({ serverNow: 22_000, local: ready }), 100))).toEqual(['playAt'])
+    const playing = (t: number) => join({ serverNow: 24_000 + t, local: { positionMs: 33_000 + t } })
+    expect(r.step(playing(0), 3000)).toEqual([])
+    expect(r.step(playing(1999), 4999)).toEqual([])
+    expect(kinds(r.step(playing(2000), 5000))).toEqual(['send'])
+  })
+  it('catch_up never sends in_sync or prompts', () => {
+    const r = new Run()
+    for (let t = 0; t < 20_000; t += 500) {
+      expect(r.step(input({ gate: 'catch_up', local: withDrift(1500) }), t)).toEqual([])
+    }
+    const r2 = new Run()
+    r2.step(input({ gate: 'catch_up', local: withDrift(3000) }), 0)
+    for (let t = 500; t < 20_000; t += 500) {
+      expect(kinds(r2.step(input({ gate: 'catch_up', local: withDrift(3000) }), t))).not.toContain('prompt')
+    }
+  })
+})
+
+describe('start residual', () => {
+  const playing = { positionMs: 30_000, paused: false }
+  const late = (ms: number) => input({ gate: 'normal', startResidualMs: ms, local: playing })
+  it('lands once more when the start was over START_TOL off, from a room start', () => {
+    const r = new Run()
+    const sched = room({ anchor: 5000 })
+    r.step(input({ room: sched, serverNow: 4000, local: { positionMs: 10_000, paused: true } }), 0)
+    const e = r.step(input({ room: sched, serverNow: 5800, startResidualMs: START_TOL + 1, local: { positionMs: 10_700, paused: false } }), 800)
+    expect(kinds(e)).toEqual(['pause', 'seek'])
+    expect(r.state.relanded).toBe(true)
+    expect(r.state.landing).not.toBeNull()
+  })
+  it('lands once more for a joining guest', () => {
+    const r = new Run()
+    const e = r.step(input({ gate: 'joining', startResidualMs: 150, local: playing }), 0)
+    expect(kinds(e)).toEqual(['pause', 'seek'])
+  })
+  it('does nothing when the residual is under START_TOL', () => {
+    const r = new Run()
+    expect(r.step(late(START_TOL), 0)).toEqual([])
+    expect(r.step(late(-60), 100)).toEqual([])
+    expect(r.state.landing).toBeNull()
+  })
+  it('re-lands when the local player is ahead by more than START_TOL', () => {
+    expect(kinds(new Run().step(late(-150), 0))).toEqual(['pause', 'seek'])
+  })
+  it('does not re-land a second time for the same landing', () => {
+    const r = new Run()
+    r.step(late(300), 0)
+    // the re-landing plays, then reports another large residual
+    const l = r.state.landing!
+    const at = { positionMs: l.targetMs, paused: true, bufferedAheadMs: 9000 }
+    expect(kinds(r.step(input({ serverNow: 21_000, local: at }), 100))).toEqual(['playAt'])
+    r.step(input({ serverNow: 21_000 + l.leadMs, startResidualMs: 400, local: playing }), 200)
+    expect(r.state.relanded).toBe(true)
+    expect(kinds(r.step(late(400), 300))).toEqual([])
+  })
+})

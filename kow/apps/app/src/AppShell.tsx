@@ -4,7 +4,8 @@ import { AccountMenu, BrowseIcon, SearchIcon, SettingsIcon, Shell, ShortcutsIcon
 import { loadAdmin } from './adminChunk'
 import { ChromeProvider } from './home/chrome'
 import { tokensChrome } from './home/TokensChrome'
-import { TopNav, WatchPartyButton } from './home/HomePage'
+import { TopNav } from './home/HomePage'
+import { LoungeWidget } from './lounge/LoungeWidget'
 import { LibraryTree } from './libraries/LibraryTree'
 
 /** The client's browse frame: the left side rail (Back to home, then Search, Browse with its libraries underneath and
@@ -59,7 +60,7 @@ function AppFrame({ children }: { children: ReactNode }) {
         brandHref="#/"
         brandLabel="Back to Home"
         middle={<TopNav current={current} />}
-        actions={<WatchPartyButton />}
+        actions={<LoungeWidget />}
         account={<AccountMenu navigate={(to) => void slideTo(navigate, to, 'fade')} onSettings={admin ? openSystem : undefined} />}
       >
         <InFrame.Provider value>{children}</InFrame.Provider>

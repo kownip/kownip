@@ -102,6 +102,12 @@ export function FormatModal({ format, clone, onClose, onSaved }: FormatModalProp
               />
             </FormRow>
 
+            <Checkbox
+              label="Include custom format when renaming"
+              checked={draft.includeInName ?? false}
+              onChange={(e) => change({ ...draft, includeInName: e.target.checked })}
+            />
+
             <FormRow label="Conditions" id={`${formId}-conditions`} hint={ruleText(draft)} error={listProblem}>
               <ul className="format-conditions" aria-label="Conditions">
                 {draft.conditions.map((condition, index) => {

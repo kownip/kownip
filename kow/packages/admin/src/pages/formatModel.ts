@@ -72,6 +72,8 @@ export const MAX_CONDITION_NAME = 100
 
 export interface Draft {
   name: string
+  /** Put the format's name in file names. Kept as moss sent it; the editor has no switch for it yet. */
+  includeInName?: boolean
   conditions: DraftCondition[]
 }
 
@@ -88,6 +90,7 @@ export const newDraft = (): Draft => ({ name: '', conditions: [newCondition('tit
 export function fromFormat(format: CustomFormat): Draft {
   return {
     name: format.name,
+    includeInName: format.include_in_name,
     conditions: format.conditions.map((c): DraftCondition => {
       const base = { key: nextKey++, type: c.type, value: '', min: '', max: '', negate: c.negate ?? false, required: c.required ?? false, name: c.name ?? '' }
       switch (c.type) {
@@ -133,7 +136,7 @@ export function toCondition(c: DraftCondition): FormatCondition {
   }
 }
 
-export const toInput = (draft: Draft): CustomFormatInput => ({ name: draft.name.trim(), conditions: draft.conditions.map(toCondition) })
+export const toInput = (draft: Draft): CustomFormatInput => ({ name: draft.name.trim(), include_in_name: draft.includeInName ?? false, conditions: draft.conditions.map(toCondition) })
 
 export const MAX_CONDITIONS = 40
 

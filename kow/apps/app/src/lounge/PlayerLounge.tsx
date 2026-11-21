@@ -1,0 +1,164 @@
+// What the room adds to the full player: who is here, what changed, the questions moss asks, and the waiting screen.
+import { useEffect, useRef, useState } from 'react'
+import { Avatar } from '@kow/shared'
+import { diffNotices, type Snapshot, findMe, isHostLike, markOf, MARK_LABEL, namesOf, promptQueue, joinNames, sameId, type PromptKind } from './roster'
+import type { Member } from './protocol'
+import { useLounge, type Lounge } from './useLounge'
+import './PlayerLounge.css'
+
+const SHOWN = 4
+const NOTICE_MS = 4000
+const DRIFT_COUNTDOWN_S = 5
+
+/** The members in a row: four faces, then "+N". A mark shows as a dot with the reason in the label. */
+export function MemberStrip({ members, room }: { members: Member[]; room: NonNullable<Lounge['room']> }) {
+  const shown = members.slice(0, SHOWN)
+  const more = members.length - shown.length
+  return (
+    <ul className="pl-members" aria-label="Members">
+      {shown.map((m) => {
+        const mark = markOf(m, room)
+        return (
+          <li key={String(m.id)} className="pl-member" data-mark={mark === 'sync' ? undefined : mark} title={`${m.name}${mark === 'sync' ? '' : `, ${MARK_LABEL[mark]}`}`}>
+            <Avatar name={m.name} />
+            <span className="pl-sr">{m.name}{mark === 'sync' ? '' : `, ${MARK_LABEL[mark]}`}</span>
+          </li>
+        )
+      })}
+      {more > 0 && <li className="pl-member pl-more" aria-label={`${more} more`}>+{more}</li>}
+    </ul>
+  )
+}
+
+/** One short line at a time for joins, leaves and play state, each gone after a few seconds. */
+function Notices() {
+  const lounge = useLounge()
+  const [line, setLine] = useState<string | null>(null)
+  const last = useRef<Snapshot>({ members: lounge?.members ?? [], room: lounge?.room ?? null })
+  const timer = useRef(0)
+  const members = lounge?.members
+  const room = lounge?.room ?? null
+  const memberId = lounge?.memberId ?? null
+  useEffect(() => {
+    if (!members) return
+    const lines = diffNotices(last.current, { members, room }, memberId)
+    last.current = { members, room }
+    if (!lines.length) return
+    setLine(lines.join(' · '))
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setLine(null), NOTICE_MS)
+  }, [members, room, memberId])
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  return line ? <div className="kow-glass kow-glass--toast pl-notice" data-material="toast" role="status">{line}</div> : null
+}
+
+function DriftPrompt({ lounge }: { lounge: Lounge }) {
+  const [left, setLeft] = useState(DRIFT_COUNTDOWN_S)
+  const answered = useRef(false)
+  useEffect(() => {
+    const t = window.setInterval(() => setLeft((n) => n - 1), 1000)
+    return () => window.clearInterval(t)
+  }, [])
+  useEffect(() => {
+    if (left <= 0 && !answered.current) { answered.current = true; lounge.answerPrompt('sync') }
+  }, [left, lounge])
+  const answer = (a: 'sync' | 'stay') => { answered.current = true; lounge.answerPrompt(a) }
+  const secs = Math.round(Math.abs(lounge.drift ?? 0) / 1000)
+  return (
+    <div className="kow-glass kow-glass--sheet pl-prompt" data-material="sheet" role="alertdialog" aria-label="You are out of sync">
+      <p>You are {secs} s {lounge.drift && lounge.drift < 0 ? 'ahead of' : 'behind'} the room.</p>
+      <div className="pl-prompt-row">
+        <button type="button" className="btn primary" onClick={() => answer('sync')}>Sync now ({Math.max(left, 0)})</button>
+        <button type="button" className="btn" onClick={() => answer('stay')}>Stay here</button>
+      </div>
+    </div>
+  )
+}
+
+function JoinPrompt({ lounge }: { lounge: Lounge }) {
+  const who = lounge.joinPrompt ?? []
+  const names = joinNames(who.map((m) => m.name))
+  return (
+    <div className="kow-glass kow-glass--sheet pl-prompt" data-material="sheet" role="alertdialog" aria-label="Someone joined">
+      <p>{names} joined the room.</p>
+      <div className="pl-prompt-row">
+        <button type="button" className="btn primary" onClick={() => { who.forEach((m) => lounge.send({ t: 'wait_for', member: m.id })); lounge.dismissJoinPrompt() }}>Wait for them</button>
+        <button type="button" className="btn" onClick={lounge.dismissJoinPrompt}>Keep playing</button>
+      </div>
+    </div>
+  )
+}
+
+function SharePrompt({ lounge }: { lounge: Lounge }) {
+  const p = lounge.sharePrompt!
+  const ids = p.users.map((u) => u.user_id)
+  const names = joinNames(p.users.map((u) => u.name))
+  const done = () => lounge.dismissSharePrompt()
+  if (p.kind === 'next') {
+    return (
+      <div className="kow-glass kow-glass--sheet pl-prompt" data-material="sheet" role="alertdialog" aria-label="Next episode">
+        <p>{names || 'Some members'} cannot see the next episode.</p>
+        <div className="pl-prompt-row">
+          {p.shareable && <button type="button" className="btn primary" onClick={() => { lounge.send({ t: 'next_decision', choice: 'share' }); done() }}>Share it</button>}
+          <button type="button" className="btn" onClick={() => { lounge.send({ t: 'next_decision', choice: 'without' }); done() }}>Go without them</button>
+          <button type="button" className="btn" onClick={() => { lounge.send({ t: 'next_decision', choice: 'stop' }); done() }}>Stop here</button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="kow-glass kow-glass--sheet pl-prompt" data-material="sheet" role="alertdialog" aria-label="Share this title">
+      <p>{names || 'Someone'} wants to join and cannot see this title.</p>
+      <div className="pl-prompt-row">
+        {p.shareable && <button type="button" className="btn primary" onClick={() => { ids.forEach((id) => lounge.send({ t: 'share_decision', user_id: id, allow: true })); done() }}>Share it</button>}
+        <button type="button" className="btn" onClick={() => { ids.forEach((id) => lounge.send({ t: 'share_decision', user_id: id, allow: false })); done() }}>Do not share</button>
+      </div>
+    </div>
+  )
+}
+
+/** Prompts one at a time. Share and join questions go to the host or acting host; the drift question goes to the person it is about. */
+export function PromptQueue({ lounge }: { lounge: Lounge }) {
+  const me = findMe(lounge.members, lounge.memberId)
+  const like = !!lounge.room && isHostLike(lounge.room, me)
+  const queue: PromptKind[] = promptQueue(lounge).filter((k) => k === 'drift' || like)
+  const first = queue[0]
+  if (first === 'share') return <SharePrompt lounge={lounge} />
+  if (first === 'join') return <JoinPrompt lounge={lounge} />
+  if (first === 'drift') return <DriftPrompt lounge={lounge} />
+  return null
+}
+
+/** Shown while the room waits: who it waits for, and a way for the host to go on. */
+function WaitingScreen({ lounge }: { lounge: Lounge }) {
+  const room = lounge.room!
+  const me = findMe(lounge.members, lounge.memberId)
+  const who = namesOf(room.waiting_on, lounge.members)
+  const self = room.waiting_on.some((id) => sameId(id, lounge.memberId))
+  return (
+    <div className="kow-glass kow-glass--sheet pl-waiting" data-material="sheet" role="status">
+      <p>{self ? 'The room is waiting for you.' : who.length ? `Waiting for ${joinNames(who)}…` : 'Waiting…'}</p>
+      {isHostLike(room, me) && !self && <button type="button" className="btn primary" onClick={() => lounge.send({ t: 'resume_now' })}>Resume now</button>}
+    </div>
+  )
+}
+
+/** Everything the room puts over the picture. Renders nothing when there is no room. */
+export function PlayerLounge() {
+  const lounge = useLounge()
+  if (!lounge) return null
+  if (lounge.pending) return <div className="kow-glass kow-glass--sheet pl-waiting" data-material="sheet" role="status"><p>Waiting for the host to share this title with you.</p></div>
+  if (!lounge.room) return null
+  return (
+    <>
+      <Notices />
+      {lounge.room.phase === 'waiting' && <WaitingScreen lounge={lounge} />}
+      <PromptQueue lounge={lounge} />
+      {(lounge.mutedFallback || lounge.cannotSync) && (
+        <button type="button" className="kow-glass kow-glass--toast pl-tap" data-material="toast" onClick={lounge.userGesture}>
+          {lounge.cannotSync ? 'Tap to sync with the room' : 'Tap to unmute'}
+        </button>
+      )}
+    </>
+  )
+}

@@ -65,6 +65,15 @@ key and where the value comes from on the left, and the control on the right (un
 - These preferences live in this browser only: `localStorage` under `kow.prefs`, handled by
   `packages/admin/src/prefs.ts`; the Advanced switch is under `kow.settings.advanced`.
 
+### Time and schedule inputs
+
+- A `duration` setting uses `DurationInput` (a whole number and a unit). A `schedule` setting, and a
+  library's scan schedule, use `ScheduleInput` (`components/`): a preset menu, or custom text that is a
+  duration (`6h`), a 5-field cron line or an alias (`@daily`).
+- `ScheduleInput` sends each text to `POST /api/v1/admin/schedules/check`. A bad text shows moss's
+  message under the field and is not saved; a good cron text shows the next runs in the server time
+  zone. Pass `allowManual` where `manual` (no automatic run) is an answer.
+
 ## Acquisition
 
 `packages/admin/src/pages/Acquisition.tsx` (route `/acquisition`) sets the rules moss uses to pick a release.
@@ -416,6 +425,19 @@ If a page needs a value that is not a token, add the token and document it in `T
 - Menus open in a portal and flip upward near the bottom edge.
 - Keyboard: toolbar buttons, menus (arrows, Home, End, Escape) and rows all work.
 - Every icon-only control has an accessible name.
+
+## The Lounge widget
+
+`LoungeWidget` sits in the Shell `actions` slot (and the Home top bar). Not in a room it lists rooms (a locked room asks for
+its code in place), takes a code, and says "Start a room from a title's page." In a room it shows the name, title, state
+line, members with marks, the code (Copy), Invite, Open player and Leave (a host is told who takes over). Settings are
+read-only unless the user is the host or acting host. On a phone the panel is a bottom sheet. Tests: `LoungeWidget.test.tsx`.
+
+In the player (`PlayerLounge.tsx`): a member strip in the head (four faces, "+N", a dot for a mark), short notices, one prompt at a
+time (share, join, then drift; the drift prompt counts down from 5 s and answers sync), a waiting screen that names who the room waits
+for ("Resume now" for the host), and play, skip and seek off for guests when control is host-only. The title page has
+"Start a Lounge Room" (a name, then create). `#/lounge/:code` previews a room and joins on one tap (`JoinPage`). A member of
+a room this page has not entered sees a "Resume Lounge Room" card. Invite lists people from `/lounges/{id}/invitable` (no access is marked; sharing asks first). Notices name who paused, resumed or skipped (`changed_by`), and stay silent for your own change. The library edit drawer has the switch "Allow sharing in Lounge Rooms" (`lounge_sharing`, sent only when changed).
 
 ## Checking a page
 

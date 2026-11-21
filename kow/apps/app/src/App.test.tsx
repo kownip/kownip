@@ -123,7 +123,7 @@ test('Escape in the app shell follows Back to Home', async () => {
 test('the series hero folds to the title and facts while keeping the selected season', async () => {
   moss({ 'GET /api/v1/auth/me': () => json(200, viewer) })
   vi.stubGlobal('scrollTo', vi.fn())
-  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })))
+  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })))
   renderAt('/title/t1')
   const collapse = await screen.findByRole('button', { name: 'Collapse hero' })
   expect(collapse.closest('.hero-actions')).toBeInTheDocument()
