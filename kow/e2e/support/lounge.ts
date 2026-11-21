@@ -47,6 +47,7 @@ export async function startRoom(host: Peer, movie: Movie): Promise<{ id: string;
 
 export async function waitForPlayer(page: Page): Promise<void> {
   await expect.poll(() => readPosition(page).then((r) => r !== null), { timeout: 30_000, message: 'the player opens' }).toBe(true)
+  await expect(page.locator('.pl[data-failed]'), 'the player reports a playback error').toHaveCount(0, { timeout: 4000 })
 }
 
 /** The clock needs about five pings before the driver sends ready; measure after this. */
@@ -60,11 +61,11 @@ export async function joinByCode(guest: Peer, code: string): Promise<void> {
 }
 
 /** The guest picks the room from the Lounge Rooms list on the home page. */
-export async function joinFromList(guest: Peer): Promise<void> {
+export async function joinFromList(guest: Peer, host: Peer): Promise<void> {
   const { page } = guest
   await page.goto(appUrl('/'))
   await page.getByRole('button', { name: /^Lounge Rooms?/ }).first().click()
-  await page.locator('.lg-room').first().click()
+  await page.locator('.lg-room').filter({ hasText: host.user.username }).click()
   await waitForPlayer(page)
 }
 
@@ -78,12 +79,24 @@ export async function openWidget(page: Page): Promise<void> {
   await page.getByRole('button', { name: /^Lounge Room/ }).first().click()
 }
 
-/** The host sets "Control" in the room settings. */
+/** The host sets "Control" in the room settings. The control reads pointer gestures, so a real mouse click is used. */
 export async function setControl(page: Page, who: 'Everyone' | 'Host only'): Promise<void> {
   await openWidget(page)
   await page.getByRole('button', { name: 'Settings' }).first().click()
-  await page.getByRole('radio', { name: who }).check({ force: true })
+  const settings = page.getByRole('region', { name: 'Room settings' })
+  const box = await settings.getByText(who, { exact: true }).boundingBox()
+  if (!box) throw new Error(`no "${who}" option`)
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await expect(settings.locator(`input[type=radio][value=${who === 'Host only' ? 'host' : 'everyone'}]`)).toBeChecked()
   await page.keyboard.press('Escape')
+}
+
+/** Presses a player button and returns the time of the click (the controls are revealed first, so that wait is not counted). */
+export async function pressAt(page: Page, name: string): Promise<number> {
+  await reveal(page)
+  const at = Date.now()
+  await page.getByRole('button', { name, exact: true }).click()
+  return at
 }
 
 /** A host and a guest in one room, both with the player open and the clocks settled. */

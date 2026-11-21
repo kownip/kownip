@@ -43,7 +43,8 @@ plays in sync. The cases are in `join`, `sync`, `control`, `membership`, `resume
 
 One-time setup:
 
-- `npx playwright install firefox chromium` (the system Chrome is used when the bundled Chromium is missing).
+- `npx playwright install firefox`. Chromium runs as the system Chrome when it is installed, because the bundled
+  Chromium cannot play H.264 or HEVC. Without Chrome, run `npx playwright install chromium` too.
 - Build moss: `cargo build -p moss --bin moss` in `../moss`.
 
 The global setup copies the moss data folder (like `./dev clean`; the original is never touched), starts moss
@@ -56,7 +57,7 @@ users through the admin API. The teardown stops both and deletes the copy. Logs 
 | `E2E_DATA_SRC` | the `.data` folder above this repo (it holds `moss.db`) |
 | `E2E_MOVIE` | `The Biggest Little Farm: The Return` (found through the search API) |
 | `E2E_ADMIN_USER`, `E2E_ADMIN_PASSWORD` | `admin`, `password12341234` |
-| `E2E_CHROMIUM_CHANNEL` | bundled Chromium, else `chrome` |
+| `E2E_CHROMIUM_CHANNEL` | `chrome` when installed, else bundled Chromium |
 
 Run one area or one browser with `npm run e2e -- sync --project=firefox`. Sync results are only
 meaningful on a quiet machine: close other browsers and test runs first.

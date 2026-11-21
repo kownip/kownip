@@ -2,8 +2,10 @@
 import { existsSync } from 'node:fs'
 import { chromium, defineConfig } from '@playwright/test'
 
-// Bundled Chromium when it is installed, else the system Chrome. E2E_CHROMIUM_CHANNEL forces a channel.
-const channel = process.env.E2E_CHROMIUM_CHANNEL ?? (existsSync(chromium.executablePath()) ? undefined : 'chrome')
+// The system Chrome when it is installed: the bundled Chromium has no H.264 or HEVC, so moss cannot serve it the
+// test movie (it answers "cannot_play"). Without Chrome, the bundled Chromium. E2E_CHROMIUM_CHANNEL forces a channel.
+const CHROME_PATHS = ['/Applications/Google Chrome.app', '/opt/google/chrome/chrome', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe']
+const channel = process.env.E2E_CHROMIUM_CHANNEL ?? (CHROME_PATHS.some((p) => existsSync(p)) || !existsSync(chromium.executablePath()) ? 'chrome' : undefined)
 
 export default defineConfig({
   testDir: './e2e',

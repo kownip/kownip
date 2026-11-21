@@ -1,7 +1,7 @@
 import { expect, test } from './fixtures'
 import { diffMs, readPair, readPosition } from './support/measure'
-import { press, roomOfTwo, seekTo } from './support/lounge'
-import { expectInSync, playAndMeasure } from './support/sync'
+import { press, pressAt, roomOfTwo, seekTo } from './support/lounge'
+import { expectInSync, noteRelands, playAndMeasure } from './support/sync'
 
 test('play: host and guest stay within 40 ms (median over 20 s)', async ({ peer, movie }, info) => {
   const host = await peer()
@@ -9,6 +9,7 @@ test('play: host and guest stay within 40 ms (median over 20 s)', async ({ peer,
   await roomOfTwo(host, guest, movie)
   const result = await playAndMeasure(host, guest, info)
   await expectInSync(host, guest, result)
+  await noteRelands(host, guest, result, info)
 })
 
 test('pause: the guest pauses at once, on the same frame', async ({ peer, movie }) => {
@@ -18,8 +19,7 @@ test('pause: the guest pauses at once, on the same frame', async ({ peer, movie 
   await press(host.page, 'Play')
   await host.page.waitForTimeout(5000)
   await guest.page.evaluate(`(() => { window.__pausedAt = null; document.querySelector('video').addEventListener('pause', () => { window.__pausedAt = Date.now() }, { once: true }) })()`)
-  const clickedAt = Date.now()
-  await press(host.page, 'Pause')
+  const clickedAt = await pressAt(host.page, 'Pause')
   await expect.poll(() => guest.page.evaluate<number | null>('window.__pausedAt'), { timeout: 3000 }).not.toBeNull()
   const latency = (await guest.page.evaluate<number>('window.__pausedAt')) - clickedAt
   expect(latency, 'ms from the host click to the guest pausing').toBeLessThanOrEqual(500)

@@ -20,7 +20,7 @@ test('join from the room list on the home page', async ({ peer, movie }) => {
   const host = await peer()
   const guest = await peer()
   const room = await startRoom(host, movie)
-  await joinFromList(guest)
+  await joinFromList(guest, host)
   await expect.poll(() => strip(host.page)).toHaveLength(2)
   const mine = await guest.context.request.get(`${new URL(guest.page.url()).origin}/api/v1/lounges/current`)
   expect(((await mine.json()) as { id: string }).id).toBe(room.id)

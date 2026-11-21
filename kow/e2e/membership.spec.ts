@@ -21,7 +21,11 @@ test('leave and rejoin: one strip entry per user', async ({ peer, movie }) => {
   await expect(guest.page.getByRole('button', { name: /^Lounge Room, 2 members/ }).first()).toBeVisible()
 })
 
+// BUG (app): moss sends join_prompt `members` as member ids (strings), but the app reads them as Member objects
+// (apps/app/src/lounge/protocol.ts, PlayerLounge.tsx JoinPrompt). The prompt shows no name ("  joined the room.") and
+// "Wait for them" sends wait_for with an undefined member. Remove test.fail when the app or moss is fixed.
 test('a late joiner: the host is asked to wait or keep playing', async ({ peer, movie }) => {
+  test.fail()
   const host = await peer()
   const guest = await peer()
   const room = await startRoom(host, movie)

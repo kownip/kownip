@@ -46,8 +46,10 @@ export const test = base.extend<Fixtures, Workers>({
       const allowed = mode === 'allowed'
       const browser = await browserType.launch({
         ...launchOptions,
+        // --disable-audio-output: with a real output device that is asleep (a monitor over HDMI) Chrome's media clock
+        // stalls and the video never advances. A null sink keeps the clock running.
         args: [...(launchOptions.args ?? []), ...(browserType.name() === 'chromium'
-          ? ['--mute-audio', `--autoplay-policy=${allowed ? 'no-user-gesture-required' : 'document-user-activation-required'}`] : [])],
+          ? ['--mute-audio', '--disable-audio-output', `--autoplay-policy=${allowed ? 'no-user-gesture-required' : 'document-user-activation-required'}`] : [])],
         firefoxUserPrefs: browserType.name() === 'firefox'
           ? { 'media.autoplay.default': allowed ? 0 : 5, 'media.autoplay.blocking_policy': allowed ? 0 : 2, 'media.volume_scale': '0.0' }
           : undefined,
@@ -67,6 +69,11 @@ export const test = base.extend<Fixtures, Workers>({
       await signIn(context, user!)
       return { user: user!, context, page: await context.newPage() }
     })
+    // End the rooms (only a host can), so the next test's room list holds nothing else.
+    for (const c of contexts) {
+      const cur = await c.request.get(`${servers().mossUrl}/api/v1/lounges/current`).catch(() => null)
+      if (cur?.ok()) await c.request.delete(`${servers().mossUrl}/api/v1/lounges/${((await cur.json()) as { id: string }).id}`).catch(() => null)
+    }
     for (const c of contexts) await c.close().catch(() => {})
     for (const b of browsers.values()) await b.close().catch(() => {})
   },

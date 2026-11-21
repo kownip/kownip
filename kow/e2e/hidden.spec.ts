@@ -2,7 +2,7 @@
 // hidden document is emulated: visibilityState "hidden", no animation frames and no video frame callbacks.)
 import { expect, test } from './fixtures'
 import { roomOfTwo } from './support/lounge'
-import { expectInSync, playAndMeasure } from './support/sync'
+import { expectInSync, noteRelands, playAndMeasure } from './support/sync'
 
 test('a hidden guest tab stays in sync', async ({ peer, movie }, info) => {
   const host = await peer()
@@ -11,4 +11,5 @@ test('a hidden guest tab stays in sync', async ({ peer, movie }, info) => {
   await roomOfTwo(host, guest, movie)
   const result = await playAndMeasure(host, guest, info)
   await expectInSync(host, guest, result)
+  await noteRelands(host, guest, result, info)
 })
