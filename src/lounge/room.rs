@@ -424,6 +424,8 @@ pub enum Command {
     },
     /// The sender's user leaves the room.
     Leave,
+    /// The host ends the room.
+    End,
     /// Drift telemetry. The actor reads it; the room ignores it.
     Report {
         /// The sender's position in ms.
@@ -518,6 +520,11 @@ pub enum Event {
         user_id: UserId,
         /// Whether they have their own access now.
         own_access: bool,
+    },
+    /// A user's account was deleted: they leave as on Leave.
+    UserDeleted {
+        /// The user.
+        user_id: UserId,
     },
     /// The library no longer allows sharing.
     SharingDisabled,
@@ -883,6 +890,7 @@ impl Room {
                 user_id,
                 own_access,
             } => self.access_changed(now, &user_id, own_access),
+            Event::UserDeleted { user_id } => self.user_leaves(now, &user_id),
             Event::SharingDisabled => self.sharing_disabled(now),
             Event::FileGone => self.end_room("file_gone"),
             Event::Disconnect { member } => self.disconnect(now, &member),
@@ -933,6 +941,7 @@ impl Room {
                     Command::Transfer { member: target } => self.transfer(&member, &target),
                     Command::Kick { member: target } => self.kick(now, &member, &target),
                     Command::Leave => self.leave(now, &member),
+                    Command::End => self.end(&member),
                     Command::RejoinGate => {
                         if let Some(m) = self.members.get_mut(&member) {
                             if m.gate == Gate::CatchUp {
@@ -1602,6 +1611,20 @@ impl Room {
         let Some(user) = self.members.get(sender).map(|m| m.user_id.clone()) else {
             return Vec::new();
         };
+        self.user_leaves(now, &user)
+    }
+
+    /// The host ends the room. The acting host cannot.
+    fn end(&mut self, sender: &str) -> Vec<Out> {
+        if !self.is_host_user(sender) || self.acting_host.as_deref() == Some(sender) {
+            return Self::error(sender, "not_allowed");
+        }
+        self.end_room("host_ended")
+    }
+
+    /// A user's members go, as on Leave: a host passes the role on.
+    fn user_leaves(&mut self, now: Timestamp, user: &str) -> Vec<Out> {
+        let user = user.to_string();
         if user != self.host {
             self.remove_user(now, &user);
             return Vec::new();

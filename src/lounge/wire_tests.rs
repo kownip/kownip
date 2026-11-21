@@ -149,6 +149,7 @@ fn every_client_message_maps_to_its_command() {
             Command::TransferActing { member: "m".into() },
         ),
         (json!({"t":"leave"}), Command::Leave),
+        (json!({"t":"end"}), Command::End),
     ];
     for (frame, expected) in cases {
         assert_eq!(command(frame.clone()), expected, "{frame}");
@@ -409,7 +410,7 @@ fn room_events_become_frames() {
 // `wire_examples.json` holds one frame per message type. kow keeps a copy and
 // checks its own types and builders against it, so both sides test one format.
 
-const CLIENT_TYPES: [&str; 27] = [
+const CLIENT_TYPES: [&str; 28] = [
     "hello",
     "ping",
     "play",
@@ -436,6 +437,7 @@ const CLIENT_TYPES: [&str; 27] = [
     "transfer",
     "transfer_acting",
     "leave",
+    "end",
     "set_settings",
 ];
 

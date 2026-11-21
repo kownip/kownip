@@ -45,6 +45,7 @@ impl Handler {
 
     /// Registers the user admin endpoints on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
+        // When user deletion exists, call lounges to send Event::UserDeleted for that user.
         let handler = Arc::new(self);
         let h = Arc::clone(&handler);
         add(

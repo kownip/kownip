@@ -455,6 +455,8 @@ pub enum ClientMsg {
     },
     /// Leave the room.
     Leave {},
+    /// End the room (host only).
+    End {},
     /// Change settings (every field optional).
     SetSettings {
         /// New name.
@@ -533,6 +535,7 @@ impl ClientMsg {
             ClientMsg::Transfer { member } => Command::Transfer { member },
             ClientMsg::TransferActing { member } => Command::TransferActing { member },
             ClientMsg::Leave {} => Command::Leave,
+            ClientMsg::End {} => Command::End,
             ClientMsg::SetSettings {
                 name,
                 control,

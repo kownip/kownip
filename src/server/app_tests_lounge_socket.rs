@@ -672,10 +672,10 @@ async fn every_client_example_frame_is_accepted_by_a_live_room() {
         )
     );
 
-    // `hello` was the first frame; `leave` would end the test's room.
+    // `hello` was the first frame; `leave` and `end` would end the test's room.
     let names: Vec<&String> = client
         .keys()
-        .filter(|k| !matches!(k.as_str(), "hello" | "leave"))
+        .filter(|k| !matches!(k.as_str(), "hello" | "leave" | "end"))
         .collect();
     for chunk in names.chunks(15) {
         for name in chunk {
@@ -780,4 +780,18 @@ async fn a_reconnect_gets_a_fresh_welcome_and_joins_through_joining() {
         }
     }
     panic!("the guest never came back");
+}
+
+#[tokio::test]
+async fn end_closes_the_room_for_every_member_and_a_guest_cannot_send_it() {
+    let fx = fixture().await;
+    let (mut host, _) = fx.host().await;
+    let mut guest = dial(fx.addr, &fx.room, &fx.guest_token).await;
+    hello(&mut guest, "phone").await;
+    recv_t(&mut guest, "welcome").await;
+    send(&mut guest, json!({"t":"end"})).await;
+    assert_eq!(recv_t(&mut guest, "error").await["code"], "not_allowed");
+    send(&mut host, json!({"t":"end"})).await;
+    assert_eq!(recv_t(&mut guest, "ended").await["reason"], "host_ended");
+    assert_eq!(recv(&mut guest).await, Value::Null, "then it closes");
 }

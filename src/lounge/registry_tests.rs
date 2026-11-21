@@ -504,3 +504,22 @@ async fn the_minute_sweep_catches_an_access_change_that_sent_no_notice() {
     .await;
     reg.shutdown().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn end_tells_every_member_and_deletes_the_room() {
+    let fx = fixture();
+    let room = make(&fx, "u1").await;
+    let host = room.connect(req("a", "u1")).await.expect("host");
+    let mut guest = room.connect(req("b", "u2")).await.expect("guest");
+    settle().await;
+    host.send(Command::End).await;
+    let reason = expect(&mut guest, |e| match e {
+        ServerEvent::Ended(reason) => Some(*reason),
+        _ => None,
+    })
+    .await;
+    assert_eq!(reason, "host_ended");
+    settle().await;
+    assert!(fx.store.load_all().await.expect("load").is_empty());
+    assert!(fx.reg.by_id(room.id()).is_none());
+}

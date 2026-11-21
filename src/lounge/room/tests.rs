@@ -2691,3 +2691,80 @@ fn a_member_left_alone_with_an_absent_host_is_the_acting_host() {
     assert_eq!(sim.acting().as_deref(), Some("b"));
     assert_eq!(states(&sim.seek("b", 1_000)), 1);
 }
+
+#[test]
+fn only_the_host_ends_the_room() {
+    let mut sim = host_room(Control::Host);
+    for member in ["b", "c"] {
+        let outs = sim.cmd(member, Command::End);
+        assert!(matches!(
+            outs.as_slice(),
+            [Out::Error {
+                code: "not_allowed",
+                ..
+            }]
+        ));
+        assert_ne!(sim.snap().phase, Phase::Ended);
+    }
+    // The acting host is a member of another user: refused too.
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    let outs = sim.cmd("b", Command::End);
+    assert!(matches!(
+        outs.as_slice(),
+        [Out::Error {
+            code: "not_allowed",
+            ..
+        }]
+    ));
+    assert_ne!(sim.snap().phase, Phase::Ended);
+}
+
+#[test]
+fn the_host_ends_the_room_for_everyone() {
+    let mut sim = host_room(Control::Everyone);
+    let outs = sim.cmd("a", Command::End);
+    assert!(outs.contains(&Out::Ended {
+        reason: "host_ended"
+    }));
+    assert_eq!(sim.snap().phase, Phase::Ended);
+}
+
+#[test]
+fn a_deleted_host_account_passes_the_role_on_as_leave_does() {
+    let mut sim = host_room(Control::Host);
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    let outs = sim.event(Event::UserDeleted {
+        user_id: "u-host".into(),
+    });
+    assert_eq!(states(&outs), 1);
+    let s = sim.snap();
+    assert_eq!(s.host, "b");
+    assert_eq!(s.acting_host, None);
+    assert!(sim.room.member("a").is_none());
+
+    // No acting host: the member who joined first.
+    let mut sim = host_room(Control::Host);
+    sim.event(Event::UserDeleted {
+        user_id: "u-host".into(),
+    });
+    assert_eq!(sim.snap().host, "b");
+
+    // A deleted member who is not the host just goes.
+    sim.event(Event::UserDeleted {
+        user_id: "c".into(),
+    });
+    assert!(sim.room.member("c").is_none());
+    assert_eq!(sim.snap().host, "b");
+
+    // Nobody left to take over: the room ends.
+    let outs = sim.event(Event::UserDeleted {
+        user_id: "b".into(),
+    });
+    assert!(outs.contains(&Out::Ended { reason: "no_host" }));
+}
