@@ -1,7 +1,7 @@
 // Binds the sync controller to one video element and one lounge socket.
 // The driver is the only code that changes play state or position inside a room.
 import type { Clock } from './clock'
-import { initialState, step, type Effect, type LocalPlayer, type State } from './controller'
+import { START_TOL, initialState, step, type Effect, type LocalPlayer, type State } from './controller'
 import type { ClientMsg, GateState, Id, Member, Room, ServerMsg } from './protocol'
 import { mediaFailure } from '../player/mediaError'
 import { seekTo } from '../player/time'
@@ -98,6 +98,7 @@ export class Driver implements EventListenerObject {
     frameAt: number | null
   } | null = null
   private startResidual: number | undefined
+  private warm = false // an earlier start on this element is behind us
   private loadedOnce = false
   private restartSent = false
   private stallSince: number | null = null
@@ -328,6 +329,7 @@ export class Driver implements EventListenerObject {
     this.el = el
     this.loadedOnce = false
     this.restartSent = false
+    this.warm = false
     this.samples = []
     if (el) {
       for (const t of EVENTS) el.addEventListener(t, this)
@@ -425,15 +427,18 @@ export class Driver implements EventListenerObject {
     const expected = c.positionMs + (this.clock.serverNow() - c.serverMs)
     const residual = expected - this.position(el)
     this.startCheck = null
-    this.playDelay.add(Math.min(MAX_PLAY_DELAY, Math.max(0, c.leadMs + residual)))
+    // The first start on an element is cold (decoder set-up, not repeated after a pause or seek), so a
+    // large error there says little about the next start: the re-land's own start is the one to learn from.
+    if (this.warm || Math.abs(residual) <= START_TOL) {
+      this.playDelay.add(Math.min(MAX_PLAY_DELAY, Math.max(0, c.leadMs + residual)))
+    }
+    this.warm = true
     this.startResidual = residual
   }
 
-  // A pause or seek ends the check; the first-frame delay is still a fair measure.
+  // A pause or seek ends the check: the start no longer says anything about the play delay.
   private dropStart(): void {
-    const c = this.startCheck
     this.startCheck = null
-    if (c && c.frameDelay !== null) this.playDelay.add(c.frameDelay)
   }
 
   // Stalls

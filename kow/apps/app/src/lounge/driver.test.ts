@@ -191,8 +191,9 @@ describe('Driver start error', () => {
 
   it('learns the real start error: the next playAt calls play() earlier', () => {
     const anchor = start([200])
-    vi.advanceTimersByTime(2000 + 5000)
+    vi.advanceTimersByTime(2000 + 20_000) // the cold start, its re-land, and the warm start that is learned from
     expect(vid.playCalls[0]! - anchor).toBeGreaterThanOrEqual(-5)
+    expect(vid.play).toHaveBeenCalledTimes(2)
     expect(driver.playDelayMs).toBeGreaterThan(150)
     expect(driver.playDelayMs).toBeLessThan(260)
     state(room({ rev: 5, phase: 'paused', position_ms: 10_000 }))
