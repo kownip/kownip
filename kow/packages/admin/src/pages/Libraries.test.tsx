@@ -1697,5 +1697,5 @@ test('the Lounge sharing switch saves lounge_sharing, and a rename alone leaves 
   fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(true))
   const patch = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PATCH')
-  expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ name: 'Films', scan_interval_s: 21600, auto_metadata: true, lounge_sharing: true })
+  expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ name: 'Films', scan_schedule: '6h', auto_metadata: true, lounge_sharing: true })
 })
