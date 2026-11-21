@@ -108,3 +108,13 @@ Plan: `../moss/docs/lounge-rooms.md` (local only). L1 to L9 are merged. One part
   median is 40 ms or less over 20 s from Play. Pause, seek, host-only controls, and leave and rejoin all pass. On a
   real iPhone (iOS Safari), join by code, then play, pause and seek follow the host, and "Tap to unmute" works.
   Record the numbers here or in the plan, then delete this item.
+- [ ] **L10. Lounge Rooms browser suite** (`e2e/`, Playwright, `npm run e2e`; not part of `npm test`). Replaces the
+  throwaway scripts in `/tmp/lounge-e2e`. A setup script starts moss with throwaway data (like `./dev clean`) and kow
+  dev on free ports, and creates the test users through the admin API. Two browser contexts per test (host and
+  guest), positions read through `timelineOffsetMs`. Cases: start a room and join by code (the player opens); join
+  from the room list; sync (median |host−guest| ≤ 40 ms over 20 s); pause; seek; host-only controls and settings
+  apply; leave and rejoin (one strip entry per user); the resume card after a reload; the late-joiner prompt; blocked
+  autoplay (Chrome); a hidden guest tab; no sideways overflow at 390 px on home, title, join and player pages.
+  Projects: Chromium for all cases, Firefox for the sync cases. Gate: `npm run e2e` passes 3 runs in a row on macOS;
+  each case fails when its fix is reverted (spot check: the join-by-code fix `bbbcd9a` and the flat `set_settings`
+  fix); README section on how to run it; lint and typecheck.
