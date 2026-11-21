@@ -2,8 +2,8 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { LoungeContext, type Lounge } from './useLounge'
 import { MemberStrip, PlayerLounge, PromptQueue } from './PlayerLounge'
-import { diffNotices, promptQueue } from './roster'
-import { makeLounge, makeMember, makeRoom } from './testing'
+import { diffNotices, promptQueue, resolveJoinPrompt } from './roster'
+import { expectWire, makeLounge, makeMember, makeRoom } from './testing'
 
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
@@ -31,7 +31,7 @@ test('a guest sees the drift prompt but not the host questions', () => {
 
 test('join prompt: wait for them, or keep playing', () => {
   const l = room({ joinPrompt: [sam] })
-  l.send = vi.fn()
+  l.send = vi.fn(expectWire)
   l.dismissJoinPrompt = vi.fn()
   render(<PromptQueue lounge={l} />)
   fireEvent.click(screen.getByRole('button', { name: 'Wait for them' }))
@@ -43,7 +43,7 @@ test('join prompt: wait for them, or keep playing', () => {
 
 test('share prompt for a join: share or do not share', () => {
   const l = room({ sharePrompt: { t: 'share_prompt', kind: 'join', users: [{ user_id: 'u9', name: 'Kim' }], item_id: 'm1', shareable: true } })
-  l.send = vi.fn()
+  l.send = vi.fn(expectWire)
   l.dismissSharePrompt = vi.fn()
   render(<PromptQueue lounge={l} />)
   expect(screen.getByText(/Kim wants to join/)).toBeTruthy()
@@ -54,7 +54,7 @@ test('share prompt for a join: share or do not share', () => {
 
 test('share prompt for the next episode: share, go without, or stop', () => {
   const l = room({ sharePrompt: { t: 'share_prompt', kind: 'next', users: [{ user_id: 'u9', name: 'Kim' }], item_id: 'm2', shareable: true } })
-  l.send = vi.fn()
+  l.send = vi.fn(expectWire)
   render(<PromptQueue lounge={l} />)
   fireEvent.click(screen.getByRole('button', { name: 'Go without them' }))
   expect(l.send).toHaveBeenCalledWith({ t: 'next_decision', choice: 'without' })
@@ -95,7 +95,7 @@ test('the drift prompt: stay here answers stay and stops the countdown', () => {
 
 test('waiting screen names who the room waits for; the host can resume now', () => {
   const l = room({}, { phase: 'waiting', waiting_on: ['u2:d2'] })
-  l.send = vi.fn()
+  l.send = vi.fn(expectWire)
   show(l)
   expect(screen.getByText('Waiting for Sam…')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Resume now' }))
@@ -171,4 +171,11 @@ test('a notice shows for a few seconds', () => {
   expect(screen.getByText('Kim joined')).toBeTruthy()
   act(() => { vi.advanceTimersByTime(4100) })
   expect(screen.queryByText('Kim joined')).toBeNull()
+})
+
+test('join prompt: moss names members by id, and an empty list withdraws it', () => {
+  const members = [makeMember(), makeMember({ id: 'u3:d3', user_id: 'u3', name: 'Kim' })]
+  expect(resolveJoinPrompt(['u3:d3'], members)?.map((m) => m.name)).toEqual(['Kim'])
+  expect(resolveJoinPrompt([], members)).toBeNull()
+  expect(resolveJoinPrompt(['gone'], members)).toBeNull()
 })

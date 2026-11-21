@@ -142,3 +142,9 @@ export function promptQueue(l: { sharePrompt: unknown; joinPrompt: unknown; drif
   if (l.drift !== null) q.push('drift')
   return q
 }
+
+/** The members a `join_prompt` names, in list order. No one left (the prompt was withdrawn): null. */
+export function resolveJoinPrompt(ids: Id[], members: Member[]): Member[] | null {
+  const named = members.filter((m) => ids.some((id) => String(id) === String(m.id)))
+  return named.length > 0 ? named : null
+}

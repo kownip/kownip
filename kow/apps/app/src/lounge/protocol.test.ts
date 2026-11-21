@@ -24,7 +24,8 @@ describe('parseServer', () => {
     expect(p({ t: 'members', members: [member] })?.t).toBe('members')
     expect(p({ t: 'resync' })?.t).toBe('resync')
     expect(p({ t: 'error', code: 'not_allowed' })?.t).toBe('error')
-    expect(p({ t: 'join_prompt', members: [member] })?.t).toBe('join_prompt')
+    expect(p({ t: 'join_prompt', members: ['u3:d3'] })?.t).toBe('join_prompt')
+    expect(p({ t: 'join_prompt', members: [] })?.t).toBe('join_prompt')
     expect(
       p({ t: 'share_prompt', kind: 'join', users: [{ user_id: 'u9', name: 'Kim' }], item_id: 1, shareable: true })?.t,
     ).toBe('share_prompt')
@@ -44,6 +45,7 @@ describe('parseServer', () => {
     expect(p({ t: 'pong', c0: 'a', s1: 2, s2: 3 })).toBeNull()
     expect(p({ t: 'state', room: null })).toBeNull()
     expect(p({ t: 'members', members: [{ id: 1, gate: 'bad' }] })).toBeNull()
+    expect(p({ t: 'join_prompt', members: [member] })).toBeNull() // moss sends member ids
     expect(p({ t: 'error' })).toBeNull()
     expect(p({ t: 'share_prompt', kind: 'x', users: [], item_id: 1, shareable: true })).toBeNull()
     expect(p({ t: 'share_prompt', kind: 'join', users: [{ id: 'u9' }], item_id: 1, shareable: true })).toBeNull()

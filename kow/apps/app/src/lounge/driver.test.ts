@@ -4,6 +4,7 @@ import { Driver, type DriverSocket } from './driver'
 import { createLoungeTransport } from './loungeTransport'
 import type { ClientMsg, Member, Room } from './protocol'
 import { registerTimelineOffset } from '../player/timelineOffset'
+import { expectWire } from './testing'
 
 class FakeVideo extends EventTarget {
   paused = true
@@ -31,7 +32,7 @@ class FakeVideo extends EventTarget {
 class FakeSocket implements DriverSocket {
   sent: ClientMsg[] = []
   refreshes = 0
-  send(m: ClientMsg) { this.sent.push(m); return true }
+  send(m: ClientMsg) { expectWire(m); this.sent.push(m); return true }
   refreshClock() { this.refreshes++ }
   of(t: string) { return this.sent.filter((m) => m.t === t) }
 }

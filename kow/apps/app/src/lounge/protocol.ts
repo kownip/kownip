@@ -83,7 +83,7 @@ export type ServerMsg =
   | { t: 'members'; members: Member[] }
   | { t: 'resync' }
   | { t: 'error'; code: string }
-  | { t: 'join_prompt'; members: Member[] }
+  | { t: 'join_prompt'; members: Id[] } // member ids; an empty list withdraws the prompt
   | {
       t: 'share_prompt'
       kind: 'join' | 'next'
@@ -94,6 +94,14 @@ export type ServerMsg =
   | { t: 'pending'; reason: string }
   | { t: 'removed'; reason: string }
   | { t: 'ended'; reason: string }
+
+/** The first frame of every connection. kow has no speed correction in v1, so `rate` is false. */
+export const helloFrame = (deviceId: string): Extract<ClientMsg, { t: 'hello' }> => ({
+  t: 'hello',
+  device_id: deviceId,
+  caps: { rate: false },
+  engine: 'hls.js',
+})
 
 type Obj = Record<string, unknown>
 
@@ -149,7 +157,7 @@ export function parseServer(text: string): ServerMsg | null {
     case 'error':
       return isStr(m.code) ? (m as unknown as ServerMsg) : null
     case 'join_prompt':
-      return Array.isArray(m.members) && m.members.every(isMember)
+      return Array.isArray(m.members) && m.members.every(isId)
         ? (m as unknown as ServerMsg)
         : null
     case 'share_prompt':
