@@ -9,6 +9,11 @@ import { TransportContext, createLocalTransport, type TransportFactory } from '.
 import { LoungeContext, type Lounge } from '../lounge/useLounge'
 import { makeLounge, makeMember, makeRoom } from '../lounge/testing'
 
+const farewellState = vi.hoisted(() => ({ text: null as string | null }))
+vi.mock('../lounge/session', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../lounge/session')>()
+  return { ...real, useLoungeSession: () => ({ ...real.useLoungeSession(), farewell: farewellState.text }) }
+})
 vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof import('./engine')>()), attachPlayback: vi.fn(() => () => {}) }))
 vi.mock('../title/api', () => ({ loadFiles: vi.fn(async () => []) }))
 vi.mock('../title/playback', async (importOriginal) => ({
@@ -151,6 +156,16 @@ describe('PlayerHost', () => {
     expect(playMock).not.toHaveBeenCalled()
     expect(root()).not.toHaveAttribute('data-opening')
     expect(root()).toHaveAttribute('data-up')
+  })
+
+  it('shows the room farewell in the player', async () => {
+    try {
+      await opened()
+      expect(screen.queryByText('The room ended.')).toBeNull()
+      farewellState.text = 'The room ended.' // the host ends the room while this viewer watches
+      setTime(video(), 3); await fire(video(), 'timeupdate') // any render picks it up
+      expect(screen.getByText('The room ended.')).toBeInTheDocument()
+    } finally { farewellState.text = null }
   })
 
   describe('quality change', () => {
