@@ -157,8 +157,8 @@ function LogView() {
   const filtered = Boolean(filter.level || filter.since || filter.q || filter.requestId || filter.job)
 
   const columns: DataTableColumn<LogRow, ColumnId>[] = [
-    { id: 'time', header: 'Time', defaultWidth: 200, cellClassName: 'dim mono', cellTitle: (r) => r.time, render: (r) => rowTime(r.time) },
-    { id: 'level', header: 'Level', defaultWidth: 100, render: (r) => <span className={`pill${r.level === 'error' ? ' neg' : r.level === 'warn' ? ' warn' : ''}`}>{levelLabel(r.level)}</span> },
+    { id: 'time', header: 'Time', defaultWidth: 224, cellClassName: 'time dim mono', cellTitle: (r) => r.time, render: (r) => rowTime(r.time) },
+    { id: 'level', header: 'Level', defaultWidth: 100, cellClassName: 'level', render: (r) => <span className={`pill${r.level === 'error' ? ' neg' : r.level === 'warn' ? ' warn' : ''}`}>{levelLabel(r.level)}</span> },
     {
       id: 'message',
       header: 'Message',
@@ -173,7 +173,7 @@ function LogView() {
         </>
       ),
     },
-    { id: 'request', header: 'Request id', defaultWidth: 280, cellClassName: 'mono dim', render: (r) => r.request_id ?? '' },
+    { id: 'request', header: 'Request id', defaultWidth: 280, cellClassName: 'request mono dim', render: (r) => r.request_id ?? '' },
     { id: 'priority', header: 'Priority', defaultWidth: 100, defaultHidden: true, render: (r) => r.priority },
     { id: 'target', header: 'Source', defaultWidth: 200, defaultHidden: true, cellClassName: 'mono dim', render: (r) => r.target },
     { id: 'job', header: 'Job', defaultWidth: 200, defaultHidden: true, cellClassName: 'mono dim', render: (r) => r.job_id ?? '' },
@@ -202,7 +202,7 @@ function LogView() {
     <>
       <Toolbar
         label="Log actions"
-        lead={<span className="count">{logs.query.isPending ? '' : `${rows.length} rows on this page${filtered ? ' · filtered' : ''}`}</span>}
+        lead={<span className="count">{logs.query.isPending ? '' : `${rows.length} ${rows.length === 1 ? 'row' : 'rows'} on this page${filtered ? ' · filtered' : ''}`}</span>}
       >
         <ToolGroup>
           <Menu
