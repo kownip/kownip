@@ -3,6 +3,7 @@ import { Clock } from './clock'
 import { Driver, type DriverSocket } from './driver'
 import { createLoungeTransport } from './loungeTransport'
 import type { ClientMsg, Member, Room } from './protocol'
+import { registerTimelineOffset } from '../player/timelineOffset'
 
 class FakeVideo extends EventTarget {
   paused = true
@@ -249,6 +250,45 @@ describe('Driver stalls and failures', () => {
     expect(driver.seekEstimateMs).toBe(3000)
     driver.setStreamKind('transcode')
     expect(driver.seekEstimateMs).toBe(8000)
+  })
+})
+
+describe('Driver timeline offset', () => {
+  // hls.js shows each frame 80 ms later than the stream timeline (B-frame delay): offset -80.
+  const offset = (ms: number) => registerTimelineOffset(vid, () => ms)
+
+  it('seeks the element to the room position plus the offset', () => {
+    setup()
+    offset(-80)
+    vid.currentTime = 50
+    welcome(room())
+    expect(vid.currentTime).toBeCloseTo(10.08)
+  })
+
+  it('reads the room position as the element time plus the offset', () => {
+    setup()
+    offset(-80)
+    vid.currentTime = 10.08
+    welcome(room())
+    expect(sock.of('ready')).toEqual([{ t: 'ready', rev: 3, position_ms: 10_000 }])
+    expect(driver.position(vid as unknown as HTMLVideoElement)).toBeCloseTo(10_000)
+  })
+
+  it('sends a user seek in room time and seeks the element in its own', () => {
+    setup()
+    offset(-21)
+    const t = createLoungeTransport(driver)(() => vid as unknown as HTMLVideoElement)
+    welcome(room())
+    t.seek(30.021, 'user')
+    expect(sock.of('seek')).toEqual([{ t: 'seek', position_ms: 30_000 }])
+    expect(vid.currentTime).toBeCloseTo(30.021)
+  })
+
+  it('is the identity without an offset (native HLS)', () => {
+    setup()
+    vid.currentTime = 50
+    welcome(room())
+    expect(vid.currentTime).toBe(10)
   })
 })
 

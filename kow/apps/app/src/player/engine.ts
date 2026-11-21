@@ -1,5 +1,6 @@
 import Hls from 'hls.js'
 import type { PlaybackFailure } from './mediaError'
+import { registerTimelineOffset, trackHlsOffset } from './timelineOffset'
 
 export type PlaybackEngine = 'hlsjs' | 'native'
 
@@ -31,12 +32,14 @@ export function attachPlayback(video: HTMLVideoElement, src: string, hls: boolea
       onFailure({ message, details: `HLS.js: ${data.type} (${data.details})` })
       player?.stopLoad()
     })
+    registerTimelineOffset(video, trackHlsOffset(player, Hls.Events))
     player.attachMedia(video)
     player.loadSource(src)
   } else {
     video.src = src
   }
   return () => {
+    registerTimelineOffset(video, null)
     player?.destroy()
     video.pause()
     video.removeAttribute('src')

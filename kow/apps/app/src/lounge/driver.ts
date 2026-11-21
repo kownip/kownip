@@ -5,6 +5,7 @@ import { initialState, step, type Effect, type LocalPlayer, type State } from '.
 import type { ClientMsg, GateState, Id, Member, Room, ServerMsg } from './protocol'
 import { mediaFailure } from '../player/mediaError'
 import { seekTo } from '../player/time'
+import { elementMs, roomMs, timelineOffsetMs } from '../player/timelineOffset'
 
 export const STEP_MS = 500
 export const REPORT_MS = 5000
@@ -188,7 +189,7 @@ export class Driver implements EventListenerObject {
         local: this.local(el),
         seekEstimateMs: this.seekEstimateMs,
         extraLeadMs: this.extraLeadMs,
-        durationMs: Number.isFinite(el.duration) ? el.duration * 1000 : undefined,
+        durationMs: Number.isFinite(el.duration) ? roomMs(el.duration * 1000, timelineOffsetMs(el)) : undefined,
         answer,
       },
       this.clock.now(),
@@ -232,10 +233,11 @@ export class Driver implements EventListenerObject {
     this.mark('seeked')
     this.seekStart = this.clock.now()
     this.samples = []
-    el.currentTime = ms / 1000
+    el.currentTime = elementMs(ms, timelineOffsetMs(el)) / 1000
   }
 
-  // Local sampling
+  // Local sampling. Positions in the room are on the stream's timeline; the element's own time is
+  // that plus the engine's offset (0 in native HLS, a little less than 0 in hls.js).
 
   private local(el: HTMLVideoElement): LocalPlayer {
     const t = el.currentTime * 1000
@@ -250,16 +252,22 @@ export class Driver implements EventListenerObject {
 
   // Median of the last samples, each carried forward to now. A paused or seeking element reports its own time.
   position(el: HTMLVideoElement): number {
-    if (el.paused || el.seeking) return el.currentTime * 1000
+    const off = timelineOffsetMs(el)
+    if (el.paused || el.seeking) return roomMs(el.currentTime * 1000, off)
     if (!this.el?.requestVideoFrameCallback) this.sample(el.currentTime * 1000)
-    if (this.samples.length === 0) return el.currentTime * 1000
+    if (this.samples.length === 0) return roomMs(el.currentTime * 1000, off)
     const s = [...this.samples].sort((a, b) => a - b)
-    return this.clock.now() + s[Math.floor(s.length / 2)]!
+    return roomMs(this.clock.now() + s[Math.floor(s.length / 2)]!, off)
   }
 
   private sample(mediaMs: number): void {
     this.samples.push(mediaMs - this.clock.now())
     if (this.samples.length > MEDIAN) this.samples.shift()
+  }
+
+  /** The element's current time as a room position. */
+  private roomPosition(el: HTMLVideoElement): number {
+    return roomMs(el.currentTime * 1000, timelineOffsetMs(el))
   }
 
   private bufferedAhead(el: HTMLVideoElement, ms: number): number {
@@ -398,7 +406,7 @@ export class Driver implements EventListenerObject {
     if (this.stallSince === null) this.stallSince = now
     if (!this.stallSent && now - this.stallSince > STALL_MS) {
       this.stallSent = true
-      this.socket.send({ t: 'buffering', position_ms: Math.round(el.currentTime * 1000) })
+      this.socket.send({ t: 'buffering', position_ms: Math.round(this.roomPosition(el)) })
     }
   }
 
@@ -409,7 +417,7 @@ export class Driver implements EventListenerObject {
   private recovered(el: HTMLVideoElement): void {
     if (!this.stallSent || el.readyState < HAVE_FUTURE_DATA) return
     this.stallSent = false
-    this.socket.send({ t: 'buffered', position_ms: Math.round(el.currentTime * 1000) })
+    this.socket.send({ t: 'buffered', position_ms: Math.round(this.roomPosition(el)) })
   }
 
   private report(): void {
@@ -517,9 +525,11 @@ export class Driver implements EventListenerObject {
     if (!this.canControl()) return
     const el = this.element()
     if (!el) return
-    this.socket.send({ t: 'seek', position_ms: Math.round(seconds * 1000) })
+    // `seconds` is on the element's timeline (the seek bar); the room gets the stream's.
+    const position = roomMs(seconds * 1000, timelineOffsetMs(el))
+    this.socket.send({ t: 'seek', position_ms: Math.round(position) })
     this.holdUntil = this.clock.now() + HOLD_MS
-    this.seekTo(el, seconds * 1000)
+    this.seekTo(el, position)
   }
 
   userSkip(by: number): number {
