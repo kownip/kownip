@@ -11,6 +11,7 @@ export const MAX_LEAD = 30_000
 export const READY_TOL = 500
 export const SETTLE = 40
 export const SYNC_CONFIRM = 2000
+export const START_TOL = 100
 
 export interface LocalPlayer {
   positionMs: number
@@ -29,12 +30,13 @@ export interface Input {
   extraLeadMs: number // minimum time of the loading animation
   durationMs?: number
   answer?: 'sync' | 'stay'
+  startResidualMs?: number // set once per start: expected room position minus local, after a playAt start
 }
 
 export type Effect =
   | { kind: 'pause' }
   | { kind: 'seek'; toMs: number }
-  | { kind: 'playAt'; serverMs: number }
+  | { kind: 'playAt'; serverMs: number; positionMs: number } // positionMs: room position at serverMs
   | { kind: 'send'; msg: SendMsg }
   | { kind: 'prompt'; driftMs: number }
   | { kind: 'closePrompt' }
@@ -59,6 +61,7 @@ export interface State {
   stayBase: number | null
   syncSince: number | null
   inSyncSent: boolean
+  relanded: boolean // this landing already re-landed after a late start
 }
 
 export const initialState: State = {
@@ -71,6 +74,7 @@ export const initialState: State = {
   stayBase: null,
   syncSince: null,
   inSyncSent: false,
+  relanded: false,
 }
 
 export function expectedPosition(room: Room, serverNow: number, durationMs?: number): number {
@@ -95,7 +99,7 @@ export function step(
 
   const key = `${room.phase}|${room.position_ms}|${room.anchor}`
   if (key !== s.key) {
-    s = { ...s, key, landing: null, driftSince: null, stayBase: null, syncSince: null }
+    s = { ...s, key, landing: null, driftSince: null, stayBase: null, syncSince: null, relanded: false }
     if (s.prompt) effects.push({ kind: 'closePrompt' })
     s.prompt = null
   }
@@ -131,7 +135,7 @@ export function step(
     if (s.playAtRev === room.rev) return { state: s, effects }
     holdAtRoomPosition()
     if (settled()) {
-      effects.push({ kind: 'playAt', serverMs: room.anchor })
+      effects.push({ kind: 'playAt', serverMs: room.anchor, positionMs: room.position_ms })
       s.playAtRev = room.rev
     }
     return { state: s, effects }
@@ -139,13 +143,14 @@ export function step(
 
   const expected = expectedPosition(room, serverNow, input.durationMs)
 
-  const startLanding = (factor: number): void => {
+  const startLanding = (factor: number, relanding = false): void => {
     const leadMs = landingLead(input.seekEstimateMs, input.extraLeadMs, factor)
     const targetMs = expected + leadMs
     effects.push({ kind: 'pause' }, { kind: 'seek', toMs: targetMs })
     s.landing = { targetMs, leadMs, played: false }
     s.driftSince = null
     s.syncSince = null
+    s.relanded = relanding
   }
 
   if (s.landing) {
@@ -165,11 +170,17 @@ export function step(
         !local.seeking &&
         Math.abs(local.positionMs - l.targetMs) <= READY_TOL
       ) {
-        effects.push({ kind: 'playAt', serverMs: serverNow + (l.targetMs - expected) })
+        effects.push({ kind: 'playAt', serverMs: serverNow + (l.targetMs - expected), positionMs: l.targetMs })
         s.landing = { ...l, played: true }
       }
       return { state: s, effects }
     }
+  }
+
+  // A start that came late or early: land once more, alone, with the delay the driver has now learned.
+  if (input.startResidualMs !== undefined && !s.relanded && Math.abs(input.startResidualMs) > START_TOL) {
+    startLanding(1, true)
+    return { state: s, effects }
   }
 
   const drift = expected - local.positionMs

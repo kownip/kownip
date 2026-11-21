@@ -15,6 +15,10 @@ const EARLY_MS = 20 // setTimeout gets this close, then requestAnimationFrame
 const EXPECT_MS = 1000
 const HAVE_FUTURE_DATA = 3
 const MEDIAN = 5
+const RESIDUAL_WAIT = 1000 // after the first frame, before the start error is read
+const MAX_PLAY_DELAY = 1000
+
+const hidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden'
 
 export type StreamKind = 'remux' | 'transcode'
 
@@ -33,10 +37,13 @@ export interface DriverListeners {
 // A running average over the last few samples, seeded with one value.
 class Average {
   private values: number[]
-  constructor(seed: number, private readonly keep = 5) {
+  private seeded = true
+  constructor(seed: number, private readonly keep = 5, private readonly replaceSeed = false) {
     this.values = [seed]
   }
   add(v: number): void {
+    if (this.replaceSeed && this.seeded) this.values = []
+    this.seeded = false
     this.values.push(v)
     if (this.values.length > this.keep) this.values.shift()
   }
@@ -79,9 +86,18 @@ export class Driver implements EventListenerObject {
   private playFrame: number | null = null
   private kind: StreamKind = 'remux'
   private seekEstimate = { remux: new Average(3000), transcode: new Average(8000) }
-  private playDelay = new Average(0)
+  private playDelay = new Average(0, 5, true) // the first real measure replaces the seed
   private seekStart: number | null = null
   private playStart: number | null = null
+  // The last playAt start, until its error against the room is read.
+  private startCheck: {
+    serverMs: number
+    positionMs: number
+    leadMs: number // how early play() was called, in ms before serverMs
+    frameDelay: number | null
+    frameAt: number | null
+  } | null = null
+  private startResidual: number | undefined
   private loadedOnce = false
   private restartSent = false
   private stallSince: number | null = null
@@ -152,7 +168,10 @@ export class Driver implements EventListenerObject {
       this.state = initialState
       this.holdUntil = 0
     }
-    if (this.room && this.room.phase !== 'playing') this.cancelPlay()
+    if (this.room && this.room.phase !== 'playing') {
+      this.cancelPlay()
+      this.dropStart()
+    }
     this.listeners.onMessage?.(msg)
     this.run()
   }
@@ -166,8 +185,8 @@ export class Driver implements EventListenerObject {
 
   private readonly wake = (): void => {
     if (this.disposed) return
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-    this.socket.refreshClock()
+    // The step loop and play both run in a hidden tab (on timers); only the clock refresh waits for a visible one.
+    if (!hidden()) this.socket.refreshClock()
     this.run()
   }
 
@@ -176,10 +195,13 @@ export class Driver implements EventListenerObject {
     const room = this.room
     if (this.disposed || !el || !room || !this.clock.ready) return
     this.measure()
+    this.readStart(el)
     this.checkStall()
     if (this.clock.now() < this.holdUntil) return
     const answer = this.answer
     this.answer = undefined
+    const startResidualMs = this.startResidual
+    this.startResidual = undefined
     const out = step(
       this.state,
       {
@@ -191,6 +213,7 @@ export class Driver implements EventListenerObject {
         extraLeadMs: this.extraLeadMs,
         durationMs: Number.isFinite(el.duration) ? roomMs(el.duration * 1000, timelineOffsetMs(el)) : undefined,
         answer,
+        startResidualMs,
       },
       this.clock.now(),
     )
@@ -202,6 +225,7 @@ export class Driver implements EventListenerObject {
     switch (e.kind) {
       case 'pause':
         this.cancelPlay()
+        this.dropStart()
         this.mark('pause')
         el.pause()
         this.samples = []
@@ -210,7 +234,7 @@ export class Driver implements EventListenerObject {
         this.seekTo(el, e.toMs)
         break
       case 'playAt':
-        this.schedulePlay(e.serverMs)
+        this.schedulePlay(e.serverMs, e.positionMs)
         break
       case 'send':
         if (e.msg.t === 'ready' && this.cannotSync) {
@@ -254,7 +278,7 @@ export class Driver implements EventListenerObject {
   position(el: HTMLVideoElement): number {
     const off = timelineOffsetMs(el)
     if (el.paused || el.seeking) return roomMs(el.currentTime * 1000, off)
-    if (!this.el?.requestVideoFrameCallback) this.sample(el.currentTime * 1000)
+    if (!this.el?.requestVideoFrameCallback || hidden()) this.sample(el.currentTime * 1000) // no frame callbacks in a hidden tab
     if (this.samples.length === 0) return roomMs(el.currentTime * 1000, off)
     const s = [...this.samples].sort((a, b) => a - b)
     return roomMs(this.clock.now() + s[Math.floor(s.length / 2)]!, off)
@@ -379,8 +403,37 @@ export class Driver implements EventListenerObject {
 
   private firstFrame(): void {
     if (this.playStart === null) return
-    this.playDelay.add(this.clock.now() - this.playStart)
+    const delay = this.clock.now() - this.playStart
     this.playStart = null
+    const c = this.startCheck
+    if (c && c.frameDelay === null) {
+      c.frameDelay = delay
+      c.frameAt = this.clock.now()
+    } else {
+      this.playDelay.add(delay)
+    }
+  }
+
+  // Reads the error of a playAt start once the position is steady: the room position it should have
+  // minus the local one. The residual is how much earlier play() should have been called, so it is
+  // added to the lead that was used; the controller gets it too and may land once more.
+  private readStart(el: HTMLVideoElement): void {
+    const c = this.startCheck
+    if (!c || c.frameAt === null) return
+    const now = this.clock.now()
+    if (now - c.frameAt < RESIDUAL_WAIT || this.samples.length < MEDIAN || el.paused || el.seeking) return
+    const expected = c.positionMs + (this.clock.serverNow() - c.serverMs)
+    const residual = expected - this.position(el)
+    this.startCheck = null
+    this.playDelay.add(Math.min(MAX_PLAY_DELAY, Math.max(0, c.leadMs + residual)))
+    this.startResidual = residual
+  }
+
+  // A pause or seek ends the check; the first-frame delay is still a fair measure.
+  private dropStart(): void {
+    const c = this.startCheck
+    this.startCheck = null
+    if (c && c.frameDelay !== null) this.playDelay.add(c.frameDelay)
   }
 
   // Stalls
@@ -440,8 +493,9 @@ export class Driver implements EventListenerObject {
   }
 
   // Calls play() playDelayMs before the server instant: a timeout gets close, a frame callback does the rest.
-  private schedulePlay(serverMs: number): void {
+  private schedulePlay(serverMs: number, positionMs: number): void {
     this.cancelPlay()
+    this.startCheck = { serverMs, positionMs, leadMs: 0, frameDelay: null, frameAt: null }
     const tick = (): void => {
       this.playTimer = null
       this.playFrame = null
@@ -449,7 +503,10 @@ export class Driver implements EventListenerObject {
       const left = serverMs - this.playDelay.value - this.clock.serverNow()
       if (left <= 0) {
         this.playStart = this.clock.now()
+        if (this.startCheck) this.startCheck.leadMs = serverMs - this.clock.serverNow()
         void this.startPlay()
+      } else if (hidden()) {
+        this.playTimer = setTimeout(tick, left) // requestAnimationFrame does not run in a hidden document
       } else if (left > EARLY_MS) {
         this.playTimer = setTimeout(tick, left - EARLY_MS)
       } else {
@@ -479,6 +536,7 @@ export class Driver implements EventListenerObject {
     } catch {
       this.cannotSync = true
       this.playStart = null
+      this.startCheck = null
       this.listeners.onCannotSync?.()
     }
   }

@@ -149,6 +149,99 @@ describe('Driver effects', () => {
   })
 })
 
+// A video whose play() takes a while to show the first frame, as a slow device does.
+class SlowVideo extends FakeVideo {
+  delays: number[] = [100]
+  private base = 0
+  private since: number | null = null
+  declare currentTime: number
+  constructor() {
+    super()
+    Object.defineProperty(this, 'currentTime', {
+      get: () => this.base + (this.since === null ? 0 : (Date.now() - this.since) / 1000),
+      set: (v: number) => { this.base = v; if (this.since !== null) this.since = Date.now() },
+    })
+    this.play = vi.fn((): Promise<void> => {
+      this.playCalls.push(Date.now())
+      const d = this.delays.length > 1 ? this.delays.shift()! : this.delays[0]!
+      setTimeout(() => {
+        this.paused = false
+        this.since = Date.now()
+        this.dispatchEvent(new Event('play'))
+        this.dispatchEvent(new Event('playing'))
+      }, d)
+      return Promise.resolve()
+    })
+    this.pause = vi.fn(() => { this.base = this.currentTime; this.since = null; this.paused = true; this.dispatchEvent(new Event('pause')) })
+  }
+}
+
+describe('Driver start error', () => {
+  const start = (delays: number[]) => {
+    setup()
+    const v = new SlowVideo()
+    v.delays = delays
+    vid = v
+    driver.attach(() => vid as unknown as HTMLVideoElement)
+    vid.currentTime = 10
+    const anchor = Date.now() + 2000
+    welcome(room({ phase: 'playing', anchor, rev: 4 }))
+    return anchor
+  }
+
+  it('learns the real start error: the next playAt calls play() earlier', () => {
+    const anchor = start([200])
+    vi.advanceTimersByTime(2000 + 5000)
+    expect(vid.playCalls[0]! - anchor).toBeGreaterThanOrEqual(-5)
+    expect(driver.playDelayMs).toBeGreaterThan(150)
+    expect(driver.playDelayMs).toBeLessThan(260)
+    state(room({ rev: 5, phase: 'paused', position_ms: 10_000 }))
+    vi.advanceTimersByTime(1500)
+    const next = Date.now() + 2000
+    state(room({ rev: 6, phase: 'playing', position_ms: 10_000, anchor: next }))
+    vi.advanceTimersByTime(2500)
+    const last = vid.playCalls[vid.playCalls.length - 1]!
+    expect(next - last).toBeGreaterThan(150)
+    expect(next - last).toBeLessThan(260)
+  })
+
+  it('re-lands once when the start was more than 100 ms off', () => {
+    start([300])
+    vi.advanceTimersByTime(2000 + 12_000)
+    expect(vid.pause).toHaveBeenCalled()
+    expect(vid.play).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not re-land when the start was under 100 ms off', () => {
+    start([40])
+    vi.advanceTimersByTime(2000 + 12_000)
+    expect(vid.play).toHaveBeenCalledTimes(1)
+    expect(vid.pause).not.toHaveBeenCalled()
+  })
+
+  it('does not re-land a second time', () => {
+    start([300, 700, 700, 700])
+    vi.advanceTimersByTime(2000 + 40_000)
+    expect(vid.play).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('Driver in a hidden tab', () => {
+  it('uses a timer, not requestAnimationFrame, and calls play()', () => {
+    setup()
+    const raf = vi.fn(() => 0)
+    vi.stubGlobal('requestAnimationFrame', raf)
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    vid.currentTime = 10
+    const anchor = Date.now() + 2000
+    welcome(room({ phase: 'playing', anchor }))
+    vi.advanceTimersByTime(2100)
+    expect(raf).not.toHaveBeenCalled()
+    expect(vid.play).toHaveBeenCalledTimes(1)
+    expect(vid.playCalls[0]! - anchor).toBeLessThanOrEqual(5)
+  })
+})
+
 describe('Driver autoplay', () => {
   it('falls back to muted play and tells the listener', async () => {
     setup()

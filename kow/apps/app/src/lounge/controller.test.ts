@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  DRIFT_CONFIRM, DRIFT_PROMPT, HARD_SEEK, MAX_LEAD, MIN_LEAD,
+  DRIFT_CONFIRM, DRIFT_PROMPT, HARD_SEEK, MAX_LEAD, MIN_LEAD, START_TOL,
   expectedPosition, initialState, landingLead, step,
   type Effect, type Input, type State,
 } from './controller'
@@ -92,7 +92,7 @@ describe('scheduled start', () => {
     const off = input({ room: sched, serverNow: 4000, local: { positionMs: 0, paused: true } })
     expect(r.step(off, 0)).toEqual([{ kind: 'seek', toMs: 10_000 }])
     const ok = input({ room: sched, serverNow: 4100, local: { positionMs: 10_000, paused: true } })
-    expect(r.step(ok, 100)).toEqual([{ kind: 'playAt', serverMs: 5000 }])
+    expect(r.step(ok, 100)).toEqual([{ kind: 'playAt', serverMs: 5000, positionMs: 10_000 }])
     expect(r.step(ok, 200)).toEqual([])
     // The driver may start early: no pause is emitted.
     expect(r.step(input({ room: sched, serverNow: 4900, local: { positionMs: 10_010, paused: false } }), 900)).toEqual([])
@@ -206,7 +206,7 @@ describe('landing', () => {
     expect(r.step(catchUp({ serverNow: 22_000, local: wait }), 100)).toEqual([])
     expect(r.step(catchUp({ serverNow: 22_000, local: { ...wait, bufferedAheadMs: 5000, canPlay: false } }), 200)).toEqual([])
     const e = r.step(catchUp({ serverNow: 22_000, local: { ...wait, bufferedAheadMs: 5000 } }), 300)
-    expect(e).toEqual([{ kind: 'playAt', serverMs: 22_000 + (33_000 - 31_000) }])
+    expect(e).toEqual([{ kind: 'playAt', serverMs: 22_000 + (33_000 - 31_000), positionMs: 33_000 }])
     expect(r.step(catchUp({ serverNow: 22_100, local: { ...wait, bufferedAheadMs: 5000 } }), 400)).toEqual([])
   })
   it('waits while seeking or when the player is not at the target', () => {
@@ -305,5 +305,44 @@ describe('joining', () => {
     for (let t = 500; t < 20_000; t += 500) {
       expect(kinds(r2.step(input({ gate: 'catch_up', local: withDrift(3000) }), t))).not.toContain('prompt')
     }
+  })
+})
+
+describe('start residual', () => {
+  const playing = { positionMs: 30_000, paused: false }
+  const late = (ms: number) => input({ gate: 'normal', startResidualMs: ms, local: playing })
+  it('lands once more when the start was over START_TOL off, from a room start', () => {
+    const r = new Run()
+    const sched = room({ anchor: 5000 })
+    r.step(input({ room: sched, serverNow: 4000, local: { positionMs: 10_000, paused: true } }), 0)
+    const e = r.step(input({ room: sched, serverNow: 5800, startResidualMs: START_TOL + 1, local: { positionMs: 10_700, paused: false } }), 800)
+    expect(kinds(e)).toEqual(['pause', 'seek'])
+    expect(r.state.relanded).toBe(true)
+    expect(r.state.landing).not.toBeNull()
+  })
+  it('lands once more for a joining guest', () => {
+    const r = new Run()
+    const e = r.step(input({ gate: 'joining', startResidualMs: 150, local: playing }), 0)
+    expect(kinds(e)).toEqual(['pause', 'seek'])
+  })
+  it('does nothing when the residual is under START_TOL', () => {
+    const r = new Run()
+    expect(r.step(late(START_TOL), 0)).toEqual([])
+    expect(r.step(late(-60), 100)).toEqual([])
+    expect(r.state.landing).toBeNull()
+  })
+  it('re-lands when the local player is ahead by more than START_TOL', () => {
+    expect(kinds(new Run().step(late(-150), 0))).toEqual(['pause', 'seek'])
+  })
+  it('does not re-land a second time for the same landing', () => {
+    const r = new Run()
+    r.step(late(300), 0)
+    // the re-landing plays, then reports another large residual
+    const l = r.state.landing!
+    const at = { positionMs: l.targetMs, paused: true, bufferedAheadMs: 9000 }
+    expect(kinds(r.step(input({ serverNow: 21_000, local: at }), 100))).toEqual(['playAt'])
+    r.step(input({ serverNow: 21_000 + l.leadMs, startResidualMs: 400, local: playing }), 200)
+    expect(r.state.relanded).toBe(true)
+    expect(kinds(r.step(late(400), 300))).toEqual([])
   })
 })
