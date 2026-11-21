@@ -54,6 +54,7 @@ const setup = (members: Member[] = [member()]) => {
   sock = new FakeSocket()
   clock = readyClock()
   driver = new Driver(sock, clock)
+  driver.warmUp = false // the warm-up has its own tests
   driver.attach(() => vid as unknown as HTMLVideoElement)
   driver.handle({ t: 'members', members })
 }
@@ -224,6 +225,109 @@ describe('Driver start error', () => {
     start([300, 700, 700, 700])
     vi.advanceTimersByTime(2000 + 40_000)
     expect(vid.play).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('Driver warm-up probe', () => {
+  const probeSetup = (v?: FakeVideo) => {
+    setup()
+    if (v) { vid = v; driver.attach(() => vid as unknown as HTMLVideoElement) }
+    driver.warmUp = true
+    vid.currentTime = 10
+  }
+
+  it('plays the element once, muted, then pauses and seeks back; ready waits for it', () => {
+    probeSetup()
+    welcome(room())
+    expect(vid.play).toHaveBeenCalledTimes(1)
+    expect(vid.muted).toBe(true)
+    expect(sock.of('ready')).toHaveLength(0)
+    vid.currentTime = 10.3 // the probe moved the element
+    vi.advanceTimersByTime(300)
+    expect(vid.pause).toHaveBeenCalled()
+    expect(vid.currentTime).toBe(10)
+    expect(sock.of('ready')).toEqual([{ t: 'ready', rev: 3, position_ms: 10_000 }])
+    expect(driver.coldDelayMs).not.toBeNull()
+  })
+
+  it('runs once per element', () => {
+    probeSetup()
+    welcome(room())
+    vi.advanceTimersByTime(300)
+    state(room({ rev: 4, position_ms: 20_000 }))
+    vi.advanceTimersByTime(5000)
+    expect(vid.play).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not run in the first place when the element is already playing', () => {
+    probeSetup()
+    vid.paused = false
+    welcome(room({ phase: 'playing', anchor: Date.now() - 100, position_ms: 10_000 }))
+    expect(vid.play).not.toHaveBeenCalled()
+  })
+
+  it('restores muted', () => {
+    probeSetup()
+    vid.muted = false
+    welcome(room())
+    expect(vid.muted).toBe(true)
+    vi.advanceTimersByTime(300)
+    expect(vid.muted).toBe(false)
+    driver.dispose()
+    probeSetup()
+    vid.muted = true
+    welcome(room())
+    vi.advanceTimersByTime(300)
+    expect(vid.muted).toBe(true)
+  })
+
+  it('skips the probe when play() is refused', async () => {
+    probeSetup()
+    vid.playRejects = ['NotAllowedError']
+    vid.muted = false
+    welcome(room())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vid.pause).not.toHaveBeenCalled()
+    expect(vid.muted).toBe(false)
+    expect(sock.of('ready')).toHaveLength(1)
+    vi.advanceTimersByTime(3000)
+    expect(vid.play).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives up after the timeout and marks the element warm', () => {
+    probeSetup()
+    vid.play = vi.fn(() => new Promise<void>(() => {})) // never shows a frame
+    welcome(room())
+    vi.advanceTimersByTime(1900)
+    expect(sock.of('ready')).toHaveLength(0)
+    vi.advanceTimersByTime(200)
+    expect(vid.pause).toHaveBeenCalled()
+    expect(sock.of('ready')).toHaveLength(1)
+    vi.advanceTimersByTime(5000)
+    expect(vid.play).toHaveBeenCalledTimes(1)
+  })
+
+  it('a user play during the probe takes over: nothing pauses it afterwards', () => {
+    probeSetup()
+    welcome(room())
+    void driver.userPlay()
+    vi.advanceTimersByTime(600)
+    expect(vid.pause).not.toHaveBeenCalled()
+  })
+
+  it('the first start after a probe does not re-land when the residual is under 100 ms', () => {
+    const v = new SlowVideo()
+    v.delays = [40]
+    probeSetup(v)
+    welcome(room({ rev: 2 }))
+    vi.advanceTimersByTime(600) // probe done, ready sent
+    vid.currentTime = 10
+    const pauses = v.pause.mock.calls.length
+    const anchor = Date.now() + 2000
+    state(room({ rev: 4, phase: 'playing', position_ms: 10_000, anchor }))
+    vi.advanceTimersByTime(2000 + 12_000)
+    expect(v.play).toHaveBeenCalledTimes(2) // the probe and the start
+    expect(v.pause.mock.calls.length).toBe(pauses)
   })
 })
 

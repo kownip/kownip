@@ -17,6 +17,18 @@ const HAVE_FUTURE_DATA = 3
 const MEDIAN = 5
 const RESIDUAL_WAIT = 1000 // after the first frame, before the start error is read
 const MAX_PLAY_DELAY = 1000
+const PROBE_TIMEOUT = 2000 // the warm-up gives up after this and the element counts as warm
+const PROBE_SETTLE = 250 // without frame callbacks (hidden tab), pause this long after 'playing'
+
+interface Probe {
+  el: HTMLVideoElement
+  time: number // element time to return to
+  muted: boolean
+  startedAt: number
+  timeout: ReturnType<typeof setTimeout>
+  settle: ReturnType<typeof setTimeout> | null
+  frame: number | null
+}
 
 const hidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden'
 
@@ -70,6 +82,8 @@ export class Driver implements EventListenerObject {
   mutedFallback = false
   cannotSync = false
   extraLeadMs = 0
+  warmUp = true // play an element once, muted, before its first ready or start
+  coldDelayMs: number | null = null // play() to first frame of the last warm-up probe
 
   private getVideo: () => HTMLVideoElement | null = () => null
   private el: VideoFrameElement | null = null
@@ -100,6 +114,8 @@ export class Driver implements EventListenerObject {
   private startResidual: number | undefined
   private warm = false // an earlier start on this element is behind us
   private loadedOnce = false
+  private warmed = new WeakSet<HTMLVideoElement>()
+  private probing: Probe | null = null
   private restartSent = false
   private stallSince: number | null = null
   private stallSent = false
@@ -199,6 +215,11 @@ export class Driver implements EventListenerObject {
     this.readStart(el)
     this.checkStall()
     if (this.clock.now() < this.holdUntil) return
+    if (this.probing) return // the warm-up owns the element until it has paused and sought back
+    if (this.shouldProbe(el, room)) {
+      this.startProbe(el)
+      return
+    }
     const answer = this.answer
     this.answer = undefined
     const startResidualMs = this.startResidual
@@ -326,6 +347,7 @@ export class Driver implements EventListenerObject {
       if (this.rvfc !== null) this.el.cancelVideoFrameCallback?.(this.rvfc)
       this.rvfc = null
     }
+    if (this.probing && this.probing.el !== el) this.endProbe(this.probing, 'abort')
     this.el = el
     this.loadedOnce = false
     this.restartSent = false
@@ -354,12 +376,15 @@ export class Driver implements EventListenerObject {
       case 'canplay':
         this.measure()
         break
-      case 'playing':
+      case 'playing': {
+        const pr = this.probing
+        if (pr && pr.el === el && pr.frame === null && !pr.settle) pr.settle = setTimeout(() => this.endProbe(pr, 'frame'), PROBE_SETTLE)
         this.firstFrame()
         this.measure()
         this.stallSince = null
         this.recovered(el)
         break
+      }
       case 'waiting':
         if (this.stallSince === null) this.stallSince = now
         if (this.stallTimer) clearTimeout(this.stallTimer)
@@ -372,6 +397,7 @@ export class Driver implements EventListenerObject {
       case 'loadstart':
       case 'emptied':
         if (this.loadedOnce && !this.restartSent) {
+          this.warmed.delete(el) // a new source starts cold
           this.restartSent = true
           this.state = initialState
           this.socket.send({ t: 'restarting' })
@@ -439,6 +465,70 @@ export class Driver implements EventListenerObject {
   // A pause or seek ends the check: the start no longer says anything about the play delay.
   private dropStart(): void {
     this.startCheck = null
+  }
+
+  // Warm-up. The first play() of an element is slow (decoder set-up that a pause or seek does not undo),
+  // so it is played once, muted, before the room needs it. While it runs the driver does not step.
+
+  private shouldProbe(el: HTMLVideoElement, room: Room): boolean {
+    if (!this.warmUp || this.warmed.has(el) || this.cannotSync || room.phase === 'ended') return false
+    if (el.readyState < HAVE_FUTURE_DATA) return false
+    if (!el.paused) {
+      this.warmed.add(el) // already playing: warm
+      return false
+    }
+    return true
+  }
+
+  private startProbe(el: VideoFrameElement): void {
+    const p: Probe = {
+      el,
+      time: el.currentTime,
+      muted: el.muted,
+      startedAt: this.clock.now(),
+      timeout: setTimeout(() => this.endProbe(p, 'timeout'), PROBE_TIMEOUT),
+      settle: null,
+      frame: null,
+    }
+    this.probing = p
+    el.muted = true
+    this.mark('play')
+    if (el.requestVideoFrameCallback && !hidden()) {
+      p.frame = el.requestVideoFrameCallback(() => {
+        p.frame = null
+        this.endProbe(p, 'frame')
+      })
+    }
+    let started: Promise<void> | undefined
+    try {
+      started = el.play()
+    } catch {
+      this.endProbe(p, 'refused')
+      return
+    }
+    started?.catch(() => this.endProbe(p, 'refused')) // autoplay refused: skip the probe
+  }
+
+  private endProbe(p: Probe, why: 'frame' | 'timeout' | 'refused' | 'abort'): void {
+    if (this.probing !== p) return
+    this.probing = null
+    clearTimeout(p.timeout)
+    if (p.settle) clearTimeout(p.settle)
+    if (p.frame !== null) p.el.cancelVideoFrameCallback?.(p.frame)
+    this.warmed.add(p.el)
+    if (why === 'frame') this.coldDelayMs = this.clock.now() - p.startedAt
+    if (why !== 'abort') {
+      if (why !== 'refused') {
+        this.mark('pause')
+        p.el.pause()
+        this.mark('seeking')
+        this.mark('seeked')
+        p.el.currentTime = p.time
+      }
+      this.samples = []
+    }
+    p.el.muted = p.muted
+    if (!this.disposed) this.run()
   }
 
   // Stalls
@@ -525,6 +615,7 @@ export class Driver implements EventListenerObject {
   async startPlay(): Promise<void> {
     const el = this.element()
     if (!el) return
+    if (this.probing) this.endProbe(this.probing, 'abort')
     this.mark('play')
     try {
       await el.play()
@@ -579,6 +670,7 @@ export class Driver implements EventListenerObject {
     this.holdUntil = this.clock.now() + HOLD_MS
     const el = this.element()
     if (!el) return
+    if (this.probing) this.endProbe(this.probing, 'abort')
     this.cancelPlay()
     this.mark('pause')
     el.pause()
@@ -590,6 +682,7 @@ export class Driver implements EventListenerObject {
     if (!el) return
     // `seconds` is on the element's timeline (the seek bar); the room gets the stream's.
     const position = roomMs(seconds * 1000, timelineOffsetMs(el))
+    if (this.probing) this.endProbe(this.probing, 'abort')
     this.socket.send({ t: 'seek', position_ms: Math.round(position) })
     this.holdUntil = this.clock.now() + HOLD_MS
     this.seekTo(el, position)
@@ -615,6 +708,7 @@ export class Driver implements EventListenerObject {
     if (this.stepTimer) clearInterval(this.stepTimer)
     if (this.reportTimer) clearInterval(this.reportTimer)
     if (this.stallTimer) clearTimeout(this.stallTimer)
+    if (this.probing) this.endProbe(this.probing, 'abort')
     this.cancelPlay()
     document.removeEventListener('visibilitychange', this.wake)
     window.removeEventListener('pageshow', this.wake)
