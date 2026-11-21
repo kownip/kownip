@@ -58,8 +58,8 @@ describe('wire examples', () => {
   })
 
   it('match the hello that kow builds, apart from the device id', () => {
-    expectWire(helloFrame('x'))
-    expect({ ...helloFrame('x'), device_id: client.hello && (client.hello as unknown as { device_id: string }).device_id })
+    expectWire(helloFrame('x', 'hlsjs'))
+    expect({ ...helloFrame('x', 'hlsjs'), device_id: client.hello && (client.hello as unknown as { device_id: string }).device_id })
       .toEqual(client.hello)
   })
 

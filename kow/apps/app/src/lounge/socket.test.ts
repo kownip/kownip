@@ -56,7 +56,7 @@ beforeEach(() => {
   sock = new LoungeSocket({
     url: 'ws://x',
     clock,
-    hello: () => helloFrame('d'),
+    hello: () => helloFrame('d', 'hlsjs'),
     onMessage: (m) => msgs.push(m),
     createSocket: () => {
       const f = new Fake()
