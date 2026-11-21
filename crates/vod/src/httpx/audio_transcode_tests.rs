@@ -42,7 +42,11 @@ impl Drop for Rig {
 }
 impl Rig {
     fn build(root: &str, ffmpeg: &str) -> Arc<Engine> {
+        Self::build_with(root, ffmpeg, false)
+    }
+    fn build_with(root: &str, ffmpeg: &str, ignore_edit_list: bool) -> Arc<Engine> {
         let mut engine = Engine::new(Arc::new(DirSource::new(root)), 4000).unwrap();
+        engine.set_ignore_edit_list(ignore_edit_list);
         engine
             .enable_transcode(&TranscodeOptions {
                 ffmpeg: ffmpeg.into(),
@@ -55,6 +59,13 @@ impl Rig {
     fn new(root: &str, ffmpeg: &str) -> Rig {
         Rig {
             engine: Self::build(root, ffmpeg),
+        }
+    }
+    /// An engine that ignores MP4 edit lists, as the Go server and the
+    /// reference do, for tests that compare with their bytes.
+    fn reference(root: &str, ffmpeg: &str) -> Rig {
+        Rig {
+            engine: Self::build_with(root, ffmpeg, true),
         }
     }
     fn request(&self, path: &str) -> Response {
@@ -361,7 +372,9 @@ fn audio_master_and_index_match_go() {
     let Some(root) = corpus() else {
         return;
     };
-    let rig = Rig::new(&root, &ffmpeg);
+    // The Go server ignores edit lists; with them honoured avc_ac3's audio ends
+    // 5 ms early (see audio_segments_windows_and_cache).
+    let rig = Rig::reference(&root, &ffmpeg);
 
     // Byte-for-byte what the Go server answers for the corpus audio rendition
     // (avc_ac3.mp4 is H.264 + AC-3 5.1: the source audio must disappear).
@@ -500,9 +513,15 @@ fn audio_segments_windows_and_cache() {
         for (i, event) in segments.iter().enumerate() {
             assert_eq!(event.status, 200);
             assert_eq!(event.segment, i as i64 + 1);
+            // Edit lists are honoured: avc_ac3's audio loses its first frame
+            // (it presents before the first video frame) and the set moves 5.33 ms
+            // earlier, so the track, and the last window, end at 11994.67 ms
+            // (the source audio really ends 5 ms before its video). The Go
+            // server, which ignores edit lists, said 12000.
+            let end = if i == 2 { 11_995 } else { (i as u64 + 1) * 4000 };
             assert_eq!(
                 (event.start_ms, event.end_ms),
-                ((i as u64) * 4000, (i as u64 + 1) * 4000),
+                ((i as u64) * 4000, end),
                 "segment {i} window"
             );
         }
