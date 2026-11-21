@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kownip API
-  version: 0.40.0
+  version: 0.41.0
   summary: HTTP API of the kownip media server.
   description: |
     Hand-written contract for kownip. It documents what the code does today,
