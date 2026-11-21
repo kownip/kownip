@@ -402,6 +402,10 @@ pub struct Track {
 
     pub first_frame_index: u32,
     pub first_frame_time_offset: u64,
+    /// How far `start_at_first_video_frame` moved this track earlier, in its
+    /// timescale: a position in the source's own timeline is this much later
+    /// than the same position in the served timeline.
+    pub start_shift: u64,
     pub clip_start_time: i64,
     pub original_clip_time: i64,
     pub clip_from_frame_offset: i32,
@@ -599,11 +603,9 @@ pub fn start_at_first_video_frame(tracks: &mut [Track]) -> Vec<usize> {
         for t in tracks.iter_mut() {
             let scale = t.media_info.timescale;
             if scale != 0 {
-                t.first_frame_time_offset = t.first_frame_time_offset.saturating_sub(rescale_time(
-                    shift,
-                    vscale as u32,
-                    scale,
-                ));
+                let moved = rescale_time(shift, vscale as u32, scale);
+                t.first_frame_time_offset = t.first_frame_time_offset.saturating_sub(moved);
+                t.start_shift = moved;
             }
             for b in &mut t.subtitle_blocks {
                 b.start_ms = (b.start_ms as u64).saturating_sub(shift_ms) as u32;

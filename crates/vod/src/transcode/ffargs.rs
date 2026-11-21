@@ -15,6 +15,9 @@ pub struct Job {
     pub ffmpeg: String,
     pub input_url: String,
     pub start_segment: i64,
+    /// Where the presentation starts in the source, in ms: the first video
+    /// frame. Input seeking begins here, so output time 0 is that frame.
+    pub source_start_ms: u64,
     pub segment_ms: u64,
     pub video_pos: i64,
     pub audio_pos: i64,
@@ -57,8 +60,11 @@ pub fn build(j: &Job) -> Vec<String> {
     argv.extend(j.encoder.init_args());
     argv.extend(tone_map_init(&j.tone_map));
     let start_ms = (j.start_segment as u64).wrapping_mul(j.segment_ms);
-    if j.start_segment > 0 {
-        add(&mut argv, &["-ss", &secs(start_ms)]);
+    if j.start_segment > 0 || j.source_start_ms > 0 {
+        add(
+            &mut argv,
+            &["-ss", &secs(start_ms.wrapping_add(j.source_start_ms))],
+        );
     }
     add(
         &mut argv,
@@ -210,6 +216,9 @@ pub struct AudioJob {
     pub ffmpeg: String,
     pub input_url: String,
     pub start_segment: i64,
+    /// Where the presentation starts in the source, in ms: the first video
+    /// frame. Input seeking begins here, so output time 0 is that frame.
+    pub source_start_ms: u64,
     pub segment_ms: u64,
     pub audio_pos: i64,
     pub spec: AudioSpec,
@@ -237,8 +246,8 @@ pub fn build_audio(j: &AudioJob) -> Vec<String> {
         argv.extend(["-threads".into(), j.threads.to_string()]);
     }
     let start_ms = (j.start_segment as u64).wrapping_mul(j.segment_ms);
-    if j.start_segment > 0 {
-        argv.extend(["-ss".into(), secs(start_ms)]);
+    if j.start_segment > 0 || j.source_start_ms > 0 {
+        argv.extend(["-ss".into(), secs(start_ms.wrapping_add(j.source_start_ms))]);
     }
     argv.extend([
         "-reconnect".into(),
@@ -333,6 +342,19 @@ mod tests {
     }
 
     #[test]
+    fn audio_seeks_to_the_presentation_start() {
+        let mut j = job();
+        j.source_start_ms = 5080;
+        let a = build_audio(&j).join(" ");
+        assert!(a.contains("-ss 5.080 -reconnect"), "{a}");
+        assert!(a.contains("-output_ts_offset 0.000"), "{a}");
+        j.start_segment = 2;
+        let a = build_audio(&j).join(" ");
+        assert!(a.contains("-ss 17.080 -reconnect"), "{a}");
+        assert!(a.contains("-output_ts_offset 12.000"), "{a}");
+    }
+
+    #[test]
     fn audio_has_no_video_path() {
         let argv = build_audio(&job()).join(" ");
         for banned in ["libx264", "-vf", "-filter_complex", "-force_key_frames"] {
@@ -390,7 +412,7 @@ mod video_tests {
     #[test]
     fn software_golden_and_fmp4() {
         let mut j = job();
-        let head = "ffmpeg -hide_banner -nostdin -loglevel error -y -reconnect 1 -reconnect_on_network_error 1 -reconnect_delay_max 5 -i <IN> -map 0:0 -vf format=yuv420p -map 0:1 -c:v libx264 -preset veryfast -profile:v high -level:v 4.1 -crf 21 -maxrate 4000000 -bufsize 8000000 -sc_threshold 0 -force_key_frames expr:gte(t,n_forced*4.000) -c:a aac -ac 2 -b:a 160k -output_ts_offset 10.000 -muxdelay 0 -muxpreload 0 -f hls -hls_time 4.000 -hls_list_size 0 -hls_playlist_type event";
+        let head = "ffmpeg -hide_banner -nostdin -loglevel error -y -reconnect 1 -reconnect_on_network_error 1 -reconnect_delay_max 5 -i <IN> -map 0:0 -vf format=yuv420p -map 0:1 -c:v libx264 -preset veryfast -profile:v high -level:v 4.1 -crf 21 -maxrate 4000000 -bufsize 8000000 -sc_threshold 0 -bf 0 -force_key_frames expr:gte(t,n_forced*4.000) -c:a aac -ac 2 -b:a 160k -output_ts_offset 10.000 -muxdelay 0 -muxpreload 0 -f hls -hls_time 4.000 -hls_list_size 0 -hls_playlist_type event";
         assert_eq!(build(&j).join(" "), format!("{head} -hls_segment_type mpegts -method PUT -http_persistent 1 -start_number 0 -hls_segment_filename <OUT>/seg-%d.ts <OUT>/ffmpeg.m3u8"));
         j.fmp4 = true;
         assert_eq!(build(&j).join(" "), format!("{head} -hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 -hls_segment_options movflags=+frag_discont+negative_cts_offsets -method PUT -http_persistent 1 -start_number 0 -hls_segment_filename <OUT>/seg-%d.m4s <OUT>/ffmpeg.m3u8"));
@@ -524,7 +546,21 @@ mod video_more_tests {
             "-hls_segment_type mpegts"
         };
         let ext = if fmp4 { "m4s" } else { "ts" };
-        format!("ffmpeg -hide_banner -nostdin -loglevel error -y {prefix}-reconnect 1 -reconnect_on_network_error 1 -reconnect_delay_max 5 -i <IN> {mapping} -c:v libx264 -preset {preset} -profile:v high -level:v {level} -crf 21 -maxrate {rate} -bufsize {buf} -sc_threshold 0 -force_key_frames expr:gte(t,n_forced*{seg}) {audio}-output_ts_offset {offset} -muxdelay 0 -muxpreload 0 -f hls -hls_time {seg} -hls_list_size 0 -hls_playlist_type event {mux} -method PUT -http_persistent 1 -start_number {start} -hls_segment_filename <OUT>/seg-%d.{ext} <OUT>/ffmpeg.m3u8")
+        format!("ffmpeg -hide_banner -nostdin -loglevel error -y {prefix}-reconnect 1 -reconnect_on_network_error 1 -reconnect_delay_max 5 -i <IN> {mapping} -c:v libx264 -preset {preset} -profile:v high -level:v {level} -crf 21 -maxrate {rate} -bufsize {buf} -sc_threshold 0 -bf 0 -force_key_frames expr:gte(t,n_forced*{seg}) {audio}-output_ts_offset {offset} -muxdelay 0 -muxpreload 0 -f hls -hls_time {seg} -hls_list_size 0 -hls_playlist_type event {mux} -method PUT -http_persistent 1 -start_number {start} -hls_segment_filename <OUT>/seg-%d.{ext} <OUT>/ffmpeg.m3u8")
+    }
+    #[test]
+    fn video_seeks_to_the_presentation_start_and_has_no_b_frames() {
+        let mut j = job();
+        j.source_start_ms = 5080;
+        let a = build(&j).join(" ");
+        assert!(a.contains("-ss 5.080 -reconnect"), "{a}");
+        assert!(a.contains("-bf 0"), "{a}");
+        j.start_segment = 1;
+        let a = build(&j).join(" ");
+        assert!(a.contains("-ss 9.080 -reconnect"), "{a}");
+        j.source_start_ms = 0;
+        j.start_segment = 0;
+        assert!(!build(&j).contains(&"-ss".to_string()));
     }
     #[test]
     fn software_restart_geometry_and_burn_goldens() {

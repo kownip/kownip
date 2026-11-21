@@ -183,6 +183,8 @@ pub struct StreamKey {
     pub src_height: i64,
     pub segment_ms: u64,
     pub duration_ms: u64,
+    /// Where the presentation starts in the source (the first video frame), ms.
+    pub source_start_ms: u64,
     pub fmp4: bool,
     pub encoder: ffargs::Profile,
     pub hdr: bool,
@@ -210,6 +212,9 @@ impl StreamKey {
             self.segment_ms,
             self.duration_ms
         );
+        if self.source_start_ms > 0 {
+            s.push_str(&format!(" start{}", self.source_start_ms));
+        }
         if self.fmp4 {
             s.push_str(" fmp4");
         }
@@ -872,6 +877,7 @@ impl Manager {
             ffmpeg: self.cfg.ffmpeg.clone(),
             input_url: input_url.into(),
             start_segment: start,
+            source_start_ms: key.source_start_ms,
             segment_ms: key.segment_ms,
             video_pos: key.video_pos,
             audio_pos: key.audio_pos,
@@ -1008,6 +1014,7 @@ impl Manager {
                 ffmpeg: self.cfg.ffmpeg.clone(),
                 input_url: input_url.into(),
                 start_segment: start,
+                source_start_ms: key.source_start_ms,
                 segment_ms: key.segment_ms,
                 audio_pos: key.audio_pos,
                 spec: key.audio.clone(),
@@ -1030,6 +1037,7 @@ impl Manager {
         if key.audio_only() {
             return ffargs::fingerprint_audio(&ffargs::AudioJob {
                 ffmpeg: self.cfg.ffmpeg.clone(),
+                source_start_ms: key.source_start_ms,
                 segment_ms: key.segment_ms,
                 audio_pos: key.audio_pos,
                 spec: key.audio.clone(),

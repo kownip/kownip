@@ -258,6 +258,31 @@ pub fn track_set_duration_millis(tracks: &[media::Track]) -> u64 {
         .unwrap_or(0)
 }
 
+/// Where the presentation starts in the source's own timeline, in ms: the
+/// first video frame to present (see `media::start_at_first_video_frame`). A
+/// transcode seeks its input here so it starts at the same frame as the
+/// remux. 0 without video.
+pub fn presentation_origin_millis(tracks: &[media::Track]) -> u64 {
+    let Some(v) = tracks.iter().find(|t| {
+        t.media_info.media_type == media::MediaType::Video
+            && !t.frames.is_empty()
+            && t.media_info.timescale != 0
+    }) else {
+        return 0;
+    };
+    let mut dts = v.first_frame_time_offset;
+    let mut first = u64::MAX;
+    for f in v.frames.iter().take(32) {
+        first = first.min(dts.wrapping_add(f.pts_delay as u64));
+        dts = dts.wrapping_add(f.duration as u64);
+    }
+    media::rescale_time(
+        first.wrapping_add(v.start_shift),
+        v.media_info.timescale,
+        1000,
+    )
+}
+
 /// The end of the timeline of a set of tracks: the latest point any track
 /// reaches, counting the time before its first frame (an empty edit, or a late
 /// start). Unlike `track_set_duration_millis`, a video that starts 5 s in and

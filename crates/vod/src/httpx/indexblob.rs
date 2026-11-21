@@ -11,7 +11,7 @@ use std::{collections::HashMap, io::Read};
 sentinel!(pub ERR_INDEX_MISS, "httpx: index blob miss");
 sentinel!(pub ERR_INDEX_UNSUPPORTED, "httpx: index blob supports MKV assets only");
 pub const INDEX_FORMAT_VERSION: u16 = 2;
-pub const INDEX_PARSER_VERSION: u16 = 3;
+pub const INDEX_PARSER_VERSION: u16 = 4;
 const MAGIC: &[u8; 8] = b"VODIDX\r\n";
 
 #[derive(Default)]
@@ -133,6 +133,7 @@ impl Writer {
         self.u64(t.total_frames_duration);
         self.u32(t.first_frame_index);
         self.u64(t.first_frame_time_offset);
+        self.u64(t.start_shift);
         self.iv(t.clip_start_time);
         self.iv(t.original_clip_time);
         self.iv(t.clip_from_frame_offset as i64);
@@ -393,6 +394,7 @@ impl Reader<'_> {
         let total_frames_duration = self.u64()?;
         let first_frame_index = self.u32()?;
         let first_frame_time_offset = self.u64()?;
+        let start_shift = self.u64()?;
         let clip_start_time = self.iv()?;
         let original_clip_time = self.iv()?;
         let clip_from_frame_offset = self.iv()? as i32;
@@ -441,6 +443,7 @@ impl Reader<'_> {
                 total_frames_duration,
                 first_frame_index,
                 first_frame_time_offset,
+                start_shift,
                 clip_start_time,
                 original_clip_time,
                 clip_from_frame_offset,

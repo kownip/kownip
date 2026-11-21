@@ -99,3 +99,11 @@ fn leaves_audio_only_sets_and_untouched_timestamps_alone() {
     assert_eq!(start_at_first_video_frame(&mut tracks), [0]);
     assert_eq!(tracks[0].first_frame_time_offset, 48_000);
 }
+
+#[test]
+fn records_how_far_each_track_moved() {
+    let mut tracks = vec![video(5000, 80), audio(0, 500)];
+    start_at_first_video_frame(&mut tracks);
+    assert_eq!(tracks[0].start_shift, 5000);
+    assert_eq!(tracks[1].start_shift, 5000 * 48);
+}
