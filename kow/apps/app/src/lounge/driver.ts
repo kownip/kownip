@@ -19,7 +19,7 @@ const HAVE_FUTURE_DATA = 3
 // An element that is paused, has metadata and no buffered range this long has not started to load by
 // itself (native HLS in iOS Safari loads media only after play(); hls.js loads without it).
 const IDLE_MS = 1000
-const STUCK_PROBE_TIMEOUT = 4000 // a probe of an unloaded element must fetch segments first
+const STUCK_PROBE_TIMEOUT = 8000 // a probe of an unloaded element must fetch segments first
 const STUCK_MS = 4000 // an element that should play has no frame data this long: ask for a tap
 const MEDIAN = 5
 const MAX_DISPLAY_LEAD = 100 // ms; a display time further from the callback than this is not trusted
@@ -593,9 +593,18 @@ export class Driver implements EventListenerObject {
       }
       this.samples = []
     }
-    p.el.muted = p.muted
+    // An element that had to be loaded by a muted play stays muted: native iOS HLS stops seeking after a
+    // script unmutes it. The "Tap to unmute" prompt (a gesture) unmutes it.
+    const keepMuted = p.loading && p.mutedRetry && why !== 'refused'
+    if (keepMuted) {
+      this.mutedFallback = true
+      this.listeners.onMutedFallback?.()
+    } else {
+      p.el.muted = p.muted
+    }
     p.el.volume = p.volume
-    if (why === 'refused' && p.loading) this.setCannotSync()
+    // An element that had not loaded and still has no data after a play attempt needs a tap.
+    if (p.loading && (why === 'refused' || (why === 'timeout' && p.el.readyState < HAVE_CURRENT_DATA))) this.setCannotSync()
     if (!this.disposed) this.run()
   }
 

@@ -383,6 +383,22 @@ describe('Driver with an element that loads nothing until play()', () => {
     expect(sock.of('ready')).toEqual([{ t: 'ready', rev: 3, position_ms: 10_000 }])
   })
 
+  it('keeps a muted loading probe muted and offers Tap to unmute', async () => {
+    const v = new LazyVideo()
+    v.playRejects = ['NotAllowedError']
+    lazySetup(v)
+    const onMutedFallback = vi.fn()
+    driver.listeners.onMutedFallback = onMutedFallback
+    welcome(room())
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(v.muted).toBe(true)
+    expect(onMutedFallback).toHaveBeenCalledTimes(1)
+    expect(driver.mutedFallback).toBe(true)
+    expect(sock.of('ready')).toHaveLength(1)
+    await driver.userGesture()
+    expect(v.muted).toBe(false)
+  })
+
   it('shows Tap to sync when even the muted probe is refused', async () => {
     const v = new LazyVideo()
     v.playRejects = ['NotAllowedError', 'NotAllowedError']
@@ -394,6 +410,16 @@ describe('Driver with an element that loads nothing until play()', () => {
     expect(v.play).toHaveBeenCalledTimes(2)
     expect(driver.cannotSync).toBe(true)
     expect(onCannotSync).toHaveBeenCalledTimes(1)
+    expect(sock.of('ready')).toHaveLength(0)
+  })
+
+  it('shows Tap to sync when the probe times out with no data', () => {
+    const v = new LazyVideo()
+    lazySetup(v)
+    v.play = vi.fn(() => new Promise<void>(() => {})) // accepted, but nothing loads
+    welcome(room())
+    vi.advanceTimersByTime(10_500)
+    expect(driver.cannotSync).toBe(true)
     expect(sock.of('ready')).toHaveLength(0)
   })
 
