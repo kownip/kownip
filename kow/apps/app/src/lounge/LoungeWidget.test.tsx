@@ -127,7 +127,7 @@ test('settings are read-only for a guest and editable for the host', async () =>
   fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
   expect(screen.queryByText('Only the host can change these.')).toBeNull()
   fireEvent.click(screen.getByRole('switch', { name: 'Play the next episode' }))
-  expect(send).toHaveBeenCalledWith({ t: 'set_settings', settings: { auto_next: true } })
+  expect(send).toHaveBeenCalledWith({ t: 'set_settings', auto_next: true })
   fireEvent.click(screen.getByRole('button', { name: 'Remove Sam' }))
   expect(send).toHaveBeenCalledWith({ t: 'kick', member: 'u2:d2' })
   fireEvent.click(screen.getByRole('button', { name: 'Make Sam the host' }))

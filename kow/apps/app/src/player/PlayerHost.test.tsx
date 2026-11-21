@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { PlayerProvider } from './PlayerHost'
 import { attachPlayback } from './engine'
 import { requestPlayback } from '../title/playback'
+import { TransportContext, createLocalTransport, type TransportFactory } from './transport'
 
 vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof import('./engine')>()), attachPlayback: vi.fn(() => () => {}) }))
 vi.mock('../title/api', () => ({ loadFiles: vi.fn(async () => []) }))
@@ -68,11 +69,13 @@ const setTime = (el: HTMLMediaElement, t: number, duration = 600) => { fake(el).
 const root = () => screen.getByLabelText('Player')
 const key = (k: string) => fireEvent.keyDown(root(), { key: k })
 
-async function open(path = '/watch/m1?title=Movie') {
+async function open(path = '/watch/m1?title=Movie', transport: TransportFactory = createLocalTransport) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[path]}><PlayerProvider><div /></PlayerProvider></MemoryRouter>
+      <TransportContext.Provider value={transport}>
+        <MemoryRouter initialEntries={[path]}><PlayerProvider><div /></PlayerProvider></MemoryRouter>
+      </TransportContext.Provider>
     </QueryClientProvider>,
   )
   await advance(0)
@@ -133,6 +136,17 @@ describe('PlayerHost', () => {
     expect(root()).toHaveAttribute('data-opening')
     await advance(1)
     expect(root()).not.toHaveAttribute('data-opening')
+  })
+
+  it('hands over the controls when a transport resolves the play without starting the picture', async () => {
+    // A paused Lounge Room: the room decides, so the automatic play after the loading screen does nothing.
+    const held: TransportFactory = (v) => ({ ...createLocalTransport(v), play: (origin) => (origin === 'user' ? v()!.play() : Promise.resolve()) })
+    await open(undefined, held)
+    await fire(video(), 'loadeddata')
+    await advance(TURN_MS + CLOSE_MS + 300 + FADE_MS + 10)
+    expect(playMock).not.toHaveBeenCalled()
+    expect(root()).not.toHaveAttribute('data-opening')
+    expect(root()).toHaveAttribute('data-up')
   })
 
   describe('quality change', () => {

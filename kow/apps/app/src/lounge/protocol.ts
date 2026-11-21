@@ -74,7 +74,7 @@ export type ClientMsg =
   | { t: 'transfer'; member: Id }
   | { t: 'transfer_acting'; member: Id }
   | { t: 'leave' }
-  | { t: 'set_settings'; settings: Partial<Settings> }
+  | ({ t: 'set_settings' } & Partial<Settings>)
 
 export type ServerMsg =
   | { t: 'welcome'; member_id: Id; server_now: number; room: Room }

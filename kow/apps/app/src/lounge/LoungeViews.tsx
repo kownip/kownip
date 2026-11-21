@@ -255,7 +255,7 @@ function SettingsView({ onBack }: { onBack: () => void }) {
   const [name, setName] = useState(s.name)
   const [seen, setSeen] = useState(s.name)
   if (s.name !== seen) { setSeen(s.name); setName(s.name) }
-  const set = (settings: Partial<Settings>) => lounge.send({ t: 'set_settings', settings })
+  const set = (settings: Partial<Settings>) => lounge.send({ t: 'set_settings', ...settings })
   const saveName = () => { const t = name.trim(); if (t && t !== s.name) set({ name: t }) }
 
   return (

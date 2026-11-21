@@ -483,7 +483,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     const later = (fn: () => void, ms: number) => { ts.push(window.setTimeout(fn, reduce ? 0 : ms)) }
     // Paused when it arrived (or the user paused during the fade): there is nothing to fade out, hand over the controls.
     if (!resume.current) later(() => setOpening(false), 0)
-    later(() => { if (el.paused && resume.current) void transport.play('auto').catch(() => {
+    // A Lounge Room that is paused resolves the play without starting the picture: the room decides, so hand over the controls.
+    later(() => { if (el.paused && resume.current) void transport.play('auto').then(() => { if (el.paused) setOpening(false) }, () => {
       // A browser that won't start the sound unasked still starts the picture, muted; the volume button turns it back on.
       setMuted(true)
       el.muted = true
