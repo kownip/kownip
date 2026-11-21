@@ -312,8 +312,9 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
   .hm-tools { margin-left: auto; gap: 8px; }
   .hm-round { width: 40px; height: 40px; }
   .hm-field kbd { display: none; } /* a phone has no `/` key */
+  .hm-nav-sep, .hm-shortcuts { display: none; } /* the Lounge button joined the bar; pinned shortcuts are the least needed item at this width */
       .hm-pane--wide { width: calc(100vw - 2 * var(--gap)); }
-  .hm-row { grid-auto-columns: calc(138px * var(--cs)); }
+  .hm-row { grid-auto-columns: calc(138px * var(--cs)); margin-inline: calc(-1 * var(--gap)); padding-inline: var(--gap); scroll-padding-inline: var(--gap); } /* bleed by the page padding set above, not the wider --pad, or the row overflows the page */
   .btn.hero-btn[data-hero-details] { width: var(--hero-btn-h); min-width: var(--hero-btn-h); padding: 0; }
   [data-hero-details] span { display: none; }
   .hm-sk-btn--details { width: var(--hero-btn-h); } /* Details is icon-only on a phone */

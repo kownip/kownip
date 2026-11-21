@@ -34,8 +34,10 @@ export function LoungeWidget({ variant = 'header' }: { variant?: 'header' | 'pla
       if (!r) return
       // In the player the panel goes into the player's root, not into the zoomed tools row (a zoomed ancestor would scale its
       // offsets), and the root is what goes fullscreen, so the panel stays visible there.
+      // Right-aligned to the button, but never past the left edge: the panel is as wide as .lg-pop allows.
+      const edge = Math.min(Math.max(12, innerWidth - r.right), innerWidth - Math.min(380, innerWidth - 24) - 12)
       setHost(variant === 'player' ? trigger.current?.closest('.pl') ?? document.body : document.body)
-      setAt(variant === 'player' ? { right: Math.max(12, innerWidth - r.right), bottom: innerHeight - r.top + 8 } : { right: Math.max(12, innerWidth - r.right), top: r.bottom + 8 })
+      setAt(variant === 'player' ? { right: edge, bottom: innerHeight - r.top + 8 } : { right: edge, top: r.bottom + 8 })
     }
     place()
     window.addEventListener('resize', place)
