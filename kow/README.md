@@ -34,6 +34,33 @@ From the repo root: `npm install` (one install covers every workspace).
 
 All from the repo root. Lint is `npm run lint`; regenerate API types with `npm run gen:api`.
 
+## Browser tests
+
+`npm run e2e` runs the Lounge Rooms browser suite (`e2e/`, Playwright). It is not part of `npm test`.
+Each case opens two browsers (a host and a guest), reads their player positions and checks that the room
+plays in sync. The cases are in `join`, `sync`, `control`, `membership`, `resume`, `autoplay`, `hidden` and
+`layout` specs. Chromium runs every case. Firefox runs the `sync` and `control` cases.
+
+One-time setup:
+
+- `npx playwright install firefox chromium` (the system Chrome is used when the bundled Chromium is missing).
+- Build moss: `cargo build -p moss --bin moss` in `../moss`.
+
+The global setup copies the moss data folder (like `./dev clean`; the original is never touched), starts moss
+and the kow dev server on free ports (never 8080, 5174 or 18080), points kow at that moss, and creates fresh
+users through the admin API. The teardown stops both and deletes the copy. Logs are in `e2e/.state/`.
+
+| Variable | Default |
+|---|---|
+| `E2E_MOSS_BIN` | `moss/target/debug/moss`, found above this repo |
+| `E2E_DATA_SRC` | the `.data` folder above this repo (it holds `moss.db`) |
+| `E2E_MOVIE` | `The Biggest Little Farm: The Return` (found through the search API) |
+| `E2E_ADMIN_USER`, `E2E_ADMIN_PASSWORD` | `admin`, `password12341234` |
+| `E2E_CHROMIUM_CHANNEL` | bundled Chromium, else `chrome` |
+
+Run one area or one browser with `npm run e2e -- sync --project=firefox`. Sync results are only
+meaningful on a quiet machine: close other browsers and test runs first.
+
 ## Project layout
 
 - `apps/app/`: the web app, served at `/app/`; it mounts the admin portal at `/app/#/admin/`
