@@ -94,11 +94,11 @@ pub fn conflict(code: ErrorCode, message: impl Into<String>) -> Error {
 
 /// A 404 `not_found` for one resource. `details` is
 /// `{ "resource": <kind>, "id": <id> }`, so a client can tell which lookup
-/// failed.
+/// failed. An empty `id` is left out.
 pub fn not_found(resource: &'static str, id: &str, message: impl Into<String>) -> Error {
     Error::new(ErrorCode::NotFound, message).with_details(NotFoundDetails {
         resource,
-        id: Some(id),
+        id: (!id.is_empty()).then_some(id),
     })
 }
 

@@ -104,14 +104,38 @@ pub struct Library {
     pub storage_type: String,
     /// The folder on disk.
     pub root_path: String,
-    /// Seconds between scans; 0 means manual scans only.
+    /// Seconds between scans; 0 for manual scans or a cron schedule.
     pub scan_interval_s: i64,
+    /// When scans run, as text: an interval, a cron schedule, or `manual`.
+    /// Empty means the interval in `scan_interval_s`.
+    pub scan_schedule: String,
     /// The automatic metadata-lookup switch.
     pub auto_metadata: bool,
+    /// Whether Lounge Room members may watch this library's titles through a
+    /// room pass.
+    pub lounge_sharing: bool,
     /// When the library was last scanned; zero if never.
     pub last_scan_at: Timestamp,
     /// When the library was created.
     pub created_at: Timestamp,
+}
+
+impl Library {
+    /// When this library is scanned on its own.
+    pub fn schedule(&self) -> crate::schedule::Schedule {
+        use crate::schedule::Schedule;
+        if !self.scan_schedule.is_empty() {
+            if let Ok(schedule) = Schedule::parse(&self.scan_schedule, true) {
+                return schedule;
+            }
+        }
+        match self.scan_interval_s {
+            n if n > 0 => {
+                Schedule::Every(crate::timestamp::Duration(n * crate::timestamp::SECOND.0))
+            }
+            _ => Schedule::Manual,
+        }
+    }
 }
 
 /// A movie.
@@ -638,7 +662,9 @@ pub struct RouteOptions {
     pub invalidator: Option<std::sync::Arc<dyn libraries::Invalidator>>,
     /// The scan interval a new library gets when its create request names
     /// none.
-    pub default_scan_interval: Option<std::sync::Arc<dyn Fn() -> i64 + Send + Sync>>,
+    pub default_scan_schedule: Option<std::sync::Arc<dyn Fn() -> String + Send + Sync>>,
+    /// The Lounge Rooms, told when a library changes or goes.
+    pub lounges: Option<crate::lounge::registry::Registry>,
 }
 
 /// [`routes`] with the app's extras. Go's `libraries.New(...).WithDelete(a,
@@ -658,14 +684,15 @@ pub fn routes_with(
     let collections = std::sync::Arc::new(
         collections::Handler::new(std::sync::Arc::clone(&store)).with_access(access.clone()),
     );
-    let mut libraries_handler =
-        libraries::Handler::new(std::sync::Arc::clone(&store)).with_access(access);
+    let mut libraries_handler = libraries::Handler::new(std::sync::Arc::clone(&store))
+        .with_access(access)
+        .with_lounges(options.lounges.clone());
     if options.busy.is_some() || options.invalidator.is_some() {
         libraries_handler =
             libraries_handler.with_delete(options.busy, options.invalidator, data_dir);
     }
-    if let Some(default) = options.default_scan_interval {
-        libraries_handler = libraries_handler.with_default_scan_interval(default);
+    if let Some(default) = options.default_scan_schedule {
+        libraries_handler = libraries_handler.with_default_scan_schedule(default);
     }
     let libraries = std::sync::Arc::new(libraries_handler);
 

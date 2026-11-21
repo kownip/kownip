@@ -31,7 +31,7 @@ fn main() {
         // A failure after logging started is in the log already, and on
         // stderr unless stderr is off.
         if error.print {
-            eprintln!("moss: {}", error.message);
+            eprintln!("system: {}", error.message);
         }
         std::process::exit(1);
     }
@@ -79,7 +79,7 @@ fn run(args: Vec<String>) -> Result<(), RunError> {
     logs::install_panic_hook();
     let result = run_server(levels);
     if let Err(error) = &result {
-        tracing::error!(target: logs::STARTUP_TARGET, "moss: {error}");
+        tracing::error!(target: logs::STARTUP_TARGET, "system: {error}");
     }
     // `process::exit` skips destructors: write the last lines now. The
     // writer also has to stop before the temporary directory goes.
@@ -207,7 +207,7 @@ async fn serve_on(
     });
 
     note(
-        &format!("moss listening addr={local} data_dir={}", cfg.data_dir),
+        &format!("server listening addr={local} data_dir={}", cfg.data_dir),
         false,
     );
     let served = accept_loop(listener, router, shutdown.clone()).await;
@@ -227,10 +227,8 @@ async fn accept_loop(
 ) -> Result<(), String> {
     use hyper::service::service_fn;
     use hyper_util::rt::{TokioIo, TokioTimer};
-    use hyper_util::server::graceful::GracefulShutdown;
     use tower::ServiceExt as _;
 
-    let graceful = GracefulShutdown::new();
     let mut connections = tokio::task::JoinSet::new();
     let mut builder = hyper::server::conn::http1::Builder::new();
     builder
@@ -266,15 +264,22 @@ async fn accept_loop(
                 router.oneshot(request.map(axum::body::Body::new)).await
             }
         });
-        let connection = builder.serve_connection(io, service);
-        let watched = graceful.watch(connection);
+        // `with_upgrades` lets the Lounge Room socket take over the stream.
+        // hyper-util's `GracefulShutdown` does not watch such a connection,
+        // so each one starts its own graceful shutdown.
+        let mut connection = Box::pin(builder.serve_connection(io, service).with_upgrades());
+        let stop = shutdown.clone();
         connections.spawn(async move {
-            let _ = watched.await;
+            tokio::select! {
+                _ = connection.as_mut() => return,
+                _ = stop.cancelled() => connection.as_mut().graceful_shutdown(),
+            }
+            let _ = connection.await;
         });
     }
 
     tokio::select! {
-        _ = graceful.shutdown() => {}
+        _ = async { while connections.join_next().await.is_some() {} } => {}
         _ = tokio::time::sleep(SHUTDOWN_GRACE) => {
             // Long streams outlived the grace period.
             connections.abort_all();

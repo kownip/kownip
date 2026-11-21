@@ -113,12 +113,28 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0025_quality_titles.sql"),
     ),
     (
-        "0026_jobs_request_id",
-        include_str!("../../../migrations/0026_jobs_request_id.sql"),
+        "0026_library_scan_schedule",
+        include_str!("../../../migrations/0026_library_scan_schedule.sql"),
     ),
     (
-        "0027_issues",
-        include_str!("../../../migrations/0027_issues.sql"),
+        "0027_naming_config",
+        include_str!("../../../migrations/0027_naming_config.sql"),
+    ),
+    (
+        "0028_lounges",
+        include_str!("../../../migrations/0028_lounges.sql"),
+    ),
+    (
+        "0029_library_lounge_sharing",
+        include_str!("../../../migrations/0029_library_lounge_sharing.sql"),
+    ),
+    (
+        "0030_jobs_request_id",
+        include_str!("../../../migrations/0030_jobs_request_id.sql"),
+    ),
+    (
+        "0031_issues",
+        include_str!("../../../migrations/0031_issues.sql"),
     ),
 ];
 

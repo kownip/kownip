@@ -541,12 +541,18 @@ async fn test_deps() -> DepsFixture {
             Arc::clone(&progress_store),
         )) as Arc<dyn crate::admin::streams::Positions>),
         useradmin: true,
+        lounges: Some(crate::lounge::registry::Registry::new(
+            Arc::new(crate::lounge::store::Store::new(db.db().clone())),
+            Arc::new(crate::lounge::deps::fake::FakeDeps::default()),
+            Arc::new(Timestamp::now),
+            tokio_util::sync::CancellationToken::new(),
+        )),
         accessadmin: true,
         libraries_busy: Some(Arc::new(NotBusy) as Arc<dyn crate::catalog::libraries::Busy>),
         libraries_invalidator: Some(
             Arc::new(IgnoreInvalidations) as Arc<dyn crate::catalog::libraries::Invalidator>
         ),
-        library_scan_interval: Some(Arc::new(|| 0)),
+        library_scan_schedule: Some(Arc::new(|| "manual".to_string())),
         diagnostics: Some(Arc::clone(&diagnostics)),
         issues: Some(Arc::new(crate::admin::issues::Service::new(
             crate::admin::issues::Store::new(db.db().clone()),
@@ -620,10 +626,11 @@ async fn test_server(secure_cookie: bool) -> TestServer {
         streams_source: None,
         streams_positions: None,
         useradmin: false,
+        lounges: None,
         accessadmin: false,
         libraries_busy: None,
         libraries_invalidator: None,
-        library_scan_interval: None,
+        library_scan_schedule: None,
         diagnostics: None,
         issues: None,
         version: "test".to_string(),
@@ -1532,13 +1539,13 @@ async fn metrics_endpoint() {
     );
     let out = String::from_utf8_lossy(&metrics.body).to_string();
     for want in [
-        r#"moss_http_requests_total{method="GET",route="GET /healthz",code="200"} 2"#,
-        r#"moss_http_requests_total{method="GET",route="GET /api/v1/libraries",code="200"} 1"#,
-        r#"moss_http_requests_total{method="GET",route="GET /api/v1/libraries/{id}",code="404"} 1"#,
-        r#"moss_http_request_duration_seconds_count{route="GET /healthz"} 2"#,
-        r#"# TYPE moss_http_request_duration_seconds histogram"#,
+        r#"kownip_http_requests_total{method="GET",route="GET /healthz",code="200"} 2"#,
+        r#"kownip_http_requests_total{method="GET",route="GET /api/v1/libraries",code="200"} 1"#,
+        r#"kownip_http_requests_total{method="GET",route="GET /api/v1/libraries/{id}",code="404"} 1"#,
+        r#"kownip_http_request_duration_seconds_count{route="GET /healthz"} 2"#,
+        r#"# TYPE kownip_http_request_duration_seconds histogram"#,
         // The scrape itself is in flight, so the gauge reads 1 here.
-        r#"moss_http_requests_in_flight 1"#,
+        r#"kownip_http_requests_in_flight 1"#,
     ] {
         assert!(
             out.contains(&format!("{want}\n")),

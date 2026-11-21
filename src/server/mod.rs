@@ -30,7 +30,7 @@ use crate::timestamp::Timestamp;
 
 /// `info.version` of `api/openapi.yaml`, the contract this binary serves. The
 /// spec test fails when the two drift apart.
-pub const SPEC_VERSION: &str = "0.39.0";
+pub const SPEC_VERSION: &str = "0.40.0";
 
 /// The metadata sources and whether each is configured, read on every
 /// dashboard request.
@@ -112,6 +112,8 @@ pub struct Deps {
     pub streams_positions: Option<Arc<dyn crate::admin::streams::Positions>>,
     /// Mounts the user administration routes. It needs `access`.
     pub useradmin: bool,
+    /// The Lounge Rooms, told when access or a library changes.
+    pub lounges: Option<crate::lounge::registry::Registry>,
     /// Mounts the role and library-grant administration routes.
     pub accessadmin: bool,
     /// The scan/metadata busy check a library delete goes through.
@@ -119,7 +121,7 @@ pub struct Deps {
     /// Drops vod's cache for a deleted file.
     pub libraries_invalidator: Option<Arc<dyn crate::catalog::libraries::Invalidator>>,
     /// The scan interval a library created without one gets.
-    pub library_scan_interval: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
+    pub library_scan_schedule: Option<Arc<dyn Fn() -> String + Send + Sync>>,
     /// The stored log and the report; when set, the admin log and
     /// diagnostics routes are served.
     pub diagnostics: Option<Arc<crate::admin::diagnostics::Diagnostics>>,
@@ -428,9 +430,25 @@ impl Server {
                 crate::catalog::RouteOptions {
                     busy: deps.libraries_busy.clone(),
                     invalidator: deps.libraries_invalidator.clone(),
-                    default_scan_interval: deps.library_scan_interval.clone(),
+                    lounges: deps.lounges.clone(),
+                    default_scan_schedule: deps.library_scan_schedule.clone(),
                 },
             );
+        }
+
+        // The Lounge Rooms routes.
+        if let (Some(lounges), Some(store), Some(access)) = (
+            deps.lounges.clone(),
+            deps.catalog.clone(),
+            deps.access.clone(),
+        ) {
+            Arc::new(crate::lounge::http::Handler::new(
+                lounges,
+                store,
+                Arc::clone(&deps.users),
+                access,
+            ))
+            .routes(&mut mux);
         }
 
         // The job, task and queue routes (admin only), with the scan and
@@ -498,6 +516,16 @@ impl Server {
             deps.db.clone(),
         ))
         .routes(&mut mux);
+        if let Some(catalog) = deps.catalog.clone() {
+            crate::admin::naming::Handler::new(
+                crate::admin::naming::store::Store::new(deps.db.clone()),
+                crate::admin::quality::store::Store::new(deps.db.clone()),
+                catalog,
+            )
+            .with_busy(deps.libraries_busy.clone())
+            .with_invalidator(deps.libraries_invalidator.clone())
+            .routes(&mut mux);
+        }
         if let Some((registry, libraries)) = deps.schedules.clone() {
             crate::admin::schedules::Handler::new(registry, libraries).routes(&mut mux);
         }
@@ -512,12 +540,15 @@ impl Server {
         if deps.useradmin {
             if let Some(access) = deps.access.clone() {
                 crate::admin::useradmin::Handler::new(Arc::clone(&deps.users), access)
+                    .with_lounges(deps.lounges.clone())
                     .routes(&mut mux);
             }
         }
         if deps.accessadmin {
             if let Some(access) = deps.access.clone() {
-                crate::admin::accessadmin::Handler::new(access).routes(&mut mux);
+                crate::admin::accessadmin::Handler::new(access)
+                    .with_lounges(deps.lounges.clone())
+                    .routes(&mut mux);
             }
         }
         crate::admin::dashboard::Handler::new(dashboard_sources(&deps, jobs.as_ref()))
@@ -842,6 +873,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             Arc::clone(&app.scanner) as Arc<dyn start::Prober>,
             start::DEFAULT_PROBE_TIMEOUT,
         )
+        .with_room_passes(Arc::clone(&app.lounges) as Arc<dyn start::RoomPasses>)
         .with_admission(Arc::clone(&app.transcode_limit) as Arc<dyn start::Admission>)
         .with_ttl_provider({
             let app = Arc::clone(app);
@@ -904,9 +936,10 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         let app = Arc::clone(app);
         Arc::new(move || app.server_name()) as Arc<dyn Fn() -> String + Send + Sync>
     };
-    let library_scan_interval = {
+    let library_scan_schedule = {
         let app = Arc::clone(app);
-        Arc::new(move || app.library_scan_interval_default()) as Arc<dyn Fn() -> i64 + Send + Sync>
+        Arc::new(move || app.library_scan_schedule_default())
+            as Arc<dyn Fn() -> String + Send + Sync>
     };
     let invalidator: Arc<dyn crate::catalog::libraries::Invalidator> =
         Arc::new(EngineInvalidator {
@@ -974,10 +1007,11 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             Arc::clone(&app.progress),
         ))),
         useradmin: true,
+        lounges: Some(app.lounges.as_ref().clone()),
         accessadmin: true,
         libraries_busy: Some(busy),
         libraries_invalidator: Some(invalidator),
-        library_scan_interval: Some(library_scan_interval),
+        library_scan_schedule: Some(library_scan_schedule),
         issues: Some(Arc::new(crate::admin::issues::Service::new(
             crate::admin::issues::Store::new(app.db.clone()),
             Arc::clone(&diagnostics),
@@ -1703,6 +1737,12 @@ mod app_tests_access;
 mod app_tests_enforce;
 #[cfg(test)]
 mod app_tests_logs;
+#[cfg(test)]
+mod app_tests_lounge;
+#[cfg(test)]
+mod app_tests_lounge_api;
+#[cfg(test)]
+mod app_tests_lounge_socket;
 #[cfg(test)]
 mod app_tests_online;
 #[cfg(test)]

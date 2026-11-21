@@ -19,10 +19,7 @@ or test file. Items 1 to 5 (the release name parser, the quality list, profile a
   fake feed. Write the gate with the item, after the download source choice in
   `docs/backlog.md` ("Download sources and subtitle fetching") is made.
 
-- [ ] **8. File naming and renaming** ([#6](https://github.com/kownip/moss/issues/6), high priority; does not wait for item 6). Naming
-  tokens (title, year, season, episode, quality title, release group, custom formats with an "Include custom
-  format when renaming" switch), a rename step with a preview, rules for illegal characters, path length and
-  collisions. Gate: written with the item; it ends by removing the kow "Not built yet" note on the Sizes tab.
+- [ ] **8. File naming: left over.** The engine, the settings API (`/admin/naming`, `/admin/naming/test`) and the rename preview and apply are done. Still to do: (a) by hand, `PUT /admin/naming`, `POST /admin/naming/test`, a read-only folder (403 `files_not_writable`), a busy library (409 `library_busy`), and the `too_long` and `missing_metadata` plan statuses; (b) the kow naming settings screen and rename dialog (`kow/TODO.md`). Gate: (a) shown on a copy of `.content`; (b) as in the kow item.
 - [ ] **9. Release profiles: storage, admin API and test route.** (Does not wait for item 6.) `src/release/terms.rs` has the matching
   (must contain, must not contain; no preferred terms); nothing stores or serves it. Before building,
   read the release profile code of both apps in `../reference/` and keep only what they still have (both have
@@ -37,3 +34,11 @@ or test file. Items 1 to 5 (the release name parser, the quality list, profile a
   that would clash in one pool (section 4), and the default runtime for an episode with none (110 minutes today).
   Still open: the source API versions, how an API key is read and kept, a dry run before any write, and what to
   do with a second import. Gate: the design is written and read by the owner; it lists a test for each rule.
+
+## Lounge Rooms (synchronized group watching)
+
+- [ ] **L11. Lounge test audit.** Map every scenario in `docs/lounge-rooms.md` section 8 and every settled edge case
+  in section 11 to a test by name, in a table in the plan (moss room, actor or socket tests; kow controller, driver
+  or component tests). Write the missing tests. A scenario that the code does not meet is a bug: fix it with its
+  test, or add an item here. Gate: the table has no empty row; `cargo test --locked` and kow `npm test` pass;
+  `make check`.

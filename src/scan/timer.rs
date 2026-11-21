@@ -7,6 +7,7 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 use crate::catalog::Library;
+use crate::schedule::{library_due, ServerZone};
 use crate::timestamp::{Duration, Timestamp, SECOND};
 
 /// How often the timer checks for libraries that are due.
@@ -51,6 +52,8 @@ pub struct Timer {
     pub tick: Duration,
     /// The clock.
     pub now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
+    /// The server time zone, which cron schedules run in.
+    pub zone: Arc<ServerZone>,
     /// Where warnings go; Go's `*slog.Logger` field, which its tests captured.
     pub warn: Arc<dyn Fn(&str) + Send + Sync>,
     /// When a scan was last started per library: a scan that fails never
@@ -67,6 +70,7 @@ impl Timer {
             starter,
             tick: DEFAULT_TICK,
             now: Arc::new(Timestamp::now),
+            zone: Arc::new(ServerZone::default()),
             warn: Arc::new(|message| tracing::warn!("{message}")),
             attempted: std::sync::Mutex::new(HashMap::new()),
         }
@@ -127,7 +131,7 @@ impl Timer {
                     }
                 }
             }
-            if !due(&lib, now) {
+            if !due(&lib, now, self.zone.get()) {
                 continue;
             }
             let started = self.starter.start_timed(&lib.id).await;
@@ -166,14 +170,8 @@ impl Handle {
     }
 }
 
-/// Whether the library's interval has elapsed since its last scan.
-pub fn due(lib: &Library, now: Timestamp) -> bool {
-    if lib.scan_interval_s <= 0 {
-        return false;
-    }
-    if lib.last_scan_at.is_zero() {
-        return true;
-    }
-    let interval = Duration(lib.scan_interval_s * SECOND.0);
-    now.0 >= lib.last_scan_at.add(interval).0
+/// Whether the library is due: its interval has elapsed since its last scan,
+/// or a cron time has just come. A cron time that passed unnoticed is skipped.
+pub fn due(lib: &Library, now: Timestamp, tz: chrono_tz::Tz) -> bool {
+    library_due(&lib.schedule(), &lib.id, lib.last_scan_at, now, tz)
 }

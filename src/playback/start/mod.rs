@@ -536,6 +536,14 @@ impl OwnerLibraries for catalog::Store {
     }
 }
 
+/// Answers whether a Lounge Room pass lets a user play an item.
+#[async_trait]
+pub trait RoomPasses: Send + Sync {
+    /// The file `user_id` may play in room `lounge_id` for `item_id`, if the
+    /// room's pass allows it.
+    async fn pass_file(&self, lounge_id: &str, user_id: &str, item_id: &str) -> Option<String>;
+}
+
 /// Serves `POST /api/v1/items/{id}/playback`.
 pub struct Handler {
     items: Arc<dyn Items>,
@@ -553,6 +561,8 @@ pub struct Handler {
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
     defaults: Option<Arc<DefaultsHolder>>,
     prefs: Option<Arc<dyn UserPreferences>>,
+    /// Lets a Lounge Room member without library access play the room's item.
+    passes: Option<Arc<dyn RoomPasses>>,
     /// The database whose connection the start holds while it reads (O34).
     /// Without one every collaborator takes its own, which is what a test with
     /// no database gets.
@@ -584,6 +594,7 @@ impl Handler {
             now: Arc::new(Timestamp::now),
             defaults: None,
             prefs: None,
+            passes: None,
             db: None,
         }
     }
@@ -647,6 +658,13 @@ impl Handler {
     ) -> Handler {
         self.access = Some(access);
         self.owners = Some(owners);
+        self
+    }
+
+    /// Lets a request that names a Lounge Room play the room's current item
+    /// with a room pass, without library access.
+    pub fn with_room_passes(mut self, passes: Arc<dyn RoomPasses>) -> Handler {
+        self.passes = Some(passes);
         self
     }
 
@@ -804,7 +822,21 @@ impl Handler {
                         .await
                         .map_err(|e| Failure::internal(StartError(e.to_string())))?;
                     if !visible {
-                        return Err(api::not_found("item", &item_id, "item not found").into());
+                        let pass = match (&self.passes, body.lounge.is_empty()) {
+                            (Some(passes), false) => {
+                                passes.pass_file(&body.lounge, &user_id, &item_id).await
+                            }
+                            _ => None,
+                        };
+                        match pass {
+                            // The room's file is the only one the pass covers.
+                            Some(file_id) => body.file_id = file_id,
+                            None => {
+                                return Err(
+                                    api::not_found("item", &item_id, "item not found").into()
+                                )
+                            }
+                        }
                     }
                 }
                 Err(catalog::Error::NotFound) => {
@@ -1130,6 +1162,9 @@ struct StartRequest {
     /// Labels the session in the streams list. Blank means none.
     #[serde(default)]
     client_name: String,
+    /// A Lounge Room id: a member with a room pass may play its current item.
+    #[serde(default)]
+    lounge: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -1190,7 +1225,11 @@ fn kind_name(kind: &str) -> &'static str {
 /// the lowest `rel_path`. The store already returns the list in `rel_path`
 /// order, so the first probed empty-edition file wins; if every eligible file
 /// has an edition, the first probed file wins.
-fn choose_file(files: &[VideoFile], file_id: &str, probeable: bool) -> Result<VideoFile, Failure> {
+pub(crate) fn choose_file(
+    files: &[VideoFile],
+    file_id: &str,
+    probeable: bool,
+) -> Result<VideoFile, Failure> {
     if !file_id.is_empty() {
         for file in files {
             if file.id != file_id {

@@ -172,6 +172,11 @@ pub struct CustomFormat {
     pub name: String,
     /// The conditions. Never empty.
     pub conditions: Vec<Condition>,
+    /// Put the name in a file name when a release matches (the `{Custom
+    /// Formats}` token). Sonarr and Radarr call it "Include custom format when
+    /// renaming".
+    #[serde(default)]
+    pub include_in_name: bool,
 }
 
 /// Why a format is not valid. `index` is the 0-based position of the

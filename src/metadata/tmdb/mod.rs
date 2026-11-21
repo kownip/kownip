@@ -63,7 +63,7 @@ pub const MAX_5XX_RETRIES: i32 = 2;
 /// The base delay between 5xx retries.
 pub const DEFAULT_BACKOFF: Duration = Duration(300 * crate::timestamp::MILLISECOND.0);
 /// The User-Agent moss sends.
-pub const USER_AGENT: &str = "moss";
+pub const USER_AGENT: &str = "kownip";
 /// The poster size a details call asks for.
 pub const POSTER_SIZE: &str = "w780";
 /// The backdrop size.

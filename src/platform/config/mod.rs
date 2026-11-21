@@ -29,6 +29,16 @@ pub type ResolvedSetting = Resolved;
 pub const DEFAULT_TITLE_METADATA_MAX_AGE: Duration = Duration(3600 * HOUR.nanos());
 
 /// How long a background task waits before it counts as normal.
+/// When moss checks the metadata provider for changed titles
+/// (KOWNIP_METADATA_CHANGES_SCHEDULE): every 24 hours.
+pub const DEFAULT_METADATA_CHANGES_SCHEDULE: &str = "24h0m0s";
+
+/// When stored title data is swept for stale entries
+/// (KOWNIP_METADATA_SWEEP_SCHEDULE): every 24 hours.
+pub const DEFAULT_METADATA_SWEEP_SCHEDULE: &str = "24h0m0s";
+
+/// When finished jobs are pruned (KOWNIP_JOBS_PRUNE_SCHEDULE): every hour.
+pub const DEFAULT_JOBS_PRUNE_SCHEDULE: &str = "1h0m0s";
 pub const DEFAULT_TASK_AGE_AFTER: Duration = Duration(6 * HOUR.nanos());
 
 /// Finished jobs kept (KOWNIP_JOBS_KEEP).
@@ -240,6 +250,14 @@ pub struct Config {
     pub tmdb_task_share: i64,
     /// KOWNIP_JOBS_AGE_AFTER.
     pub task_age_after: Duration,
+    /// KOWNIP_METADATA_CHANGES_SCHEDULE: an interval or cron text. Empty means the default.
+    pub metadata_changes_schedule: String,
+    /// KOWNIP_METADATA_SWEEP_SCHEDULE: an interval or cron text. Empty means the default.
+    pub metadata_sweep_schedule: String,
+    /// KOWNIP_JOBS_PRUNE_SCHEDULE: an interval or cron text. Empty means the default.
+    pub jobs_prune_schedule: String,
+    /// KOWNIP_SERVER_TIMEZONE: an IANA zone name. Empty means the host's zone.
+    pub timezone: String,
     /// KOWNIP_METADATA_TMDB_API_KEY or KOWNIP_METADATA_TMDB_API_KEY_FILE; optional.
     pub tmdb_api_key: Secret,
     /// KOWNIP_METADATA_TMDB_BASE_URL, empty means the real API.
@@ -285,8 +303,8 @@ pub struct Config {
     pub resume_max_percent: i64,
     /// KOWNIP_SERVER_NAME, writable; empty for none.
     pub server_name: String,
-    /// KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL, writable, default manual.
-    pub library_scan_interval: String,
+    /// KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE, writable, default manual.
+    pub library_scan_schedule: String,
     /// KOWNIP_METADATA_LANGUAGE (BCP 47), default en-US.
     pub metadata_language: String,
     /// KOWNIP_METADATA_COUNTRY, default US.
@@ -335,6 +353,10 @@ impl Default for Config {
             tmdb_burst: 0,
             tmdb_task_share: 0,
             task_age_after: Duration::ZERO,
+            metadata_changes_schedule: String::new(),
+            metadata_sweep_schedule: String::new(),
+            jobs_prune_schedule: String::new(),
+            timezone: String::new(),
             tmdb_api_key: Secret::default(),
             tmdb_base_url: String::new(),
             tvdb_api_key: Secret::default(),
@@ -357,20 +379,11 @@ impl Default for Config {
             resume_min_percent: 0,
             resume_max_percent: 0,
             server_name: String::new(),
-            library_scan_interval: String::new(),
+            library_scan_schedule: String::new(),
             metadata_language: String::new(),
             metadata_country: String::new(),
             metadata_provider: String::new(),
         }
-    }
-}
-
-/// The seconds a `KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL` option stands for. `manual`, and
-/// any value that is not a duration, is 0 (manual scans).
-pub fn scan_interval_seconds(option: &str) -> i64 {
-    match Duration::parse(option) {
-        Ok(d) => d.seconds(),
-        Err(_) => 0,
     }
 }
 
@@ -421,7 +434,11 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         audio_use_default_track: true,
         resume_max_percent: 90,
         server_name: env_str(env, "KOWNIP_SERVER_NAME", ""),
-        library_scan_interval: env_str(env, "KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL", "manual"),
+        library_scan_schedule: env_str(env, "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE", "manual"),
+        metadata_changes_schedule: env_str(env, "KOWNIP_METADATA_CHANGES_SCHEDULE", ""),
+        metadata_sweep_schedule: env_str(env, "KOWNIP_METADATA_SWEEP_SCHEDULE", ""),
+        jobs_prune_schedule: env_str(env, "KOWNIP_JOBS_PRUNE_SCHEDULE", ""),
+        timezone: env_str(env, "KOWNIP_SERVER_TIMEZONE", ""),
         metadata_language: env_str(env, "KOWNIP_METADATA_LANGUAGE", "en-US"),
         metadata_country: env_str(env, "KOWNIP_METADATA_COUNTRY", "US"),
         metadata_provider: env_str(env, "KOWNIP_METADATA_PROVIDER", "tmdb"),
@@ -628,7 +645,11 @@ fn load_logs(env: &dyn Env, cfg: &mut Config) -> Result<(), Error> {
 fn load_checked_settings(env: &dyn Env, cfg: &mut Config) -> Result<(), Error> {
     for key in [
         "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE",
-        "KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL",
+        "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE",
+        "KOWNIP_METADATA_CHANGES_SCHEDULE",
+        "KOWNIP_METADATA_SWEEP_SCHEDULE",
+        "KOWNIP_JOBS_PRUNE_SCHEDULE",
+        "KOWNIP_SERVER_TIMEZONE",
     ] {
         let Some(raw) = non_empty(env, key) else {
             continue;
@@ -792,6 +813,42 @@ impl Config {
         }
 
         Error::join(errs).map_or(Ok(()), Err)
+    }
+
+    /// When the metadata provider is checked for changes: the setting, or
+    /// every 24 hours when it is empty or unreadable.
+    pub fn changes_schedule(&self) -> crate::schedule::Schedule {
+        crate::schedule::Schedule::parse(&self.metadata_changes_schedule, false).unwrap_or_else(
+            |_| {
+                crate::schedule::Schedule::parse(DEFAULT_METADATA_CHANGES_SCHEDULE, false)
+                    .expect("the default schedule is valid")
+            },
+        )
+    }
+
+    /// When stored title data is swept: the setting, or every 24 hours when it
+    /// is empty or unreadable.
+    pub fn sweep_schedule(&self) -> crate::schedule::Schedule {
+        crate::schedule::Schedule::parse(&self.metadata_sweep_schedule, false).unwrap_or_else(
+            |_| {
+                crate::schedule::Schedule::parse(DEFAULT_METADATA_SWEEP_SCHEDULE, false)
+                    .expect("the default schedule is valid")
+            },
+        )
+    }
+
+    /// When finished jobs are pruned: the setting, or every hour when it is
+    /// empty or unreadable.
+    pub fn prune_schedule(&self) -> crate::schedule::Schedule {
+        crate::schedule::Schedule::parse(&self.jobs_prune_schedule, false).unwrap_or_else(|_| {
+            crate::schedule::Schedule::parse(DEFAULT_JOBS_PRUNE_SCHEDULE, false)
+                .expect("the default schedule is valid")
+        })
+    }
+
+    /// The server time zone: the setting, or the host's.
+    pub fn server_zone(&self) -> chrono_tz::Tz {
+        crate::schedule::zone_or_host(&self.timezone)
     }
 
     /// The job history rules with the defaults applied. The log age never
@@ -1143,6 +1200,9 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
             }
             SettingValue::Text(d.to_string())
         }
+        "KOWNIP_METADATA_CHANGES_SCHEDULE" => SettingValue::Text(cfg.changes_schedule().text()),
+        "KOWNIP_METADATA_SWEEP_SCHEDULE" => SettingValue::Text(cfg.sweep_schedule().text()),
+        "KOWNIP_JOBS_PRUNE_SCHEDULE" => SettingValue::Text(cfg.prune_schedule().text()),
         "KOWNIP_ACCOUNTS_SESSION_TTL" => {
             let mut ttl = cfg.auth_session_ttl;
             if ttl.nanos() == 0 {
@@ -1173,8 +1233,8 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
         "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT" => SettingValue::Integer(cfg.resume_min_percent),
         "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT" => SettingValue::Integer(cfg.resume_max_percent),
         "KOWNIP_SERVER_NAME" => SettingValue::Text(cfg.server_name.clone()),
-        "KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL" => {
-            SettingValue::Text(cfg.library_scan_interval.clone())
+        "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => {
+            SettingValue::Text(cfg.library_scan_schedule.clone())
         }
         "KOWNIP_METADATA_LANGUAGE" => SettingValue::Text(cfg.metadata_language.clone()),
         "KOWNIP_METADATA_COUNTRY" => SettingValue::Text(cfg.metadata_country.clone()),

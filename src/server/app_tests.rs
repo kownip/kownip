@@ -126,6 +126,11 @@ pub(crate) async fn sign_in(env: &Env, username: &str, admin: bool) -> String {
 }
 
 impl Env {
+    /// The app's router, to serve on a real listener.
+    pub(crate) fn router(&self) -> axum::routing::Router {
+        self.router.clone()
+    }
+
     pub(crate) async fn sign_in(&mut self, username: &str, admin: bool) -> String {
         sign_in(self, username, admin).await
     }
@@ -382,6 +387,7 @@ async fn routes() {
         "GET /api/v1/admin/streams",
         "GET /api/v1/admin/fs",
         "GET /api/v1/admin/schedules",
+        "POST /api/v1/admin/schedules/check",
         "GET /api/v1/admin/transcode/hardware",
         "DELETE /api/v1/libraries/{id}",
         "PATCH /api/v1/libraries/{id}",
@@ -439,6 +445,18 @@ async fn routes() {
         "GET /api/v1/admin/issues/{id}",
         "PATCH /api/v1/admin/issues/{id}",
         "DELETE /api/v1/admin/issues/{id}",
+        "GET /api/v1/admin/naming",
+        "PUT /api/v1/admin/naming",
+        "POST /api/v1/admin/naming/test",
+        "POST /api/v1/admin/libraries/{id}/rename-preview",
+        "POST /api/v1/admin/libraries/{id}/rename",
+        "POST /api/v1/lounges",
+        "GET /api/v1/lounges",
+        "GET /api/v1/lounges/current",
+        "GET /api/v1/lounges/by-code/{code}",
+        "GET /api/v1/lounges/{id}/invitable",
+        "GET /api/v1/lounges/{id}/ws",
+        "GET /api/v1/admin/lounges",
     ]
     .iter()
     .map(|route| (*route).to_string())

@@ -39,7 +39,7 @@ fn test_config(dir: &std::path::Path) -> Config {
         auth_session_ttl: config::DEFAULT_AUTH_SESSION_TTL,
         auth_session_max_age: config::DEFAULT_AUTH_SESSION_MAX_AGE,
         playback_link_ttl: config::DEFAULT_PLAYBACK_LINK_TTL,
-        library_scan_interval: "manual".to_string(),
+        library_scan_schedule: "manual".to_string(),
         ..Config::default()
     };
     let _ = &mut cfg;
@@ -120,7 +120,7 @@ async fn serve_warns_on_non_loopback_and_stops_on_cancel() {
     let notes_seen = notes.clone();
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
-            if notes_seen.captured().contains("moss listening") {
+            if notes_seen.captured().contains("server listening") {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -148,7 +148,7 @@ async fn serve_stays_quiet_on_loopback() {
     let notes_seen = notes.clone();
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
-            if notes_seen.captured().contains("moss listening") {
+            if notes_seen.captured().contains("server listening") {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;

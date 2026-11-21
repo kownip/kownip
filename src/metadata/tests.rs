@@ -1006,6 +1006,7 @@ async fn timed_refresh_first_run_only_records_now() {
         Deps {
             feeds: vec![feed.clone() as Arc<dyn ChangesProvider>],
             clock: None,
+            zone: None,
         },
     );
     // No sync mark yet, so a changes task only records the time.

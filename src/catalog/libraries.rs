@@ -19,6 +19,8 @@ use super::*;
 type R<T> = std::result::Result<T, Failure>;
 use crate::platform::api::{self, Failure};
 use crate::platform::identity;
+use crate::schedule::Schedule;
+use crate::timestamp::{Duration, SECOND};
 
 const MAX_NAME_LEN: usize = 200;
 const MIN_SCAN_INTERVAL_S: i64 = 60;
@@ -53,13 +55,14 @@ pub trait Invalidator: Send + Sync {
 pub struct Handler {
     store: Arc<Store>,
     access: Option<Arc<dyn identity::Access>>,
-    default_scan_interval: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
+    default_scan_schedule: Option<Arc<dyn Fn() -> String + Send + Sync>>,
     busy: Option<Arc<dyn Busy>>,
     invalidator: Option<Arc<dyn Invalidator>>,
     data_dir: String,
     delete_configured: bool,
     /// Lists the folders an import offers.
     dirs: crate::admin::fs::Service,
+    lounges: Option<crate::lounge::registry::Registry>,
 }
 
 impl Handler {
@@ -68,13 +71,20 @@ impl Handler {
         Handler {
             store,
             access: None,
-            default_scan_interval: None,
+            default_scan_schedule: None,
             busy: None,
             invalidator: None,
             data_dir: String::new(),
             delete_configured: false,
             dirs: crate::admin::fs::Service::new(crate::admin::fs::MAX_ENTRIES),
+            lounges: None,
         }
+    }
+
+    /// Has the Lounge Rooms react to library changes and deletes.
+    pub fn with_lounges(mut self, lounges: Option<crate::lounge::registry::Registry>) -> Handler {
+        self.lounges = lounges;
+        self
     }
 
     /// Limits the list and detail to what `access` allows.
@@ -83,12 +93,12 @@ impl Handler {
         self
     }
 
-    /// Sets the scan interval a create request gets when it names none.
-    pub fn with_default_scan_interval(
+    /// Sets the scan schedule (text) a create request gets when it names none.
+    pub fn with_default_scan_schedule(
         mut self,
-        default: Arc<dyn Fn() -> i64 + Send + Sync>,
+        default: Arc<dyn Fn() -> String + Send + Sync>,
     ) -> Handler {
-        self.default_scan_interval = Some(default);
+        self.default_scan_schedule = Some(default);
         self
     }
 
@@ -215,14 +225,15 @@ impl Handler {
                     .into());
             }
         }
-        let mut scan_interval = match &self.default_scan_interval {
-            Some(default) => default(),
-            None => 0,
+        let schedule = match resolve_schedule(body.scan_schedule.as_deref(), body.scan_interval_s)?
+        {
+            Some(schedule) => schedule,
+            None => self
+                .default_scan_schedule
+                .as_ref()
+                .and_then(|default| Schedule::parse(&default(), true).ok())
+                .unwrap_or(Schedule::Manual),
         };
-        if let Some(requested) = body.scan_interval_s {
-            scan_interval = requested;
-        }
-        validate_scan_interval(scan_interval)?;
         let path = Path::new(&body.root_path);
         if !path.is_absolute() {
             let got = if body.root_path.is_empty() {
@@ -276,7 +287,8 @@ impl Handler {
             name,
             kind: body.kind.clone(),
             root_path: root,
-            scan_interval_s: scan_interval,
+            scan_interval_s: schedule.every_seconds(),
+            scan_schedule: schedule.text(),
             ..Library::default()
         })
     }
@@ -287,19 +299,31 @@ impl Handler {
             .unwrap_or_default()
             .to_string();
         let body: PatchRequest = api::decode_json(request).await?;
-        if body.name.is_none() && body.scan_interval_s.is_none() && body.auto_metadata.is_none() {
+        if body.name.is_none()
+            && body.scan_interval_s.is_none()
+            && body.scan_schedule.is_none()
+            && body.auto_metadata.is_none()
+            && body.lounge_sharing.is_none()
+        {
             return Err(
                 api::Invalid::new("body", api::Expected::Object, api::Got::Missing)
-                    .allowed(["name", "scan_interval_s", "auto_metadata"])
+                    .allowed([
+                        "name",
+                        "scan_interval_s",
+                        "scan_schedule",
+                        "auto_metadata",
+                        "lounge_sharing",
+                    ])
                     .error(
                         api::ErrorCode::EmptyPatch,
-                        "patch must set name, scan_interval_s or auto_metadata",
+                        "patch must set name, scan_schedule, auto_metadata or lounge_sharing",
                     )
                     .into(),
             );
         }
         let mut patch = LibraryPatch {
             auto_metadata: body.auto_metadata,
+            lounge_sharing: body.lounge_sharing,
             ..LibraryPatch::default()
         };
         if let Some(name) = &body.name {
@@ -310,9 +334,11 @@ impl Handler {
             }
             patch.name = Some(name);
         }
-        if let Some(interval) = body.scan_interval_s {
-            validate_scan_interval(interval)?;
-            patch.scan_interval_s = Some(interval);
+        if let Some(schedule) =
+            resolve_schedule(body.scan_schedule.as_deref(), body.scan_interval_s)?
+        {
+            patch.scan_interval_s = Some(schedule.every_seconds());
+            patch.scan_schedule = Some(schedule.text());
         }
         let library = match self.store.update_library(&id, &patch).await {
             Ok(library) => library,
@@ -321,6 +347,9 @@ impl Handler {
             }
             Err(e) => return Err(Failure::internal(e)),
         };
+        if let Some(lounges) = &self.lounges {
+            lounges.recheck_soon();
+        }
         let counts = match self.store.library_counts_for(&library.id).await {
             Ok(counts) => counts,
             Err(e) => return Err(Failure::internal(e)),
@@ -382,6 +411,9 @@ impl Handler {
             }
             Err(e) => return Err(Failure::internal(e)),
         };
+        if let Some(lounges) = &self.lounges {
+            lounges.files_gone_soon(deleted.file_ids.clone());
+        }
         if let Some(invalidator) = &self.invalidator {
             for file_id in &deleted.file_ids {
                 invalidator.invalidate(file_id).await;
@@ -398,9 +430,22 @@ impl Handler {
     }
 }
 
-fn validate_scan_interval(seconds: i64) -> R<()> {
-    if seconds == 0 || (MIN_SCAN_INTERVAL_S..=MAX_SCAN_INTERVAL_S).contains(&seconds) {
-        return Ok(());
+/// The schedule a request names: `scan_schedule` (text) wins over the older
+/// `scan_interval_s` (seconds). `None` when the request names neither.
+fn resolve_schedule(text: Option<&str>, seconds: Option<i64>) -> R<Option<Schedule>> {
+    if let Some(text) = text {
+        return Schedule::parse(text, true).map(Some).map_err(|message| {
+            api::bad_request(api::ErrorCode::InvalidScanSchedule, message).into()
+        });
+    }
+    let Some(seconds) = seconds else {
+        return Ok(None);
+    };
+    if seconds == 0 {
+        return Ok(Some(Schedule::Manual));
+    }
+    if (MIN_SCAN_INTERVAL_S..=MAX_SCAN_INTERVAL_S).contains(&seconds) {
+        return Ok(Some(Schedule::Every(Duration(seconds * SECOND.0))));
     }
     // 0 is also allowed: it means manual scans only (see the message).
     Err(
@@ -444,13 +489,18 @@ struct CreateRequest {
     root_path: String,
     #[serde(default)]
     scan_interval_s: Option<i64>,
+    /// An interval (`6h`), a cron schedule (`0 3 * * *`) or `manual`.
+    #[serde(default)]
+    scan_schedule: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct PatchRequest {
     name: Option<String>,
     scan_interval_s: Option<i64>,
+    scan_schedule: Option<String>,
     auto_metadata: Option<bool>,
+    lounge_sharing: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -481,10 +531,12 @@ pub(crate) struct LibraryJson {
     storage_type: String,
     root_path: String,
     scan_interval_s: i64,
+    scan_schedule: String,
     #[serde(skip_serializing_if = "super::is_zero_timestamp")]
     last_scan_at: Timestamp,
     created_at: Timestamp,
     auto_metadata: bool,
+    lounge_sharing: bool,
     can_delete_files: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     counts: Option<CountsJson>,
@@ -500,9 +552,11 @@ pub(crate) fn to_json(library: &Library, counts: Option<&LibraryCounts>) -> Libr
         storage_type: library.storage_type.clone(),
         root_path: library.root_path.clone(),
         scan_interval_s: library.scan_interval_s,
+        scan_schedule: library.schedule().text(),
         last_scan_at: library.last_scan_at,
         created_at: library.created_at,
         auto_metadata: library.auto_metadata,
+        lounge_sharing: library.lounge_sharing,
         can_delete_files: can_delete_files(&library.root_path),
         counts: None,
         size_bytes: None,
@@ -905,6 +959,7 @@ impl Handler {
                     kind: item.kind.clone(),
                     root_path: item.root_path.clone(),
                     scan_interval_s: body.scan_interval_s,
+                    scan_schedule: body.scan_schedule.clone(),
                 })
                 .await
             {
@@ -971,6 +1026,8 @@ struct ImportRequest {
     items: Vec<ImportItem>,
     #[serde(default)]
     scan_interval_s: Option<i64>,
+    #[serde(default)]
+    scan_schedule: Option<String>,
 }
 
 #[derive(Serialize)]

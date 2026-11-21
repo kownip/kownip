@@ -64,6 +64,7 @@ codes! {
     InvalidLimit = "invalid_limit", BAD_REQUEST, "The page size is out of range.";
     InvalidMinItems = "invalid_min_items", BAD_REQUEST, "min_items is out of range.";
     InvalidName = "invalid_name", BAD_REQUEST, "The name is empty or too long.";
+    InvalidNaming = "invalid_naming", BAD_REQUEST, "The naming settings break a rule; `details` lists every violation.";
     InvalidNote = "invalid_note", BAD_REQUEST, "The note is too long.";
     InvalidPassword = "invalid_password", BAD_REQUEST, "The new password does not meet the rules.";
     InvalidPath = "invalid_path", BAD_REQUEST, "The path is missing or invalid.";
@@ -80,6 +81,8 @@ codes! {
     InvalidRole = "invalid_role", BAD_REQUEST, "The role is invalid.";
     InvalidRootPath = "invalid_root_path", BAD_REQUEST, "The library root path is invalid.";
     InvalidScanInterval = "invalid_scan_interval", BAD_REQUEST, "The scan interval is out of range.";
+    InvalidScanSchedule = "invalid_scan_schedule", BAD_REQUEST, "The library scan schedule is not a valid schedule.";
+    InvalidSchedule = "invalid_schedule", BAD_REQUEST, "The schedule is not a valid interval or cron pattern.";
     InvalidSeason = "invalid_season", BAD_REQUEST, "The season is not a number.";
     InvalidSetting = "invalid_setting", BAD_REQUEST, "The settings request is invalid.";
     InvalidSizeLimits = "invalid_size_limits", BAD_REQUEST, "The size limits are invalid.";
@@ -105,6 +108,7 @@ codes! {
     // 403
     FilesNotWritable = "files_not_writable", FORBIDDEN, "The server cannot write to the library folder.";
     Forbidden = "forbidden", FORBIDDEN, "The operation needs an administrator.";
+    ForbiddenOrigin = "forbidden_origin", FORBIDDEN, "The page origin may not open a Lounge Room socket.";
     LoopbackOnly = "loopback_only", FORBIDDEN, "The operation is open only from a loopback address.";
     OnlineSearchDisabled = "online_search_disabled", FORBIDDEN, "Online search is turned off for users.";
     PermissionDenied = "permission_denied", FORBIDDEN, "The server may not read the path.";
@@ -132,10 +136,13 @@ codes! {
     ProfileNameTaken = "profile_name_taken", CONFLICT, "Another profile has that name.";
     RoleNameTaken = "role_name_taken", CONFLICT, "Another role has that name.";
     UsernameTaken = "username_taken", CONFLICT, "Another user has that username.";
+    UserInRoom = "user_in_room", CONFLICT, "The user is already in a Lounge Room.";
     // 413
     BodyTooLarge = "body_too_large", PAYLOAD_TOO_LARGE, "The request body is too large.";
     // 422
+    BadName = "bad_name", UNPROCESSABLE_ENTITY, "The Lounge Room name is invalid.";
     CannotPlay = "cannot_play", UNPROCESSABLE_ENTITY, "No playback plan fits the file and client.";
+    NoFile = "no_file", UNPROCESSABLE_ENTITY, "The item has no playable file for a Lounge Room.";
     ProbeFailed = "probe_failed", UNPROCESSABLE_ENTITY, "The file could not be probed.";
     // 429
     IssuesFull = "issues_full", TOO_MANY_REQUESTS, "The issue list is full until an admin resolves or deletes issues.";

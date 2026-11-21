@@ -26,7 +26,7 @@ use super::service::{BoxFuture, Stored};
 use super::Error;
 
 /// The text at the top of a file moss writes.
-const HEADER: &str = "# Written by moss. While moss runs, changes made here by hand are\n\
+const HEADER: &str = "# Written by kownip. While kownip runs, changes made here by hand are\n\
 # overwritten at the next save from the admin portal; changes made while it\n\
 # is stopped are read at the next start. API keys are not kept in this file.\n\n";
 
@@ -280,7 +280,7 @@ const LEGACY_KEYS: &[(&str, &str)] = &[
     ("MOSS_SERVER_NAME", "KOWNIP_SERVER_NAME"),
     (
         "MOSS_LIBRARY_SCAN_INTERVAL",
-        "KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL",
+        "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE",
     ),
     ("MOSS_METADATA_LANGUAGE", "KOWNIP_METADATA_LANGUAGE"),
     ("MOSS_METADATA_COUNTRY", "KOWNIP_METADATA_COUNTRY"),

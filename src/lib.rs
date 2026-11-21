@@ -14,6 +14,7 @@
 
 pub mod http;
 pub mod json;
+pub mod lounge;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 pub mod platform;
@@ -25,8 +26,10 @@ pub mod admin;
 pub mod app;
 pub mod catalog;
 pub mod metadata;
+pub mod naming;
 pub mod release;
 pub mod scan;
+pub mod schedule;
 pub mod search;
 pub mod server;
 pub mod storage;

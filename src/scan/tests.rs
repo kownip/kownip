@@ -1342,6 +1342,52 @@ async fn scan_purges_after_grace_period() {
     f.stop().await;
 }
 
+/// A rename moves the file and its row together (`Store::rename_video_file`),
+/// so the next scan finds the file in place: nothing added, nothing removed,
+/// no probe, and the file keeps its id.
+#[tokio::test]
+async fn scan_after_a_rename_finds_the_file_in_place() {
+    let f = Fixture::movies().await;
+    f.write("Dune (2021)/Dune.2021.1080p.BluRay.x264-GRP.mkv", "aaaa");
+    f.write("Arrival (2016).mp4", "cc");
+    let (result, _) = f.scan().await;
+    assert_eq!(result.added, 2, "first scan");
+    let before = f
+        .file("Dune (2021)/Dune.2021.1080p.BluRay.x264-GRP.mkv")
+        .await;
+    let probes = f.engine.probes();
+
+    let new = "Dune (2021)/Dune (2021) Bluray-1080p.mkv";
+    std::fs::rename(
+        f.root
+            .join("Dune (2021)/Dune.2021.1080p.BluRay.x264-GRP.mkv"),
+        f.root.join(new),
+    )
+    .expect("rename on disk");
+    let saved = f
+        .store
+        .rename_video_file(&before.id, &before.rel_path, new)
+        .await
+        .expect("rename row");
+    assert!(saved);
+
+    let (result, _) = f.scan().await;
+    expect(
+        "after rename",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 2,
+            unchanged: 2,
+            ..Result::default()
+        },
+    );
+    assert_eq!(f.engine.probes(), probes, "no re-probe");
+    let after = f.file(new).await;
+    assert_eq!(after.id, before.id);
+    assert!(after.removed_at.is_zero());
+}
+
 /// A panic in the engine fails that file's task (after its attempts), not the
 /// process, and the other file is probed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2581,14 +2627,16 @@ fn due_rules() {
             scan_interval_s: 0,
             ..catalog::Library::default()
         },
-        now
+        now,
+        chrono_tz::Tz::UTC
     ));
     assert!(due(
         &catalog::Library {
             scan_interval_s: 60,
             ..catalog::Library::default()
         },
-        now
+        now,
+        chrono_tz::Tz::UTC
     ));
     assert!(due(
         &catalog::Library {
@@ -2596,7 +2644,8 @@ fn due_rules() {
             last_scan_at: Timestamp(now.0 - 120_000),
             ..catalog::Library::default()
         },
-        now
+        now,
+        chrono_tz::Tz::UTC
     ));
     assert!(!due(
         &catalog::Library {
@@ -2604,7 +2653,8 @@ fn due_rules() {
             last_scan_at: Timestamp(now.0 - 1_000),
             ..catalog::Library::default()
         },
-        now
+        now,
+        chrono_tz::Tz::UTC
     ));
 }
 

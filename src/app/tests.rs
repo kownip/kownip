@@ -58,7 +58,7 @@ pub fn test_config(dir: &std::path::Path) -> Config {
         auth_session_ttl: config::DEFAULT_AUTH_SESSION_TTL,
         auth_session_max_age: config::DEFAULT_AUTH_SESSION_MAX_AGE,
         playback_link_ttl: config::DEFAULT_PLAYBACK_LINK_TTL,
-        library_scan_interval: "manual".to_string(),
+        library_scan_schedule: "manual".to_string(),
         metadata_language: "en-US".to_string(),
         metadata_country: "US".to_string(),
         search_alias_languages: "en".to_string(),
@@ -381,7 +381,8 @@ async fn library_delete_refused_while_scan_active() {
             invalidator: Some(
                 Arc::new(IgnoreInvalidations) as Arc<dyn crate::catalog::libraries::Invalidator>
             ),
-            default_scan_interval: None,
+            default_scan_schedule: None,
+            lounges: None,
         },
     );
 
@@ -504,9 +505,9 @@ fn record_transcodes() {
 
     let out = scrape(&registry);
     for want in [
-        "moss_transcodes_active 0\n",
-        "moss_transcode_rejections_total 2\n",
-        "moss_transcode_failures_total 1\n",
+        "kownip_transcodes_active 0\n",
+        "kownip_transcode_rejections_total 2\n",
+        "kownip_transcode_failures_total 1\n",
     ] {
         assert!(out.contains(want), "metrics lack {want:?}:\n{out}");
     }
@@ -523,7 +524,7 @@ fn record_media_bytes() {
     assert_eq!(media.total(), 1536);
     let out = scrape(&registry);
     assert!(
-        out.contains("moss_media_bytes_sent_total 1536\n"),
+        out.contains("kownip_media_bytes_sent_total 1536\n"),
         "metrics lack the media byte total:\n{out}"
     );
 }
@@ -553,8 +554,8 @@ fn transcode_runs_by_encoder() {
     }
     let out = scrape(&registry);
     for want in [
-        "moss_transcode_runs_total{encoder=\"qsv\"} 1",
-        "moss_transcode_runs_total{encoder=\"software\"} 1",
+        "kownip_transcode_runs_total{encoder=\"qsv\"} 1",
+        "kownip_transcode_runs_total{encoder=\"software\"} 1",
     ] {
         assert!(out.contains(want), "missing {want:?} in:\n{out}");
     }
@@ -581,12 +582,12 @@ fn record_tasks_counts_outcomes_duration_and_queue_wait() {
 
     let out = scrape(&registry);
     for want in [
-        "moss_tasks_total{kind=\"probe\",outcome=\"succeeded\"} 2\n",
-        "moss_tasks_total{kind=\"probe\",outcome=\"failed\"} 1\n",
-        "moss_tasks_total{kind=\"metadata.movie\",outcome=\"retried\"} 1\n",
-        "moss_task_duration_seconds_count{kind=\"probe\"} 3\n",
-        "moss_task_queue_wait_seconds_count{kind=\"probe\"} 1\n",
-        "moss_task_queue_wait_seconds_sum{kind=\"probe\"} 3\n",
+        "kownip_tasks_total{kind=\"probe\",outcome=\"succeeded\"} 2\n",
+        "kownip_tasks_total{kind=\"probe\",outcome=\"failed\"} 1\n",
+        "kownip_tasks_total{kind=\"metadata.movie\",outcome=\"retried\"} 1\n",
+        "kownip_task_duration_seconds_count{kind=\"probe\"} 3\n",
+        "kownip_task_queue_wait_seconds_count{kind=\"probe\"} 1\n",
+        "kownip_task_queue_wait_seconds_sum{kind=\"probe\"} 3\n",
     ] {
         assert!(out.contains(want), "metrics lack {want:?}:\n{out}");
     }
@@ -598,11 +599,11 @@ async fn app_exports_lane_usage_and_capacity() {
     let env = new_env(Secret::default()).await;
     let out = scrape(&env.app.metrics);
     for want in [
-        "# TYPE moss_task_lane_used gauge",
-        "moss_task_lane_used{lane=\"workers\"} ",
-        "moss_task_lane_capacity{lane=\"disk\"} 4\n",
-        "moss_task_lane_capacity{lane=\"tmdb\"} 1\n",
-        "# TYPE moss_tasks_total counter",
+        "# TYPE kownip_task_lane_used gauge",
+        "kownip_task_lane_used{lane=\"workers\"} ",
+        "kownip_task_lane_capacity{lane=\"disk\"} 4\n",
+        "kownip_task_lane_capacity{lane=\"tmdb\"} 1\n",
+        "# TYPE kownip_tasks_total counter",
     ] {
         assert!(out.contains(want), "metrics lack {want:?}:\n{out}");
     }
@@ -866,7 +867,9 @@ async fn a_patch_applies_to_each_applier_group() {
         ("KOWNIP_SERVER_NAME", json!("After")),
         ("KOWNIP_SEARCH_ONLINE_FOR_USERS", json!("false")),
         ("KOWNIP_SEARCH_ONLINE_PER_MINUTE", json!(3)),
-        ("KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL", json!("1h")),
+        ("KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE", json!("1h")),
+        ("KOWNIP_METADATA_SWEEP_SCHEDULE", json!("0 4 * * *")),
+        ("KOWNIP_JOBS_PRUNE_SCHEDULE", json!("6h")),
     ] {
         patch.insert(
             key.to_string(),
@@ -881,7 +884,17 @@ async fn a_patch_applies_to_each_applier_group() {
         Duration(2 * crate::timestamp::HOUR.0)
     );
     assert_eq!(app.server_name(), "After");
-    assert_eq!(app.library_scan_interval_default(), 3600);
+    assert_eq!(app.library_scan_schedule_default(), "1h0m0s");
+    // The timers take the new schedules.
+    let timers = app.schedules.snapshot();
+    let text = |id: &str| {
+        timers
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.schedule.clone())
+    };
+    assert_eq!(text("metadata.sweep").as_deref(), Some("0 4 * * *"));
+    assert_eq!(text("tasks.prune").as_deref(), Some("6h0m0s"));
     assert_eq!(app.online_policy().per_minute, 3);
     assert!(!app.online_policy().users_allowed);
     app.close().await.expect("close");

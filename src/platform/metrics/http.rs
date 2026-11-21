@@ -156,10 +156,10 @@ mod tests {
 
         let out = r.render();
         for line in [
-            r#"moss_http_requests_total{method="GET",route="GET /files/{id}",code="200"} 3"#,
-            r#"moss_http_requests_total{method="GET",route="unmatched",code="404"} 1"#,
-            r#"moss_http_request_duration_seconds_count{route="GET /files/{id}"} 3"#,
-            r#"moss_http_request_duration_seconds_count{route="unmatched"} 1"#,
+            r#"kownip_http_requests_total{method="GET",route="GET /files/{id}",code="200"} 3"#,
+            r#"kownip_http_requests_total{method="GET",route="unmatched",code="404"} 1"#,
+            r#"kownip_http_request_duration_seconds_count{route="GET /files/{id}"} 3"#,
+            r#"kownip_http_request_duration_seconds_count{route="unmatched"} 1"#,
         ] {
             assert!(
                 out.contains(&format!("{line}\n")),
@@ -182,7 +182,7 @@ mod tests {
         let out = r.render();
         assert!(
             out.contains(
-                r#"moss_http_requests_total{method="HEAD",route="unmatched",code="200"} 1"#
+                r#"kownip_http_requests_total{method="HEAD",route="unmatched",code="200"} 1"#
             ),
             "silent HEAD not recorded as 200:\n{out}"
         );
@@ -198,7 +198,7 @@ mod tests {
         let out = r.render();
         assert!(
             out.contains(
-                r#"moss_http_requests_total{method="other",route="unmatched",code="418"} 1"#
+                r#"kownip_http_requests_total{method="other",route="unmatched",code="418"} 1"#
             ),
             "unknown method not folded:\n{out}"
         );
@@ -228,12 +228,12 @@ mod tests {
             during
                 .lock()
                 .unwrap()
-                .contains("moss_http_requests_in_flight 1\n"),
+                .contains("kownip_http_requests_in_flight 1\n"),
             "in flight during the request:\n{}",
             during.lock().unwrap()
         );
         assert!(
-            r.render().contains("moss_http_requests_in_flight 0\n"),
+            r.render().contains("kownip_http_requests_in_flight 0\n"),
             "in flight after the request:\n{}",
             r.render()
         );

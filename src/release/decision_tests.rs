@@ -27,6 +27,7 @@ fn custom(name: &str, kind: Kind) -> CustomFormat {
             negate: false,
             required: false,
         }],
+        include_in_name: false,
     }
 }
 

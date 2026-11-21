@@ -67,7 +67,7 @@ pub(crate) fn prepare_work_dir(
 
     if let Err(e) = probe_writable(&resolved) {
         remove_dirs(&created);
-        return Err(format!("the directory is not writable by moss: {e}"));
+        return Err(format!("the directory is not writable by kownip: {e}"));
     }
     Ok((resolved, created))
 }

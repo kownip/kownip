@@ -24,6 +24,7 @@ pub const MAX_LIMIT: i64 = 200;
 pub struct Handler {
     users: Arc<users::Service>,
     access: Arc<access::Service>,
+    lounges: Option<crate::lounge::registry::Registry>,
 }
 
 impl Handler {
@@ -32,7 +33,14 @@ impl Handler {
         Handler {
             users,
             access: grants,
+            lounges: None,
         }
+    }
+
+    /// Has the Lounge Rooms check their members again after a user changes.
+    pub fn with_lounges(mut self, lounges: Option<crate::lounge::registry::Registry>) -> Handler {
+        self.lounges = lounges;
+        self
     }
 
     /// Registers the user admin endpoints on `mux`.
@@ -215,6 +223,9 @@ impl Handler {
             Ok(user) => user,
             Err(e) => return api::write_error(map_error(e, Some(&id))),
         };
+        if let Some(lounges) = &self.lounges {
+            lounges.recheck_soon();
+        }
         match self.body(&user).await {
             Ok(out) => api::write_json(StatusCode::OK, &out),
             Err(failure) => api::write_error(failure),

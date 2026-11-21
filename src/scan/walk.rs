@@ -139,6 +139,7 @@ pub(crate) async fn walk(
         .unstamped_files(&lib.id, &walker.state.scan_id)
         .await
         .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
+    let mut removed_ids = Vec::new();
     for file in gone {
         if walker.rt.cancel_token().is_cancelled() {
             return Err(TaskFailure::plain("scan: canceled".to_string()));
@@ -153,7 +154,11 @@ pub(crate) async fn walk(
             .mark_file_removed(&file.id, now)
             .await
             .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
+        removed_ids.push(file.id.clone());
         walker.state.result.removed += 1;
+    }
+    if let (false, Some(lounges)) = (removed_ids.is_empty(), scanner.lounges.get()) {
+        lounges.files_gone_soon(removed_ids);
     }
     if scanner.purge_grace.0 >= 0 {
         let purged = walker
