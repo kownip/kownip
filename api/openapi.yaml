@@ -6300,7 +6300,11 @@ components:
         number: { type: integer }
         reason: { type: string }
     NextEpisode:
-      type: object
+      description: |
+        The episode to play next, or null when there is none. Nullable here,
+        not at each use, so that every generator can read it (some do not
+        support `oneOf` with a `null` branch).
+      type: [object, "null"]
       required: [id, series_id, season_id, season_number, number, title]
       properties:
         id: { type: string }
@@ -6372,16 +6376,14 @@ components:
             is also null for a track burned into the picture (`transcode_reason: burn_subtitle`).
             A transcoded stream with a selected text track keeps its document:
             it is served from the source file.
-          oneOf:
-            - type: "null"
-            - type: object
-              required: [number, format, codec, url]
-              properties:
-                number: { type: integer }
-                format: { type: string, enum: [ass, pgs, vtt] }
-                codec: { type: string }
-                language: { type: string }
-                url: { type: string }
+          type: [object, "null"]
+          required: [number, format, codec, url]
+          properties:
+            number: { type: integer }
+            format: { type: string, enum: [ass, pgs, vtt] }
+            codec: { type: string }
+            language: { type: string }
+            url: { type: string }
         unavailable:
           type: array
           items: { $ref: "#/components/schemas/UnavailableTrack" }
@@ -6389,9 +6391,7 @@ components:
           type: [integer, "null"]
           format: int64
         next_episode:
-          oneOf:
-            - type: "null"
-            - $ref: "#/components/schemas/NextEpisode"
+          $ref: "#/components/schemas/NextEpisode"
     ServerInfo:
       type: object
       required: [name, version, spec_version]
@@ -6461,9 +6461,7 @@ components:
         updated_at: { type: string, format: date-time }
         next_episode:
           description: Null for movies and for the last episode.
-          oneOf:
-            - type: "null"
-            - $ref: "#/components/schemas/NextEpisode"
+          $ref: "#/components/schemas/NextEpisode"
     MetricsHistory:
       description: |
         Body of `getMetricsHistory`. `samples` is evenly spaced, oldest first,
