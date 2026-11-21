@@ -208,9 +208,14 @@ pub fn parse(src: &[u8]) -> Result<Doc> {
     Ok(doc)
 }
 pub fn segment_body(doc: &Doc, start: u64, end: u64) -> Vec<u8> {
+    // The last segment's end is unbounded (u64::MAX): clamp before comparing as i64.
+    let (start, end) = (
+        start.min(i64::MAX as u64) as i64,
+        end.min(i64::MAX as u64) as i64,
+    );
     let mut out = doc.header.clone();
     for cue in &doc.cues {
-        if !(cue.start_ms < end as i64 && cue.end_ms > start as i64) {
+        if !(cue.start_ms < end && cue.end_ms > start) {
             continue;
         }
         if !cue.id.is_empty() {
@@ -372,6 +377,11 @@ mod tests {
         ] {
             assert_eq!(segment_body(&doc, start, end), want.as_bytes());
         }
+        // The last segment has no end: its cues must still be there.
+        assert_eq!(
+            segment_body(&doc, 8000, u64::MAX),
+            format!("{header}{third}").as_bytes()
+        );
         let track = new_track(&doc, data.len());
         assert_eq!(track.media_info.media_type, MediaType::Subtitle);
         assert_eq!(track.media_info.timescale, 1000);
