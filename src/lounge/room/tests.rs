@@ -1151,6 +1151,37 @@ fn a_second_host_device_keeps_the_host_present() {
 }
 
 #[test]
+fn a_new_device_drops_the_users_away_devices_and_keeps_their_place() {
+    let mut sim = Sim::new();
+    sim.join("a");
+    sim.advance(10);
+    sim.join_as("s1", "sam", true);
+    let s1_joined = sim.room.member("s1").unwrap().joined_at;
+    sim.advance(10);
+    sim.join_as("s2", "sam", true);
+    sim.drop_member("s1");
+    sim.advance(60_000);
+    // s2 is still connected: s1 stays as the user's other device until a
+    // new device joins.
+    sim.drop_member("s2");
+    sim.join_as("s3", "sam", true);
+    assert!(sim.room.member("s1").is_none());
+    assert!(sim.room.member("s2").is_none());
+    assert_eq!(sim.room.member("s3").unwrap().joined_at, s1_joined);
+    assert!(sim.room.member("a").is_some());
+}
+
+#[test]
+fn a_connected_second_device_is_kept() {
+    let mut sim = Sim::new();
+    sim.join("a");
+    sim.join_as("s1", "sam", true);
+    sim.join_as("s2", "sam", true);
+    assert!(sim.room.member("s1").is_some());
+    assert!(sim.room.member("s2").is_some());
+}
+
+#[test]
 fn transfer_acting_needs_the_acting_host_and_an_eligible_target() {
     let mut sim = Sim::new();
     sim.join("a");

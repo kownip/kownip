@@ -1445,6 +1445,25 @@ impl Room {
             .then(|| self.members.remove(&restored_id(&user_id)))
             .flatten()
             .map(|m| m.joined_at);
+        // The user's other devices that are Away are dropped: one live device
+        // stands for the user, so the strip shows no stale offline twin. The
+        // earliest join keeps the user's place in the join order.
+        let stale: Vec<MemberId> = self
+            .members
+            .values()
+            .filter(|m| m.user_id == user_id && m.id != id && matches!(m.conn, Conn::Away { .. }))
+            .map(|m| m.id.clone())
+            .collect();
+        let placeholder = stale
+            .iter()
+            .filter_map(|s| self.members.remove(s))
+            .map(|m| m.joined_at)
+            .chain(placeholder)
+            .min_by_key(|t| t.0);
+        if self.acting_host.as_ref().is_some_and(|a| stale.contains(a)) {
+            self.acting_host = None;
+            self.bump(true);
+        }
         if via_code {
             self.invited.insert(user_id.clone());
         }
