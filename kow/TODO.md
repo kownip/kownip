@@ -91,6 +91,7 @@ metadata provider; only `name`, `scan_interval_s` and `auto_metadata` can be pat
 - [ ] **Accept Sonarr and Radarr custom format JSON** in the format import dialog (`FormatTransfer.tsx`), as
   pasted from guides: `specifications` with `fields`. Wait for moss item 10's mapping table. Gate: converter
   tests with real exports, a report of dropped conditions in the dialog, lint and typecheck.
+- [ ] **File naming screen.** A Naming tab on Acquisition for the moss naming settings (`/admin/naming`: the five formats, colon and multi-episode options, default release groups) with a sample line from `POST /admin/naming/test`, and a rename dialog per library (preview table, then apply). Gate: model and page tests, lint and typecheck, a browser check at desktop and 390px, `PAGES.md` and `TOKENS.md` updated.
 - [ ] **Release profiles screen.** After moss item 9: a Release profiles tab on Acquisition, as cards and a dialog
   (terms with scores, required and ignored terms, an "Applies to" choice of movies, shows or both), with a test field. Gate: model and page tests, lint and
   typecheck, a browser check at desktop and 390px, `PAGES.md` and `TOKENS.md` updated.
