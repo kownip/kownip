@@ -94,3 +94,16 @@ metadata provider; only `name`, `scan_interval_s` and `auto_metadata` can be pat
 - [ ] **Release profiles screen.** After moss item 9: a Release profiles tab on Acquisition, as cards and a dialog
   (terms with scores, required and ignored terms, an "Applies to" choice of movies, shows or both), with a test field. Gate: model and page tests, lint and
   typecheck, a browser check at desktop and 390px, `PAGES.md` and `TOKENS.md` updated.
+
+## Lounge Rooms (synchronized group watching)
+
+Plan: `../moss/docs/lounge-rooms.md` (local only). L1 to L9 are merged. One part of the L8 gate is still open.
+
+- [ ] **L8 (rest). Safari and iOS Safari matrix.** Already done: Chrome and Firefox guests (sync median 10 to 33 ms,
+  no re-land), a hidden Chrome tab, blocked autoplay, and a throttled guest (8 Mbps: the room waits for the first two
+  stalls, then the guest catches up alone). Automated Safari reported its window as hidden because the screen was
+  locked. In that state it drifted about 200 ms and was not stable. Results: `/tmp/lounge-e2e/matrix.json`.
+  Gate: with the screen unlocked, a Chrome host and a Safari guest in a visible window, 3 fresh rooms. The sync
+  median is 40 ms or less over 20 s from Play. Pause, seek, host-only controls, and leave and rejoin all pass. On a
+  real iPhone (iOS Safari), join by code, then play, pause and seek follow the host, and "Tap to unmute" works.
+  Record the numbers here or in the plan, then delete this item.
