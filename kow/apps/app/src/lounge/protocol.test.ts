@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseServer } from './protocol'
+import { helloFrame, parseServer } from './protocol'
 
 const room = {
   rev: 3,
@@ -60,5 +60,12 @@ describe('parseServer', () => {
     expect(p(null)).toBeNull()
     expect(parseServer('not json')).toBeNull()
     expect(parseServer('')).toBeNull()
+  })
+})
+
+describe('helloFrame', () => {
+  it('names the engine and offers no rate control', () => {
+    expect(helloFrame('d1', 'hlsjs')).toEqual({ t: 'hello', device_id: 'd1', caps: { rate: false }, engine: 'hls.js' })
+    expect(helloFrame('d1', 'native')).toEqual({ t: 'hello', device_id: 'd1', caps: { rate: false }, engine: 'native' })
   })
 })
