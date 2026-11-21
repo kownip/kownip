@@ -1,5 +1,6 @@
 // Puts the page in a room: one socket, one driver, and the lounge transport for the player.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { playbackEngine } from '../player/engine'
 import { TransportContext, createLocalTransport, type TransportFactory } from '../player/transport'
 import { Clock, now } from './clock'
 import { Driver } from './driver'
@@ -50,7 +51,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, children
     const socket: LoungeSocket = new LoungeSocket({
       url,
       clock,
-      hello: () => helloFrame(deviceId),
+      hello: () => helloFrame(deviceId, playbackEngine()),
       onStatus: setConnected,
       onMessage: (msg) => {
         d?.handle(msg)

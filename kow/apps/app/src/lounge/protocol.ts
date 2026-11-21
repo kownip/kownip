@@ -1,6 +1,8 @@
 // Wire types for the lounge socket (moss docs/lounge-rooms.md, section 4.1).
 // Times are epoch ms of the moss clock. Positions are ms.
 
+import type { PlaybackEngine } from '../player/engine'
+
 /** moss sends ids as strings (the pinned spec). Numbers stay allowed so a fixture can use them. */
 export type Id = string | number
 
@@ -45,6 +47,14 @@ export interface Member {
   stalled: boolean
   own_access: boolean
   cant_play?: string
+}
+
+/**
+ * The first frame. `engine` is for telemetry only: the player's engine, 'hls.js' or 'native'.
+ * `rate` is false for both: the driver does not change the playback rate.
+ */
+export function helloFrame(deviceId: string, engine: PlaybackEngine): Extract<ClientMsg, { t: 'hello' }> {
+  return { t: 'hello', device_id: deviceId, caps: { rate: false }, engine: engine === 'hlsjs' ? 'hls.js' : 'native' }
 }
 
 export type ClientMsg =
@@ -95,14 +105,6 @@ export type ServerMsg =
   | { t: 'pending'; reason: string }
   | { t: 'removed'; reason: string }
   | { t: 'ended'; reason: string }
-
-/** The first frame of every connection. kow has no speed correction in v1, so `rate` is false. */
-export const helloFrame = (deviceId: string): Extract<ClientMsg, { t: 'hello' }> => ({
-  t: 'hello',
-  device_id: deviceId,
-  caps: { rate: false },
-  engine: 'hls.js',
-})
 
 type Obj = Record<string, unknown>
 

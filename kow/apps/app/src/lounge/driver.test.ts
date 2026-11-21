@@ -343,6 +343,131 @@ describe('Driver warm-up probe', () => {
   })
 })
 
+describe('Driver with an element that loads nothing until play()', () => {
+  // Native HLS in iOS Safari: metadata only, no buffered range, no data until play().
+  class LazyVideo extends FakeVideo {
+    constructor() {
+      super()
+      this.readyState = 1
+      this.buffered = { length: 0, start: () => 0, end: () => 0 }
+      const play = this.play
+      this.play = vi.fn((): Promise<void> => {
+        const r = play()
+        if (!this.paused) {
+          this.readyState = 4
+          this.buffered = { length: 1, start: () => 0, end: () => 600 }
+        }
+        return r
+      })
+    }
+  }
+  const lazySetup = (v: FakeVideo) => {
+    setup()
+    vid = v
+    driver.attach(() => vid as unknown as HTMLVideoElement)
+    driver.warmUp = true
+    vid.currentTime = 10
+  }
+
+  it('probes it after a second, then sends ready', () => {
+    lazySetup(new LazyVideo())
+    welcome(room())
+    vi.advanceTimersByTime(900)
+    expect(vid.play).not.toHaveBeenCalled()
+    expect(sock.of('ready')).toHaveLength(0)
+    vi.advanceTimersByTime(1000)
+    expect(vid.play).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1000)
+    expect(vid.pause).toHaveBeenCalled()
+    expect(vid.paused).toBe(true)
+    expect(vid.currentTime).toBe(10)
+    expect(sock.of('ready')).toEqual([{ t: 'ready', rev: 3, position_ms: 10_000 }])
+  })
+
+  it('keeps a muted loading probe muted and offers Tap to unmute', async () => {
+    const v = new LazyVideo()
+    v.playRejects = ['NotAllowedError']
+    lazySetup(v)
+    const onMutedFallback = vi.fn()
+    driver.listeners.onMutedFallback = onMutedFallback
+    welcome(room())
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(v.muted).toBe(true)
+    expect(onMutedFallback).toHaveBeenCalledTimes(1)
+    expect(driver.mutedFallback).toBe(true)
+    expect(sock.of('ready')).toHaveLength(1)
+    await driver.userGesture()
+    expect(v.muted).toBe(false)
+  })
+
+  it('shows Tap to sync when even the muted probe is refused', async () => {
+    const v = new LazyVideo()
+    v.playRejects = ['NotAllowedError', 'NotAllowedError']
+    lazySetup(v)
+    const onCannotSync = vi.fn()
+    driver.listeners.onCannotSync = onCannotSync
+    welcome(room())
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(v.play).toHaveBeenCalledTimes(2)
+    expect(driver.cannotSync).toBe(true)
+    expect(onCannotSync).toHaveBeenCalledTimes(1)
+    expect(sock.of('ready')).toHaveLength(0)
+  })
+
+  it('shows Tap to sync when the probe times out with no data', () => {
+    const v = new LazyVideo()
+    lazySetup(v)
+    v.play = vi.fn(() => new Promise<void>(() => {})) // accepted, but nothing loads
+    welcome(room())
+    vi.advanceTimersByTime(10_500)
+    expect(driver.cannotSync).toBe(true)
+    expect(sock.of('ready')).toHaveLength(0)
+  })
+
+  it('shows Tap to sync when an element that should play has no data', () => {
+    setup()
+    vid.paused = false
+    vid.readyState = 0
+    vid.currentTime = 10
+    const onCannotSync = vi.fn()
+    driver.listeners.onCannotSync = onCannotSync
+    welcome(room({ phase: 'playing', anchor: Date.now() - 100 }))
+    vi.advanceTimersByTime(3000)
+    expect(onCannotSync).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(2500)
+    expect(driver.cannotSync).toBe(true)
+    expect(onCannotSync).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not show the prompt while a play is in flight', () => {
+    setup()
+    vid.readyState = 0
+    vid.play = vi.fn(() => new Promise<void>(() => {}))
+    vid.currentTime = 10
+    welcome(room({ phase: 'playing', anchor: Date.now() - 100 }))
+    void driver.userPlay() // the play() never settles
+    vi.advanceTimersByTime(10_000)
+    expect(vid.play).toHaveBeenCalled()
+    expect(driver.cannotSync).toBe(false)
+  })
+
+  it('leaves an element that loads by itself alone', () => {
+    const v = new FakeVideo()
+    v.readyState = 1
+    v.buffered = { length: 0, start: () => 0, end: () => 0 }
+    lazySetup(v)
+    welcome(room())
+    vi.advanceTimersByTime(800)
+    v.readyState = 4 // it loads, as hls.js does
+    v.buffered = { length: 1, start: () => 0, end: () => 600 }
+    vi.advanceTimersByTime(600) // the regular probe runs once
+    vi.advanceTimersByTime(600)
+    expect(v.play).toHaveBeenCalledTimes(1)
+    expect(driver.cannotSync).toBe(false)
+    expect(sock.of('ready')).toHaveLength(1)
+  })
+})
+
 describe('Driver in a hidden tab', () => {
   it('uses a timer, not requestAnimationFrame, and calls play()', () => {
     setup()
@@ -499,6 +624,60 @@ describe('Driver timeline offset', () => {
     vid.currentTime = 50
     welcome(room())
     expect(vid.currentTime).toBe(10)
+  })
+})
+
+describe('Driver frame samples', () => {
+  type Meta = { mediaTime: number; expectedDisplayTime?: number }
+  class FrameVideo extends FakeVideo {
+    callback: ((now: number, meta: Meta) => void) | null = null
+    requestVideoFrameCallback = (cb: (now: number, meta: Meta) => void) => { this.callback = cb; return 1 }
+    cancelVideoFrameCallback = () => { this.callback = null }
+    /** One frame: the callback runs at `now`, and the frame shows at `shown` (both on the page's timer). */
+    frame(now: number, mediaTime: number, shown?: number) {
+      const cb = this.callback!
+      this.callback = null
+      cb(now, { mediaTime, expectedDisplayTime: shown })
+    }
+  }
+  const playing = () => {
+    const v = new FrameVideo()
+    vid = v
+    sock = new FakeSocket()
+    clock = readyClock()
+    driver = new Driver(sock, clock)
+    driver.warmUp = false
+    driver.attach(() => v as unknown as HTMLVideoElement)
+    v.paused = false
+    return v
+  }
+  const position = () => driver.position(vid as unknown as HTMLVideoElement)
+
+  it('puts a frame at the time it is shown when the callback comes after it (Safari)', () => {
+    const v = playing()
+    for (let i = 0; i < 3; i++) v.frame(500, 10, 476) // shown 24 ms before the callback
+    expect(position()).toBeCloseTo(10_024)
+  })
+
+  it('puts a frame at the time it is shown when the callback comes before it (Chrome)', () => {
+    const v = playing()
+    for (let i = 0; i < 3; i++) v.frame(500, 10, 516.6)
+    expect(position()).toBeCloseTo(9_983.4)
+  })
+
+  it('pairs the frame with the callback time when the display time is missing or far off', () => {
+    const v = playing()
+    v.frame(500, 10)
+    v.frame(500, 10, 500 + 5000)
+    v.frame(500, 10, Number.NaN)
+    expect(position()).toBeCloseTo(10_000)
+  })
+
+  it('keeps the element offset on top of the frame time', () => {
+    const v = playing()
+    registerTimelineOffset(v, () => -84)
+    for (let i = 0; i < 3; i++) v.frame(500, 10.084, 500)
+    expect(position()).toBeCloseTo(10_000)
   })
 })
 

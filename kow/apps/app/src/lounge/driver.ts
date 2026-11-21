@@ -13,8 +13,16 @@ export const STALL_MS = 500
 export const HOLD_MS = 2000 // after a user command, wait for the server before the controller corrects
 const EARLY_MS = 20 // setTimeout gets this close, then requestAnimationFrame
 const EXPECT_MS = 1000
+const HAVE_METADATA = 1
+const HAVE_CURRENT_DATA = 2
 const HAVE_FUTURE_DATA = 3
+// An element that is paused, has metadata and no buffered range this long has not started to load by
+// itself (native HLS in iOS Safari loads media only after play(); hls.js loads without it).
+const IDLE_MS = 1000
+const STUCK_PROBE_TIMEOUT = 8000 // a probe of an unloaded element must fetch segments first
+const STUCK_MS = 4000 // an element that should play has no frame data this long: ask for a tap
 const MEDIAN = 5
+const MAX_DISPLAY_LEAD = 100 // ms; a display time further from the callback than this is not trusted
 const RESIDUAL_WAIT = 1000 // after the first frame, before the start error is read
 const MAX_PLAY_DELAY = 1000
 const PROBE_TIMEOUT = 2000 // the warm-up gives up after this and the element counts as warm
@@ -35,6 +43,7 @@ interface Probe {
   settle: ReturnType<typeof setTimeout> | null
   frame: number | null
   mutedRetry: boolean
+  loading: boolean // the element had not loaded by itself: a refusal means it cannot be started
 }
 
 const hidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden'
@@ -76,8 +85,13 @@ const EVENTS = [
   'loadeddata', 'loadstart', 'emptied', 'error',
 ] as const
 
+interface FrameMeta {
+  mediaTime: number
+  expectedDisplayTime?: number
+}
+
 type VideoFrameElement = HTMLVideoElement & {
-  requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number }) => void) => number
+  requestVideoFrameCallback?: (cb: (now: number, meta: FrameMeta) => void) => number
   cancelVideoFrameCallback?: (id: number) => void
 }
 
@@ -123,6 +137,9 @@ export class Driver implements EventListenerObject {
   private loadedOnce = false
   private warmed = new WeakSet<HTMLVideoElement>()
   private probing: Probe | null = null
+  private idleSince: number | null = null // the element is paused with metadata and nothing buffered
+  private noDataSince: number | null = null // the element should play and has no current data
+  private playsInFlight = 0
   private restartSent = false
   private stallSince: number | null = null
   private stallSent = false
@@ -224,7 +241,7 @@ export class Driver implements EventListenerObject {
     if (this.clock.now() < this.holdUntil) return
     if (this.probing) return // the warm-up owns the element until it has paused and sought back
     if (this.shouldProbe(el, room)) {
-      this.startProbe(el)
+      this.startProbe(el, el.readyState < HAVE_FUTURE_DATA)
       return
     }
     const answer = this.answer
@@ -313,8 +330,9 @@ export class Driver implements EventListenerObject {
     return roomMs(this.clock.now() + s[Math.floor(s.length / 2)]!, off)
   }
 
-  private sample(mediaMs: number): void {
-    this.samples.push(mediaMs - this.clock.now())
+  /** Records that the frame at `mediaMs` is on screen at client time `at`. */
+  private sample(mediaMs: number, at = this.clock.now()): void {
+    this.samples.push(mediaMs - at)
     if (this.samples.length > MEDIAN) this.samples.shift()
   }
 
@@ -334,10 +352,14 @@ export class Driver implements EventListenerObject {
 
   private watchFrames(el: VideoFrameElement): void {
     if (!el.requestVideoFrameCallback || this.rvfc !== null) return
-    const onFrame = (_: number, meta: { mediaTime: number }): void => {
+    const onFrame = (now: number, meta: FrameMeta): void => {
       this.rvfc = null
       if (this.disposed || this.el !== el) return
-      this.sample(meta.mediaTime * 1000)
+      // The callback does not run when the frame is shown: Chrome and Firefox call it up to a frame
+      // before the display time, Safari about a frame after it (measured: -24 ms). Pair the frame with
+      // the time it is shown, not with the time of the callback.
+      const lead = (meta.expectedDisplayTime ?? now) - now
+      this.sample(meta.mediaTime * 1000, this.clock.now() + (Math.abs(lead) <= MAX_DISPLAY_LEAD ? lead : 0))
       this.firstFrame()
       this.rvfc = el.requestVideoFrameCallback!(onFrame)
     }
@@ -359,6 +381,8 @@ export class Driver implements EventListenerObject {
     this.loadedOnce = false
     this.restartSent = false
     this.warm = false
+    this.idleSince = null
+    this.noDataSince = null
     this.samples = []
     if (el) {
       for (const t of EVENTS) el.addEventListener(t, this)
@@ -403,6 +427,7 @@ export class Driver implements EventListenerObject {
         break
       case 'loadstart':
       case 'emptied':
+        this.idleSince = null
         if (this.loadedOnce && !this.restartSent) {
           this.warmed.delete(el) // a new source starts cold
           this.restartSent = true
@@ -479,7 +504,8 @@ export class Driver implements EventListenerObject {
 
   private shouldProbe(el: HTMLVideoElement, room: Room): boolean {
     if (!this.warmUp || this.warmed.has(el) || this.cannotSync || room.phase === 'ended') return false
-    if (el.readyState < HAVE_FUTURE_DATA) return false
+    if (el.readyState < HAVE_FUTURE_DATA) return this.unloaded(el)
+    this.idleSince = null
     if (!el.paused) {
       this.warmed.add(el) // already playing: warm
       return false
@@ -487,17 +513,31 @@ export class Driver implements EventListenerObject {
     return true
   }
 
-  private startProbe(el: VideoFrameElement): void {
+  // True when the element has not started to load and will not without a play(): paused, has metadata,
+  // nothing buffered, for IDLE_MS. Decided from the element's state, not from the browser.
+  private unloaded(el: HTMLVideoElement): boolean {
+    if (!el.paused || el.readyState < HAVE_METADATA || el.buffered.length > 0) {
+      this.idleSince = null
+      return false
+    }
+    const now = this.clock.now()
+    this.idleSince ??= now
+    return now - this.idleSince > IDLE_MS
+  }
+
+  private startProbe(el: VideoFrameElement, loading = false): void {
+    this.idleSince = null
     const p: Probe = {
       el,
       time: el.currentTime,
       muted: el.muted,
       volume: el.volume,
       startedAt: this.clock.now(),
-      timeout: setTimeout(() => this.endProbe(p, 'timeout'), PROBE_TIMEOUT),
+      timeout: setTimeout(() => this.endProbe(p, 'timeout'), loading ? STUCK_PROBE_TIMEOUT : PROBE_TIMEOUT),
       settle: null,
       frame: null,
       mutedRetry: false,
+      loading,
     }
     this.probing = p
     el.volume = PROBE_VOLUME
@@ -553,17 +593,52 @@ export class Driver implements EventListenerObject {
       }
       this.samples = []
     }
-    p.el.muted = p.muted
+    // An element that had to be loaded by a muted play stays muted: native iOS HLS stops seeking after a
+    // script unmutes it. The "Tap to unmute" prompt (a gesture) unmutes it.
+    const keepMuted = p.loading && p.mutedRetry && why !== 'refused'
+    if (keepMuted) {
+      this.mutedFallback = true
+      this.listeners.onMutedFallback?.()
+    } else {
+      p.el.muted = p.muted
+    }
     p.el.volume = p.volume
+    // An element that had not loaded and still has no data after a play attempt needs a tap.
+    if (p.loading && (why === 'refused' || (why === 'timeout' && p.el.readyState < HAVE_CURRENT_DATA))) this.setCannotSync()
     if (!this.disposed) this.run()
   }
 
   // Stalls
 
+  private setCannotSync(): void {
+    if (this.cannotSync) return
+    this.cannotSync = true
+    this.playStart = null
+    this.startCheck = null
+    this.listeners.onCannotSync?.()
+  }
+
+  // An element that should be playing but has no data for STUCK_MS, with no play() waiting and no warm-up
+  // running, cannot get going without a tap: show "Tap to sync".
+  private checkStuck(el: HTMLVideoElement, room: Room): void {
+    const should = room.phase === 'playing' && this.clock.serverNow() >= room.anchor
+    if (!should || this.cannotSync || this.probing || this.playsInFlight > 0 || el.readyState >= HAVE_CURRENT_DATA) {
+      this.noDataSince = null
+      return
+    }
+    const now = this.clock.now()
+    this.noDataSince ??= now
+    if (now - this.noDataSince > STUCK_MS) {
+      this.noDataSince = null
+      this.setCannotSync()
+    }
+  }
+
   private checkStall(): void {
     const el = this.el
     const room = this.room
     if (!el || !room) return
+    this.checkStuck(el, room)
     const l = this.state.landing
     const should =
       room.phase === 'playing' &&
@@ -643,6 +718,15 @@ export class Driver implements EventListenerObject {
     const el = this.element()
     if (!el) return
     if (this.probing) this.endProbe(this.probing, 'abort')
+    this.playsInFlight++
+    try {
+      await this.playWithFallback(el)
+    } finally {
+      this.playsInFlight--
+    }
+  }
+
+  private async playWithFallback(el: HTMLVideoElement): Promise<void> {
     this.mark('play')
     try {
       await el.play()
@@ -657,10 +741,7 @@ export class Driver implements EventListenerObject {
       this.mutedFallback = true
       this.listeners.onMutedFallback?.()
     } catch {
-      this.cannotSync = true
-      this.playStart = null
-      this.startCheck = null
-      this.listeners.onCannotSync?.()
+      this.setCannotSync()
     }
   }
 
