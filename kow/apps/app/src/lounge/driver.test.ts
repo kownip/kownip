@@ -12,6 +12,7 @@ class FakeVideo extends EventTarget {
   readyState = 4
   seeking = false
   muted = false
+  volume = 1
   error: { code: number; message: string } | null = null
   buffered = { length: 1, start: () => 0, end: () => 600 }
   playRejects: ('NotAllowedError' | 'ok')[] = []
@@ -236,14 +237,14 @@ describe('Driver warm-up probe', () => {
     vid.currentTime = 10
   }
 
-  it('plays the element once, muted, then pauses and seeks back; ready waits for it', () => {
+  it('plays the element once, near-silent, then pauses and seeks back; ready waits for it', () => {
     probeSetup()
     welcome(room())
     expect(vid.play).toHaveBeenCalledTimes(1)
-    expect(vid.muted).toBe(true)
+    expect(vid.volume).toBe(0.001)
     expect(sock.of('ready')).toHaveLength(0)
     vid.currentTime = 10.3 // the probe moved the element
-    vi.advanceTimersByTime(300)
+    vi.advanceTimersByTime(600)
     expect(vid.pause).toHaveBeenCalled()
     expect(vid.currentTime).toBe(10)
     expect(sock.of('ready')).toEqual([{ t: 'ready', rev: 3, position_ms: 10_000 }])
@@ -253,7 +254,7 @@ describe('Driver warm-up probe', () => {
   it('runs once per element', () => {
     probeSetup()
     welcome(room())
-    vi.advanceTimersByTime(300)
+    vi.advanceTimersByTime(600)
     state(room({ rev: 4, position_ms: 20_000 }))
     vi.advanceTimersByTime(5000)
     expect(vid.play).toHaveBeenCalledTimes(1)
@@ -266,32 +267,42 @@ describe('Driver warm-up probe', () => {
     expect(vid.play).not.toHaveBeenCalled()
   })
 
-  it('restores muted', () => {
+  it('restores volume and muted', () => {
     probeSetup()
-    vid.muted = false
+    vid.volume = 0.7
     welcome(room())
-    expect(vid.muted).toBe(true)
-    vi.advanceTimersByTime(300)
+    expect(vid.volume).toBe(0.001)
+    vi.advanceTimersByTime(600)
+    expect(vid.volume).toBe(0.7)
     expect(vid.muted).toBe(false)
-    driver.dispose()
-    probeSetup()
-    vid.muted = true
-    welcome(room())
-    vi.advanceTimersByTime(300)
-    expect(vid.muted).toBe(true)
   })
 
-  it('skips the probe when play() is refused', async () => {
+  it('retries muted when the silent play is refused, and restores muted', async () => {
     probeSetup()
     vid.playRejects = ['NotAllowedError']
+    welcome(room())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vid.muted).toBe(true)
+    expect(vid.play).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(600)
+    expect(vid.muted).toBe(false)
+    expect(vid.pause).toHaveBeenCalled()
+    expect(sock.of('ready')).toHaveLength(1)
+  })
+
+  it('skips the probe when play() is refused silent and muted', async () => {
+    probeSetup()
+    vid.playRejects = ['NotAllowedError', 'NotAllowedError']
     vid.muted = false
+    vid.volume = 0.7
     welcome(room())
     await vi.advanceTimersByTimeAsync(0)
     expect(vid.pause).not.toHaveBeenCalled()
     expect(vid.muted).toBe(false)
+    expect(vid.volume).toBe(0.7)
     expect(sock.of('ready')).toHaveLength(1)
     vi.advanceTimersByTime(3000)
-    expect(vid.play).toHaveBeenCalledTimes(1)
+    expect(vid.play).toHaveBeenCalledTimes(2)
   })
 
   it('gives up after the timeout and marks the element warm', () => {
@@ -320,7 +331,7 @@ describe('Driver warm-up probe', () => {
     v.delays = [40]
     probeSetup(v)
     welcome(room({ rev: 2 }))
-    vi.advanceTimersByTime(600) // probe done, ready sent
+    vi.advanceTimersByTime(800) // probe done, ready sent
     vid.currentTime = 10
     const pauses = v.pause.mock.calls.length
     const anchor = Date.now() + 2000

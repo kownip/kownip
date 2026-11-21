@@ -18,16 +18,23 @@ const MEDIAN = 5
 const RESIDUAL_WAIT = 1000 // after the first frame, before the start error is read
 const MAX_PLAY_DELAY = 1000
 const PROBE_TIMEOUT = 2000 // the warm-up gives up after this and the element counts as warm
-const PROBE_SETTLE = 250 // without frame callbacks (hidden tab), pause this long after 'playing'
+// Inaudible (-60 dB) but not zero: at volume 0 or muted the browser does not start its audio output, and
+// that start (about 100 ms) then lands on the first real play. Measured: first start error 135-146 ms
+// after a muted or volume-0 probe, 56-58 ms after this one.
+const PROBE_VOLUME = 0.001
+const PROBE_PLAY = 0.4 // seconds of media the probe plays: the decoder is warm after some frames, not the first
+const PROBE_SETTLE = 500 // without frame callbacks (hidden tab), pause this long after 'playing'
 
 interface Probe {
   el: HTMLVideoElement
   time: number // element time to return to
   muted: boolean
+  volume: number
   startedAt: number
   timeout: ReturnType<typeof setTimeout>
   settle: ReturnType<typeof setTimeout> | null
   frame: number | null
+  mutedRetry: boolean
 }
 
 const hidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden'
@@ -485,28 +492,47 @@ export class Driver implements EventListenerObject {
       el,
       time: el.currentTime,
       muted: el.muted,
+      volume: el.volume,
       startedAt: this.clock.now(),
       timeout: setTimeout(() => this.endProbe(p, 'timeout'), PROBE_TIMEOUT),
       settle: null,
       frame: null,
+      mutedRetry: false,
     }
     this.probing = p
-    el.muted = true
+    el.volume = PROBE_VOLUME
     this.mark('play')
     if (el.requestVideoFrameCallback && !hidden()) {
-      p.frame = el.requestVideoFrameCallback(() => {
+      const onFrame = (): void => {
         p.frame = null
-        this.endProbe(p, 'frame')
-      })
+        if (el.currentTime >= p.time + PROBE_PLAY) this.endProbe(p, 'frame')
+        else p.frame = el.requestVideoFrameCallback!(onFrame)
+      }
+      p.frame = el.requestVideoFrameCallback(onFrame)
     }
+    this.probePlay(p)
+  }
+
+  // Near-silent play first. When autoplay refuses that, play muted (video warms, audio does not);
+  // when that is refused too, skip the probe.
+  private probePlay(p: Probe): void {
     let started: Promise<void> | undefined
     try {
-      started = el.play()
+      started = p.el.play()
     } catch {
-      this.endProbe(p, 'refused')
-      return
+      started = Promise.reject(new Error('play'))
     }
-    started?.catch(() => this.endProbe(p, 'refused')) // autoplay refused: skip the probe
+    started?.catch(() => {
+      if (this.probing !== p) return
+      if (p.mutedRetry) {
+        this.endProbe(p, 'refused')
+        return
+      }
+      p.mutedRetry = true
+      p.el.muted = true
+      this.mark('play')
+      this.probePlay(p)
+    })
   }
 
   private endProbe(p: Probe, why: 'frame' | 'timeout' | 'refused' | 'abort'): void {
@@ -528,6 +554,7 @@ export class Driver implements EventListenerObject {
       this.samples = []
     }
     p.el.muted = p.muted
+    p.el.volume = p.volume
     if (!this.disposed) this.run()
   }
 
