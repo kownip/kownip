@@ -152,7 +152,10 @@ async fn a_live_schedule_wakes_its_timer_when_it_changes() {
     );
     assert!(live.is_interval());
     let now = Timestamp(1_000_000);
-    assert_eq!(live.next(now), Some(now.add(Duration(crate::timestamp::HOUR.0))));
+    assert_eq!(
+        live.next(now),
+        Some(now.add(Duration(crate::timestamp::HOUR.0)))
+    );
     let waiter = {
         let live = std::sync::Arc::clone(&live);
         tokio::spawn(async move { live.changed().await })

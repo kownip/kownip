@@ -665,8 +665,18 @@ impl App {
         let sweep_live = crate::schedule::Live::new(cfg.sweep_schedule(), Arc::clone(&server_zone));
         let prune_live_schedule =
             crate::schedule::Live::new(cfg.prune_schedule(), Arc::clone(&server_zone));
-        schedules.register("metadata.sweep", "Stored title data sweep", &sweep_live.get(), false);
-        schedules.register("tasks.prune", "Job history prune", &prune_live_schedule.get(), false);
+        schedules.register(
+            "metadata.sweep",
+            "Stored title data sweep",
+            &sweep_live.get(),
+            false,
+        );
+        schedules.register(
+            "tasks.prune",
+            "Job history prune",
+            &prune_live_schedule.get(),
+            false,
+        );
         {
             let schedules = Arc::clone(&schedules);
             metadata_tasks.set_pass_hook(Arc::new(move || schedules.ran("metadata.changes")));
@@ -1225,9 +1235,10 @@ impl Applier for SettingsApplier {
 
     fn set_task_setting(&self, key: &str, value: &SettingValue) {
         let timer = match key {
-            "KOWNIP_METADATA_CHANGES_SCHEDULE" => {
-                Some(("metadata.changes", config::DEFAULT_METADATA_CHANGES_SCHEDULE))
-            }
+            "KOWNIP_METADATA_CHANGES_SCHEDULE" => Some((
+                "metadata.changes",
+                config::DEFAULT_METADATA_CHANGES_SCHEDULE,
+            )),
             "KOWNIP_METADATA_SWEEP_SCHEDULE" => {
                 Some(("metadata.sweep", config::DEFAULT_METADATA_SWEEP_SCHEDULE))
             }
@@ -1237,8 +1248,8 @@ impl Applier for SettingsApplier {
             _ => None,
         };
         if let Some((id, default)) = timer {
-            let schedule = crate::schedule::Schedule::parse(value.text(), false)
-                .unwrap_or_else(|_| {
+            let schedule =
+                crate::schedule::Schedule::parse(value.text(), false).unwrap_or_else(|_| {
                     crate::schedule::Schedule::parse(default, false)
                         .expect("the default schedule is valid")
                 });

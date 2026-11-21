@@ -330,15 +330,24 @@ impl Harness {
     }
 
     fn run_prune(&self, policy: impl Fn() -> PrunePolicy + Send + Sync + 'static) {
-        let cancel = CancellationToken::new();
         let schedule = crate::schedule::Live::new(
             crate::schedule::Schedule::Every(Scheduler::PRUNE_EVERY),
             Arc::new(crate::schedule::ServerZone::default()),
         );
+        self.run_prune_on(schedule, |_| {}, policy);
+    }
+
+    fn run_prune_on(
+        &self,
+        schedule: Arc<crate::schedule::Live>,
+        planned: impl Fn(Timestamp) + Send + Sync + 'static,
+        policy: impl Fn() -> PrunePolicy + Send + Sync + 'static,
+    ) {
+        let cancel = CancellationToken::new();
         tokio::spawn(Arc::clone(&self.scheduler).run_prune(
             cancel.clone(),
             schedule,
-            |_| {},
+            planned,
             policy,
         ));
         if let Ok(mut prunes) = self.prunes.lock() {
@@ -3439,6 +3448,78 @@ async fn run_prune_applies_the_policy_now_and_every_hour() {
     h.advance(Duration(Scheduler::PRUNE_EVERY.0 + SECOND.0));
     let store = Arc::clone(&h.store);
     h.wait_for("the hourly pass to keep one job", move || {
+        let store = Arc::clone(&store);
+        async move {
+            store
+                .list_jobs(&[])
+                .await
+                .map(|jobs| jobs.len() == 1)
+                .unwrap_or(false)
+        }
+    })
+    .await;
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn run_prune_plans_again_when_its_schedule_changes_and_runs_no_pass() {
+    let h = Harness::new(
+        LaneSizes::default(),
+        vec![quick_kind("q", Arc::new(Recorder::default()), &[])],
+    )
+    .await;
+    for key in ["a", "b", "c"] {
+        let job = h
+            .start_job("j", key, Priority::Normal, vec![nt("q", key)])
+            .await;
+        h.scheduler.cancel_job(&job.id).await.expect("cancel");
+        h.advance(SECOND);
+    }
+    let keep = Arc::new(AtomicI64::new(2));
+    let plans: Arc<Mutex<Vec<Timestamp>>> = Arc::new(Mutex::new(Vec::new()));
+    let schedule = crate::schedule::Live::new(
+        crate::schedule::Schedule::Every(Scheduler::PRUNE_EVERY),
+        Arc::new(crate::schedule::ServerZone::default()),
+    );
+    {
+        let keep = Arc::clone(&keep);
+        let plans = Arc::clone(&plans);
+        h.run_prune_on(
+            Arc::clone(&schedule),
+            move |at| plans.lock().expect("plans").push(at),
+            move || PrunePolicy {
+                keep_jobs: keep.load(Ordering::SeqCst),
+                ..PrunePolicy::default()
+            },
+        );
+    }
+    h.wait_armed("the prune loop to arm its hourly timer", 1)
+        .await;
+    let first = plans.lock().expect("plans")[0];
+
+    // A new schedule plans the wait again and prunes nothing: the policy now
+    // keeps one job, but no pass has run to apply it.
+    keep.store(1, Ordering::SeqCst);
+    let every = Duration(10 * MINUTE.0);
+    schedule.set(crate::schedule::Schedule::Every(every));
+    let seen = Arc::clone(&plans);
+    h.wait_for("the wait to be planned again", move || {
+        let seen = Arc::clone(&seen);
+        async move { seen.lock().expect("plans").len() >= 2 }
+    })
+    .await;
+    let second = plans.lock().expect("plans")[1];
+    assert!(
+        second.0 < first.0,
+        "the shorter interval plans an earlier pass"
+    );
+    assert_eq!(h.store.list_jobs(&[]).await.expect("jobs").len(), 2);
+
+    // The new time is the one that runs the pass.
+    h.wait_armed("the prune loop to arm its new timer", 1).await;
+    h.advance(Duration(every.0 + SECOND.0));
+    let store = Arc::clone(&h.store);
+    h.wait_for("the pass at the new time", move || {
         let store = Arc::clone(&store);
         async move {
             store
