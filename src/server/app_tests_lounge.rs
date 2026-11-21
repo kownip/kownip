@@ -281,7 +281,10 @@ async fn a_removed_file_ends_the_room() {
         .mark_file_removed(&file.id, Timestamp(5_000))
         .await
         .expect("remove");
-    env.app.lounges.file_gone(std::slice::from_ref(&file.id)).await;
+    env.app
+        .lounges
+        .file_gone(std::slice::from_ref(&file.id))
+        .await;
     expect(&mut conn, |e| {
         matches!(e, ServerEvent::Ended(_)).then_some(())
     })

@@ -684,10 +684,9 @@ pub fn routes_with(
     let collections = std::sync::Arc::new(
         collections::Handler::new(std::sync::Arc::clone(&store)).with_access(access.clone()),
     );
-    let mut libraries_handler =
-        libraries::Handler::new(std::sync::Arc::clone(&store))
-            .with_access(access)
-            .with_lounges(options.lounges.clone());
+    let mut libraries_handler = libraries::Handler::new(std::sync::Arc::clone(&store))
+        .with_access(access)
+        .with_lounges(options.lounges.clone());
     if options.busy.is_some() || options.invalidator.is_some() {
         libraries_handler =
             libraries_handler.with_delete(options.busy, options.invalidator, data_dir);
