@@ -202,7 +202,7 @@ of a cut file. vod is not byte-identical to it for these files. The tests that
 compare against the reference use `-ignore-edit-list` for exact bytes, and for
 the other files they compare each track sample by sample (same count, sizes,
 bytes, key frames) with timestamps equal up to one constant per track
-(`tests/verifier/verify_goldens.py --timing-tolerant`). The reason: correct
+(`tests/verifier/verify_goldens.py --timing-tolerant`), and for files with video they may lack the leading audio samples before the first video frame (reported per track). The reason: correct
 audio/video timing is worth more than byte parity with the reference.
 
 ## 3. MediaInfo

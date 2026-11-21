@@ -79,6 +79,12 @@ ALLOWED_DEVIATIONS = {
         "8.6.2); vod marks them key frames, the reference marks none (found by the "
         "per-sample key-frame check, which the older timing-only goldens could not see)"
     ),
+    "hls avc_ac3.mp4": (
+        "AC-3 in MPEG-TS: vod packs frames into PES packets from the first frame it "
+        "outputs, and with the leading audio before the first video frame omitted the "
+        "grouping (and so the per-PES hashes) differs from the reference's; the fMP4 "
+        "and DASH outputs carry the same frames and match one for one"
+    ),
     "editlist.mp4": (
         "vod drops the pre-roll of a cut file (video before the first key "
         "frame at or after the edit-list media_time, audio before its first "
@@ -90,8 +96,10 @@ ALLOWED_DEVIATIONS = {
 # Inputs whose output may differ from the reference by a constant offset per
 # track (checked with the timing-tolerant mode, after a byte comparison fails):
 # vod honours the edit-list media_time and moves each track earlier by its own
-# media_time (see docs/api.md, "Edit lists"). Inputs with no edit-list offset
-# are not listed and stay byte-identical.
+# media_time (see docs/api.md, "Edit lists"), and, for inputs with video, may omit
+# the audio before the first video frame (docs/api.md). Inputs whose output is
+# still byte-identical are matched in byte mode first and never reach the
+# tolerant comparison.
 TIMING_TOLERANT_INPUTS = {
     "avc_aac.mp4", "avc_aac_2audio.mp4", "avc_aac_allkey.mp4",
     "avc_aac_faststart.mp4", "avc_aac_movtext.mp4", "avc_aac_negcts.mp4",
@@ -390,8 +398,40 @@ def _track_samples(reps_by_id, rid, key):
     return cols
 
 
+def _media_types(reps):
+    """{(rep id, stream key): media_type} over all segments."""
+    out = {}
+    for r in reps:
+        for seg in r["segments"]:
+            for key, st in seg["streams"].items():
+                out.setdefault((r["id"], key), st.get("media_type"))
+    return out
+
+
+def _first_video_pts(reps):
+    """The earliest video pts in the set (90 kHz), or None without video. An
+    fMP4 writer may subtract the B-frame delay from every composition offset
+    (a pts that sits before its dts, with no edit list to undo it); the frame
+    is then presented that much later than its listed pts, so the delay (the
+    largest dts - pts of the first segment's samples) is added back."""
+    best = None
+    for r in reps:
+        for seg in r["segments"][:1]:
+            for st in seg["streams"].values():
+                if st.get("media_type") != "video" or st.get("min_pts") is None:
+                    continue
+                smp = st.get("samples") or {}
+                delay = 0
+                if smp.get("dts") and smp.get("pts"):
+                    delay = max([0] + [int(d) - int(p) for d, p in
+                                       zip(smp["dts"].split(","), smp["pts"].split(","))])
+                start = st["min_pts"] + delay
+                best = start if best is None else min(best, start)
+    return best
+
+
 def diff_reps_tolerant(expected_reps, actual_reps):
-    """Timing-tolerant comparison for shifted inputs. Returns (diffs, extras).
+    """Timing-tolerant comparison for shifted inputs. Returns (diffs, extras, drops).
 
     The representations, init segments and codecs must match exactly. The
     segment count, the segment URLs and the declared durations are NOT compared:
@@ -401,12 +441,19 @@ def diff_reps_tolerant(expected_reps, actual_reps):
     samples (same sizes, bytes (hash) and key flags, and dts and pts equal after
     subtracting ONE constant for the track). vod may have extra samples only
     after the reference's last one; `extras` maps each track to how many.
+    For an input with video, vod starts the presentation at the first video
+    frame, so an audio track may lack LEADING samples whose pts is before the
+    first video pts of the reference; `drops` maps each such track to how many.
+    The rest of the audio must still equal vod's samples one for one.
     Which segment a sample falls in may differ, so segment-level counts and
     timestamps are not compared. Anything else is a difference."""
     diffs = []
     extras = {}
+    drops = {}
     exp_by_id = {r["id"]: r for r in expected_reps}
     act_by_id = {r["id"]: r for r in actual_reps}
+    video_start = _first_video_pts(actual_reps)
+    exp_types = _media_types(expected_reps)
 
     def bare(reps):
         out = []
@@ -433,6 +480,27 @@ def diff_reps_tolerant(expected_reps, actual_reps):
             if not e["dts"] and not a["dts"]:
                 diffs.append("%s: no per-sample data in the golden (recapture it)" % label)
                 continue
+            # Leading audio before the first video frame may be omitted. The
+            # reference's samples map to vod's by the track's one constant, so
+            # the dropped ones are checked against vod's own first video pts.
+            k = 0
+            if video_start is not None and exp_types.get((rid, key)) == "audio":
+                for cand in range(1, len(e["dts"])):
+                    m = len(e["dts"]) - cand
+                    if m > len(a["dts"]):
+                        continue
+                    if e["hashes"][cand] != a["hashes"][0]:
+                        continue
+                    if not all(e[f][cand:] == a[f][:m] for f in ("sizes", "keys", "hashes")):
+                        continue
+                    offset = a["pts"][0] - e["pts"][cand]
+                    if all(e["pts"][j] + offset < video_start + TIMING_TOLERANCE_TICKS
+                           for j in range(cand)):
+                        k = cand
+                    break
+            if k:
+                drops[label] = k
+                e = {f: v[k:] for f, v in e.items()}
             n = len(e["dts"])
             if len(a["dts"]) < n:
                 diffs.append("%s sample count: expected=%d actual=%d (vod has fewer)"
@@ -454,7 +522,7 @@ def diff_reps_tolerant(expected_reps, actual_reps):
                     diffs.append("%s %s: %d samples off the constant offset %d; first is "
                                  "sample %d expected=%d actual=%d"
                                  % (label, field, len(bad), offset, i, e[field][i], a[field][i]))
-    return diffs, extras
+    return diffs, extras, drops
 
 
 def diff_reps(expected_reps, actual_reps):
@@ -521,7 +589,7 @@ def cmd_verify(args):
         return 2
     client = http.Client()
     matched = failed = allowed = tolerant = 0
-    extra_total = extra_inputs = 0
+    extra_total = extra_inputs = drop_total = drop_inputs = 0
     failures = []
     for path in sorted(goldens):
         with open(path) as f:
@@ -540,7 +608,7 @@ def cmd_verify(args):
             continue
         diffs = diff_reps(golden["representations"], reps)
         if diffs and args.timing_tolerant and input_file in TIMING_TOLERANT_INPUTS:
-            loose, extra = diff_reps_tolerant(golden["representations"], reps)
+            loose, extra, dropped = diff_reps_tolerant(golden["representations"], reps)
             if not loose:
                 tolerant += 1
                 note = ""
@@ -549,13 +617,19 @@ def cmd_verify(args):
                     extra_inputs += 1
                     note = "; vod has extra samples after the reference's last: " + ", ".join(
                         "%s +%d" % kv for kv in sorted(extra.items()))
+                if dropped:
+                    drop_total += sum(dropped.values())
+                    drop_inputs += 1
+                    note += "; vod omits leading audio before the first video frame: " + ", ".join(
+                        "%s -%d" % kv for kv in sorted(dropped.items()))
                 print("TIMING %s: same samples, sizes, bytes and key frames; "
                       "timestamps differ by one constant per track%s" % (label, note))
                 continue
             diffs = loose
-        if diffs and input_file in ALLOWED_DEVIATIONS:
+        allow = ALLOWED_DEVIATIONS.get(label) or ALLOWED_DEVIATIONS.get(input_file)
+        if diffs and allow:
             allowed += 1
-            print("ALLOWED %s: %s" % (label, ALLOWED_DEVIATIONS[input_file]))
+            print("ALLOWED %s: %s" % (label, allow))
         elif diffs:
             failed += 1
             failures.append(label)
@@ -573,6 +647,9 @@ def cmd_verify(args):
     if extra_total:
         print("extra samples after the reference's last: %d in %d outputs"
               % (extra_total, extra_inputs))
+    if drop_total:
+        print("leading audio omitted (before the first video frame): %d samples in %d outputs"
+              % (drop_total, drop_inputs))
     if failures:
         print("failures:")
         for fl in failures:
