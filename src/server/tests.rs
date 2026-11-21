@@ -2066,3 +2066,25 @@ async fn client_name_flows_to_stream_item() {
     }
     assert_eq!((named, bare), (1, 1));
 }
+
+#[tokio::test]
+async fn a_renewed_cookie_keeps_the_user() {
+    let server = test_server(false).await;
+    server.create_user("alice", false).await;
+    let token = server.token("alice").await;
+    // Move the expiry to a quarter of the TTL from the login, so the next request renews it.
+    let db = server._db.db();
+    db.query("UPDATE auth_sessions SET expires_at = created_at + (expires_at - created_at) / 4")
+        .execute(db)
+        .await
+        .expect("move expiry");
+    let response = server
+        .call(Method::GET, "/api/v1/auth/me", None, None, Some(&token))
+        .await;
+    assert_eq!(response.status, 200);
+    assert_eq!(response.json()["username"], "alice");
+    assert!(
+        session_cookie(&response).is_some(),
+        "the cookie was not renewed"
+    );
+}

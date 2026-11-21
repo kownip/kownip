@@ -1224,18 +1224,7 @@ async fn authenticate(
         Ok(resolved) => {
             // The request span's user, for the stored request rows.
             tracing::Span::current().record("user_id", resolved.user.id.as_str());
-            if resolved.renewed && from_cookie {
-                let cookie = auth::session_cookie(
-                    state.auth.config().cookie_secure,
-                    &token,
-                    resolved.session.expires_at,
-                );
-                let mut response = next.run(request).await;
-                if let Ok(value) = HeaderValue::from_str(&cookie) {
-                    response.headers_mut().append(header::SET_COOKIE, value);
-                }
-                return response;
-            }
+            // Set the user before the request runs, also when the cookie is renewed.
             identity::with_user(
                 request.extensions_mut(),
                 identity::User {
@@ -1245,7 +1234,20 @@ async fn authenticate(
                     is_admin: resolved.user.is_admin,
                 },
             );
-            next.run(request).await
+            let renewed = (resolved.renewed && from_cookie).then(|| {
+                auth::session_cookie(
+                    state.auth.config().cookie_secure,
+                    &token,
+                    resolved.session.expires_at,
+                )
+            });
+            let mut response = next.run(request).await;
+            if let Some(cookie) = renewed {
+                if let Ok(value) = HeaderValue::from_str(&cookie) {
+                    response.headers_mut().append(header::SET_COOKIE, value);
+                }
+            }
+            response
         }
         Err(auth::Error::Users(users::Error::NotFound)) => next.run(request).await,
         Err(e) => api::finish(Err(Failure::internal(e))),
