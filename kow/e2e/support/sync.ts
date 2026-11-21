@@ -5,8 +5,6 @@ import { pressAt, type Peer } from './lounge'
 
 /** Median |host - guest| must stay at or under this over the sample window, ms. */
 export const MAX_MEDIAN_MS = 40
-/** Firefox settles about 40 ms behind (median 40 to 44 ms in repeated runs), on the edge of the limit. Its limit is 60. */
-export const MAX_MEDIAN_MS_FIREFOX = 60
 
 export interface SyncResult { samples: Sample[]; medianMs: number; maxMs: number; clickedAt: number }
 
@@ -27,8 +25,7 @@ export async function expectInSync(_host: Peer, guest: Peer, r: SyncResult): Pro
   // A frozen host and guest would also read as "in sync", so the host must have moved.
   const moved = r.samples.flatMap((x) => (x.a === null ? [] : [x.a]))
   expect(Math.max(...moved) - Math.min(...moved), 'host position change in ms over the samples').toBeGreaterThan(5000)
-  expect(r.medianMs, 'median |host - guest| in ms').toBeLessThanOrEqual(
-    guest.page.context().browser()?.browserType().name() === 'firefox' ? MAX_MEDIAN_MS_FIREFOX : MAX_MEDIAN_MS)
+  expect(r.medianMs, 'median |host - guest| in ms').toBeLessThanOrEqual(MAX_MEDIAN_MS)
 }
 
 /** A re-land is a pause after the first `playing`, followed by playing again. The driver may do it once on purpose to
