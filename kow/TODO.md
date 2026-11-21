@@ -118,3 +118,9 @@ Plan: `../moss/docs/lounge-rooms.md` (local only). L1 to L9 are merged. One part
   Projects: Chromium for all cases, Firefox for the sync cases. Gate: `npm run e2e` passes 3 runs in a row on macOS;
   each case fails when its fix is reverted (spot check: the join-by-code fix `bbbcd9a` and the flat `set_settings`
   fix); README section on how to run it; lint and typecheck.
+- [ ] **L12. Lounge gaps found by the audit (kow part).** Plan 5.4 pieces that are not built: the Up Next prompt in
+  the prompt slot (countdown, Play now = `next_now`, Cancel = `cancel_next`, under the control policy); End room for
+  the host in the widget (confirm; not for the acting host); uninvite in the invite view; "Catching up on your own"
+  with Rejoin (`rejoin_gate`); the host's Leave confirmation names the new host; a controller test for a room that
+  pauses during a landing. Gate: component and controller tests, `wire-examples.json` re-copied from moss, lint,
+  typecheck, a browser check at 390 px and desktop.
