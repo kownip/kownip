@@ -5,6 +5,8 @@ import { servers } from './support/env'
 import { HIDDEN_TAB, MUTE_MEDIA, RECORD_EVENTS } from './support/measure'
 import { signIn, type Peer } from './support/lounge'
 
+const NO_AUDIO = process.env.E2E_NO_AUDIO === '1'
+
 export type Autoplay = 'allowed' | 'blocked'
 
 export interface PeerOptions {
@@ -46,10 +48,10 @@ export const test = base.extend<Fixtures, Workers>({
       const allowed = mode === 'allowed'
       const browser = await browserType.launch({
         ...launchOptions,
-        // --disable-audio-output: with a real output device that is asleep (a monitor over HDMI) Chrome's media clock
-        // stalls and the video never advances. A null sink keeps the clock running.
+        // E2E_NO_AUDIO=1 adds --disable-audio-output (a null sink). Off by default: it hides the audio warm-up. Use it
+        // when the machine's audio output is hung, which freezes Chrome's media clock.
         args: [...(launchOptions.args ?? []), ...(browserType.name() === 'chromium'
-          ? ['--mute-audio', '--disable-audio-output', `--autoplay-policy=${allowed ? 'no-user-gesture-required' : 'document-user-activation-required'}`] : [])],
+          ? ['--mute-audio', ...(NO_AUDIO ? ['--disable-audio-output'] : []), `--autoplay-policy=${allowed ? 'no-user-gesture-required' : 'document-user-activation-required'}`] : [])],
         firefoxUserPrefs: browserType.name() === 'firefox'
           ? { 'media.autoplay.default': allowed ? 0 : 5, 'media.autoplay.blocking_policy': allowed ? 0 : 2, 'media.volume_scale': '0.0' }
           : undefined,
@@ -65,7 +67,7 @@ export const test = base.extend<Fixtures, Workers>({
         : { viewport: { width: 1280, height: 800 } })
       contexts.push(context)
       await context.addInitScript(RECORD_EVENTS)
-      if (browserName === 'firefox') await context.addInitScript(MUTE_MEDIA)
+      if (browserName === 'firefox' && NO_AUDIO) await context.addInitScript(MUTE_MEDIA)
       if (options.hidden) await context.addInitScript(HIDDEN_TAB)
       await signIn(context, user!)
       return { user: user!, context, page: await context.newPage() }
