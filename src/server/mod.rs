@@ -120,9 +120,6 @@ pub struct Deps {
     pub libraries_invalidator: Option<Arc<dyn crate::catalog::libraries::Invalidator>>,
     /// The scan interval a library created without one gets.
     pub library_scan_interval: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
-    /// Where API requests and handler panics are logged. `None` writes
-    /// through `tracing`.
-    pub request_log: Option<Arc<dyn RequestLog>>,
     /// The stored log and the report; when set, the admin log and
     /// diagnostics routes are served.
     pub diagnostics: Option<Arc<crate::admin::diagnostics::Diagnostics>>,
@@ -981,9 +978,6 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         libraries_busy: Some(busy),
         libraries_invalidator: Some(invalidator),
         library_scan_interval: Some(library_scan_interval),
-        request_log: Some(Arc::new(AppRequestLog {
-            log: Arc::clone(&app.log),
-        })),
         issues: Some(Arc::new(crate::admin::issues::Service::new(
             crate::admin::issues::Store::new(app.db.clone()),
             Arc::clone(&diagnostics),
@@ -993,47 +987,8 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     Server::new(deps)
 }
 
-/// Writes the request log through the app's log.
-struct AppRequestLog {
-    log: Arc<dyn crate::app::Log>,
-}
-
-impl RequestLog for AppRequestLog {
-    fn api_request(
-        &self,
-        ids: &RequestId,
-        method: &str,
-        path: &str,
-        status: u16,
-        code: Option<&str>,
-        duration_ms: i64,
-    ) {
-        self.log.info(
-            "api request",
-            &api_request_attrs(ids, method, path, status, code, duration_ms),
-        );
-    }
-
-    fn handler_panic(&self, ids: &RequestId, method: &str, path: &str, panic: &str) {
-        self.log.error(
-            "handler panic",
-            &handler_panic_attrs(ids, method, path, panic),
-        );
-    }
-
-    fn internal_error(&self, ids: &RequestId, method: &str, path: &str, cause: &str) {
-        self.log.error(
-            "api: internal error",
-            &internal_error_attrs(ids, method, path, cause),
-        );
-    }
-
-    fn wants_api_log(&self) -> bool {
-        self.log.enabled(tracing::Level::INFO) || self.log.enabled(tracing::Level::ERROR)
-    }
-}
-
 /// The fields of an `api request` line.
+#[cfg(test)]
 pub(crate) fn api_request_attrs(
     ids: &RequestId,
     method: &str,
@@ -1056,6 +1011,7 @@ pub(crate) fn api_request_attrs(
 }
 
 /// The fields of a `handler panic` line.
+#[cfg(test)]
 pub(crate) fn handler_panic_attrs(
     ids: &RequestId,
     method: &str,
@@ -1072,6 +1028,7 @@ pub(crate) fn handler_panic_attrs(
 }
 
 /// The fields of an `api: internal error` line.
+#[cfg(test)]
 pub(crate) fn internal_error_attrs(
     ids: &RequestId,
     method: &str,
@@ -1088,6 +1045,7 @@ pub(crate) fn internal_error_attrs(
 }
 
 /// `request_id`, and `client_request_id` when the client sent one.
+#[cfg(test)]
 fn id_attrs(ids: &RequestId) -> Vec<(&'static str, String)> {
     let mut attrs = vec![("request_id", ids.id.clone())];
     if let Some(client) = &ids.client {
