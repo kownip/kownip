@@ -518,7 +518,11 @@ fn audio_segments_windows_and_cache() {
             // earlier, so the track, and the last window, end at 11994.67 ms
             // (the source audio really ends 5 ms before its video). The Go
             // server, which ignores edit lists, said 12000.
-            let end = if i == 2 { 11_995 } else { (i as u64 + 1) * 4000 };
+            let end = if i == 2 {
+                11_995
+            } else {
+                (i as u64 + 1) * 4000
+            };
             assert_eq!(
                 (event.start_ms, event.end_ms),
                 ((i as u64) * 4000, end),
