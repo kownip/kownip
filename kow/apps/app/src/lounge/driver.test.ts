@@ -501,6 +501,60 @@ describe('Driver timeline offset', () => {
   })
 })
 
+describe('Driver frame samples', () => {
+  type Meta = { mediaTime: number; expectedDisplayTime?: number }
+  class FrameVideo extends FakeVideo {
+    callback: ((now: number, meta: Meta) => void) | null = null
+    requestVideoFrameCallback = (cb: (now: number, meta: Meta) => void) => { this.callback = cb; return 1 }
+    cancelVideoFrameCallback = () => { this.callback = null }
+    /** One frame: the callback runs at `now`, and the frame shows at `shown` (both on the page's timer). */
+    frame(now: number, mediaTime: number, shown?: number) {
+      const cb = this.callback!
+      this.callback = null
+      cb(now, { mediaTime, expectedDisplayTime: shown })
+    }
+  }
+  const playing = () => {
+    const v = new FrameVideo()
+    vid = v
+    sock = new FakeSocket()
+    clock = readyClock()
+    driver = new Driver(sock, clock)
+    driver.warmUp = false
+    driver.attach(() => v as unknown as HTMLVideoElement)
+    v.paused = false
+    return v
+  }
+  const position = () => driver.position(vid as unknown as HTMLVideoElement)
+
+  it('puts a frame at the time it is shown when the callback comes after it (Safari)', () => {
+    const v = playing()
+    for (let i = 0; i < 3; i++) v.frame(500, 10, 476) // shown 24 ms before the callback
+    expect(position()).toBeCloseTo(10_024)
+  })
+
+  it('puts a frame at the time it is shown when the callback comes before it (Chrome)', () => {
+    const v = playing()
+    for (let i = 0; i < 3; i++) v.frame(500, 10, 516.6)
+    expect(position()).toBeCloseTo(9_983.4)
+  })
+
+  it('pairs the frame with the callback time when the display time is missing or far off', () => {
+    const v = playing()
+    v.frame(500, 10)
+    v.frame(500, 10, 500 + 5000)
+    v.frame(500, 10, Number.NaN)
+    expect(position()).toBeCloseTo(10_000)
+  })
+
+  it('keeps the element offset on top of the frame time', () => {
+    const v = playing()
+    registerTimelineOffset(v, () => -84)
+    for (let i = 0; i < 3; i++) v.frame(500, 10.084, 500)
+    expect(position()).toBeCloseTo(10_000)
+  })
+})
+
 describe('lounge transport', () => {
   const make = (members?: Member[]) => {
     setup(members)

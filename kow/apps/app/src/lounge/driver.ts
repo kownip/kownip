@@ -15,6 +15,7 @@ const EARLY_MS = 20 // setTimeout gets this close, then requestAnimationFrame
 const EXPECT_MS = 1000
 const HAVE_FUTURE_DATA = 3
 const MEDIAN = 5
+const MAX_DISPLAY_LEAD = 100 // ms; a display time further from the callback than this is not trusted
 const RESIDUAL_WAIT = 1000 // after the first frame, before the start error is read
 const MAX_PLAY_DELAY = 1000
 const PROBE_TIMEOUT = 2000 // the warm-up gives up after this and the element counts as warm
@@ -76,8 +77,13 @@ const EVENTS = [
   'loadeddata', 'loadstart', 'emptied', 'error',
 ] as const
 
+interface FrameMeta {
+  mediaTime: number
+  expectedDisplayTime?: number
+}
+
 type VideoFrameElement = HTMLVideoElement & {
-  requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number }) => void) => number
+  requestVideoFrameCallback?: (cb: (now: number, meta: FrameMeta) => void) => number
   cancelVideoFrameCallback?: (id: number) => void
 }
 
@@ -313,8 +319,9 @@ export class Driver implements EventListenerObject {
     return roomMs(this.clock.now() + s[Math.floor(s.length / 2)]!, off)
   }
 
-  private sample(mediaMs: number): void {
-    this.samples.push(mediaMs - this.clock.now())
+  /** Records that the frame at `mediaMs` is on screen at client time `at`. */
+  private sample(mediaMs: number, at = this.clock.now()): void {
+    this.samples.push(mediaMs - at)
     if (this.samples.length > MEDIAN) this.samples.shift()
   }
 
@@ -334,10 +341,14 @@ export class Driver implements EventListenerObject {
 
   private watchFrames(el: VideoFrameElement): void {
     if (!el.requestVideoFrameCallback || this.rvfc !== null) return
-    const onFrame = (_: number, meta: { mediaTime: number }): void => {
+    const onFrame = (now: number, meta: FrameMeta): void => {
       this.rvfc = null
       if (this.disposed || this.el !== el) return
-      this.sample(meta.mediaTime * 1000)
+      // The callback does not run when the frame is shown: Chrome and Firefox call it up to a frame
+      // before the display time, Safari about a frame after it (measured: -24 ms). Pair the frame with
+      // the time it is shown, not with the time of the callback.
+      const lead = (meta.expectedDisplayTime ?? now) - now
+      this.sample(meta.mediaTime * 1000, this.clock.now() + (Math.abs(lead) <= MAX_DISPLAY_LEAD ? lead : 0))
       this.firstFrame()
       this.rvfc = el.requestVideoFrameCallback!(onFrame)
     }
