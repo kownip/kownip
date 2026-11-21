@@ -74,11 +74,11 @@ test('the resume card offers a room the page has not entered', async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const session: LoungeSession = { entered: null, enter: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
   render(<QueryClientProvider client={client}><SessionContext.Provider value={session}><ResumeCard /><LoungeBridge /></SessionContext.Provider></QueryClientProvider>)
-  expect(await screen.findByText('Resume Lounge Room')).toBeTruthy()
+  expect(await screen.findByRole('region', { name: 'Resume Lounge Room' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
   expect(session.enter).toHaveBeenCalledWith({ id: 'r1' })
   fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
-  await waitFor(() => expect(screen.queryByText('Resume Lounge Room')).toBeNull())
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Resume Lounge Room' })).toBeNull())
 })
 
 test('no resume card when the user is in no room', async () => {
@@ -86,5 +86,5 @@ test('no resume card when the user is in no room', async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><ResumeCard /></QueryClientProvider>)
   await new Promise((r) => setTimeout(r, 20))
-  expect(screen.queryByText('Resume Lounge Room')).toBeNull()
+  expect(screen.queryByRole('region', { name: 'Resume Lounge Room' })).toBeNull()
 })

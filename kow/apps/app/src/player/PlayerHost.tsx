@@ -728,7 +728,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           </div>
 
           <div className="pl-foot" style={css}>
-            <div ref={bar} className="pl-track" role="slider" tabIndex={0} aria-label="Seek" aria-disabled={hostOnly || undefined} aria-valuemin={0} aria-valuemax={Math.round(length)} aria-valuenow={Math.round(shown)}
+            <div ref={bar} className="pl-track" role="slider" tabIndex={0} aria-label="Seek" aria-disabled={hostOnly || undefined} title={hostOnly ? 'Only the host can do this' : undefined} aria-valuemin={0} aria-valuemax={Math.round(length)} aria-valuenow={Math.round(shown)}
               aria-valuetext={`${stamp(shown)} of ${stamp(length)}`}
               onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); drag(e) }} onPointerMove={(e) => { if (scrub !== undefined) drag(e) }} onPointerUp={drag}>
               <i className="pl-loaded" /><i className="pl-played" /><em />

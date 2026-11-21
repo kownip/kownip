@@ -15,6 +15,7 @@ export function LoungeWidget({ variant = 'header' }: { variant?: 'header' | 'pla
   const phone = usePhone()
   const [open, setOpen] = useState(false)
   const [at, setAt] = useState<CSSProperties>()
+  const [host, setHost] = useState<Element | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const sheet = phone && variant === 'header'
@@ -31,6 +32,9 @@ export function LoungeWidget({ variant = 'header' }: { variant?: 'header' | 'pla
     const place = () => {
       const r = trigger.current?.getBoundingClientRect()
       if (!r) return
+      // In the player the panel goes into the player's root, not into the zoomed tools row (a zoomed ancestor would scale its
+      // offsets), and the root is what goes fullscreen, so the panel stays visible there.
+      setHost(variant === 'player' ? trigger.current?.closest('.pl') ?? document.body : document.body)
       setAt(variant === 'player' ? { right: Math.max(12, innerWidth - r.right), bottom: innerHeight - r.top + 8 } : { right: Math.max(12, innerWidth - r.right), top: r.bottom + 8 })
     }
     place()
@@ -67,9 +71,7 @@ export function LoungeWidget({ variant = 'header' }: { variant?: 'header' | 'pla
   const pop = <div ref={panel} className="lg-pop" style={at}><Glass role="menu" className="lg-glass" aria-label="Lounge Room">{content}</Glass></div>
   const body = !open ? null : sheet
     ? <Drawer title="Lounge" onClose={close} className="lg-drawer">{content}</Drawer>
-    : variant === 'player'
-      ? pop
-      : createPortal(pop, document.body)
+    : host && createPortal(pop, host)
   return (
     <>
       <button ref={trigger} type="button" className={button} data-material={variant === 'player' ? 'control' : undefined} aria-label={label} aria-expanded={open} aria-haspopup="dialog"

@@ -36,7 +36,7 @@ export function ResumeCard() {
   if (session.entered || !room || hidden === room.id) return null
   return (
     <div className="kow-glass kow-glass--toast lg-resume" data-material="toast" role="region" aria-label="Resume Lounge Room">
-      <div className="lg-main"><b>Resume Lounge Room</b><span>{room.name} · {room.item.title}</span></div>
+      <div className="lg-main"><b>Lounge Room</b><span>{room.name} · {room.item.title}</span></div>
       <button type="button" className="btn primary" onClick={() => session.enter({ id: room.id })}>Resume</button>
       <button type="button" className="btn" onClick={() => setHidden(room.id)}>Not now</button>
     </div>
