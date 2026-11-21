@@ -42,3 +42,7 @@ or test file. Items 1 to 5 (the release name parser, the quality list, profile a
   or component tests). Write the missing tests. A scenario that the code does not meet is a bug: fix it with its
   test, or add an item here. Gate: the table has no empty row; `cargo test --locked` and kow `npm test` pass;
   `make check`.
+- [ ] **L12. Lounge gaps found by the audit (moss part).** The `end` client message (plan 4.1; host only, never the
+  acting host): the room ends and every member gets `ended`. Account deletion of the host follows plan 3.5 (the role
+  moves as on Leave; library access loss in 3.7 still ends the room): a room event with its sim test, called from user
+  deletion when that API exists. Gate: room-sim and socket tests, `wire_examples.json` updated, `make check`.
