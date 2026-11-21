@@ -2415,3 +2415,258 @@ fn an_item_end_clears_the_author_and_next_now_sets_it() {
     sim.cmd("a", Command::NextNow);
     assert_eq!(sim.snap().changed_by.as_deref(), Some("a"));
 }
+
+// ---- audit additions (plan section 8.1) ----
+
+#[test]
+fn a_joiner_during_an_open_gate_is_not_waited_for() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.seek("a", 5_000);
+    let rev = sim.rev();
+    sim.join("c");
+    assert_eq!(sim.rev(), rev);
+    assert_eq!(
+        sim.snap().waiting_on,
+        vec!["a".to_string(), "b".to_string()]
+    );
+    sim.ready("a");
+    sim.ready("b");
+    assert_eq!(sim.snap().phase, Phase::Playing);
+    assert_eq!(sim.gate_of("c"), Gate::Joining);
+}
+
+#[test]
+fn a_late_joiners_stall_counts_only_after_in_sync() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.join("c");
+    sim.buffering("c");
+    assert!(!sim.room.member_views()[2].stalled, "Joining never stalls");
+    sim.advance(1_000);
+    sim.in_sync("c", 0);
+    assert_eq!(sim.gate_of("c"), Gate::Normal);
+    sim.long_stall("c");
+    assert!(
+        is_waiting_resume(&sim),
+        "pause_once: the first long stall pauses"
+    );
+    assert!(sim.snap().waiting_on.contains(&"c".to_string()));
+}
+
+#[test]
+fn each_stall_policy_against_the_same_stall_script() {
+    // Member b stalls past the grace three times, the room resumes between.
+    let run = |policy: StallPolicy| {
+        let mut sim = Sim::with(
+            Settings {
+                stall_policy: policy,
+                ..Settings::default()
+            },
+            0,
+        );
+        for m in ["a", "b"] {
+            sim.join(m);
+        }
+        sim.ready("a");
+        sim.ready("b");
+        sim.play("a");
+        sim.advance(2_000);
+        let mut pauses = 0;
+        for _ in 0..3 {
+            sim.long_stall("b");
+            if is_waiting_resume(&sim) {
+                pauses += 1;
+                sim.resume(&["a", "b"]);
+            } else {
+                sim.buffered("b");
+                sim.advance(100);
+            }
+        }
+        (pauses, sim.gate_of("b"))
+    };
+    assert_eq!(run(StallPolicy::PauseOnce), (2, Gate::CatchUp));
+    assert_eq!(run(StallPolicy::Never), (0, Gate::Normal));
+    assert_eq!(run(StallPolicy::Always), (3, Gate::Normal));
+}
+
+#[test]
+fn a_ten_second_drop_keeps_the_member_the_revision_and_the_order() {
+    let mut sim = Sim::playing_with(&["a", "b", "c"]);
+    let rev = sim.rev();
+    let ids =
+        |sim: &Sim| -> Vec<String> { sim.room.member_views().into_iter().map(|m| m.id).collect() };
+    let before = ids(&sim);
+    sim.drop_member("b");
+    sim.advance(10_000);
+    let outs = sim.event(Event::Tick);
+    assert_eq!(states(&outs), 0);
+    assert_eq!(ids(&sim), before, "b stays a member while away");
+    assert!(!sim.room.member_views()[1].connected);
+    let outs = sim.join("b");
+    assert_eq!(states(&outs), 0);
+    assert_eq!(sim.rev(), rev, "no room change for a short drop");
+    assert_eq!(ids(&sim), before);
+    assert_eq!(sim.gate_of("b"), Gate::Joining);
+    sim.advance(1_000);
+    sim.in_sync("b", 0);
+    assert_eq!(sim.gate_of("b"), Gate::Normal);
+}
+
+#[test]
+fn the_item_ends_when_the_projection_reaches_the_duration_not_before() {
+    // A device whose stream ends early says nothing the room acts on.
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    let snap = sim.snap();
+    let end = snap.anchor.0 + DURATION - snap.position_ms;
+    sim.advance(end - 300 - sim.now.0);
+    assert!(sim.event(Event::Tick).is_empty());
+    sim.buffering("b");
+    sim.advance(299);
+    sim.event(Event::Tick);
+    assert_eq!(sim.snap().phase, Phase::Playing);
+    sim.advance(1);
+    let outs = sim.event(Event::Tick);
+    assert!(has_out(&outs, |o| matches!(o, Out::NeedNext)));
+    assert_eq!(sim.snap().phase, Phase::Ended);
+}
+
+#[test]
+fn seeking_near_the_end_ends_at_once_and_starts_the_countdown() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.seek("a", DURATION - 500);
+    assert_eq!(sim.snap().phase, Phase::Ended);
+    sim.candidate(next_item(&[], true));
+    let up = sim.snap().up_next.expect("up next");
+    assert_eq!(up.at, Some(Timestamp(sim.now.0 + UP_NEXT)));
+}
+
+#[test]
+fn up_next_runs_under_the_acting_host() {
+    let mut sim = Sim::playing_with(&["a", "b", "c"]);
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    sim.advance(DURATION);
+    sim.event(Event::Tick);
+    assert_eq!(sim.snap().phase, Phase::Ended);
+
+    // The acting host can access the next item: the countdown runs.
+    sim.candidate(next_item(&[], true));
+    assert!(sim.snap().up_next.unwrap().at.is_some());
+    // Members without access are put to the acting host.
+    sim.cmd("b", Command::CancelNext);
+    assert_eq!(sim.snap().up_next, None);
+    let outs = sim.candidate(next_item(&["c"], true));
+    assert!(has_out(&outs, |o| matches!(
+        o,
+        Out::SharePrompt { kind: "next", .. }
+    )));
+    let outs = sim.cmd(
+        "b",
+        Command::NextDecision {
+            choice: NextChoice::Without,
+        },
+    );
+    assert!(!has_error(&outs, "not_allowed"));
+    sim.cmd("b", Command::NextNow);
+    assert_eq!(sim.snap().item_id, "item2");
+}
+
+#[test]
+fn a_next_item_the_acting_host_cannot_access_waits_for_the_host() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    sim.advance(DURATION);
+    sim.event(Event::Tick);
+    let outs = sim.candidate(next_item(&[], false));
+    assert!(!has_out(&outs, |o| matches!(o, Out::Ended { .. })));
+    assert_eq!(sim.snap().phase, Phase::Ended);
+    assert_eq!(sim.snap().up_next, None);
+    assert_eq!(sim.room.next_wake(), None);
+    // The host returns and the next look-up is made for them.
+    sim.join("a");
+    assert_eq!(sim.acting(), None);
+    sim.candidate(next_item(&[], true));
+    assert!(sim.snap().up_next.unwrap().at.is_some());
+}
+
+#[test]
+fn a_room_name_is_checked_when_the_host_changes_it() {
+    let mut sim = host_room(Control::Everyone);
+    let before = sim.snap();
+    for bad in ["x".repeat(41), "a\u{7}b".to_string(), "   ".to_string()] {
+        let outs = sim.set(
+            "a",
+            SettingsPatch {
+                name: Some(bad),
+                ..patch()
+            },
+        );
+        assert!(has_error(&outs, "invalid"));
+        assert_eq!(sim.snap(), before);
+    }
+    sim.set(
+        "a",
+        SettingsPatch {
+            name: Some("x".repeat(40)),
+            ..patch()
+        },
+    );
+    assert_eq!(sim.snap().settings.name.len(), 40);
+}
+
+#[test]
+fn a_freed_slot_lets_the_next_user_join() {
+    let mut sim = host_room(Control::Everyone);
+    sim.set(
+        "a",
+        SettingsPatch {
+            max_members: Some(3),
+            ..patch()
+        },
+    );
+    assert_eq!(sim.decision("x"), JoinDecision::Full);
+    sim.cmd("c", Command::Leave);
+    assert_eq!(sim.decision("x"), JoinDecision::Allow);
+    let outs = sim.join_as("x", "x", true);
+    assert!(members_outs(&outs) >= 1);
+    assert_eq!(sim.decision("y"), JoinDecision::Full);
+}
+
+#[test]
+fn passes_survive_the_handoff_the_return_and_a_transfer() {
+    let mut sim = host_room(Control::Everyone);
+    sim.cmd(
+        "a",
+        Command::Share {
+            user_ids: vec!["d".into()],
+        },
+    );
+    sim.join_as("d", "d", false);
+    assert!(sim.room.has_pass("d"));
+
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    assert!(sim.room.has_pass("d"), "the handoff keeps the pass");
+    // The acting host shares too, with their own grants.
+    sim.cmd(
+        "b",
+        Command::Share {
+            user_ids: vec!["e".into()],
+        },
+    );
+    assert!(sim.room.has_pass("e"));
+
+    sim.join("a");
+    assert_eq!(sim.acting(), None);
+    assert!(sim.room.has_pass("d"), "the host's return keeps the pass");
+
+    sim.cmd("a", Command::Transfer { member: "b".into() });
+    assert_eq!(sim.snap().host, "b");
+    assert!(sim.room.has_pass("d"), "a transfer keeps the pass");
+    assert!(sim.room.member("d").is_some());
+}

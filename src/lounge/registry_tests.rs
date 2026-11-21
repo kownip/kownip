@@ -439,3 +439,68 @@ async fn the_real_store_keeps_the_rev_after_a_play() {
     assert_eq!(saved, want);
     reg.shutdown().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_host_is_host_again_after_three_days_away() {
+    let fx = fixture();
+    let room = make(&fx, "u1").await;
+    let a = room.connect(req("a", "u1")).await.expect("host");
+    let _b = room.connect(req("b", "u2")).await.expect("member");
+    settle().await;
+    drop(a);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let snap = room.snapshot().await;
+    assert_eq!(snap.acting_host.as_deref(), Some("b"), "b acts meanwhile");
+
+    drop(_b);
+    tokio::time::sleep(Duration::from_secs(3 * 24 * 60 * 60)).await;
+    assert!(
+        fx.reg.by_id(room.id()).is_some(),
+        "nobody connected: the room waits"
+    );
+    assert_eq!(room.snapshot().await.phase, Phase::Paused);
+
+    let _a = room.connect(req("a", "u1")).await.expect("host returns");
+    settle().await;
+    let snap = room.snapshot().await;
+    assert_eq!(snap.host, "u1");
+    assert_eq!(snap.acting_host, None, "the host has everything at once");
+    assert_eq!(
+        fx.reg.current("u1").await.expect("auto-rejoin").id(),
+        room.id()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_minute_sweep_catches_an_access_change_that_sent_no_notice() {
+    let fx = fixture();
+    let reg = Registry::boot(
+        fx.store.clone(),
+        fx.deps.clone(),
+        fx.clock.clone(),
+        CancellationToken::new(),
+    )
+    .await
+    .expect("boot");
+    let room = reg
+        .create("u1".into(), "u1".into(), "item".into(), None, None)
+        .await
+        .expect("create");
+    let _a = room.connect(req("a", "u1")).await.expect("host");
+    let mut b = room.connect(req("b", "u2")).await.expect("member");
+    // The access store changes and nobody tells the registry.
+    fx.deps.deny("u2", "item");
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    while let Ok(ev) = b.events.try_recv() {
+        assert!(
+            !matches!(ev, ServerEvent::Removed(_)),
+            "not before the sweep"
+        );
+    }
+    tokio::time::sleep(Duration::from_secs(31)).await;
+    expect(&mut b, |e| {
+        matches!(e, ServerEvent::Removed(_)).then_some(())
+    })
+    .await;
+    reg.shutdown().await;
+}

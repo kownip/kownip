@@ -649,3 +649,135 @@ async fn reports_while_playing_feed_the_drift_histogram() {
         "{text}"
     );
 }
+
+fn wire_examples() -> Value {
+    serde_json::from_str(include_str!("../lounge/wire_examples.json")).expect("examples")
+}
+
+#[tokio::test]
+async fn every_client_example_frame_is_accepted_by_a_live_room() {
+    let fx = fixture().await;
+    let examples = wire_examples();
+    let client = examples["client"].as_object().unwrap();
+    let mut ws = dial(fx.addr, &fx.room, &fx.host_token).await;
+    send(&mut ws, client["hello"].clone()).await;
+    let welcome = recv(&mut ws).await;
+    assert_eq!(welcome["t"], "welcome", "{welcome}");
+    assert_eq!(
+        welcome["member_id"],
+        format!(
+            "{}:{}",
+            fx.host_id,
+            client["hello"]["device_id"].as_str().unwrap()
+        )
+    );
+
+    // `hello` was the first frame; `leave` would end the test's room.
+    let names: Vec<&String> = client
+        .keys()
+        .filter(|k| !matches!(k.as_str(), "hello" | "leave"))
+        .collect();
+    for chunk in names.chunks(15) {
+        for name in chunk {
+            send(&mut ws, client[name.as_str()].clone()).await;
+        }
+        // Stay under the message rate between the batches.
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+    }
+    send(&mut ws, json!({"t":"ping","c0":1})).await;
+    loop {
+        let frame = recv(&mut ws).await;
+        assert_ne!(frame, Value::Null, "the socket closed");
+        if frame["t"] == "error" {
+            let code = frame["code"].as_str().unwrap();
+            assert!(
+                !matches!(code, "bad_message" | "rate_limited"),
+                "a client example was not understood: {frame}"
+            );
+        }
+        if frame["t"] == "pong" {
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_set_settings_example_changes_the_room_and_the_state_follows_the_wire_format() {
+    let fx = fixture().await;
+    let examples = wire_examples();
+    let (mut host, _) = fx.host().await;
+    send(&mut host, examples["client"]["set_settings"].clone()).await;
+    let state = loop {
+        let frame = recv_t(&mut host, "state").await;
+        if frame["room"]["settings"]["name"] == "Night 4242" {
+            break frame;
+        }
+    };
+    let want = &examples["client"]["set_settings"];
+    let got = &state["room"]["settings"];
+    for key in [
+        "control",
+        "stall_policy",
+        "auto_next",
+        "access",
+        "max_members",
+        "gate_timeout_ms",
+    ] {
+        assert_eq!(got[key], want[key], "{key}");
+    }
+    // The live frame has the same keys the shared example documents.
+    let documented = &examples["server"]["state"]["room"];
+    for key in documented.as_object().unwrap().keys() {
+        if matches!(
+            key.as_str(),
+            "resume" | "deadline" | "acting_host" | "changed_by" | "up_next"
+        ) {
+            continue;
+        }
+        assert!(state["room"].get(key).is_some(), "room.{key} is missing");
+    }
+}
+
+#[tokio::test]
+async fn a_reconnect_gets_a_fresh_welcome_and_joins_through_joining() {
+    let fx = fixture().await;
+    let (mut host, _) = fx.host().await;
+    let mut guest = dial(fx.addr, &fx.room, &fx.guest_token).await;
+    hello(&mut guest, "phone").await;
+    let first = recv_t(&mut guest, "welcome").await;
+    guest.close(None).await.unwrap();
+
+    // The room moves on while the guest is away.
+    let rev = first["room"]["rev"].as_u64().unwrap();
+    send(&mut host, json!({"t":"seek","position_ms":42_000})).await;
+    loop {
+        let state = recv_t(&mut host, "state").await;
+        if state["room"]["rev"].as_u64().unwrap() > rev {
+            break;
+        }
+    }
+
+    let mut guest = dial(fx.addr, &fx.room, &fx.guest_token).await;
+    hello(&mut guest, "phone").await;
+    let again = recv_t(&mut guest, "welcome").await;
+    assert_eq!(again["member_id"], first["member_id"]);
+    assert!(
+        again["room"]["rev"].as_u64().unwrap() > rev,
+        "a fresh snapshot"
+    );
+    assert_eq!(again["room"]["position_ms"], 42_000);
+    for _ in 0..20 {
+        let members = recv_t(&mut host, "members").await;
+        let row = members["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["user_id"] == fx.guest_id.as_str())
+            .cloned();
+        if let Some(row) = row.filter(|m| m["connected"] == true) {
+            assert_eq!(row["gate"], "joining");
+            return;
+        }
+    }
+    panic!("the guest never came back");
+}

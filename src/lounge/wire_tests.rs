@@ -403,3 +403,259 @@ fn room_events_become_frames() {
         json!({"t":"ended","reason":"host_ended"})
     );
 }
+
+// ---- the shared examples (plan 4.1) ----
+//
+// `wire_examples.json` holds one frame per message type. kow keeps a copy and
+// checks its own types and builders against it, so both sides test one format.
+
+const CLIENT_TYPES: [&str; 27] = [
+    "hello",
+    "ping",
+    "play",
+    "pause",
+    "seek",
+    "ready",
+    "buffering",
+    "buffered",
+    "in_sync",
+    "restarting",
+    "cant_play",
+    "rejoin_gate",
+    "report",
+    "wait_for",
+    "resume_now",
+    "next_now",
+    "cancel_next",
+    "next_decision",
+    "share",
+    "share_decision",
+    "invite",
+    "uninvite",
+    "kick",
+    "transfer",
+    "transfer_acting",
+    "leave",
+    "set_settings",
+];
+
+const SERVER_TYPES: [&str; 11] = [
+    "welcome",
+    "pong",
+    "state",
+    "members",
+    "resync",
+    "error",
+    "join_prompt",
+    "share_prompt",
+    "removed",
+    "ended",
+    "pending",
+];
+
+fn examples() -> Value {
+    serde_json::from_str(include_str!("wire_examples.json")).expect("wire_examples.json")
+}
+
+fn example_keys(side: &Value) -> Vec<String> {
+    let mut keys: Vec<String> = side.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    keys
+}
+
+fn sorted(types: &[&str]) -> Vec<String> {
+    let mut v: Vec<String> = types.iter().map(|t| t.to_string()).collect();
+    v.sort();
+    v
+}
+
+/// Every string and number in `v`, except the message type.
+fn leaves(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) => out.push(s.clone()),
+        Value::Number(n) => out.push(n.to_string()),
+        Value::Array(a) => a.iter().for_each(|x| leaves(x, out)),
+        Value::Object(o) => o
+            .iter()
+            .filter(|(k, _)| k.as_str() != "t")
+            .for_each(|(_, x)| leaves(x, out)),
+        _ => {}
+    }
+}
+
+#[test]
+fn the_examples_hold_one_frame_for_every_client_and_server_type() {
+    let ex = examples();
+    assert_eq!(example_keys(&ex["client"]), sorted(&CLIENT_TYPES));
+    assert_eq!(example_keys(&ex["server"]), sorted(&SERVER_TYPES));
+    for side in ["client", "server"] {
+        for (name, frame) in ex[side].as_object().unwrap() {
+            assert_eq!(frame["t"], name.as_str(), "{side}.{name}");
+        }
+    }
+}
+
+#[test]
+fn every_client_example_parses_and_no_field_is_ignored() {
+    let ex = examples();
+    for (name, frame) in ex["client"].as_object().unwrap() {
+        let msg = ClientMsg::parse(&frame.to_string()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        // Unknown fields are ignored by the parser, so a frame with a wrong
+        // shape (`set_settings {settings: {...}}`) would parse as an empty
+        // patch. Every value of the example must reach the parsed message.
+        // A string shows quoted (`"u7:dev-a"`); an enum value shows as its
+        // variant (`catch_up` as `CatchUp`).
+        let parsed = format!("{msg:?}");
+        let plain = parsed.to_lowercase().replace('_', "");
+        let mut values = Vec::new();
+        leaves(frame, &mut values);
+        for value in values {
+            let variant = value.to_lowercase().replace('_', "");
+            assert!(
+                parsed.contains(&format!("{value:?}"))
+                    || parsed.contains(&value)
+                    || plain.contains(&variant),
+                "{name}: {value} did not reach {parsed}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_set_settings_example_is_flat() {
+    let frame = &examples()["client"]["set_settings"];
+    let nested = json!({"t": "set_settings", "settings": frame.clone()});
+    // The old kow bug: the nested shape parses, and changes nothing.
+    assert_eq!(
+        command(nested),
+        Command::SetSettings(SettingsPatch::default())
+    );
+    assert_ne!(
+        command(frame.clone()),
+        Command::SetSettings(SettingsPatch::default())
+    );
+}
+
+#[test]
+fn every_server_example_is_what_moss_sends() {
+    use crate::timestamp::SECOND;
+    let ex = examples();
+    let server = &ex["server"];
+
+    let mut welcome_room = snapshot();
+    welcome_room.name = "Velvet Otter".into();
+    welcome_room.item_id = "item-1".into();
+    welcome_room.file_id = "file-1".into();
+    welcome_room.anchor = Timestamp(1_793_275_199_000);
+    let welcome = ServerMsg::Welcome {
+        member_id: "u1:dev-4242".into(),
+        server_now: 1_793_275_200_000,
+        room: RoomOut::from(&welcome_room),
+    };
+
+    let mut state_room = snapshot();
+    state_room.rev = 9;
+    state_room.item_id = "item-2".into();
+    state_room.file_id = "file-2".into();
+    state_room.phase = Phase::Waiting {
+        resume: true,
+        deadline: Timestamp(1_793_275_205_000),
+    };
+    state_room.position_ms = 90_000;
+    state_room.anchor = Timestamp(1_793_275_200_000);
+    state_room.settings = Settings {
+        name: "Velvet Otter".into(),
+        control: Control::Host,
+        stall_policy: StallPolicy::Always,
+        auto_next: false,
+        access: Access::Hidden,
+        max_members: 16,
+        gate_timeout: Duration(30 * SECOND.0),
+    };
+    state_room.acting_host = Some("u2:dev-a".into());
+    state_room.waiting_on = vec!["u3:dev-b".into()];
+    state_room.changed_by = Some("u2:dev-a".into());
+    state_room.up_next = Some(UpNextView {
+        item_id: "item-3".into(),
+        at: Some(Timestamp(1_793_275_260_000)),
+    });
+
+    let members = ServerMsg::from_event(&ServerEvent::Members(vec![
+        MemberView {
+            id: "u1:dev-4242".into(),
+            user_id: "u1".into(),
+            name: "Ann".into(),
+            connected: true,
+            gate: Gate::CatchUp,
+            stalled: false,
+            own_access: true,
+            cant_play: Some("no_codec".into()),
+        },
+        MemberView {
+            id: "u3:dev-b".into(),
+            user_id: "u3".into(),
+            name: "Ben".into(),
+            connected: false,
+            gate: Gate::Joining,
+            stalled: true,
+            own_access: false,
+            cant_play: None,
+        },
+    ]));
+    let share_prompt = ServerMsg::from_event(&ServerEvent::SharePrompt {
+        kind: "join",
+        users: vec![NamedUser {
+            user_id: "u3".into(),
+            name: "Ben".into(),
+        }],
+        item_id: "item-1".into(),
+        shareable: true,
+    });
+
+    let built: Vec<(&str, ServerMsg)> = vec![
+        ("welcome", welcome),
+        (
+            "pong",
+            ServerMsg::Pong {
+                c0: json!(4242.5),
+                s1: 1_793_275_200_010,
+                s2: 1_793_275_200_011,
+            },
+        ),
+        (
+            "state",
+            ServerMsg::State {
+                room: RoomOut::from(&state_room),
+            },
+        ),
+        ("members", members),
+        ("resync", ServerMsg::from_event(&ServerEvent::Resync)),
+        (
+            "error",
+            ServerMsg::from_event(&ServerEvent::Error("not_allowed")),
+        ),
+        (
+            "join_prompt",
+            ServerMsg::from_event(&ServerEvent::JoinPrompt(vec!["u3:dev-b".into()])),
+        ),
+        ("share_prompt", share_prompt),
+        (
+            "removed",
+            ServerMsg::from_event(&ServerEvent::Removed("kicked")),
+        ),
+        (
+            "ended",
+            ServerMsg::from_event(&ServerEvent::Ended("host_ended")),
+        ),
+        (
+            "pending",
+            ServerMsg::Pending {
+                reason: "approval".into(),
+            },
+        ),
+    ];
+    assert_eq!(built.len(), SERVER_TYPES.len());
+    for (name, msg) in built {
+        assert_eq!(to_value(&msg), server[name], "{name}");
+    }
+}
