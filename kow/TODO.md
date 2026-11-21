@@ -124,3 +124,10 @@ Plan: `../moss/docs/lounge-rooms.md` (local only). L1 to L9 are merged. One part
   with Rejoin (`rejoin_gate`); the host's Leave confirmation names the new host; a controller test for a room that
   pauses during a landing. Gate: component and controller tests, `wire-examples.json` re-copied from moss, lint,
   typecheck, a browser check at 390 px and desktop.
+- [ ] **Safari refuses 4K HDR10 HEVC remux** (found 2026-11-21 in the Lounge Safari runs; not Lounge code). kow's
+  capability probe (`apps/app/src/title/capabilities.ts`) asks for `hvc1.1.6.L93.B0` (Main, SDR, 1080p), so moss serves
+  the 4K PQ Main 10 remux (`CODECS="hvc1.2.4.H150.90,ec-3"`, `VIDEO-RANGE=PQ`), and Safari 27 fails at the master
+  playlist (`video.error` 3). The media playlist alone loads. Evidence: `/tmp/l8b`. Ask the user before changing
+  playback behaviour. Gate: find which part Safari refuses (10-bit, PQ, level 150, or the master); kow probes what it
+  sends with `mediaCapabilities` (profile, `transferFunction: 'pq'`, size), or moss picks a variant Safari plays;
+  "The Biggest Little Farm: The Return" plays in Safari 27 and still plays as remux in Chrome.
