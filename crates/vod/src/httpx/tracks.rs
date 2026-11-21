@@ -259,7 +259,8 @@ pub fn track_set_duration_millis(tracks: &[media::Track]) -> u64 {
 }
 
 /// Where the presentation starts in the source's own timeline, in ms: the
-/// first video frame to present (see `media::start_at_first_video_frame`). A
+/// first video frame to present (see `media::start_at_first_video_frame`),
+/// less the constant `shift_tracks` added to keep timestamps non-negative. A
 /// transcode seeks its input here so it starts at the same frame as the
 /// remux. 0 without video.
 pub fn presentation_origin_millis(tracks: &[media::Track]) -> u64 {
@@ -277,7 +278,9 @@ pub fn presentation_origin_millis(tracks: &[media::Track]) -> u64 {
         dts = dts.wrapping_add(f.duration as u64);
     }
     media::rescale_time(
-        first.wrapping_add(v.start_shift),
+        first
+            .wrapping_add(v.start_shift)
+            .saturating_sub(v.timeline_late),
         v.media_info.timescale,
         1000,
     )
@@ -405,5 +408,40 @@ mod timeline_total_tests {
         let mut empty = track(10, 0, 10);
         empty.total_frames_duration = 0;
         assert_eq!(timeline_total_millis(4000, &[empty]), 10);
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+
+    fn video(offset: u64, delay: u32, shift: u64, late: u64) -> media::Track {
+        let mut t = media::Track::default();
+        t.media_info.media_type = media::MediaType::Video;
+        t.media_info.timescale = 1000;
+        t.first_frame_time_offset = offset;
+        t.start_shift = shift;
+        t.timeline_late = late;
+        t.frames = vec![
+            media::Frame {
+                duration: 40,
+                pts_delay: delay,
+                ..Default::default()
+            };
+            4
+        ];
+        t
+    }
+
+    #[test]
+    fn origin_is_the_first_video_pts_in_the_source_timeline() {
+        // Served at 21 ms because the set moved 21 ms later: the source's
+        // first frame is at 0.
+        assert_eq!(presentation_origin_millis(&[video(21, 0, 0, 21)]), 0);
+        // A 5 s empty edit moved to the start: the source's frame is at 5 s.
+        assert_eq!(presentation_origin_millis(&[video(0, 0, 5000, 0)]), 5000);
+        // B-frame delay of 80 ms counts: it presents 80 ms after its dts.
+        assert_eq!(presentation_origin_millis(&[video(0, 80, 0, 0)]), 80);
+        assert_eq!(presentation_origin_millis(&[]), 0);
     }
 }

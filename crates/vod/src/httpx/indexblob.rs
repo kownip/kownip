@@ -134,6 +134,7 @@ impl Writer {
         self.u32(t.first_frame_index);
         self.u64(t.first_frame_time_offset);
         self.u64(t.start_shift);
+        self.u64(t.timeline_late);
         self.iv(t.clip_start_time);
         self.iv(t.original_clip_time);
         self.iv(t.clip_from_frame_offset as i64);
@@ -395,6 +396,7 @@ impl Reader<'_> {
         let first_frame_index = self.u32()?;
         let first_frame_time_offset = self.u64()?;
         let start_shift = self.u64()?;
+        let timeline_late = self.u64()?;
         let clip_start_time = self.iv()?;
         let original_clip_time = self.iv()?;
         let clip_from_frame_offset = self.iv()? as i32;
@@ -444,6 +446,7 @@ impl Reader<'_> {
                 first_frame_index,
                 first_frame_time_offset,
                 start_shift,
+                timeline_late,
                 clip_start_time,
                 original_clip_time,
                 clip_from_frame_offset,

@@ -406,6 +406,11 @@ pub struct Track {
     /// timescale: a position in the source's own timeline is this much later
     /// than the same position in the served timeline.
     pub start_shift: u64,
+    /// How much later than the source's own timeline `shift_tracks` put this
+    /// track (the common constant that keeps every timestamp non-negative), in
+    /// its timescale. A position in the source's timeline (what ffmpeg reads)
+    /// is the served position minus this.
+    pub timeline_late: u64,
     pub clip_start_time: i64,
     pub original_clip_time: i64,
     pub clip_from_frame_offset: i32,
@@ -576,7 +581,11 @@ pub fn start_at_first_video_frame(tracks: &mut [Track]) -> Vec<usize> {
             let mut cut = 0u64;
             for f in &t.frames {
                 let pts = start.wrapping_add(f.pts_delay as u64);
-                if (pts as u128) * (vscale as u128) >= (origin as u128) * (ascale as u128) {
+                // A 1 ms tolerance: the rounding of the common shift can put a
+                // frame that presents with the video a fraction of a ms early.
+                if (pts as u128 * 1000 + ascale as u128) * (vscale as u128)
+                    >= (origin as u128) * (ascale as u128) * 1000
+                {
                     break;
                 }
                 start = start.wrapping_add(f.duration as u64);
@@ -639,6 +648,7 @@ pub fn shift_tracks(tracks: &mut [Track], shifts: &[u64]) {
     for (t, &shift) in tracks.iter_mut().zip(shifts) {
         let scale = t.media_info.timescale as u64;
         let late = (late_us * scale).div_ceil(1_000_000);
+        t.timeline_late = late;
         t.first_frame_time_offset = t
             .first_frame_time_offset
             .wrapping_add(late)
