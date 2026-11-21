@@ -157,10 +157,15 @@ impl Engine {
         let burn = transcode_burn_track(asset, sp.burn_subtitle)?;
         let audio_pos = audio.as_ref().map_or(-1, |t| t.container_index);
         let burn_pos = burn.as_ref().map_or(-1, |t| t.container_index);
-        let covered: Vec<_> = std::iter::once(video.clone())
-            .chain(audio.clone())
-            .collect();
-        let total_ms = super::track_set_end_millis(&covered);
+        // The video drives the segments (the encoder cuts on its key frames, and
+        // audio that runs on past its last frame stays in the last segment), so
+        // the playlist ends where the video does, counting a late start. Audio
+        // that extends past it, as a shifted track can by under a segment, must
+        // not declare a segment the encoder never writes.
+        let total_ms = super::timeline_total_millis(
+            self.segment_conf.segment_duration,
+            std::slice::from_ref(&video),
+        );
         if total_ms == 0 {
             return Err(super::not_found(
                 "the selected video stream has no duration",
@@ -243,7 +248,10 @@ impl Engine {
         let Some(audio) = audio else {
             return Err(super::not_found("the selected audio stream does not exist"));
         };
-        let total_ms = super::track_set_end_millis(std::slice::from_ref(&audio));
+        let total_ms = super::timeline_total_millis(
+            self.segment_conf.segment_duration,
+            std::slice::from_ref(&audio),
+        );
         if total_ms == 0 {
             return Err(super::not_found(
                 "the selected audio stream has no duration",

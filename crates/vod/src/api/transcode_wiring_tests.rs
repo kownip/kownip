@@ -297,3 +297,30 @@ fn remux_timeline_starts_at_the_first_video_frame() {
         "segment 0 has no video"
     );
 }
+
+/// The audio of hevc_aac.mp4 ends 67 ms after its 12 s video once the tracks are
+/// shifted. The encoder writes nothing after the video, so the transcode
+/// playlist must end with it: a fourth segment would be a 404.
+#[test]
+fn transcode_playlist_has_no_segment_without_frames() {
+    let Some(ffmpeg) = ffmpeg() else { return };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/files");
+    if !root.join("hevc_aac.mp4").is_file() {
+        return;
+    }
+    let engine = new(Options {
+        root: root.to_string_lossy().into_owned(),
+        transcode: TranscodeOptions {
+            ffmpeg_path: ffmpeg,
+            storage: STORAGE_MEMORY.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .unwrap();
+    let transcode = extinf(&get_ok(
+        &engine,
+        "/hls/hevc_aac.mp4/index-v1-a1-qh480r1000.m3u8",
+    ));
+    assert_eq!(transcode, [4.0, 4.0, 4.0]);
+}
