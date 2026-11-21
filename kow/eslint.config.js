@@ -17,7 +17,7 @@ const boundary = (dir, banned, message) => ({
 })
 
 export default tseslint.config(
-  { ignores: ['**/dist', 'packages/shared/src/api/schema.d.ts'] },
+  { ignores: ['**/dist', 'packages/shared/src/api/schema.d.ts', 'e2e/.state', 'playwright-report'] },
   {
     files: ['**/*.{ts,tsx}'],
     extends: [
@@ -48,5 +48,12 @@ export default tseslint.config(
         patterns: [{ group: ['@kow/app', '@kow/admin', '**/apps/**', '**/admin/src/**', '**/app/src/**'], message: 'shared must not depend on an app.' }],
       }],
     },
+  },
+  // The browser suite runs in Node (the setup and the helpers); its page callbacks are strings or small functions.
+  {
+    files: ['e2e/**/*.ts', 'playwright.config.ts'],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
+    // Playwright fixtures must destructure their arguments, and their `use` callback is not a React hook.
+    rules: { 'no-empty-pattern': 'off', 'react-hooks/rules-of-hooks': 'off' },
   },
 )
