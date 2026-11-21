@@ -146,15 +146,19 @@ fn handler_snapshots_match_recordings() {
         snapshot_matrix(),
         "snapshot index differs from the independently declared request matrix"
     );
-    let engine = Arc::new(
-        Engine::new(
+    // The recordings come from the Go server, which ignores MP4 edit lists.
+    let reference_engine = || {
+        let mut engine = Engine::new(
             Arc::new(crate::source::DirSource::new(
                 corpus.to_string_lossy().into_owned(),
             )),
             4000,
         )
-        .unwrap(),
-    );
+        .unwrap();
+        engine.set_ignore_edit_list(true);
+        Arc::new(engine)
+    };
+    let engine = reference_engine();
     let mut errors = Vec::new();
     let mut text_results = Vec::new();
     for entry in entries {
@@ -219,15 +223,7 @@ fn handler_snapshots_match_recordings() {
         text_results.len() >= 10,
         "cold/warm sample needs at least ten text responses"
     );
-    let cold = Arc::new(
-        Engine::new(
-            Arc::new(crate::source::DirSource::new(
-                corpus.to_string_lossy().into_owned(),
-            )),
-            4000,
-        )
-        .unwrap(),
-    );
+    let cold = reference_engine();
     for i in 0..10 {
         let (path, warm) = &text_results[i * text_results.len() / 10];
         let fresh = cold.handle_request(&Request {

@@ -851,7 +851,14 @@ fn public_output_matches_go_recordings() {
         eprintln!("skipping public_output_matches_go_recordings: corpus not built");
         return;
     };
-    let engine = engine_over(Arc::new(CorpusSource { root }), Options::default());
+    // The Go server ignores MP4 edit lists; so must the engine compared with it.
+    let engine = engine_over(
+        Arc::new(CorpusSource { root }),
+        Options {
+            ignore_edit_list: true,
+            ..Options::default()
+        },
+    );
     let ctx = Context::background();
 
     // Probe JSON: byte-for-byte the golden Go wrote with encoding/json. The
