@@ -91,6 +91,12 @@ pub fn parse_flags(ignore_edit_list: bool) -> u32 {
     }
 }
 
+/// Whether a presentation is started at its first video frame. It is not when
+/// `ignore_edit_list` asks for the reference's output.
+pub fn start_at_first_video_frame_applies(ignore_edit_list: bool) -> bool {
+    !ignore_edit_list
+}
+
 struct NullCache;
 impl media::ReadCacheState for NullCache {
     fn reset(&mut self) {}
@@ -169,7 +175,11 @@ pub fn load_container_tracks(
     if is_mkv {
         enrich_mkv_tracks(counters, logger, file, &mut tracks.tracks);
     }
-    media::start_at_first_video_frame(&mut tracks.tracks);
+    // `ignore_edit_list` is the reference-comparison mode: the output stays as
+    // nginx-vod-module's, so audio before the first video frame is kept.
+    if start_at_first_video_frame_applies(ignore_edit_list) {
+        media::start_at_first_video_frame(&mut tracks.tracks);
+    }
     let subtitle_docs = extract_subtitle_docs(counters, logger, file, id, &tracks.tracks);
     if is_mkv {
         for track in &mut tracks.tracks {
@@ -432,6 +442,12 @@ mod edit_list_flag_tests {
     fn parse_flags_follow_ignore_edit_list() {
         assert_ne!(parse_flags(false) & media::PARSE_FLAG_EDIT_LIST, 0);
         assert_eq!(parse_flags(true) & media::PARSE_FLAG_EDIT_LIST, 0);
+    }
+
+    #[test]
+    fn reference_mode_keeps_leading_audio() {
+        assert!(start_at_first_video_frame_applies(false));
+        assert!(!start_at_first_video_frame_applies(true));
     }
 
     #[test]
