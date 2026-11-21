@@ -14,3 +14,13 @@ test('a schedule reads as its label, else as stored', () => {
   expect(describeSchedule('manual')).toBe('Manual only')
   expect(describeSchedule('*/5 * * * *')).toBe('*/5 * * * *')
 })
+
+test('reads whole hours written as 6h0m0s as the same preset', () => {
+  expect(presetFor('1h0m0s', false)).toBe('1h')
+  expect(presetFor('6h0m0s', false)).toBe('6h')
+  expect(describeSchedule('12h0m0s')).toBe('Every 12 hours')
+})
+
+test('keeps a time that is not whole hours as custom', () => {
+  expect(presetFor('1h30m0s', false)).toBe('custom')
+})
