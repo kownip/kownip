@@ -179,6 +179,7 @@ impl Engine {
             segment_ms: seg_ms,
             duration_ms: total_ms,
             source_start_ms: super::presentation_origin_millis(&asset.tracks),
+            source_cut: asset.tracks.iter().any(|t| t.edit_cut),
             fmp4: container == crate::hls::ContainerFormat::Fmp4,
             hdr,
             ..Default::default()
@@ -259,6 +260,7 @@ impl Engine {
             segment_ms: seg_ms,
             duration_ms: total_ms,
             source_start_ms: super::presentation_origin_millis(&asset.tracks),
+            source_cut: asset.tracks.iter().any(|t| t.edit_cut),
             fmp4: true,
             ..Default::default()
         };

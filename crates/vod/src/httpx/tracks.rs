@@ -262,7 +262,8 @@ pub fn track_set_duration_millis(tracks: &[media::Track]) -> u64 {
 /// first video frame to present (see `media::start_at_first_video_frame`),
 /// less the constant `shift_tracks` added to keep timestamps non-negative. A
 /// transcode seeks its input here so it starts at the same frame as the
-/// remux. 0 without video.
+/// remux. A track cut by an edit list sits `ffmpeg_skew` earlier in ffmpeg's
+/// timeline, so that comes off too. 0 without video.
 pub fn presentation_origin_millis(tracks: &[media::Track]) -> u64 {
     let Some(v) = tracks.iter().find(|t| {
         t.media_info.media_type == media::MediaType::Video
@@ -280,7 +281,8 @@ pub fn presentation_origin_millis(tracks: &[media::Track]) -> u64 {
     media::rescale_time(
         first
             .wrapping_add(v.start_shift)
-            .saturating_sub(v.timeline_late),
+            .saturating_sub(v.timeline_late)
+            .saturating_sub(v.ffmpeg_skew),
         v.media_info.timescale,
         1000,
     )
@@ -443,5 +445,14 @@ mod origin_tests {
         // B-frame delay of 80 ms counts: it presents 80 ms after its dts.
         assert_eq!(presentation_origin_millis(&[video(0, 80, 0, 0)]), 80);
         assert_eq!(presentation_origin_millis(&[]), 0);
+    }
+
+    #[test]
+    fn origin_follows_ffmpeg_for_a_track_cut_between_frames() {
+        // Served at 500 ms, but ffmpeg starts its timeline 20 ms earlier than
+        // ours, so the key frame is at 480 ms in what it reads.
+        let mut t = video(420, 80, 0, 0);
+        t.ffmpeg_skew = 20;
+        assert_eq!(presentation_origin_millis(&[t]), 480);
     }
 }

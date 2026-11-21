@@ -18,6 +18,11 @@ pub struct Job {
     /// Where the presentation starts in the source, in ms: the first video
     /// frame. Input seeking begins here, so output time 0 is that frame.
     pub source_start_ms: u64,
+    /// The source's edit list cuts a track. ffmpeg then skips the edit's
+    /// media_time of audio after every seek (the AAC decoder applies the
+    /// demuxer's start skip to the first packet it reads), so the decoder is
+    /// told to leave the skip to the output's own trimming.
+    pub source_cut: bool,
     pub segment_ms: u64,
     pub video_pos: i64,
     pub audio_pos: i64,
@@ -61,6 +66,9 @@ pub fn build(j: &Job) -> Vec<String> {
     argv.extend(tone_map_init(&j.tone_map));
     let start_ms = (j.start_segment as u64).wrapping_mul(j.segment_ms);
     if j.start_segment > 0 || j.source_start_ms > 0 {
+        if j.source_cut {
+            add(&mut argv, &["-flags2", "+skip_manual"]);
+        }
         add(
             &mut argv,
             &["-ss", &secs(start_ms.wrapping_add(j.source_start_ms))],
@@ -219,6 +227,11 @@ pub struct AudioJob {
     /// Where the presentation starts in the source, in ms: the first video
     /// frame. Input seeking begins here, so output time 0 is that frame.
     pub source_start_ms: u64,
+    /// The source's edit list cuts a track. ffmpeg then skips the edit's
+    /// media_time of audio after every seek (the AAC decoder applies the
+    /// demuxer's start skip to the first packet it reads), so the decoder is
+    /// told to leave the skip to the output's own trimming.
+    pub source_cut: bool,
     pub segment_ms: u64,
     pub audio_pos: i64,
     pub spec: AudioSpec,
@@ -247,6 +260,9 @@ pub fn build_audio(j: &AudioJob) -> Vec<String> {
     }
     let start_ms = (j.start_segment as u64).wrapping_mul(j.segment_ms);
     if j.start_segment > 0 || j.source_start_ms > 0 {
+        if j.source_cut {
+            argv.extend(["-flags2".into(), "+skip_manual".into()]);
+        }
         argv.extend(["-ss".into(), secs(start_ms.wrapping_add(j.source_start_ms))]);
     }
     argv.extend([
@@ -561,6 +577,21 @@ mod video_more_tests {
         j.source_start_ms = 0;
         j.start_segment = 0;
         assert!(!build(&j).contains(&"-ss".to_string()));
+    }
+    #[test]
+    fn a_cut_source_keeps_the_decoder_from_skipping_audio_after_the_seek() {
+        let mut j = job();
+        j.source_start_ms = 480;
+        assert!(!build(&j).join(" ").contains("skip_manual"));
+        j.source_cut = true;
+        let a = build(&j).join(" ");
+        assert!(
+            a.contains("-flags2 +skip_manual -ss 0.480 -reconnect"),
+            "{a}"
+        );
+        // No seek, no flag.
+        j.source_start_ms = 0;
+        assert!(!build(&j).join(" ").contains("skip_manual"));
     }
     #[test]
     fn software_restart_geometry_and_burn_goldens() {

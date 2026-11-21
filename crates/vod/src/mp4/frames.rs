@@ -248,6 +248,9 @@ struct FramesCtx {
     /// The first frame to output when an edit list cuts this track (see
     /// `first_kept_frame`).
     start_frame: Option<u32>,
+    /// How much earlier ffmpeg's timeline puts the cut track than ours (see
+    /// `first_kept_frame`), in the track's ticks.
+    ffmpeg_skew: u64,
     clip_to: u32,
     first_time_offset: u64,
     clip_from_frame_offset: i32,
@@ -673,12 +676,19 @@ pub(super) fn edit_media_time(info: &media::MediaInfo) -> u64 {
 /// The first frame whose presentation time (dts plus its ctts offset) is at
 /// or after `media_time` ticks. Video only counts key frames. None when no
 /// frame qualifies.
+///
+/// The second value is how much earlier ffmpeg's timeline puts that frame than
+/// ours. We place a presentation time `p` at `p - media_time`; ffmpeg starts its
+/// timeline at the first frame of any kind that presents at or after
+/// `media_time`, so it places `p` at `p - first_pts`. The difference,
+/// `first_pts - media_time`, is under one frame, and only a transcode that
+/// seeks its input by our timeline needs it.
 fn first_kept_frame(
     moov: &[u8],
     trak: &TrakAtoms,
     video: bool,
     media_time: u64,
-) -> Result<Option<u32>, Error> {
+) -> Result<Option<(u32, u64)>, Error> {
     let sp = trak.stts.payload(moov);
     let entries = validate_stts(sp)?;
     let cp = if trak.ctts.present() {
@@ -702,9 +712,19 @@ fn first_kept_frame(
     }
     let mut ki = 0u32;
     let (mut dts, mut frame) = (0u64, 0u32);
+    // The key frame found, and the earliest presentation time at or after
+    // `media_time` seen so far.
+    let mut kept: Option<(u32, u64)> = None;
+    let mut first_pts = u64::MAX;
     for e in 0..entries {
         let (count, dur) = stts_entry(sp, e);
         for _ in 0..count {
+            if let Some((f, key_pts)) = kept {
+                // Nothing from here presents before the key frame.
+                if dts >= key_pts {
+                    return Ok(Some((f, first_pts.saturating_sub(media_time))));
+                }
+            }
             while centries > 0 && c_left == 0 && ci + 1 < centries {
                 ci += 1;
                 c_left = c_count(ci);
@@ -720,14 +740,18 @@ fn first_kept_frame(
                     ki < n && be32(&pos[ki as usize * 4..]).wrapping_sub(1) == frame
                 }
             };
-            if key && dts as i64 + off >= media_time as i64 {
-                return Ok(Some(frame));
+            let pts = dts as i64 + off;
+            if pts >= media_time as i64 {
+                first_pts = first_pts.min(pts as u64);
+                if key && kept.is_none() {
+                    kept = Some((frame, pts as u64));
+                }
             }
             dts = dts.wrapping_add(dur as u64);
             frame += 1;
         }
     }
-    Ok(None)
+    Ok(kept.map(|(f, _)| (f, first_pts.saturating_sub(media_time))))
 }
 
 // port of mp4_parser_parse_stts_atom (vod/mp4/mp4_parser.c:670)
@@ -1106,18 +1130,22 @@ fn read_frames_impl(
     for (ti, tm) in tracks.iter_mut().enumerate() {
         fc.info = tm.info.clone();
         fc.start_frame = None;
+        fc.ffmpeg_skew = 0;
         let media_time = edit_media_time(&fc.info);
         if media_time != 0
             && fc.info.timescale != 0
             && media_time * 1000 > CUT_THRESHOLD_MS * fc.info.timescale as u64
             && parse_type & media::PARSE_FLAG_FRAMES_DURATION != 0
         {
-            fc.start_frame = first_kept_frame(
+            (fc.start_frame, fc.ffmpeg_skew) = match first_kept_frame(
                 &bm.moov,
                 &tm.trak,
                 tm.info.media_type == media::MediaType::Video,
                 media_time,
-            )?;
+            )? {
+                Some((f, skew)) => (Some(f), skew),
+                None => (None, 0),
+            };
         }
         let saved = (fc.rng, fc.clip_from);
         fc.stss_pos.clear();
@@ -1207,6 +1235,8 @@ fn read_frames_impl(
             total_frames_duration: fc.total_duration,
             first_frame_index: fc.first_frame,
             first_frame_time_offset: fc.first_time_offset,
+            ffmpeg_skew: fc.ffmpeg_skew,
+            edit_cut: fc.start_frame.is_some_and(|t| t > 0),
             clip_from_frame_offset: fc.clip_from_frame_offset,
             clip_to: fc.clip_to,
             raw_stsd: raw_stsd(tm, &bm.moov, parse_type),
@@ -1412,6 +1442,64 @@ mod frame_tests {
         assert_eq!(result.tracks.len(), 1);
         assert_eq!(result.track_count[media::MediaType::Video.0 as usize], 1);
         assert_eq!(result.total_track_count, 0);
+    }
+    /// An edit list that cuts between frames: the first kept key frame is the
+    /// one at or after media_time, and ffmpeg's timeline starts at the first
+    /// frame of any kind that presents at or after it, up to a frame later.
+    #[test]
+    fn cut_at_a_non_key_frame_records_the_ffmpeg_skew() {
+        fn full(name: &[u8; 4], entries: &[[u32; 2]]) -> Vec<u8> {
+            let mut p = vec![0u8; 4];
+            p.extend((entries.len() as u32).to_be_bytes());
+            for e in entries {
+                for v in e {
+                    p.extend(v.to_be_bytes());
+                }
+            }
+            let mut b = ((p.len() + 8) as u32).to_be_bytes().to_vec();
+            b.extend(name);
+            b.extend(p);
+            b
+        }
+        // 25 fps in 12800 ticks, a 1024 tick ctts on every frame, key frames
+        // at frames 0 and 25 (stss is 1-based).
+        let mut moov = full(b"stts", &[[60, 512]]);
+        moov.extend(full(b"ctts", &[[60, 1024]]));
+        let mut stss = vec![0u8; 4];
+        stss.extend(2u32.to_be_bytes());
+        stss.extend(1u32.to_be_bytes());
+        stss.extend(26u32.to_be_bytes());
+        let mut b = ((stss.len() + 8) as u32).to_be_bytes().to_vec();
+        b.extend(b"stss");
+        b.extend(stss);
+        moov.extend(b);
+        let mut trak = TrakAtoms::default();
+        walk_atoms(&moov, 0, true, |a| {
+            match a.name_str() {
+                "stts" => trak.stts = *a,
+                "ctts" => trak.ctts = *a,
+                "stss" => trak.stss = *a,
+                _ => {}
+            }
+            Ok(())
+        })
+        .unwrap();
+        // media_time 7424 is 14.5 frames in. Frame 13 is the first to present
+        // at or after it (pts 7680); frame 25 is the first key frame (pts 13824).
+        let (frame, skew) = first_kept_frame(&moov, &trak, true, 7424).unwrap().unwrap();
+        assert_eq!((frame, skew), (25, 256));
+        // On a frame boundary there is nothing to correct.
+        let (frame, skew) = first_kept_frame(&moov, &trak, true, 7680).unwrap().unwrap();
+        assert_eq!((frame, skew), (25, 0));
+        // Audio-style: every frame is a key frame, the first at or after media_time.
+        let (frame, skew) = first_kept_frame(&moov, &trak, false, 7424)
+            .unwrap()
+            .unwrap();
+        assert_eq!((frame, skew), (13, 256));
+        // Nothing qualifies past the end.
+        assert!(first_kept_frame(&moov, &trak, true, 1 << 30)
+            .unwrap()
+            .is_none());
     }
     // TestZeroDurationStts from internal/mp4/edge_test.go.
     #[test]

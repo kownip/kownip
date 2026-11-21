@@ -185,6 +185,8 @@ pub struct StreamKey {
     pub duration_ms: u64,
     /// Where the presentation starts in the source (the first video frame), ms.
     pub source_start_ms: u64,
+    /// The source's edit list cuts a track (see `ffargs::Job::source_cut`).
+    pub source_cut: bool,
     pub fmp4: bool,
     pub encoder: ffargs::Profile,
     pub hdr: bool,
@@ -214,6 +216,9 @@ impl StreamKey {
         );
         if self.source_start_ms > 0 {
             s.push_str(&format!(" start{}", self.source_start_ms));
+        }
+        if self.source_cut {
+            s.push_str(" cut");
         }
         if self.fmp4 {
             s.push_str(" fmp4");
@@ -878,6 +883,7 @@ impl Manager {
             input_url: input_url.into(),
             start_segment: start,
             source_start_ms: key.source_start_ms,
+            source_cut: key.source_cut,
             segment_ms: key.segment_ms,
             video_pos: key.video_pos,
             audio_pos: key.audio_pos,
@@ -1015,6 +1021,7 @@ impl Manager {
                 input_url: input_url.into(),
                 start_segment: start,
                 source_start_ms: key.source_start_ms,
+                source_cut: key.source_cut,
                 segment_ms: key.segment_ms,
                 audio_pos: key.audio_pos,
                 spec: key.audio.clone(),
@@ -1038,6 +1045,7 @@ impl Manager {
             return ffargs::fingerprint_audio(&ffargs::AudioJob {
                 ffmpeg: self.cfg.ffmpeg.clone(),
                 source_start_ms: key.source_start_ms,
+                source_cut: key.source_cut,
                 segment_ms: key.segment_ms,
                 audio_pos: key.audio_pos,
                 spec: key.audio.clone(),

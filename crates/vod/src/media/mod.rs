@@ -411,6 +411,12 @@ pub struct Track {
     /// its timescale. A position in the source's timeline (what ffmpeg reads)
     /// is the served position minus this.
     pub timeline_late: u64,
+    /// How much earlier ffmpeg's timeline puts a track cut by an edit list than
+    /// ours does, in its timescale (under one frame; 0 when not cut). A
+    /// transcode that seeks its input subtracts it.
+    pub ffmpeg_skew: u64,
+    /// An edit list cut this track: its frames start after the source's first.
+    pub edit_cut: bool,
     pub clip_start_time: i64,
     pub original_clip_time: i64,
     pub clip_from_frame_offset: i32,
