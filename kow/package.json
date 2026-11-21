@@ -11,14 +11,16 @@
     "dev": "npm run dev -w @kow/app",
     "build": "npm run build --workspaces --if-present",
     "preview": "npm run preview -w @kow/app",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p e2e",
     "lint": "eslint .",
     "test": "npm test --workspaces --if-present",
     "gen:api": "npm run gen:api -w @kow/shared",
-    "gen:docs": "npm run gen:docs -w @kow/admin"
+    "gen:docs": "npm run gen:docs -w @kow/admin",
+    "e2e": "playwright test"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@playwright/test": "^1.65.1",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",

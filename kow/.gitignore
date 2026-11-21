@@ -8,3 +8,6 @@ dist
 .vite
 coverage
 .taste-skill/
+e2e/.state
+playwright-report
+test-results
