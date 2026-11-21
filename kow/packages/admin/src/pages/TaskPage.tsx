@@ -1,5 +1,6 @@
 import { useParams } from 'react-router'
-import { ApiError, BackIcon, Panel } from '@kow/shared'
+import { ApiError, BackIcon, ErrorPanel, Panel } from '@kow/shared'
+import { JobReportActions } from '../components/JobReportActions'
 import { Link } from '../router'
 import { useRetryTask, useTask } from '../api/hooks'
 import { LiveLogPanel } from '../components/LiveLog'
@@ -21,7 +22,7 @@ export function TaskPage() {
       </div></div>
       {query.isPending && <p role="status">Loading the task…</p>}
       {notFound && <p>Task not found. Completed tasks may no longer be stored.</p>}
-      {query.isError && !notFound && <p role="alert">Couldn't load the task. <button className="btn" type="button" onClick={() => void query.refetch()}>Retry</button></p>}
+      {query.isError && !notFound && <ErrorPanel error={query.error} title="Couldn't load the task" onRetry={() => void query.refetch()} />}
       {task && <>
         <Panel title="Details">
           <dl>
@@ -35,6 +36,7 @@ export function TaskPage() {
             {task.last_error && <><dt>Last error</dt><dd>{task.last_error}</dd></>}
           </dl>
           {task.state === 'failed' && <button className="btn" type="button" disabled={retry.isPending} onClick={() => retry.mutate(task.id)}>Retry task</button>}
+          {task.job_id && <JobReportActions jobId={task.job_id} />}
         </Panel>
         <LiveLogPanel key={task.id} title="Live task log" target={{ type: 'task', id: task.id }} />
       </>}

@@ -20,7 +20,12 @@
 .confirm-error p { margin: 0 0 4px; font-weight: 500; }
 .confirm-error ul { list-style: none; margin: 0; padding: 0; }
 .confirm-error li { overflow-wrap: anywhere; }
-.confirm-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; }
+.confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 24px; }
+/* Extra actions (Copy, Download) sit on the left; on a narrow screen they take their own row. */
+.confirm-extra { display: flex; flex-wrap: wrap; gap: 10px; margin-right: auto; }
+/* A dialog with text to read, such as a report preview. */
+.confirm.wide { width: min(720px, 100%); max-height: calc(100svh - 40px); display: flex; flex-direction: column; }
+.confirm.wide .confirm-body { min-height: 0; overflow-y: auto; }
 .btn.danger { background: var(--negative); border-color: transparent; color: #fff; }
 .btn.danger:hover { background: #f05a5f; }
 .confirm-option { display: grid; gap: 6px; margin-top: 16px; color: var(--text); }

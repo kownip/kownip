@@ -1,6 +1,7 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useNavigate as useAppNavigate } from 'react-router'
 import { AccountMenu, NavIcon, Shell, ToastProvider, originLabel, originPath, originTarget, goToOrigin, slideTo, type ShellItem } from '@kow/shared'
+import { useIssueSummary } from '../api/diagnostics'
 import { GlobalSearchProvider } from '../hooks/useGlobalSearch'
 import { useNavPrimary } from '../hooks/useNavPrimary'
 import { adminPath, useLocation, useNavigate } from '../router'
@@ -9,12 +10,16 @@ import { LibrarySettingsNav } from './LibrarySettingsNav'
 import { LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS } from './navItems'
 
 /** The destinations. Library unfolds its settings tabs while you are on it, and folds them when you leave. */
-const groupsFor = (inLibrary: boolean): ShellItem[][] =>
+const groupsFor = (inLibrary: boolean, openIssues: number): ShellItem[][] =>
   NAV_GROUPS.map((group) =>
     group.map((item) => ({
       to: adminPath(item.to),
       label: item.label,
       icon: <NavIcon name={item.icon} />,
+      ...(item.badge === 'issues' && openIssues > 0 && {
+        badge: openIssues,
+        badgeLabel: `${openIssues} open`,
+      }),
       ...(item.to === LIBRARY_PATH && {
         sub: <LibrarySettingsNav />,
         folded: !inLibrary,
@@ -34,7 +39,12 @@ function Frame() {
   const search = useHeaderSearch()
   const { pathname } = useLocation()
   const inLibrary = pathname === LIBRARY_PATH || pathname.startsWith(`${LIBRARY_PATH}/`)
-  const groups = useMemo(() => groupsFor(inLibrary), [inLibrary])
+  // The badge is the only sign of a new issue: asked about every minute and again on each page change.
+  const issues = useIssueSummary()
+  const { refetch: refetchIssues } = issues
+  useEffect(() => { void refetchIssues() }, [pathname, refetchIssues])
+  const openIssues = issues.data?.open ?? 0
+  const groups = useMemo(() => groupsFor(inLibrary, openIssues), [inLibrary, openIssues])
   const adminPrimary = useMemo(() => new Set([...primary].map(adminPath)), [primary])
   return (
     <Shell

@@ -771,6 +771,227 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the stored server log
+         * @description Rows of the stored log (`logs.db`), newest first. Secrets were
+         *     scrubbed before the rows were stored. Filters combine with AND.
+         *     Pass `next_cursor` back as `cursor` for the next page; it is null on
+         *     the last page. A text search (`q`) needs `from`, because it scans
+         *     rows; `%` and `_` in it are literal.
+         */
+        get: operations["listLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/logs/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The stored log's size, retention and counters
+         * @description What the Logs settings show: the used size of `logs.db`, the size cap,
+         *     the age kept per priority, the rows lost to a full queue or the
+         *     purge since the process started, the last purge, and the end of the
+         *     debug logging window while it is on. Change the retention through
+         *     `patchConfig` (`KOWNIP_LOGS_*`).
+         */
+        get: operations["getLogStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/logs/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the text log files
+         * @description `moss.log` and its rotated files (`moss.log.1` and on), newest first.
+         *     They hold the same scrubbed lines as the stored log and also work when
+         *     `logs.db` cannot be read.
+         */
+        get: operations["listLogFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/logs/files/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one text log file
+         * @description The file as `text/plain`. `name` must be one of the names
+         *     `listLogFiles` returns; any other name is `404 not_found`
+         *     (`details.resource = "log_file"`).
+         */
+        get: operations["getLogFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/diagnostics/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Build a troubleshooting report
+         * @description One text report about a request, a job, or both: a summary, the
+         *     stored log rows of the request, the job's facts and stored job log
+         *     (with a note when earlier lines were trimmed), the stored log rows
+         *     of the job, the end of `moss.log`, and system facts (version, OS,
+         *     database, uptime, retention, counters, and settings changed from
+         *     the default, with secrets shown only as set or not set).
+         *
+         *     With only `request_id`, the job the request started is found
+         *     through the job's stored request id. Every part is scrubbed again
+         *     and the home folder is shown as `~`. Log text sits in fenced blocks.
+         *
+         *     The JSON answer carries the sections and the whole `text`. With
+         *     `download=1` the answer is the text as a `text/plain` attachment.
+         */
+        get: operations["getDiagnosticsReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/issues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send an error to the admin
+         * @description Any signed-in user sends an error they met to the admin as an issue.
+         *     The server builds the troubleshooting report itself (the same text as
+         *     `getDiagnosticsReport`, scrubbed, with a "Sent by" section first) and
+         *     keeps it as a snapshot, so the issue outlives the stored log.
+         *
+         *     `request_id` is the `X-Request-Id` moss sent with the failed
+         *     response. A user may send only for a request they made; an admin may
+         *     send for any request. `client` is shown to the admin and never
+         *     trusted.
+         *
+         *     A second send for the same request while its issue is open updates
+         *     that issue (the note is added) and answers 200 with
+         *     `updated: true`. Each user may send 10 issues per hour. At most 500
+         *     issues are kept; when the list is full, the oldest resolved issues
+         *     make room, and with none resolved the send is refused
+         *     (`429 issues_full`).
+         */
+        post: operations["sendIssue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/issues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List issues
+         * @description Issues users sent, newest first, without their reports. Pass
+         *     `next_cursor` back as `cursor` for the next page.
+         */
+        get: operations["listIssues"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/issues/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Count issues, for the portal badge */
+        get: operations["getIssueSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/issues/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Read one issue with its report */
+        get: operations["getIssue"];
+        put?: never;
+        post?: never;
+        /** Delete an issue */
+        delete: operations["deleteIssue"];
+        options?: never;
+        head?: never;
+        /**
+         * Resolve or reopen an issue
+         * @description Resolved issues are deleted 30 days after they were resolved.
+         */
+        patch: operations["patchIssue"];
+        trace?: never;
+    };
     "/api/v1/libraries": {
         parameters: {
             query?: never;
@@ -2771,6 +2992,151 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        IssueSend: {
+            request_id: string;
+            note?: string;
+            /** @description What the browser says about itself. Shown only. */
+            client?: {
+                build?: string;
+                route?: string;
+                user_agent?: string;
+                /** @description The error message kow showed. */
+                message?: string;
+            };
+        };
+        IssueSent: {
+            id: string;
+            /** @description True when the open issue for the same request was updated. */
+            updated: boolean;
+        };
+        Issue: {
+            id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description Null once the user is deleted. */
+            reporter_id: string | null;
+            reporter_name: string;
+            request_id: string | null;
+            job_id: string | null;
+            /** @description The error code of the request */
+            code: string;
+            /** @enum {string} */
+            status: "open" | "resolved";
+            title: string;
+            note: string;
+            /** @description The report snapshot. Left out of the list. */
+            report?: string;
+            /** Format: date-time */
+            resolved_at: string | null;
+            resolved_by: string | null;
+        };
+        IssuePage: {
+            items: components["schemas"]["Issue"][];
+            next_cursor: string | null;
+        };
+        LogRow: {
+            /** Format: int64 */
+            id: number;
+            /** Format: date-time */
+            time: string;
+            /** @enum {string} */
+            level: "trace" | "debug" | "info" | "warn" | "error";
+            /**
+             * @description Retention deletes low rows first and high rows last.
+             * @enum {string}
+             */
+            priority: "low" | "normal" | "high";
+            /** @description The source module. */
+            target: string;
+            message: string;
+            /** @description The other fields of the event, as text. */
+            fields?: {
+                [key: string]: string;
+            };
+            request_id?: string;
+            /** @description The `X-Request-Id` the client sent. Never trusted as the id. */
+            client_request_id?: string;
+            user_id?: string;
+            job_id?: string;
+            task_id?: string;
+        };
+        LogPage: {
+            items: components["schemas"]["LogRow"][];
+            next_cursor: string | null;
+        };
+        LogStatus: {
+            /** @description Whether the stored log is on. */
+            stored: boolean;
+            /** @description Whether the text log file is on. */
+            file: boolean;
+            /** Format: int64 */
+            used_bytes: number;
+            /** Format: int64 */
+            max_bytes: number;
+            max_age_seconds: {
+                /** Format: int64 */
+                low: number;
+                /** Format: int64 */
+                normal: number;
+                /** Format: int64 */
+                high: number;
+            };
+            /**
+             * Format: int64
+             * @description Rows lost to a full queue since the process started.
+             */
+            dropped: number;
+            /**
+             * Format: int64
+             * @description Rows deleted by the purge since the process started.
+             */
+            purged: number;
+            last_purge: {
+                /** Format: date-time */
+                at: string;
+                /** Format: int64 */
+                by_age: number;
+                /** Format: int64 */
+                by_size: number;
+                /** Format: int64 */
+                used_bytes: number;
+            } | null;
+            /**
+             * Format: date-time
+             * @description The end of the debug logging window; null when it is off.
+             */
+            debug_until: string | null;
+        };
+        LogFileList: {
+            items: {
+                name: string;
+                /** Format: int64 */
+                size: number;
+                /** Format: date-time */
+                modified: string;
+            }[];
+        };
+        DiagnosticsReport: {
+            request_id?: string;
+            job_id?: string;
+            /** Format: date-time */
+            generated_at: string;
+            sections: {
+                /**
+                 * @description `sender` is only in an issue's report.
+                 * @enum {string}
+                 */
+                id: "sender" | "summary" | "request_log" | "job" | "job_log" | "job_app_log" | "file_tail" | "system";
+                title: string;
+                /** @description Scrubbed text. */
+                body: string;
+                note?: string;
+            }[];
+            /** @description The whole report as Markdown, the same text `download=1` returns. */
+            text: string;
+        };
         LibraryFilesDeleted: {
             /** @description Files removed from disk. */
             files_deleted: number;
@@ -2918,18 +3284,187 @@ export interface components {
         };
         /**
          * @description Every non-2xx JSON response. Internal errors are `internal` with a
-         *     generic message; details stay in the server log.
+         *     generic message; details stay in the server log, found by
+         *     `request_id`.
          */
         Error: {
             error: {
                 /** @description Stable and machine-readable. Branch on this. */
-                code: string;
+                code: components["schemas"]["ErrorCode"];
                 /** @description For people. Not stable. */
                 message: string;
-                /** @description Extra body for some codes, such as the running job. */
+                /**
+                 * @description Extra body for some codes, such as the running job. For
+                 *     `not_found` it names the missing resource:
+                 *     `{"resource": "library", "id": "..."}`. A path no route serves
+                 *     is `{"resource": "endpoint"}` with no `id`.
+                 *
+                 *     A 400 that names one field is a `ValidationDetails`, for
+                 *     example `{"field": "limit", "expected": "integer",
+                 *     "got_kind": "out_of_range", "min": 1, "max": 200}`. This
+                 *     covers `invalid_json`, `empty_patch`, `not_a_directory` and
+                 *     every `invalid_*` code except these, which keep their own
+                 *     shape: `invalid_setting` (`key` or `keys`), `invalid_value`
+                 *     (`key`, `reason`), `invalid_profile` (`reason`, `quality`) and
+                 *     `invalid_format` (`reason`, `condition`). `invalid_query_string`
+                 *     has no `details`.
+                 */
                 details?: unknown;
+                /**
+                 * @description The id the server gave this request, the same as the
+                 *     `X-Request-Id` response header. Quote it when reporting a
+                 *     problem. Present on errors written while serving a request;
+                 *     do not assume it is always there.
+                 */
+                request_id?: string;
             };
         };
+        /**
+         * @description The `details` of a 400 that names one field. The bad value is never
+         *     sent back. `min` and `max` bound the value of an `integer` or `year`,
+         *     the length of a `string`, and the item count of a `list`.
+         */
+        ValidationDetails: {
+            /**
+             * @description The field, query parameter or header, such as `limit` or
+             *     `root_path`. `body` means the whole JSON body. A nested field is
+             *     dotted (`value.version`). An unknown JSON field is named as sent,
+             *     cut to 64 characters.
+             */
+            field: string;
+            /**
+             * @description The kind of value the field takes. `one_of` lists the values in
+             *     `allowed`. `path_id` is the id in the request path.
+             * @enum {string}
+             */
+            expected: "string" | "integer" | "year" | "duration" | "time" | "cursor" | "absolute_path" | "directory" | "one_of" | "list" | "object" | "path_id";
+            /**
+             * @description What was wrong. `missing`: not sent, empty or blank. `too_long`:
+             *     longer, or with more items, than `max`. `out_of_range`: a number
+             *     outside `min` and `max`. `not_a_number`: not a whole number.
+             *     `malformed`: could not be decoded. `unknown`: not in `allowed`, or
+             *     a field the server does not know. `mismatch`: differs from the
+             *     path. `invalid`: breaks another rule; `message` says which.
+             * @enum {string}
+             */
+            got_kind: "missing" | "too_long" | "out_of_range" | "not_a_number" | "malformed" | "unknown" | "mismatch" | "invalid";
+            /** Format: int64 */
+            min?: number;
+            /** Format: int64 */
+            max?: number;
+            /** @description The values the field takes, for `one_of`. */
+            allowed?: string[];
+        };
+        /**
+         * @description Every `error.code` the server sends, with the status it comes with.
+         *     Generated from `src/platform/api/codes.rs`.
+         *
+         *     - `empty_patch` (400): The patch sets no field.
+         *     - `invalid_access` (400): A replace request left out a required list.
+         *     - `invalid_after` (400): The `after` value is not a non-negative integer.
+         *     - `invalid_client` (400): A field of the client info is too long.
+         *     - `invalid_client_name` (400): The client name is too long.
+         *     - `invalid_collection_id` (400): The collection filter is too long.
+         *     - `invalid_cursor` (400): The pagination cursor is malformed.
+         *     - `invalid_format` (400): The custom format is invalid.
+         *     - `invalid_genre` (400): The genre filter is too long.
+         *     - `invalid_id` (400): The id in the body does not match the path.
+         *     - `invalid_items` (400): The import holds too few or too many folders.
+         *     - `invalid_json` (400): The JSON body is malformed or has unknown fields.
+         *     - `invalid_kind` (400): The kind is not one of the allowed values.
+         *     - `invalid_last_event_id` (400): Last-Event-ID is not a non-negative integer.
+         *     - `invalid_level` (400): The log level is not one of the allowed values.
+         *     - `invalid_library_id` (400): The library filter is invalid.
+         *     - `invalid_limit` (400): The page size is out of range.
+         *     - `invalid_min_items` (400): min_items is out of range.
+         *     - `invalid_name` (400): The name is empty or too long.
+         *     - `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.
+         *     - `invalid_note` (400): The note is too long.
+         *     - `invalid_password` (400): The new password does not meet the rules.
+         *     - `invalid_path` (400): The path is missing or invalid.
+         *     - `invalid_position` (400): The position is out of range.
+         *     - `invalid_preference` (400): The preference value is invalid.
+         *     - `invalid_preferences` (400): The preferences document is invalid.
+         *     - `invalid_priority` (400): The priority is not one of the allowed values.
+         *     - `invalid_profile` (400): The quality profile is invalid.
+         *     - `invalid_quality` (400): The quality definition is invalid.
+         *     - `invalid_query` (400): The search query is invalid.
+         *     - `invalid_query_string` (400): The query string is malformed.
+         *     - `invalid_release_name` (400): The release name is empty or too long.
+         *     - `invalid_report` (400): The report names neither a request nor a job.
+         *     - `invalid_role` (400): The role is invalid.
+         *     - `invalid_root_path` (400): The library root path is invalid.
+         *     - `invalid_scan_interval` (400): The scan interval is out of range.
+         *     - `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.
+         *     - `invalid_schedule` (400): The schedule is not a valid interval or cron pattern.
+         *     - `invalid_season` (400): The season is not a number.
+         *     - `invalid_setting` (400): The settings request is invalid.
+         *     - `invalid_size_limits` (400): The size limits are invalid.
+         *     - `invalid_sort` (400): The sort order is not one of the allowed values.
+         *     - `invalid_state` (400): The state filter is not one of the allowed values.
+         *     - `invalid_step` (400): The step is not one of the allowed values.
+         *     - `invalid_subtitle` (400): The subtitle track is invalid.
+         *     - `invalid_tag` (400): The tag filter is too long.
+         *     - `invalid_time` (400): A time is not an RFC 3339 time, or a needed time window is missing.
+         *     - `invalid_title` (400): The title is too long.
+         *     - `invalid_user` (400): A user field is invalid.
+         *     - `invalid_username` (400): The username does not meet the rules.
+         *     - `invalid_value` (400): A setting value is invalid.
+         *     - `invalid_window` (400): The time window is not a positive duration.
+         *     - `invalid_year` (400): The year is not a four-digit year.
+         *     - `not_a_directory` (400): The path is not a directory.
+         *     - `too_many_shortcuts` (400): The user keeps the most shortcuts allowed.
+         *     - `unknown_format` (400): A score names a custom format that does not exist.
+         *     - `unsafe_root` (400): Files are not deleted from the top of a disk.
+         *     - `invalid_credentials` (401): The username or password is wrong.
+         *     - `unauthenticated` (401): No valid session was sent.
+         *     - `files_not_writable` (403): The server cannot write to the library folder.
+         *     - `forbidden` (403): The operation needs an administrator.
+         *     - `forbidden_origin` (403): The page origin may not open a Lounge Room socket.
+         *     - `loopback_only` (403): The operation is open only from a loopback address.
+         *     - `online_search_disabled` (403): Online search is turned off for users.
+         *     - `permission_denied` (403): The server may not read the path.
+         *     - `file_not_found` (404): The file does not belong to the item.
+         *     - `no_preference` (404): Nothing is stored for the preference.
+         *     - `no_progress` (404): No progress is stored for the item.
+         *     - `not_found` (404): The resource does not exist; `details` names it.
+         *     - `path_not_found` (404): The directory does not exist.
+         *     - `unknown_preference` (404): No preference has that name.
+         *     - `already_running` (409): The same job is already running.
+         *     - `already_set_up` (409): An administrator already exists.
+         *     - `format_name_taken` (409): Another custom format has that name.
+         *     - `job_inactive` (409): The task's job was canceled or failed.
+         *     - `last_admin` (409): The change would leave no enabled administrator.
+         *     - `library_busy` (409): A scan or metadata refresh holds the library.
+         *     - `library_exists` (409): Another library uses this root path.
+         *     - `no_playable_file` (409): The item has no file to play.
+         *     - `not_failed` (409): The task is not failed.
+         *     - `not_in_library` (409): No library holds the title.
+         *     - `not_paused` (409): The job is not paused.
+         *     - `not_probed` (409): The file has not been probed.
+         *     - `not_running` (409): The job is no longer active.
+         *     - `profile_name_taken` (409): Another profile has that name.
+         *     - `role_name_taken` (409): Another role has that name.
+         *     - `username_taken` (409): Another user has that username.
+         *     - `user_in_room` (409): The user is already in a Lounge Room.
+         *     - `body_too_large` (413): The request body is too large.
+         *     - `bad_name` (422): The Lounge Room name is invalid.
+         *     - `cannot_play` (422): No playback plan fits the file and client.
+         *     - `no_file` (422): The item has no playable file for a Lounge Room.
+         *     - `probe_failed` (422): The file could not be probed.
+         *     - `issues_full` (429): The issue list is full until an admin resolves or deletes issues.
+         *     - `rate_limited` (429): Too many requests; wait for Retry-After.
+         *     - `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.
+         *     - `internal` (500): An internal error; the cause is in the server log.
+         *     - `not_implemented` (501): The feature is not configured on this server.
+         *     - `provider_error` (502): No metadata provider answered.
+         *     - `no_providers` (503): No metadata provider is configured.
+         *     - `probe_timeout` (503): Probing the file took too long.
+         *     - `transcode_busy` (503): Transcoding is at capacity.
+         *     - `unhealthy` (503): The database is unreachable.
+         * @enum {string}
+         */
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_collection_id" | "invalid_cursor" | "invalid_format" | "invalid_genre" | "invalid_id" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_password" | "invalid_path" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "format_name_taken" | "job_inactive" | "last_admin" | "library_busy" | "library_exists" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "profile_name_taken" | "role_name_taken" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "internal" | "not_implemented" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -3532,6 +4067,26 @@ export interface components {
             KOWNIP_METADATA_TMDB_TASK_SHARE?: number | null;
             /** @enum {string|null} */
             KOWNIP_SERVER_LOG_LEVEL?: "debug" | "info" | "warn" | "error" | null;
+            /**
+             * @description Whether log lines also go to stderr.
+             * @enum {string|null}
+             */
+            KOWNIP_LOGS_STDERR?: "true" | "false" | null;
+            /** @description The largest size of the stored log (`logs.db`) in MB; over it the oldest rows go, lowest priority first. Job logs do not count. */
+            KOWNIP_LOGS_MAX_SIZE_MB?: number | null;
+            /** @description Debug rows older than this are deleted from the stored log, as a duration such as `48h`. */
+            KOWNIP_LOGS_MAX_AGE_LOW?: string | null;
+            /** @description Info rows and request lines older than this are deleted, as a duration such as `336h`. */
+            KOWNIP_LOGS_MAX_AGE_NORMAL?: string | null;
+            /** @description Warnings, errors and panics older than this are deleted, as a duration such as `2160h`. */
+            KOWNIP_LOGS_MAX_AGE_HIGH?: string | null;
+            /**
+             * @description Debug lines go to the stored log and `moss.log` until this UTC time
+             *     (RFC 3339). A duration such as `1h` means that long from now and is
+             *     stored as the time it ends. An empty string turns it off; moss clears
+             *     it once the time has passed. stderr keeps `KOWNIP_SERVER_LOG_LEVEL`.
+             */
+            KOWNIP_LOGS_DEBUG_UNTIL?: string | null;
             /** @description Playback viewers admitted to transcoding. 0 means unlimited. */
             KOWNIP_TRANSCODE_MAX_STREAMS?: number | null;
             /** @description Running ffmpeg processes. 0 means unlimited. */
@@ -4259,6 +4814,11 @@ export interface components {
             number: number;
             reason: string;
         };
+        /**
+         * @description The episode to play next, or null when there is none. Nullable here,
+         *     not at each use, so that every generator can read it (some do not
+         *     support `oneOf` with a `null` branch).
+         */
         NextEpisode: {
             id: string;
             series_id: string;
@@ -4266,7 +4826,7 @@ export interface components {
             season_number: number;
             number: number;
             title: string;
-        };
+        } | null;
         PlaybackResponse: {
             /** @description Processing of selected tracks; a field is omitted when no track of that type is selected. */
             processing: {
@@ -4317,18 +4877,18 @@ export interface components {
              *     A transcoded stream with a selected text track keeps its document:
              *     it is served from the source file.
              */
-            subtitle: null | {
+            subtitle: {
                 number: number;
                 /** @enum {string} */
                 format: "ass" | "pgs" | "vtt";
                 codec: string;
                 language?: string;
                 url: string;
-            };
+            } | null;
             unavailable: components["schemas"]["UnavailableTrack"][];
             /** Format: int64 */
             resume_position_ms: number | null;
-            next_episode: null | components["schemas"]["NextEpisode"];
+            next_episode: components["schemas"]["NextEpisode"];
         };
         ServerInfo: {
             /** @description The `KOWNIP_SERVER_NAME` setting; empty when unset. */
@@ -4389,7 +4949,7 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             /** @description Null for movies and for the last episode. */
-            next_episode: null | components["schemas"]["NextEpisode"];
+            next_episode: components["schemas"]["NextEpisode"];
         };
         /**
          * @description Body of `getMetricsHistory`. `samples` is evenly spaced, oldest first,
@@ -5308,7 +5868,15 @@ export interface components {
         FilterCollectionId: string;
     };
     requestBodies: never;
-    headers: never;
+    headers: {
+        /**
+         * @description The id the server gave this request. Every response carries it except
+         *     `/video/` media. The server makes its own id: an `X-Request-Id` the
+         *     client sends is never used as the id (it is only logged as
+         *     `client_request_id`).
+         */
+        XRequestId: string;
+    };
     pathItems: never;
 }
 export type $defs = Record<string, never>;
@@ -6256,6 +6824,417 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    listLogs: {
+        parameters: {
+            query?: {
+                /** @description Rows at this level or above. */
+                level?: "trace" | "debug" | "info" | "warn" | "error";
+                /** @description Rows with exactly this priority. */
+                priority?: "low" | "normal" | "high";
+                /** @description Rows at or after this RFC 3339 time. */
+                from?: string;
+                /** @description Rows before this RFC 3339 time. */
+                to?: string;
+                /** @description Rows of one request (the `X-Request-Id` the server sent). */
+                request_id?: string;
+                /** @description Rows of one job. */
+                job?: string;
+                /** @description Rows of one task. */
+                task?: string;
+                /** @description Text in the message or the fields. Needs `from`. */
+                q?: string;
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string;
+                /** @description Rows per page. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogPage"];
+                };
+            };
+            /**
+             * @description A filter is invalid: `invalid_level`, `invalid_priority`,
+             *     `invalid_time` (a bad time, or `q` without `from`), `invalid_id`,
+             *     `invalid_query` (`q` too long), `invalid_cursor` or `invalid_limit`.
+             *     `error.details` is a `ValidationDetails`.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getLogStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogStatus"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listLogFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The files. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogFileList"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getLogFile: {
+        parameters: {
+            query?: {
+                /** @description Only the last lines of the file. */
+                tail?: number;
+                /** @description `1` adds `Content-Disposition: attachment`. */
+                download?: "1";
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file text. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description `tail` is out of range (`invalid_limit`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getDiagnosticsReport: {
+        parameters: {
+            query?: {
+                request_id?: string;
+                job?: string;
+                /** @description `1` returns the text as an attachment. */
+                download?: "1";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagnosticsReport"];
+                    "text/plain": string;
+                };
+            };
+            /**
+             * @description Neither `request_id` nor `job` was passed (`invalid_report`), or
+             *     one is not a valid id (`invalid_id`).
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description `job` names no job (`not_found`, `details.resource = "job"`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    sendIssue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueSend"];
+            };
+        };
+        responses: {
+            /** @description The open issue for the same request was updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueSent"];
+                };
+            };
+            /** @description A new issue. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueSent"];
+                };
+            };
+            /**
+             * @description `invalid_json`, `invalid_id` (`request_id` missing or not a valid
+             *     id), `invalid_note` (over 1000 characters) or `invalid_client` (a
+             *     `client` field over 300 characters). `error.details` is a
+             *     `ValidationDetails`.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /**
+             * @description No stored request with this id was made by the user
+             *     (`not_found`, `details.resource = "request"`).
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /**
+             * @description `rate_limited` with `Retry-After` (10 sends per hour), or
+             *     `issues_full` (an admin must resolve or delete issues first).
+             */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listIssues: {
+        parameters: {
+            query?: {
+                status?: "open" | "resolved" | "all";
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuePage"];
+                };
+            };
+            /** @description `invalid_state`, `invalid_cursor` or `invalid_limit`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getIssueSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        open: number;
+                        total: number;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getIssue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The issue. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Issue"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteIssue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    patchIssue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    status: "open" | "resolved";
+                };
+            };
+        };
+        responses: {
+            /** @description The issue after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Issue"];
+                };
+            };
+            /** @description `invalid_json` or `invalid_state`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listLibraries: {

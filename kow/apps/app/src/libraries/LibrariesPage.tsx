@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Navigate, useNavigate, useSearchParams } from 'react-router'
-import { DotsIcon, Menu, Select, SkeletonBar, Surface, ViewShelvesIcon, ViewSplitIcon, ViewTableIcon, request, useAuth, useStored, useToast, type MenuEntry } from '@kow/shared'
+import { DotsIcon, ErrorPanel, Menu, Select, SkeletonBar, Surface, ViewShelvesIcon, ViewSplitIcon, ViewTableIcon, request, useAuth, useStored, useToast, type MenuEntry } from '@kow/shared'
 import { AppShell } from '../AppShell'
 import { ShelvesView, SplitView, TableView, type ViewProps } from './LibraryViews'
 import { LibraryInfo } from './LibraryInfo'
@@ -51,7 +51,7 @@ export function LibrariesPage() {
     setWorking(false)
     void list.refetch()
   }
-  const body = list.isError ? <p className="lb-note" role="alert">Couldn't load the libraries. Check that the server is reachable and try again.</p>
+  const body = list.isError ? <ErrorPanel error={list.error} title="Couldn't load the libraries" onRetry={() => void list.refetch()} />
     : list.isPending ? <Surface className="lb-skeleton" aria-hidden="true">{[70, 55, 62, 48].map((w) => <SkeletonBar key={w} width={`${w}%`} />)}</Surface>
     : all.length === 0 ? <p className="lb-note">{scope === 'pinned' ? 'Nothing is pinned. Pin a library to keep it in this list.' : 'No libraries yet.'}</p>
     : current === 'shelves' ? <ShelvesView v={v} />

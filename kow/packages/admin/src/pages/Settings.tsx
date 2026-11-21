@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   ApiError,
+  describeError,
   Segmented,
   Spotlight,
   Switch,
@@ -10,7 +11,7 @@ import {
   tabPanelId,
   Surface,
   ErrorIcon,
-  ResetIcon,
+  ResetIcon, ErrorPanel
 } from '@kow/shared'
 import { type ServerSetting, type SettingValue } from '../api/client'
 import { usePatchSettings, useSettings, useTranscodeHardware } from '../api/hooks'
@@ -44,9 +45,8 @@ function refusal(error: unknown): { text: string; loopback: boolean } {
     const reason = (error.details as { reason?: string } | undefined)?.reason
     if (error.code === 'invalid_value') return { text: reason ?? 'kownip refused that value.', loopback: false }
     if (error.code === 'invalid_setting') return { text: 'kownip does not allow changing this setting.', loopback: false }
-    return { text: `kownip refused the change (${error.code}).`, loopback: false }
-  }
-  return { text: "Couldn't reach kownip. Is it running?", loopback: false }
+      }
+  return { text: describeError(error, '').message, loopback: false }
 }
 
 interface RowProps {
@@ -547,13 +547,9 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
           <div className="set-skeleton" />
         </Panel>
       ) : failed ? (
-        <Surface variant="panel" aria-label="Settings">
-          <div className="err" role="alert">
-            <ErrorIcon />
-            <span>Couldn't load settings. Is kownip running?</span>
-            <button className="btn text" type="button" onClick={() => void settingsQ.refetch()}>Retry</button>
-          </div>
-        </Surface>
+        <section aria-label="Settings">
+          <ErrorPanel error={settingsQ.error} title="Couldn't load the settings" onRetry={() => void settingsQ.refetch()} />
+        </section>
       ) : (
         <>
           <div className="set-tabbar">

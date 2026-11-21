@@ -1,5 +1,5 @@
 import { getConfig } from '../config'
-import { ApiError } from './request'
+import { errorFromResponse, fetchOrNetworkError, requestInfo } from './request'
 
 /** One server-sent event: its `event:` name (`message` when it names none), the joined `data:` lines and its `id:`. */
 export interface SseEvent {
@@ -64,24 +64,22 @@ export interface EventStreamOptions {
 /** Reads a moss event stream until it ends or `signal` aborts. Resolves when the server closes the stream (the
     caller decides whether to reconnect) and rejects on a refusal (`ApiError`) or a network failure. */
 export async function readEventStream(path: string, options: EventStreamOptions): Promise<void> {
-  const res = await fetch(`${getConfig().apiBase}${path}`, {
+  const info = requestInfo('GET', path)
+  const res = await fetchOrNetworkError(`${getConfig().apiBase}${path}`, {
     headers: {
       Accept: 'text/event-stream',
       ...(options.lastEventId ? { 'Last-Event-ID': options.lastEventId } : {}),
     },
     signal: options.signal,
-  })
+  }, info)
   if (!res.ok) {
-    let code = 'unknown'
-    let message = res.statusText
+    let payload: unknown
     try {
-      const body = (await res.json()) as { error?: { code?: string; message?: string } }
-      code = body.error?.code ?? code
-      message = body.error?.message ?? message
+      payload = await res.json()
     } catch {
       // not a JSON error body
     }
-    throw new ApiError(res.status, code, message)
+    throw errorFromResponse(res, payload, info)
   }
   if (!res.body) return
   options.onOpen?.()

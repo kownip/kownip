@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Navigate, useSearchParams } from 'react-router'
 import { useAuth, useNeedsSetup } from '../api/auth'
+import { describeError } from '../api/errors'
 import { ApiError } from '../api/request'
 import { AuthCard, AuthField, AuthPending } from './AuthCard'
 
@@ -18,7 +19,7 @@ export function loginError(err: unknown): string {
       return err.retryAfter ? `Too many attempts. Try again in ${err.retryAfter} seconds.` : 'Too many attempts. Try again in a while.'
     }
   }
-  return 'Could not sign in. Check that the server is reachable and try again.'
+  return `Could not sign in. ${describeError(err, '').message}`
 }
 
 export interface LoginProps {

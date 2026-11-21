@@ -1,4 +1,4 @@
-import { ApiError } from '@kow/shared'
+import { ApiError, describeError } from '@kow/shared'
 import { PASSWORD_HINT, type Role, type User } from '../api/users'
 
 /** What a person can see: everything, some roles, or (moss denies by default) nothing yet. */
@@ -87,7 +87,7 @@ export interface Refusal { field?: FieldName; text: string }
 
 /** Branch on `error.code`, never on the message (API.md). Unknown codes still say what happened. */
 export function refusalFor(error: unknown): Refusal {
-  if (!(error instanceof ApiError)) return { text: "Couldn't reach the server. Is it running?" }
+  if (!(error instanceof ApiError)) return { text: describeError(error, '').message }
   switch (error.code) {
     case 'username_taken':
       return { field: 'username', text: 'That username is taken.' }
@@ -105,6 +105,6 @@ export function refusalFor(error: unknown): Refusal {
     case 'unauthenticated':
       return { text: 'Your session ended. Sign in again.' }
     default:
-      return { text: `The server refused the change (${error.code}).` }
+      return { text: describeError(error, '').message }
   }
 }

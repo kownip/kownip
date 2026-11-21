@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { useToast, ApiError } from '@kow/shared'
+import { useToast, ApiError, describeError } from '@kow/shared'
 import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type TaskState, type Title, type TitlesPage, cancelJob, getQueue, getTask, getTitleMetadata, listJobTasks, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJob, getJobLogs, getLatestScan, getSettings, getTranscodeHardware, importLibraries, listDirectories, listJobs, previewLibraryImport, listTitles, listLibraries, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
 import { getDashboard } from './dashboard'
 import { useRefreshInterval } from '../prefs'
@@ -196,10 +196,10 @@ export function mutationMessage(error: unknown, op: MutationOp): string {
       case 'shutting_down':
         return 'kownip is shutting down. Try again once it is back.'
       default:
-        return `kownip refused the request (${error.code}).`
+        return describeError(error, '').message
     }
   }
-  return "Couldn't reach kownip. Is it running?"
+  return describeError(error, '').message
 }
 
 /** Libraries and jobs change with every mutation; the per-library latest scan changes with most. */

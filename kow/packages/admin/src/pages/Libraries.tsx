@@ -35,7 +35,7 @@ import {
   type MenuEntry,
   useNow,
   mockMessage,
-  useToast,
+  useToast, ErrorPanel
 } from '@kow/shared'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { Pagination } from '../components/Pagination'
@@ -511,11 +511,7 @@ export function Libraries() {
         cards([], true)
       ) : failed ? (
         <section aria-label="Libraries">
-          <div className="err" role="alert">
-            <ErrorIcon />
-            <span>Couldn't load libraries. Is kownip running?</span>
-            <button className="btn text" type="button" onClick={retry}>Retry</button>
-          </div>
+          <ErrorPanel error={libsQ.error} title="Couldn't load the libraries" onRetry={retry} />
         </section>
       ) : rows.length === 0 ? (
         <section aria-label="Libraries">

@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
-import { DownloadIcon, Segmented, Surface, Tabs, tabPanelId } from '@kow/shared'
+import { DownloadIcon, describeError, Segmented, Surface, Tabs, tabPanelId } from '@kow/shared'
+import { useLogStatus } from '../api/diagnostics'
 import { usePatchSettings, useSettings } from '../api/hooks'
+import { Link } from '../router'
 import './pages.css'
 import './Developer.css'
 
@@ -54,16 +56,56 @@ function DiagnosticsRows() {
         disabled={!setting?.writable || patch.isPending}
         onChange={(label) => {
           setError(undefined)
-          patch.mutate({ [LOG_KEY]: label.toLowerCase() }, { onError: () => setError('kownip refused the change.') })
+          patch.mutate({ [LOG_KEY]: label.toLowerCase() }, { onError: (err) => setError(`Couldn't change the log level. ${describeError(err, '').message}`) })
         }}
       />
     </Row>
   )
 }
 
+const DEBUG_KEY = 'KOWNIP_LOGS_DEBUG_UNTIL'
+
+/** Debug logging for a while: moss stores debug lines until the time is up, then goes back by itself. */
+function DebugRows() {
+  const status = useLogStatus()
+  const patch = usePatchSettings()
+  const [error, setError] = useState<string>()
+  const until = status.data?.debug_until
+  const change = (value: string | null) => {
+    setError(undefined)
+    patch.mutate({ [DEBUG_KEY]: value }, {
+      onSuccess: () => void status.refetch(),
+      onError: (err) => setError(`Couldn't change debug logging. ${describeError(err, '').message}`),
+    })
+  }
+  return (
+    <>
+      <Row
+        name="Debug logging"
+        desc="Stores debug lines for a limited time, to find a problem. It stops by itself when the time is up."
+        meta={until ? `On until ${new Date(until).toLocaleTimeString()}` : 'Off'}
+      >
+        {error && <span className="dev-error" role="alert">{error}</span>}
+        {until ? (
+          <button type="button" className="btn" disabled={patch.isPending} onClick={() => change(null)}>Stop</button>
+        ) : (
+          <>
+            <button type="button" className="btn" disabled={patch.isPending} onClick={() => change('1h')}>For 1 hour</button>
+            <button type="button" className="btn" disabled={patch.isPending} onClick={() => change('24h')}>For 24 hours</button>
+          </>
+        )}
+      </Row>
+      <Row name="Server log" desc="Read the log, find a request by its id, and download the log files.">
+        <Link className="btn" to="/logs">Open Logs</Link>
+        <Link className="btn" to="/settings?area=logs">Log settings</Link>
+      </Row>
+    </>
+  )
+}
+
 const SECTIONS = [
   { id: 'api', title: 'API', about: 'kownip serves its own API reference, so it always matches the version that is running.', rows: <ApiRows /> },
-  { id: 'diagnostics', title: 'Diagnostics', about: 'Help for finding out what went wrong.', rows: <DiagnosticsRows /> },
+  { id: 'diagnostics', title: 'Diagnostics', about: 'Help for finding out what went wrong.', rows: <><DiagnosticsRows /><DebugRows /></> },
 ]
 
 export function Developer() {

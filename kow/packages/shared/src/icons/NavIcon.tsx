@@ -4,6 +4,7 @@ import { ApiDocsIcon } from './ApiDocsIcon'
 import { DashboardIcon } from './DashboardIcon'
 import type { IconProps } from './Icon'
 import { InspectorIcon } from './InspectorIcon'
+import { IssuesIcon } from './IssuesIcon'
 import { JobsIcon } from './JobsIcon'
 import { LibrariesIcon } from './LibrariesIcon'
 import { LogsIcon } from './LogsIcon'
@@ -22,6 +23,7 @@ const NAV_ICONS = {
   playback: PlayIcon,
   acquisition: AcquisitionIcon,
   logs: LogsIcon,
+  issues: IssuesIcon,
   apidocs: ApiDocsIcon,
   more: MoreIcon,
   settings: SettingsIcon,

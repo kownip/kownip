@@ -1,0 +1,42 @@
+:where(html[data-app="admin"]) {
+/* The Logs page's own content: the status panel, the find row, the message cell and the file list. The table,
+   toolbar, pager, pills, banner and drawer sections come from components/ and ListPage.css. */
+.logs-page .logs-status { padding: 14px 22px; margin-bottom: 20px; }
+.logs-page .logs-status dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 28px; margin: 0; }
+.logs-page .logs-status dt { color: var(--faint); font-size: var(--fs-sm); }
+.logs-page .logs-status dd { margin: 2px 0 0; color: var(--text); font-size: var(--fs-md); overflow-wrap: anywhere; }
+.logs-page .logs-tabbar { margin-bottom: 16px; }
+.logs-page .logs-find { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 4px 0 16px; }
+.logs-page .logs-find label { display: grid; gap: 4px; flex: 1 1 200px; min-width: 0; color: var(--faint); font-size: var(--fs-sm); }
+.logs-page .logs-find-actions { display: flex; gap: 10px; }
+.logs-page .logs-hint { margin: -6px 0 16px; color: var(--faint); font-size: var(--fs-sm); }
+.logs-page .mono, .log-row-drawer .mono { font-family: var(--mono); font-size: var(--fs-xs); }
+.logs-table td.name .nm { overflow-wrap: anywhere; }
+.logs-table td.name .sub { display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
+.logs-page .logs-files { list-style: none; margin: 0 0 16px; padding: 0; }
+.logs-page .logs-files li { display: grid; grid-template-columns: minmax(0, 1fr) 96px 200px auto; align-items: center; gap: 16px; padding: 10px 0; border-top: 1px solid var(--surface-line); }
+.logs-page .logs-files li:first-child { border-top: 0; }
+.logs-page .logs-file-actions { display: flex; gap: 10px; }
+.logs-page .dim { color: var(--faint); font-size: var(--fs-sm); }
+.logs-page .logs-tail { padding: 16px 22px; }
+.logs-page .logs-tail-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; margin-bottom: 12px; }
+.logs-page .logs-tail-head h2 { margin: 0; font-size: var(--fs-base); font-family: var(--mono); }
+.logs-page .logs-tail-head .btn { margin-left: auto; }
+.logs-pre { margin: 0; max-height: 60svh; overflow: auto; padding: 12px 14px; border-radius: var(--radius-nested); background: var(--well); color: var(--text); font-family: var(--mono); font-size: var(--fs-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.logs-pre:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+.log-row-drawer .log-row-message { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+/* Phone and tablet: the card layout. Time and level on the first line, then the message with all its fields,
+   then the other columns that are shown, one per line. */
+@media (max-width: 1320px) {
+  .dt.logs-table tbody td { grid-column: 1 / -1; }
+  .dt.logs-table tbody td.time { grid-column: 1; grid-row: 1; }
+  .dt.logs-table tbody td.level { grid-column: 2; grid-row: 1; justify-self: end; }
+  .dt.logs-table tbody td.name { grid-row: 2; }
+  .dt.logs-table tbody td.name .sub { white-space: normal; overflow-wrap: anywhere; }
+}
+@media (max-width: 860px) {
+  .logs-page .logs-files li { grid-template-columns: minmax(0, 1fr) auto; }
+  .logs-page .logs-files li > .dim:last-of-type { grid-column: 1; }
+  .logs-page .logs-file-actions { grid-column: 1 / -1; }
+}
+}

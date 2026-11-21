@@ -154,14 +154,15 @@ test('arrow keys move between tabs', async () => {
 
 test('a negative worker count is refused before moss is asked', async () => {
   localStorage.setItem('kow.settings.advanced', '1')
-  const fetcher = vi.fn(() => json({ items }))
+  const fetcher = vi.fn<(url: string, init?: RequestInit) => Response>(() => json({ items }))
   mount(fetcher)
   await openTasks()
   const input = await screen.findByRole('textbox', { name: 'Background Workers' })
   fireEvent.change(input, { target: { value: '-1' } })
   fireEvent.blur(input)
   expect(await screen.findByText('Enter a whole number.')).toBeTruthy()
-  expect(fetcher).toHaveBeenCalledTimes(1)
+  // The side rail asks for the issue count too; only the settings calls count here.
+  expect(fetcher.mock.calls.filter(([url]) => url.includes('/admin/config'))).toHaveLength(1)
 })
 
 test('a valid change is sent alone, then shown as saved with a reset', async () => {
@@ -250,7 +251,7 @@ test('a loopback refusal explains where to change settings', async () => {
 
 test('a failed load offers a retry', async () => {
   mount(() => json({ error: { code: 'x', message: 'x' } }, 500))
-  expect(await screen.findByText("Couldn't load settings. Is kownip running?")).toBeTruthy()
+  expect(await screen.findByText("Couldn't load the settings")).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
 })
 

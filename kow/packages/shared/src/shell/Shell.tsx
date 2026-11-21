@@ -28,6 +28,9 @@ export interface ShellItem {
   folded?: boolean
   /** Pressing the destination from one of its own pages goes to it, instead of folding `sub`. */
   leaveSub?: boolean
+  /** A count on the icon (open issues, say). Nothing shows at 0. `badgeLabel` names it for screen readers. */
+  badge?: number
+  badgeLabel?: string
 }
 
 export interface ShellProps {
@@ -453,7 +456,7 @@ function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pick<Shel
                 <NavLink
                   to={item.to}
                   data-to={item.to}
-                  aria-label={item.label}
+                  aria-label={item.badge ? `${item.label}, ${item.badgeLabel ?? item.badge}` : item.label}
                   onClick={(event) => {
                     // On the destination or anywhere inside it (a library under Browse), pressing it folds its list instead of leaving the page.
                     if (item.to === pathname || (item.sub && !item.leaveSub && pathname.startsWith(`${item.to}/`))) {
@@ -480,6 +483,7 @@ function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pick<Shel
                   }}
                 >
                   {item.icon}
+                  {item.badge ? <span className="side-rail-badge" aria-hidden="true">{item.badge > 99 ? '99+' : item.badge}</span> : null}
                   {hint(item.to)}
                   {goHints[item.to] && <span className="side-rail-go-hint" aria-hidden="true"><Keycap>{goHints[item.to]}</Keycap></span>}
                   <span className="lbl" style={{ '--len': (phone ? (item.short ?? item.label) : item.label).length } as CSSProperties}>{phone ? (item.short ?? item.label) : item.label}</span>

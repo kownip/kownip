@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ApiError, Panel, SearchIcon, getConfig, getTitleMetadata, posterSrc,
+  ApiError, ErrorPanel, describeError, Panel, SearchIcon, getConfig, getTitleMetadata, posterSrc,
   rememberSearch, searchCatalog, searchHitPath, searchOnline, type SearchHit, type SearchKind,
 } from '@kow/shared'
 import { useLibraries } from '../home/useHomeRows'
@@ -31,7 +31,7 @@ function onlineProblem(error: unknown): string {
     if (error.code === 'no_providers') return 'No metadata provider is set up on this server.'
     if (error.code === 'provider_error') return 'The metadata providers did not answer. Try again later.'
   }
-  return "Couldn't search online. Check that the server is reachable and try again."
+  return `Couldn't search online. ${describeError(error, '').message}`
 }
 
 function Result({ hit, onOpen }: { hit: SearchHit; onOpen: () => void }) {
@@ -148,7 +148,7 @@ export function SearchPage() {
       )}
       {!q && <p className="sr-hint">Type a title, library or setting. Open Advanced to narrow your search.</p>}
       {q && owned.isFetching && !owned.isFetchingNextPage && <p className="sr-hint" aria-live="polite">Searching for “{q}”…</p>}
-      {q && owned.isError && <p className="sr-error" role="alert">Couldn't search. Check that the server is reachable and try again.</p>}
+      {q && owned.isError && <ErrorPanel error={owned.error} title="Couldn't search" onRetry={() => void owned.refetch()} />}
       {hits && (
         <Panel title={`Catalog results for “${q}”`}>
           {hits.length === 0

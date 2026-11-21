@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AddIcon, BackIcon, CheckIcon, ChevronIcon, DisclosureChevronIcon, DotsIcon, Hero, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroTitle, HeroMenu, HeroSelector, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, SkeletonBar, SubtitlesIcon,
-  getConfig, isKeyboardInput, mockMessage, posterSrc, request, useToast, type components, type MenuEntry,
+  getConfig, isKeyboardInput, mockMessage, posterSrc, request, useErrorToast, useToast, type components, type MenuEntry,
   useOriginName,
 } from '@kow/shared'
 import { TopBar } from '../home/HomePage'
@@ -85,10 +85,11 @@ function usePlayer(movieId?: string) {
 function useWatchedToggle() {
   const client = useQueryClient()
   const toast = useToast()
+  const showError = useErrorToast()
   return (itemId: string, progress: Progress | null | undefined, durationMs: number, seriesId?: string) => {
     setWatched(itemId, !progress?.watched, durationMs)
       .then(() => Promise.all([client.invalidateQueries({ queryKey: ['progress', itemId] }), ...(seriesId ? [client.invalidateQueries({ queryKey: ['series-progress', seriesId] })] : [])]))
-      .catch((err: unknown) => toast(err instanceof DemoError ? err.message : "Couldn't save that. Check that the server is reachable."))
+      .catch((err: unknown) => (err instanceof DemoError ? toast(err.message) : showError(err, "Couldn't save the watched state")))
   }
 }
 
@@ -513,6 +514,7 @@ function MoreTitles({ libraryId, selfId, library }: { libraryId: string; selfId:
   const navigate = useNavigate()
   const start = usePlay()
   const toast = useToast()
+  const showError = useErrorToast()
   const more = useQuery({ queryKey: ['more-titles', libraryId], queryFn: () => loadMore(libraryId, isDemo(selfId)), retry: false })
   const items = (more.data ?? []).filter((t) => t.id !== selfId).slice(0, 20)
   if (!items.length) return null
@@ -530,7 +532,7 @@ function MoreTitles({ libraryId, selfId, library }: { libraryId: string; selfId:
                   const id = t.kind === 'movie' ? t.id : (await request<{ next_episode_id?: string }>(`/api/v1/series/${encodeURIComponent(t.id)}/progress`)).next_episode_id
                   if (id) start({ id, title: t.title })
                   else toast('Nothing to play in this series yet.')
-                } catch { toast("Couldn't reach the server to start this.") }
+                } catch (err) { showError(err, "Couldn't start this") }
               })()
             }} onClick={() => navigate(`/title/${t.id}`)}>
               <span className="hm-art" data-material="tile" style={{ background: t.art }}><b>{t.title}</b></span>

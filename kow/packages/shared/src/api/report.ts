@@ -1,0 +1,90 @@
+import type { ErrorDescription } from './errors'
+import { recentFailures, request } from './request'
+import type { components } from './schema'
+
+/** What kow knows about itself, for a report or an issue. */
+export interface ClientInfo {
+  build: string
+  route: string
+  userAgent: string
+}
+
+/** This kow build and where the person is. */
+export function clientInfo(): ClientInfo {
+  return {
+    // No build version is stamped into kow yet; the Vite mode is the best there is.
+    build: (import.meta as { env?: { MODE?: string } }).env?.MODE ?? 'dev',
+    route: typeof location === 'undefined' ? '' : location.hash || '/',
+    userAgent: typeof navigator === 'undefined' ? '' : navigator.userAgent,
+  }
+}
+
+/** The client part of the error report, as text. No bodies, no query values. */
+export function clientReport(error: ErrorDescription, opts: { admin: boolean; server?: string }): string {
+  const lines: string[] = []
+  const client = clientInfo()
+  lines.push('# kow error report', '')
+  lines.push('## Error', '')
+  lines.push(`title: ${error.title}`)
+  lines.push(`message: ${error.message}`)
+  if (error.code) lines.push(`code: ${error.code}`)
+  if (error.status) lines.push(`status: ${error.status}`)
+  if (error.requestId) lines.push(`request id: ${error.requestId}`)
+  lines.push(`kind: ${error.kind}`)
+  lines.push(`time: ${error.at.toISOString()}`)
+  if (error.details !== undefined) lines.push(`details: ${JSON.stringify(error.details)}`)
+  if (error.request) {
+    lines.push('', '## Request', '')
+    lines.push(`${error.request.method} ${error.request.path}`)
+    if (error.request.queryKeys.length) lines.push(`query keys: ${error.request.queryKeys.join(', ')}`)
+  }
+  lines.push('', '## Client', '')
+  lines.push(`kow: ${client.build}`)
+  lines.push(`route: ${client.route}`)
+  lines.push(`browser: ${client.userAgent}`)
+  lines.push(`admin: ${opts.admin ? 'yes' : 'no'}`)
+  if (opts.server) lines.push(`server: ${opts.server}`)
+  const failures = recentFailures()
+  if (failures.length) {
+    lines.push('', '## Recent failed requests', '')
+    for (const f of failures) {
+      lines.push(`${f.at.toISOString()} ${f.method} ${f.path} ${f.status ?? '-'} ${f.code}${f.requestId ? ` ${f.requestId}` : ''}`)
+    }
+  }
+  return `${lines.join('\n')}\n`
+}
+
+export type DiagnosticsReport = components['schemas']['DiagnosticsReport']
+
+/** Admin only: the server's report for a request (its log rows, its job, the end of the log file). */
+export const getDiagnosticsReport = (requestId: string) =>
+  request<DiagnosticsReport>(`/api/v1/admin/diagnostics/report?request_id=${encodeURIComponent(requestId)}`)
+
+/** Admin only: the server's report for a job. */
+export const getJobReport = (jobId: string) =>
+  request<DiagnosticsReport>(`/api/v1/admin/diagnostics/report?job=${encodeURIComponent(jobId)}`)
+
+export type IssueSent = components['schemas']['IssueSent']
+
+/** Sends the error to the admin as an issue. The server builds the report; kow sends only the id, the note and
+    what it knows about itself. */
+export const sendIssue = (requestId: string, note: string, message: string) => {
+  const client = clientInfo()
+  return request<IssueSent>('/api/v1/issues', {
+    method: 'POST',
+    body: {
+      request_id: requestId,
+      ...(note.trim() ? { note: note.trim() } : {}),
+      client: {
+        build: client.build.slice(0, 300),
+        route: client.route.slice(0, 300),
+        user_agent: client.userAgent.slice(0, 300),
+        message: message.slice(0, 300),
+      },
+    },
+  })
+}
+
+/** A file name for a report about `id`. */
+export const reportFileName = (id: string | undefined) =>
+  `kow-report-${(id ?? new Date().toISOString()).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64)}.txt`

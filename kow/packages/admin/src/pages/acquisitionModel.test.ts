@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { ApiError } from '@kow/shared'
+import { ApiError, NetworkError } from '@kow/shared'
 import type { QualityProfile } from '../api/client'
 import {
   byName, cardChips, limitByRuntime, perHour, cardStatus, cloneDraft, DEFAULT_LIMITS, formatMegabytes, fromProfile, limitText, makeGroup, applyMove, moveChoices, sortedFormats, moveItem, moveMember, moveTo, newDraft, problemWith, readLimits,
@@ -180,7 +180,7 @@ test('moss refusals map to the field they name', () => {
   expect(refuse('invalid_profile', { reason: 'unnamed_group' }).field).toBe('items')
   expect(refuse('invalid_profile', { reason: 'cutoff_not_allowed' })).toEqual({ field: 'items', text: 'message' })
   expect(refuse('something_else').field).toBeUndefined()
-  expect(refusalFor(new TypeError('network')).text).toMatch(/Is it running/)
+  expect(refusalFor(new NetworkError('Failed to fetch')).text).toMatch(/Can't reach the server/)
 })
 
 test('the summary says what the profile takes and when it replaces a file', () => {

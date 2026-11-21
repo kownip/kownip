@@ -7,9 +7,8 @@ import {
   useNow,
   useToast,
   AddIcon,
-  ErrorIcon,
   FilterIcon,
-  GearIcon,
+  GearIcon, ErrorPanel
 } from '@kow/shared'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
@@ -178,11 +177,7 @@ export function Users() {
         table([], true)
       ) : failed ? (
         <section aria-label="Users">
-          <div className="err" role="alert">
-            <ErrorIcon />
-            <span>Couldn't load users. Is the server running?</span>
-            <button className="btn text" type="button" onClick={retry}>Retry</button>
-          </div>
+          <ErrorPanel error={usersQ.error ?? rolesQ.error} title="Couldn't load the users" onRetry={retry} />
         </section>
       ) : rows.length === 0 ? (
         <section aria-label="Users">

@@ -1,7 +1,7 @@
 /* The Acquisition page's logic with no screen: a quality profile as the editor holds it, the changes the editor
    makes to it, the checks moss repeats, and the size figures. A profile on the wire runs worst first (a later item
    ranks higher). The editor shows the best first, so a draft keeps the items best first and `toInput` reverses them. */
-import { ApiError } from '@kow/shared'
+import { ApiError, describeError } from '@kow/shared'
 import type { FormatScore, Quality, QualityProfile, QualityProfileInput, QualityProfileSize, SizeLimits } from '../api/client'
 
 export interface DraftItem {
@@ -290,9 +290,8 @@ export function refusalFor(error: unknown): Problem {
     }
     if (error.code === 'unknown_format') return { field: 'scores', text: 'A format with a score no longer exists. Close the editor and open it again.' }
     if (error.code === 'invalid_size_limits') return { text: error.message }
-    return { text: `kownip refused the change (${error.code}).` }
   }
-  return { text: "Couldn't reach kownip. Is it running?" }
+  return { text: describeError(error, '').message }
 }
 
 /** A short plain description of what the profile does, shown under the editor. */

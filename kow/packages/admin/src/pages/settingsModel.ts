@@ -2,7 +2,7 @@ import type { ServerSetting, SettingValue } from '../api/client'
 
 /** moss lists its settings and grows the list, so KOW reads the list and only decides where a key is
     shown. A server key (name, address, data) is shown under General. A key it does not know lands in `maintenance`, with a label made from its name. */
-export type SettingArea = 'general' | 'defaults' | 'playback' | 'metadata' | 'tasks' | 'transcoding' | 'maintenance'
+export type SettingArea = 'general' | 'defaults' | 'playback' | 'metadata' | 'tasks' | 'transcoding' | 'logs' | 'maintenance'
 
 /** The areas shown on the Playback page rather than under Settings. */
 export const PLAYBACK_AREAS: SettingArea[] = ['playback', 'transcoding']
@@ -15,6 +15,7 @@ export const AREAS: { id: SettingArea; title: string; about: string }[] = [
   { id: 'metadata', title: 'Metadata', about: 'Where kownip looks up titles, and the keys it uses. Secrets are never sent to kownip; it only says whether one is configured.' },
   { id: 'tasks', title: 'Tasks', about: 'How many background tasks run at once, how long finished jobs and their logs are kept, and how fast kownip may ask TMDB.' },
   { id: 'transcoding', title: 'Transcoding', about: 'How kownip runs FFmpeg and cuts segments.' },
+  { id: 'logs', title: 'Logs', about: 'How big the server log may grow, how long it keeps each kind of line, and debug logging. Job logs have their own limits under Tasks. The log itself is on the Logs page.' },
   { id: 'maintenance', title: 'Maintenance', about: 'Other settings this version of kownip does not yet recognise.' },
 ]
 
@@ -56,6 +57,7 @@ export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
   if (/^METADATA_TMDB_(RATE|BURST|TASK_SHARE)$/.test(name) || name.startsWith('JOBS_')) return 'tasks'
   if (/^(METADATA_|SEARCH_)/.test(name)) return 'metadata'
   if (name.startsWith('TRANSCODE_')) return 'transcoding'
+  if (name.startsWith('LOGS_')) return 'logs'
   if (name.startsWith('SERVER_')) return 'general'
   return 'maintenance'
 }

@@ -1,7 +1,7 @@
 import { useMemo, useState, type CSSProperties } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { Select, SkeletonBar, Surface, getConfig, listAllTitles, posterSrc, request, type MenuEntry, type TitleListItem, type TitleSort, type components } from '@kow/shared'
+import { ErrorPanel, Select, SkeletonBar, Surface, getConfig, listAllTitles, posterSrc, request, type MenuEntry, type TitleListItem, type TitleSort, type components } from '@kow/shared'
 import { AppShell } from '../AppShell'
 import { LibraryActions } from './LibraryActions'
 import { LibraryInfo } from './LibraryInfo'
@@ -78,7 +78,7 @@ function Titles({ lib, collections, params, setParams }: { lib: Library; collect
         <label className="lp-find"><span className="sr">Find in {lib.name}</span><input type="search" placeholder={`Find in ${lib.name}`} value={find} onChange={(e) => setFind(e.target.value)} /></label>
         <Select name="Sort by" value={SORTS.find((s) => s.id === sort)!.label} items={sorts} navigateOnArrows />
       </div>
-      {query.isError ? <p className="lp-note" role="alert">Couldn't load this library's titles. Check that the server is reachable and try again.</p>
+      {query.isError ? <ErrorPanel error={query.error} title="Couldn't load this library's titles" onRetry={() => void query.refetch()} />
         : query.isPending ? <Surface className="lp-skeleton" aria-hidden="true">{[70, 55, 62, 48].map((w) => <SkeletonBar key={w} width={`${w}%`} />)}</Surface>
         : shown.length === 0 ? <p className="lp-note">No titles match.</p>
         : (

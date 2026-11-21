@@ -1,0 +1,8 @@
+/* A page that could not load: a quiet block with the message and its actions, in the page's own flow. */
+.error-panel { display: grid; gap: 8px; justify-items: start; padding: 20px 0; }
+.error-panel p { margin: 0; }
+.error-panel-title { color: var(--text); font-size: var(--fs-base); font-weight: 600; }
+.error-panel-message { color: var(--muted); font-size: var(--fs-md); max-width: 60ch; }
+.error-panel-facts { display: flex; flex-wrap: wrap; gap: 12px; color: var(--faint); }
+.error-panel-facts code { font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.error-panel-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }

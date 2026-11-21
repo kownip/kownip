@@ -4,7 +4,7 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import {
   AccountMenu, BrowseIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HeroTitle, HomeIcon, InfoIcon, Keycap, KowMark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon, ShortcutsIcon, SkeletonBar,
   PosterArt, clearRecentSearches, getConfig, isKeyboardInput, mockMessage, placeOn, request, posterSrc, listSettingAreas, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
-  useAuth, useMagnifier, useToast, type components, type SearchHit,
+  useAuth, useErrorToast, useMagnifier, useToast, type components, type SearchHit,
 } from '@kow/shared'
 import { ChromeProvider, useChrome, type Chrome } from './chrome'
 import { useHeroIntent } from './heroIntent'
@@ -37,13 +37,14 @@ function usePlayTitle() {
   const start = usePlay()
   const loadingId = useLoadingId()
   const toast = useToast()
+  const showError = useErrorToast()
   const play = async (t: Title, origin?: Origin, onNavigate?: () => void) => {
     try {
       const id = t.playId ?? (t.kind === 'movie' ? t.id : (await request<{ next_episode_id?: string }>(`/api/v1/series/${encodeURIComponent(t.id)}/progress`)).next_episode_id)
       if (!id) return toast('Nothing to play in this series yet.')
       start({ id, title: t.title, sub: t.resume?.label || undefined, onNavigate: origin ? () => rememberCardFocus(origin) : onNavigate })
-    } catch {
-      toast("Couldn't reach the server to start this.")
+    } catch (err) {
+      showError(err, "Couldn't start this")
     }
   }
   return { play, loading: (t: Title) => loadingId === (t.playId ?? t.id) }

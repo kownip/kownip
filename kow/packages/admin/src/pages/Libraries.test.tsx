@@ -1265,7 +1265,9 @@ test('a running job marks its library as running and shows progress', async () =
 test('moss unreachable on first load shows an error with a retry', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('network') }))
   renderLibraries()
-  expect(await screen.findByText("Couldn't load libraries. Is kownip running?")).toBeInTheDocument()
+  expect(await screen.findByText("Couldn't load the libraries")).toBeInTheDocument()
+  // A failed fetch is a network error: the panel says the server cannot be reached.
+  expect(screen.getByText(/Can't reach the server/)).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
 })
 

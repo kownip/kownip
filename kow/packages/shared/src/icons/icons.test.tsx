@@ -122,6 +122,7 @@ describe('the glyphs', () => {
       'playback',
       'acquisition',
       'logs',
+      'issues',
       'apidocs',
       'more',
       'settings',

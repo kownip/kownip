@@ -1,3 +1,4 @@
+import { describeError } from './errors'
 import { ApiError } from './request'
 
 /** The rules moss states in its plan (12): a form checks them first so a typo costs no request. */
@@ -18,7 +19,7 @@ export function passwordRefusal(error: unknown): PasswordRefusal {
     }
     if (error.status === 400) return { field: 'next', text: PASSWORD_HINT }
   }
-  return { text: "Couldn't change the password. Check that the server is reachable and try again." }
+  return { text: `Couldn't change the password. ${describeError(error, '').message}` }
 }
 
 /** Checked before sending, so a typo costs no request (and no guess against the limit). */
