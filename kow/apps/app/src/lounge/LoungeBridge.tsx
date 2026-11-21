@@ -14,16 +14,18 @@ export function LoungeBridge() {
   const client = useQueryClient()
   const item = lounge?.room ? String(lounge.room.item_id) : null
   const opened = useRef<string | null>(null)
+  // `play` is a new function on every render of the player host (a join page that goes home re-renders it), so it is read
+  // from a ref: an effect that depended on it would cancel the open in flight and then skip it as already opened.
+  const playRef = useRef(play)
+  useEffect(() => { playRef.current = play }, [play])
   useEffect(() => {
     if (!item) { opened.current = null; return }
     if (opened.current === item) return
     opened.current = item
-    let live = true
     void client.fetchQuery({ queryKey: LOUNGE_KEYS.current, queryFn: currentLounge, staleTime: 0 })
       .catch(() => null)
-      .then((cur) => { if (live) play({ id: item, title: cur?.item.title ?? '' }) })
-    return () => { live = false }
-  }, [item, play, client])
+      .then((cur) => { if (opened.current === item) playRef.current({ id: item, title: cur?.item.title ?? '' }) })
+  }, [item, client])
   return null
 }
 
