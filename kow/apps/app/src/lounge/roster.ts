@@ -132,13 +132,15 @@ export function diffNotices(prev: Snapshot, next: Snapshot, meId: Id | null): st
   return out
 }
 
-export type PromptKind = 'share' | 'join' | 'drift'
+export type PromptKind = 'share' | 'join' | 'next' | 'catchup' | 'drift'
 
 /** Which prompts wait, in the order they are shown: what needs a decision from the host first, the drift question last. */
-export function promptQueue(l: { sharePrompt: unknown; joinPrompt: unknown; drift: number | null }): PromptKind[] {
+export function promptQueue(l: { sharePrompt: unknown; joinPrompt: unknown; drift: number | null; upNext?: boolean; catchUp?: boolean }): PromptKind[] {
   const q: PromptKind[] = []
   if (l.sharePrompt) q.push('share')
   if (l.joinPrompt) q.push('join')
+  if (l.upNext) q.push('next')
+  if (l.catchUp) q.push('catchup')
   if (l.drift !== null) q.push('drift')
   return q
 }
@@ -147,4 +149,10 @@ export function promptQueue(l: { sharePrompt: unknown; joinPrompt: unknown; drif
 export function resolveJoinPrompt(ids: Id[], members: Member[]): Member[] | null {
   const named = members.filter((m) => ids.some((id) => String(id) === String(m.id)))
   return named.length > 0 ? named : null
+}
+
+/** Whole seconds left in the Up Next countdown, never below 0. Null when no countdown runs. */
+export function upNextSeconds(room: Room, serverNow: number): number | null {
+  const at = room.up_next?.at
+  return at === undefined ? null : Math.max(0, Math.ceil((at - serverNow) / 1000))
 }

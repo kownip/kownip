@@ -176,7 +176,9 @@ function RoomView({ onView, onClose, variant }: { onView: (v: View) => void; onC
   const now = useServerNow()
   const [copied, setCopied] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  const [confirmEnd, setConfirmEnd] = useState(false)
   const returnTo = useRef<HTMLButtonElement>(null)
+  const endTo = useRef<HTMLButtonElement>(null)
   const code = current.data?.code
   const heir = me && isHost(room, me) ? successor(room, lounge.members, me) : undefined
 
@@ -187,6 +189,10 @@ function RoomView({ onView, onClose, variant }: { onView: (v: View) => void; onC
   const leave = () => {
     lounge.send({ t: 'leave' })
     session.exit()
+    onClose()
+  }
+  const end = () => {
+    lounge.send({ t: 'end' })
     onClose()
   }
   const openPlayer = () => {
@@ -214,7 +220,14 @@ function RoomView({ onView, onClose, variant }: { onView: (v: View) => void; onC
         {like && <button type="button" className="btn" onClick={() => onView('invite')}>Invite</button>}
         {variant === 'header' && <button type="button" className="btn" onClick={openPlayer}>Open player</button>}
         <button ref={returnTo} type="button" className="btn danger" onClick={() => (heir ? setConfirm(true) : leave())}>Leave room</button>
+        {me && isHost(room, me) && <button ref={endTo} type="button" className="btn danger" onClick={() => setConfirmEnd(true)}>End room</button>}
       </div>
+      {confirmEnd && (
+        <ConfirmDialog layer="page" title="End the room?" confirmLabel="End room" tone="danger" returnFocus={endTo}
+          onCancel={() => setConfirmEnd(false)} onConfirm={() => { setConfirmEnd(false); end() }}>
+          The room ends for everyone.
+        </ConfirmDialog>
+      )}
       {confirm && (
         <ConfirmDialog layer="page" title="Leave the room?" confirmLabel="Leave room" tone="danger" returnFocus={returnTo}
           onCancel={() => setConfirm(false)} onConfirm={() => { setConfirm(false); leave() }}>
@@ -313,6 +326,10 @@ function InviteView({ onBack }: { onBack: () => void }) {
   const [ask, setAsk] = useState<LoungeInvitable | null>(null)
   const people = useInvitable(id)
   const shown = (people.data ?? []).filter((u) => u.name.toLowerCase().includes(find.trim().toLowerCase()))
+  const uninvite = (u: LoungeInvitable) => {
+    lounge.send({ t: 'uninvite', user_id: u.id })
+    setSent((list) => list.filter((id) => id !== u.id))
+  }
   const invite = (u: LoungeInvitable, share: boolean) => {
     lounge.send({ t: 'invite', user_ids: [u.id] })
     if (share) lounge.send({ t: 'share', user_ids: [u.id] })
@@ -329,7 +346,9 @@ function InviteView({ onBack }: { onBack: () => void }) {
             <span className="lg-avatar"><Avatar name={u.name} /></span>
             <span className="lg-name">{u.name}</span>
             {!u.own_access && <span className="lg-mark" data-mark="cant_play">No access</span>}
-            <button type="button" className="btn" disabled={sent.includes(u.id)} aria-label={`Invite ${u.name}`} onClick={() => (u.own_access ? invite(u, false) : setAsk(u))}>{sent.includes(u.id) ? 'Invited' : 'Invite'}</button>
+            {sent.includes(u.id)
+              ? <button type="button" className="btn" aria-label={`Uninvite ${u.name}`} onClick={() => uninvite(u)}>Uninvite</button>
+              : <button type="button" className="btn" aria-label={`Invite ${u.name}`} onClick={() => (u.own_access ? invite(u, false) : setAsk(u))}>Invite</button>}
           </li>
         ))}
       </ul>

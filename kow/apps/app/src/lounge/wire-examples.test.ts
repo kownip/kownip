@@ -12,7 +12,7 @@ const CLIENT: Record<ClientMsg['t'], true> = {
   hello: true, ping: true, play: true, pause: true, seek: true, ready: true, buffering: true, buffered: true,
   in_sync: true, restarting: true, cant_play: true, rejoin_gate: true, report: true, wait_for: true,
   resume_now: true, next_now: true, cancel_next: true, next_decision: true, share: true, share_decision: true,
-  invite: true, uninvite: true, kick: true, transfer: true, transfer_acting: true, leave: true, set_settings: true,
+  invite: true, uninvite: true, kick: true, transfer: true, transfer_acting: true, leave: true, end: true, set_settings: true,
 }
 const SERVER: Record<ServerMsg['t'], true> = {
   welcome: true, pong: true, state: true, members: true, resync: true, error: true, join_prompt: true,
@@ -73,14 +73,5 @@ describe('wire examples', () => {
 
   it('are accepted by expectWire, which the sending tests use', () => {
     for (const frame of Object.values(client)) expectWire(frame)
-  })
-})
-
-// kow has no control for these four yet. Their types and examples are here so the first one that
-// is added is checked at once (a test of the UI must then pass its frame to expectWire).
-describe('types without a kow control', () => {
-  it('are listed', () => {
-    const unused: ClientMsg['t'][] = ['next_now', 'cancel_next', 'uninvite', 'rejoin_gate']
-    for (const t of unused) expect(client[t]).toBeDefined()
   })
 })

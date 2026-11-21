@@ -60,6 +60,7 @@ export type ClientMsg =
   | { t: 'restarting' }
   | { t: 'cant_play'; reason: string }
   | { t: 'rejoin_gate' }
+  | { t: 'end' }
   | { t: 'report'; position_ms: number; at: number }
   | { t: 'wait_for'; member: Id }
   | { t: 'resume_now' }

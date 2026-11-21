@@ -27,6 +27,7 @@
     "transfer": { "t": "transfer", "member": "u14:dev-c" },
     "transfer_acting": { "t": "transfer_acting", "member": "u15:dev-d" },
     "leave": { "t": "leave" },
+    "end": { "t": "end" },
     "set_settings": {
       "t": "set_settings",
       "name": "Night 4242",
