@@ -2670,3 +2670,24 @@ fn passes_survive_the_handoff_the_return_and_a_transfer() {
     assert!(sim.room.has_pass("d"), "a transfer keeps the pass");
     assert!(sim.room.member("d").is_some());
 }
+
+#[test]
+fn a_member_left_alone_with_an_absent_host_is_the_acting_host() {
+    let mut sim = Sim::with(
+        Settings {
+            control: Control::Host,
+            ..Settings::default()
+        },
+        0,
+    );
+    for m in ["a", "b"] {
+        sim.join(m);
+        sim.advance(10);
+        sim.ready(m);
+    }
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    assert_eq!(states(&sim.seek("b", 1_000)), 1);
+}
