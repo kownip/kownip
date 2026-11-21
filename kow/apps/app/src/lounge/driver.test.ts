@@ -342,6 +342,105 @@ describe('Driver warm-up probe', () => {
   })
 })
 
+describe('Driver with an element that loads nothing until play()', () => {
+  // Native HLS in iOS Safari: metadata only, no buffered range, no data until play().
+  class LazyVideo extends FakeVideo {
+    constructor() {
+      super()
+      this.readyState = 1
+      this.buffered = { length: 0, start: () => 0, end: () => 0 }
+      const play = this.play
+      this.play = vi.fn((): Promise<void> => {
+        const r = play()
+        if (!this.paused) {
+          this.readyState = 4
+          this.buffered = { length: 1, start: () => 0, end: () => 600 }
+        }
+        return r
+      })
+    }
+  }
+  const lazySetup = (v: FakeVideo) => {
+    setup()
+    vid = v
+    driver.attach(() => vid as unknown as HTMLVideoElement)
+    driver.warmUp = true
+    vid.currentTime = 10
+  }
+
+  it('probes it after a second, then sends ready', () => {
+    lazySetup(new LazyVideo())
+    welcome(room())
+    vi.advanceTimersByTime(900)
+    expect(vid.play).not.toHaveBeenCalled()
+    expect(sock.of('ready')).toHaveLength(0)
+    vi.advanceTimersByTime(1000)
+    expect(vid.play).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1000)
+    expect(vid.pause).toHaveBeenCalled()
+    expect(vid.paused).toBe(true)
+    expect(vid.currentTime).toBe(10)
+    expect(sock.of('ready')).toEqual([{ t: 'ready', rev: 3, position_ms: 10_000 }])
+  })
+
+  it('shows Tap to sync when even the muted probe is refused', async () => {
+    const v = new LazyVideo()
+    v.playRejects = ['NotAllowedError', 'NotAllowedError']
+    lazySetup(v)
+    const onCannotSync = vi.fn()
+    driver.listeners.onCannotSync = onCannotSync
+    welcome(room())
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(v.play).toHaveBeenCalledTimes(2)
+    expect(driver.cannotSync).toBe(true)
+    expect(onCannotSync).toHaveBeenCalledTimes(1)
+    expect(sock.of('ready')).toHaveLength(0)
+  })
+
+  it('shows Tap to sync when an element that should play has no data', () => {
+    setup()
+    vid.paused = false
+    vid.readyState = 0
+    vid.currentTime = 10
+    const onCannotSync = vi.fn()
+    driver.listeners.onCannotSync = onCannotSync
+    welcome(room({ phase: 'playing', anchor: Date.now() - 100 }))
+    vi.advanceTimersByTime(3000)
+    expect(onCannotSync).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(2500)
+    expect(driver.cannotSync).toBe(true)
+    expect(onCannotSync).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not show the prompt while a play is in flight', () => {
+    setup()
+    vid.readyState = 0
+    vid.play = vi.fn(() => new Promise<void>(() => {}))
+    vid.currentTime = 10
+    welcome(room({ phase: 'playing', anchor: Date.now() - 100 }))
+    void driver.userPlay() // the play() never settles
+    vi.advanceTimersByTime(10_000)
+    expect(vid.play).toHaveBeenCalled()
+    expect(driver.cannotSync).toBe(false)
+  })
+
+  it('leaves an element that loads by itself alone', () => {
+    const v = new FakeVideo()
+    v.readyState = 1
+    v.buffered = { length: 0, start: () => 0, end: () => 0 }
+    lazySetup(v)
+    welcome(room())
+    vi.advanceTimersByTime(800)
+    v.readyState = 4 // it loads, as hls.js does
+    v.buffered = { length: 1, start: () => 0, end: () => 600 }
+    vi.advanceTimersByTime(600) // the regular probe runs once
+    vi.advanceTimersByTime(600)
+    expect(v.play).toHaveBeenCalledTimes(1)
+    expect(driver.cannotSync).toBe(false)
+    expect(sock.of('ready')).toHaveLength(1)
+  })
+})
+
 describe('Driver in a hidden tab', () => {
   it('uses a timer, not requestAnimationFrame, and calls play()', () => {
     setup()
