@@ -34,3 +34,11 @@ or test file. Items 1 to 5 (the release name parser, the quality list, profile a
   that would clash in one pool (section 4), and the default runtime for an episode with none (110 minutes today).
   Still open: the source API versions, how an API key is read and kept, a dry run before any write, and what to
   do with a second import. Gate: the design is written and read by the owner; it lists a test for each rule.
+
+## Lounge Rooms (synchronized group watching)
+
+- [ ] **L11. Lounge test audit.** Map every scenario in `docs/lounge-rooms.md` section 8 and every settled edge case
+  in section 11 to a test by name, in a table in the plan (moss room, actor or socket tests; kow controller, driver
+  or component tests). Write the missing tests. A scenario that the code does not meet is a bug: fix it with its
+  test, or add an item here. Gate: the table has no empty row; `cargo test --locked` and kow `npm test` pass;
+  `make check`.
