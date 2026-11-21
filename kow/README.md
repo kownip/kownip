@@ -61,6 +61,9 @@ users through the admin API. The teardown stops both and deletes the copy. Logs 
 
 Run one area or one browser with `npm run e2e -- sync --project=firefox`. Sync results are only
 meaningful on a quiet machine: close other browsers and test runs first.
+The sync limit is a 40 ms median (60 ms in Firefox, which settles about 40 ms behind). The browsers play
+with a null audio sink (Chromium) or muted elements (Firefox), because a sleeping audio output device stalls the
+media clock.
 
 ## Project layout
 

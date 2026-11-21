@@ -2,7 +2,7 @@
 import { test as base, type Browser, type BrowserContext } from '@playwright/test'
 import { Admin, type Movie } from './support/api'
 import { servers } from './support/env'
-import { HIDDEN_TAB, RECORD_EVENTS } from './support/measure'
+import { HIDDEN_TAB, MUTE_MEDIA, RECORD_EVENTS } from './support/measure'
 import { signIn, type Peer } from './support/lounge'
 
 export type Autoplay = 'allowed' | 'blocked'
@@ -65,6 +65,7 @@ export const test = base.extend<Fixtures, Workers>({
         : { viewport: { width: 1280, height: 800 } })
       contexts.push(context)
       await context.addInitScript(RECORD_EVENTS)
+      if (browserName === 'firefox') await context.addInitScript(MUTE_MEDIA)
       if (options.hidden) await context.addInitScript(HIDDEN_TAB)
       await signIn(context, user!)
       return { user: user!, context, page: await context.newPage() }

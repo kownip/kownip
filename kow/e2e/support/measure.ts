@@ -95,3 +95,17 @@ export const HIDDEN_TAB = `(() => {
   HTMLVideoElement.prototype.requestVideoFrameCallback = function () { return 0 }
   HTMLVideoElement.prototype.cancelVideoFrameCallback = function () {}
 })()`
+
+/** Firefox only. With an audio output that is asleep (a USB interface that is off) an unmuted video never advances, and
+    no Firefox pref avoids the device. The elements are always muted, so the clock runs. */
+export const MUTE_MEDIA = `(() => {
+  const muted = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted')
+  Object.defineProperty(HTMLMediaElement.prototype, 'muted', { ...muted, set(value) { muted.set.call(this, true) } })
+  const create = document.createElement.bind(document)
+  document.createElement = (tag, options) => { const el = create(tag, options); if (el instanceof HTMLMediaElement) muted.set.call(el, true); return el }
+  new MutationObserver((records) => {
+    for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLMediaElement) muted.set.call(n, true)
+  }).observe(document, { childList: true, subtree: true })
+  const play = HTMLMediaElement.prototype.play
+  HTMLMediaElement.prototype.play = function () { muted.set.call(this, true); return play.call(this) }
+})()`
