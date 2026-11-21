@@ -1,6 +1,6 @@
 /* The custom format editor's logic with no screen: a format as the editor holds it (every field is text, as typed),
    the changes the editor makes, the checks moss repeats, and the plain-language line for a condition. */
-import { ApiError } from '@kow/shared'
+import { ApiError, describeError } from '@kow/shared'
 import type { CustomFormat, CustomFormatInput, FormatCondition } from '../api/client'
 
 export type ConditionType = FormatCondition['type']
@@ -173,9 +173,8 @@ export function refusalFor(error: unknown): Problem {
       if (typeof details?.condition === 'number') return { field: 'conditions', index: details.condition, text: error.message.replace(/^Condition \d+ /, '') }
       return { field: 'conditions', text: error.message }
     }
-    return { text: `kownip refused the change (${error.code}).` }
   }
-  return { text: "Couldn't reach kownip. Is it running?" }
+  return { text: describeError(error, '').message }
 }
 
 /** One condition as a short phrase: `Release title matches dts (must match)`. */

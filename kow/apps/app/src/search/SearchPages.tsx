@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ApiError, ErrorPanel, Panel, SearchIcon, getConfig, getTitleMetadata, posterSrc,
+  ApiError, ErrorPanel, describeError, Panel, SearchIcon, getConfig, getTitleMetadata, posterSrc,
   rememberSearch, searchCatalog, searchHitPath, searchOnline, type SearchHit, type SearchKind,
 } from '@kow/shared'
 import { useLibraries } from '../home/useHomeRows'
@@ -31,7 +31,7 @@ function onlineProblem(error: unknown): string {
     if (error.code === 'no_providers') return 'No metadata provider is set up on this server.'
     if (error.code === 'provider_error') return 'The metadata providers did not answer. Try again later.'
   }
-  return "Couldn't search online. Check that the server is reachable and try again."
+  return `Couldn't search online. ${describeError(error, '').message}`
 }
 
 function Result({ hit, onOpen }: { hit: SearchHit; onOpen: () => void }) {

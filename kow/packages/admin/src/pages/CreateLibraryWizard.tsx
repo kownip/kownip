@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { ApiError, Preview, Checkbox, Segmented } from '@kow/shared'
+import { ApiError, Preview, Checkbox, Segmented, describeError } from '@kow/shared'
 import { scanLibrary, type Library, type LibraryImportPreview, type LibraryImportResults } from '../api/client'
 import { useCreateLibrary, useDetectFolder, useImportLibraries } from '../api/hooks'
 import { FolderPicker } from './FolderPicker'
@@ -40,10 +40,10 @@ function messageFor(error: unknown): string {
       case 'path_not_found':
         return 'That folder does not exist.'
       default:
-        return `Kownip refused the library (${error.code}).`
+        return describeError(error, '').message
     }
   }
-  return "Couldn't reach Kownip. Is it running?"
+  return describeError(error, '').message
 }
 
 type StepId = 'folder' | 'details' | 'libraries' | 'access' | 'options'

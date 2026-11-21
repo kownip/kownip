@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { useLocation, useParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ApiError, Menu, PlayIcon, getConfig, request, type components } from '@kow/shared'
+import { Menu, describeError, PlayIcon, getConfig, request, type components } from '@kow/shared'
 import { Frame } from '../search/SearchPages'
 import { TitleDetail, TitleLoading } from './TitleDetail'
 import { PROFILE, clock, loadProgress, resumeAt } from './playback'
@@ -29,7 +29,7 @@ export function PlayButton({ itemId, label }: { itemId: string; label: string })
       })
       setStream({ url: `${getConfig().apiBase}${res.url}`, from })
     } catch (err) {
-      setProblem(err instanceof ApiError ? `Can't play ${label}: ${err.message}` : `Can't play ${label}. Check that the server is reachable.`)
+      setProblem(`Can't play ${label}. ${describeError(err, '').message}`)
     }
   }
 

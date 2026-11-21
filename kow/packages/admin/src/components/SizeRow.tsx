@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FocusEvent } from 'react'
-import { ResetIcon, TextInput } from '@kow/shared'
+import { ResetIcon, TextInput, describeError } from '@kow/shared'
 import type { Quality, SizeLimits } from '../api/client'
 import './SizeRow.css'
 import { SizeSlider } from './SizeSlider'
@@ -50,7 +50,7 @@ export function SizeRow({ quality, onSaved }: { quality: Quality; onSaved: (mess
       { key: quality.key, limits },
       {
         onSuccess: () => setStamp(true),
-        onError: () => setError(`Couldn't save ${quality.name}. Is kownip running?`),
+        onError: (err) => setError(`Couldn't save ${quality.name}. ${describeError(err, '').message}`),
       },
     )
   }
@@ -61,7 +61,7 @@ export function SizeRow({ quality, onSaved }: { quality: Quality; onSaved: (mess
       { key: quality.key, title },
       {
         onSuccess: () => setStamp(true),
-        onError: () => setError(`Couldn't save the title of ${quality.name}. Is kownip running?`),
+        onError: (err) => setError(`Couldn't save the title of ${quality.name}. ${describeError(err, '').message}`),
       },
     )
   }
@@ -87,7 +87,7 @@ export function SizeRow({ quality, onSaved }: { quality: Quality; onSaved: (mess
   const doReset = () =>
     reset.mutate(quality.key, {
       onSuccess: () => onSaved(`Reset ${quality.name} to its default sizes.`),
-      onError: () => setError(`Couldn't reset ${quality.name}. Is kownip running?`),
+      onError: (err) => setError(`Couldn't reset ${quality.name}. ${describeError(err, '').message}`),
     })
 
   const tipId = useId()

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ApiError, FolderIcon } from '@kow/shared'
+import { ApiError, FolderIcon, describeError } from '@kow/shared'
 import { useDirectories } from '../api/hooks'
 
 function messageFor(error: unknown): string {
@@ -12,10 +12,10 @@ function messageFor(error: unknown): string {
       case 'path_not_found':
         return 'That folder does not exist.'
       default:
-        return `Kownip refused the folder (${error.code}).`
+        return describeError(error, '').message
     }
   }
-  return "Couldn't reach Kownip. Is it running?"
+  return describeError(error, '').message
 }
 
 interface FolderPickerProps {

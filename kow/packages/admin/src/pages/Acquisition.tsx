@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { AddIcon, CloneIcon, ConfirmDialog, DownloadIcon, ErrorIcon, ResetIcon, SkeletonBar, Surface, Tabs, tabPanelId, useToast, ErrorPanel } from '@kow/shared'
+import { AddIcon, CloneIcon, ConfirmDialog, DownloadIcon, ErrorIcon, ResetIcon, SkeletonBar, Surface, Tabs, tabPanelId, useToast, useErrorToast, ErrorPanel } from '@kow/shared'
 import { useQualities, useQualityProfiles, useResetQualityLimits } from '../api/quality'
 import { useCustomFormats } from '../api/formats'
 import { byName, cardChips, cardStatus, fromProfile } from './acquisitionModel'
@@ -29,6 +29,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 /** Quality profiles, custom formats and file-size limits: the rules moss will use to pick a release. */
 export function Acquisition() {
   const toast = useToast()
+  const showError = useErrorToast()
   const [params, setParams] = useSearchParams()
   const area = AREAS.some((a) => a.id === params.get('area')) ? params.get('area')! : 'profiles'
   const qualitiesQ = useQualities()
@@ -56,8 +57,8 @@ export function Acquisition() {
     try {
       for (const quality of customized) await resetLimits.mutateAsync(quality.key)
       toast('Reset every size to its default.')
-    } catch {
-      toast("Couldn't reset every size. Is kownip running?")
+    } catch (err) {
+      showError(err, "Couldn't reset every size")
     }
     setResettingAll(false)
   }

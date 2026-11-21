@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Navigate, useNavigate } from 'react-router'
-import { useAuth, useNeedsSetup, ApiError, AuthCard, AuthField, AuthPending } from '@kow/shared'
+import { useAuth, useNeedsSetup, ApiError, describeError, AuthCard, AuthField, AuthPending } from '@kow/shared'
 import { Navigate as AdminNavigate } from '../router'
 import { PASSWORD_MAX_BYTES, PASSWORD_MIN, USERNAME_RULE } from '../api/users'
 import './pages.css'
@@ -19,7 +19,7 @@ export function setupError(err: unknown): string {
     if (err.code === 'invalid_username') return 'That username is not allowed.'
     if (err.code === 'invalid_password') return 'That password is not allowed.'
   }
-  return 'Could not create the account. Check that the server is reachable and try again.'
+  return `Could not create the account. ${describeError(err, '').message}`
 }
 
 /** First run: a server with no accounts shows this instead of the login page. */

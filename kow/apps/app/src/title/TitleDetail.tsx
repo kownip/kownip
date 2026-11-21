@@ -513,6 +513,7 @@ function MoreTitles({ libraryId, selfId, library }: { libraryId: string; selfId:
   const navigate = useNavigate()
   const start = usePlay()
   const toast = useToast()
+  const showError = useErrorToast()
   const more = useQuery({ queryKey: ['more-titles', libraryId], queryFn: () => loadMore(libraryId, isDemo(selfId)), retry: false })
   const items = (more.data ?? []).filter((t) => t.id !== selfId).slice(0, 20)
   if (!items.length) return null
@@ -530,7 +531,7 @@ function MoreTitles({ libraryId, selfId, library }: { libraryId: string; selfId:
                   const id = t.kind === 'movie' ? t.id : (await request<{ next_episode_id?: string }>(`/api/v1/series/${encodeURIComponent(t.id)}/progress`)).next_episode_id
                   if (id) start({ id, title: t.title })
                   else toast('Nothing to play in this series yet.')
-                } catch { toast("Couldn't reach the server to start this.") }
+                } catch (err) { showError(err, "Couldn't start this") }
               })()
             }} onClick={() => navigate(`/title/${t.id}`)}>
               <span className="hm-art" data-material="tile" style={{ background: t.art }}><b>{t.title}</b></span>

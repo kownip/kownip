@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   ApiError,
+  describeError,
   Segmented,
   Spotlight,
   Switch,
@@ -44,9 +45,8 @@ function refusal(error: unknown): { text: string; loopback: boolean } {
     const reason = (error.details as { reason?: string } | undefined)?.reason
     if (error.code === 'invalid_value') return { text: reason ?? 'kownip refused that value.', loopback: false }
     if (error.code === 'invalid_setting') return { text: 'kownip does not allow changing this setting.', loopback: false }
-    return { text: `kownip refused the change (${error.code}).`, loopback: false }
-  }
-  return { text: "Couldn't reach kownip. Is it running?", loopback: false }
+      }
+  return { text: describeError(error, '').message, loopback: false }
 }
 
 interface RowProps {

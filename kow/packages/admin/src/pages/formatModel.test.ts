@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { ApiError } from '@kow/shared'
+import { ApiError, NetworkError } from '@kow/shared'
 import type { CustomFormat } from '../api/client'
 import {
   MAX_CONDITIONS, TYPES, addCondition, cloneCondition, cloneFormat, conditionTitle, conditionValue, exportJson, parseImport, describe, removeCondition, setType, updateCondition, fromFormat, newCondition, newDraft, problemWith, refusalFor, ruleText, summary, toInput, typeInfo,
@@ -83,7 +83,7 @@ test('moss refusals map to the field and condition they name', () => {
   expect(refuse('invalid_format', { reason: 'bad_pattern', condition: 2 })).toEqual({ field: 'conditions', index: 2, text: 'has a pattern that is not valid: x' })
   expect(refuse('invalid_format', { reason: 'no_conditions', condition: null }).index).toBeUndefined()
   expect(refuse('something_else').field).toBeUndefined()
-  expect(refusalFor(new TypeError('network')).text).toMatch(/Is it running/)
+  expect(refusalFor(new NetworkError('Failed to fetch')).text).toMatch(/Can't reach the server/)
 })
 
 test('a condition reads as a short phrase', () => {

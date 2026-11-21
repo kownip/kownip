@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
-import { DownloadIcon, Segmented, Surface, Tabs, tabPanelId } from '@kow/shared'
+import { DownloadIcon, describeError, Segmented, Surface, Tabs, tabPanelId } from '@kow/shared'
 import { useLogStatus } from '../api/diagnostics'
 import { usePatchSettings, useSettings } from '../api/hooks'
 import { Link } from '../router'
@@ -56,7 +56,7 @@ function DiagnosticsRows() {
         disabled={!setting?.writable || patch.isPending}
         onChange={(label) => {
           setError(undefined)
-          patch.mutate({ [LOG_KEY]: label.toLowerCase() }, { onError: () => setError('kownip refused the change.') })
+          patch.mutate({ [LOG_KEY]: label.toLowerCase() }, { onError: (err) => setError(`Couldn't change the log level. ${describeError(err, '').message}`) })
         }}
       />
     </Row>
@@ -75,7 +75,7 @@ function DebugRows() {
     setError(undefined)
     patch.mutate({ [DEBUG_KEY]: value }, {
       onSuccess: () => void status.refetch(),
-      onError: () => setError('kownip refused the change.'),
+      onError: (err) => setError(`Couldn't change debug logging. ${describeError(err, '').message}`),
     })
   }
   return (

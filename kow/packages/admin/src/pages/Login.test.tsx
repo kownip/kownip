@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { PortalMount } from '../testMount'
-import { AuthProvider, loginError, safeNext, ApiError } from '@kow/shared'
+import { AuthProvider, loginError, safeNext, ApiError, NetworkError } from '@kow/shared'
 import { setupProblem } from './Setup'
 
 const admin = { id: 'u1', username: 'ada', display_name: 'Ada Lovelace', is_admin: true }
@@ -53,7 +53,7 @@ test('safeNext keeps in-app paths and sends everything else home', () => {
 test('loginError never says which part was wrong and reads Retry-After', () => {
   expect(loginError(new ApiError(401, 'invalid_credentials', 'x'))).toBe('Wrong username or password.')
   expect(loginError(new ApiError(429, 'too_many_attempts', 'x', undefined, 30))).toContain('30 seconds')
-  expect(loginError(new TypeError('network'))).toContain('server is reachable')
+  expect(loginError(new NetworkError('Failed to fetch'))).toContain("Can't reach the server")
 })
 
 test('a signed-out visit to a page lands on the login page', async () => {
