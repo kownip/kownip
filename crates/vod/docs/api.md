@@ -186,6 +186,15 @@ per track, by its size, and this is where vod deliberately differs:
 - Matroska has no edit list, but its demuxer raises every pts by the B-frame
   delay in the same way (`min_pts_delay`); the same per-track shift is applied.
 
+- The presentation starts at the first video frame. For a file with video,
+  audio frames that present before the first video frame are not output
+  (timestamps of the rest are unchanged), and every track moves earlier by the
+  video's first decode time, so the timeline and segment 0 begin at the video.
+  A late video (an empty edit) has no audio-only lead. Audio-only files are
+  unchanged. This applies with `-ignore-edit-list` too. The reason: hls.js
+  and Safari map time differently when audio starts before video; starting
+  both at the first video frame makes them agree.
+
 nginx-vod-module with `vod_ignore_edit_list off` ignores a positive
 `media_time` and plays from sample 0, which leaves video about one B-frame
 delay (60 to 80 ms) behind the audio on B-frame files, and keeps the pre-roll

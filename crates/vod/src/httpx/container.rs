@@ -169,6 +169,7 @@ pub fn load_container_tracks(
     if is_mkv {
         enrich_mkv_tracks(counters, logger, file, &mut tracks.tracks);
     }
+    media::start_at_first_video_frame(&mut tracks.tracks);
     let subtitle_docs = extract_subtitle_docs(counters, logger, file, id, &tracks.tracks);
     if is_mkv {
         for track in &mut tracks.tracks {

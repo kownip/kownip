@@ -24,6 +24,8 @@ mod rescale;
 mod limits_tests;
 #[cfg(test)]
 mod rescale_tests;
+#[cfg(test)]
+mod start_tests;
 
 pub use demuxer::*;
 pub use framereader::*;
@@ -533,6 +535,82 @@ pub enum MediaSetType {
 /// request selected.
 pub fn track_mask_get_set_bits(m: &TrackMask) -> u32 {
     m.iter().map(|w| w.count_ones()).sum()
+}
+
+/// Starts the presentation at the first video frame. For a set with video:
+/// audio frames that present before the first video frame are dropped (the
+/// rest keep their timestamps), and the whole set moves earlier by the video's
+/// first decode time, so the timeline and segment 0 begin at the video's
+/// start. A late video (an empty edit, a late first sample) then has no
+/// audio-only lead. Every track moves by the same amount, so the difference
+/// between tracks, and with it lip sync, is unchanged. A set without video is
+/// left alone. Returns the number of audio frames dropped, per track index.
+pub fn start_at_first_video_frame(tracks: &mut [Track]) -> Vec<usize> {
+    let mut dropped = vec![0usize; tracks.len()];
+    let Some(video) = tracks.iter().find(|t| {
+        t.media_info.media_type == MediaType::Video
+            && !t.frames.is_empty()
+            && t.media_info.timescale != 0
+    }) else {
+        return dropped;
+    };
+    let vscale = video.media_info.timescale as u64;
+    let shift = video.first_frame_time_offset;
+    // The first video frame to present: the earliest pts among the first
+    // frames in decode order (leading frames can present before the key frame).
+    let mut dts = video.first_frame_time_offset;
+    let mut origin = u64::MAX;
+    for f in video.frames.iter().take(32) {
+        origin = origin.min(dts.wrapping_add(f.pts_delay as u64));
+        dts = dts.wrapping_add(f.duration as u64);
+    }
+    for (i, t) in tracks.iter_mut().enumerate() {
+        let ascale = t.media_info.timescale as u64;
+        if t.media_info.media_type == MediaType::Audio && ascale != 0 && !t.frames.is_empty() {
+            let mut start = t.first_frame_time_offset;
+            let mut n = 0;
+            let mut cut = 0u64;
+            for f in &t.frames {
+                let pts = start.wrapping_add(f.pts_delay as u64);
+                if (pts as u128) * (vscale as u128) >= (origin as u128) * (ascale as u128) {
+                    break;
+                }
+                start = start.wrapping_add(f.duration as u64);
+                cut += f.duration as u64;
+                n += 1;
+            }
+            if n > 0 && n < t.frames.len() {
+                let gone: Vec<Frame> = t.frames.drain(..n).collect();
+                t.first_frame_time_offset = start;
+                t.total_frames_duration = t.total_frames_duration.saturating_sub(cut);
+                t.frame_count = t.frames.len() as u32;
+                t.key_frame_count = t.frames.iter().filter(|f| f.key_frame != 0).count() as u32;
+                t.total_frames_size = t
+                    .total_frames_size
+                    .saturating_sub(gone.iter().map(|f| f.size as u64).sum());
+                t.media_info.duration = t.media_info.duration.saturating_sub(cut).max(1);
+                t.media_info.full_duration = t.media_info.full_duration.saturating_sub(cut).max(1);
+                dropped[i] = n;
+            }
+        }
+    }
+    if shift > 0 {
+        let shift_ms = rescale_time(shift, vscale as u32, 1000);
+        for t in tracks.iter_mut() {
+            let scale = t.media_info.timescale;
+            if scale != 0 {
+                t.first_frame_time_offset = t.first_frame_time_offset.saturating_sub(rescale_time(
+                    shift,
+                    vscale as u32,
+                    scale,
+                ));
+            }
+            for b in &mut t.subtitle_blocks {
+                b.start_ms = (b.start_ms as u64).saturating_sub(shift_ms) as u32;
+            }
+        }
+    }
+    dropped
 }
 
 /// Moves each track earlier by its own `shifts` entry (in the track's ticks)

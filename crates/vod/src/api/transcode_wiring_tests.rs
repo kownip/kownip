@@ -181,7 +181,7 @@ fn extinf(playlist: &[u8]) -> Vec<f64> {
 
 /// A video that starts 5 s in (an empty edit) must have a transcode playlist
 /// that covers the same timeline as the remux: the same total and the same
-/// number of segments. It used to cover only the video's own 5 s.
+/// number of segments. Both start at the first video frame.
 #[test]
 fn transcode_playlist_covers_a_late_starting_video() {
     let Some(ffmpeg) = ffmpeg() else { return };
@@ -207,7 +207,10 @@ fn transcode_playlist_covers_a_late_starting_video() {
     assert_eq!(transcode.len(), remux.len(), "{transcode:?} vs {remux:?}");
     let (r, t): (f64, f64) = (remux.iter().sum(), transcode.iter().sum());
     assert!((r - t).abs() < 0.001, "remux {r} s, transcode {t} s");
-    assert!(r > 9.9, "the timeline includes the 5 s lead-in: {r}");
+    assert!(
+        (4.9..5.2).contains(&r),
+        "the timeline starts at the first video frame, no 5 s lead-in: {r}"
+    );
 }
 
 /// With the B-frame delay undone, the audio ends later than its own length.
@@ -236,8 +239,9 @@ fn hls_playlist_reaches_the_shifted_audio_end() {
     assert!(last > 0.05, "last segment declared {last} s: {playlist:?}");
 }
 
-/// A video that starts 5 s in (an empty edit) ends at 10 s. The DASH manifest
-/// must list segments up to that end for the video, as it does for the audio.
+/// A video that starts 5 s in (an empty edit) has no audio-only lead: the
+/// timeline starts at the first video frame and lasts as long as the video
+/// (5 s). The DASH manifest must list segments up to that end for both tracks.
 #[test]
 fn dash_manifest_reaches_the_end_of_a_late_starting_video() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/editlist");
@@ -263,5 +267,33 @@ fn dash_manifest_reaches_the_end_of_a_late_starting_video() {
         totals.push(total);
     }
     assert_eq!(totals.len(), 2, "{mpd}");
-    assert!(totals.iter().all(|&t| t >= 10_000), "{totals:?}");
+    assert!(
+        totals.iter().all(|&t| (4_900..5_200).contains(&t)),
+        "{totals:?}"
+    );
+}
+
+/// With a late video the remux has no audio-only lead segments: the playlist
+/// is the video's 5 s and segment 0 carries the video (a TS packet with the
+/// video PID would not exist in an audio-only lead).
+#[test]
+fn remux_timeline_starts_at_the_first_video_frame() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/editlist");
+    if !root.join("nonzero_start.mp4").is_file() {
+        return;
+    }
+    let engine = new(Options {
+        root: root.to_string_lossy().into_owned(),
+        ..Default::default()
+    })
+    .unwrap();
+    let playlist = extinf(&get_ok(&engine, "/hls/nonzero_start.mp4/index.m3u8"));
+    let total: f64 = playlist.iter().sum();
+    assert!((4.9..5.2).contains(&total), "{playlist:?}");
+    let seg0 = get_ok(&engine, "/hls/nonzero_start.mp4/seg-1-v1-a1.ts");
+    // An H.264 access unit delimiter or start code appears in the video PES.
+    assert!(
+        seg0.windows(4).any(|w| w == [0, 0, 0, 1]),
+        "segment 0 has no video"
+    );
 }
