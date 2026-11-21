@@ -680,7 +680,7 @@ mod tests {
         trailing.push(0);
         assert!(decode_index(&trailing).err().unwrap().is(&ERR_INDEX_MISS));
         let mut invalid = good.clone();
-        invalid[10..12].copy_from_slice(&4u16.to_le_bytes());
+        invalid[10..12].copy_from_slice(&(INDEX_PARSER_VERSION + 1).to_le_bytes());
         assert!(decode_index(&invalid).err().unwrap().is(&ERR_INDEX_MISS));
         for end in 0..20 {
             assert!(decode_index(&good[..end])
