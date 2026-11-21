@@ -2,8 +2,8 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { LoungeContext, type Lounge } from './useLounge'
 import { MemberStrip, PlayerLounge, PromptQueue } from './PlayerLounge'
-import { diffNotices, promptQueue } from './roster'
-import { makeLounge, makeMember, makeRoom } from './testing'
+import { diffNotices, promptQueue, resolveJoinPrompt, upNextSeconds } from './roster'
+import { expectWire, makeLounge, makeMember, makeRoom } from './testing'
 
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
@@ -12,8 +12,9 @@ const sam = makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })
 const room = (lounge: Partial<Lounge> = {}, r = {}) => makeLounge({ room: makeRoom(r), memberId: 'u1:d1', members: [me, sam], ...lounge })
 const show = (l: Lounge) => render(<LoungeContext.Provider value={l}><PlayerLounge /></LoungeContext.Provider>)
 
-test('queue order: share, join, then drift', () => {
+test('queue order: share, join, up next, catching up, then drift', () => {
   expect(promptQueue({ sharePrompt: {}, joinPrompt: [], drift: 4000 })).toEqual(['share', 'join', 'drift'])
+  expect(promptQueue({ sharePrompt: {}, joinPrompt: [], drift: 4000, upNext: true, catchUp: true })).toEqual(['share', 'join', 'next', 'catchup', 'drift'])
   expect(promptQueue({ sharePrompt: null, joinPrompt: null, drift: null })).toEqual([])
 })
 
@@ -31,7 +32,7 @@ test('a guest sees the drift prompt but not the host questions', () => {
 
 test('join prompt: wait for them, or keep playing', () => {
   const l = room({ joinPrompt: [sam] })
-  l.send = vi.fn()
+  l.send = vi.fn(expectWire)
   l.dismissJoinPrompt = vi.fn()
   render(<PromptQueue lounge={l} />)
   fireEvent.click(screen.getByRole('button', { name: 'Wait for them' }))
@@ -43,7 +44,7 @@ test('join prompt: wait for them, or keep playing', () => {
 
 test('share prompt for a join: share or do not share', () => {
   const l = room({ sharePrompt: { t: 'share_prompt', kind: 'join', users: [{ user_id: 'u9', name: 'Kim' }], item_id: 'm1', shareable: true } })
-  l.send = vi.fn()
+  l.send = vi.fn(expectWire)
   l.dismissSharePrompt = vi.fn()
   render(<PromptQueue lounge={l} />)
   expect(screen.getByText(/Kim wants to join/)).toBeTruthy()
@@ -54,7 +55,7 @@ test('share prompt for a join: share or do not share', () => {
 
 test('share prompt for the next episode: share, go without, or stop', () => {
   const l = room({ sharePrompt: { t: 'share_prompt', kind: 'next', users: [{ user_id: 'u9', name: 'Kim' }], item_id: 'm2', shareable: true } })
-  l.send = vi.fn()
+  l.send = vi.fn(expectWire)
   render(<PromptQueue lounge={l} />)
   fireEvent.click(screen.getByRole('button', { name: 'Go without them' }))
   expect(l.send).toHaveBeenCalledWith({ t: 'next_decision', choice: 'without' })
@@ -95,7 +96,7 @@ test('the drift prompt: stay here answers stay and stops the countdown', () => {
 
 test('waiting screen names who the room waits for; the host can resume now', () => {
   const l = room({}, { phase: 'waiting', waiting_on: ['u2:d2'] })
-  l.send = vi.fn()
+  l.send = vi.fn(expectWire)
   show(l)
   expect(screen.getByText('Waiting for Sam…')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Resume now' }))
@@ -171,4 +172,70 @@ test('a notice shows for a few seconds', () => {
   expect(screen.getByText('Kim joined')).toBeTruthy()
   act(() => { vi.advanceTimersByTime(4100) })
   expect(screen.queryByText('Kim joined')).toBeNull()
+})
+
+test('join prompt: moss names members by id, and an empty list withdraws it', () => {
+  const members = [makeMember(), makeMember({ id: 'u3:d3', user_id: 'u3', name: 'Kim' })]
+  expect(resolveJoinPrompt(['u3:d3'], members)?.map((m) => m.name)).toEqual(['Kim'])
+  expect(resolveJoinPrompt([], members)).toBeNull()
+  expect(resolveJoinPrompt(['gone'], members)).toBeNull()
+})
+
+const upNext = (at: number) => ({ up_next: { item_id: 'm2', at } })
+
+test('up next counts down from the room clock and anyone sees it', () => {
+  expect(upNextSeconds(makeRoom(upNext(10_000)), 3500)).toBe(7)
+  expect(upNextSeconds(makeRoom(upNext(10_000)), 12_000)).toBe(0)
+  expect(upNextSeconds(makeRoom({ up_next: { item_id: 'm2' } }), 0)).toBeNull()
+  vi.useFakeTimers()
+  let now = 0
+  const l = room({ serverNow: () => now }, { phase: 'ended', host: 'u2', ...upNext(10_000) })
+  render(<PromptQueue lounge={l} />)
+  expect(screen.getByRole('alertdialog', { name: 'Up next' })).toBeTruthy()
+  expect(screen.getByText('Next episode in 10 s.')).toBeTruthy()
+  now = 4000
+  act(() => { vi.advanceTimersByTime(1000) })
+  expect(screen.getByText('Next episode in 6 s.')).toBeTruthy()
+})
+
+test('up next: Play now and Cancel send next_now and cancel_next', () => {
+  const l = room({ serverNow: () => 0 }, { phase: 'ended', ...upNext(10_000) })
+  l.send = vi.fn(expectWire)
+  render(<PromptQueue lounge={l} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Play now' }))
+  expect(l.send).toHaveBeenLastCalledWith({ t: 'next_now' })
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(l.send).toHaveBeenLastCalledWith({ t: 'cancel_next' })
+})
+
+test('up next: the buttons are off for a member when only the host controls playback', () => {
+  const l = room({ serverNow: () => 0 }, { phase: 'ended', host: 'u2', settings: { ...makeRoom().settings, control: 'host' }, ...upNext(10_000) })
+  l.send = vi.fn(expectWire)
+  render(<PromptQueue lounge={l} />)
+  expect((screen.getByRole('button', { name: 'Play now' }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true)
+  // With control for everyone the same member may answer.
+  cleanup()
+  render(<PromptQueue lounge={room({ serverNow: () => 0 }, { phase: 'ended', host: 'u2', ...upNext(10_000) })} />)
+  expect((screen.getByRole('button', { name: 'Play now' }) as HTMLButtonElement).disabled).toBe(false)
+})
+
+test('a room with no countdown shows no up next prompt', () => {
+  render(<PromptQueue lounge={room({}, { phase: 'ended', up_next: { item_id: 'm2' } })} />)
+  expect(screen.queryByRole('alertdialog', { name: 'Up next' })).toBeNull()
+})
+
+test('a member on their own is told so and can rejoin', () => {
+  const alone = makeMember({ gate: 'catch_up' })
+  const l = room({ members: [alone, sam] })
+  l.send = vi.fn(expectWire)
+  render(<PromptQueue lounge={l} />)
+  expect(screen.getByText('Catching up on your own.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Rejoin the room' }))
+  expect(l.send).toHaveBeenCalledWith({ t: 'rejoin_gate' })
+})
+
+test('catching up on your own is not shown to a member who is in sync', () => {
+  render(<PromptQueue lounge={room()} />)
+  expect(screen.queryByText('Catching up on your own.')).toBeNull()
 })

@@ -1,4 +1,6 @@
 // Fixtures for component tests of the lounge UI.
+import { expect } from 'vitest'
+import examples from './wire-examples.json'
 import type { Lounge } from './useLounge'
 import type { Member, Room } from './protocol'
 
@@ -19,3 +21,24 @@ export const makeLounge = (o: Partial<Lounge> = {}): Lounge => ({
   send: () => {}, answerPrompt: () => {}, dismissJoinPrompt: () => {}, dismissSharePrompt: () => {},
   userGesture: () => {}, reportFailure: () => {}, serverNow: () => 0, ...o,
 })
+
+/**
+ * Checks a frame kow sends against the shared example of its type (`wire-examples.json`, a copy of
+ * moss `src/lounge/wire_examples.json`): same type, no key the example lacks, the same kind of value
+ * for each key. Every key of the example must be there, except for `set_settings`, a partial patch.
+ */
+export function expectWire(frame: { t: string }): boolean {
+  const client = examples.client as Record<string, Record<string, unknown> | undefined>
+  const example = client[frame.t]
+  expect(example, `no wire example for "${frame.t}"`).toBeDefined()
+  const kind = (v: unknown) => (Array.isArray(v) ? 'array' : typeof v)
+  const sent = frame as unknown as Record<string, unknown>
+  for (const key of Object.keys(sent)) {
+    expect(Object.keys(example!), `"${frame.t}" sends "${key}", which the example does not have`).toContain(key)
+    expect(kind(sent[key]), `${frame.t}.${key}`).toBe(kind(example![key]))
+  }
+  if (frame.t !== 'set_settings') {
+    for (const key of Object.keys(example!)) expect(Object.keys(sent), `"${frame.t}" lacks "${key}"`).toContain(key)
+  }
+  return true
+}

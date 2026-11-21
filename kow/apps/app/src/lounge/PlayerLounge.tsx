@@ -1,7 +1,7 @@
 // What the room adds to the full player: who is here, what changed, the questions moss asks, and the waiting screen.
 import { useEffect, useRef, useState } from 'react'
 import { Avatar } from '@kow/shared'
-import { diffNotices, type Snapshot, findMe, isHostLike, markOf, MARK_LABEL, namesOf, promptQueue, joinNames, sameId, type PromptKind } from './roster'
+import { canControl, diffNotices, type Snapshot, findMe, isHostLike, upNextSeconds, markOf, MARK_LABEL, namesOf, promptQueue, joinNames, sameId, type PromptKind } from './roster'
 import type { Member } from './protocol'
 import { useLounge, type Lounge } from './useLounge'
 import './PlayerLounge.css'
@@ -89,6 +89,41 @@ function JoinPrompt({ lounge }: { lounge: Lounge }) {
   )
 }
 
+/** The next episode starts in a few seconds. Anyone sees it; only who may control playback can answer. */
+function NextPrompt({ lounge }: { lounge: Lounge }) {
+  const room = lounge.room!
+  const me = findMe(lounge.members, lounge.memberId)
+  const [secs, setSecs] = useState(() => upNextSeconds(room, lounge.serverNow()) ?? 0)
+  useEffect(() => {
+    const tick = () => setSecs(upNextSeconds(room, lounge.serverNow()) ?? 0)
+    tick()
+    const t = window.setInterval(tick, 1000)
+    return () => window.clearInterval(t)
+  }, [room, lounge])
+  const may = canControl(room, me)
+  return (
+    <div className="kow-glass kow-glass--sheet pl-prompt" data-material="sheet" role="alertdialog" aria-label="Up next">
+      <p>Next episode in {secs} s.</p>
+      <div className="pl-prompt-row">
+        <button type="button" className="btn primary" disabled={!may} title={may ? undefined : 'Only the host can do this'} onClick={() => lounge.send({ t: 'next_now' })}>Play now</button>
+        <button type="button" className="btn" disabled={!may} title={may ? undefined : 'Only the host can do this'} onClick={() => lounge.send({ t: 'cancel_next' })}>Cancel</button>
+      </div>
+    </div>
+  )
+}
+
+/** This member is on their own after being out of sync for too long. Rejoin catches up with the room again. */
+function CatchUpPrompt({ lounge }: { lounge: Lounge }) {
+  return (
+    <div className="kow-glass kow-glass--sheet pl-prompt" data-material="sheet" role="alertdialog" aria-label="On your own">
+      <p>Catching up on your own.</p>
+      <div className="pl-prompt-row">
+        <button type="button" className="btn primary" onClick={() => lounge.send({ t: 'rejoin_gate' })}>Rejoin the room</button>
+      </div>
+    </div>
+  )
+}
+
 function SharePrompt({ lounge }: { lounge: Lounge }) {
   const p = lounge.sharePrompt!
   const ids = p.users.map((u) => u.user_id)
@@ -117,12 +152,19 @@ function SharePrompt({ lounge }: { lounge: Lounge }) {
   )
 }
 
-/** Prompts one at a time. Share and join questions go to the host or acting host; the drift question goes to the person it is about. */
+/** Prompts one at a time. Share and join questions go to the host or acting host; Up Next, catching up and drift go to everyone. */
 export function PromptQueue({ lounge }: { lounge: Lounge }) {
   const me = findMe(lounge.members, lounge.memberId)
   const like = !!lounge.room && isHostLike(lounge.room, me)
-  const queue: PromptKind[] = promptQueue(lounge).filter((k) => k === 'drift' || like)
+  const everyone: PromptKind[] = ['drift', 'next', 'catchup']
+  const queue: PromptKind[] = promptQueue({
+    ...lounge,
+    upNext: lounge.room?.up_next?.at !== undefined,
+    catchUp: me?.gate === 'catch_up',
+  }).filter((k) => everyone.includes(k) || like)
   const first = queue[0]
+  if (first === 'next') return <NextPrompt lounge={lounge} />
+  if (first === 'catchup') return <CatchUpPrompt lounge={lounge} />
   if (first === 'share') return <SharePrompt lounge={lounge} />
   if (first === 'join') return <JoinPrompt lounge={lounge} />
   if (first === 'drift') return <DriftPrompt lounge={lounge} />

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Clock } from './clock'
-import type { ServerMsg } from './protocol'
+import { helloFrame, type ServerMsg } from './protocol'
 import { LoungeSocket, type WebSocketLike } from './socket'
+import { expectWire } from './testing'
 
 class Fake implements WebSocketLike {
   readyState = 0
@@ -12,7 +13,9 @@ class Fake implements WebSocketLike {
   sent: Record<string, unknown>[] = []
   closed = false
   send(d: string) {
-    this.sent.push(JSON.parse(d))
+    const frame = JSON.parse(d)
+    expectWire(frame)
+    this.sent.push(frame)
   }
   close() {
     this.closed = true
@@ -53,7 +56,7 @@ beforeEach(() => {
   sock = new LoungeSocket({
     url: 'ws://x',
     clock,
-    hello: () => ({ t: 'hello', device_id: 'd', caps: { rate: false }, engine: 'e' }),
+    hello: () => helloFrame('d'),
     onMessage: (m) => msgs.push(m),
     createSocket: () => {
       const f = new Fake()

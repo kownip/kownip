@@ -19,6 +19,7 @@ import { ManifestSubtitles } from './subtitles/ManifestSubtitles'
 import { fraction, nextSpeed, stamp } from './time'
 import { TransportContext } from './transport'
 import { useLounge } from '../lounge/useLounge'
+import { useLoungeSession } from '../lounge/session'
 import { LoungeWidget } from '../lounge/LoungeWidget'
 import { canControl, findMe } from '../lounge/roster'
 import { MemberStrip, PlayerLounge } from '../lounge/PlayerLounge'
@@ -351,6 +352,11 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const [volume, setVolume] = useState(1) // the video's own volume, kept in step by its volumechange event
   const [up, setUp] = useState(true)
   const [toast, setToast] = useState<string | undefined>(() => (session.start > 1000 ? `Resuming at ${stamp(session.start / 1000)}` : undefined))
+  // The room closed under this viewer (the host ended it, or they were removed): say so where they are looking. The
+  // picture plays on solo.
+  const farewell = useLoungeSession().farewell
+  const [shownFarewell, setShownFarewell] = useState(farewell)
+  if (farewell !== shownFarewell) { setShownFarewell(farewell); if (farewell) setToast(farewell) }
   const [scrub, setScrub] = useState<number>()
   // The last skip: which way, how many taps, how many seconds in all (taps in one direction add up), and whether the
   // total is on its way out. The icon replays its hop on every tap; the total shows beside the button.

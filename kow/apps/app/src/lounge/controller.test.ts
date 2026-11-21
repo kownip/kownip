@@ -251,6 +251,23 @@ describe('landing', () => {
     const e2 = r.step(catchUp({ room: playing, serverNow: 41_000, local: { positionMs: 5000, paused: true } }), 2)
     expect(e2).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 5000 + 21_000 + MIN_LEAD }])
   })
+  it('a room that pauses during the landing drops it: hold at the room position, then ready', () => {
+    const r = new Run()
+    r.step(catchUp(), 0) // T = 33000
+    const ok = { positionMs: 33_000, paused: true, bufferedAheadMs: 9000 }
+    expect(kinds(r.step(catchUp({ serverNow: 22_000, local: ok }), 1))).toEqual(['playAt'])
+    // The landing has started playing when the room pauses at 31000.
+    const pausedRoom = room({ rev: 2, phase: 'paused', position_ms: 31_000 })
+    const mid = { positionMs: 33_400, paused: false, bufferedAheadMs: 9000 }
+    expect(r.step(catchUp({ room: pausedRoom, serverNow: 22_400, local: mid }), 2)).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 31_000 }])
+    expect(r.state.landing).toBeNull()
+    const held = { positionMs: 31_000, paused: true, bufferedAheadMs: 9000 }
+    expect(r.step(catchUp({ room: pausedRoom, serverNow: 22_500, local: held }), 3)).toEqual([{ kind: 'send', msg: { t: 'ready', rev: 2, position_ms: 31_000 } }])
+    // The room plays again: a fresh landing, not the old one.
+    const again = room({ rev: 3, position_ms: 31_000, anchor: 30_000 })
+    const e = r.step(catchUp({ room: again, serverNow: 32_000, local: held }), 4)
+    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 31_000 + 2000 + MIN_LEAD }])
+  })
   it('resumes normal drift handling once playing again', () => {
     const r = new Run()
     r.step(catchUp(), 0)

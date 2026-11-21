@@ -6,7 +6,14 @@ import { PlayerProvider } from './PlayerHost'
 import { attachPlayback } from './engine'
 import { requestPlayback } from '../title/playback'
 import { TransportContext, createLocalTransport, type TransportFactory } from './transport'
+import { LoungeContext, type Lounge } from '../lounge/useLounge'
+import { makeLounge, makeMember, makeRoom } from '../lounge/testing'
 
+const farewellState = vi.hoisted(() => ({ text: null as string | null }))
+vi.mock('../lounge/session', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../lounge/session')>()
+  return { ...real, useLoungeSession: () => ({ ...real.useLoungeSession(), farewell: farewellState.text }) }
+})
 vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof import('./engine')>()), attachPlayback: vi.fn(() => () => {}) }))
 vi.mock('../title/api', () => ({ loadFiles: vi.fn(async () => []) }))
 vi.mock('../title/playback', async (importOriginal) => ({
@@ -69,20 +76,22 @@ const setTime = (el: HTMLMediaElement, t: number, duration = 600) => { fake(el).
 const root = () => screen.getByLabelText('Player')
 const key = (k: string) => fireEvent.keyDown(root(), { key: k })
 
-async function open(path = '/watch/m1?title=Movie', transport: TransportFactory = createLocalTransport) {
+async function open(path = '/watch/m1?title=Movie', transport: TransportFactory = createLocalTransport, lounge: Lounge | null = null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <TransportContext.Provider value={transport}>
-        <MemoryRouter initialEntries={[path]}><PlayerProvider><div /></PlayerProvider></MemoryRouter>
-      </TransportContext.Provider>
+      <LoungeContext.Provider value={lounge}>
+        <TransportContext.Provider value={transport}>
+          <MemoryRouter initialEntries={[path]}><PlayerProvider><div /></PlayerProvider></MemoryRouter>
+        </TransportContext.Provider>
+      </LoungeContext.Provider>
     </QueryClientProvider>,
   )
   await advance(0)
 }
 /** Open and run the whole intro until the picture plays and the opening button is gone. */
-async function opened(path?: string) {
-  await open(path)
+async function opened(path?: string, lounge: Lounge | null = null) {
+  await open(path, createLocalTransport, lounge)
   await fire(video(), 'loadeddata')
   await advance(TURN_MS + CLOSE_MS + 300 + FADE_MS + 10) // the reduced-motion timings are shorter; this is enough for both
   await advance(HOLD_MS + POP_MS + 100 + 10)
@@ -147,6 +156,16 @@ describe('PlayerHost', () => {
     expect(playMock).not.toHaveBeenCalled()
     expect(root()).not.toHaveAttribute('data-opening')
     expect(root()).toHaveAttribute('data-up')
+  })
+
+  it('shows the room farewell in the player', async () => {
+    try {
+      await opened()
+      expect(screen.queryByText('The room ended.')).toBeNull()
+      farewellState.text = 'The room ended.' // the host ends the room while this viewer watches
+      setTime(video(), 3); await fire(video(), 'timeupdate') // any render picks it up
+      expect(screen.getByText('The room ended.')).toBeInTheDocument()
+    } finally { farewellState.text = null }
   })
 
   describe('quality change', () => {
@@ -253,5 +272,34 @@ describe('PlayerHost', () => {
       expect(playMock).toHaveBeenCalledTimes(2)
       expect(video().paused).toBe(true)
     })
+  })
+})
+
+describe('a room that only the host controls', () => {
+  const inRoom = (me: string, o: Partial<Lounge['room'] & object> = {}) => makeLounge({
+    room: makeRoom({ settings: { ...makeRoom().settings, control: 'host' }, host: 'u1', ...o }),
+    memberId: me,
+    members: [makeMember(), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })],
+  })
+
+  it('turns play, skip and seek off for a member', async () => {
+    await opened('/watch/m1?title=Movie', inRoom('u2:d2'))
+    for (const name of ['Back 10 seconds', 'Forward 10 seconds']) expect(screen.getByRole('button', { name })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^(Play|Pause)$/ })).toBeDisabled()
+    const seekBar = screen.getByRole('slider', { name: 'Seek' })
+    expect(seekBar).toHaveAttribute('aria-disabled', 'true')
+    expect(seekBar).toHaveAttribute('title', expect.stringMatching(/host/))
+    // The keys are blocked in the lounge transport (driver.test.ts).
+    // Volume stays the member's own.
+    expect(screen.getByRole('button', { name: /mute/i })).toBeEnabled()
+  })
+
+  it('leaves them on for the host and for the acting host', async () => {
+    await opened('/watch/m1?title=Movie', inRoom('u1:d1'))
+    expect(screen.getByRole('button', { name: 'Forward 10 seconds' })).toBeEnabled()
+    expect(screen.getByRole('slider', { name: 'Seek' })).not.toHaveAttribute('aria-disabled')
+    cleanup()
+    await opened('/watch/m1?title=Movie', inRoom('u2:d2', { acting_host: 'u2:d2' }))
+    expect(screen.getByRole('button', { name: 'Forward 10 seconds' })).toBeEnabled()
   })
 })

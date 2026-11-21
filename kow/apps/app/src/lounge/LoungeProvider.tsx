@@ -3,8 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { TransportContext, createLocalTransport, type TransportFactory } from '../player/transport'
 import { Clock, now } from './clock'
 import { Driver } from './driver'
+import { resolveJoinPrompt } from './roster'
 import { createLoungeTransport } from './loungeTransport'
-import type { ClientMsg, Id, Member, Room } from './protocol'
+import { helloFrame, type ClientMsg, type Id, type Member, type Room } from './protocol'
 import { LoungeSocket } from './socket'
 import { LoungeContext, type Lounge } from './useLounge'
 
@@ -31,7 +32,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, children
   const [members, setMembers] = useState<Member[]>([])
   const [memberId, setMemberId] = useState<Id | null>(null)
   const [drift, setDrift] = useState<number | null>(null)
-  const [joinPrompt, setJoinPrompt] = useState<Lounge['joinPrompt']>(null)
+  const [joinIds, setJoinIds] = useState<Id[]>([])
   const [sharePrompt, setSharePrompt] = useState<Lounge['sharePrompt']>(null)
   const [closed, setClosed] = useState<Lounge['closed']>(null)
   const [mutedFallback, setMutedFallback] = useState(false)
@@ -49,7 +50,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, children
     const socket: LoungeSocket = new LoungeSocket({
       url,
       clock,
-      hello: () => ({ t: 'hello', device_id: deviceId, caps: { rate: false }, engine: 'hls.js' }),
+      hello: () => helloFrame(deviceId),
       onStatus: setConnected,
       onMessage: (msg) => {
         d?.handle(msg)
@@ -64,7 +65,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, children
         if (msg.t === 'welcome') { joined.current = true; setPending(false); setMemberId(msg.member_id); setRoom(msg.room) }
         else if (msg.t === 'state') setRoom(msg.room)
         else if (msg.t === 'members') setMembers(msg.members)
-        else if (msg.t === 'join_prompt') setJoinPrompt(msg.members)
+        else if (msg.t === 'join_prompt') setJoinIds(msg.members)
         else if (msg.t === 'share_prompt') setSharePrompt(msg)
         else if (msg.t === 'pending') setPending(true)
         else if (msg.t === 'error') {
@@ -87,7 +88,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, children
       setMembers([])
       setMemberId(null)
       setDrift(null)
-      setJoinPrompt(null)
+      setJoinIds([])
       setSharePrompt(null)
       setClosed(null)
       setMutedFallback(false)
@@ -100,11 +101,12 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, children
 
   const send = useCallback((msg: ClientMsg) => { driver?.send(msg) }, [driver])
   const factory = useMemo(() => (driver ? createLoungeTransport(driver) : idle), [driver])
+  const joinPrompt = useMemo(() => resolveJoinPrompt(joinIds, members), [joinIds, members])
   const passOnly = passOnlyProp ?? members.find((m) => m.id === memberId)?.own_access === false
   const value = useMemo<Lounge | null>(() => (!url ? null : {
     room, members, memberId, drift, joinPrompt, sharePrompt, closed, mutedFallback, cannotSync, passOnly, connected, error, pending, send,
     answerPrompt: (a) => driver?.answerPrompt(a),
-    dismissJoinPrompt: () => setJoinPrompt(null),
+    dismissJoinPrompt: () => setJoinIds([]),
     dismissSharePrompt: () => setSharePrompt(null),
     userGesture: () => {
       setCannotSync(false)

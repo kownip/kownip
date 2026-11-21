@@ -1,11 +1,11 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { LoungeWidget } from './LoungeWidget'
 import { LoungeContext, type Lounge } from './useLounge'
 import { SessionContext, type LoungeSession } from './session'
-import { makeLounge, makeMember, makeRoom } from './testing'
+import { expectWire, makeLounge, makeMember, makeRoom } from './testing'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
@@ -86,7 +86,7 @@ test('in a room: name, title, members, code, and the badge counts people', async
 test('leave sends leave and exits; the host is told who takes over', async () => {
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
   const lounge = inRoom()
-  const send = vi.fn()
+  const send = vi.fn(expectWire)
   lounge.send = send
   const session = mount(<LoungeWidget />, { lounge })
   open()
@@ -101,7 +101,7 @@ test('leave sends leave and exits; the host is told who takes over', async () =>
 test('a guest leaves without a question', async () => {
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
   const lounge = inRoom({ host: 'u2' })
-  const send = vi.fn()
+  const send = vi.fn(expectWire)
   lounge.send = send
   mount(<LoungeWidget />, { lounge })
   open()
@@ -120,7 +120,7 @@ test('settings are read-only for a guest and editable for the host', async () =>
 
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
   const lounge = inRoom()
-  const send = vi.fn()
+  const send = vi.fn(expectWire)
   lounge.send = send
   mount(<LoungeWidget />, { lounge })
   open()
@@ -167,7 +167,7 @@ test('invite lists people from the room and marks those without access', async (
 
 test('inviting someone with access sends invite only', async () => {
   const lounge = inRoom()
-  lounge.send = vi.fn()
+  lounge.send = vi.fn(expectWire)
   await openInvite(lounge)
   fireEvent.click(screen.getByRole('button', { name: 'Invite Kim' }))
   expect(lounge.send).toHaveBeenCalledTimes(1)
@@ -176,7 +176,7 @@ test('inviting someone with access sends invite only', async () => {
 
 test('inviting someone without access asks, then sends invite and share', async () => {
   const lounge = inRoom()
-  lounge.send = vi.fn()
+  lounge.send = vi.fn(expectWire)
   await openInvite(lounge)
   fireEvent.click(screen.getByRole('button', { name: 'Invite Sam Lee' }))
   expect(screen.getByText("Sam Lee can't access this title. Share it for this room?")).toBeTruthy()
@@ -188,7 +188,7 @@ test('inviting someone without access asks, then sends invite and share', async 
 
 test('declining the share sends nothing', async () => {
   const lounge = inRoom()
-  lounge.send = vi.fn()
+  lounge.send = vi.fn(expectWire)
   await openInvite(lounge)
   fireEvent.click(screen.getByRole('button', { name: 'Invite Sam Lee' }))
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -201,4 +201,93 @@ test('an empty list says no one is left to invite', async () => {
   open()
   fireEvent.click(await screen.findByRole('button', { name: 'Invite' }))
   expect(await screen.findByText('No one to invite.')).toBeTruthy()
+})
+
+async function openSettings(lounge: Lounge) {
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  mount(<LoungeWidget />, { lounge })
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
+}
+
+test('every setting sends a flat set_settings with only its own field', async () => {
+  const lounge = inRoom()
+  const send = vi.fn(expectWire)
+  lounge.send = send
+  await openSettings(lounge)
+  fireEvent.click(screen.getByRole('radio', { name: 'Host only' }))
+  expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', control: 'host' })
+  fireEvent.click(screen.getByRole('radio', { name: 'Never' }))
+  expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', stall_policy: 'never' })
+  fireEvent.click(screen.getByRole('radio', { name: 'Hidden' }))
+  expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', access: 'hidden' })
+  const name = screen.getByRole('textbox', { name: 'Name' })
+  fireEvent.change(name, { target: { value: '  Night in  ' } })
+  fireEvent.keyDown(name, { key: 'Enter' })
+  expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', name: 'Night in' })
+  fireEvent.change(screen.getByRole('slider', { name: /Member limit/ }), { target: { value: '5' } })
+  await waitFor(() => expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', max_members: 5 }))
+  fireEvent.change(screen.getByRole('slider', { name: /Wait time/ }), { target: { value: '12' } })
+  await waitFor(() => expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', gate_timeout_ms: 12_000 }))
+  for (const [frame] of send.mock.calls) expect(frame).not.toHaveProperty('settings')
+})
+
+test('the acting host hands the acting role on with transfer_acting', async () => {
+  const lounge = makeLounge({
+    room: makeRoom({ host: 'u2', acting_host: 'u1:d1' }),
+    memberId: 'u1:d1',
+    members: [
+      makeMember(),
+      makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam', connected: false }),
+      makeMember({ id: 'u3:d3', user_id: 'u3', name: 'Kim' }),
+    ],
+  })
+  const send = vi.fn(expectWire)
+  lounge.send = send
+  await openSettings(lounge)
+  fireEvent.click(screen.getByRole('button', { name: 'Give Kim the acting role' }))
+  expect(send).toHaveBeenCalledWith({ t: 'transfer_acting', member: 'u3:d3' })
+  expect(screen.queryByRole('button', { name: 'Make Kim the host' })).toBeNull()
+})
+
+test('an invited person can be uninvited, and invited again', async () => {
+  const lounge = inRoom()
+  lounge.send = vi.fn(expectWire)
+  await openInvite(lounge)
+  fireEvent.click(screen.getByRole('button', { name: 'Invite Kim' }))
+  expect(screen.queryByRole('button', { name: 'Invite Kim' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Uninvite Kim' }))
+  expect(lounge.send).toHaveBeenLastCalledWith({ t: 'uninvite', user_id: 'u5' })
+  expect(screen.getByRole('button', { name: 'Invite Kim' })).toBeTruthy()
+})
+
+test('the host ends the room after a question; the acting host and a guest have no such button', async () => {
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  const lounge = inRoom()
+  lounge.send = vi.fn(expectWire)
+  mount(<LoungeWidget />, { lounge })
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'End room' }))
+  expect(screen.getByText('The room ends for everyone.')).toBeTruthy()
+  expect(lounge.send).not.toHaveBeenCalled()
+  fireEvent.click(screen.getAllByRole('button', { name: 'End room' }).at(-1)!)
+  expect(lounge.send).toHaveBeenCalledWith({ t: 'end' })
+  cleanup()
+
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  mount(<LoungeWidget />, { lounge: inRoom({ host: 'u2', acting_host: 'u1:d1' }) })
+  open()
+  await screen.findByRole('button', { name: 'Leave room' })
+  expect(screen.queryByRole('button', { name: 'End room' })).toBeNull()
+})
+
+test('cancelling the End room question sends nothing', async () => {
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  const lounge = inRoom()
+  lounge.send = vi.fn(expectWire)
+  mount(<LoungeWidget />, { lounge })
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'End room' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(lounge.send).not.toHaveBeenCalled()
 })
