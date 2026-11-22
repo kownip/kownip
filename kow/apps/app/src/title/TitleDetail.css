@@ -148,7 +148,7 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 .td-ep.is-missing.is-sel { opacity: 0.85; }
 .td-ep.is-missing:not(.is-sel):hover { background: none; }
 .td-ep.is-missing .td-th { filter: grayscale(1); }
-.td-ep.is-missing.is-sel .td-d { max-height: none; -webkit-line-clamp: unset; }
+.td-ep.is-missing.is-sel .td-d { max-height: none; height: auto; -webkit-line-clamp: unset; }
 .td-n { color: var(--faint); text-align: right; font-variant-numeric: tabular-nums; }
 .td-ep.is-watched .td-n::after { content: '✓'; display: block; color: var(--accent); font-size: var(--fs-xs); }
 .td-ep.is-sel .td-m, .td-ep.is-sel .td-kebab { margin-top: 2px; }
@@ -218,6 +218,11 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
   .td-ep.is-sel .td-pick b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .td-ep.is-sel .td-d { display: block; max-height: 4.2em; line-height: 1.4; transition: max-height var(--dur-slow) var(--ease-in-out); }
   .td-ep.is-sel.is-description-open .td-d { max-height: max(4.2em, var(--td-description-height, 4.2em)); }
+  /* Where the browser can animate to the content height, use it: no measured height, no max-height clamp. */
+  @supports (height: calc-size(auto, size)) {
+    .td-ep.is-sel .td-d { max-height: none; height: calc-size(auto, min(size, 4.2em)); transition-property: height; }
+    .td-ep.is-sel.is-description-open .td-d { height: calc-size(auto, size); }
+  }
   .td-ep.is-sel .td-foot { position: relative; display: flex; align-items: center; min-height: 44px; }
   .td-ep.is-sel .td-description-toggle { position: absolute; left: 50%; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--muted); transform: translateX(-50%); cursor: pointer; }
 }
@@ -270,6 +275,11 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
   .td-ep.is-sel .td-pick { min-height: calc(4.2em + 26px); }
   .td-ep.is-sel .td-d { max-height: 4.2em; }
   .td-ep.is-sel.is-description-open .td-d { max-height: max(4.2em, var(--td-description-height, 4.2em)); }
+  @supports (height: calc-size(auto, size)) {
+    .td-d { max-height: none; height: calc-size(auto, min(size, 2.8em)); transition-property: height; }
+    .td-ep.is-sel .td-d { height: calc-size(auto, min(size, 4.2em)); }
+    .td-ep.is-sel.is-description-open .td-d { height: calc-size(auto, size); }
+  }
   .td-ep .td-acts { display: flex; flex-wrap: nowrap; gap: 6px; padding-right: 50px; }
   .td-ep .td-grp { display: contents; }
   .td-ep.is-sel > .menu-wrap { grid-column: 3; grid-row: 2; justify-self: end; align-self: start; z-index: 2; margin-top: 0; }

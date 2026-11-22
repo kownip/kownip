@@ -16,7 +16,7 @@ export function backendChoices(backends: TranscodeBackend[] | undefined, saved: 
 export function defaultBackend(backends: TranscodeBackend[] | undefined): string | undefined {
   const usable = usableBackends(backends)
   const pool = usable.some((b) => !b.experimental) ? usable.filter((b) => !b.experimental) : usable
-  return [...pool].sort((a, b) => b.speed - a.speed)[0]?.name
+  return pool.toSorted((a, b) => b.speed - a.speed)[0]?.name
 }
 
 /** Hardware acceleration is on when a backend (or the legacy `smart`) is saved. */

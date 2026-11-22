@@ -11,7 +11,7 @@ import {
   tabPanelId,
   Surface,
   ErrorIcon,
-  ResetIcon, ErrorPanel
+  ResetIcon, ErrorPanel, isCommitEnter,
 } from '@kow/shared'
 import { type ServerSetting, type SettingValue } from '../api/client'
 import { usePatchSettings, useSettings, useTranscodeHardware } from '../api/hooks'
@@ -228,7 +228,7 @@ function SettingRow({ setting, advanced, showKey, saving, saved, error, onSave, 
         onChange={(e) => { typing.current = true; setDraft(e.target.value) }}
         onBlur={commit}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur()
+          if (isCommitEnter(e)) e.currentTarget.blur()
           if (e.key === 'Escape') { typing.current = false; setDraft(draftOf(setting)); onInvalid(setting.key, undefined) }
         }}
       />

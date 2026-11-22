@@ -1,0 +1,22 @@
+/* The native modal dialog under Drawer, Preview and the page-level ConfirmDialog. It is an empty, full-window layer
+   in the top layer: the visible panel and its scrim are children, styled by their own component. Undo the browser's
+   dialog box (centred, bordered, padded, system colours). */
+dialog.modal-layer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  /* A scroll container that never scrolls: with `contain`, a scroll over the scrim does not move the page behind. */
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+dialog.modal-layer:focus { outline: 0; }
+/* The scrim is the caller's element (it animates), so the browser's backdrop stays clear. */
+dialog.modal-layer::backdrop { background: transparent; overflow: hidden; overscroll-behavior: contain; }

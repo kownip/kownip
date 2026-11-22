@@ -5,6 +5,14 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
+## Modern web platform pass
+
+Code done, tests, lint and typecheck green; not committed. Open gate: the browser checks below.
+
+- [ ] Small modernizations: IME-safe Enter in text fields (`isCommitEnter`), `toSorted`/`toReversed` for copy-sorts, `calc-size()` for the episode description expand (the max-height path stays as the fallback). Gate: type Japanese with an IME in the Lounge name field and press Enter to pick a candidate (nothing submits); check the description expand in Chrome (calc-size) and Safari (fallback).
+- [ ] Shared `Menu` panel as a `popover="manual"` in the top layer (JS placement kept). Gate: check a table row menu, a toolbar menu and a menu inside a drawer at desktop and 390px.
+- [ ] `Drawer`, `Preview` and page-level `ConfirmDialog` in a native modal `<dialog>` (`ModalLayer`); menus and spotlights portal into the open dialog. Gate: check a drawer, a drawer over a drawer, a confirm inside a drawer, a page confirm, a preview, a menu inside each, Escape and backdrop close, and focus return, at desktop and 390px.
+
 ## Home progressive loading
 
 - [ ] Keep Home title cards and Play buttons in place on hover. Move the shimmer to Play when the pointer reaches it. Check both hover targets at desktop width. Check the cards at 390px. Run the Home page tests.

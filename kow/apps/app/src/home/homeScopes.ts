@@ -82,7 +82,7 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>, skipHero = fal
     const keys = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.key === 'Tab') return
       const at = e.target as HTMLElement
-      if (at.closest('[role="menu"], [role="dialog"], .hm-pop-panel')) return
+      if (at.closest('[role="menu"], [role="dialog"], dialog, .hm-pop-panel')) return
       if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && at.closest('[aria-haspopup="menu"][aria-expanded="true"]')) return
       const bar = root.querySelector('.hm-bar')
       const hero = root.querySelector<HTMLElement>('.hero')

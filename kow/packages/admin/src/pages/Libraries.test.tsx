@@ -1070,7 +1070,7 @@ test('Remove library opens a centred page dialog with its name and deletes only 
   // The row menu opens the page dialog directly: no drawer behind it.
   expect(screen.queryByRole('dialog')).toBeNull()
   const confirm = await screen.findByRole('alertdialog', { name: 'Remove Films?' })
-  expect(confirm.closest('.confirm-layer')).toHaveClass('page')
+  expect(confirm.querySelector('.confirm-layer')).toHaveClass('page')
   expect(within(confirm).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Films'])
   expect(within(confirm).getByText(/files on disk are not touched/)).toBeInTheDocument()
 

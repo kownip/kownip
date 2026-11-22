@@ -107,7 +107,7 @@ function SchemaDoc({ node }: { node: SchemaNode }) {
 const SURFACE_ORDER = ['admin', 'user', 'ops']
 
 function SurfaceBadges({ tags }: { tags: string[] }) {
-  const ordered = [...tags].sort((a, b) => SURFACE_ORDER.indexOf(a) - SURFACE_ORDER.indexOf(b))
+  const ordered = tags.toSorted((a, b) => SURFACE_ORDER.indexOf(a) - SURFACE_ORDER.indexOf(b))
   return (
     <>
       {ordered.map((tag) => (

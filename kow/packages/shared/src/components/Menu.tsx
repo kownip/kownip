@@ -13,6 +13,7 @@ import {
 } from 'react'
 import type { GlassRole } from '../materials/materials'
 import { KeyboardShortcut } from './KeyboardShortcut'
+import { useOverlayRoot } from './ModalLayer'
 import './Menu.css'
 
 export type MenuEntry =
@@ -75,7 +76,8 @@ interface MenuProps {
   /** Let an outside click reach its target after closing the menu. */
   allowOutsideClick?: boolean
   /**
-   * The element the panel is drawn into, read when it opens; `<body>` when omitted or not mounted yet.
+   * The element the panel is drawn into, read when it opens. When omitted or not mounted yet: the open modal dialog
+   * that holds the menu, or `<body>`.
    * For a menu inside something that goes fullscreen (the player), which draws nothing outside itself.
    */
   container?: RefObject<HTMLElement | null>
@@ -94,6 +96,9 @@ interface MenuProps {
 }
 
 type FocusTarget = 'first' | 'last' | 'selected' | null
+
+/** Without the Popover API the panel stays a fixed element with a z-index. jsdom has none either. */
+const HAS_POPOVER = typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover === 'function'
 
 const ITEM_SELECTOR = '[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]'
 
@@ -142,6 +147,7 @@ export function Menu({
   const panel = useRef<HTMLDivElement>(null)
   const pending = useRef<FocusTarget>(null)
   const id = useId()
+  const overlayRoot = useOverlayRoot()
 
   const entries = useCallback(
     () => Array.from(panel.current?.querySelectorAll<HTMLElement>(ITEM_SELECTOR) ?? []),
@@ -217,6 +223,11 @@ export function Menu({
 
   useLayoutEffect(() => {
     if (!open) return
+    // The top layer draws the panel above everything (drawers, previews, the header) without a z-index.
+    // A popover is hidden until shown, so show it before `place` measures it. Without the Popover API
+    // the panel shows as a fixed element with its z-index, as before.
+    const menu = panel.current
+    if (menu && HAS_POPOVER && !menu.matches(':popover-open')) menu.showPopover()
     place()
     const onMove = () => place()
     window.addEventListener('resize', onMove)
@@ -316,8 +327,10 @@ export function Menu({
         )}
       </button>
       {open && !disabled && createPortal(
-        // The panel is portalled to <body>: no ancestor (the table's scroller or its masked cells) can
-        // clip or contain it. React events still bubble to the trigger's React parents.
+        // The panel is portalled out of the trigger's place: to <body>, or into the open modal dialog that holds the
+        // menu (outside it the page is inert). No ancestor (the table's scroller or its masked cells) can clip or
+        // contain it, and page CSS for the trigger's ancestors does not reach it. React events still bubble to the
+        // trigger's React parents.
         // The menu role carries the keyboard handling for its items.
         // eslint-disable-next-line jsx-a11y/interactive-supports-focus
         <div
@@ -327,6 +340,8 @@ export function Menu({
           role="menu"
           aria-label={label}
           data-material="menu"
+          // Manual: this component closes the panel itself (outside click, Escape, Tab), with its own rules.
+          popover={HAS_POPOVER ? 'manual' : undefined}
           onKeyDown={(event) => {
             onPanelKeyDown(event)
             event.stopPropagation()
@@ -370,7 +385,7 @@ export function Menu({
           })}
           {footer && <div className="menu-foot" role="presentation">{footer}</div>}
         </div>,
-        container?.current ?? document.body,
+        container?.current ?? overlayRoot,
       )}
     </div>
   )

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Select, TextInput } from '@kow/shared'
+import { Select, TextInput, isCommitEnter } from '@kow/shared'
 import { durationSeconds, joinDuration, splitDuration, UNIT_ORDER, type DurationUnit } from '../pages/durationModel'
 import './DurationInput.css'
 
@@ -56,14 +56,14 @@ export function DurationInput({ value, label, labelledBy, describedBy, invalid, 
         disabled={disabled}
         onChange={(e) => { setTyping(true); setAmount(e.target.value) }}
         onBlur={() => send(amount, unit)}
-        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
+        onKeyDown={(e) => { if (isCommitEnter(e)) e.currentTarget.blur() }}
       />
       <Select
         name={`${label} unit`}
         value={UNIT_LABEL[unit]}
         field
         disabled={disabled}
-        items={UNIT_ORDER.slice().reverse().map((u) => ({
+        items={UNIT_ORDER.toReversed().map((u) => ({
           label: UNIT_LABEL[u],
           checked: u === unit,
           onSelect: () => { setUnit(u); send(amount, u) },

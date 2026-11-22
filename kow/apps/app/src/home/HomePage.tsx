@@ -752,7 +752,7 @@ export function TopNav({ current = 'home' }: { current?: 'home' | 'browse' | 'se
   // `/` opens the search, or puts the cursor back in its field when it is already open (unless typing somewhere).
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || isTyping(e.target) || document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || isTyping(e.target) || document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return
       e.preventDefault()
       setSearching(true)
       document.querySelector<HTMLInputElement>('.hm-finder input')?.focus()

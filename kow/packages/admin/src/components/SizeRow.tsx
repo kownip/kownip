@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FocusEvent } from 'react'
-import { ResetIcon, TextInput, describeError } from '@kow/shared'
+import { ResetIcon, TextInput, describeError, isCommitEnter } from '@kow/shared'
 import type { Quality, SizeLimits } from '../api/client'
 import './SizeRow.css'
 import { SizeSlider } from './SizeSlider'
@@ -127,7 +127,7 @@ export function SizeRow({ quality, onSaved }: { quality: Quality; onSaved: (mess
           value={title}
           onChange={(e) => setTitleText(e.target.value)}
           onBlur={saveTitle}
-          onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
+          onKeyDown={(e) => { if (isCommitEnter(e)) e.currentTarget.blur() }}
         />
         <span className="size-range">
           <span>{EPISODE_MINUTES} min: {sizeRange(quality.limits, EPISODE_MINUTES)}</span>

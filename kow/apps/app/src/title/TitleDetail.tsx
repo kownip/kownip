@@ -205,6 +205,8 @@ function FileInfo({ episodeId, files, label, onClose }: { episodeId: string; fil
 
 /* ---- the episode list ---- */
 
+const ANIMATES_TO_CONTENT_HEIGHT = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('height', 'calc-size(auto, size)')
+
 function EpisodeRow({ ep, progress, eyebrow, selected, descriptionOpen, onToggleDescription, onSelect, onFocus, play, onInfo, rememberReturn }: {
   ep: OwnedEpisode; progress: Progress | null | undefined; /** The series and the episode's place in it, for the player's loading screen. */ eyebrow: string; selected: boolean; onSelect: (ev: { currentTarget: Element }) => void; play: Play
   descriptionOpen: boolean; onToggleDescription: () => void
@@ -213,8 +215,9 @@ function EpisodeRow({ ep, progress, eyebrow, selected, descriptionOpen, onToggle
   const toast = useToast()
   const description = useRef<HTMLSpanElement>(null)
   const toggleDescription = () => {
+    // Without calc-size() the CSS animates max-height, so it needs the measured height as its target.
     const el = description.current
-    if (el) el.style.setProperty('--td-description-height', `${el.scrollHeight}px`)
+    if (el && !ANIMATES_TO_CONTENT_HEIGHT) el.style.setProperty('--td-description-height', `${el.scrollHeight}px`)
     onToggleDescription()
   }
   const toggleWatched = useWatchedToggle()
@@ -327,7 +330,7 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
 }) {
   const guide = useQuery({ queryKey: ['series-episodes', series.id], retry: false, queryFn: () => loadSeriesEpisodes(series.id) })
   // Until the guide arrives the chips come from the seasons the series itself lists; specials go last, as moss orders them.
-  const seasons: Season[] = guide.data?.seasons ?? [...series.seasons].sort((a, b) => (a.number || Infinity) - (b.number || Infinity))
+  const seasons: Season[] = guide.data?.seasons ?? series.seasons.toSorted((a, b) => (a.number || Infinity) - (b.number || Infinity))
   const resume = useQuery({
     queryKey: ['continue-watching', series.id], retry: false,
     queryFn: () => loadContinue(series.id),
@@ -703,7 +706,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
       if (e.target instanceof Element && e.target.closest('input, textarea, select, video, [contenteditable]')) return
-      if (document.querySelector('[aria-expanded="true"]:not(.td-pick, .td-hero-toggle), [role="menu"], [role="dialog"]')) return
+      if (document.querySelector('[aria-expanded="true"]:not(.td-pick, .td-hero-toggle), [role="menu"], [role="dialog"], dialog[open]')) return
       closeTitle(navigate)
     }
     document.addEventListener('keydown', onKey)

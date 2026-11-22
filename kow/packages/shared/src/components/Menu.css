@@ -8,7 +8,14 @@
   position: fixed;
   top: 0;
   left: 0;
-  z-index: 52; /* above a Drawer or Preview (51), so a menu opened inside one is not hidden behind it */
+  /* The panel is a popover in the top layer. Undo the browser's popover box (centred, bordered, system colours);
+     JS sets top and left. */
+  right: auto;
+  bottom: auto;
+  margin: 0;
+  color: var(--text);
+  /* Only used without the Popover API: above a Drawer or Preview (51), so a menu opened inside one is not hidden behind it. */
+  z-index: 52;
   width: max-content;
   min-width: 232px;
   max-width: min(400px, calc(100vw - 24px));

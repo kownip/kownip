@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { useOverlayRoot } from './ModalLayer'
 import './Spotlight.css'
 
 const CARD = 320
@@ -25,6 +26,8 @@ export function Spotlight({ target, label, title, children, action = 'Got it', o
   const [box, setBox] = useState<DOMRect>()
   const [place, setPlace] = useState<Place>()
   const card = useRef<HTMLDivElement>(null)
+  // Inside a modal dialog (a Preview), the page outside it is inert: draw the spotlight in the dialog.
+  const root = useOverlayRoot()
   useLayoutEffect(() => {
     const measure = () => setBox(target()?.getBoundingClientRect())
     measure()
@@ -80,6 +83,6 @@ export function Spotlight({ target, label, title, children, action = 'Got it', o
         <button type="button" className="btn primary" onClick={onClose}>{action}</button>
       </div>
     </div>,
-    document.body,
+    root,
   )
 }

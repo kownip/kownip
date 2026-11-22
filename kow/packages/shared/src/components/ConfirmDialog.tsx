@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
+import { ModalLayer, useOverlayRoot } from './ModalLayer'
 import './ConfirmDialog.css'
 
 export interface ConfirmDialogProps {
@@ -59,6 +60,8 @@ export function ConfirmDialog({
   const cancelNow = useRef(onCancel)
   const onConfirmNow = useRef(onConfirm)
   const fallbackTo = useRef(returnFocus)
+  const root = useOverlayRoot()
+  const page = layer === 'page'
 
   useEffect(() => {
     cancelNow.current = onCancel
@@ -67,6 +70,8 @@ export function ConfirmDialog({
   })
 
   useEffect(() => {
+    // On the page layer, ModalLayer moves focus in and back out.
+    if (page) return
     const active = document.activeElement
     returnTo.current = active instanceof HTMLElement ? active : null
     // Focus rests on the dialog, not on Cancel: Enter then means yes and Escape means no, and a button the
@@ -79,7 +84,7 @@ export function ConfirmDialog({
       if (back?.isConnected) back.focus()
       else fallbackTo.current?.current?.focus()
     }
-  }, [])
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps -- the layer does not change while the dialog is open
 
   // Once the requests start, both buttons are disabled; the dialog itself takes focus so Tab and
   // Escape still belong to it rather than to the page behind.
@@ -131,17 +136,17 @@ export function ConfirmDialog({
   }
 
   const content = (
-    <div className={`confirm-layer${layer === 'page' ? ' page' : ''}`}>
+    <div className={`confirm-layer${page ? ' page' : ''}`}>
       <div className="confirm-backdrop" aria-hidden="true" onClick={() => { if (!pending) cancelNow.current() }} />
       {/* The alert dialog owns Escape and Tab while it is open. */}
-      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
       <div
         ref={dialog}
         className={`confirm${wide ? ' wide' : ''}`}
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={bodyId}
+        // On the page layer the native dialog around it carries the role and the name.
+        role={page ? undefined : 'alertdialog'}
+        aria-modal={page ? undefined : true}
+        aria-labelledby={page ? undefined : titleId}
+        aria-describedby={page ? undefined : bodyId}
         tabIndex={-1}
         data-material="sheet"
         onKeyDown={onKeyDown}
@@ -177,5 +182,20 @@ export function ConfirmDialog({
     </div>
   )
 
-  return layer === 'page' ? createPortal(content, document.body) : content
+  if (!page) return content
+  // A native modal dialog: the page behind is inert, and the dialog draws above everything. `onClose` ignores Escape
+  // while requests run.
+  return createPortal(
+    <ModalLayer
+      role="alertdialog"
+      labelledBy={titleId}
+      describedBy={bodyId}
+      onClose={() => { if (!pending) cancelNow.current() }}
+      initialFocus={() => dialog.current}
+      fallbackFocus={() => fallbackTo.current?.current}
+    >
+      {content}
+    </ModalLayer>,
+    root,
+  )
 }

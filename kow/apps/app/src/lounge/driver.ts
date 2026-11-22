@@ -326,7 +326,7 @@ export class Driver implements EventListenerObject {
     if (el.paused || el.seeking) return roomMs(el.currentTime * 1000, off)
     if (!this.el?.requestVideoFrameCallback || hidden()) this.sample(el.currentTime * 1000) // no frame callbacks in a hidden tab
     if (this.samples.length === 0) return roomMs(el.currentTime * 1000, off)
-    const s = [...this.samples].sort((a, b) => a - b)
+    const s = this.samples.toSorted((a, b) => a - b)
     return roomMs(this.clock.now() + s[Math.floor(s.length / 2)]!, off)
   }
 

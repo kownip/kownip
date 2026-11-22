@@ -191,7 +191,7 @@ export function DataTable<Row, Id extends string = string>({
     const value = column?.sortValue
     if (!value) return rows
     const dir = sortDir === 'asc' ? 1 : -1
-    return [...rows].sort((a, b) => {
+    return rows.toSorted((a, b) => {
       const av = value(a)
       const bv = value(b)
       if (av === undefined && bv === undefined) return 0

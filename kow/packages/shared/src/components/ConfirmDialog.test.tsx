@@ -125,11 +125,12 @@ test('Enter confirms and Escape cancels, from the dialog as it opens', () => {
   const onConfirm = vi.fn()
   const onCancel = vi.fn()
   render(<ConfirmDialog layer="page" title="Remove?" confirmLabel="Remove" onConfirm={onConfirm} onCancel={onCancel}>Body</ConfirmDialog>)
-  const dialog = screen.getByRole('alertdialog')
-  expect(dialog).toHaveFocus()
-  fireEvent.keyDown(dialog, { key: 'Enter' })
+  // The native dialog carries the role; focus rests on the panel inside it, not on Cancel.
+  const panel = screen.getByRole('alertdialog').querySelector<HTMLElement>('.confirm')
+  expect(panel).toHaveFocus()
+  fireEvent.keyDown(panel!, { key: 'Enter' })
   expect(onConfirm).toHaveBeenCalledTimes(1)
-  fireEvent.keyDown(dialog, { key: 'Escape' })
+  fireEvent.keyDown(panel!, { key: 'Escape' })
   expect(onCancel).toHaveBeenCalledTimes(1)
 })
 

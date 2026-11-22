@@ -45,7 +45,7 @@ const STARTER_ALLOWED = new Set(['hdtv-720p', 'bluray-720p', 'hdtv-1080p', 'blur
 export function newDraft(qualities: Pick<Quality, 'key'>[]): Draft {
   const items: DraftItem[] = []
   const grouped = new Set<string>()
-  for (const { key } of [...qualities].reverse()) {
+  for (const { key } of qualities.toReversed()) {
     if (grouped.has(key)) continue
     const group = Object.entries(STARTER_GROUPS).find(([, keys]) => keys.includes(key))
     if (group) {
@@ -79,7 +79,7 @@ export function fromProfile(profile: QualityProfile): Draft {
 export function toInput(draft: Draft): QualityProfileInput {
   return {
     name: draft.name.trim(),
-    items: [...draft.items].reverse().map((i) => ({ ...(i.name ? { name: i.name.trim() } : {}), qualities: i.qualities, allowed: i.allowed })),
+    items: draft.items.toReversed().map((i) => ({ ...(i.name ? { name: i.name.trim() } : {}), qualities: i.qualities, allowed: i.allowed })),
     cutoff: draft.items.length - 1 - draft.cutoff,
     upgrade_allowed: draft.upgradeAllowed,
     formats: { min: Number(draft.limits.min), cutoff: Number(draft.limits.cutoff), min_upgrade: Number(draft.limits.minUpgrade) },
@@ -90,7 +90,7 @@ export function toInput(draft: Draft): QualityProfileInput {
 
 /** The size limits that go to moss: one entry per quality of the profile that has its own limits, worst quality first. */
 function sizeList(draft: Draft): QualityProfileSize[] {
-  const keys = [...draft.items].reverse().flatMap((i) => i.qualities)
+  const keys = draft.items.toReversed().flatMap((i) => i.qualities)
   return keys.flatMap((quality) => (draft.sizes[quality] ? [{ quality, ...draft.sizes[quality] }] : []))
 }
 
@@ -375,7 +375,7 @@ export const CARD_CHIP_LIMIT = 6
 
 /** The profiles, A to Z by name, as the cards list them. */
 export const byName = <T extends { name: string }>(items: T[]): T[] =>
-  [...items].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
+  items.toSorted((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
 
 /** One chip on a profile card: a quality, or a group with the qualities it holds. */
 export interface CardChip {
@@ -451,5 +451,5 @@ export function applyMove(draft: Draft, from: Place, choice: MoveChoice): Draft 
 /** Custom formats with a score first, the highest score at the top; the rest follow by name. */
 export function sortedFormats<T extends { id: string; name: string }>(formats: T[], scores: Draft['scores']): T[] {
   const score = (id: string) => (scores[id]?.trim() ? Number(scores[id]) || 0 : 0)
-  return [...formats].sort((a, b) => score(b.id) - score(a.id) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
+  return formats.toSorted((a, b) => score(b.id) - score(a.id) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
 }

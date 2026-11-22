@@ -1,6 +1,6 @@
 // "Start a Lounge Room" on a title's page: ask for an optional name, create the room, open it.
 import { useId, useState } from 'react'
-import { ApiError, ConfirmDialog, HeroButton, LoungeIcon, TextInput } from '@kow/shared'
+import { ApiError, ConfirmDialog, HeroButton, LoungeIcon, TextInput, isCommitEnter } from '@kow/shared'
 import { useCreateLounge } from './api'
 import { useLoungeSession } from './session'
 
@@ -38,7 +38,7 @@ export function StartLoungeButton({ itemId }: { itemId: string }) {
         <ConfirmDialog layer="page" title="Start a Lounge Room" confirmLabel="Start room" pending={create.isPending} pendingLabel="Starting…" onCancel={close} onConfirm={start}>
           <label htmlFor={field} className="lg-start-label">Name (optional)</label>
           <TextInput id={field} className="lg-start-input" value={name} maxLength={40} placeholder="Moss picks a name" autoComplete="off"
-            onChange={(e) => { setName(e.target.value); setProblem(undefined) }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); start() } }} />
+            onChange={(e) => { setName(e.target.value); setProblem(undefined) }} onKeyDown={(e) => { if (isCommitEnter(e)) { e.preventDefault(); start() } }} />
           {problem && <p className="lg-start-problem" role="alert">{problem}</p>}
         </ConfirmDialog>
       )}

@@ -159,6 +159,12 @@ hairline under the title (the body scrolls beneath it). The page behind it is di
 78%); `ConfirmDialog` uses the same scrim. Under 520px wide it fills the screen with no frame. Motion is a
 short slide and fade, off under `prefers-reduced-motion`.
 
+`Drawer`, `Preview` and a page-level `ConfirmDialog` sit in `ModalLayer` (`ModalLayer.tsx`): a full-window, transparent
+native modal `<dialog>`. The browser makes the page behind inert and draws the layer above everything, so they need no
+z-index and no focus trap. A panel that portals out of its place (a `Menu`, a `Spotlight`) goes into the open modal
+dialog through `useOverlayRoot()`; outside it nobody can click it. Hotkey guards that skip while a dialog is open must
+match `dialog[open]` as well as `[role="dialog"]`.
+
 **Preview** (`Preview.tsx`) — the large sibling of `Drawer`, for content that needs room (a sample beside the controls that
 change it, an image). The same heavy-glass panel floating `--stage-inset-x` / `--stage-inset-y` (10vw / 10vh) from the edges, so it is 80% of the
 window each way and the page still shows around it, like an image preview, with a short scale-in (off under `prefers-reduced-motion`); under 520px it fills the

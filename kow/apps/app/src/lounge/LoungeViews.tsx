@@ -1,6 +1,6 @@
 // The views inside the Lounge widget: rooms to join, the room, its settings and the invite picker.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ApiError, Avatar, BackIcon, ConfirmDialog, CrownIcon, GearIcon, Segmented, Slider, Switch, TextInput } from '@kow/shared'
+import { ApiError, Avatar, BackIcon, ConfirmDialog, CrownIcon, GearIcon, Segmented, Slider, Switch, TextInput, isCommitEnter } from '@kow/shared'
 import { usePlay } from '../player/context'
 import { useCurrentLounge, useInvitable, useLoungeList, previewLounge, type LoungeInvitable, type LoungeListEntry } from './api'
 import { isActing, isHost, isHostLike, findMe, joinErrorText, markOf, MARK_LABEL, sameId, stateLine, successor, type MarkKind } from './roster'
@@ -277,7 +277,7 @@ function SettingsView({ onBack }: { onBack: () => void }) {
       {!like && <p className="lg-hint">Only the host can change these.</p>}
       <div className="lg-fields">
         <div className="lg-field"><span>Name</span>
-          <TextInput aria-label="Name" value={name} maxLength={40} readOnly={!like} onChange={(e) => setName(e.target.value)} onBlur={saveName} onKeyDown={(e) => { if (e.key === 'Enter') saveName() }} />
+          <TextInput aria-label="Name" value={name} maxLength={40} readOnly={!like} onChange={(e) => setName(e.target.value)} onBlur={saveName} onKeyDown={(e) => { if (isCommitEnter(e)) saveName() }} />
         </div>
         <div className="lg-field"><span>Control</span>
           <Segmented label="Control" options={CONTROL.options} labels={CONTROL.labels} value={s.control} disabled={!like} onChange={(v) => set({ control: v as Settings['control'] })} /></div>
