@@ -224,3 +224,25 @@ export function checkSchedule(schedule: string, allowManual: boolean) {
     body: { schedule, allow_manual: allowManual },
   })
 }
+
+/* File naming and renaming (`/api/v1/admin/naming`, `/admin/libraries/{id}/rename-preview` and `/rename`). */
+export type NamingConfig = components['schemas']['NamingConfig']
+export type NamingSettings = components['schemas']['NamingSettings']
+export type NamingTest = components['schemas']['NamingTest']
+export type RenamePreview = components['schemas']['RenamePreview']
+export type RenameItem = components['schemas']['RenameItem']
+export type RenameResult = components['schemas']['RenameResult']
+
+const NAMING = '/api/v1/admin/naming'
+
+export const getNaming = () => request<NamingSettings>(NAMING)
+export const setNaming = (config: NamingConfig) => request<NamingSettings>(NAMING, { method: 'PUT', body: config })
+/** The names a config makes for moss's sample movie and episode. Nothing is saved. */
+export const testNaming = (config: NamingConfig) =>
+  request<NamingTest>(`${NAMING}/test`, { method: 'POST', body: { config } })
+/** What a rename of the library would do. Nothing changes; the plan is good for ten minutes. */
+export const previewRename = (libraryId: string, folders: boolean) =>
+  request<RenamePreview>(`/api/v1/admin/libraries/${encodeURIComponent(libraryId)}/rename-preview`, { method: 'POST', body: { folders } })
+/** Do the `move` items of a plan. A plan is used once. */
+export const applyRename = (libraryId: string, planId: string) =>
+  request<RenameResult>(`/api/v1/admin/libraries/${encodeURIComponent(libraryId)}/rename`, { method: 'POST', body: { plan_id: planId } })

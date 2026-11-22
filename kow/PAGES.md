@@ -77,7 +77,7 @@ key and where the value comes from on the left, and the control on the right (un
 ## Acquisition
 
 `packages/admin/src/pages/Acquisition.tsx` (route `/acquisition`) sets the rules moss uses to pick a release.
-The layout follows Sonarr and Radarr. It has a title, one lead line, then `Tabs` (`?area=profiles|formats|sizes`).
+The layout follows Sonarr and Radarr. It has a title, one lead line, then `Tabs` (`?area=profiles|formats|sizes|naming`).
 
 - **Profiles**: a grid of `SettingsCard`s (`components/SettingsCard.tsx`), A to Z by name, then a dashed "Add profile"
   card (`AddCard`). A card shows the name, a Clone button (`CloneIcon`), a status line (a dot, "Upgrades on" or "Upgrades
@@ -125,8 +125,8 @@ The layout follows Sonarr and Radarr. It has a title, one lead line, then `Tabs`
 - **Sizes**: a table in one panel. A header row (Quality and title, Size per minute of runtime, Minimum, Preferred,
   Maximum) sits over one `SizeRow` (`components/SizeRow.tsx`) for each quality, best first, in the same columns, in MB
   per minute. A "Reset all" button (after a confirm) puts every changed quality back to its default. A line under the
-  table says each limit is per minute; a second line, tagged "Not built yet", says a quality title is for file naming and
-  has no effect until file naming exists. Under each quality name is a Title field (the name is its placeholder; it saves
+  table says each limit is per minute; a second line says a quality title is what the `{Quality Title}` and
+  `{Quality Full}` naming tokens show. Under each quality name is a Title field (the name is its placeholder; it saves
   when focus leaves it; empty goes back to the name). The row's reset icon and "Reset all" change sizes only, never titles. Under each name are the size ranges for a 45-minute episode and a 110-minute film. A slider
   (`SizeSlider`, `components/SizeSlider.tsx`) has three thumbs on one track, 0 to 2000 MB per minute, as on Radarr: Minimum,
   Preferred and Maximum. The track is a curve, as on Radarr: a size sits at its value to the power 1/1.1, and sizes
@@ -137,6 +137,15 @@ The layout follows Sonarr and Radarr. It has a title, one lead line, then `Tabs`
   leaves the row. A quiet "Saved" shows; the reset icon is on when the row differs from its default. A wrong value stays
   in its field with the reason, and nothing is sent. Under 1180px the slider moves to its own line under the name and
   fields, and the slider column leaves the header. Under 860px the header goes and each field shows its own label.
+- **Naming** (Sonarr and Radarr keep it under Settings → Media Management): the moss file naming settings (`GET` and `PUT /admin/naming`) as one form with Save and "Discard changes" (both off until something changes). `components/NamingPanel.tsx`. Four `FormSection`s, each a `Surface` panel of
+  `FormRow`s: Characters (Replace illegal characters; Colon replacement, a `Select` with Sonarr's six choices, Custom adds
+  a text field), Movies (Standard movie format, Movie folder format), Episodes (standard, daily and anime episode formats,
+  Multi-episode style with an example, series, season and specials folder formats) and Release group (the text a bare
+  `{Release Group}` shows when a file has none). Format fields are monospace. Under a format, "Example" shows the name it
+  makes: 400 ms after the last change the unsaved config goes to `POST /admin/naming/test`. A refusal from the test or from
+  Save (`invalid_naming`) shows Sonarr's or Radarr's message under the field it names. A "Tokens" disclosure under a format
+  lists the tokens moss accepts for it (`tokens` in the settings); a chip puts `{token}` at the caret. The daily and anime
+  formats say they are kept for an import: kownip has no series types yet. Pure logic in `namingModel.ts`.
 - The profile list runs best first on screen and worst first on the wire; `acquisitionModel.ts` does the
   reversing and the other pure logic (moves, groups, checks that repeat moss's, size reading, scores as typed).
   `formatModel.ts` holds the same for custom formats (and export, import and clone).
@@ -149,6 +158,15 @@ Only one card opens at a time. The
 details show library facts, counts, and status notes. Changes to scan interval and automatic
 metadata save immediately. The details also offer Scan library, Refresh metadata, Open library,
 and a pencil to edit the library. In select mode, a row click toggles selection.
+
+The row menu also has **Rename files** (`components/RenameDialog.tsx`, a `Drawer variant="modal"`). It asks moss for a
+rename preview (`POST /admin/libraries/{id}/rename-preview`) and lists each file that would change: a status tag (green
+Rename; amber Name taken, Too long, No name or Unsafe path, each with a tip), the path now and the new path in monospace
+with the folder faint, and the subtitle and `.nfo` files that move with it. Renames come first. A summary line counts
+renames and kept files. A tick box moves files into the folders the naming settings make (a new preview). "Rename N
+files" applies the plan; nothing changes before it. On success the dialog closes with a toast. If a file changed or
+failed, the dialog stays and lists those files with the reason. A busy library (409) or unwritable folder (403) shows the
+reason; an old plan (404) is previewed again.
 
 Open library in the details or row menu goes to the app's library page (`/library/:id`). Dashboard
 and job-page library links go there too. The old `/admin/libraries/:id` address redirects there.

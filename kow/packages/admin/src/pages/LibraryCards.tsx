@@ -17,6 +17,8 @@ export interface LibraryCardActions {
   onScan: (id: string) => void
   onRefreshMetadata: (id: string) => void
   onCancel: (jobId: string) => void
+  /** Open the rename preview of the library's files. */
+  onRename: (id: string) => void
 }
 
 /** What a row's menu offers when its row is one of several selected: the actions that apply to all. */
@@ -69,6 +71,7 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
     { label: 'Open library', onSelect: () => actions.onOpen(lib.id) },
     { label: 'Scan library', onSelect: () => actions.onScan(lib.id) },
     { label: 'Refresh metadata', onSelect: () => actions.onRefreshMetadata(lib.id) },
+    { label: 'Rename files', onSelect: () => actions.onRename(lib.id) },
     ...(running ? [{ label: 'Cancel job', onSelect: () => actions.onCancel(running.id) }] : []),
     'separator',
     { label: 'Edit library', onSelect: () => actions.onEdit(lib.id) },

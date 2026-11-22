@@ -825,12 +825,22 @@ test('the row menu lists its actions in order with one divider before Edit libra
     'Open library',
     'Scan library',
     'Refresh metadata',
+    'Rename files',
     'separator',
     'Edit library',
     'Remove library',
   ])
 
   expect(rowOf('Films')).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('Rename files in the row menu opens the rename preview of that library', async () => {
+  standard()
+  renderLibraries()
+  await screen.findByText('Films')
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
+  fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for Films' })).getByRole('menuitem', { name: 'Rename files' }))
+  expect(await screen.findByRole('dialog', { name: 'Rename files in Films' })).toBeInTheDocument()
 })
 
 test('a running job adds Cancel job before the divider and leaves the rest of the menu in place', async () => {
@@ -855,6 +865,7 @@ test('a running job adds Cancel job before the divider and leaves the rest of th
     'Open library',
     'Scan library',
     'Refresh metadata',
+    'Rename files',
     'Cancel job',
     'separator',
     'Edit library',

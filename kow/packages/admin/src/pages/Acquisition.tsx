@@ -10,6 +10,7 @@ import { ExportDialog } from '../components/FormatTransfer'
 import { ProfileModal } from '../components/ProfileModal'
 import { AddCard, SettingsCard, TipChip } from '../components/SettingsCard'
 import { SizeRow } from '../components/SizeRow'
+import { NamingPanel } from '../components/NamingPanel'
 import './pages.css'
 import './Acquisition.css'
 
@@ -17,6 +18,7 @@ const AREAS = [
   { id: 'profiles', label: 'Profiles' },
   { id: 'formats', label: 'Formats' },
   { id: 'sizes', label: 'Sizes' },
+  { id: 'naming', label: 'Naming' },
 ]
 
 const CUTOFF_TIP = 'Upgrade until this quality is met or exceeded.'
@@ -26,7 +28,7 @@ type Open = { id?: string; cloneId?: string } | null
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-/** Quality profiles, custom formats and file-size limits: the rules moss will use to pick a release. */
+/** Quality profiles, custom formats, file-size limits and file naming: the rules moss uses to pick and name a release. */
 export function Acquisition() {
   const toast = useToast()
   const showError = useErrorToast()
@@ -71,7 +73,9 @@ export function Acquisition() {
     ? 'A profile says which qualities kownip accepts and when a better file replaces the one you have.'
     : area === 'formats'
       ? 'A custom format tests a release name, its size and its other facts. A profile gives each format a score.'
-      : 'Size limits reject a release that is too small or too large for its quality.'
+      : area === 'sizes'
+        ? 'Size limits reject a release that is too small or too large for its quality.'
+        : 'The formats that name movie and episode files and their folders. A library is renamed from its menu on the Library page.'
 
   return (
     <div className="list-page page-head acquisition-page">
@@ -185,6 +189,8 @@ export function Acquisition() {
                   <AddCard label="Add format" icon={<AddIcon />} onPress={() => setOpenFormat({})} />
                 </ul>
               )
+            ) : area === 'naming' ? (
+              <NamingPanel />
             ) : (
               <>
               <Surface variant="panel" className="acq-sizes-panel">

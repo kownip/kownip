@@ -44,6 +44,7 @@ import { CreateLibraryWizard } from './CreateLibraryWizard'
 import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
 import { LibraryEditDrawer } from './LiveLibraryDrawer'
 import { LibraryCards } from './LibraryCards'
+import { RenameDialog } from '../components/RenameDialog'
 import {
   hms,
   lastFinishedScan,
@@ -109,6 +110,7 @@ export function Libraries() {
   }))
   const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set())
   const [editId, setEditId] = useState<string | null>(null)
+  const [renameId, setRenameId] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [removeTargets, setRemoveTargets] = useState<string[]>([])
   const [removeScope, setRemoveScope] = useState<'one' | 'many'>('many')
@@ -140,6 +142,7 @@ export function Libraries() {
   const pageRows = pageSize === 'all' ? shown : shown.slice(here * pageSize, (here + 1) * pageSize)
   const order = pageRows.map((row) => row.lib.id)
   const editing = libs.find((lib) => lib.id === editId)
+  const renaming = libs.find((lib) => lib.id === renameId)
 
   // Search and filters remove hidden cards from the selection before the new view appears.
   const visibleKey = shown.map((r) => r.lib.id).join('\u0001')
@@ -359,6 +362,7 @@ export function Libraries() {
         onScan: (id) => scan.mutate(id),
         onRefreshMetadata: (id) => refreshMetadata.mutate(id),
         onCancel: (id) => cancel.mutate(id),
+        onRename: setRenameId,
       }}
       // The menu calls these handlers after a user selects an action.
       // eslint-disable-next-line react-hooks/refs
@@ -541,6 +545,14 @@ export function Libraries() {
       )}
 
       {editing && <LibraryEditDrawer library={editing} onClose={() => setEditId(null)} />}
+      {renaming && (
+        <RenameDialog
+          key={renaming.id}
+          library={renaming}
+          onClose={() => setRenameId(null)}
+          onDone={(message) => { setRenameId(null); toast(message) }}
+        />
+      )}
 
       {removeTargets.length > 0 && (
         <ConfirmDialog
