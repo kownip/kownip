@@ -513,6 +513,7 @@ async fn test_deps() -> DepsFixture {
         data_dir: String::new(),
         web_dir: String::new(),
         server_name: Arc::new(String::new) as Arc<dyn Fn() -> String + Send + Sync>,
+        public_url: None,
         started_at: Timestamp::now(),
         metadata_providers: Arc::new(Vec::new),
         memory: None,
@@ -572,6 +573,13 @@ async fn test_deps() -> DepsFixture {
 }
 
 async fn test_server(secure_cookie: bool) -> TestServer {
+    test_server_with(secure_cookie, None).await
+}
+
+async fn test_server_with(
+    secure_cookie: bool,
+    public_url: Option<config::publicurl::PublicUrl>,
+) -> TestServer {
     let db = dbtest::open_test_db().await;
     let users = Arc::new(users::Service::new(users::Store::new(db.db().clone())));
     let access_service = Arc::new(access::Service::new(
@@ -615,6 +623,7 @@ async fn test_server(secure_cookie: bool) -> TestServer {
         data_dir: String::new(),
         web_dir: String::new(),
         server_name: Arc::new(String::new) as Arc<dyn Fn() -> String + Send + Sync>,
+        public_url,
         started_at: Timestamp::now(),
         metadata_providers: Arc::new(Vec::new),
         memory: None,
@@ -1167,12 +1176,24 @@ async fn server_info_needs_no_sign_in() {
     assert_eq!(info.json()["name"], "");
     assert_eq!(info.json()["version"], "test");
     assert_eq!(info.json()["spec_version"], SPEC_VERSION);
+    assert_eq!(info.json()["passkeys"], false);
+    assert_eq!(info.json()["oidc_provider"], false);
     assert_eq!(
         info.json().as_object().expect("object").len(),
-        3,
-        "want exactly name, version and spec_version: {}",
+        5,
+        "want exactly name, version, spec_version, passkeys and oidc_provider: {}",
         String::from_utf8_lossy(&info.body)
     );
+}
+
+#[tokio::test]
+async fn server_info_reports_public_url_features() {
+    let url = config::publicurl::PublicUrl::parse("https://media.example.com").unwrap();
+    let server = test_server_with(false, Some(url)).await;
+    let info = server.get("/api/v1/server", None).await;
+    assert_eq!(info.status, 200, "{}", String::from_utf8_lossy(&info.body));
+    assert_eq!(info.json()["passkeys"], true);
+    assert_eq!(info.json()["oidc_provider"], true);
 }
 
 // --- the rest of internal/server, ported ---------------------------------

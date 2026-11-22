@@ -482,6 +482,16 @@ fn registry() -> Vec<Setting> {
         .default_value("")
         .writable(),
         setting(
+            "admin.settings.server.public_url",
+            "Public URL",
+            "server",
+            SettingType::Str,
+            "The address people use to reach this server, such as https://media.example.com. Passkeys and signing in to other apps need an https address (or localhost). Empty for none. Set at start-up only.",
+        )
+        .startup()
+        .writable()
+        .default_value(""),
+        setting(
             "admin.settings.server.timezone",
             "Server time zone",
             "server",
@@ -975,6 +985,14 @@ impl Setting {
                 }
                 Ok(SettingValue::Text(raw.trim().to_string()))
             }
+            SettingType::Str if self.key == "KOWNIP_SERVER_PUBLIC_URL" => {
+                if raw.trim().is_empty() {
+                    return Ok(SettingValue::Text(String::new()));
+                }
+                super::publicurl::PublicUrl::parse(raw)
+                    .map(|u| SettingValue::Text(u.as_str()))
+                    .map_err(|e| Error::msg(format!("KOWNIP_SERVER_PUBLIC_URL {e}")))
+            }
             SettingType::Str | SettingType::Path => Ok(SettingValue::Text(raw.to_string())),
             SettingType::Secret if self.writable => parse_secret(&self.key, raw),
             SettingType::Secret => Err(Error::msg(format!("{} is not writable", self.key))),
@@ -1213,6 +1231,7 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
         }
         "KOWNIP_ACCOUNTS_COOKIE_SECURE" => cfg.cookie_secure = text == "true",
         "KOWNIP_SERVER_NAME" => cfg.server_name = text.to_string(),
+        "KOWNIP_SERVER_PUBLIC_URL" => cfg.public_url = text.to_string(),
         "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => cfg.library_scan_schedule = text.to_string(),
         "KOWNIP_METADATA_CHANGES_SCHEDULE" => cfg.metadata_changes_schedule = text.to_string(),
         "KOWNIP_METADATA_SWEEP_SCHEDULE" => cfg.metadata_sweep_schedule = text.to_string(),
@@ -1369,6 +1388,7 @@ mod tests {
             "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT",
             "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT",
             "KOWNIP_SERVER_NAME",
+            "KOWNIP_SERVER_PUBLIC_URL",
             "KOWNIP_SERVER_TIMEZONE",
             "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE",
             "KOWNIP_METADATA_LANGUAGE",
@@ -1449,6 +1469,17 @@ mod tests {
     fn parses_settings_values() {
         let tests: &[(&str, &str, Option<SettingValue>)] = &[
             ("KOWNIP_JOBS_WORKERS", "0", Some(SettingValue::Integer(0))),
+            (
+                "KOWNIP_SERVER_PUBLIC_URL",
+                "https://Media.Example.com/",
+                Some(SettingValue::Text("https://media.example.com".into())),
+            ),
+            (
+                "KOWNIP_SERVER_PUBLIC_URL",
+                "",
+                Some(SettingValue::Text(String::new())),
+            ),
+            ("KOWNIP_SERVER_PUBLIC_URL", "ftp://x", None),
             (
                 "KOWNIP_JOBS_DISK_SLOTS",
                 "8",
@@ -1635,7 +1666,7 @@ mod tests {
         for s in settings().iter().filter(|s| s.startup) {
             assert!(s.writable, "{}: a start-up setting is editable", s.key);
         }
-        assert_eq!(settings().iter().filter(|s| s.startup).count(), 9);
+        assert_eq!(settings().iter().filter(|s| s.startup).count(), 10);
     }
 
     #[test]
@@ -1650,6 +1681,7 @@ mod tests {
             ("KOWNIP_ACCOUNTS_SESSION_TTL", "1h"),
             ("KOWNIP_ACCOUNTS_SESSION_MAX_AGE", "48h"),
             ("KOWNIP_ACCOUNTS_COOKIE_SECURE", "true"),
+            ("KOWNIP_SERVER_PUBLIC_URL", "https://media.example.com"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -1665,6 +1697,7 @@ mod tests {
         assert_eq!(got.auth_session_ttl, HOUR);
         assert_eq!(got.auth_session_max_age, 48 * HOUR);
         assert!(got.cookie_secure);
+        assert_eq!(got.public_url, "https://media.example.com");
     }
 
     #[test]

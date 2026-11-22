@@ -517,7 +517,9 @@ async fn server_info_needs_no_sign_in() {
     assert_eq!(str_at(&body, &["name"]), "");
     assert!(!str_at(&body, &["version"]).is_empty());
     assert_eq!(str_at(&body, &["spec_version"]), SPEC_VERSION);
-    assert_eq!(body.as_object().map(|o| o.len()), Some(3));
+    assert_eq!(body["passkeys"], false);
+    assert_eq!(body["oidc_provider"], false);
+    assert_eq!(body.as_object().map(|o| o.len()), Some(5));
 }
 
 /// `TestServerInfoNameFollowsSetting`.

@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::accounts::{auth, preferences, users};
 use crate::platform::api::requestid::RequestId;
 use crate::platform::api::{self, Failure};
+use crate::platform::config::publicurl::Features;
 use crate::platform::db::Db;
 use crate::platform::identity;
 use crate::platform::metrics::Registry;
@@ -79,6 +80,8 @@ pub struct Deps {
     /// `KOWNIP_SERVER_NAME`; empty for none. Read per request, so a settings
     /// change shows at once.
     pub server_name: Arc<dyn Fn() -> String + Send + Sync>,
+    /// `KOWNIP_SERVER_PUBLIC_URL`, checked at start; None when unset.
+    pub public_url: Option<crate::platform::config::publicurl::PublicUrl>,
     /// The build version clients show.
     pub version: String,
     /// When the app was built; the dashboard reports uptime from it.
@@ -273,6 +276,7 @@ impl Server {
         });
         let name = Arc::clone(&deps.server_name);
         let version = deps.version.clone();
+        let features = Features::of(deps.public_url.as_ref());
         add(
             &mut mux,
             "GET /api/v1/server",
@@ -280,7 +284,7 @@ impl Server {
             move |_request| {
                 let name = Arc::clone(&name);
                 let version = version.clone();
-                async move { server_info(&name(), &version) }
+                async move { server_info(&name(), &version, features) }
             },
         );
         add(
@@ -984,6 +988,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         data_dir: app.config.data_dir.clone(),
         web_dir: app.config.web_dir.clone(),
         server_name,
+        public_url: app.config.public_url(),
         version: crate::app::build_version(),
         started_at: app.started_at,
         metadata_providers: {
@@ -1284,15 +1289,19 @@ struct ServerInfoBody {
     name: String,
     version: String,
     spec_version: String,
+    passkeys: bool,
+    oidc_provider: bool,
 }
 
-fn server_info(name: &str, version: &str) -> Response {
+fn server_info(name: &str, version: &str, features: Features) -> Response {
     api::write_json(
         StatusCode::OK,
         &ServerInfoBody {
             name: name.to_string(),
             version: version.to_string(),
             spec_version: SPEC_VERSION.to_string(),
+            passkeys: features.passkeys,
+            oidc_provider: features.oidc_provider,
         },
     )
 }

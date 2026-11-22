@@ -198,6 +198,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         data_dir: String::new(),
         web_dir: String::new(),
         server_name: Arc::new(String::new) as Arc<dyn Fn() -> String + Send + Sync>,
+        public_url: None,
         started_at: crate::timestamp::Timestamp::now(),
         metadata_providers: Arc::new(Vec::new),
         memory: None,

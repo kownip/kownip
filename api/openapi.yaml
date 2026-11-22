@@ -125,7 +125,9 @@ paths:
         then shows `kownip`. `version` is the kownip build and `spec_version` the
         version of this spec the server serves. Read-only: it says nothing
         about libraries, users or the admin dashboard. It needs no credentials,
-        signed in or not.
+        signed in or not. `passkeys` and `oidc_provider` say which sign-in features
+        the public URL (`KOWNIP_SERVER_PUBLIC_URL`) allows, so a client can hide
+        what it cannot use.
       tags: [admin, user]
       security: []
       responses:
@@ -7289,13 +7291,19 @@ components:
           $ref: "#/components/schemas/NextEpisode"
     ServerInfo:
       type: object
-      required: [name, version, spec_version]
+      required: [name, version, spec_version, passkeys, oidc_provider]
       properties:
         name:
           type: string
           description: The `KOWNIP_SERVER_NAME` setting; empty when unset.
         version: { type: string, description: "The kownip build version, or `dev`." }
         spec_version: { type: string, description: "info.version of the spec this server serves." }
+        passkeys:
+          type: boolean
+          description: Whether passkey sign-in can be offered. True when `KOWNIP_SERVER_PUBLIC_URL` is an https address (or localhost) whose host is a name, not an IP address.
+        oidc_provider:
+          type: boolean
+          description: Whether other apps can sign in through this server (OpenID Connect). True when `KOWNIP_SERVER_PUBLIC_URL` is an https address (or a loopback address).
     Preference:
       type: object
       required: [key, value, updated_at]
