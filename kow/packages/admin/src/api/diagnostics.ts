@@ -1,6 +1,6 @@
 /* The server log, its files and the issues users send. Admin only. */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { errorFromResponse, fetchOrNetworkError, getConfig, request, requestInfo, type components } from '@kow/shared'
 
 export type LogRow = components['schemas']['LogRow']
@@ -119,11 +119,20 @@ export function useIssueSummary() {
   })
 }
 
+/** The issue list. It has no timer of its own: it refetches when the badge's counts change. */
 export function useIssues(status: IssueStatus | 'all') {
+  const queryClient = useQueryClient()
+  const summary = useIssueSummary().data
+  const counts = summary ? `${summary.open}:${summary.total}` : undefined
+  const seen = useRef(counts)
+  useEffect(() => {
+    if (counts === undefined) return
+    if (seen.current !== undefined && seen.current !== counts) void queryClient.invalidateQueries({ queryKey: ['issues'] })
+    seen.current = counts
+  }, [counts, queryClient])
   return useQuery({
     queryKey: ['issues', status],
     queryFn: () => request<IssuePage>(`/api/v1/admin/issues?status=${status}&limit=200`),
-    refetchInterval: 60_000,
   })
 }
 

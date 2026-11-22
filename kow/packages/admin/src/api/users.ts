@@ -5,7 +5,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth, request, type components } from '@kow/shared'
 import { listLibraries } from './client'
-import { useRefreshInterval } from '../prefs'
 
 type AdminUser = components['schemas']['AdminUser']
 type UserRoles = components['schemas']['UserRoles']
@@ -104,10 +103,10 @@ export function useMe(): { id: string | undefined } {
 
 const invalidate = (client: ReturnType<typeof useQueryClient>) => client.invalidateQueries({ queryKey: ['directory'] })
 
-/* Users and roles are two views of one load, so they share a query and the page never draws one without the other. */
+/* Users and roles are two views of one load, so they share a query and the page never draws one without the other.
+   No timer: they change only when an admin edits them, and each edit refetches. */
 function useDirectory<T>(select: (directory: Directory) => T) {
-  const refresh = useRefreshInterval()
-  return useQuery({ queryKey: ['directory'], queryFn: loadDirectory, refetchInterval: refresh, select })
+  return useQuery({ queryKey: ['directory'], queryFn: loadDirectory, select })
 }
 
 export const useUsers = () => useDirectory((d) => d.users)

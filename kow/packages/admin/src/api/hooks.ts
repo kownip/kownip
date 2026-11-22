@@ -1,13 +1,13 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useToast, ApiError, describeError } from '@kow/shared'
 import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type TaskState, type Title, type TitlesPage, cancelJob, getQueue, getTask, getTitleMetadata, listJobTasks, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJob, getJobLogs, getLatestScan, getSettings, getTranscodeHardware, importLibraries, listDirectories, listJobs, previewLibraryImport, listTitles, listLibraries, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
 import { getDashboard } from './dashboard'
 import { useRefreshInterval } from '../prefs'
 
+/** The libraries. No timer: they change when an admin edits them, and when a scan ends (see `useLatestScans`). */
 export function useLibraries() {
-  const refresh = useRefreshInterval()
-  return useQuery({ queryKey: ['libraries'], queryFn: listLibraries, refetchInterval: refresh })
+  return useQuery({ queryKey: ['libraries'], queryFn: listLibraries })
 }
 
 export const TITLES_PAGE_SIZE = 25
@@ -108,16 +108,27 @@ export function useJobLogs(jobId: string | undefined, running: boolean) {
   })
 }
 
-/** The latest scan job of each library, in library order. Holds the failed-file lists. */
+/** The latest scan job of each library, in library order. Holds the failed-file lists.
+ *  When a scan starts or ends, the libraries refetch too, so `last_scan_at` stays current. */
 export function useLatestScans(libraryIds: string[]) {
   const refresh = useRefreshInterval()
-  return useQueries({
+  const queryClient = useQueryClient()
+  const scans = useQueries({
     queries: libraryIds.map((id) => ({
       queryKey: ['scan', id],
       queryFn: () => getLatestScan(id),
       refetchInterval: refresh,
     })),
   })
+  const signature = scans.map((scan) => (scan.data ? `${scan.data.id}:${scan.data.state}` : '')).join(',')
+  const loaded = scans.every((scan) => scan.data !== undefined)
+  const seen = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!loaded) return
+    if (seen.current !== undefined && seen.current !== signature) void queryClient.invalidateQueries({ queryKey: ['libraries'] })
+    seen.current = signature
+  }, [loaded, signature, queryClient])
+  return scans
 }
 
 /** Add a library. On success the libraries list and the dashboard refetch. */
@@ -434,8 +445,9 @@ export function useDeleteLibraries() {
   })
 }
 
+/** The settings. No timer: they change only when an admin saves them, and each save refetches. */
 export function useSettings() {
-  return useQuery({ queryKey: ['settings'], queryFn: getSettings, refetchInterval: 15000 })
+  return useQuery({ queryKey: ['settings'], queryFn: getSettings })
 }
 
 /** What vod's startup probe found. It keeps asking while the probe is still running (the report is empty). */
