@@ -33,6 +33,10 @@ pub struct User {
     pub created_at: Timestamp,
     /// When the account last changed.
     pub updated_at: Timestamp,
+    /// The email address, normalised, or `None`.
+    pub email: Option<String>,
+    /// Whether an administrator has verified the email address.
+    pub email_verified: bool,
 }
 
 /// One login token issued to a user. The token itself is never stored, only
@@ -71,6 +75,12 @@ pub enum Error {
     /// A display name that is empty or too long.
     #[error("users: invalid display name: {0}")]
     InvalidDisplayName(String),
+    /// An email address that is malformed, or a verify with no email.
+    #[error("users: invalid email: {0}")]
+    InvalidEmail(String),
+    /// An email address another account already uses.
+    #[error("users: email taken")]
+    EmailTaken,
     /// A change that would leave no enabled administrator.
     #[error("users: last enabled administrator")]
     LastAdmin,
@@ -109,6 +119,33 @@ pub fn validate_username(s: &str) -> Result<()> {
     Err(Error::InvalidUsername(format!(
         "{MIN_USERNAME_CHARS}-{MAX_USERNAME_CHARS} characters of a-z, 0-9, dot, underscore or dash"
     )))
+}
+
+const MAX_EMAIL_BYTES: usize = 254;
+
+/// Trims and lowercases an email address and checks its shape: 3 to 254
+/// bytes, no whitespace or control characters, one `@` with a local part
+/// before it and a domain after it that has a dot inside it.
+pub fn normalize_email(s: &str) -> Result<String> {
+    let email = s.trim().to_lowercase();
+    let bad = |why: &str| Err(Error::InvalidEmail(why.to_string()));
+    if !(3..=MAX_EMAIL_BYTES).contains(&email.len()) {
+        return bad("3 to 254 bytes");
+    }
+    if email.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return bad("no spaces or control characters");
+    }
+    if email.matches('@').count() != 1 {
+        return bad("exactly one @");
+    }
+    let (local, domain) = email.split_once('@').unwrap_or_default();
+    if local.is_empty() {
+        return bad("nothing before the @");
+    }
+    if !domain.contains('.') || domain.starts_with('.') || domain.ends_with('.') {
+        return bad("the domain needs a dot inside it");
+    }
+    Ok(email)
 }
 
 /// Whether `s` is 1-100 characters once trimmed.
@@ -278,7 +315,8 @@ fn parse_password_hash(hash: &str) -> Option<ArgonParams> {
 
 // --- store -------------------------------------------------------------
 
-const USER_COLUMNS: &str = "id, username, display_name, is_admin, disabled, created_at, updated_at";
+const USER_COLUMNS: &str =
+    "id, username, display_name, is_admin, disabled, created_at, updated_at, email, email_verified";
 const SESSION_COLUMNS: &str = "id, user_id, created_at, last_seen_at, expires_at, revoked_at";
 
 /// Keeps users, credentials and auth sessions.
@@ -317,10 +355,16 @@ impl Store {
                     .bind(user.is_admin)
                     .bind(user.disabled)
                     .bind(user.created_at.0)
-                    .bind(user.updated_at.0),
+                    .bind(user.updated_at.0)
+                    .bind(user.email.clone())
+                    .bind(user.email_verified),
             )
             .await;
         match result {
+            // SQLite names the column and Postgres the index; both say "email".
+            Err(e) if is_unique_violation(&e) && e.to_string().contains("email") => {
+                return Err(Error::EmailTaken);
+            }
             Err(e) if is_unique_violation(&e) => return Err(Error::UsernameTaken),
             Err(e) => return Err(Error::Db(e)),
             Ok(_) => {}
@@ -504,6 +548,26 @@ impl Store {
         Ok(())
     }
 
+    /// Sets the email and its verified flag of `id` and bumps `updated_at`. A
+    /// taken address reports [`Error::EmailTaken`].
+    pub async fn set_email(&self, id: &str, email: Option<&str>, verified: bool) -> Result<()> {
+        let result = self
+            .db
+            .query("UPDATE users SET email = ?, email_verified = ?, updated_at = ? WHERE id = ?")
+            .bind(email.map(str::to_string))
+            .bind(verified)
+            .bind(Timestamp::now().0)
+            .bind(id.to_string())
+            .execute(&self.db)
+            .await;
+        match result {
+            Err(e) if is_unique_violation(&e) => Err(Error::EmailTaken),
+            Err(e) => Err(Error::Db(e)),
+            Ok(0) => Err(Error::NotFound),
+            Ok(_) => Ok(()),
+        }
+    }
+
     /// Sets the admin flag of `id` and bumps `updated_at`.
     pub async fn set_admin(&self, id: &str, admin: bool) -> Result<()> {
         self.set_flag("is_admin", id, admin).await
@@ -650,6 +714,8 @@ fn scan_user(row: &db::Row) -> Result<User> {
         disabled: row.get("disabled")?,
         created_at: Timestamp(row.get("created_at")?),
         updated_at: Timestamp(row.get("updated_at")?),
+        email: row.get("email")?,
+        email_verified: row.get("email_verified")?,
     })
 }
 
@@ -665,8 +731,8 @@ fn scan_session(row: &db::Row) -> Result<AuthSession> {
 }
 
 fn const_format_insert() -> &'static str {
-    "INSERT INTO users (id, username, display_name, is_admin, disabled, created_at, updated_at) \
-     VALUES (?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO users (id, username, display_name, is_admin, disabled, created_at, updated_at, \
+     email, email_verified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
 }
 
 /// Whether `err` is a duplicate key, which SQLite and Postgres word differently.
@@ -749,7 +815,22 @@ impl Service {
         password: &str,
         is_admin: bool,
     ) -> Result<User> {
+        self.create_with_email(username, display_name, password, is_admin, None)
+            .await
+    }
+
+    /// As [`Service::create`], with an optional email address, which is
+    /// normalised and starts unverified.
+    pub async fn create_with_email(
+        &self,
+        username: &str,
+        display_name: &str,
+        password: &str,
+        is_admin: bool,
+        email: Option<&str>,
+    ) -> Result<User> {
         validate_username(username)?;
+        let email = email.map(normalize_email).transpose()?;
         validate_password(password)?;
         if !display_name.is_empty() {
             validate_display_name(display_name)?;
@@ -770,6 +851,8 @@ impl Service {
             disabled: false,
             created_at: now,
             updated_at: now,
+            email,
+            email_verified: false,
         };
         self.store.create_user(&user, &hash).await?;
         Ok(user)
@@ -822,6 +905,11 @@ impl Service {
         if let Some(password) = &update.password {
             validate_password(password)?;
         }
+        let new_email = match &update.email {
+            Some(Some(email)) => Some(Some(normalize_email(email)?)),
+            Some(None) => Some(None),
+            None => None,
+        };
         let _guard = self.admin_mu.lock().await;
 
         let user = self.store.user_by_id(id).await?;
@@ -838,8 +926,26 @@ impl Service {
                 return Err(Error::LastAdmin);
             }
         }
+        let final_email = match &new_email {
+            Some(email) => email.clone(),
+            None => user.email.clone(),
+        };
+        if update.email_verified == Some(true) && final_email.is_none() {
+            return Err(Error::InvalidEmail("no email to verify".to_string()));
+        }
         if let Some(name) = &update.display_name {
             self.store.set_display_name(id, name.trim()).await?;
+        }
+        if let Some(email) = &new_email {
+            let verified = match update.email_verified {
+                Some(v) => v,
+                None => *email == user.email && user.email_verified,
+            };
+            self.store.set_email(id, email.as_deref(), verified).await?;
+        } else if let Some(verified) = update.email_verified {
+            self.store
+                .set_email(id, user.email.as_deref(), verified)
+                .await?;
         }
         if let Some(admin) = update.is_admin {
             self.store.set_admin(id, admin).await?;
@@ -1060,6 +1166,10 @@ pub struct Update {
     pub is_admin: Option<bool>,
     /// A new disabled flag.
     pub disabled: Option<bool>,
+    /// A new email address; `Some(None)` clears it.
+    pub email: Option<Option<String>>,
+    /// A new verified flag. Without it a changed email becomes unverified.
+    pub email_verified: Option<bool>,
     /// A new password.
     pub password: Option<String>,
 }

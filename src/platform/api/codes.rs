@@ -50,8 +50,10 @@ codes! {
     InvalidAfter = "invalid_after", BAD_REQUEST, "The `after` value is not a non-negative integer.";
     InvalidClient = "invalid_client", BAD_REQUEST, "A field of the client info is too long.";
     InvalidClientName = "invalid_client_name", BAD_REQUEST, "The client name is too long.";
+    InvalidClientField = "invalid_client_field", BAD_REQUEST, "A client field is invalid; the message names it.";
     InvalidCollectionId = "invalid_collection_id", BAD_REQUEST, "The collection filter is too long.";
     InvalidCursor = "invalid_cursor", BAD_REQUEST, "The pagination cursor is malformed.";
+    InvalidEmail = "invalid_email", BAD_REQUEST, "The email address is not valid.";
     InvalidFormat = "invalid_format", BAD_REQUEST, "The custom format is invalid.";
     InvalidGenre = "invalid_genre", BAD_REQUEST, "The genre filter is too long.";
     InvalidId = "invalid_id", BAD_REQUEST, "The id in the body does not match the path.";
@@ -126,6 +128,8 @@ codes! {
     // 409
     AlreadyRunning = "already_running", CONFLICT, "The same job is already running.";
     AlreadySetUp = "already_set_up", CONFLICT, "An administrator already exists.";
+    ClientIsPublic = "client_is_public", CONFLICT, "A public client has no secrets.";
+    EmailTaken = "email_taken", CONFLICT, "Another user has this email address.";
     FormatNameTaken = "format_name_taken", CONFLICT, "Another custom format has that name.";
     JobInactive = "job_inactive", CONFLICT, "The task's job was canceled or failed.";
     LastAdmin = "last_admin", CONFLICT, "The change would leave no enabled administrator.";
@@ -143,6 +147,7 @@ codes! {
     PasskeysUnavailable = "passkeys_unavailable", CONFLICT, "Passkeys need KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.";
     ProfileNameTaken = "profile_name_taken", CONFLICT, "Another profile has that name.";
     RoleNameTaken = "role_name_taken", CONFLICT, "Another role has that name.";
+    TooManySecrets = "too_many_secrets", CONFLICT, "The client keeps the most secrets allowed.";
     UsernameTaken = "username_taken", CONFLICT, "Another user has that username.";
     UserInRoom = "user_in_room", CONFLICT, "The user is already in a Lounge Room.";
     // 413

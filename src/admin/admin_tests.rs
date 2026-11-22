@@ -478,3 +478,102 @@ async fn roles_and_grants() {
         .await;
     assert_eq!(reply.body["role_ids"], json!([]));
 }
+
+#[tokio::test]
+async fn users_take_an_email_and_verify_it() {
+    let env = env().await;
+    env.users
+        .create("admin", "Admin", "correct horse battery", true)
+        .await
+        .expect("admin");
+    let made = env
+        .post(
+            "/api/v1/admin/users",
+            json!({"username": "viewer", "password": "correct horse battery", "email": " Viewer@Example.com "}),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED);
+    assert_eq!(made.body["email"], "viewer@example.com");
+    assert_eq!(made.body["email_verified"], false);
+    let id = made.body["id"].as_str().expect("id").to_string();
+
+    let other = env
+        .post(
+            "/api/v1/admin/users",
+            json!({"username": "other", "password": "correct horse battery"}),
+        )
+        .await;
+    assert!(other.body["email"].is_null());
+    assert_eq!(other.body["email_verified"], false);
+    let other_id = other.body["id"].as_str().expect("id").to_string();
+
+    let verified = env
+        .patch(
+            &format!("/api/v1/admin/users/{id}"),
+            json!({"email_verified": true}),
+        )
+        .await;
+    assert_eq!(verified.status, StatusCode::OK);
+    assert_eq!(verified.body["email_verified"], true);
+    assert_eq!(
+        env.get(&format!("/api/v1/admin/users/{id}")).await.body["email"],
+        "viewer@example.com"
+    );
+
+    let taken = env
+        .patch(
+            &format!("/api/v1/admin/users/{other_id}"),
+            json!({"email": "VIEWER@example.com"}),
+        )
+        .await;
+    assert_eq!(taken.status, StatusCode::CONFLICT);
+    assert_eq!(error_code(&taken), "email_taken");
+
+    let bad = env
+        .patch(
+            &format!("/api/v1/admin/users/{other_id}"),
+            json!({"email": "nope"}),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_code(&bad), "invalid_email");
+    assert_eq!(bad.body["error"]["details"]["field"], "email");
+
+    let no_email = env
+        .patch(
+            &format!("/api/v1/admin/users/{other_id}"),
+            json!({"email_verified": true}),
+        )
+        .await;
+    assert_eq!(no_email.status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_code(&no_email), "invalid_email");
+
+    let changed = env
+        .patch(
+            &format!("/api/v1/admin/users/{id}"),
+            json!({"email": "v2@example.com"}),
+        )
+        .await;
+    assert_eq!(changed.body["email"], "v2@example.com");
+    assert_eq!(changed.body["email_verified"], false);
+
+    let cleared = env
+        .patch(&format!("/api/v1/admin/users/{id}"), json!({"email": null}))
+        .await;
+    assert_eq!(cleared.status, StatusCode::OK);
+    assert!(cleared.body["email"].is_null());
+
+    // An absent email leaves it alone.
+    env.patch(
+        &format!("/api/v1/admin/users/{other_id}"),
+        json!({"email": "o@example.com"}),
+    )
+    .await;
+    let renamed = env
+        .patch(
+            &format!("/api/v1/admin/users/{other_id}"),
+            json!({"display_name": "Other"}),
+        )
+        .await;
+    assert_eq!(renamed.body["email"], "o@example.com");
+}

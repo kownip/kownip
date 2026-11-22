@@ -169,6 +169,7 @@ impl Store {
         for statement in [
             "DELETE FROM user_roles WHERE role_id = ?",
             "DELETE FROM access_grants WHERE principal_type = 'role' AND principal_id = ?",
+            "DELETE FROM oidc_client_roles WHERE role_id = ?",
         ] {
             tx.execute(tx.query(statement).bind(id.to_string())).await?;
         }

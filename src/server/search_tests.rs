@@ -194,6 +194,10 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         passkeys: passkeys_service,
         login_codes: login_codes_service,
         oidc: None,
+        oidc_clients: Arc::new(crate::accounts::oidc::clients::Clients::new(
+            db.db().clone(),
+            Arc::new(crate::timestamp::Timestamp::now),
+        )),
         db: db.db().clone(),
         users: Arc::clone(&users),
         auth: auth_service,

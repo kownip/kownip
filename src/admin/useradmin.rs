@@ -169,11 +169,12 @@ impl Handler {
         };
         let user = match self
             .users
-            .create(
+            .create_with_email(
                 &body.username,
                 &body.display_name,
                 &body.password,
                 body.is_admin,
+                body.email.as_deref(),
             )
             .await
         {
@@ -216,6 +217,8 @@ impl Handler {
                     display_name: body.display_name,
                     is_admin: body.is_admin,
                     disabled: body.disabled,
+                    email: body.email,
+                    email_verified: body.email_verified,
                     password: body.password,
                 },
             )
@@ -253,6 +256,10 @@ pub struct UserBody {
     pub created_at: Timestamp,
     /// When the account last changed.
     pub updated_at: Timestamp,
+    /// The email address, or null.
+    pub email: Option<String>,
+    /// Whether the email address is verified.
+    pub email_verified: bool,
     /// When the user last signed in, or null.
     pub last_seen_at: Option<Timestamp>,
     /// The roles the user holds.
@@ -274,6 +281,8 @@ fn user_body(
         disabled: user.disabled,
         created_at: user.created_at,
         updated_at: user.updated_at,
+        email: user.email.clone(),
+        email_verified: user.email_verified,
         last_seen_at: seen.get(&user.id).copied(),
         role_ids: or_empty(grants.user_roles.get(&user.id)),
         library_ids: or_empty(grants.user_libraries.get(&user.id)),
@@ -301,6 +310,8 @@ struct CreateRequest {
     password: String,
     #[serde(default)]
     is_admin: bool,
+    #[serde(default)]
+    email: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -308,7 +319,21 @@ struct PatchRequest {
     display_name: Option<String>,
     is_admin: Option<bool>,
     disabled: Option<bool>,
+    /// Absent leaves the email alone; null clears it.
+    #[serde(default, deserialize_with = "present")]
+    email: Option<Option<String>>,
+    email_verified: Option<bool>,
     password: Option<String>,
+}
+
+/// Reads a field that is present, null or a value into `Some(None)` or
+/// `Some(Some(v))`; an absent field stays `None` through `default`.
+fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 /// Turns a users error into its API error; anything else is internal. `id`
@@ -339,6 +364,16 @@ fn map_error(error: users::Error, id: Option<&str>) -> Failure {
         users::Error::InvalidUsername(_) => invalid("username", error.to_string()),
         users::Error::InvalidPassword(_) => invalid("password", error.to_string()),
         users::Error::InvalidDisplayName(_) => invalid("display_name", error.to_string()),
+        users::Error::InvalidEmail(_) => {
+            api::Invalid::new("email", api::Expected::String, api::Got::Invalid)
+                .error(api::ErrorCode::InvalidEmail, error.to_string())
+                .into()
+        }
+        users::Error::EmailTaken => api::conflict(
+            api::ErrorCode::EmailTaken,
+            "that email address is already in use",
+        )
+        .into(),
         _ => Failure::internal(error),
     }
 }

@@ -4716,6 +4716,7 @@ paths:
                 display_name: { type: string, description: "1-100 characters; defaults to the username." }
                 password: { type: string, format: password, description: "At least 12 characters." }
                 is_admin: { type: boolean, default: false }
+                email: { type: string, description: "Optional email address; trimmed, lowercased, at most 254 bytes. Starts unverified. Answers 409 `email_taken` when another user has it." }
       responses:
         "201":
           description: Created.
@@ -4999,6 +5000,12 @@ paths:
                 display_name: { type: string }
                 is_admin: { type: boolean }
                 disabled: { type: boolean }
+                email:
+                  type: [string, "null"]
+                  description: "A new email address, or null to clear it. A changed email becomes unverified unless the same request sets `email_verified`. Answers 400 `invalid_email` for a malformed address and 409 `email_taken` when another user has it."
+                email_verified:
+                  type: boolean
+                  description: "Marks the email verified. Answers 400 `invalid_email` when the user has no email."
                 password: { type: string, format: password, description: "Resets the password." }
       responses:
         "200":
@@ -5205,6 +5212,275 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/oidc/clients:
+    get:
+      operationId: listOIDCClients
+      summary: List OIDC clients
+      description: |
+        Apps that sign in through this server, ordered by name.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The clients.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/OIDCClient" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createOIDCClient
+      summary: Register an OIDC client
+      description: |
+        Registers an app that signs in through this server. A confidential client
+        (`is_public` false) gets its first secret, returned once in `secret` and never
+        again; a public client gets none (`secret` is null). Redirect URIs must be
+        https, http on localhost or a loopback address, a reverse-domain scheme for a
+        native app (such as `com.example.app:/callback`), or any http only when
+        `allow_http_redirects` is on. They are compared exactly. A public client
+        always requires PKCE. Empty `role_ids` means every user may sign in.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OIDCClientInput" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client, secret]
+                properties:
+                  client: { $ref: "#/components/schemas/OIDCClient" }
+                  secret: { type: [string, "null"], description: "The first secret, shown once." }
+        "400":
+          description: A client field is invalid (`invalid_client_field`); `error.details.field` names it and the message says why.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/oidc/clients/{id}:
+    get:
+      operationId: getOIDCClient
+      summary: An OIDC client
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The client.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OIDCClient"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: replaceOIDCClient
+      summary: Replace an OIDC client
+      description: |
+        Replaces every field. Changing a client to public deletes its secrets.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OIDCClientInput" }
+      responses:
+        "200":
+          description: The client now stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OIDCClient"
+        "400":
+          description: A client field is invalid (`invalid_client_field`); `error.details.field` names it and the message says why.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteOIDCClient
+      summary: Delete an OIDC client
+      description: |
+        Deletes the client and its secrets.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/oidc/clients/{id}/secrets:
+    get:
+      operationId: listOIDCClientSecrets
+      summary: List the secrets of a client
+      description: |
+        Never returns a secret itself, only its first characters (`prefix`).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The secrets, oldest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/OIDCClientSecret" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: createOIDCClientSecret
+      summary: Add a secret to a client
+      description: |
+        The secret is shown once in this response and cannot be read again. A client keeps at most 20 secrets (409 `too_many_secrets`); a public client has none (409 `client_is_public`).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/OIDCClientSecret"
+                  - type: object
+                    required: [secret]
+                    properties:
+                      secret: { type: string, description: "The secret, shown once." }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The client is public (`client_is_public`) or has the most secrets (`too_many_secrets`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/oidc/clients/{id}/secrets/{secret_id}:
+    delete:
+      operationId: deleteOIDCClientSecret
+      summary: Delete a client secret
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: secret_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/oidc/clients/{id}/preview/{user_id}:
+    get:
+      operationId: previewOIDCClaims
+      summary: Preview the claims a user would release to a client
+      description: |
+        Shows what the client would receive if the user signed in with the scopes
+        `openid profile email groups`. `allowed` is false when the user is disabled or
+        the client lists roles and the user holds none of them. The tokens are a
+        preview: they carry no `exp` or `iat`, and `iss` is null when this server is not
+        an OpenID Connect provider.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The preview.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowed, id_token, userinfo, access_token]
+                properties:
+                  allowed: { type: boolean }
+                  id_token: { type: object, additionalProperties: true }
+                  userinfo: { type: object, additionalProperties: true }
+                  access_token: { type: object, additionalProperties: true }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /video/{token}/{path}:
     get:
       operationId: getMedia
@@ -5386,7 +5662,8 @@ components:
     InvalidUser:
       description: |
         A field is invalid (`invalid_user`); `error.details.field` names it:
-        `username`, `password` or `display_name`. Malformed JSON is
+        `username`, `password` or `display_name`. An invalid email is
+        `invalid_email` with the field `email`. Malformed JSON is
         `invalid_json`.
       content:
         application/json:
@@ -5880,8 +6157,10 @@ components:
         - `invalid_after` (400): The `after` value is not a non-negative integer.
         - `invalid_client` (400): A field of the client info is too long.
         - `invalid_client_name` (400): The client name is too long.
+        - `invalid_client_field` (400): A client field is invalid; the message names it.
         - `invalid_collection_id` (400): The collection filter is too long.
         - `invalid_cursor` (400): The pagination cursor is malformed.
+        - `invalid_email` (400): The email address is not valid.
         - `invalid_format` (400): The custom format is invalid.
         - `invalid_genre` (400): The genre filter is too long.
         - `invalid_id` (400): The id in the body does not match the path.
@@ -5952,6 +6231,8 @@ components:
         - `unknown_preference` (404): No preference has that name.
         - `already_running` (409): The same job is already running.
         - `already_set_up` (409): An administrator already exists.
+        - `client_is_public` (409): A public client has no secrets.
+        - `email_taken` (409): Another user has this email address.
         - `format_name_taken` (409): Another custom format has that name.
         - `job_inactive` (409): The task's job was canceled or failed.
         - `last_admin` (409): The change would leave no enabled administrator.
@@ -5969,6 +6250,7 @@ components:
         - `passkeys_unavailable` (409): Passkeys need KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
         - `profile_name_taken` (409): Another profile has that name.
         - `role_name_taken` (409): Another role has that name.
+        - `too_many_secrets` (409): The client keeps the most secrets allowed.
         - `username_taken` (409): Another user has that username.
         - `user_in_room` (409): The user is already in a Lounge Room.
         - `body_too_large` (413): The request body is too large.
@@ -5992,8 +6274,10 @@ components:
         - invalid_after
         - invalid_client
         - invalid_client_name
+        - invalid_client_field
         - invalid_collection_id
         - invalid_cursor
+        - invalid_email
         - invalid_format
         - invalid_genre
         - invalid_id
@@ -6064,6 +6348,8 @@ components:
         - unknown_preference
         - already_running
         - already_set_up
+        - client_is_public
+        - email_taken
         - format_name_taken
         - job_inactive
         - last_admin
@@ -6081,6 +6367,7 @@ components:
         - passkeys_unavailable
         - profile_name_taken
         - role_name_taken
+        - too_many_secrets
         - username_taken
         - user_in_room
         - body_too_large
@@ -6116,7 +6403,7 @@ components:
         and `library_ids` are the direct grants: a role's libraries reach the
         user through the role, not here. A user with no role and no grant sees
         no library (default deny).
-      required: [id, username, display_name, is_admin, disabled, created_at, updated_at, last_seen_at, role_ids, library_ids]
+      required: [id, username, display_name, is_admin, disabled, created_at, updated_at, email, email_verified, last_seen_at, role_ids, library_ids]
       properties:
         id: { type: string }
         username: { type: string }
@@ -6125,9 +6412,66 @@ components:
         disabled: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        email: { type: [string, "null"], description: "The email address, or null. It goes into the `email` claim of OpenID Connect." }
+        email_verified: { type: boolean, description: "Whether an administrator marked the email verified." }
         last_seen_at: { type: [string, "null"], format: date-time }
         role_ids: { type: array, items: { type: string } }
         library_ids: { type: array, items: { type: string } }
+    OIDCClient:
+      type: object
+      description: |
+        An app that signs in through this server. Redirect URIs are compared
+        exactly. A public client always requires PKCE and has no secrets. Empty
+        `role_ids` means every user may use the client.
+      required: [id, name, redirect_uris, post_logout_redirect_uris, is_public, require_pkce, skip_consent, allow_http_redirects, access_token_ttl_s, refresh_token_ttl_s, role_ids, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        redirect_uris: { type: array, items: { type: string } }
+        post_logout_redirect_uris: { type: array, items: { type: string } }
+        is_public: { type: boolean }
+        require_pkce: { type: boolean }
+        skip_consent: { type: boolean }
+        allow_http_redirects: { type: boolean }
+        access_token_ttl_s: { type: integer }
+        refresh_token_ttl_s: { type: integer }
+        role_ids: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    OIDCClientInput:
+      type: object
+      description: |
+        Every field of a client. Redirect URIs (and post-logout redirect URIs)
+        must each be at most 2048 bytes, with no fragment and no user info, and
+        one of: https; http on `localhost`, `*.localhost` or a loopback
+        address; a reverse-domain scheme for a native app such as
+        `com.example.app:/callback`; or http on any host when
+        `allow_http_redirects` is true. Up to 20 each, no duplicates, and at
+        least one redirect URI. They are matched exactly. `is_public` true
+        forces `require_pkce` true. Each role in `role_ids` must exist; empty
+        means every user.
+      required: [name, redirect_uris]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        redirect_uris: { type: array, minItems: 1, maxItems: 20, items: { type: string } }
+        post_logout_redirect_uris: { type: array, maxItems: 20, items: { type: string }, default: [] }
+        is_public: { type: boolean, default: false }
+        require_pkce: { type: boolean, default: false }
+        skip_consent: { type: boolean, default: false }
+        allow_http_redirects: { type: boolean, default: false }
+        access_token_ttl_s: { type: integer, minimum: 60, maximum: 86400, default: 3600 }
+        refresh_token_ttl_s: { type: integer, minimum: 3600, maximum: 31536000, default: 2592000 }
+        role_ids: { type: array, items: { type: string }, default: [] }
+    OIDCClientSecret:
+      type: object
+      description: A client secret as listed. The secret text is shown once, when it is created, and is never returned again.
+      required: [id, prefix, created_at, last_used_at]
+      properties:
+        id: { type: string }
+        prefix: { type: string, description: "The first four characters of the secret, to tell secrets apart." }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
     Role:
       type: object
       description: |

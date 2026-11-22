@@ -55,6 +55,8 @@ pub struct Deps {
     pub login_codes: Arc<crate::accounts::logincodes::Service>,
     /// The OpenID Connect provider; set only when the public URL allows it.
     pub oidc: Option<Arc<crate::accounts::oidc::Provider>>,
+    /// The OpenID Connect clients; always available.
+    pub oidc_clients: Arc<crate::accounts::oidc::clients::Clients>,
     /// The preferences handler.
     pub preferences: Arc<preferences::Handler>,
     /// The catalog store.
@@ -1019,6 +1021,10 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         passkeys: passkeys_service,
         login_codes: login_codes_service,
         oidc,
+        oidc_clients: Arc::new(crate::accounts::oidc::clients::Clients::new(
+            app.db.clone(),
+            Arc::new(Timestamp::now),
+        )),
         preferences: Arc::new(crate::accounts::preferences::Handler::new(
             (*app.preferences).clone(),
         )),
@@ -1805,6 +1811,8 @@ mod app_tests_lounge;
 mod app_tests_lounge_api;
 #[cfg(test)]
 mod app_tests_lounge_socket;
+#[cfg(test)]
+mod app_tests_oidc;
 #[cfg(test)]
 mod app_tests_online;
 #[cfg(test)]

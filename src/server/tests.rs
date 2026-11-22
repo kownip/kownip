@@ -511,6 +511,10 @@ async fn test_deps() -> DepsFixture {
         passkeys: passkeys_service,
         login_codes: login_codes_service,
         oidc: None,
+        oidc_clients: Arc::new(crate::accounts::oidc::clients::Clients::new(
+            db.db().clone(),
+            Arc::new(Timestamp::now),
+        )),
         playback: Some(playback),
         progress: Some(progress),
         activity: Some(activity),
@@ -646,6 +650,10 @@ pub(super) async fn test_server_with_oidc(
         passkeys: passkeys_service,
         login_codes: login_codes_service,
         oidc,
+        oidc_clients: Arc::new(crate::accounts::oidc::clients::Clients::new(
+            db.db().clone(),
+            Arc::new(Timestamp::now),
+        )),
         db: db.db().clone(),
         users: Arc::clone(&users),
         auth: auth_service,

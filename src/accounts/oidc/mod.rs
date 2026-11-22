@@ -1,7 +1,9 @@
 //! The OpenID Connect provider: other apps sign users in through moss. This
-//! module holds the signing keys, the JWT signer and verifier, and the
+//! module holds the client registry, the claims a user releases, the signing keys, the JWT signer and verifier, and the
 //! discovery document. It exists only when the public URL allows it.
 
+pub mod claims;
+pub mod clients;
 pub mod discovery;
 pub mod jwt;
 pub mod keys;
