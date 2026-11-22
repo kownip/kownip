@@ -158,6 +158,44 @@ const MAX_PARSED_KEY_LEN: usize = 256;
 /// The base64 alphabet of a PHC string: standard, no padding.
 const PHC_B64: GeneralPurpose = STANDARD_NO_PAD;
 
+/// How many password hashes may run at once. Each one takes
+/// [`ARGON_MEMORY`] KiB and about a tenth of a second of one core.
+fn hash_slots() -> &'static tokio::sync::Semaphore {
+    static SLOTS: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    SLOTS.get_or_init(|| {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        tokio::sync::Semaphore::new(cores.clamp(1, 4))
+    })
+}
+
+/// Runs `work` (a password hash) on a blocking thread, when one of the
+/// [`hash_slots`] is free. A hash on an async worker thread would stall every
+/// request that thread serves, and a burst of sign-ins would stall them all.
+async fn off_runtime<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+    let _slot = hash_slots()
+        .acquire()
+        .await
+        .map_err(|e| Error::Message(format!("password hash: {e}")))?;
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| Error::Message(format!("password hash: {e}")))
+}
+
+/// [`hash_password`] on a blocking thread.
+async fn hash_password_off_runtime(password: &str) -> Result<String> {
+    let password = password.to_string();
+    off_runtime(move || hash_password(&password)).await?
+}
+
+/// [`verify_password`] on a blocking thread. A failure to run it is a
+/// mismatch.
+async fn verify_password_off_runtime(hash: String, password: &str) -> bool {
+    let password = password.to_string();
+    off_runtime(move || verify_password(&hash, &password))
+        .await
+        .unwrap_or(false)
+}
+
 /// Returns a PHC-formatted argon2id hash of `password`.
 pub fn hash_password(password: &str) -> Result<String> {
     let mut salt = [0u8; ARGON_SALT_LEN];
@@ -754,7 +792,7 @@ impl Service {
         if !display_name.is_empty() {
             validate_display_name(display_name)?;
         }
-        let hash = hash_password(password)?;
+        let hash = hash_password_off_runtime(password).await?;
         let id = new_id(USER_ID_BYTES)?;
         let display_name = if display_name.is_empty() {
             username.to_string()
@@ -852,7 +890,7 @@ impl Service {
         let mut revoke =
             update.disabled == Some(true) || (update.is_admin == Some(false) && user.is_admin);
         if let Some(password) = &update.password {
-            let hash = hash_password(password)?;
+            let hash = hash_password_off_runtime(password).await?;
             self.store.set_password_hash(id, &hash).await?;
             revoke = true;
         }
@@ -872,7 +910,7 @@ impl Service {
         keep_session_id: &str,
     ) -> Result<()> {
         validate_password(password)?;
-        let hash = hash_password(password)?;
+        let hash = hash_password_off_runtime(password).await?;
         self.store.set_password_hash(id, &hash).await?;
         let result = self
             .store
@@ -885,7 +923,7 @@ impl Service {
     /// Validates `password` and replaces the stored hash of `id`.
     pub async fn set_password(&self, id: &str, password: &str) -> Result<()> {
         validate_password(password)?;
-        let hash = hash_password(password)?;
+        let hash = hash_password_off_runtime(password).await?;
         let result = self.store.set_password_hash(id, &hash).await;
         self.evict_user(id);
         result
@@ -912,7 +950,7 @@ impl Service {
         let user = match self.store.user_by_username(username).await {
             Ok(user) => user,
             Err(Error::NotFound) => {
-                self.spend_dummy_hash(password);
+                self.spend_dummy_hash(password).await;
                 return Err(Error::InvalidCredentials);
             }
             Err(e) => return Err(e),
@@ -920,12 +958,14 @@ impl Service {
         let hash = match self.store.password_hash(&user.id).await {
             Ok(hash) => hash,
             Err(Error::NotFound) => {
-                self.spend_dummy_hash(password);
+                self.spend_dummy_hash(password).await;
                 return Err(Error::InvalidCredentials);
             }
             Err(e) => return Err(e),
         };
-        if password.len() > MAX_PASSWORD_BYTES || !verify_password(&hash, password) || user.disabled
+        if password.len() > MAX_PASSWORD_BYTES
+            || !verify_password_off_runtime(hash, password).await
+            || user.disabled
         {
             return Err(Error::InvalidCredentials);
         }
@@ -934,8 +974,8 @@ impl Service {
 
     /// Runs one hash verification that decides nothing, so a caller cannot time
     /// an unknown user against a known one.
-    fn spend_dummy_hash(&self, password: &str) {
-        let _ = verify_password(&self.dummy_hash, password);
+    async fn spend_dummy_hash(&self, password: &str) {
+        let _ = verify_password_off_runtime(self.dummy_hash.clone(), password).await;
     }
 
     /// Issues a token for `user_id` that expires after `ttl`. Only the token's

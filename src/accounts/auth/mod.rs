@@ -95,7 +95,11 @@ pub struct Authenticated {
 pub struct Service {
     users: std::sync::Arc<users::Service>,
     cfg: Config,
+    /// Failures per account: per username, or per username and address for a
+    /// sign-in from a non-loopback address.
     limiter: Limiter,
+    /// Failures per address, across every username.
+    addresses: Limiter,
     setup_mu: tokio::sync::Mutex<()>,
 }
 
@@ -109,10 +113,12 @@ impl Service {
             cfg.max_age = config::DEFAULT_AUTH_SESSION_MAX_AGE;
         }
         let limiter = Limiter::new(cfg.now.clone());
+        let addresses = Limiter::with_free_failures(cfg.now.clone(), ADDRESS_FREE_FAILURES);
         Service {
             users,
             cfg,
             limiter,
+            addresses,
             setup_mu: tokio::sync::Mutex::new(()),
         }
     }
@@ -129,21 +135,50 @@ impl Service {
 
     /// Checks a username and password and issues a session. A locked username is
     /// refused before the password is checked, so the wait applies even to the
-    /// right password.
+    /// right password. It is [`Service::login_from`] with no known address.
     pub async fn login(&self, username: &str, password: &str) -> Result<LoginResult> {
-        if let Some(retry_after) = self.limiter.blocked(username) {
+        self.login_from(username, password, None).await
+    }
+
+    /// [`Service::login`] from the client address `peer`.
+    ///
+    /// From a non-loopback address, failures count against the username on that
+    /// address, so a stranger cannot lock an account for everyone, and against
+    /// the address across all usernames, so one client cannot try many names.
+    /// From a loopback address or an unknown one, failures count against the
+    /// username alone: behind a reverse proxy on the same host every client
+    /// looks like loopback, and one shared address must not lock everyone out.
+    pub async fn login_from(
+        &self,
+        username: &str,
+        password: &str,
+        peer: Option<std::net::IpAddr>,
+    ) -> Result<LoginResult> {
+        let address = peer.filter(|ip| !is_loopback_ip(*ip)).map(address_key);
+        let account = match &address {
+            Some(address) => format!("{username}@{address}"),
+            None => username.to_string(),
+        };
+        let account_wait = self.limiter.blocked(&account);
+        let address_wait = address.as_deref().and_then(|a| self.addresses.blocked(a));
+        if let Some(retry_after) = account_wait.max(address_wait) {
             return Err(Error::TooManyAttempts(retry_after));
         }
         let user = match self.users.verify(username, password).await {
             Ok(user) => user,
             Err(e) => {
                 if matches!(e, users::Error::InvalidCredentials) {
-                    self.limiter.fail(username);
+                    self.limiter.fail(&account);
+                    if let Some(address) = &address {
+                        self.addresses.fail(address);
+                    }
                 }
                 return Err(e.into());
             }
         };
-        self.limiter.reset(username);
+        // Only the account starts clean: a client that knows one password must
+        // not clear its address count by signing in between guesses.
+        self.limiter.reset(&account);
         self.issue(&user).await
     }
 
@@ -268,19 +303,24 @@ impl Service {
 
 /// How many consecutive failures a username gets before the limiter blocks it.
 const FREE_FAILURES: i64 = 10;
+/// How many failures one address gets, across every username, before the
+/// address limiter blocks it.
+const ADDRESS_FREE_FAILURES: i64 = 30;
 /// The first block, doubled for every failure after it.
 const BASE_LOCK_MS: i64 = MINUTE.0 / 1_000_000;
 /// The cap on the doubling.
 const MAX_LOCK_MS: i64 = 15 * MINUTE.0 / 1_000_000;
 /// The bound on the memory the limiter may use.
 const MAX_ENTRIES: usize = 10_000;
-/// How long an idle entry is kept before it is pruned.
+/// How long an idle entry is kept before it is pruned. A new failure after
+/// this long, with no lock in force, starts the count again.
 const STALE_AFTER_MS: i64 = 60 * MINUTE.0 / 1_000_000;
 
 /// Slows repeated failed sign-ins per username, in memory. State is lost on
 /// restart.
 pub struct Limiter {
     now: users::Clock,
+    free_failures: i64,
     entries: Mutex<std::collections::HashMap<String, Entry>>,
 }
 
@@ -292,10 +332,17 @@ struct Entry {
 }
 
 impl Limiter {
-    /// A limiter that reads the clock through `now`.
+    /// A limiter that reads the clock through `now` and blocks a key after
+    /// [`FREE_FAILURES`] failures.
     pub fn new(now: users::Clock) -> Limiter {
+        Limiter::with_free_failures(now, FREE_FAILURES)
+    }
+
+    /// A limiter that blocks a key after `free_failures` failures.
+    pub fn with_free_failures(now: users::Clock, free_failures: i64) -> Limiter {
         Limiter {
             now,
+            free_failures,
             entries: Mutex::new(std::collections::HashMap::new()),
         }
     }
@@ -326,10 +373,13 @@ impl Limiter {
         let mut entries = self.entries();
         let entry = entries.entry(key).or_default();
         let now = (self.now)();
+        if now.since_ms(entry.last_fail) > STALE_AFTER_MS && now >= entry.locked_until {
+            *entry = Entry::default();
+        }
         entry.failures += 1;
         entry.last_fail = now;
-        if entry.failures >= FREE_FAILURES {
-            entry.locked_until = Timestamp(now.0 + lock_for(entry.failures - FREE_FAILURES));
+        if entry.failures >= self.free_failures {
+            entry.locked_until = Timestamp(now.0 + lock_for(entry.failures - self.free_failures));
         }
         if entries.len() > MAX_ENTRIES {
             let entries = std::mem::take(&mut *entries);
@@ -347,6 +397,32 @@ impl Limiter {
     /// Forgets the failures of `username`, so a success starts it clean.
     pub fn reset(&self, username: &str) {
         self.entries().remove(&username.to_lowercase());
+    }
+}
+
+/// Whether `ip` is a loopback address, an IPv4-mapped one included.
+fn is_loopback_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback(),
+        std::net::IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map_or(v6.is_loopback(), |v4| v4.is_loopback()),
+    }
+}
+
+/// The limiter key of a client address. An IPv6 client is keyed by its /64,
+/// the block one host is normally given, so it cannot step around the limit by
+/// changing the low bits.
+fn address_key(ip: std::net::IpAddr) -> String {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.to_string(),
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => {
+                let s = v6.segments();
+                format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+            }
+        },
     }
 }
 
