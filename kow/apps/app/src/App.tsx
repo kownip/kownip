@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { HashRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
-import { AuthPending, AuthProvider, Backdrop, Login, RequireAuth, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks } from '@kow/shared'
+import { AuthPending, AuthProvider, Backdrop, ErrorBoundary, Login, RequireAuth, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks } from '@kow/shared'
 import { AppLayout } from './AppShell'
 import { HomePage } from './home/HomePage'
 import { PreferencesPage } from './preferences/PreferencesPage'
@@ -111,6 +111,8 @@ export function AppRoutes() {
   return (
     <>
     <Backdrop />
+    {/* A render error on one screen shows the error panel there; going to another route clears it. */}
+    <ErrorBoundary resetKey={pathname}>
     <Routes>
       <Route path="login" element={<Login home="/" setupPath="/admin/setup" />} />
       <Route path="admin/*" element={<AdminEntry />} />
@@ -127,6 +129,7 @@ export function AppRoutes() {
       <Route path="watch/:id" element={<RequireAuth><div /></RequireAuth>} />
       <Route path="*" element={<RequireAuth><ToastProvider><HomePage chrome={tokensChrome} /></ToastProvider></RequireAuth>} />
     </Routes>
+    </ErrorBoundary>
     </>
   )
 }

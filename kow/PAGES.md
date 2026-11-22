@@ -282,7 +282,11 @@ people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
 
 - A page that cannot load shows `ErrorPanel` (`@kow/shared`) with the react-query `error`, a title such as
   "Couldn't load the jobs", and `onRetry`. It shows moss's message (or "Can't reach the server" for a network
-  failure), Retry and Details. An admin also sees the code and the request id.
+  failure, or "The server did not answer in time" after the request timeout), Retry and Details. An admin also
+  sees the code and the request id. `retryLabel` and `message` change the button label and the shown text.
+- A render error does not leave a blank page. `ErrorBoundary` (`@kow/shared`) wraps the app and the routes, and
+  shows `CrashPanel`: "This screen stopped working" with Reload and Details. The route boundary clears when the
+  route changes. A page needs no boundary of its own.
 - A failed action shows `useErrorToast()(err, "Couldn't save …")`: a toast with a "Details" button. The toast
   stays while the pointer or focus is on it.
 - Details opens `ErrorDialog`: code, status, request id (click to copy), time, "View report" (a preview with

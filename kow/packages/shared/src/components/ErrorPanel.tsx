@@ -10,11 +10,15 @@ export interface ErrorPanelProps {
   title: string
   /** Loads again; leave out when there is nothing to retry. */
   onRetry?: () => void
+  /** The label of the retry button. Default "Retry". */
+  retryLabel?: string
+  /** Text to show instead of the error's own message. Details still shows the error's message. */
+  message?: string
 }
 
 /** What a page shows when it cannot load: the message, Retry and Details. An admin also sees the code and the
     request id; for others they are behind Details. */
-export function ErrorPanel({ error, title, onRetry }: ErrorPanelProps) {
+export function ErrorPanel({ error, title, onRetry, retryLabel = 'Retry', message }: ErrorPanelProps) {
   const described = describeError(error, title)
   const details = useErrorDetails()
   const { state } = useAuth()
@@ -22,7 +26,7 @@ export function ErrorPanel({ error, title, onRetry }: ErrorPanelProps) {
   return (
     <div className="error-panel" role="alert">
       <p className="error-panel-title">{described.title}</p>
-      <p className="error-panel-message">{described.message}</p>
+      <p className="error-panel-message">{message ?? described.message}</p>
       {admin && (described.code || described.requestId) && (
         <p className="error-panel-facts">
           {described.code && <code>{described.code}</code>}
@@ -32,7 +36,7 @@ export function ErrorPanel({ error, title, onRetry }: ErrorPanelProps) {
       <div className="error-panel-actions">
         {onRetry && (
           <button type="button" className="btn" onClick={onRetry}>
-            Retry
+            {retryLabel}
           </button>
         )}
         <button type="button" className="btn" onClick={() => details(described)}>
