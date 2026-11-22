@@ -100,30 +100,14 @@ metadata provider; only `name`, `scan_interval_s` and `auto_metadata` can be pat
 
 Plan: `../moss/docs/lounge-rooms.md` (local only). L1 to L9 are merged. One part of the L8 gate is still open.
 
-- [ ] **L8 (rest). Safari and iOS Safari matrix.** Already done: Chrome and Firefox guests (sync median 10 to 33 ms,
-  no re-land), a hidden Chrome tab, blocked autoplay, and a throttled guest (8 Mbps: the room waits for the first two
-  stalls, then the guest catches up alone). Automated Safari reported its window as hidden because the screen was
-  locked. In that state it drifted about 200 ms and was not stable. Results: `/tmp/lounge-e2e/matrix.json`.
-  Gate: with the screen unlocked, a Chrome host and a Safari guest in a visible window, 3 fresh rooms. The sync
-  median is 40 ms or less over 20 s from Play. Pause, seek, host-only controls, and leave and rejoin all pass. On a
-  real iPhone (iOS Safari), join by code, then play, pause and seek follow the host, and "Tap to unmute" works.
-  Record the numbers here or in the plan, then delete this item.
-- [ ] **L10. Lounge Rooms browser suite** (`e2e/`, Playwright, `npm run e2e`; not part of `npm test`). Replaces the
-  throwaway scripts in `/tmp/lounge-e2e`. A setup script starts moss with throwaway data (like `./dev clean`) and kow
-  dev on free ports, and creates the test users through the admin API. Two browser contexts per test (host and
-  guest), positions read through `timelineOffsetMs`. Cases: start a room and join by code (the player opens); join
-  from the room list; sync (median |host−guest| ≤ 40 ms over 20 s); pause; seek; host-only controls and settings
-  apply; leave and rejoin (one strip entry per user); the resume card after a reload; the late-joiner prompt; blocked
-  autoplay (Chrome); a hidden guest tab; no sideways overflow at 390 px on home, title, join and player pages.
-  Projects: Chromium for all cases, Firefox for the sync cases. Gate: `npm run e2e` passes 3 runs in a row on macOS;
-  each case fails when its fix is reverted (spot check: the join-by-code fix `bbbcd9a` and the flat `set_settings`
-  fix); README section on how to run it; lint and typecheck.
-- [ ] **L12. Lounge gaps found by the audit (kow part).** Plan 5.4 pieces that are not built: the Up Next prompt in
-  the prompt slot (countdown, Play now = `next_now`, Cancel = `cancel_next`, under the control policy); End room for
-  the host in the widget (confirm; not for the acting host); uninvite in the invite view; "Catching up on your own"
-  with Rejoin (`rejoin_gate`); the host's Leave confirmation names the new host; a controller test for a room that
-  pauses during a landing. Gate: component and controller tests, `wire-examples.json` re-copied from moss, lint,
-  typecheck, a browser check at 390 px and desktop.
+- [ ] **L8 (rest). Safari and iOS Safari matrix.** Done: Chrome and Firefox guests, a hidden tab, blocked autoplay,
+  a throttled guest, the browser suite (`npm run e2e`). Safari (macOS, visible): join, pause, seek, host-only and
+  rejoin pass; sync fails with a steady offset of 53 to 251 ms. iOS 27.2 Simulator: join, play, pause and seek pass
+  (load-before-play fix); a steady start offset of about 110 ms; "Tap to unmute" shows but the tap is unverified
+  because the Mac's audio output hung. Both offsets are on native HLS: find why the driver's start correction does
+  not remove them. Evidence: `/tmp/lounge-e2e/matrix.json` (`l8_safari`, `l19_ios`). Gate: with working audio and an
+  unlocked screen, Chrome host + Safari guest, 3 fresh rooms, median ≤ 40 ms; iOS guest median ≤ 40 ms and the
+  unmute tap works; `npm run e2e` passes without `E2E_NO_AUDIO`. Record the numbers, then delete this item.
 - [ ] **Safari refuses 4K HDR10 HEVC remux** (found 2026-11-21 in the Lounge Safari runs; not Lounge code). kow's
   capability probe (`apps/app/src/title/capabilities.ts`) asks for `hvc1.1.6.L93.B0` (Main, SDR, 1080p), so moss serves
   the 4K PQ Main 10 remux (`CODECS="hvc1.2.4.H150.90,ec-3"`, `VIDEO-RANGE=PQ`), and Safari 27 fails at the master
