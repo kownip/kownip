@@ -53,7 +53,7 @@ impl FakeItems {
                 },
             );
         }
-        for id in ["e1", "e2", "e3"] {
+        for (number, id) in (1..).zip(["e1", "e2", "e3"]) {
             items.episodes.lock().expect("episodes").insert(
                 id.to_string(),
                 Summary {
@@ -61,6 +61,8 @@ impl FakeItems {
                     series_id: "s1".to_string(),
                     title: "The Show".to_string(),
                     year: 2010,
+                    season_number: 1,
+                    episode_number: number,
                 },
             );
         }

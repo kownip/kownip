@@ -20,6 +20,10 @@ pub struct Summary {
     pub title: String,
     /// The card's year.
     pub year: i64,
+    /// The episode's season number; 0 for movies.
+    pub season_number: i64,
+    /// The episode number within its season; 0 for movies.
+    pub episode_number: i64,
 }
 
 /// The catalog view the progress handler needs. It is deliberately
@@ -90,11 +94,14 @@ impl Items for CatalogItems {
             KIND_EPISODE => {
                 let episode = self.store.get_episode(id).await?;
                 let series = self.store.get_series(&episode.series_id).await?;
+                let season = self.store.get_season(&episode.season_id).await?;
                 Ok(Summary {
                     id: episode.id,
                     series_id: series.id,
                     title: series.title,
                     year: series.year,
+                    season_number: season.number,
+                    episode_number: episode.number,
                 })
             }
             _ => Err(catalog::Error::Message(format!(

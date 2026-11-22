@@ -413,6 +413,14 @@ fn state_from(entry: &super::Entry) -> StateResponse {
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct ContinueItem {
     item_id: String,
+    /// `movie` or `episode`, so a client knows which catalog route to call.
+    kind: String,
+    /// The episode's series; `None` for movies.
+    series_id: Option<String>,
+    /// The episode's season number; `None` for movies.
+    season_number: Option<i64>,
+    /// The episode number within its season; `None` for movies.
+    episode_number: Option<i64>,
     title: String,
     year: i64,
     position_ms: i64,
@@ -428,8 +436,13 @@ fn continue_item(
     summary: &Summary,
     next: Option<NextEpisode>,
 ) -> ContinueItem {
+    let episode = entry.owner_kind == KIND_EPISODE;
     ContinueItem {
         item_id: entry.owner_id.clone(),
+        kind: entry.owner_kind.clone(),
+        series_id: episode.then(|| summary.series_id.clone()),
+        season_number: episode.then_some(summary.season_number),
+        episode_number: episode.then_some(summary.episode_number),
         title: summary.title.clone(),
         year: summary.year,
         position_ms: entry.position_ms,

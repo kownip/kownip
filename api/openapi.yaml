@@ -7346,10 +7346,40 @@ components:
           description: Overrides the 90% rule.
     ContinueItem:
       type: object
-      required: [item_id, title, year, position_ms, duration_ms, updated_at, next_episode]
+      description: |
+        One card of `listContinueWatching`. `kind` names the catalog route for
+        `item_id`; the episode fields are null for movies, so a client can draw
+        the card without calling `getEpisode`.
+      required:
+        - item_id
+        - kind
+        - series_id
+        - season_number
+        - episode_number
+        - title
+        - year
+        - position_ms
+        - duration_ms
+        - updated_at
+        - next_episode
       properties:
         item_id: { type: string }
-        title: { type: string }
+        kind:
+          description: Which catalog route `item_id` belongs to (`getMovie` or `getEpisode`).
+          type: string
+          enum: [movie, episode]
+        series_id:
+          description: The episode's series. Null for movies.
+          type: [string, "null"]
+        season_number:
+          description: The episode's season number (0 for specials). Null for movies.
+          type: [integer, "null"]
+        episode_number:
+          description: The episode number within its season. Null for movies.
+          type: [integer, "null"]
+        title:
+          description: The movie title, or the series title for an episode.
+          type: string
         year: { type: integer }
         position_ms: { type: integer, format: int64 }
         duration_ms: { type: integer, format: int64 }

@@ -226,6 +226,10 @@ async fn continue_watching() {
     let items = got["items"].as_array().expect("items");
     assert_eq!(items.len(), 1, "{items:?}");
     assert_eq!(items[0]["item_id"], "m1");
+    assert_eq!(items[0]["kind"], "movie");
+    assert_eq!(items[0]["series_id"], Value::Null);
+    assert_eq!(items[0]["season_number"], Value::Null);
+    assert_eq!(items[0]["episode_number"], Value::Null);
     assert_eq!(items[0]["title"], "First");
 
     let (status, raw) = env
@@ -345,6 +349,12 @@ async fn continue_watching_with_episodes() {
     }
     assert_eq!(items[0]["title"], "The Show");
     assert_eq!(items[0]["year"], 2010);
+    assert_eq!(items[0]["kind"], "episode");
+    assert_eq!(items[0]["series_id"], "s1");
+    assert_eq!(items[0]["season_number"], 1);
+    assert_eq!(items[0]["episode_number"], 2);
+    assert_eq!(items[1]["kind"], "movie");
+    assert_eq!(items[1]["series_id"], Value::Null);
     assert_eq!(items[0]["next_episode"], Value::Null);
     assert_eq!(items[1]["next_episode"], Value::Null);
     assert!(
@@ -362,6 +372,7 @@ async fn continue_watching_groups_series_before_limit() {
             series_id: "s2".to_string(),
             title: "The Show".to_string(),
             year: 2010,
+            ..Default::default()
         });
     for id in ["other", "e2", "e1"] {
         env.upsert(Entry {
