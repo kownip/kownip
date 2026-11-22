@@ -8,6 +8,7 @@ pub mod discovery;
 pub mod flow;
 pub mod jwt;
 pub mod keys;
+pub mod tokens;
 
 use std::path::Path;
 

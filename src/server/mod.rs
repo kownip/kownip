@@ -10,6 +10,7 @@
 mod login_codes;
 mod oidc;
 mod oidc_flow;
+mod oidc_token;
 pub mod openapi;
 mod passkeys;
 pub mod playback;
@@ -1823,6 +1824,8 @@ mod login_codes_tests;
 mod oidc_flow_tests;
 #[cfg(test)]
 mod oidc_tests;
+#[cfg(test)]
+mod oidc_token_tests;
 #[cfg(test)]
 mod passkeys_tests;
 #[cfg(test)]

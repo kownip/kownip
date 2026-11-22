@@ -850,3 +850,149 @@ async fn redirects_carry_state_and_issuer() {
     let names: Vec<&str> = err.params.iter().map(|(k, _)| k.as_str()).collect();
     assert_eq!(names, ["error", "error_description", "iss"]);
 }
+
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+
+fn invalid_grant<T: std::fmt::Debug>(result: Result<T, GrantError>) {
+    assert!(
+        matches!(result, Err(GrantError::InvalidGrant(_))),
+        "{result:?}"
+    );
+}
+
+/// A code for a new user, with the given PKCE challenge.
+async fn code_for(h: &Harness, client: &Client, challenge: Option<&str>) -> (String, String) {
+    let user = h.user("alice").await;
+    let code = h
+        .flow
+        .issue_code(
+            client,
+            &user.id,
+            CB,
+            "openid profile",
+            Some("nonce1"),
+            challenge,
+            Timestamp(START - 5000),
+        )
+        .await
+        .expect("issue");
+    (code, user.id)
+}
+
+#[tokio::test]
+async fn redeem_returns_the_grant_once() {
+    let h = Harness::new().await;
+    let client = h.client(true).await;
+    let (code, user_id) = code_for(&h, &client, None).await;
+    let redeemed = h
+        .flow
+        .redeem_code(&code, &client.id, Some(CB), None)
+        .await
+        .expect("redeem");
+    assert_eq!(
+        redeemed,
+        Redeemed {
+            user_id,
+            scope: "openid profile".to_string(),
+            nonce: Some("nonce1".to_string()),
+            auth_time: Timestamp(START - 5000),
+        }
+    );
+    invalid_grant(h.flow.redeem_code(&code, &client.id, Some(CB), None).await);
+}
+
+#[tokio::test]
+async fn redeem_refuses_bad_codes() {
+    let h = Harness::new().await;
+    let client = h.client(true).await;
+    invalid_grant(h.flow.redeem_code("", &client.id, Some(CB), None).await);
+    invalid_grant(
+        h.flow
+            .redeem_code(&"a".repeat(129), &client.id, Some(CB), None)
+            .await,
+    );
+    invalid_grant(h.flow.redeem_code("nope", &client.id, Some(CB), None).await);
+}
+
+#[tokio::test]
+async fn redeem_refuses_another_client() {
+    let h = Harness::new().await;
+    let client = h.client(true).await;
+    let (code, _) = code_for(&h, &client, None).await;
+    invalid_grant(h.flow.redeem_code(&code, "other", Some(CB), None).await);
+    // The failed attempt used the code up.
+    invalid_grant(h.flow.redeem_code(&code, &client.id, Some(CB), None).await);
+}
+
+#[tokio::test]
+async fn redeem_needs_the_same_redirect_uri() {
+    let h = Harness::new().await;
+    let client = h.client(true).await;
+    let (missing, _) = code_for(&h, &client, None).await;
+    invalid_grant(h.flow.redeem_code(&missing, &client.id, None, None).await);
+    let user = h.user("bob").await;
+    let other = h
+        .flow
+        .issue_code(&client, &user.id, CB, "openid", None, None, h.now())
+        .await
+        .unwrap();
+    invalid_grant(
+        h.flow
+            .redeem_code(
+                &other,
+                &client.id,
+                Some("https://app.example.com/cb/"),
+                None,
+            )
+            .await,
+    );
+}
+
+#[tokio::test]
+async fn redeem_checks_pkce() {
+    let h = Harness::new().await;
+    let client = h.client(true).await;
+    let user = h.user("alice").await;
+    let issue = |challenge: Option<&'static str>| {
+        h.flow
+            .issue_code(&client, &user.id, CB, "openid", None, challenge, h.now())
+    };
+    let ok = issue(Some(CHALLENGE)).await.unwrap();
+    h.flow
+        .redeem_code(&ok, &client.id, Some(CB), Some(VERIFIER))
+        .await
+        .expect("right verifier");
+    let wrong = issue(Some(CHALLENGE)).await.unwrap();
+    invalid_grant(
+        h.flow
+            .redeem_code(&wrong, &client.id, Some(CB), Some(&"a".repeat(43)))
+            .await,
+    );
+    let missing = issue(Some(CHALLENGE)).await.unwrap();
+    invalid_grant(
+        h.flow
+            .redeem_code(&missing, &client.id, Some(CB), None)
+            .await,
+    );
+    let short = issue(Some(CHALLENGE)).await.unwrap();
+    invalid_grant(
+        h.flow
+            .redeem_code(&short, &client.id, Some(CB), Some("short"))
+            .await,
+    );
+    let none_stored = issue(None).await.unwrap();
+    invalid_grant(
+        h.flow
+            .redeem_code(&none_stored, &client.id, Some(CB), Some(VERIFIER))
+            .await,
+    );
+}
+
+#[tokio::test]
+async fn redeem_refuses_an_expired_code() {
+    let h = Harness::new().await;
+    let client = h.client(true).await;
+    let (code, _) = code_for(&h, &client, None).await;
+    h.advance_ms(CODE_TTL_MS);
+    invalid_grant(h.flow.redeem_code(&code, &client.id, Some(CB), None).await);
+}

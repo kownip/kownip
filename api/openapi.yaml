@@ -5294,6 +5294,162 @@ paths:
               schema: { type: string, example: "no-store" }
         "404":
           $ref: "#/components/responses/NotFound"
+  /oidc/token:
+    post:
+      operationId: oidcToken
+      summary: Exchange an authorization code for tokens
+      description: |
+        The token endpoint of the authorization code flow (RFC 6749 4.1.3). The
+        body is `application/x-www-form-urlencoded`; a parameter given more than
+        once is refused (`invalid_request`). Only `grant_type=authorization_code`
+        is supported for now; any other value, `refresh_token` included, is
+        `unsupported_grant_type`. No refresh token is issued yet.
+
+        `security` is empty because the client authenticates itself here, not
+        with a user token. A confidential client sends its secret either as
+        `Authorization: Basic base64(client_id:client_secret)` (each half
+        form-urlencoded first) or as `client_id` and `client_secret` in the
+        body, never both (`invalid_request`). A public client sends `client_id`
+        only and must NOT send a secret. A Basic `client_id` must equal a body
+        `client_id`. An unknown client, a wrong or missing secret, or a secret
+        sent by a public client is `invalid_client` (401, with
+        `WWW-Authenticate: Basic realm="kownip"` when Basic was used).
+
+        `code` and `redirect_uri` (the same as in the authorize request) are
+        required. `code_verifier` is required when the authorize request had a
+        `code_challenge`, and refused when it had none. A code works once and for
+        5 minutes; a wrong, used, expired or other client's code, a wrong
+        redirect URI or verifier, and a user who is disabled or no longer
+        allowed are all `invalid_grant`. Errors are JSON `error` and
+        `error_description` with status 400, except `invalid_client` (401). Every
+        answer carries `Cache-Control: no-store` and `Pragma: no-cache`. Answers
+        404 `not_found` when the server is not an OpenID Connect provider.
+
+        The access token is a JWT (RFC 9068, header `typ` `at+jwt`) that works
+        for the client's `access_token_ttl_s`. The ID token works for 1 hour and
+        carries `nonce` (when the request had one), `auth_time` and `at_hash`.
+      tags: [oidc-provider]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type]
+              properties:
+                grant_type: { type: string, enum: [authorization_code] }
+                code: { type: string }
+                redirect_uri: { type: string }
+                code_verifier: { type: string }
+                client_id: { type: string }
+                client_secret: { type: string }
+      responses:
+        "200":
+          description: The tokens.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "no-store" }
+            Pragma:
+              schema: { type: string, example: "no-cache" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCTokenResponse" }
+        "400":
+          description: "`invalid_request`, `invalid_grant` or `unsupported_grant_type`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCError" }
+        "401":
+          description: "`invalid_client`."
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, example: 'Basic realm="kownip"' }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCError" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /oidc/userinfo:
+    get:
+      operationId: oidcUserinfoGet
+      summary: The signed-in user's claims
+      description: |
+        The claims the access token's scopes release (`sub` always; `profile`,
+        `email` and `groups` as granted). Send the access token from `oidcToken`
+        as `Authorization: Bearer <token>`, which is not a moss session token,
+        so `security` is empty. The token must be a current access token of this
+        issuer; the client must still exist and the user must still exist, be
+        enabled and be allowed to use the client. Every failure is 401 with
+        `WWW-Authenticate: Bearer error="invalid_token"` (just `Bearer` when no
+        token was sent) and `{"error":"invalid_token"}`. Answers 404 `not_found`
+        when the server is not an OpenID Connect provider.
+      tags: [oidc-provider]
+      security: []
+      responses:
+        "200":
+          description: The claims.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "no-store" }
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "400":
+          description: "`invalid_request`: the token was sent in two places."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCUserinfoError" }
+        "401":
+          description: The token is missing or not accepted.
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, example: 'Bearer error="invalid_token"' }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCUserinfoError" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: oidcUserinfoPost
+      summary: The signed-in user's claims (POST)
+      description: |
+        The same as `oidcUserinfoGet`. The token may also be sent as
+        `access_token` in an `application/x-www-form-urlencoded` body (RFC 6750
+        2.2); sending it in both places is `invalid_request`.
+      tags: [oidc-provider]
+      security: []
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                access_token: { type: string }
+      responses:
+        "200":
+          description: The claims.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "no-store" }
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "400":
+          description: "`invalid_request`: the token was sent in two places."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCUserinfoError" }
+        "401":
+          description: The token is missing or not accepted.
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, example: 'Bearer error="invalid_token"' }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCUserinfoError" }
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/oidc/interactions/{id}:
     get:
       operationId: getOIDCInteraction
@@ -6624,6 +6780,29 @@ components:
         role_ids: { type: array, items: { type: string } }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    OIDCTokenResponse:
+      type: object
+      description: The tokens of a successful code exchange.
+      required: [access_token, token_type, expires_in, id_token, scope]
+      properties:
+        access_token: { type: string, description: A JWT access token (RFC 9068). }
+        token_type: { type: string, enum: [Bearer] }
+        expires_in: { type: integer, description: The access token's lifetime in seconds. }
+        id_token: { type: string }
+        scope: { type: string, description: The granted scopes, space separated. }
+    OIDCError:
+      type: object
+      description: An OAuth 2.0 error (RFC 6749 5.2).
+      required: [error, error_description]
+      properties:
+        error: { type: string, enum: [invalid_request, invalid_client, invalid_grant, unsupported_grant_type] }
+        error_description: { type: string }
+    OIDCUserinfoError:
+      type: object
+      description: A bearer token error (RFC 6750 3).
+      required: [error]
+      properties:
+        error: { type: string, enum: [invalid_token, invalid_request] }
     OIDCInteraction:
       type: object
       description: A pending sign-in an app asked for, waiting for the web app.

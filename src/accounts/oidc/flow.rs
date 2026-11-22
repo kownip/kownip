@@ -1,12 +1,14 @@
 //! The authorization code flow up to the code: parsing and checking an
 //! authorize request, deciding whether the user must see the web app first
-//! (an interaction), consents, and one-time authorization codes. The token
-//! endpoint that exchanges a code is separate.
+//! (an interaction), consents, one-time authorization codes, and redeeming a
+//! code for the token endpoint.
 
 use std::sync::Arc;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
+use sha2::Digest as _;
+use subtle::ConstantTimeEq as _;
 
 use super::claims::{self, Scope};
 use super::clients::{Client, ClientError, Clients};
@@ -818,6 +820,121 @@ pub fn redirect(
         redirect_to,
         response_mode: response_mode.to_string(),
         params,
+    }
+}
+
+/// Why a code could not be redeemed.
+#[derive(Debug, thiserror::Error)]
+pub enum GrantError {
+    /// The code, redirect URI or PKCE verifier is not acceptable.
+    #[error("invalid_grant: {0}")]
+    InvalidGrant(&'static str),
+    /// The database failed.
+    #[error(transparent)]
+    Db(#[from] db::Error),
+}
+
+/// What a redeemed authorization code stands for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Redeemed {
+    /// The user the code was issued for.
+    pub user_id: String,
+    /// The granted scopes, space separated.
+    pub scope: String,
+    /// The `nonce` of the authorize request.
+    pub nonce: Option<String>,
+    /// When the user signed in.
+    pub auth_time: Timestamp,
+}
+
+/// The longest authorization code accepted, in bytes.
+const MAX_CODE_BYTES: usize = 128;
+
+impl Flow {
+    /// The current time, from the flow's clock.
+    pub fn now(&self) -> Timestamp {
+        (self.now)()
+    }
+
+    /// Redeems authorization code `code` for `client_id` (RFC 6749 4.1.3).
+    /// The code works once: it is claimed before anything else is checked, so
+    /// a failed attempt also uses it up. `redirect_uri` must equal the one of
+    /// the authorize request. When the request had a PKCE challenge,
+    /// `code_verifier` must match it; otherwise none may be given.
+    pub async fn redeem_code(
+        &self,
+        code: &str,
+        client_id: &str,
+        redirect_uri: Option<&str>,
+        code_verifier: Option<&str>,
+    ) -> Result<Redeemed, GrantError> {
+        const BAD_CODE: GrantError = GrantError::InvalidGrant("invalid, used or expired code");
+        if code.is_empty() || code.len() > MAX_CODE_BYTES {
+            return Err(BAD_CODE);
+        }
+        let hash = users::hash_token(code);
+        let now = (self.now)().0;
+        let claimed = self
+            .db
+            .query(
+                "UPDATE oidc_auth_codes SET used_at = ? \
+                 WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?",
+            )
+            .bind(now)
+            .bind(hash.clone())
+            .bind(now)
+            .execute(&self.db)
+            .await?;
+        if claimed == 0 {
+            // P7: a code that was already used revokes the tokens it issued.
+            return Err(BAD_CODE);
+        }
+        let row = self
+            .db
+            .query(
+                "SELECT client_id, user_id, redirect_uri, scope, nonce, code_challenge, auth_time \
+                 FROM oidc_auth_codes WHERE code_hash = ?",
+            )
+            .bind(hash)
+            .fetch_one(&self.db)
+            .await?;
+        let stored_client: String = row.get("client_id")?;
+        let stored_redirect: String = row.get("redirect_uri")?;
+        let challenge: Option<String> = row.get("code_challenge")?;
+        if stored_client != client_id {
+            return Err(GrantError::InvalidGrant(
+                "the code was issued to another client",
+            ));
+        }
+        if redirect_uri != Some(stored_redirect.as_str()) {
+            return Err(GrantError::InvalidGrant(
+                "redirect_uri does not match the authorization request",
+            ));
+        }
+        match (challenge, code_verifier) {
+            (Some(challenge), Some(verifier)) => {
+                if !(43..=128).contains(&verifier.len()) || !verifier.chars().all(is_pkce_char) {
+                    return Err(GrantError::InvalidGrant("malformed code_verifier"));
+                }
+                let computed = URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(verifier.as_bytes()));
+                if !bool::from(computed.as_bytes().ct_eq(challenge.as_bytes())) {
+                    return Err(GrantError::InvalidGrant("code_verifier does not match"));
+                }
+            }
+            (Some(_), None) => return Err(GrantError::InvalidGrant("code_verifier is required")),
+            (None, Some(_)) => {
+                return Err(GrantError::InvalidGrant(
+                    "code_verifier given but the request had no code_challenge",
+                ))
+            }
+            (None, None) => {}
+        }
+        Ok(Redeemed {
+            user_id: row.get("user_id")?,
+            scope: row.get("scope")?,
+            nonce: row.get("nonce")?,
+            auth_time: Timestamp(row.get("auth_time")?),
+        })
     }
 }
 

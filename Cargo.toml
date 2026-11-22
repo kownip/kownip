@@ -73,6 +73,7 @@ tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
 webauthn-authenticator-rs = { version = "0.6.2", default-features = false, features = ["softpasskey"] }
 tokio-tungstenite = "0.29"
+openidconnect = { version = "4", default-features = false }
 # Lets tests/, benches/ and examples/ use src/mock/ without a feature flag.
 moss = { path = ".", features = ["mock"] }
 
