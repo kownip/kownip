@@ -493,3 +493,48 @@ async fn reads_and_writes_every_column_type() {
     assert_eq!(track.get::<i64>("channels").unwrap(), 6);
     assert_eq!(track.get::<Option<String>>("codec").unwrap(), None);
 }
+
+#[tokio::test]
+async fn refuses_a_schema_from_a_newer_build() {
+    let db = open(&Config {
+        db_driver: "sqlite".to_string(),
+        db_dsn: ":memory:".to_string(),
+        ..Config::default()
+    })
+    .await
+    .unwrap();
+    db.migrate().await.unwrap();
+    db.query("INSERT INTO schema_migrations (version, applied_at) VALUES (?, CURRENT_TIMESTAMP)")
+        .bind("9999_from_the_future")
+        .execute(&db)
+        .await
+        .unwrap();
+
+    let err = db.migrate().await.unwrap_err().to_string();
+    assert!(err.contains("9999_from_the_future"), "{err}");
+    assert!(err.contains("newer moss"), "{err}");
+    let err = super::plan(&db).await.unwrap_err().to_string();
+    assert!(err.contains("9999_from_the_future"), "{err}");
+}
+
+#[tokio::test]
+async fn plan_lists_pending_migrations() {
+    let db = open(&Config {
+        db_driver: "sqlite".to_string(),
+        db_dsn: ":memory:".to_string(),
+        ..Config::default()
+    })
+    .await
+    .unwrap();
+    let fresh = super::plan(&db).await.unwrap();
+    assert_eq!(fresh.applied, 0);
+    assert_eq!(fresh.pending.len(), MIGRATIONS.len());
+
+    let (last, _) = MIGRATIONS[MIGRATIONS.len() - 1];
+    for (version, body) in &MIGRATIONS[..MIGRATIONS.len() - 1] {
+        apply_migration(&db, version, body).await.unwrap();
+    }
+    let behind = super::plan(&db).await.unwrap();
+    assert_eq!(behind.applied, MIGRATIONS.len() - 1);
+    assert_eq!(behind.pending, vec![last]);
+}

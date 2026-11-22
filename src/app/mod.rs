@@ -236,6 +236,8 @@ pub struct App {
     timers: Mutex<Option<(CancellationToken, tokio::task::JoinHandle<()>)>>,
     prune: Mutex<Option<(CancellationToken, tokio::task::JoinHandle<()>)>>,
     logs_maintenance: Mutex<Option<(CancellationToken, tokio::task::JoinHandle<()>)>>,
+    /// The daily database snapshot; `None` on Postgres and in memory.
+    snapshots: Mutex<Option<(CancellationToken, tokio::task::JoinHandle<()>)>>,
     credits: Mutex<Option<tokio::task::JoinHandle<()>>>,
     scan_timer: Mutex<Option<scan::TimerHandle>>,
     scheduler_run: Mutex<Option<(CancellationToken, tokio::task::JoinHandle<()>)>>,
@@ -263,7 +265,7 @@ impl App {
 
         // 3. the database and its migrations.
         let database = db::open(&cfg).await?;
-        if let Err(e) = db::migrate(&database).await {
+        if let Err(e) = migrate_with_snapshot(&cfg, &database).await {
             database.close().await;
             return Err(e.into());
         }
@@ -876,6 +878,26 @@ impl App {
             logs_token.clone(),
         );
 
+        // 31. the daily database snapshot (SQLite files only).
+        let snapshots = if snapshots_apply(&cfg) {
+            schedules.register(
+                SNAPSHOT_TIMER,
+                "Database snapshot",
+                &crate::schedule::Schedule::Every(Duration(crate::timestamp::DAY.0)),
+                false,
+            );
+            let token = CancellationToken::new();
+            let handle = start_snapshots(
+                database.clone(),
+                db::backup::dir(&cfg.data_dir),
+                Arc::clone(&schedules),
+                token.clone(),
+            );
+            Some((token, handle))
+        } else {
+            None
+        };
+
         let reindex = Arc::new(search::tasks::Starter::new(Arc::clone(&scheduler)));
         let lounge_deps = Arc::new(crate::lounge::catalog_deps::CatalogDeps::new(
             Arc::clone(&store),
@@ -948,6 +970,7 @@ impl App {
             timers: Mutex::new(Some((timers_token, timed_handle))),
             prune: Mutex::new(Some((prune_token, prune))),
             logs_maintenance: Mutex::new(Some((logs_token, logs_maintenance))),
+            snapshots: Mutex::new(snapshots),
             credits: Mutex::new(credits),
             scan_timer: Mutex::new(Some(scan_timer)),
             scheduler_run: Mutex::new(Some((scheduler_token, scheduler_run))),
@@ -1019,6 +1042,7 @@ impl App {
         let timers = self.timers.lock().expect("app: timers").take();
         let prune = self.prune.lock().expect("app: prune").take();
         let logs_maintenance = self.logs_maintenance.lock().expect("app: logs").take();
+        let snapshots = self.snapshots.lock().expect("app: snapshots").take();
         let credits = self.credits.lock().expect("app: credits").take();
         let scheduler_run = self.scheduler_run.lock().expect("app: scheduler").take();
 
@@ -1041,6 +1065,10 @@ impl App {
             let _ = handle.await;
         }
         if let Some((token, handle)) = logs_maintenance {
+            token.cancel();
+            let _ = handle.await;
+        }
+        if let Some((token, handle)) = snapshots {
             token.cancel();
             let _ = handle.await;
         }
@@ -1600,6 +1628,75 @@ fn start_logs_maintenance(
                 next_purge = Timestamp::now().add(Duration(crate::timestamp::HOUR.0));
                 schedules.planned("logs.purge", next_purge);
             }
+        }
+    })
+}
+
+/// The id of the daily snapshot timer on the Schedules page.
+const SNAPSHOT_TIMER: &str = "db.backup";
+
+/// Whether the database is a SQLite file, the only kind the snapshots cover.
+fn snapshots_apply(cfg: &Config) -> bool {
+    cfg.db_driver == "sqlite" && !db::is_memory_dsn(&cfg.db_dsn)
+}
+
+/// Applies the pending migrations. On a SQLite file that already has applied
+/// migrations, it first writes a snapshot, so a failed or wrong migration can
+/// be undone by restoring that file. When the snapshot fails, no migration
+/// runs and the server does not start.
+async fn migrate_with_snapshot(cfg: &Config, database: &Db) -> std::result::Result<(), String> {
+    let plan = db::plan(database).await.map_err(|e| e.to_string())?;
+    if snapshots_apply(cfg) && plan.applied > 0 && !plan.pending.is_empty() {
+        let dir = db::backup::dir(&cfg.data_dir);
+        let path = db::backup::snapshot(
+            database,
+            &dir,
+            db::backup::LABEL_PRE_MIGRATE,
+            Timestamp::now(),
+        )
+        .await
+        .map_err(|e| format!("app: snapshot before migrations (no migration ran): {e}"))?;
+        tracing::info!(
+            path = %path.display(),
+            pending = plan.pending.len(),
+            "db: wrote a snapshot before migrations"
+        );
+        if let Err(e) = db::backup::prune(&dir, db::backup::KEEP) {
+            tracing::warn!(error = %e, "db: cannot prune old snapshots");
+        }
+    }
+    db::migrate(database).await.map_err(|e| e.to_string())
+}
+
+/// Writes a database snapshot ten minutes after start and then once a day,
+/// and keeps the newest [`db::backup::KEEP`]. A failed snapshot is a warning;
+/// the next one is tried a day later.
+fn start_snapshots(
+    database: Db,
+    dir: std::path::PathBuf,
+    schedules: Arc<crate::admin::schedules::Registry>,
+    token: CancellationToken,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut next = Timestamp::now().add(Duration(10 * crate::timestamp::MINUTE.0));
+        loop {
+            schedules.planned(SNAPSHOT_TIMER, next);
+            let wait = Duration((next.0 - Timestamp::now().0).max(0) * 1_000_000);
+            tokio::select! {
+                _ = token.cancelled() => return,
+                _ = tokio::time::sleep(wait.std()) => {}
+            }
+            match db::backup::snapshot(&database, &dir, db::backup::LABEL_DAILY, Timestamp::now())
+                .await
+            {
+                Ok(path) => tracing::info!(path = %path.display(), "db: wrote the daily snapshot"),
+                Err(e) => tracing::warn!(error = %e, "db: the daily snapshot failed"),
+            }
+            if let Err(e) = db::backup::prune(&dir, db::backup::KEEP) {
+                tracing::warn!(error = %e, "db: cannot prune old snapshots");
+            }
+            schedules.ran(SNAPSHOT_TIMER);
+            next = Timestamp::now().add(Duration(crate::timestamp::DAY.0));
         }
     })
 }
