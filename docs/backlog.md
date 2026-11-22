@@ -171,7 +171,7 @@ Built (spec 0.34.0; `src/platform/tasks/`). Open, from `task-scheduler.md`:
 
 ## Other deferred, decided not to build yet
 
-- **Accounts beyond Phase 12:** OIDC (`identities`), TV pairing code, deleting users (one transaction: user,
+- **Accounts beyond Phase 12:** sign-in with an outside OIDC provider (`identities`; moss as provider is in `TODO.md`), TV pairing code (see the device grant in `docs/passkeys-oidc.md`), deleting users (one transaction: user,
   credentials, sessions, roles, grants, watch progress), dropping the loopback gates, separate profiles under one
   account, cluster join and a first-run page that offers it.
 - **Tag-based permissions** (`scope_type='tag'`).
