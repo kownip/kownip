@@ -5,7 +5,7 @@ import { START_TOL, initialState, step, type Effect, type LocalPlayer, type Stat
 import type { ClientMsg, GateState, Id, Member, Room, ServerMsg } from './protocol'
 import { mediaFailure } from '../player/mediaError'
 import { seekTo } from '../player/time'
-import { elementMs, roomMs, timelineOffsetMs } from '../player/timelineOffset'
+import { elementMs, hasTimelineOffset, roomMs, timelineOffsetMs } from '../player/timelineOffset'
 
 export const STEP_MS = 500
 export const REPORT_MS = 5000
@@ -25,6 +25,16 @@ const MEDIAN = 5
 const MAX_DISPLAY_LEAD = 100 // ms; a display time further from the callback than this is not trusted
 const RESIDUAL_WAIT = 1000 // after the first frame, before the start error is read
 const MAX_PLAY_DELAY = 1000
+// A start can come early too (native HLS in iOS Safari: 20 to 30 ms): then play() is called after the room's start.
+const MIN_PLAY_DELAY = -100
+// The first start on an element has no learned play delay: engines differ by 80 ms or more (hls.js late, native
+// early), and one tolerance for all starts would leave guests apart by that much. Later starts use START_TOL.
+export const FIRST_START_TOL = 30
+// Where the play delay starts, before this device has measured one. Measured first-start errors with a
+// zero delay: hls.js 63 to 95 ms late (its media clock starts after play()); native HLS 11 to 29 ms early.
+// The first measured start replaces the seed.
+export const HLSJS_PLAY_DELAY = 70
+export const NATIVE_PLAY_DELAY = -15
 const PROBE_TIMEOUT = 2000 // the warm-up gives up after this and the element counts as warm
 // Inaudible (-60 dB) but not zero: at volume 0 or muted the browser does not start its audio output, and
 // that start (about 100 ms) then lands on the first real play. Measured: first start error 135-146 ms
@@ -122,6 +132,7 @@ export class Driver implements EventListenerObject {
   private kind: StreamKind = 'remux'
   private seekEstimate = { remux: new Average(3000), transcode: new Average(8000) }
   private playDelay = new Average(0, 5, true) // the first real measure replaces the seed
+  private delayLearned = false
   private seekStart: number | null = null
   private playStart: number | null = null
   // The last playAt start, until its error against the room is read.
@@ -133,6 +144,7 @@ export class Driver implements EventListenerObject {
     frameAt: number | null
   } | null = null
   private startResidual: number | undefined
+  private startTol: number | undefined
   private warm = false // an earlier start on this element is behind us
   private loadedOnce = false
   private warmed = new WeakSet<HTMLVideoElement>()
@@ -248,6 +260,8 @@ export class Driver implements EventListenerObject {
     this.answer = undefined
     const startResidualMs = this.startResidual
     this.startResidual = undefined
+    const startTolMs = this.startTol
+    this.startTol = undefined
     const out = step(
       this.state,
       {
@@ -260,6 +274,7 @@ export class Driver implements EventListenerObject {
         durationMs: Number.isFinite(el.duration) ? roomMs(el.duration * 1000, timelineOffsetMs(el)) : undefined,
         answer,
         startResidualMs,
+        startTolMs,
       },
       this.clock.now(),
     )
@@ -471,6 +486,7 @@ export class Driver implements EventListenerObject {
       c.frameAt = this.clock.now()
     } else {
       this.playDelay.add(delay)
+      this.delayLearned = true
     }
   }
 
@@ -488,8 +504,10 @@ export class Driver implements EventListenerObject {
     // The first start on an element is cold (decoder set-up, not repeated after a pause or seek), so a
     // large error there says little about the next start: the re-land's own start is the one to learn from.
     if (this.warm || Math.abs(residual) <= START_TOL) {
-      this.playDelay.add(Math.min(MAX_PLAY_DELAY, Math.max(0, c.leadMs + residual)))
+      this.playDelay.add(Math.min(MAX_PLAY_DELAY, Math.max(MIN_PLAY_DELAY, c.leadMs + residual)))
+      this.delayLearned = true
     }
+    this.startTol = this.warm ? undefined : FIRST_START_TOL
     this.warm = true
     this.startResidual = residual
   }
@@ -692,6 +710,8 @@ export class Driver implements EventListenerObject {
   // Calls play() playDelayMs before the server instant: a timeout gets close, a frame callback does the rest.
   private schedulePlay(serverMs: number, positionMs: number): void {
     this.cancelPlay()
+    // The engine registers its offset after the element exists, so the seed is chosen here, not when it binds.
+    if (!this.delayLearned) this.playDelay = new Average(hasTimelineOffset(this.el) ? HLSJS_PLAY_DELAY : NATIVE_PLAY_DELAY, 5, true)
     this.startCheck = { serverMs, positionMs, leadMs: 0, frameDelay: null, frameAt: null }
     const tick = (): void => {
       this.playTimer = null

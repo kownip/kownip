@@ -39,6 +39,11 @@ export function timelineOffsetMs(el: object | null): number {
   return (el && registry.get(el)?.()) || 0
 }
 
+/** True when an engine that shifts the timeline (hls.js) registered an offset for `el`. */
+export function hasTimelineOffset(el: object | null): boolean {
+  return !!el && registry.has(el)
+}
+
 export function registerTimelineOffset(el: object, offset: TimelineOffset | null): void {
   if (offset) registry.set(el, offset)
   else registry.delete(el)

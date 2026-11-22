@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Clock } from './clock'
-import { Driver, type DriverSocket } from './driver'
+import { Driver, HLSJS_PLAY_DELAY, NATIVE_PLAY_DELAY, type DriverSocket } from './driver'
 import { createLoungeTransport } from './loungeTransport'
 import type { ClientMsg, Member, Room } from './protocol'
 import { registerTimelineOffset } from '../player/timelineOffset'
@@ -216,11 +216,52 @@ describe('Driver start error', () => {
     expect(vid.play).toHaveBeenCalledTimes(2)
   })
 
-  it('does not re-land when the start was under 100 ms off', () => {
-    start([40])
+  it('does not re-land when the first start was under 30 ms off', () => {
+    start([0])
     vi.advanceTimersByTime(2000 + 12_000)
     expect(vid.play).toHaveBeenCalledTimes(1)
     expect(vid.pause).not.toHaveBeenCalled()
+  })
+
+  it('re-lands a first start that was 30 to 100 ms off', () => {
+    start([70])
+    vi.advanceTimersByTime(2000 + 12_000)
+    expect(vid.pause).toHaveBeenCalled()
+    expect(vid.play).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not re-land a later start that was 30 to 100 ms off', () => {
+    start([0, 80])
+    vi.advanceTimersByTime(2000 + 6000)
+    expect(vid.play).toHaveBeenCalledTimes(1)
+    state(room({ rev: 5, phase: 'paused', position_ms: 10_000 }))
+    vi.advanceTimersByTime(1500)
+    state(room({ rev: 6, phase: 'playing', position_ms: 10_000, anchor: Date.now() + 2000 }))
+    vi.advanceTimersByTime(2500 + 8000)
+    expect(vid.play).toHaveBeenCalledTimes(2)
+    expect(driver.playDelayMs).toBeGreaterThan(40)
+  })
+
+  it('starts with the native play delay, which is negative: play() comes after the start instant', () => {
+    const anchor = start([0])
+    vi.advanceTimersByTime(2100)
+    expect(driver.playDelayMs).toBeLessThan(0)
+    expect(vid.playCalls[0]! - anchor).toBeGreaterThanOrEqual(-NATIVE_PLAY_DELAY)
+  })
+
+  it('starts with the hls.js play delay when the element has an engine offset', () => {
+    setup()
+    const v = new SlowVideo()
+    v.delays = [HLSJS_PLAY_DELAY]
+    vid = v
+    registerTimelineOffset(vid, () => -80)
+    driver.attach(() => vid as unknown as HTMLVideoElement)
+    vid.currentTime = 10.08
+    const anchor = Date.now() + 2000
+    welcome(room({ phase: 'playing', anchor, rev: 4 }))
+    vi.advanceTimersByTime(2000)
+    expect(anchor - vid.playCalls[0]!).toBeGreaterThanOrEqual(HLSJS_PLAY_DELAY - 20)
+    expect(anchor - vid.playCalls[0]!).toBeLessThanOrEqual(HLSJS_PLAY_DELAY + 25)
   })
 
   it('does not re-land a second time', () => {
@@ -327,9 +368,9 @@ describe('Driver warm-up probe', () => {
     expect(vid.pause).not.toHaveBeenCalled()
   })
 
-  it('the first start after a probe does not re-land when the residual is under 100 ms', () => {
+  it('the first start after a probe does not re-land when the residual is under 30 ms', () => {
     const v = new SlowVideo()
-    v.delays = [40]
+    v.delays = [0]
     probeSetup(v)
     welcome(room({ rev: 2 }))
     vi.advanceTimersByTime(800) // probe done, ready sent
@@ -480,7 +521,8 @@ describe('Driver in a hidden tab', () => {
     vi.advanceTimersByTime(2100)
     expect(raf).not.toHaveBeenCalled()
     expect(vid.play).toHaveBeenCalledTimes(1)
-    expect(vid.playCalls[0]! - anchor).toBeLessThanOrEqual(5)
+    // the native seed: play() comes a little after the start instant
+    expect(vid.playCalls[0]! - anchor).toBeLessThanOrEqual(-NATIVE_PLAY_DELAY + 5)
   })
 })
 

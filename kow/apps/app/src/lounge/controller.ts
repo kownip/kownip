@@ -31,6 +31,7 @@ export interface Input {
   durationMs?: number
   answer?: 'sync' | 'stay'
   startResidualMs?: number // set once per start: expected room position minus local, after a playAt start
+  startTolMs?: number // the residual that is too large to keep; START_TOL when unset
 }
 
 export type Effect =
@@ -178,7 +179,7 @@ export function step(
   }
 
   // A start that came late or early: land once more, alone, with the delay the driver has now learned.
-  if (input.startResidualMs !== undefined && !s.relanded && Math.abs(input.startResidualMs) > START_TOL) {
+  if (input.startResidualMs !== undefined && !s.relanded && Math.abs(input.startResidualMs) > (input.startTolMs ?? START_TOL)) {
     startLanding(1, true)
     return { state: s, effects }
   }

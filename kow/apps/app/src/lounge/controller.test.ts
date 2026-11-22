@@ -337,6 +337,13 @@ describe('start residual', () => {
     expect(r.state.relanded).toBe(true)
     expect(r.state.landing).not.toBeNull()
   })
+  it('uses startTolMs instead of START_TOL when it is set', () => {
+    const r = new Run()
+    expect(r.step(input({ gate: 'normal', startResidualMs: 60, startTolMs: 30, local: playing }), 0).map((e) => e.kind)).toEqual(['pause', 'seek'])
+    const q = new Run()
+    expect(q.step(input({ gate: 'normal', startResidualMs: 60, local: playing }), 0)).toEqual([])
+    expect(new Run().step(input({ gate: 'normal', startResidualMs: -40, startTolMs: 30, local: playing }), 0).map((e) => e.kind)).toEqual(['pause', 'seek'])
+  })
   it('lands once more for a joining guest', () => {
     const r = new Run()
     const e = r.step(input({ gate: 'joining', startResidualMs: 150, local: playing }), 0)
