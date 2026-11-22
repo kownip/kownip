@@ -19,7 +19,7 @@ or test file. Items 1 to 5 (the release name parser, the quality list, profile a
   fake feed. Write the gate with the item, after the download source choice in
   `docs/backlog.md` ("Download sources and subtitle fetching") is made.
 
-- [ ] **8. File naming: left over.** The engine, the settings API (`/admin/naming`, `/admin/naming/test`) and the rename preview and apply are done. Still to do: (a) by hand, `PUT /admin/naming`, `POST /admin/naming/test`, a read-only folder (403 `files_not_writable`), a busy library (409 `library_busy`), and the `too_long` and `missing_metadata` plan statuses; (b) the kow naming settings screen and rename dialog (`kow/TODO.md`). Gate: (a) shown on a copy of `.content`; (b) as in the kow item.
+- [ ] **8. File naming: left over.** The engine, the settings API (`/admin/naming`, `/admin/naming/test`), the rename preview and apply, and the kow screens (Acquisition → Naming, a library's Rename files) are done. Still to do by hand on a copy of `.content`: `PUT /admin/naming`, `POST /admin/naming/test`, a read-only folder (403 `files_not_writable`), a busy library (409 `library_busy`), and the `too_long` and `missing_metadata` plan statuses. Gate: each shown on the copy.
 - [ ] **9. Release profiles: storage, admin API and test route.** (Does not wait for item 6.) `src/release/terms.rs` has the matching
   (must contain, must not contain; no preferred terms); nothing stores or serves it. Before building,
   read the release profile code of both apps in `../reference/` and keep only what they still have (both have
