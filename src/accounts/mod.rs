@@ -3,5 +3,6 @@
 
 pub mod access;
 pub mod auth;
+pub mod passkeys;
 pub mod preferences;
 pub mod users;

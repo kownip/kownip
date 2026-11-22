@@ -1,0 +1,568 @@
+//! Passkeys: WebAuthn credentials a user signs in with instead of a password.
+//! The service stores each credential, runs the registration and the
+//! username-less (discoverable) sign-in ceremonies, and lists, renames and
+//! deletes passkeys. HTTP routes sit on top of it elsewhere.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
+use webauthn_rs::prelude::{
+    DiscoverableAuthentication, Passkey, PasskeyRegistration, PublicKeyCredential,
+    RegisterPublicKeyCredential, Url, Uuid, Webauthn, WebauthnBuilder,
+};
+
+use super::users;
+use crate::platform::config::publicurl::PublicUrl;
+use crate::platform::db::{self, Db, Row};
+use crate::timestamp::Timestamp;
+
+/// The longest passkey name, in characters.
+pub const MAX_NAME_CHARS: usize = 64;
+/// How long a started ceremony stays valid, in milliseconds.
+pub const CEREMONY_TTL_MS: i64 = 5 * 60 * 1000;
+/// How many ceremonies may be in progress at once.
+pub const MAX_CEREMONIES: usize = 10_000;
+
+/// A stored passkey as clients see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Info {
+    /// The passkey id.
+    pub id: String,
+    /// The owning user.
+    pub user_id: String,
+    /// The name the user gave it.
+    pub name: String,
+    /// When it was registered.
+    pub created_at: Timestamp,
+    /// When it last signed in, if it ever did.
+    pub last_used_at: Option<Timestamp>,
+    /// Whether the credential may be synced between devices.
+    pub backup_eligible: bool,
+    /// Whether the credential is currently backed up.
+    pub backup_state: bool,
+}
+
+/// A passkeys error.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// The server has no usable public address, so passkeys are off.
+    #[error(
+        "passkeys: unavailable; KOWNIP_SERVER_PUBLIC_URL must be an https address with a host name"
+    )]
+    Unavailable,
+    /// A name that is empty or too long.
+    #[error("passkeys: the name must be 1 to 64 characters")]
+    InvalidName,
+    /// A ceremony that never existed, ran out of time, or was already used.
+    #[error("passkeys: unknown or expired ceremony")]
+    UnknownCeremony,
+    /// Too many ceremonies are in progress.
+    #[error("passkeys: too many sign-in attempts in progress")]
+    Busy,
+    /// The authenticator response failed verification.
+    #[error("passkeys: the authenticator response was rejected: {0}")]
+    Rejected(String),
+    /// The credential is already registered.
+    #[error("passkeys: this passkey is already registered")]
+    Exists,
+    /// The change would leave the user with no way to sign in.
+    #[error("passkeys: it is the last way to sign in")]
+    LastSignInMethod,
+    /// A passkey that does not exist or belongs to someone else.
+    #[error("passkeys: not found")]
+    NotFound,
+    /// A users error.
+    #[error(transparent)]
+    Users(#[from] users::Error),
+    /// The database failed.
+    #[error(transparent)]
+    Db(#[from] db::Error),
+}
+
+/// The result of a passkeys operation.
+pub type Result<T> = std::result::Result<T, Error>;
+
+enum Pending {
+    Register {
+        user_id: String,
+        state: PasskeyRegistration,
+    },
+    Login {
+        state: DiscoverableAuthentication,
+    },
+}
+
+struct Ceremony {
+    pending: Pending,
+    expires_at: i64,
+}
+
+/// Runs the passkey ceremonies and keeps the stored credentials.
+pub struct Service {
+    webauthn: Option<Webauthn>,
+    db: Db,
+    users: Arc<users::Service>,
+    ceremonies: Mutex<HashMap<String, Ceremony>>,
+    now: users::Clock,
+}
+
+const COLUMNS: &str = "id, user_id, name, credential_id, passkey, created_at, last_used_at";
+
+impl Service {
+    /// A service over `db`. Ceremonies work only when `public_url` allows
+    /// passkeys; list, rename and delete work either way.
+    pub fn new(
+        db: Db,
+        users: Arc<users::Service>,
+        public_url: Option<&PublicUrl>,
+        now: users::Clock,
+    ) -> Service {
+        let webauthn = match public_url {
+            Some(u) if u.features().passkeys => build_webauthn(u),
+            _ => None,
+        };
+        Service {
+            webauthn,
+            db,
+            users,
+            ceremonies: Mutex::new(HashMap::new()),
+            now,
+        }
+    }
+
+    /// Whether the registration and sign-in ceremonies can run.
+    pub fn available(&self) -> bool {
+        self.webauthn.is_some()
+    }
+
+    fn webauthn(&self) -> Result<&Webauthn> {
+        self.webauthn.as_ref().ok_or(Error::Unavailable)
+    }
+
+    fn now_ms(&self) -> i64 {
+        (self.now)().0
+    }
+
+    fn ceremonies(&self) -> MutexGuard<'_, HashMap<String, Ceremony>> {
+        match self.ceremonies.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    /// Stores a started ceremony and returns its id. Expired ones go first; a
+    /// full store reports [`Error::Busy`].
+    fn insert(&self, pending: Pending) -> Result<String> {
+        let now = self.now_ms();
+        let mut map = self.ceremonies();
+        map.retain(|_, c| c.expires_at > now);
+        if map.len() >= MAX_CEREMONIES {
+            return Err(Error::Busy);
+        }
+        let id = users::new_id(16)?;
+        map.insert(
+            id.clone(),
+            Ceremony {
+                pending,
+                expires_at: now + CEREMONY_TTL_MS,
+            },
+        );
+        Ok(id)
+    }
+
+    /// Removes a ceremony, so it works once, and returns it if it has not
+    /// expired.
+    fn take(&self, id: &str) -> Option<Pending> {
+        let now = self.now_ms();
+        let ceremony = self.ceremonies().remove(id)?;
+        (ceremony.expires_at > now).then_some(ceremony.pending)
+    }
+
+    // --- registration --------------------------------------------------
+
+    /// Starts registering a passkey for `user`. Returns the ceremony id and the
+    /// creation options for the browser.
+    pub async fn start_registration(
+        &self,
+        user: &users::User,
+    ) -> Result<(String, serde_json::Value)> {
+        let webauthn = self.webauthn()?;
+        let handle = self.handle_for(&user.id).await?;
+        let handle = Uuid::parse_str(&handle)
+            .map_err(|e| Error::Rejected(format!("stored user handle: {e}")))?;
+        let rows = self
+            .db
+            .query("SELECT passkey FROM passkeys WHERE user_id = ?")
+            .bind(user.id.clone())
+            .fetch_all(&self.db)
+            .await?;
+        let mut exclude = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let passkey: Passkey = parse_passkey(&row.get::<String>("passkey")?)?;
+            exclude.push(passkey.cred_id().clone());
+        }
+        let (ccr, state) = webauthn
+            .start_passkey_registration(handle, &user.username, &user.display_name, Some(exclude))
+            .map_err(rejected)?;
+        let ceremony = self.insert(Pending::Register {
+            user_id: user.id.clone(),
+            state,
+        })?;
+        Ok((ceremony, to_json(&ccr)?))
+    }
+
+    /// Finishes a registration with the browser's `credential` and stores the
+    /// new passkey under `name`.
+    pub async fn finish_registration(
+        &self,
+        user: &users::User,
+        ceremony_id: &str,
+        name: &str,
+        credential: serde_json::Value,
+    ) -> Result<Info> {
+        let webauthn = self.webauthn()?;
+        let name = clean_name(name)?;
+        let state = match self.take(ceremony_id) {
+            Some(Pending::Register { user_id, state }) if user_id == user.id => state,
+            _ => return Err(Error::UnknownCeremony),
+        };
+        let credential: RegisterPublicKeyCredential =
+            serde_json::from_value(credential).map_err(rejected)?;
+        let passkey = webauthn
+            .finish_passkey_registration(&credential, &state)
+            .map_err(rejected)?;
+        let credential_id = URL_SAFE_NO_PAD.encode(passkey.cred_id().as_ref() as &[u8]);
+        let json = serde_json::to_string(&passkey).map_err(rejected)?;
+        let id = users::new_id(16)?;
+        let created_at = self.now_ms();
+        let result = self
+            .db
+            .query(
+                "INSERT INTO passkeys (id, user_id, name, credential_id, passkey, created_at) \
+                 VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(id.clone())
+            .bind(user.id.clone())
+            .bind(name.clone())
+            .bind(credential_id)
+            .bind(json.clone())
+            .bind(created_at)
+            .execute(&self.db)
+            .await;
+        match result {
+            Err(e) if is_unique_violation(&e) => return Err(Error::Exists),
+            Err(e) => return Err(e.into()),
+            Ok(_) => {}
+        }
+        let (backup_eligible, backup_state) = backup_flags(&json);
+        Ok(Info {
+            id,
+            user_id: user.id.clone(),
+            name,
+            created_at: Timestamp(created_at),
+            last_used_at: None,
+            backup_eligible,
+            backup_state,
+        })
+    }
+
+    // --- sign-in -------------------------------------------------------
+
+    /// Starts a username-less sign-in. Returns the ceremony id and the request
+    /// options for the browser.
+    pub async fn start_login(&self) -> Result<(String, serde_json::Value)> {
+        let webauthn = self.webauthn()?;
+        let (rcr, state) = webauthn
+            .start_discoverable_authentication()
+            .map_err(rejected)?;
+        let ceremony = self.insert(Pending::Login { state })?;
+        Ok((ceremony, to_json(&rcr)?))
+    }
+
+    /// Finishes a sign-in with the browser's `credential` and returns the user
+    /// it belongs to.
+    pub async fn finish_login(
+        &self,
+        ceremony_id: &str,
+        credential: serde_json::Value,
+    ) -> Result<users::User> {
+        let webauthn = self.webauthn()?;
+        let state = match self.take(ceremony_id) {
+            Some(Pending::Login { state }) => state,
+            _ => return Err(Error::UnknownCeremony),
+        };
+        let pkc: PublicKeyCredential = serde_json::from_value(credential).map_err(rejected)?;
+        let (handle, cred_id) = webauthn
+            .identify_discoverable_authentication(&pkc)
+            .map_err(rejected)?;
+        let credential_id = URL_SAFE_NO_PAD.encode(cred_id);
+        let row = self
+            .db
+            .query(&format!(
+                "SELECT {COLUMNS} FROM passkeys WHERE credential_id = ?"
+            ))
+            .bind(credential_id)
+            .fetch_optional(&self.db)
+            .await?
+            .ok_or_else(|| Error::Rejected("unknown credential".into()))?;
+        let id: String = row.get("id")?;
+        let user_id: String = row.get("user_id")?;
+        let stored_handle = self
+            .db
+            .query("SELECT handle FROM passkey_users WHERE user_id = ?")
+            .bind(user_id.clone())
+            .fetch_optional(&self.db)
+            .await?
+            .map(|r| r.get::<String>("handle"))
+            .transpose()?;
+        if stored_handle.and_then(|h| Uuid::parse_str(&h).ok()) != Some(handle) {
+            return Err(Error::Rejected("user handle does not match".into()));
+        }
+        let user = self.users.by_id(&user_id).await?;
+        if user.disabled {
+            return Err(Error::Rejected("account disabled".into()));
+        }
+        let mut passkey = parse_passkey(&row.get::<String>("passkey")?)?;
+        let result = webauthn
+            .finish_discoverable_authentication_v2(&pkc, state, &passkey)
+            .map_err(rejected)?;
+        let changed = passkey.update_credential(&result) == Some(true);
+        let now = self.now_ms();
+        if changed {
+            let json = serde_json::to_string(&passkey).map_err(rejected)?;
+            self.db
+                .query("UPDATE passkeys SET passkey = ?, last_used_at = ? WHERE id = ?")
+                .bind(json)
+                .bind(now)
+                .bind(id)
+                .execute(&self.db)
+                .await?;
+        } else {
+            self.db
+                .query("UPDATE passkeys SET last_used_at = ? WHERE id = ?")
+                .bind(now)
+                .bind(id)
+                .execute(&self.db)
+                .await?;
+        }
+        Ok(user)
+    }
+
+    // --- management ----------------------------------------------------
+
+    /// The passkeys of `user_id`, oldest first.
+    pub async fn list(&self, user_id: &str) -> Result<Vec<Info>> {
+        let rows = self
+            .db
+            .query(&format!(
+                "SELECT {COLUMNS} FROM passkeys WHERE user_id = ? ORDER BY created_at, id"
+            ))
+            .bind(user_id.to_string())
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter().map(scan_info).collect()
+    }
+
+    /// Renames a passkey of `user_id`.
+    pub async fn rename(&self, user_id: &str, id: &str, name: &str) -> Result<Info> {
+        let name = clean_name(name)?;
+        let changed = self
+            .db
+            .query("UPDATE passkeys SET name = ? WHERE id = ? AND user_id = ?")
+            .bind(name)
+            .bind(id.to_string())
+            .bind(user_id.to_string())
+            .execute(&self.db)
+            .await?;
+        if changed == 0 {
+            return Err(Error::NotFound);
+        }
+        let row = self
+            .db
+            .query(&format!("SELECT {COLUMNS} FROM passkeys WHERE id = ?"))
+            .bind(id.to_string())
+            .fetch_optional(&self.db)
+            .await?
+            .ok_or(Error::NotFound)?;
+        scan_info(&row)
+    }
+
+    /// Deletes a passkey of `user_id`. The user's last passkey stays when the
+    /// user has no password.
+    pub async fn delete(&self, user_id: &str, id: &str) -> Result<()> {
+        self.delete_checked(user_id, id, true).await
+    }
+
+    /// Deletes a passkey of `user_id` for an administrator, who can still set
+    /// a password afterwards, so there is no last-method check.
+    pub async fn admin_delete(&self, user_id: &str, id: &str) -> Result<()> {
+        self.delete_checked(user_id, id, false).await
+    }
+
+    async fn delete_checked(&self, user_id: &str, id: &str, keep_last_method: bool) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        let found = tx
+            .fetch_optional(
+                tx.query("SELECT 1 FROM passkeys WHERE id = ? AND user_id = ?")
+                    .bind(id.to_string())
+                    .bind(user_id.to_string()),
+            )
+            .await?;
+        if found.is_none() {
+            return Err(Error::NotFound);
+        }
+        if keep_last_method {
+            let count: i64 = tx
+                .fetch_one(
+                    tx.query("SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?")
+                        .bind(user_id.to_string()),
+                )
+                .await?
+                .get("n")?;
+            let password = tx
+                .fetch_optional(
+                    tx.query("SELECT 1 FROM credentials WHERE user_id = ?")
+                        .bind(user_id.to_string()),
+                )
+                .await?;
+            if count <= 1 && password.is_none() {
+                return Err(Error::LastSignInMethod);
+            }
+        }
+        tx.execute(
+            tx.query("DELETE FROM passkeys WHERE id = ? AND user_id = ?")
+                .bind(id.to_string())
+                .bind(user_id.to_string()),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Removes the password of `user_id`. It needs at least one passkey.
+    pub async fn remove_password(&self, user_id: &str) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        let passkey = tx
+            .fetch_optional(
+                tx.query("SELECT 1 FROM passkeys WHERE user_id = ?")
+                    .bind(user_id.to_string()),
+            )
+            .await?;
+        if passkey.is_none() {
+            return Err(Error::LastSignInMethod);
+        }
+        tx.execute(
+            tx.query("DELETE FROM credentials WHERE user_id = ?")
+                .bind(user_id.to_string()),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    // --- helpers -------------------------------------------------------
+
+    /// The WebAuthn user handle of `user_id`, created on first use.
+    async fn handle_for(&self, user_id: &str) -> Result<String> {
+        if let Some(handle) = self.read_handle(user_id).await? {
+            return Ok(handle);
+        }
+        let result = self
+            .db
+            .query("INSERT INTO passkey_users (user_id, handle, created_at) VALUES (?, ?, ?)")
+            .bind(user_id.to_string())
+            .bind(Uuid::new_v4().to_string())
+            .bind(self.now_ms())
+            .execute(&self.db)
+            .await;
+        match result {
+            Ok(_) => {}
+            Err(e) if is_unique_violation(&e) => {}
+            Err(e) => return Err(e.into()),
+        }
+        self.read_handle(user_id).await?.ok_or_else(|| {
+            Error::Users(users::Error::Message("passkey user handle missing".into()))
+        })
+    }
+
+    async fn read_handle(&self, user_id: &str) -> Result<Option<String>> {
+        let row = self
+            .db
+            .query("SELECT handle FROM passkey_users WHERE user_id = ?")
+            .bind(user_id.to_string())
+            .fetch_optional(&self.db)
+            .await?;
+        Ok(row.map(|r| r.get::<String>("handle")).transpose()?)
+    }
+}
+
+fn build_webauthn(url: &PublicUrl) -> Option<Webauthn> {
+    let rp_id = url.rp_id()?;
+    let origin = match Url::parse(&url.origin()) {
+        Ok(origin) => origin,
+        Err(e) => {
+            tracing::warn!("passkeys: public url origin: {e}");
+            return None;
+        }
+    };
+    match WebauthnBuilder::new(rp_id, &origin).map(|b| b.rp_name("kownip").build()) {
+        Ok(Ok(w)) => Some(w),
+        Ok(Err(e)) | Err(e) => {
+            tracing::warn!("passkeys: turned off: {e}");
+            None
+        }
+    }
+}
+
+fn rejected(e: impl std::fmt::Display) -> Error {
+    Error::Rejected(e.to_string())
+}
+
+fn to_json(value: &impl serde::Serialize) -> Result<serde_json::Value> {
+    serde_json::to_value(value).map_err(rejected)
+}
+
+fn parse_passkey(json: &str) -> Result<Passkey> {
+    serde_json::from_str(json).map_err(|e| Error::Rejected(format!("stored passkey: {e}")))
+}
+
+/// The backup flags inside a stored passkey. The library keeps its credential
+/// private, so this reads them from the JSON.
+fn backup_flags(json: &str) -> (bool, bool) {
+    let value: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    let flag = |name: &str| value["cred"][name].as_bool().unwrap_or(false);
+    (flag("backup_eligible"), flag("backup_state"))
+}
+
+fn clean_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    let chars = name.chars().count();
+    if chars == 0 || chars > MAX_NAME_CHARS {
+        return Err(Error::InvalidName);
+    }
+    Ok(name.to_string())
+}
+
+fn scan_info(row: &Row) -> Result<Info> {
+    let (backup_eligible, backup_state) = backup_flags(&row.get::<String>("passkey")?);
+    Ok(Info {
+        id: row.get("id")?,
+        user_id: row.get("user_id")?,
+        name: row.get("name")?,
+        created_at: Timestamp(row.get("created_at")?),
+        last_used_at: row.get::<Option<i64>>("last_used_at")?.map(Timestamp),
+        backup_eligible,
+        backup_state,
+    })
+}
+
+/// Whether `err` is a duplicate key, which SQLite and Postgres word differently.
+fn is_unique_violation(err: &db::Error) -> bool {
+    let message = err.to_string();
+    message.contains("UNIQUE") || message.contains("duplicate key")
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

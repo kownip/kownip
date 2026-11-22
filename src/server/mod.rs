@@ -7,6 +7,7 @@
 //! web UI.
 
 pub mod openapi;
+mod passkeys;
 pub mod playback;
 pub mod video;
 pub mod webapp;
@@ -46,6 +47,8 @@ pub struct Deps {
     pub users: Arc<users::Service>,
     /// The sign-in service.
     pub auth: Arc<auth::Service>,
+    /// Passkey ceremonies and storage.
+    pub passkeys: Arc<crate::accounts::passkeys::Service>,
     /// The preferences handler.
     pub preferences: Arc<preferences::Handler>,
     /// The catalog store.
@@ -380,6 +383,7 @@ impl Server {
                 async move { setup(&auth_svc, request).await }
             },
         );
+        passkeys::routes(&mut mux, &deps);
 
         // --- preferences -------------------------------------------------
         let prefs = Arc::clone(&deps.preferences);
@@ -941,6 +945,13 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         ),
     ));
 
+    let passkeys_service = Arc::new(crate::accounts::passkeys::Service::new(
+        app.db.clone(),
+        Arc::clone(&app.users),
+        app.config.public_url().as_ref(),
+        Arc::new(Timestamp::now),
+    ));
+
     let server_name = {
         let app = Arc::clone(app);
         Arc::new(move || app.server_name()) as Arc<dyn Fn() -> String + Send + Sync>
@@ -971,6 +982,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         db: app.db.clone(),
         users: Arc::clone(&app.users),
         auth: auth_service,
+        passkeys: passkeys_service,
         preferences: Arc::new(crate::accounts::preferences::Handler::new(
             (*app.preferences).clone(),
         )),
@@ -1759,6 +1771,8 @@ mod app_tests_lounge_api;
 mod app_tests_lounge_socket;
 #[cfg(test)]
 mod app_tests_online;
+#[cfg(test)]
+mod passkeys_tests;
 #[cfg(test)]
 mod search_tests;
 

@@ -55,6 +55,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt", "registry"] }
 unicode-normalization = "0.1"
 url = "2"
+webauthn-rs = { version = "0.6.2", default-features = false, features = ["conditional-ui"] }
 
 # The global allocator (handoff O20): jemalloc's stats feed the dashboard's
 # memory section through the library's MemoryStats trait.
@@ -69,6 +70,7 @@ iana-time-zone = "0.1.65"
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
+webauthn-authenticator-rs = { version = "0.6.2", default-features = false, features = ["softpasskey"] }
 tokio-tungstenite = "0.29"
 # Lets tests/, benches/ and examples/ use src/mock/ without a feature flag.
 moss = { path = ".", features = ["mock"] }

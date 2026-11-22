@@ -179,7 +179,14 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
             }
         })),
     });
+    let passkeys_service = Arc::new(crate::accounts::passkeys::Service::new(
+        db.db().clone(),
+        Arc::clone(&users),
+        None,
+        Arc::new(crate::timestamp::Timestamp::now),
+    ));
     let deps = Deps {
+        passkeys: passkeys_service,
         db: db.db().clone(),
         users: Arc::clone(&users),
         auth: auth_service,

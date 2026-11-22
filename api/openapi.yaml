@@ -4394,6 +4394,243 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "429":
           $ref: "#/components/responses/TooManyAttempts"
+    delete:
+      operationId: removeMyPassword
+      summary: Remove your own password
+      description: |
+        Leaves passkeys as the only way to sign in. Answers 409
+        `last_sign_in_method` when the account has no passkey, because it
+        would have no way to sign in.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Removed.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "409":
+          description: The account has no passkey (`last_sign_in_method`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/auth/passkeys/register/start:
+    post:
+      operationId: startPasskeyRegistration
+      summary: Start registering a passkey
+      description: |
+        Returns the WebAuthn creation options for the caller. Pass them to
+        `navigator.credentials.create()` and send the result to
+        `finishPasskeyRegistration`.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The ceremony.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyCeremony" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "409":
+          description: "Passkeys are off, because the server has no https public URL with a host name (`passkeys_unavailable`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          $ref: "#/components/responses/TooManyAttempts"
+  /api/v1/auth/passkeys/register/finish:
+    post:
+      operationId: finishPasskeyRegistration
+      summary: Finish registering a passkey
+      description: |
+        Verifies the authenticator response of a ceremony the caller started
+        and stores the passkey under `name`. A ceremony is single use. A bad
+        or expired ceremony, or a rejected response, answers 400
+        `passkey_rejected`. A name of 0 or over 64 characters answers 400
+        `invalid_passkey_name`.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ceremony_id, name, credential]
+              properties:
+                ceremony_id: { type: string }
+                name: { type: string, minLength: 1, maxLength: 64 }
+                credential:
+                  type: object
+                  description: The `PublicKeyCredential` from `navigator.credentials.create()`, as JSON.
+      responses:
+        "201":
+          description: Registered.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Passkey" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "409":
+          description: Passkeys are off (`passkeys_unavailable`), or the credential is already registered (`passkey_exists`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/auth/passkey/start:
+    post:
+      operationId: startPasskeySignIn
+      summary: Start a passkey sign-in
+      description: |
+        Sign-in uses discoverable credentials only: there is no username, the
+        authenticator picks the account. Pass `options` to
+        `navigator.credentials.get()` and send the result to
+        `finishPasskeySignIn`. Answers 429 `too_many_attempts` while too many
+        sign-ins are in progress.
+      tags: [admin, user]
+      security: []
+      responses:
+        "200":
+          description: The ceremony.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyCeremony" }
+        "409":
+          description: "Passkeys are off, because the server has no https public URL with a host name (`passkeys_unavailable`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          $ref: "#/components/responses/TooManyAttempts"
+  /api/v1/auth/passkey/finish:
+    post:
+      operationId: finishPasskeySignIn
+      summary: Finish a passkey sign-in
+      description: |
+        Returns a session token and sets the `moss_session` cookie, exactly
+        as `login` does. Every failure, including an unknown or expired
+        ceremony, an unknown passkey and a disabled account, answers the same
+        401 `invalid_credentials`.
+      tags: [admin, user]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ceremony_id, credential]
+              properties:
+                ceremony_id: { type: string }
+                credential:
+                  type: object
+                  description: The `PublicKeyCredential` from `navigator.credentials.get()`, as JSON.
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/InvalidCredentials"
+        "409":
+          description: "Passkeys are off, because the server has no https public URL with a host name (`passkeys_unavailable`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          $ref: "#/components/responses/TooManyAttempts"
+  /api/v1/me/passkeys:
+    get:
+      operationId: listMyPasskeys
+      summary: List your passkeys
+      description: Oldest first.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The passkeys.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Passkey" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /api/v1/me/passkeys/{id}:
+    patch:
+      operationId: renameMyPasskey
+      summary: Rename one of your passkeys
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        "200":
+          description: The renamed passkey.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Passkey" }
+        "400":
+          description: The body is malformed (`invalid_json`), or the name is not 1 to 64 characters (`invalid_passkey_name`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteMyPasskey
+      summary: Delete one of your passkeys
+      description: |
+        Answers 409 `last_sign_in_method` when it is the only passkey and the
+        account has no password, because the account would have no way to
+        sign in.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: It is the last way to sign in (`last_sign_in_method`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/users:
     get:
       operationId: listUsers
@@ -4747,6 +4984,62 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/users/{id}/passkeys:
+    get:
+      operationId: listUserPasskeys
+      summary: List a user's passkeys
+      description: Oldest first. An unknown user answers 404 `not_found`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The passkeys.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Passkey" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/users/{id}/passkeys/{passkey_id}:
+    delete:
+      operationId: deleteUserPasskey
+      summary: Delete a user's passkey
+      description: |
+        Has no last-sign-in-method check: an administrator can still set a
+        password for the user afterwards. An unknown user or passkey answers
+        404 `not_found`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: passkey_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /video/{token}/{path}:
     get:
       operationId: getMedia
@@ -5438,6 +5731,7 @@ components:
         - `invalid_name` (400): The name is empty or too long.
         - `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.
         - `invalid_note` (400): The note is too long.
+        - `invalid_passkey_name` (400): The passkey name must be 1 to 64 characters.
         - `invalid_password` (400): The new password does not meet the rules.
         - `invalid_path` (400): The path is missing or invalid.
         - `invalid_position` (400): The position is out of range.
@@ -5471,6 +5765,7 @@ components:
         - `invalid_window` (400): The time window is not a positive duration.
         - `invalid_year` (400): The year is not a four-digit year.
         - `not_a_directory` (400): The path is not a directory.
+        - `passkey_rejected` (400): The authenticator response was not accepted.
         - `too_many_shortcuts` (400): The user keeps the most shortcuts allowed.
         - `unknown_format` (400): A score names a custom format that does not exist.
         - `unsafe_root` (400): Files are not deleted from the top of a disk.
@@ -5493,6 +5788,7 @@ components:
         - `format_name_taken` (409): Another custom format has that name.
         - `job_inactive` (409): The task's job was canceled or failed.
         - `last_admin` (409): The change would leave no enabled administrator.
+        - `last_sign_in_method` (409): The change would leave the account with no way to sign in.
         - `library_busy` (409): A scan or metadata refresh holds the library.
         - `library_exists` (409): Another library uses this root path.
         - `no_playable_file` (409): The item has no file to play.
@@ -5501,6 +5797,8 @@ components:
         - `not_paused` (409): The job is not paused.
         - `not_probed` (409): The file has not been probed.
         - `not_running` (409): The job is no longer active.
+        - `passkey_exists` (409): The passkey is already registered.
+        - `passkeys_unavailable` (409): Passkeys need KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
         - `profile_name_taken` (409): Another profile has that name.
         - `role_name_taken` (409): Another role has that name.
         - `username_taken` (409): Another user has that username.
@@ -5542,6 +5840,7 @@ components:
         - invalid_name
         - invalid_naming
         - invalid_note
+        - invalid_passkey_name
         - invalid_password
         - invalid_path
         - invalid_position
@@ -5575,6 +5874,7 @@ components:
         - invalid_window
         - invalid_year
         - not_a_directory
+        - passkey_rejected
         - too_many_shortcuts
         - unknown_format
         - unsafe_root
@@ -5597,6 +5897,7 @@ components:
         - format_name_taken
         - job_inactive
         - last_admin
+        - last_sign_in_method
         - library_busy
         - library_exists
         - no_playable_file
@@ -5605,6 +5906,8 @@ components:
         - not_paused
         - not_probed
         - not_running
+        - passkey_exists
+        - passkeys_unavailable
         - profile_name_taken
         - role_name_taken
         - username_taken
@@ -5677,6 +5980,29 @@ components:
       properties:
         role_ids: { type: array, items: { type: string } }
         user_ids: { type: array, items: { type: string } }
+    Passkey:
+      type: object
+      required: [id, name, created_at, last_used_at, backup_eligible, backup_state]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time, description: "Null when the passkey never signed in." }
+        backup_eligible: { type: boolean, description: "The credential may be synced between devices." }
+        backup_state: { type: boolean, description: "The credential is currently backed up." }
+    PasskeyCeremony:
+      type: object
+      required: [ceremony_id, options]
+      description: |
+        `options` is the WebAuthn options object to pass to
+        `navigator.credentials.create()` (registration, under `publicKey`) or
+        `navigator.credentials.get()` (sign-in). Binary fields are base64url
+        strings. Sign-in options carry `mediation: conditional` for browser
+        autofill; a client that shows a button may drop it. A ceremony is
+        single use and expires after 5 minutes.
+      properties:
+        ceremony_id: { type: string }
+        options: { type: object }
     LoginResponse:
       type: object
       required: [token, expires_at, user]

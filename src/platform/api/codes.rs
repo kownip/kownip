@@ -66,6 +66,7 @@ codes! {
     InvalidName = "invalid_name", BAD_REQUEST, "The name is empty or too long.";
     InvalidNaming = "invalid_naming", BAD_REQUEST, "The naming settings break a rule; `details` lists every violation.";
     InvalidNote = "invalid_note", BAD_REQUEST, "The note is too long.";
+    InvalidPasskeyName = "invalid_passkey_name", BAD_REQUEST, "The passkey name must be 1 to 64 characters.";
     InvalidPassword = "invalid_password", BAD_REQUEST, "The new password does not meet the rules.";
     InvalidPath = "invalid_path", BAD_REQUEST, "The path is missing or invalid.";
     InvalidPosition = "invalid_position", BAD_REQUEST, "The position is out of range.";
@@ -99,6 +100,7 @@ codes! {
     InvalidWindow = "invalid_window", BAD_REQUEST, "The time window is not a positive duration.";
     InvalidYear = "invalid_year", BAD_REQUEST, "The year is not a four-digit year.";
     NotADirectory = "not_a_directory", BAD_REQUEST, "The path is not a directory.";
+    PasskeyRejected = "passkey_rejected", BAD_REQUEST, "The authenticator response was not accepted.";
     TooManyShortcuts = "too_many_shortcuts", BAD_REQUEST, "The user keeps the most shortcuts allowed.";
     UnknownFormat = "unknown_format", BAD_REQUEST, "A score names a custom format that does not exist.";
     UnsafeRoot = "unsafe_root", BAD_REQUEST, "Files are not deleted from the top of a disk.";
@@ -125,6 +127,7 @@ codes! {
     FormatNameTaken = "format_name_taken", CONFLICT, "Another custom format has that name.";
     JobInactive = "job_inactive", CONFLICT, "The task's job was canceled or failed.";
     LastAdmin = "last_admin", CONFLICT, "The change would leave no enabled administrator.";
+    LastSignInMethod = "last_sign_in_method", CONFLICT, "The change would leave the account with no way to sign in.";
     LibraryBusy = "library_busy", CONFLICT, "A scan or metadata refresh holds the library.";
     LibraryExists = "library_exists", CONFLICT, "Another library uses this root path.";
     NoPlayableFile = "no_playable_file", CONFLICT, "The item has no file to play.";
@@ -133,6 +136,8 @@ codes! {
     NotPaused = "not_paused", CONFLICT, "The job is not paused.";
     NotProbed = "not_probed", CONFLICT, "The file has not been probed.";
     NotRunning = "not_running", CONFLICT, "The job is no longer active.";
+    PasskeyExists = "passkey_exists", CONFLICT, "The passkey is already registered.";
+    PasskeysUnavailable = "passkeys_unavailable", CONFLICT, "Passkeys need KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.";
     ProfileNameTaken = "profile_name_taken", CONFLICT, "Another profile has that name.";
     RoleNameTaken = "role_name_taken", CONFLICT, "Another role has that name.";
     UsernameTaken = "username_taken", CONFLICT, "Another user has that username.";

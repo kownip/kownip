@@ -492,7 +492,14 @@ async fn test_deps() -> DepsFixture {
         "test".to_string(),
         Timestamp::now(),
     ));
+    let passkeys_service = Arc::new(crate::accounts::passkeys::Service::new(
+        db.db().clone(),
+        Arc::clone(&users),
+        None,
+        Arc::new(Timestamp::now),
+    ));
     let deps = Deps {
+        passkeys: passkeys_service,
         playback: Some(playback),
         progress: Some(progress),
         activity: Some(activity),
@@ -576,7 +583,7 @@ async fn test_server(secure_cookie: bool) -> TestServer {
     test_server_with(secure_cookie, None).await
 }
 
-async fn test_server_with(
+pub(super) async fn test_server_with(
     secure_cookie: bool,
     public_url: Option<config::publicurl::PublicUrl>,
 ) -> TestServer {
@@ -604,7 +611,14 @@ async fn test_server_with(
         db.db().clone(),
         None,
     )));
+    let passkeys_service = Arc::new(crate::accounts::passkeys::Service::new(
+        db.db().clone(),
+        Arc::clone(&users),
+        public_url.as_ref(),
+        Arc::new(Timestamp::now),
+    ));
     let deps = Deps {
+        passkeys: passkeys_service,
         db: db.db().clone(),
         users: Arc::clone(&users),
         auth: auth_service,
@@ -730,7 +744,7 @@ impl TestServer {
         self.call(Method::GET, path, None, bearer, None).await
     }
 
-    async fn login(&self, username: &str, password: &str) -> TestResponse {
+    pub(super) async fn login(&self, username: &str, password: &str) -> TestResponse {
         let body = format!(r#"{{"username":"{username}","password":"{password}"}}"#);
         self.call(Method::POST, "/api/v1/auth/login", Some(&body), None, None)
             .await
@@ -753,7 +767,7 @@ impl TestServer {
     }
 }
 
-fn session_cookie(response: &TestResponse) -> Option<String> {
+pub(super) fn session_cookie(response: &TestResponse) -> Option<String> {
     response
         .headers
         .get_all(header::SET_COOKIE)
