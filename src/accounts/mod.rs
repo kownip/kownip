@@ -3,6 +3,7 @@
 
 pub mod access;
 pub mod auth;
+pub mod logincodes;
 pub mod passkeys;
 pub mod preferences;
 pub mod users;

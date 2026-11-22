@@ -94,6 +94,7 @@ codes! {
     InvalidTag = "invalid_tag", BAD_REQUEST, "The tag filter is too long.";
     InvalidTime = "invalid_time", BAD_REQUEST, "A time is not an RFC 3339 time, or a needed time window is missing.";
     InvalidTitle = "invalid_title", BAD_REQUEST, "The title is too long.";
+    InvalidTtl = "invalid_ttl", BAD_REQUEST, "ttl_minutes must be 1 to 10080.";
     InvalidUser = "invalid_user", BAD_REQUEST, "A user field is invalid.";
     InvalidUsername = "invalid_username", BAD_REQUEST, "The username does not meet the rules.";
     InvalidValue = "invalid_value", BAD_REQUEST, "A setting value is invalid.";
@@ -106,6 +107,7 @@ codes! {
     UnsafeRoot = "unsafe_root", BAD_REQUEST, "Files are not deleted from the top of a disk.";
     // 401
     InvalidCredentials = "invalid_credentials", UNAUTHORIZED, "The username or password is wrong.";
+    InvalidLoginCode = "invalid_login_code", UNAUTHORIZED, "The login code is invalid, used or expired.";
     Unauthenticated = "unauthenticated", UNAUTHORIZED, "No valid session was sent.";
     // 403
     FilesNotWritable = "files_not_writable", FORBIDDEN, "The server cannot write to the library folder.";

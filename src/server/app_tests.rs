@@ -376,6 +376,8 @@ async fn routes() {
         "DELETE /api/v1/auth/password",
         "GET /api/v1/admin/users/{id}/passkeys",
         "DELETE /api/v1/admin/users/{id}/passkeys/{passkey_id}",
+        "POST /api/v1/admin/users/{id}/login-codes",
+        "POST /api/v1/auth/login-code",
         "POST /api/v1/auth/password",
         "GET /api/v1/admin/users",
         "POST /api/v1/admin/users",

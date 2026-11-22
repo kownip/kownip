@@ -4549,6 +4549,39 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "429":
           $ref: "#/components/responses/TooManyAttempts"
+  /api/v1/auth/login-code:
+    post:
+      operationId: redeemLoginCode
+      summary: Sign in with a one-time login code
+      description: |
+        Returns a session token and sets the `moss_session` cookie, exactly
+        as `login` does. A code works once. Every failure, including an
+        unknown, used or expired code and a disabled account, answers the
+        same 401 `invalid_login_code`.
+      tags: [admin, user]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: The code is invalid, used or expired (`invalid_login_code`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/me/passkeys:
     get:
       operationId: listMyPasskeys
@@ -5034,6 +5067,44 @@ paths:
       responses:
         "204":
           description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/users/{id}/login-codes:
+    post:
+      operationId: createLoginCode
+      summary: Create a one-time login code for a user
+      description: |
+        For example so a new user can sign in once and add a passkey. The
+        body is optional; without it the code lives 60 minutes. Creating a
+        code cancels the user's earlier unused codes. An unknown user answers
+        404 `not_found`; a `ttl_minutes` outside 1 to 10080 answers 400
+        `invalid_ttl`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ttl_minutes: { type: integer, minimum: 1, maximum: 10080, description: "Minutes the code stays valid. Default 60." }
+      responses:
+        "201":
+          description: The code, shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginCode" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -5759,6 +5830,7 @@ components:
         - `invalid_tag` (400): The tag filter is too long.
         - `invalid_time` (400): A time is not an RFC 3339 time, or a needed time window is missing.
         - `invalid_title` (400): The title is too long.
+        - `invalid_ttl` (400): ttl_minutes must be 1 to 10080.
         - `invalid_user` (400): A user field is invalid.
         - `invalid_username` (400): The username does not meet the rules.
         - `invalid_value` (400): A setting value is invalid.
@@ -5770,6 +5842,7 @@ components:
         - `unknown_format` (400): A score names a custom format that does not exist.
         - `unsafe_root` (400): Files are not deleted from the top of a disk.
         - `invalid_credentials` (401): The username or password is wrong.
+        - `invalid_login_code` (401): The login code is invalid, used or expired.
         - `unauthenticated` (401): No valid session was sent.
         - `files_not_writable` (403): The server cannot write to the library folder.
         - `forbidden` (403): The operation needs an administrator.
@@ -5868,6 +5941,7 @@ components:
         - invalid_tag
         - invalid_time
         - invalid_title
+        - invalid_ttl
         - invalid_user
         - invalid_username
         - invalid_value
@@ -5879,6 +5953,7 @@ components:
         - unknown_format
         - unsafe_root
         - invalid_credentials
+        - invalid_login_code
         - unauthenticated
         - files_not_writable
         - forbidden
@@ -5980,6 +6055,14 @@ components:
       properties:
         role_ids: { type: array, items: { type: string } }
         user_ids: { type: array, items: { type: string } }
+    LoginCode:
+      type: object
+      description: "Shown once. `url` opens the web app's sign-in with the code; it is null when `KOWNIP_SERVER_PUBLIC_URL` is unset. Creating a code cancels the user's earlier unused codes."
+      required: [code, url, expires_at]
+      properties:
+        code: { type: string }
+        url: { type: [string, "null"] }
+        expires_at: { type: string, format: date-time }
     Passkey:
       type: object
       required: [id, name, created_at, last_used_at, backup_eligible, backup_state]

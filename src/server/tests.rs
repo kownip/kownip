@@ -498,8 +498,14 @@ async fn test_deps() -> DepsFixture {
         None,
         Arc::new(Timestamp::now),
     ));
+    let login_codes_service = Arc::new(crate::accounts::logincodes::Service::new(
+        db.db().clone(),
+        Arc::clone(&users),
+        Arc::new(Timestamp::now),
+    ));
     let deps = Deps {
         passkeys: passkeys_service,
+        login_codes: login_codes_service,
         playback: Some(playback),
         progress: Some(progress),
         activity: Some(activity),
@@ -617,8 +623,14 @@ pub(super) async fn test_server_with(
         public_url.as_ref(),
         Arc::new(Timestamp::now),
     ));
+    let login_codes_service = Arc::new(crate::accounts::logincodes::Service::new(
+        db.db().clone(),
+        Arc::clone(&users),
+        Arc::new(Timestamp::now),
+    ));
     let deps = Deps {
         passkeys: passkeys_service,
+        login_codes: login_codes_service,
         db: db.db().clone(),
         users: Arc::clone(&users),
         auth: auth_service,
