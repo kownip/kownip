@@ -7,11 +7,7 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 
 ## Modern web platform pass
 
-Code done, tests, lint and typecheck green; not committed. Open gate: the browser checks below.
-
-- [ ] Small modernizations: IME-safe Enter in text fields (`isCommitEnter`), `toSorted`/`toReversed` for copy-sorts, `calc-size()` for the episode description expand (the max-height path stays as the fallback). Gate: type Japanese with an IME in the Lounge name field and press Enter to pick a candidate (nothing submits); check the description expand in Chrome (calc-size) and Safari (fallback).
-- [ ] Shared `Menu` panel as a `popover="manual"` in the top layer (JS placement kept). Gate: check a table row menu, a toolbar menu and a menu inside a drawer at desktop and 390px.
-- [ ] `Drawer`, `Preview` and page-level `ConfirmDialog` in a native modal `<dialog>` (`ModalLayer`); menus and spotlights portal into the open dialog. Gate: check a drawer, a drawer over a drawer, a confirm inside a drawer, a page confirm, a preview, a menu inside each, Escape and backdrop close, and focus return, at desktop and 390px.
+- [ ] Check the native dialog, popover and IME changes in Safari (Chrome is checked at desktop and 390px). Gate: in Safari, open a drawer, a drawer over a drawer, a page confirm, the keyboard shortcuts preview and a menu inside a drawer; Escape and the backdrop close only the top layer; the episode description expands (max-height fallback); with a Japanese IME, Enter that picks a candidate in the Lounge name field does not submit.
 
 ## Home progressive loading
 

@@ -102,9 +102,11 @@ export function ModalLayer({
       tabIndex={-1}
       onKeyDown={(event) => {
         if (event.key !== 'Escape') return
-        // Stop the key here, and stop the browser's own close request: the owner decides when the dialog goes.
-        event.preventDefault()
         event.stopPropagation()
+        // Something inside took the key already (an open menu closes on it): leave the dialog open.
+        if (event.defaultPrevented) return
+        // Stop the browser's own close request: the owner decides when the dialog goes.
+        event.preventDefault()
         latest.current.onClose()
       }}
     >

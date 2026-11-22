@@ -221,7 +221,7 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
   /* Where the browser can animate to the content height, use it: no measured height, no max-height clamp. */
   @supports (height: calc-size(auto, size)) {
     .td-ep.is-sel .td-d { max-height: none; height: calc-size(auto, min(size, 4.2em)); transition-property: height; }
-    .td-ep.is-sel.is-description-open .td-d { height: calc-size(auto, size); }
+    .td-ep.is-sel.is-description-open .td-d { max-height: none; height: calc-size(auto, size); }
   }
   .td-ep.is-sel .td-foot { position: relative; display: flex; align-items: center; min-height: 44px; }
   .td-ep.is-sel .td-description-toggle { position: absolute; left: 50%; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--muted); transform: translateX(-50%); cursor: pointer; }
@@ -277,8 +277,8 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
   .td-ep.is-sel.is-description-open .td-d { max-height: max(4.2em, var(--td-description-height, 4.2em)); }
   @supports (height: calc-size(auto, size)) {
     .td-d { max-height: none; height: calc-size(auto, min(size, 2.8em)); transition-property: height; }
-    .td-ep.is-sel .td-d { height: calc-size(auto, min(size, 4.2em)); }
-    .td-ep.is-sel.is-description-open .td-d { height: calc-size(auto, size); }
+    .td-ep.is-sel .td-d { max-height: none; height: calc-size(auto, min(size, 4.2em)); }
+    .td-ep.is-sel.is-description-open .td-d { max-height: none; height: calc-size(auto, size); }
   }
   .td-ep .td-acts { display: flex; flex-wrap: nowrap; gap: 6px; padding-right: 50px; }
   .td-ep .td-grp { display: contents; }
