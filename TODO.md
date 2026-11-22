@@ -34,15 +34,3 @@ or test file. Items 1 to 5 (the release name parser, the quality list, profile a
   that would clash in one pool (section 4), and the default runtime for an episode with none (110 minutes today).
   Still open: the source API versions, how an API key is read and kept, a dry run before any write, and what to
   do with a second import. Gate: the design is written and read by the owner; it lists a test for each rule.
-
-## Lounge Rooms (synchronized group watching)
-
-- [ ] **L11. Lounge test audit.** Map every scenario in `docs/lounge-rooms.md` section 8 and every settled edge case
-  in section 11 to a test by name, in a table in the plan (moss room, actor or socket tests; kow controller, driver
-  or component tests). Write the missing tests. A scenario that the code does not meet is a bug: fix it with its
-  test, or add an item here. Gate: the table has no empty row; `cargo test --locked` and kow `npm test` pass;
-  `make check`.
-- [ ] **L12. Lounge gaps found by the audit (moss part).** The `end` client message (plan 4.1; host only, never the
-  acting host): the room ends and every member gets `ended`. Account deletion of the host follows plan 3.5 (the role
-  moves as on Leave; library access loss in 3.7 still ends the room): a room event with its sim test, called from user
-  deletion when that API exists. Gate: room-sim and socket tests, `wire_examples.json` updated, `make check`.
