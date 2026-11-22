@@ -378,6 +378,10 @@ async fn routes() {
         "DELETE /api/v1/admin/users/{id}/passkeys/{passkey_id}",
         "POST /api/v1/admin/users/{id}/login-codes",
         "POST /api/v1/auth/login-code",
+        "GET /.well-known/openid-configuration",
+        "GET /.well-known/oauth-authorization-server",
+        "GET /.well-known/jwks.json",
+        "POST /api/v1/admin/oidc/keys/rotate",
         "POST /api/v1/auth/password",
         "GET /api/v1/admin/users",
         "POST /api/v1/admin/users",
@@ -497,6 +501,7 @@ async fn routes_stay_inside_reserved_prefixes() {
             path.starts_with("/api/")
                 || path.starts_with("/video/")
                 || path.starts_with("/images/")
+                || path.starts_with("/.well-known/")
                 || path == "/healthz"
                 || path == "/metrics"
                 || path == "/openapi.yaml"

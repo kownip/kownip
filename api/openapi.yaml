@@ -84,6 +84,8 @@ tags:
     description: Server administration. For the admin portal.
   - name: user
     description: Browsing and playback. For `nip-*` clients.
+  - name: oidc-provider
+    description: OpenID Connect provider endpoints for other apps. Present only when `oidc_provider` is true in `/api/v1/server`.
   - name: ops
     description: |
       Grouping for monitors, not a surface: the `admin` and `user` rule above
@@ -5111,6 +5113,98 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /.well-known/openid-configuration:
+    get:
+      operationId: getOpenIDConfiguration
+      summary: OpenID Connect discovery document
+      description: |
+        The provider metadata of OpenID Connect Discovery 1.0. Main fields:
+        `issuer`, `authorization_endpoint`, `token_endpoint`,
+        `userinfo_endpoint`, `jwks_uri`, `end_session_endpoint`,
+        `revocation_endpoint`, `introspection_endpoint`, and the supported
+        response types, grant types, scopes, claims, signing algorithms and
+        PKCE methods. Answers 404 `not_found` when the server is not an
+        OpenID Connect provider.
+      tags: [oidc-provider]
+      security: []
+      responses:
+        "200":
+          description: The discovery document.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "public, max-age=300" }
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /.well-known/oauth-authorization-server:
+    get:
+      operationId: getOAuthAuthorizationServer
+      summary: OAuth 2.0 authorization server metadata
+      description: The same document as `getOpenIDConfiguration`, at the RFC 8414 path.
+      tags: [oidc-provider]
+      security: []
+      responses:
+        "200":
+          description: The discovery document.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "public, max-age=300" }
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /.well-known/jwks.json:
+    get:
+      operationId: getJWKS
+      summary: The public keys that verify tokens
+      description: The active signing key and every retired key that can still have unexpired tokens. Answers 404 `not_found` when the server is not an OpenID Connect provider.
+      tags: [oidc-provider]
+      security: []
+      responses:
+        "200":
+          description: The JWKS.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "public, max-age=300" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JWKS" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/oidc/keys/rotate:
+    post:
+      operationId: rotateOIDCSigningKey
+      summary: Rotate the OIDC signing key
+      description: |
+        Creates a new signing key and retires the current one. The retired key
+        stays in the JWKS for 25 hours. Answers 409 `oidc_unavailable` when
+        the server is not an OpenID Connect provider.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The new key.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kid]
+                properties:
+                  kid: { type: string }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: The server is not an OpenID Connect provider (`oidc_unavailable`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /video/{token}/{path}:
     get:
       operationId: getMedia
@@ -5870,6 +5964,7 @@ components:
         - `not_paused` (409): The job is not paused.
         - `not_probed` (409): The file has not been probed.
         - `not_running` (409): The job is no longer active.
+        - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
         - `passkey_exists` (409): The passkey is already registered.
         - `passkeys_unavailable` (409): Passkeys need KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
         - `profile_name_taken` (409): Another profile has that name.
@@ -5981,6 +6076,7 @@ components:
         - not_paused
         - not_probed
         - not_running
+        - oidc_unavailable
         - passkey_exists
         - passkeys_unavailable
         - profile_name_taken
@@ -6055,6 +6151,24 @@ components:
       properties:
         role_ids: { type: array, items: { type: string } }
         user_ids: { type: array, items: { type: string } }
+    JWKS:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items: { $ref: "#/components/schemas/JWK" }
+    JWK:
+      type: object
+      description: The public half of an RSA signing key (RFC 7517).
+      required: [kty, use, alg, kid, n, e]
+      properties:
+        kty: { type: string, enum: [RSA] }
+        use: { type: string, enum: [sig] }
+        alg: { type: string, enum: [RS256] }
+        kid: { type: string }
+        n: { type: string, description: "Modulus, base64url without padding." }
+        e: { type: string, description: "Exponent, base64url without padding." }
     LoginCode:
       type: object
       description: "Shown once. `url` opens the web app's sign-in with the code; it is null when `KOWNIP_SERVER_PUBLIC_URL` is unset. Creating a code cancels the user's earlier unused codes."

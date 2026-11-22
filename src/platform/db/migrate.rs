@@ -144,6 +144,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0033_login_codes",
         include_str!("../../../migrations/0033_login_codes.sql"),
     ),
+    (
+        "0034_oidc_keys",
+        include_str!("../../../migrations/0034_oidc_keys.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";

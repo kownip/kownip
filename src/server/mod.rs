@@ -7,6 +7,7 @@
 //! web UI.
 
 mod login_codes;
+mod oidc;
 pub mod openapi;
 mod passkeys;
 pub mod playback;
@@ -52,6 +53,8 @@ pub struct Deps {
     pub passkeys: Arc<crate::accounts::passkeys::Service>,
     /// The one-time login codes service.
     pub login_codes: Arc<crate::accounts::logincodes::Service>,
+    /// The OpenID Connect provider; set only when the public URL allows it.
+    pub oidc: Option<Arc<crate::accounts::oidc::Provider>>,
     /// The preferences handler.
     pub preferences: Arc<preferences::Handler>,
     /// The catalog store.
@@ -388,6 +391,7 @@ impl Server {
         );
         passkeys::routes(&mut mux, &deps);
         login_codes::routes(&mut mux, &deps);
+        oidc::routes(&mut mux, &deps);
 
         // --- preferences -------------------------------------------------
         let prefs = Arc::clone(&deps.preferences);
@@ -962,6 +966,26 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         Arc::new(Timestamp::now),
     ));
 
+    let oidc = match app.config.public_url() {
+        Some(url) if url.features().oidc_provider => {
+            match crate::accounts::oidc::Provider::open(
+                app.db.clone(),
+                std::path::Path::new(&app.config.data_dir),
+                &url,
+                Arc::new(Timestamp::now),
+            )
+            .await
+            {
+                Ok(provider) => Some(Arc::new(provider)),
+                Err(error) => {
+                    tracing::error!(%error, "oidc: provider is off");
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+
     let server_name = {
         let app = Arc::clone(app);
         Arc::new(move || app.server_name()) as Arc<dyn Fn() -> String + Send + Sync>
@@ -994,6 +1018,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         auth: auth_service,
         passkeys: passkeys_service,
         login_codes: login_codes_service,
+        oidc,
         preferences: Arc::new(crate::accounts::preferences::Handler::new(
             (*app.preferences).clone(),
         )),
@@ -1784,6 +1809,8 @@ mod app_tests_lounge_socket;
 mod app_tests_online;
 #[cfg(test)]
 mod login_codes_tests;
+#[cfg(test)]
+mod oidc_tests;
 #[cfg(test)]
 mod passkeys_tests;
 #[cfg(test)]

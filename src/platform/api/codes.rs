@@ -138,6 +138,7 @@ codes! {
     NotPaused = "not_paused", CONFLICT, "The job is not paused.";
     NotProbed = "not_probed", CONFLICT, "The file has not been probed.";
     NotRunning = "not_running", CONFLICT, "The job is no longer active.";
+    OidcUnavailable = "oidc_unavailable", CONFLICT, "Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.";
     PasskeyExists = "passkey_exists", CONFLICT, "The passkey is already registered.";
     PasskeysUnavailable = "passkeys_unavailable", CONFLICT, "Passkeys need KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.";
     ProfileNameTaken = "profile_name_taken", CONFLICT, "Another profile has that name.";

@@ -1,0 +1,61 @@
+//! The OpenID Connect provider: other apps sign users in through moss. This
+//! module holds the signing keys, the JWT signer and verifier, and the
+//! discovery document. It exists only when the public URL allows it.
+
+pub mod discovery;
+pub mod jwt;
+pub mod keys;
+
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use super::users;
+use crate::platform::config::publicurl::PublicUrl;
+use crate::platform::db::Db;
+pub use keys::{KeyError, KeyStore, PublicJwk};
+
+/// The provider's state: its issuer and signing keys.
+pub struct Provider {
+    issuer: String,
+    keys: KeyStore,
+}
+
+impl Provider {
+    /// Opens the provider for `public_url`, loading or creating its signing
+    /// key under `<data_dir>/oidc/`.
+    pub async fn open(
+        db: Db,
+        data_dir: &Path,
+        public_url: &PublicUrl,
+        now: users::Clock,
+    ) -> Result<Provider, KeyError> {
+        Ok(Provider {
+            issuer: public_url.issuer(),
+            keys: KeyStore::open(db, data_dir, now).await?,
+        })
+    }
+
+    /// The issuer URL.
+    pub fn issuer(&self) -> &str {
+        &self.issuer
+    }
+
+    /// The signing keys.
+    pub fn keys(&self) -> &KeyStore {
+        &self.keys
+    }
+
+    /// The discovery document.
+    pub fn discovery(&self) -> Value {
+        discovery::document(&self.issuer)
+    }
+
+    /// The JWKS: every published public key.
+    pub fn jwks(&self) -> Value {
+        json!({ "keys": self.keys.published() })
+    }
+}
+
+#[cfg(test)]
+mod tests;

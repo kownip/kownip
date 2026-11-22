@@ -163,7 +163,11 @@ fn spec_operations_are_tagged_and_secured() {
             .unwrap_or_default();
         let admin = tags.contains(&"admin");
         let user = tags.contains(&"user");
-        assert!(admin || user, "{key}: needs the tag admin, user or both");
+        let provider = tags.contains(&"oidc-provider");
+        assert!(
+            admin || user || provider,
+            "{key}: needs the tag admin, user, oidc-provider or both of the first two"
+        );
         let security = op
             .as_mapping()
             .and_then(|m| m.get(serde_yaml::Value::String("security".to_string())));
@@ -506,6 +510,7 @@ async fn test_deps() -> DepsFixture {
     let deps = Deps {
         passkeys: passkeys_service,
         login_codes: login_codes_service,
+        oidc: None,
         playback: Some(playback),
         progress: Some(progress),
         activity: Some(activity),
@@ -593,6 +598,15 @@ pub(super) async fn test_server_with(
     secure_cookie: bool,
     public_url: Option<config::publicurl::PublicUrl>,
 ) -> TestServer {
+    test_server_with_oidc(secure_cookie, public_url, None).await
+}
+
+/// Like `test_server_with`, with an OpenID Connect provider when `oidc` is set.
+pub(super) async fn test_server_with_oidc(
+    secure_cookie: bool,
+    public_url: Option<config::publicurl::PublicUrl>,
+    oidc: Option<Arc<crate::accounts::oidc::Provider>>,
+) -> TestServer {
     let db = dbtest::open_test_db().await;
     let users = Arc::new(users::Service::new(users::Store::new(db.db().clone())));
     let access_service = Arc::new(access::Service::new(
@@ -631,6 +645,7 @@ pub(super) async fn test_server_with(
     let deps = Deps {
         passkeys: passkeys_service,
         login_codes: login_codes_service,
+        oidc,
         db: db.db().clone(),
         users: Arc::clone(&users),
         auth: auth_service,
@@ -690,7 +705,7 @@ impl TestResponse {
         serde_json::from_slice(&self.body).unwrap_or(serde_json::Value::Null)
     }
 
-    fn header(&self, name: header::HeaderName) -> String {
+    pub(super) fn header(&self, name: header::HeaderName) -> String {
         self.headers
             .get(name)
             .and_then(|v| v.to_str().ok())
@@ -1622,9 +1637,10 @@ async fn routes_stay_inside_reserved_prefixes() {
                 || path == "/healthz"
                 || path == "/metrics"
                 || path == "/openapi.yaml"
-                || path == "/openapi.json",
-            "route {route:?} is outside /api/, /video/, /images/, /healthz, \
-             /metrics and the spec documents"
+                || path == "/openapi.json"
+                || path.starts_with("/.well-known/"),
+            "route {route:?} is outside /api/, /video/, /images/, /.well-known/, \
+             /healthz, /metrics and the spec documents"
         );
     }
 }

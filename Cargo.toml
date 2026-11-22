@@ -22,6 +22,7 @@ required-features = ["mock"]
 vod = { path = "../vod" }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 async-trait = "0.1"
+aws-lc-rs = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query", "ws"] }
 base64 = "0.22"
 futures-util = "0.3"

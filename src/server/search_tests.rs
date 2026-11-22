@@ -193,6 +193,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
     let deps = Deps {
         passkeys: passkeys_service,
         login_codes: login_codes_service,
+        oidc: None,
         db: db.db().clone(),
         users: Arc::clone(&users),
         auth: auth_service,
