@@ -46,20 +46,28 @@ export class ApiError extends Error {
   }
 }
 
-/** The server did not answer: the fetch failed, or a proxy answered 502, 503 or 504 without a moss error body. */
+/** The server did not answer: the fetch failed, the request timed out, or a proxy answered 502, 503 or 504 without
+    a moss error body. */
 export class NetworkError extends Error {
   /** The proxy's status, when one answered. */
   readonly status?: number
   readonly at: Date
   readonly request?: RequestInfo
-  constructor(message: string, status?: number, request?: RequestInfo) {
+  /** True when no answer came before the timeout. */
+  readonly timedOut: boolean
+  constructor(message: string, status?: number, request?: RequestInfo, timedOut = false) {
     super(message)
     this.name = 'NetworkError'
     this.status = status
     this.request = request
+    this.timedOut = timedOut
     this.at = new Date()
   }
 }
+
+/** How long `request` waits for an answer when the call gives no `timeoutMs`. Playback start can probe a file for
+    up to 30 seconds. */
+export const REQUEST_TIMEOUT_MS = 60_000
 
 /** The request info for `path`: the query values are left out. */
 export function requestInfo(method: string | undefined, path: string): RequestInfo {
@@ -89,7 +97,7 @@ function remember(err: ApiError | NetworkError) {
   recent.push({
     ...err.request,
     status: err.status,
-    code: err instanceof ApiError ? err.code : 'network',
+    code: err instanceof ApiError ? err.code : err.timedOut ? 'timeout' : 'network',
     requestId: err instanceof ApiError ? err.requestId : undefined,
     at: err.at,
   })
@@ -118,15 +126,23 @@ export function errorFromResponse(res: Response, payload: unknown, request: Requ
   return failure
 }
 
-/** Runs `fetch`, turning a failure to connect into a `NetworkError`. An abort stays an abort. */
+/** Turns a failed fetch or body read into a `NetworkError` and records it. An abort by the caller stays an abort. */
+function networkFailure(e: unknown, request: RequestInfo): unknown {
+  if (e instanceof DOMException && e.name === 'AbortError') return e
+  const timedOut = e instanceof DOMException && e.name === 'TimeoutError'
+  const failure = timedOut
+    ? new NetworkError('The server did not answer in time.', undefined, request, true)
+    : new NetworkError("Can't reach the server.", undefined, request)
+  remember(failure)
+  return failure
+}
+
+/** Runs `fetch`, turning a failure to connect or a timeout into a `NetworkError`. An abort stays an abort. */
 export async function fetchOrNetworkError(url: string, init: RequestInit, request: RequestInfo): Promise<Response> {
   try {
     return await fetch(url, init)
   } catch (e) {
-    if (e instanceof DOMException && e.name === 'AbortError') throw e
-    const failure = new NetworkError("Can't reach the server.", undefined, request)
-    remember(failure)
-    throw failure
+    throw networkFailure(e, request)
   }
 }
 
@@ -137,22 +153,37 @@ export function setUnauthenticatedHandler(handler: (() => void) | undefined) {
   onUnauthenticated = handler
 }
 
+/** Sends one JSON request to moss. It gives up after `timeoutMs` (default `REQUEST_TIMEOUT_MS`; 0 waits forever)
+    with a `NetworkError` whose `timedOut` is true. */
 export async function request<T>(
   path: string,
-  init?: { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown; priority?: RequestPriority },
+  init?: {
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+    body?: unknown
+    priority?: RequestPriority
+    timeoutMs?: number
+  },
 ): Promise<T> {
   const body = init?.body
   const info = requestInfo(init?.method, path)
+  const timeoutMs = init?.timeoutMs ?? REQUEST_TIMEOUT_MS
   const res = await fetchOrNetworkError(`${getConfig().apiBase}${path}`, {
     method: init?.method,
     priority: init?.priority,
+    signal: timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined,
     headers: {
       Accept: 'application/json',
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   }, info)
-  const text = await res.text()
+  // The timeout also covers the body: a stalled body fails like a stalled answer.
+  let text: string
+  try {
+    text = await res.text()
+  } catch (e) {
+    throw networkFailure(e, info)
+  }
   let payload: unknown
   try {
     payload = text ? JSON.parse(text) : undefined

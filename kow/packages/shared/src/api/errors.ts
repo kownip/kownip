@@ -45,7 +45,9 @@ export function describeError(err: unknown, fallback: string): ErrorDescription 
   if (err instanceof NetworkError) {
     return {
       title: fallback,
-      message: "Can't reach the server. Check the connection, then try again.",
+      message: err.timedOut
+        ? 'The server did not answer in time. Try again.'
+        : "Can't reach the server. Check the connection, then try again.",
       kind: 'network',
       status: err.status,
       at: err.at,

@@ -71,3 +71,37 @@ test('waitText and requestInfo', () => {
   expect(waitText(3600)).toBe('60 minutes')
   expect(requestInfo('post', '/a?x=1&y=2')).toEqual({ method: 'POST', path: '/a', queryKeys: ['x', 'y'] })
 })
+
+test('a request carries a timeout signal; timeoutMs 0 sends none', async () => {
+  const fetchMock = vi.fn<typeof fetch>(async () => new Response('{}', { status: 200 }))
+  vi.stubGlobal('fetch', fetchMock)
+  await request('/api/v1/x')
+  expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal)
+  await request('/api/v1/x', { timeoutMs: 0 })
+  expect(fetchMock.mock.calls[1]?.[1]?.signal).toBeUndefined()
+})
+
+test('no answer in time is a NetworkError that says so', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new DOMException('signal timed out', 'TimeoutError') }))
+  const err = (await request('/api/v1/slow').catch((e: unknown) => e)) as NetworkError
+  expect(err).toBeInstanceOf(NetworkError)
+  expect(err.timedOut).toBe(true)
+  expect(describeError(err, "Couldn't load").message).toBe('The server did not answer in time. Try again.')
+  expect(recentFailures().at(-1)?.code).toBe('timeout')
+})
+
+test('a body that stalls past the timeout is a timed-out NetworkError', async () => {
+  const res = new Response('{}', { status: 200 })
+  vi.spyOn(res, 'text').mockRejectedValue(new DOMException('signal timed out', 'TimeoutError'))
+  vi.stubGlobal('fetch', vi.fn(async () => res))
+  const err = (await request('/api/v1/slow-body').catch((e: unknown) => e)) as NetworkError
+  expect(err).toBeInstanceOf(NetworkError)
+  expect(err.timedOut).toBe(true)
+})
+
+test('an abort by the caller stays an abort', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new DOMException('aborted', 'AbortError') }))
+  const err = await request('/api/v1/x').catch((e: unknown) => e)
+  expect(err).toBeInstanceOf(DOMException)
+  expect((err as DOMException).name).toBe('AbortError')
+})
