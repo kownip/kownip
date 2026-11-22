@@ -682,11 +682,9 @@ async fn access_log(
         .extensions()
         .get::<api::InternalCause>()
         .map(|cause| cause.to_string());
-    if !every
-        && cause.is_none()
-        && status < 400
-        && duration_ms < crate::platform::logs::SLOW_REQUEST_MS
-    {
+    let quiet =
+        cause.is_none() && status < 400 && duration_ms < crate::platform::logs::SLOW_REQUEST_MS;
+    if quiet && (!every || reads_the_log(&method, uri.path())) {
         return response;
     }
     let ids = current_ids();
@@ -699,6 +697,13 @@ async fn access_log(
         .map(|code| code.as_str());
     log.api_request(&ids, method.as_str(), uri.path(), status, code, duration_ms);
     response
+}
+
+/// Whether the request reads the stored log. The Logs page polls these, so a
+/// line per successful read would fill the log with the page's own requests.
+fn reads_the_log(method: &http::Method, path: &str) -> bool {
+    method == http::Method::GET
+        && matches!(path, "/api/v1/admin/logs" | "/api/v1/admin/logs/status")
 }
 
 /// The ids of the request this task serves. Empty outside the request id
