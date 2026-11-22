@@ -147,6 +147,7 @@ codes! {
     PasskeysUnavailable = "passkeys_unavailable", CONFLICT, "Passkeys need KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.";
     ProfileNameTaken = "profile_name_taken", CONFLICT, "Another profile has that name.";
     RoleNameTaken = "role_name_taken", CONFLICT, "Another role has that name.";
+    ReauthenticationRequired = "reauthentication_required", CONFLICT, "The app asked the user to sign in again; sign in and retry.";
     TooManySecrets = "too_many_secrets", CONFLICT, "The client keeps the most secrets allowed.";
     UsernameTaken = "username_taken", CONFLICT, "Another user has that username.";
     UserInRoom = "user_in_room", CONFLICT, "The user is already in a Lounge Room.";

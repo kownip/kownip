@@ -55,6 +55,7 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
         },
     );
     client_routes(mux, deps);
+    super::oidc_flow::routes(mux, deps);
 }
 
 /// What the client routes need.

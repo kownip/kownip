@@ -3,11 +3,13 @@
 //!
 //! Reserved prefixes: `/api/` answers JSON only, `/video/` is vod's media
 //! handler, `/images/` serves artwork, `/healthz` is the health check,
-//! `/metrics` is the Prometheus scrape endpoint. Anything else is left for the
+//! `/metrics` is the Prometheus scrape endpoint, `/oidc/` is the OpenID Connect
+//! browser endpoints. Anything else is left for the
 //! web UI.
 
 mod login_codes;
 mod oidc;
+mod oidc_flow;
 pub mod openapi;
 mod passkeys;
 pub mod playback;
@@ -1817,6 +1819,8 @@ mod app_tests_oidc;
 mod app_tests_online;
 #[cfg(test)]
 mod login_codes_tests;
+#[cfg(test)]
+mod oidc_flow_tests;
 #[cfg(test)]
 mod oidc_tests;
 #[cfg(test)]

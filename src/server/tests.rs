@@ -612,6 +612,17 @@ pub(super) async fn test_server_with_oidc(
     oidc: Option<Arc<crate::accounts::oidc::Provider>>,
 ) -> TestServer {
     let db = dbtest::open_test_db().await;
+    test_server_on(db, secure_cookie, public_url, oidc).await
+}
+
+/// Like `test_server_with_oidc`, over a test database the caller opened, so
+/// a provider built on it shares the server's data.
+pub(super) async fn test_server_on(
+    db: dbtest::TestDb,
+    secure_cookie: bool,
+    public_url: Option<config::publicurl::PublicUrl>,
+    oidc: Option<Arc<crate::accounts::oidc::Provider>>,
+) -> TestServer {
     let users = Arc::new(users::Service::new(users::Store::new(db.db().clone())));
     let access_service = Arc::new(access::Service::new(
         access::Store::new(db.db().clone()),
@@ -1646,8 +1657,9 @@ async fn routes_stay_inside_reserved_prefixes() {
                 || path == "/metrics"
                 || path == "/openapi.yaml"
                 || path == "/openapi.json"
-                || path.starts_with("/.well-known/"),
-            "route {route:?} is outside /api/, /video/, /images/, /.well-known/, \
+                || path.starts_with("/.well-known/")
+                || path.starts_with("/oidc/"),
+            "route {route:?} is outside /api/, /video/, /images/, /.well-known/, /oidc/, \
              /healthz, /metrics and the spec documents"
         );
     }

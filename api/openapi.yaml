@@ -5181,6 +5181,190 @@ paths:
               schema: { $ref: "#/components/schemas/JWKS" }
         "404":
           $ref: "#/components/responses/NotFound"
+  /oidc/authorize:
+    get:
+      operationId: authorizeGet
+      summary: Start an OpenID Connect sign-in
+      description: &authorize_description |
+        The authorization endpoint of the authorization code flow. An app sends
+        the user's browser here. Not a JSON endpoint: every answer is a redirect
+        (or, for `response_mode=form_post`, a small HTML page that POSTs the
+        answer to the app) and carries `Cache-Control: no-store`.
+
+        Parameters: `client_id` and `redirect_uri` (required), `response_type`
+        (must be `code`), `scope` (must include `openid`; the known scopes are
+        `openid`, `profile`, `email` and `groups`, others are dropped), `state`
+        and `nonce` (at most 512 bytes each), `code_challenge` with
+        `code_challenge_method=S256` (43 to 128 characters of `A-Z a-z 0-9 - . _ ~`;
+        required when the client requires PKCE; `plain` is refused),
+        `response_mode` (`query` or `form_post`, default `query`), `prompt`
+        (`none`, `login`, `consent`, `select_account`; `none` cannot be combined,
+        `select_account` acts like `login`) and `max_age` (seconds). `request`
+        and `request_uri` are not supported. A parameter given more than once is
+        refused.
+
+        Errors that are NOT redirected to the app, because its redirect URI is
+        not trusted: a missing `client_id` or `redirect_uri`, an unknown client,
+        a `redirect_uri` that is not one of the client's, byte for byte, and a
+        repeated parameter. The browser goes to
+        `<issuer>/app/#/authorize-error?error=invalid_request&error_description=...`.
+
+        Every other error goes to the app as `error`, `error_description`,
+        `state` and `iss` (RFC 9207): `request_not_supported`,
+        `request_uri_not_supported`, `unsupported_response_type`,
+        `invalid_request`, `invalid_scope`, `access_denied` (the user is not
+        allowed to use the client), `login_required` and `consent_required`
+        (only with `prompt=none`).
+
+        When the request is valid and the browser carries a session (cookie or
+        bearer token) of an allowed user who has consented (or the client skips
+        consent), and no fresh sign-in is asked for, the browser goes straight
+        to the app with `code`, `state` and `iss`. Otherwise the server stores an
+        interaction and redirects to `<issuer>/app/#/authorize/<interaction id>`.
+        The web app signs the user in if needed, shows the consent, and calls
+        `getOIDCInteraction` and `completeOIDCInteraction`. An interaction lives
+        10 minutes and works once. A code lives 5 minutes. Answers 404
+        `not_found` when the server is not an OpenID Connect provider.
+      tags: [oidc-provider]
+      security: []
+      parameters:
+        - { name: client_id, in: query, required: true, schema: { type: string } }
+        - { name: redirect_uri, in: query, required: true, schema: { type: string } }
+        - { name: response_type, in: query, schema: { type: string, enum: [code] } }
+        - { name: scope, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+        - { name: nonce, in: query, schema: { type: string } }
+        - { name: code_challenge, in: query, schema: { type: string } }
+        - { name: code_challenge_method, in: query, schema: { type: string, enum: [S256] } }
+        - { name: response_mode, in: query, schema: { type: string, enum: [query, form_post] } }
+        - { name: prompt, in: query, schema: { type: string } }
+        - { name: max_age, in: query, schema: { type: integer, minimum: 0 } }
+      responses:
+        "200":
+          description: With `response_mode=form_post`, an HTML page that POSTs the answer to the app.
+          content:
+            text/html:
+              schema: { type: string }
+        "302":
+          description: A redirect to the app (code or error), to the web app (interaction) or to the web app's error page.
+          headers:
+            Location:
+              schema: { type: string }
+            Cache-Control:
+              schema: { type: string, example: "no-store" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: authorizePost
+      summary: Start an OpenID Connect sign-in (form body)
+      description: The same as `authorizeGet`, with the parameters in an `application/x-www-form-urlencoded` body.
+      tags: [oidc-provider]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [client_id, redirect_uri]
+              properties:
+                client_id: { type: string }
+                redirect_uri: { type: string }
+                response_type: { type: string, enum: [code] }
+                scope: { type: string }
+                state: { type: string }
+                nonce: { type: string }
+                code_challenge: { type: string }
+                code_challenge_method: { type: string, enum: [S256] }
+                response_mode: { type: string, enum: [query, form_post] }
+                prompt: { type: string }
+                max_age: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: With `response_mode=form_post`, an HTML page that POSTs the answer to the app.
+          content:
+            text/html:
+              schema: { type: string }
+        "302":
+          description: A redirect to the app (code or error), to the web app (interaction) or to the web app's error page.
+          headers:
+            Location:
+              schema: { type: string }
+            Cache-Control:
+              schema: { type: string, example: "no-store" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/oidc/interactions/{id}:
+    get:
+      operationId: getOIDCInteraction
+      summary: Read a pending OpenID Connect sign-in
+      description: |
+        What the web app shows for an interaction made by `authorizeGet`. No sign-in
+        is needed. When the request carries a valid session, `consent_required`
+        is computed for that user; otherwise it is true unless the client skips
+        consent. Answers 404 `not_found` (resource `oidc_interaction`) when the
+        interaction is unknown, used or expired, and 404 `not_found` (resource
+        `oidc`) when the server is not an OpenID Connect provider.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+        - {}
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The interaction.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCInteraction" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/oidc/interactions/{id}/complete:
+    post:
+      operationId: completeOIDCInteraction
+      summary: Approve or decline a pending OpenID Connect sign-in
+      description: |
+        Finishes the interaction for the signed-in user. The interaction works
+        once. With `approve` true the server stores the consent (unless the
+        client skips it) and issues an authorization code; with `approve` false,
+        or when the user may not use the client, the answer carries
+        `access_denied`. The web app then sends the browser to `redirect_to`
+        (`response_mode` `query`) or POSTs `params` to it (`form_post`).
+        Answers 409 `reauthentication_required` when the app asked for a fresh
+        sign-in and the session is older than the request; the interaction is
+        kept, so sign in again and retry. Answers 404 `not_found` when the
+        interaction is unknown, used or expired.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approve]
+              properties:
+                approve: { type: boolean }
+      responses:
+        "200":
+          description: Where to send the browser.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCInteractionResult" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The user must sign in again (`reauthentication_required`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/oidc/keys/rotate:
     post:
       operationId: rotateOIDCSigningKey
@@ -6250,6 +6434,7 @@ components:
         - `passkeys_unavailable` (409): Passkeys need KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
         - `profile_name_taken` (409): Another profile has that name.
         - `role_name_taken` (409): Another role has that name.
+        - `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.
         - `too_many_secrets` (409): The client keeps the most secrets allowed.
         - `username_taken` (409): Another user has that username.
         - `user_in_room` (409): The user is already in a Lounge Room.
@@ -6367,6 +6552,7 @@ components:
         - passkeys_unavailable
         - profile_name_taken
         - role_name_taken
+        - reauthentication_required
         - too_many_secrets
         - username_taken
         - user_in_room
@@ -6438,6 +6624,32 @@ components:
         role_ids: { type: array, items: { type: string } }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    OIDCInteraction:
+      type: object
+      description: A pending sign-in an app asked for, waiting for the web app.
+      required: [client_id, client_name, scopes, force_login, consent_required]
+      properties:
+        client_id: { type: string }
+        client_name: { type: string }
+        scopes: { type: array, items: { type: string } }
+        force_login: { type: boolean, description: The app asked the user to sign in again. }
+        consent_required: { type: boolean, description: The user must agree before the app gets a code. }
+    OIDCInteractionResult:
+      type: object
+      description: Where to send the browser after an interaction.
+      required: [redirect_to, response_mode, params]
+      properties:
+        redirect_to: { type: string }
+        response_mode: { type: string, enum: [query, form_post] }
+        params:
+          type: array
+          description: The answer's parameters. With `query` they are already in `redirect_to`; with `form_post` POST them to it.
+          items:
+            type: object
+            required: [name, value]
+            properties:
+              name: { type: string }
+              value: { type: string }
     OIDCClientInput:
       type: object
       description: |

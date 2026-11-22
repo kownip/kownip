@@ -391,6 +391,10 @@ async fn routes() {
         "POST /api/v1/admin/oidc/clients/{id}/secrets",
         "DELETE /api/v1/admin/oidc/clients/{id}/secrets/{secret_id}",
         "GET /api/v1/admin/oidc/clients/{id}/preview/{user_id}",
+        "GET /oidc/authorize",
+        "POST /oidc/authorize",
+        "GET /api/v1/oidc/interactions/{id}",
+        "POST /api/v1/oidc/interactions/{id}/complete",
         "POST /api/v1/auth/password",
         "GET /api/v1/admin/users",
         "POST /api/v1/admin/users",
@@ -511,6 +515,7 @@ async fn routes_stay_inside_reserved_prefixes() {
                 || path.starts_with("/video/")
                 || path.starts_with("/images/")
                 || path.starts_with("/.well-known/")
+                || path.starts_with("/oidc/")
                 || path == "/healthz"
                 || path == "/metrics"
                 || path == "/openapi.yaml"

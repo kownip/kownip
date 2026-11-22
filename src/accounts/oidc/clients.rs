@@ -525,7 +525,8 @@ impl Clients {
         self.get(id).await
     }
 
-    /// Deletes client `id` with its secrets and role rows.
+    /// Deletes client `id` with its secrets, role rows, interactions, consents
+    /// and authorization codes.
     pub async fn delete(&self, id: &str) -> Result<(), ClientError> {
         let mut tx = self.db.begin().await?;
         let n = tx
@@ -540,7 +541,10 @@ impl Clients {
         for statement in [
             "DELETE FROM oidc_client_secrets WHERE client_id = ?",
             "DELETE FROM oidc_client_roles WHERE client_id = ?",
-            // P6/P7: also delete this client's consents, codes and tokens here.
+            "DELETE FROM oidc_interactions WHERE client_id = ?",
+            "DELETE FROM oidc_consents WHERE client_id = ?",
+            "DELETE FROM oidc_auth_codes WHERE client_id = ?",
+            // P7: also delete this client's tokens here.
         ] {
             tx.execute(tx.query(statement).bind(id.to_string())).await?;
         }
