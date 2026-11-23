@@ -16,13 +16,17 @@ def ided(body):
     return re.sub(r'url\(#([^)]+)\)', r'url(#@@\1)', body)
 
 
+# Optical fix: centred on its x-height, the name looks high next to the mark, so it sits DROP
+# mark units lower (about 2px at 44px tall, 1.4px at 30px).
+DROP = 4
+
 # The mark (solid bar) and the plain name.
 mdefs, mshapes = kit.mark("solid")
 d, stw, xh = kit.wordmark(56)
 sw, sh = kit.MARK_W + 22 + stw, kit.MARK_H
 small = ided(f'<title>kownip</title><defs>{mdefs}</defs>'
              f'<g transform="translate(-27.75 -17.25)">{mshapes}</g>'
-             f'<path transform="translate({kit.MARK_W + 22:.2f} {sh / 2 + xh / 2:.2f})" fill="#fff" d="{d}"/>')
+             f'<path transform="translate({kit.MARK_W + 22:.2f} {sh / 2 + xh / 2 + DROP:.2f})" fill="#fff" d="{d}"/>')
 
 
 def component(fn, doc, const, body, vw, vh):
