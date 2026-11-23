@@ -1217,7 +1217,7 @@ async fn get_config_lists_every_setting() {
             .await,
     )
     .await;
-    assert_eq!(items.len(), 63, "got {} settings", items.len());
+    assert_eq!(items.len(), 64, "got {} settings", items.len());
     for key in [
         "KOWNIP_JOBS_WORKERS",
         "KOWNIP_JOBS_DISK_SLOTS",
@@ -1635,4 +1635,106 @@ async fn the_four_bootstrap_keys_and_the_file_path_are_refused_by_patch() {
             "{key} accepted"
         );
     }
+}
+
+// --- KOWNIP_MEDIA_DIR ---------------------------------------------------
+
+use super::mediadir::MEDIA_DIR_KEY;
+
+#[tokio::test]
+async fn media_dir_patch_resolves_and_stores() {
+    let base = TempDir::new();
+    let target = base.join("media");
+    std::fs::create_dir(&target).unwrap();
+    let link = base.join("link");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let (svc, store) = work_dir_service(&base.join("running"), Vec::new());
+
+    let resolved = svc
+        .patch(patch(&[(MEDIA_DIR_KEY, json!(link))]))
+        .await
+        .unwrap();
+
+    let got = resolved_value(&resolved, MEDIA_DIR_KEY);
+    assert_eq!(got.source, Source::File);
+    assert_eq!(got.value.text(), real_path(&target));
+    assert!(!got.restart_required);
+    assert_eq!(store.values()[MEDIA_DIR_KEY], real_path(&target));
+}
+
+#[tokio::test]
+async fn media_dir_patch_rejects_bad_paths() {
+    type Setup = fn(&TempDir) -> String;
+    let relative: Setup = |_base| "media".to_string();
+    let empty: Setup = |_base| String::new();
+    let missing: Setup = |base| base.join("missing");
+    let file: Setup = |base| {
+        let file = base.join("file");
+        write_file(&file);
+        file
+    };
+    let cases: [(&str, Setup, &str); 4] = [
+        ("relative", relative, "absolute path"),
+        ("empty", empty, "absolute path"),
+        ("missing", missing, "does not exist"),
+        ("file", file, "not a directory"),
+    ];
+    for (name, setup, reason) in cases {
+        let base = TempDir::new();
+        let path = setup(&base);
+        let (svc, store) = work_dir_service(&base.join("running"), Vec::new());
+        let error = want_api_error(
+            svc.patch(patch(&[(MEDIA_DIR_KEY, json!(path))]))
+                .await
+                .unwrap_err(),
+            StatusCode::BAD_REQUEST,
+            "invalid_value",
+        );
+        let details = details(&error);
+        assert!(
+            details["reason"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(reason),
+            "{name}: reason = {:?}",
+            details["reason"]
+        );
+        assert!(
+            !store.values().contains_key(MEDIA_DIR_KEY),
+            "{name}: a rejected path was stored"
+        );
+        assert!(
+            !std::path::Path::new(&base.join("missing")).exists(),
+            "{name}: a folder was created"
+        );
+    }
+}
+
+#[tokio::test]
+async fn media_dir_reset_falls_back_to_env() {
+    let base = TempDir::new();
+    let dir = base.join("media");
+    std::fs::create_dir(&dir).unwrap();
+    let cfg = Config {
+        media_dir: "/media".to_string(),
+        ..Config::default()
+    };
+    let store = Arc::new(FakeStore::new(Some(HashMap::from([(
+        MEDIA_DIR_KEY.to_string(),
+        real_path(&dir),
+    )]))));
+    let svc = Service::new(cfg, store.clone(), None, Options::default())
+        .with_env_lookup(|key| (key == MEDIA_DIR_KEY).then(|| "/media".to_string()));
+
+    let before = svc.get().await.unwrap();
+    assert_eq!(resolved_value(&before, MEDIA_DIR_KEY).source, Source::File);
+
+    let after = svc
+        .patch(patch(&[(MEDIA_DIR_KEY, Value::Null)]))
+        .await
+        .unwrap();
+    let got = resolved_value(&after, MEDIA_DIR_KEY);
+    assert_eq!(got.source, Source::Env);
+    assert_eq!(got.value.text(), "/media");
+    assert!(!store.values().contains_key(MEDIA_DIR_KEY));
 }
