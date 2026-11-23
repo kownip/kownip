@@ -271,6 +271,65 @@ describe('Driver start error', () => {
   })
 })
 
+describe('Driver tap start', () => {
+  // A playing element 450 ms behind the room (iOS after "Tap to unmute"): the tap must check it again.
+  const playingBehind = (rev: number) => {
+    setup()
+    const v = new SlowVideo()
+    v.delays = [0]
+    vid = v
+    driver.attach(() => vid as unknown as HTMLVideoElement)
+    vid.currentTime = 9.55
+    void vid.play()
+    vi.advanceTimersByTime(5)
+    welcome(room({ phase: 'playing', position_ms: 10_000, anchor: Date.now(), rev }))
+  }
+
+  it('lands once more when the offset after the tap is over START_TOL', async () => {
+    playingBehind(4)
+    vi.advanceTimersByTime(4000)
+    expect(vid.pause).not.toHaveBeenCalled() // 450 ms is no drift
+    await driver.userGesture()
+    vi.advanceTimersByTime(4000)
+    expect(vid.pause).toHaveBeenCalled()
+  })
+
+  it('lets the controller re-land after the tap even when this room already re-landed', async () => {
+    playingBehind(4)
+    vi.advanceTimersByTime(1000)
+    const d = driver as unknown as { state: { relanded: boolean } }
+    d.state = { ...d.state, relanded: true }
+    const tap = driver.userGesture()
+    expect(d.state.relanded).toBe(false) // a tap is a new start: one more re-land is allowed
+    await tap
+  })
+
+  it('leaves a tap start that is within START_TOL alone', async () => {
+    playingBehind(4)
+    vid.currentTime = 9.95
+    const before = driver.playDelayMs
+    await driver.userGesture()
+    vi.advanceTimersByTime(4000)
+    expect(vid.pause).not.toHaveBeenCalled()
+    expect(driver.playDelayMs).toBe(before) // a tap is no timed start: nothing to learn
+  })
+})
+
+describe('Driver cold start learning', () => {
+  it('does not learn a cold start that was over 30 ms off: the re-land teaches', () => {
+    setup()
+    const v = new SlowVideo()
+    v.delays = [60, 70]
+    vid = v
+    driver.attach(() => vid as unknown as HTMLVideoElement)
+    vid.currentTime = 10
+    welcome(room({ phase: 'playing', anchor: Date.now() + 2000, rev: 4 }))
+    vi.advanceTimersByTime(2000 + 3400) // the cold start has been read, the re-land has not played yet
+    expect(vid.pause).toHaveBeenCalled()
+    expect(driver.playDelayMs).toBeLessThan(0) // still the native seed
+  })
+})
+
 describe('Driver warm-up probe', () => {
   const probeSetup = (v?: FakeVideo) => {
     setup()
@@ -712,6 +771,15 @@ describe('Driver frame samples', () => {
     v.frame(500, 10)
     v.frame(500, 10, 500 + 5000)
     v.frame(500, 10, Number.NaN)
+    expect(position()).toBeCloseTo(10_000)
+  })
+
+  it('ignores a frame shown while paused (a seek preview)', () => {
+    const v = playing()
+    v.paused = true
+    for (let i = 0; i < 3; i++) v.frame(500, 4, 500) // previews of the seek target, 6 s behind the play
+    v.paused = false
+    for (let i = 0; i < 2; i++) v.frame(500, 10, 500) // too few to outvote three stale samples
     expect(position()).toBeCloseTo(10_000)
   })
 

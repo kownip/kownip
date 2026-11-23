@@ -12,6 +12,8 @@ export const READY_TOL = 500
 export const SETTLE = 40
 export const SYNC_CONFIRM = 2000
 export const START_TOL = 100
+export const RELAND_CONFIRM = 1000 // an offset after our own landing must last this long before it is corrected
+export const PLAY_GRACE = 2000 // a landing that has not started playing this long after its target instant has failed
 
 export interface LocalPlayer {
   positionMs: number
@@ -106,8 +108,9 @@ export function step(
   }
   if (input.gate !== 'joining') s.inSyncSent = false
 
-  const settled = (): boolean =>
-    local.paused &&
+  // `pausing`: a pause effect of this step is not in the snapshot yet.
+  const settled = (pausing = false): boolean =>
+    (local.paused || pausing) &&
     !local.seeking &&
     local.canPlay &&
     Math.abs(local.positionMs - room.position_ms) <= SETTLE
@@ -134,8 +137,11 @@ export function step(
 
   if (serverNow < room.anchor) {
     if (s.playAtRev === room.rev) return { state: s, effects }
+    // A host that pressed Play is already playing: the pause below must not cost the start. The snapshot
+    // still says "playing", and the next step comes after the anchor, so the start would be skipped.
+    const pausing = !local.paused
     holdAtRoomPosition()
-    if (settled()) {
+    if (settled(pausing)) {
       effects.push({ kind: 'playAt', serverMs: room.anchor, positionMs: room.position_ms })
       s.playAtRev = room.rev
     }
@@ -157,8 +163,19 @@ export function step(
   if (s.landing) {
     const l = s.landing
     if (l.played) {
-      if (local.paused) return { state: s, effects }
-      s.landing = null
+      if (!local.paused) {
+        s.landing = null
+      } else if (expected >= l.targetMs + PLAY_GRACE) {
+        // play() never took effect (refused, or stuck on a stalled native player): the room is far ahead of
+        // the target, so land again with a longer lead. Without this the landing waited for ever.
+        const next = Math.min(MAX_LEAD, l.leadMs * 2)
+        const targetMs = expected + next
+        effects.push({ kind: 'pause' }, { kind: 'seek', toMs: targetMs })
+        s.landing = { targetMs, leadMs: next, played: false }
+        return { state: s, effects }
+      } else {
+        return { state: s, effects }
+      }
     } else {
       if (expected >= l.targetMs) {
         const next = Math.min(MAX_LEAD, l.leadMs * 2)
@@ -224,6 +241,14 @@ export function step(
   if (abs < HARD_SEEK) {
     s.driftSince = null
     s.stayBase = null
+    return { state: s, effects }
+  }
+  // The guest did not choose this offset: its own landing missed. Land again soon, without the prompt
+  // (relanded stays set, so the start check does not re-land a third time). The short confirm skips a
+  // position that is wrong for a moment right after the play.
+  if (s.relanded && s.stayBase === null) {
+    s.driftSince ??= now
+    if (now - s.driftSince >= RELAND_CONFIRM) startLanding(1, true)
     return { state: s, effects }
   }
   const threshold = s.stayBase === null ? HARD_SEEK : s.stayBase + STAY_STEP

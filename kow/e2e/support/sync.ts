@@ -1,10 +1,18 @@
 // The sync check shared by the sync, autoplay and hidden specs.
-import { expect, type TestInfo } from '@playwright/test'
+import { expect, type Page, type TestInfo } from '@playwright/test'
 import { diffs, firstPlaying, median, relands, sampleSync, type Sample } from './measure'
 import { pressAt, type Peer } from './lounge'
 
 /** Median |host - guest| must stay at or under this over the sample window, ms. */
 export const MAX_MEDIAN_MS = 40
+/** Firefox: each start is 30 to 50 ms early or late at random (measured 2026-11-23, room medians 9 to 101 ms), so
+ * its limit is START_TOL, the offset above which the driver corrects. Decided by the user. */
+export const FIREFOX_MAX_MEDIAN_MS = 100
+
+/** The limit for the browser that runs this page. */
+export function maxMedianMs(page: Page): number {
+  return page.context().browser()?.browserType().name() === 'firefox' ? FIREFOX_MAX_MEDIAN_MS : MAX_MEDIAN_MS
+}
 
 export interface SyncResult { samples: Sample[]; medianMs: number; maxMs: number; clickedAt: number }
 
@@ -25,7 +33,7 @@ export async function expectInSync(_host: Peer, guest: Peer, r: SyncResult): Pro
   // A frozen host and guest would also read as "in sync", so the host must have moved.
   const moved = r.samples.flatMap((x) => (x.a === null ? [] : [x.a]))
   expect(Math.max(...moved) - Math.min(...moved), 'host position change in ms over the samples').toBeGreaterThan(5000)
-  expect(r.medianMs, 'median |host - guest| in ms').toBeLessThanOrEqual(MAX_MEDIAN_MS)
+  expect(r.medianMs, 'median |host - guest| in ms').toBeLessThanOrEqual(maxMedianMs(guest.page))
 }
 
 /** A re-land is a pause after the first `playing`, followed by playing again. The driver may do it once on purpose to

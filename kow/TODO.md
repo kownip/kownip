@@ -103,14 +103,14 @@ metadata provider; only `name`, `scan_interval_s` and `auto_metadata` can be pat
 
 Plan: `../moss/docs/lounge-rooms.md` (local only). L1 to L9 are merged. One part of the L8 gate is still open.
 
-- [ ] **L8 (rest). Safari and iOS Safari matrix.** Done: Chrome and Firefox guests, a hidden tab, blocked autoplay,
-  a throttled guest, the browser suite (`npm run e2e`). Safari (macOS, visible): join, pause, seek, host-only and
-  rejoin pass; sync fails with a steady offset of 53 to 251 ms. iOS 27.2 Simulator: join, play, pause and seek pass
-  (load-before-play fix); a steady start offset of about 110 ms; "Tap to unmute" shows but the tap is unverified
-  because the Mac's audio output hung. Both offsets are on native HLS: find why the driver's start correction does
-  not remove them. Evidence: `/tmp/lounge-e2e/matrix.json` (`l8_safari`, `l19_ios`). Gate: with working audio and an
-  unlocked screen, Chrome host + Safari guest, 3 fresh rooms, median ≤ 40 ms; iOS guest median ≤ 40 ms and the
-  unmute tap works; `npm run e2e` passes without `E2E_NO_AUDIO`. Record the numbers, then delete this item.
+- [ ] **L8 (rest). macOS Safari sync.** Done (2026-11-23): Chrome, Firefox and iOS 27.2 Simulator guests;
+  `npm run e2e` with audio (21 of 21). Measured medians: Chrome guest 1.6 ms, iOS guest 21 ms, Firefox 9 to 101 ms
+  per room (Firefox starts vary by 30 to 50 ms at random; the user set its limit to 100 ms). iOS "Tap to unmute"
+  works and the driver corrects the offset the tap causes (76 to 102 ms after about 3 s). Open: Safari refused
+  automation (`SessionNotCreatedException`); turn on Develop > Allow Remote Automation, or run
+  `sudo safaridriver --enable`. Evidence: `/tmp/lounge-e2e/matrix.json` (`l8_final`, `l8_reland`). Gate: Chrome
+  host + Safari guest in a visible window, 3 fresh rooms, median ≤ 40 ms each. Record the numbers, then delete
+  this item.
 - [ ] **Safari refuses 4K HDR10 HEVC remux** (found 2026-11-21 in the Lounge Safari runs; not Lounge code). kow's
   capability probe (`apps/app/src/title/capabilities.ts`) asks for `hvc1.1.6.L93.B0` (Main, SDR, 1080p), so moss serves
   the 4K PQ Main 10 remux (`CODECS="hvc1.2.4.H150.90,ec-3"`, `VIDEO-RANGE=PQ`), and Safari 27 fails at the master

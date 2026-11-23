@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  DRIFT_CONFIRM, DRIFT_PROMPT, HARD_SEEK, MAX_LEAD, MIN_LEAD, START_TOL,
+  DRIFT_CONFIRM, DRIFT_PROMPT, HARD_SEEK, MAX_LEAD, MIN_LEAD, PLAY_GRACE, RELAND_CONFIRM, START_TOL,
   expectedPosition, initialState, landingLead, step,
   type Effect, type Input, type State,
 } from './controller'
@@ -97,6 +97,15 @@ describe('scheduled start', () => {
     // The driver may start early: no pause is emitted.
     expect(r.step(input({ room: sched, serverNow: 4900, local: { positionMs: 10_010, paused: false } }), 900)).toEqual([])
     expect(kinds(r.step(input({ room: { ...sched, rev: 2 }, serverNow: 4950, local: { positionMs: 10_000, paused: true } }), 950))).toEqual(['playAt'])
+  })
+  it('pauses a player that is already playing and still emits playAt in the same step', () => {
+    // The host pressed Play: the element plays before the room's start instant arrives.
+    const e = new Run().step(input({ room: sched, serverNow: 4990, local: { positionMs: 10_000, paused: false } }), 0)
+    expect(e).toEqual([{ kind: 'pause' }, { kind: 'playAt', serverMs: 5000, positionMs: 10_000 }])
+  })
+  it('does not emit playAt in that step when the playing player is far from the start position', () => {
+    const e = new Run().step(input({ room: sched, serverNow: 4990, local: { positionMs: 20_000, paused: false } }), 0)
+    expect(kinds(e)).toEqual(['pause', 'seek'])
   })
   it('does not emit playAt before canPlay', () => {
     const e = new Run().step(input({ room: sched, serverNow: 4000, local: { positionMs: 10_000, paused: true, canPlay: false } }), 0)
@@ -368,5 +377,45 @@ describe('start residual', () => {
     r.step(input({ serverNow: 21_000 + l.leadMs, startResidualMs: 400, local: playing }), 200)
     expect(r.state.relanded).toBe(true)
     expect(kinds(r.step(late(400), 300))).toEqual([])
+  })
+  // A re-land whose play() did not take effect, and one that ends far from the room: both must end.
+  const relandAndPlay = () => {
+    const r = new Run()
+    r.step(late(300), 0) // T = 30000 + MIN_LEAD, played after the next step
+    const l = r.state.landing!
+    const at = { positionMs: l.targetMs, paused: true, bufferedAheadMs: 9000 }
+    expect(kinds(r.step(input({ serverNow: 21_000, local: at }), 100))).toEqual(['playAt'])
+    return { r, l, at }
+  }
+  it('lands again, with a longer lead, when the re-land never starts playing', () => {
+    const { r, l, at } = relandAndPlay()
+    // The room is at T + PLAY_GRACE and the element is still paused.
+    const serverNow = 21_000 + (l.targetMs - 30_000) + PLAY_GRACE
+    expect(r.step(input({ serverNow: serverNow - 1, local: at }), 200)).toEqual([])
+    const e = r.step(input({ serverNow, local: at }), 300)
+    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: l.targetMs + PLAY_GRACE + 2 * l.leadMs }])
+    expect(r.state.landing).toMatchObject({ played: false, leadMs: 2 * l.leadMs })
+  })
+  it('corrects an offset of HARD_SEEK or more after a re-land after RELAND_CONFIRM, without the prompt', () => {
+    const { r, l } = relandAndPlay()
+    const off = (serverNow: number) => input({ serverNow, local: { positionMs: expectedPosition(room(), serverNow) - 4000, paused: false } }) // it plays, 4 s behind the room
+    expect(r.step(off(21_000 + l.leadMs), 200)).toEqual([])
+    expect(r.step(off(21_000 + l.leadMs + 500), 700)).toEqual([])
+    const e = r.step(off(21_000 + l.leadMs + 1000), 200 + RELAND_CONFIRM)
+    expect(kinds(e)).toEqual(['pause', 'seek'])
+    expect(r.state.relanded).toBe(true) // and no third re-land from the start check
+  })
+  it('does not correct an offset after a re-land that is gone within RELAND_CONFIRM', () => {
+    const { r, l } = relandAndPlay()
+    const t = 21_000 + l.leadMs
+    const at = (serverNow: number, d: number) => input({ serverNow, local: { positionMs: expectedPosition(room(), serverNow) - d, paused: false } })
+    expect(r.step(at(t, 4000), 200)).toEqual([])
+    expect(r.step(at(t + 500, 0), 700)).toEqual([])
+    expect(r.step(at(t + 1200, 4000), 1400)).toEqual([])
+  })
+  it('keeps the prompt for a drift that no landing of ours caused', () => {
+    const r = new Run()
+    expect(r.step(input({ local: withDrift(4000) }), 0)).toEqual([])
+    expect(kinds(r.step(input({ local: withDrift(4000) }), DRIFT_CONFIRM))).toEqual(['prompt'])
   })
 })

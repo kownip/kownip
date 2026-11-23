@@ -61,7 +61,7 @@ users through the admin API. The teardown stops both and deletes the copy. Logs 
 
 Run one area or one browser with `npm run e2e -- sync --project=firefox`. Sync results are only
 meaningful on a quiet machine: close other browsers and test runs first.
-The sync limit is a 40 ms median, in Chromium and Firefox. Set `E2E_NO_AUDIO=1` only when the
+The sync limit is a 40 ms median in Chromium and 100 ms in Firefox (its starts vary by 30 to 50 ms). Set `E2E_NO_AUDIO=1` only when the
 machine's audio output is hung (a video freezes after a few frames): Chromium then uses a null audio sink and Firefox
 mutes its elements. It is off by default because it hides the audio warm-up behaviour. State in a report when it was used.
 
