@@ -303,6 +303,11 @@ impl Server {
         let name = Arc::clone(&deps.server_name);
         let version = deps.version.clone();
         let features = Arc::clone(&deps.signin);
+        let signin_art = deps
+            .catalog
+            .clone()
+            .map(|store| Arc::new(crate::catalog::signin_art::SigninArt::new(store)));
+        let art = signin_art.clone();
         add(
             &mut mux,
             "GET /api/v1/server",
@@ -310,10 +315,29 @@ impl Server {
             move |_request| {
                 let name = Arc::clone(&name);
                 let version = version.clone();
-                let features = features.features();
-                async move { server_info(&name(), &version, features) }
+                let signin = Arc::clone(&features);
+                let art = art.clone();
+                async move {
+                    let info = signin_info(&signin, art.as_deref()).await;
+                    server_info(&name(), &version, signin.features(), info)
+                }
             },
         );
+        if let (Some(art), Some(store)) = (signin_art, deps.catalog.clone()) {
+            let browse = Arc::new(crate::catalog::browse::Handler::new(store, &deps.data_dir));
+            let signin = Arc::clone(&deps.signin);
+            add(
+                &mut mux,
+                "GET /images/signin/{slot}",
+                Level::Public,
+                move |request| {
+                    let art = Arc::clone(&art);
+                    let browse = Arc::clone(&browse);
+                    let artwork = signin.artwork();
+                    async move { signin_backdrop(&art, &browse, artwork, request).await }
+                },
+            );
+        }
         add(
             &mut mux,
             "GET /openapi.yaml",
@@ -348,13 +372,26 @@ impl Server {
 
         // --- sign-in -----------------------------------------------------
         let auth_svc = Arc::clone(&deps.auth);
+        let login_signin = Arc::clone(&deps.signin);
         add(
             &mut mux,
             "POST /api/v1/auth/login",
             Level::Public,
             move |request| {
                 let auth_svc = Arc::clone(&auth_svc);
-                async move { login(&auth_svc, request).await }
+                let password_allowed = login_signin.password_allowed();
+                async move {
+                    if !password_allowed {
+                        return api::write_error(
+                            api::error(
+                                api::ErrorCode::PasswordSigninOff,
+                                "password sign-in is off; sign in with a passkey",
+                            )
+                            .into(),
+                        );
+                    }
+                    login(&auth_svc, request).await
+                }
             },
         );
         let auth_svc = Arc::clone(&deps.auth);
@@ -538,7 +575,9 @@ impl Server {
 
         // --- the admin portal -------------------------------------------
         if let Some(settings) = deps.settings.clone() {
-            crate::admin::settings::http::Handler::new(settings).routes(&mut mux);
+            crate::admin::settings::http::Handler::new(settings)
+                .with_passkeys(Arc::clone(&deps.passkeys))
+                .routes(&mut mux);
         }
         if let Some(history) = deps.metrics_history.clone() {
             crate::admin::metricshistory::http::Handler::new(history).routes(&mut mux);
@@ -1341,21 +1380,94 @@ struct ServerInfoBody {
     name: String,
     version: String,
     spec_version: String,
-    passkeys: bool,
+    signin: SigninInfoBody,
     oidc_provider: bool,
 }
 
-fn server_info(name: &str, version: &str, features: Features) -> Response {
+#[derive(Serialize)]
+struct SigninInfoBody {
+    methods: Vec<&'static str>,
+    artwork: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backdrops: Option<Vec<String>>,
+}
+
+/// What the sign-in page offers and shows. Backdrops fall back to the forest
+/// photo when the libraries hold too few.
+async fn signin_info(
+    signin: &crate::accounts::signin::SignIn,
+    art: Option<&crate::catalog::signin_art::SigninArt>,
+) -> SigninInfoBody {
+    use crate::platform::config::SigninArtwork;
+    let mut artwork = SigninArtwork::Forest;
+    let mut backdrops = None;
+    if let (SigninArtwork::Backdrops, Some(art)) = (signin.artwork(), art) {
+        let pick = art.pick().await;
+        if pick.usable() {
+            artwork = SigninArtwork::Backdrops;
+            backdrops = Some(pick.paths());
+        }
+    }
+    SigninInfoBody {
+        methods: signin.methods(),
+        artwork: artwork.as_str(),
+        backdrops,
+    }
+}
+
+fn server_info(name: &str, version: &str, features: Features, signin: SigninInfoBody) -> Response {
     api::write_json(
         StatusCode::OK,
         &ServerInfoBody {
             name: name.to_string(),
             version: version.to_string(),
             spec_version: SPEC_VERSION.to_string(),
-            passkeys: features.passkeys,
+            signin,
             oidc_provider: features.oidc_provider,
         },
     )
+}
+
+/// `GET /images/signin/{slot}`: one backdrop of the sign-in pick. 404 unless
+/// the setting is backdrops and the pick is usable, so no other artwork is
+/// public.
+async fn signin_backdrop(
+    art: &crate::catalog::signin_art::SigninArt,
+    browse: &crate::catalog::browse::Handler,
+    artwork: crate::platform::config::SigninArtwork,
+    request: Request,
+) -> Response {
+    let not_found =
+        || api::write_error(api::error(api::ErrorCode::NotFound, "no such sign-in image").into());
+    if artwork != crate::platform::config::SigninArtwork::Backdrops {
+        return not_found();
+    }
+    let Ok(slot) = request
+        .uri()
+        .path()
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .parse::<usize>()
+    else {
+        return not_found();
+    };
+    let pick = art.pick().await;
+    if !pick.usable() {
+        return not_found();
+    }
+    let Some((kind, id)) = pick.owners.get(slot) else {
+        return not_found();
+    };
+    let kind = match kind.as_str() {
+        "movie" => crate::catalog::OWNER_MOVIE,
+        "series" => crate::catalog::OWNER_SERIES,
+        _ => return not_found(),
+    };
+    match browse.serve_backdrop_unchecked(request, kind, id).await {
+        Ok(response) => response,
+        Err(failure) => api::write_error(failure),
+    }
 }
 
 /// Serves one format of the contract with Go's headers.

@@ -592,9 +592,141 @@ async fn server_info_needs_no_sign_in() {
     assert_eq!(str_at(&body, &["name"]), "");
     assert!(!str_at(&body, &["version"]).is_empty());
     assert_eq!(str_at(&body, &["spec_version"]), SPEC_VERSION);
-    assert_eq!(body["passkeys"], false);
+    assert_eq!(body["signin"]["methods"], json!(["password"]));
+    assert_eq!(body["signin"]["artwork"], "forest");
+    assert!(body["signin"].get("backdrops").is_none());
     assert_eq!(body["oidc_provider"], false);
     assert_eq!(body.as_object().map(|o| o.len()), Some(5));
+}
+
+/// Passkey-only sign-in refuses passwords once passkeys work; login codes
+/// stay outside the switch.
+#[tokio::test]
+async fn passkey_only_refuses_password_sign_in() {
+    let env = new_env().await;
+    let login = json!({"username": "admin", "password": "correct horse battery"});
+    let (status, body, _) = env
+        .call_with(
+            None,
+            Method::POST,
+            "/api/v1/auth/login",
+            Some(login.clone()),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+
+    // Without a usable public URL passwords stay on.
+    env.app.signin.set_methods(config::SigninMethods::Passkey);
+    let (status, body, _) = env
+        .call_with(
+            None,
+            Method::POST,
+            "/api/v1/auth/login",
+            Some(login.clone()),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+
+    let (status, body, _) = env
+        .call(
+            Method::PATCH,
+            "/api/v1/admin/config",
+            Some(json!({"KOWNIP_SERVER_PUBLIC_URL": "https://media.example.com"})),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body, _) = env
+        .call_with(
+            None,
+            Method::POST,
+            "/api/v1/auth/login",
+            Some(login.clone()),
+        )
+        .await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(error_code(&body), "password_signin_off");
+    let (_, body, _) = env
+        .call_with(None, Method::GET, "/api/v1/server", None)
+        .await;
+    assert_eq!(body["signin"]["methods"], json!(["passkey"]));
+
+    env.app.signin.set_methods(config::SigninMethods::Both);
+    let (_, body, _) = env
+        .call_with(None, Method::GET, "/api/v1/server", None)
+        .await;
+    assert_eq!(body["signin"]["methods"], json!(["passkey", "password"]));
+}
+
+/// An admin with no passkey cannot turn password sign-in off.
+#[tokio::test]
+async fn passkey_only_needs_a_passkey_of_your_own() {
+    let env = new_env().await;
+    let (status, body, _) = env
+        .call(
+            Method::PATCH,
+            "/api/v1/admin/config",
+            Some(json!({"KOWNIP_ACCOUNTS_SIGNIN_METHODS": "passkey"})),
+        )
+        .await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(error_code(&body), "invalid_value");
+    assert_eq!(
+        str_at(&body, &["error", "details", "key"]),
+        "KOWNIP_ACCOUNTS_SIGNIN_METHODS"
+    );
+    let (_, body, _) = env.call(Method::GET, "/api/v1/admin/config", None).await;
+    let item = body["items"]
+        .as_array()
+        .and_then(|items| {
+            items
+                .iter()
+                .find(|i| i["key"] == "KOWNIP_ACCOUNTS_SIGNIN_METHODS")
+        })
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(item["value"], "both", "{item}");
+
+    // The other values need no passkey.
+    let (status, body, _) = env
+        .call(
+            Method::PATCH,
+            "/api/v1/admin/config",
+            Some(json!({"KOWNIP_ACCOUNTS_SIGNIN_METHODS": "password"})),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+}
+
+/// The sign-in backdrops are public only while the setting asks for them.
+#[tokio::test]
+async fn signin_backdrops_follow_the_setting() {
+    let env = new_env().await;
+    let (status, body, _) = env
+        .call_with(None, Method::GET, "/images/signin/0", None)
+        .await;
+    assert_eq!(status, 404, "{body}");
+
+    let (status, body, _) = env
+        .call(
+            Method::PATCH,
+            "/api/v1/admin/config",
+            Some(json!({"KOWNIP_SIGNIN_ARTWORK": "backdrops"})),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    // An empty library has no backdrops: the page shows the forest photo.
+    let (_, body, _) = env
+        .call_with(None, Method::GET, "/api/v1/server", None)
+        .await;
+    assert_eq!(body["signin"]["artwork"], "forest");
+    let (status, _, _) = env
+        .call_with(None, Method::GET, "/images/signin/0", None)
+        .await;
+    assert_eq!(status, 404);
+    let (status, _, _) = env
+        .call_with(None, Method::GET, "/images/signin/9", None)
+        .await;
+    assert_eq!(status, 404);
 }
 
 /// `TestServerInfoNameFollowsSetting`.
@@ -617,11 +749,16 @@ async fn server_info_name_follows_setting() {
     assert_eq!(str_at(&body, &["server", "name"]), "Living room");
 }
 
-/// The public URL and the passkeys switch apply at once, without a restart.
+/// The public URL and the sign-in methods apply at once, without a restart.
 #[tokio::test]
 async fn sign_in_settings_apply_without_a_restart() {
     let env = new_env().await;
-    let features = |body: &Value| (body["passkeys"].clone(), body["oidc_provider"].clone());
+    let features = |body: &Value| {
+        let passkeys = body["signin"]["methods"]
+            .as_array()
+            .is_some_and(|m| m.iter().any(|v| v == "passkey"));
+        (json!(passkeys), body["oidc_provider"].clone())
+    };
     let patch = |value: Value| {
         let env = &env;
         async move {
@@ -658,7 +795,7 @@ async fn sign_in_settings_apply_without_a_restart() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(str_at(&body, &["issuer"]), "https://media.example.com");
 
-    patch(json!({"KOWNIP_ACCOUNTS_PASSKEYS": "false"})).await;
+    patch(json!({"KOWNIP_ACCOUNTS_SIGNIN_METHODS": "password"})).await;
     let (_, body, _) = env
         .call_with(None, Method::GET, "/api/v1/server", None)
         .await;
@@ -674,7 +811,7 @@ async fn sign_in_settings_apply_without_a_restart() {
     assert!(status >= 400, "{status} {body}");
     assert_eq!(error_code(&body), "passkeys_unavailable");
 
-    patch(json!({"KOWNIP_ACCOUNTS_PASSKEYS": "true", "KOWNIP_SERVER_PUBLIC_URL": ""})).await;
+    patch(json!({"KOWNIP_ACCOUNTS_SIGNIN_METHODS": "both", "KOWNIP_SERVER_PUBLIC_URL": ""})).await;
     let (_, body, _) = env
         .call_with(None, Method::GET, "/api/v1/server", None)
         .await;

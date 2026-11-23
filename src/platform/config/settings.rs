@@ -836,15 +836,25 @@ fn registry() -> Vec<Setting> {
         .options(&["true", "false"])
         .advanced(),
         setting(
-            "admin.settings.accounts.passkeys",
-            "Passkeys",
+            "admin.settings.accounts.signin_methods",
+            "Sign-in methods",
             "accounts",
             SettingType::Enum,
-            "Whether people can add passkeys and sign in with them. Passkeys also need a public URL with a host name (https, or localhost). Saved passkeys are kept when this is off.",
+            "How people sign in: both (password or passkey), password (passkeys are off and none can be added; saved passkeys are kept), or passkey (password sign-in is refused). Passkeys need a public URL with a host name (https, or localhost). While they cannot work, passwords stay on. One-time sign-in codes work in every mode. You can choose passkey only after you add a passkey to your own account. A change applies at once.",
         )
         .writable()
-        .default_value("true")
-        .options(&["true", "false"]),
+        .default_value("both")
+        .options(&["both", "password", "passkey"]),
+        setting(
+            "admin.settings.signin.artwork",
+            "Sign-in artwork",
+            "accounts",
+            SettingType::Enum,
+            "The picture beside the sign-in form: forest (a photo that ships with kownip) or backdrops (up to 5 backdrops from your libraries, picked again every hour). Backdrops are shown to people who are not signed in. A library with fewer than 3 backdrops shows the forest photo. A change applies at once.",
+        )
+        .writable()
+        .default_value("forest")
+        .options(&["forest", "backdrops"]),
         setting(
             "admin.settings.metadata.provider",
             "Metadata server",
@@ -1259,7 +1269,12 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
             cfg.auth_session_max_age = d;
         }
         "KOWNIP_ACCOUNTS_COOKIE_SECURE" => cfg.cookie_secure = text == "true",
-        "KOWNIP_ACCOUNTS_PASSKEYS" => cfg.passkeys_off = text != "true",
+        "KOWNIP_ACCOUNTS_SIGNIN_METHODS" => {
+            cfg.signin_methods = super::SigninMethods::parse(text).unwrap_or_default()
+        }
+        "KOWNIP_SIGNIN_ARTWORK" => {
+            cfg.signin_artwork = super::SigninArtwork::parse(text).unwrap_or_default()
+        }
         "KOWNIP_SERVER_NAME" => cfg.server_name = text.to_string(),
         "KOWNIP_SERVER_PUBLIC_URL" => cfg.public_url = text.to_string(),
         "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => cfg.library_scan_schedule = text.to_string(),
@@ -1452,7 +1467,8 @@ mod tests {
             "KOWNIP_ACCOUNTS_SESSION_TTL",
             "KOWNIP_ACCOUNTS_SESSION_MAX_AGE",
             "KOWNIP_ACCOUNTS_COOKIE_SECURE",
-            "KOWNIP_ACCOUNTS_PASSKEYS",
+            "KOWNIP_ACCOUNTS_SIGNIN_METHODS",
+            "KOWNIP_SIGNIN_ARTWORK",
             "KOWNIP_METADATA_PROVIDER",
             "KOWNIP_METADATA_TMDB_API_KEY",
             "KOWNIP_METADATA_TVDB_API_KEY",

@@ -7,6 +7,7 @@ pub mod collections;
 pub mod folderimport;
 pub mod libraries;
 pub mod metadata_store;
+pub mod signin_art;
 pub mod titles_store;
 
 mod store;

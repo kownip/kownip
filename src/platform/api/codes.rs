@@ -122,6 +122,7 @@ codes! {
     ForbiddenOrigin = "forbidden_origin", FORBIDDEN, "The page origin may not open a Lounge Room socket.";
     LoopbackOnly = "loopback_only", FORBIDDEN, "The operation is open only from a loopback address.";
     OnlineSearchDisabled = "online_search_disabled", FORBIDDEN, "Online search is turned off for users.";
+    PasswordSigninOff = "password_signin_off", FORBIDDEN, "Password sign-in is off. Sign in with a passkey or a one-time code.";
     PermissionDenied = "permission_denied", FORBIDDEN, "The server may not read the path.";
     // 404
     FileNotFound = "file_not_found", NOT_FOUND, "The file does not belong to the item.";
@@ -153,7 +154,7 @@ codes! {
     NotRunning = "not_running", CONFLICT, "The job is no longer active.";
     OidcUnavailable = "oidc_unavailable", CONFLICT, "Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.";
     PasskeyExists = "passkey_exists", CONFLICT, "The passkey is already registered.";
-    PasskeysUnavailable = "passkeys_unavailable", CONFLICT, "Passkeys are off. They need KOWNIP_ACCOUNTS_PASSKEYS true and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.";
+    PasskeysUnavailable = "passkeys_unavailable", CONFLICT, "Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.";
     PathMappingTaken = "path_mapping_taken", CONFLICT, "Another mapping has that host and remote folder.";
     ProfileNameTaken = "profile_name_taken", CONFLICT, "Another profile has that name.";
     RequestState = "request_state", CONFLICT, "The request is not in a state that allows this.";
