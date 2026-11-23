@@ -1,3 +1,4 @@
+import { ChevronIcon, Collapse } from '@kow/shared'
 import { Link, NavLink, useLocation } from '../router'
 import './LibrarySettingsNav.css'
 
@@ -10,46 +11,47 @@ interface SettingsNavProps {
   views?: SubTab[]
   /** The settings view (`/download/settings`). */
   settings: string
-  /** The settings tabs, one route each (`<settings>/<id>`). With none, the settings view is one Settings link. */
+  /** The settings tabs, one route each (`<settings>/<id>`). With none, Settings is a plain link. */
   tabs: SubTab[]
 }
 
-/** What a page lists under its side rail item while you are on it: its own tabs, then its settings tabs under a
-    Settings heading. Library, Requests, Releases and Download use it. */
+/** What a page lists under its side rail item while you are on it: its own tabs, then Settings. Settings opens the
+    settings view, and its tabs unfold under it while the view is open. Library, Requests, Releases and Download use
+    it. */
 export function SettingsNav({ page, views = [], settings, tabs }: SettingsNavProps) {
   const { pathname, search } = useLocation()
   const current = new URLSearchParams(search).get('tab')
   const onPage = pathname === page
+  const inSettings = pathname === settings || pathname.startsWith(`${settings}/`)
   const viewOn = (id: string, index: number) => onPage && (current === id || (index === 0 && !views.some((v) => v.id === current)))
   return (
-    <div className="lib-sub">
-      {views.length > 1 && (
-        <ul className="lib-sub-list">
-          {views.map((view, index) => (
-            <li key={view.id}>
-              <Link className="lib-sub-link" to={`${page}?tab=${view.id}`} aria-current={viewOn(view.id, index) ? 'page' : undefined}>
-                {view.label}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
+    <ul className="lib-sub">
+      {views.length > 1 && views.map((view, index) => (
+        <li key={view.id}>
+          <Link className="lib-sub-link" to={`${page}?tab=${view.id}`} aria-current={viewOn(view.id, index) ? 'page' : undefined}>
+            {view.label}
+          </Link>
+        </li>
+      ))}
       {tabs.length > 0 ? (
-        <>
-          <span className="lib-sub-head" aria-hidden="true">Settings</span>
-          <ul className="lib-sub-list" aria-label="Settings">
-            {tabs.map((tab) => (
-              <li key={tab.id}>
-                <NavLink className="lib-sub-link" to={`${settings}/${tab.id}`}>{tab.label}</NavLink>
-              </li>
-            ))}
-          </ul>
-        </>
+        <li>
+          <Link className="lib-sub-link lib-sub-fold" to={`${settings}/${tabs[0]!.id}`} aria-expanded={inSettings}>
+            <ChevronIcon />
+            Settings
+          </Link>
+          <Collapse open={inSettings}>
+            <ul className="lib-sub-tabs" aria-label="Settings">
+              {tabs.map((tab) => (
+                <li key={tab.id}>
+                  <NavLink className="lib-sub-link" to={`${settings}/${tab.id}`}>{tab.label}</NavLink>
+                </li>
+              ))}
+            </ul>
+          </Collapse>
+        </li>
       ) : (
-        <ul className="lib-sub-list">
-          <li><NavLink className="lib-sub-link" to={settings}>Settings</NavLink></li>
-        </ul>
+        <li><NavLink className="lib-sub-link" to={settings}>Settings</NavLink></li>
       )}
-    </div>
+    </ul>
   )
 }

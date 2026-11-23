@@ -1,10 +1,14 @@
 :where(html[data-app="admin"]) {
-/* The settings tabs listed under a page in the side rail (Library, Requests, Releases, Download). */
-.lib-sub { display: grid; }
-.lib-sub-list { list-style: none; margin: 0; padding: 0; }
-/* The small heading over the settings tabs. */
-.lib-sub-head { padding: 10px 8px 4px; font-size: var(--fs-2xs); font-weight: 600; color: var(--faint); }
+/* The list under a page in the side rail (Library, Requests, Releases, Download): its tabs, then Settings. */
+.lib-sub, .lib-sub-tabs { list-style: none; margin: 0; padding: 0; }
+/* The settings tabs sit indented under Settings. */
+.lib-sub-tabs { padding-left: 14px; }
 .app .side-rail-list .side-rail-sub a.lib-sub-link { display: flex; align-items: center; width: 100%; height: 36px; margin: 0; padding: 0 8px; border: 0; border-radius: var(--radius-item); background: none; box-shadow: none; font-size: var(--fs-sm); color: var(--muted); }
 .app .side-rail-list .side-rail-sub a.lib-sub-link:hover { background: var(--glass-row-hover); color: var(--text); }
 .app .side-rail-list .side-rail-sub a.lib-sub-link[aria-current="page"] { color: var(--accent); }
+/* Settings: a chevron that turns down while its tabs are unfolded. */
+.app .side-rail-list .side-rail-sub a.lib-sub-fold { gap: 4px; padding-left: 2px; }
+.lib-sub-fold > svg { width: 16px; height: 16px; flex: none; color: var(--muted); transition: rotate var(--dur-fast) var(--ease-soft); }
+.lib-sub-fold[aria-expanded="true"] > svg { rotate: 90deg; }
+@media (prefers-reduced-motion: reduce) { .lib-sub-fold > svg { transition: none; } }
 }
