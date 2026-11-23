@@ -260,6 +260,18 @@ async fn http_shape() {
     let (series, episodes) = h.series(&shows, "The Wire", 2002, &["The Target"]).await;
     h.env
         .store
+        .apply_episode_metadata(
+            &episodes[0].id,
+            &catalog::EpisodeUpdate {
+                title: "The Target".to_string(),
+                overview: "A courtroom hearing introduces the detectives.".to_string(),
+                ..catalog::EpisodeUpdate::default()
+            },
+        )
+        .await
+        .expect("episode metadata");
+    h.env
+        .store
         .replace_images(
             OWNER_SERIES,
             &series.id,
@@ -300,6 +312,9 @@ async fn http_shape() {
         .as_array()
         .unwrap_or(&vec![])
         .is_empty());
+
+    let b = h.get("/api/v1/search?q=courtroom", ADMIN).await;
+    assert_eq!(b.len(), 0, "courtroom = {}", b.body);
 
     let b = h.get("/api/v1/search?q=the%20target", ADMIN).await;
     assert_eq!(b.len(), 1, "the target = {}", b.body);

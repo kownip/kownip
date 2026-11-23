@@ -1,11 +1,10 @@
-//! Search against an index Go built.
+//! Search after upgrading an index Go built.
 //!
 //! `tests/fixtures/go-index/moss.db` was created by Go moss and
 //! `tests/fixtures/go-index/browse-search.json` holds Go's own answers on it
 //! (recorded by the parity harness at step 0). This test copies the database
-//! (the fixture is read-only), opens it with the Rust code — which must accept
-//! the existing index without rebuilding it — and checks that every search
-//! answer is byte for byte Go's.
+//! (the fixture is read-only), rebuilds the index from the catalog, and checks
+//! that every recorded search answer matches Go's byte for byte.
 
 use std::sync::Arc;
 
@@ -84,7 +83,7 @@ async fn get(router: axum::routing::Router, path: &str) -> (u16, Vec<u8>) {
     (status, body)
 }
 
-/// The search routes over the Go-built index.
+/// The search routes over the rebuilt index.
 fn router(db: &db::Db) -> axum::routing::Router {
     let index = Arc::new(Index::new(db.clone()));
     let store = Arc::new(crate::catalog::Store::new(db.clone()));
@@ -148,10 +147,9 @@ fn router(db: &db::Db) -> axum::routing::Router {
     mux.router().layer(axum::middleware::from_fn(as_admin))
 }
 
-/// The Rust port reads the index Go wrote, without rebuilding it, and answers
-/// every recorded search request byte for byte.
+/// Upgrading the Go index preserves the recorded search answers.
 #[tokio::test]
-async fn search_answers_match_go_on_a_go_built_index() {
+async fn search_answers_match_go_after_index_upgrade() {
     let dir = tempfile::tempdir().expect("tempdir");
     let copy = dir.path().join("moss.db");
     std::fs::copy(FIXTURE_DB, &copy).expect("copy fixture");
@@ -161,7 +159,7 @@ async fn search_answers_match_go_on_a_go_built_index() {
 
     let index = Index::new(db.clone());
     let rebuilt = index.ensure_schema().await.expect("ensure schema");
-    assert!(!rebuilt, "the Go-built index must be accepted as it is");
+    assert!(rebuilt, "the old search index must be rebuilt");
 
     let router = router(&db);
     let mut checked = 0;

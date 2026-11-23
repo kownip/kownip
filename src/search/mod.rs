@@ -55,7 +55,7 @@ pub use tasks::{Progress, Starter, JOB_KEY, JOB_KIND, KIND_REINDEX};
 /// The shape of the index tables and of what goes into them. Bump it whenever
 /// either changes: the next start drops the index and rebuilds it from the
 /// catalog.
-pub const SCHEMA_VERSION: &str = "2";
+pub const SCHEMA_VERSION: &str = "3";
 
 /// Bounds the ids in one `IN (...)` list.
 pub const CHUNK: usize = 500;
@@ -564,7 +564,7 @@ async fn load_chunk(
         catalog::OWNER_EPISODE => {
             query = format!(
                 "SELECT e.id, s.library_id, e.series_id, s.title, e.title, e.number, n.number,
-			e.overview, e.air_date, e.match_status,
+			e.air_date, e.match_status,
 			EXISTS (SELECT 1 FROM video_files f
 				WHERE f.owner_kind = ? AND f.owner_id = e.id AND f.removed_at IS NULL)
 			FROM episodes e
@@ -715,10 +715,9 @@ fn scan_doc(kind: &str, row: &Row) -> Result<Doc> {
             d.title = row.get_index(4)?;
             let episode: Option<i64> = row.get_index(5)?;
             let season: Option<i64> = row.get_index(6)?;
-            let overview: Option<String> = row.get_index(7)?;
-            let air: Option<String> = row.get_index(8)?;
-            let matched: String = row.get_index(9)?;
-            let live: bool = row.get_index(10)?;
+            let air: Option<String> = row.get_index(7)?;
+            let matched: String = row.get_index(8)?;
+            let live: bool = row.get_index(9)?;
             d.episode = episode.unwrap_or(0);
             d.season = season.unwrap_or(0);
             let air = air.unwrap_or_default();
@@ -729,7 +728,6 @@ fn scan_doc(kind: &str, row: &Row) -> Result<Doc> {
             d.searchable = live && matched != catalog::MATCH_UNMATCHED;
             d.add(FIELD_TITLE, &d.title.clone());
             d.add(FIELD_SERIES, &d.parent_title.clone());
-            d.add(FIELD_OVERVIEW, &overview.unwrap_or_default());
             d.add(FIELD_YEAR, &year_text(d.year));
         }
         catalog::INDEX_TITLE => {
