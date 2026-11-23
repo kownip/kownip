@@ -58,6 +58,7 @@ pub fn access_token(
     client_id: &str,
     user_id: &str,
     scope: &str,
+    family_id: &str,
     auth_time_s: i64,
     ttl_s: i64,
     now_s: i64,
@@ -70,6 +71,7 @@ pub fn access_token(
         "aud": client_id,
         "client_id": client_id,
         "scope": scope,
+        "fid": family_id,
         "auth_time": auth_time_s,
         "iat": now_s,
         "exp": now_s + ttl_s,
@@ -95,6 +97,10 @@ pub struct AccessClaims {
     pub client_id: String,
     /// The granted scopes, space separated.
     pub scope: String,
+    /// The refresh token family the token belongs to.
+    pub family_id: String,
+    /// When the token was issued, in Unix seconds.
+    pub iat: i64,
     /// When the token expires, in Unix seconds.
     pub exp: i64,
 }
@@ -117,12 +123,51 @@ pub fn check_access_token(
     if claims.get("iss").and_then(Value::as_str) != Some(issuer) || exp <= now_s {
         return Err(TokenError::Invalid);
     }
-    match (text("sub"), text("client_id"), text("scope")) {
-        (Some(sub), Some(client_id), Some(scope)) => Ok(AccessClaims {
+    let iat = claims.get("iat").and_then(Value::as_i64).unwrap_or(0);
+    match (text("sub"), text("client_id"), text("scope"), text("fid")) {
+        (Some(sub), Some(client_id), Some(scope), Some(family_id)) => Ok(AccessClaims {
             sub,
             client_id,
             scope,
+            family_id,
+            iat,
             exp,
+        }),
+        _ => Err(TokenError::Invalid),
+    }
+}
+
+/// What an ID token hint names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdHint {
+    /// The user id.
+    pub sub: String,
+    /// The client the ID token was issued to.
+    pub aud: String,
+}
+
+/// Verifies `token` as an ID token that moss issued, for RP-Initiated Logout.
+/// The signature, `typ` and issuer are checked. Expiry is not: logout accepts
+/// expired hints. `aud` may be a string or a one-element array.
+pub fn check_id_token_hint(
+    published: &[PublicJwk],
+    issuer: &str,
+    token: &str,
+) -> Result<IdHint, TokenError> {
+    let claims = jwt::verify(published, "JWT", token).map_err(|_| TokenError::Invalid)?;
+    if claims.get("iss").and_then(Value::as_str) != Some(issuer) {
+        return Err(TokenError::Invalid);
+    }
+    let sub = claims.get("sub").and_then(Value::as_str);
+    let aud = match claims.get("aud") {
+        Some(Value::String(aud)) => Some(aud.as_str()),
+        Some(Value::Array(list)) if list.len() == 1 => list[0].as_str(),
+        _ => None,
+    };
+    match (sub, aud) {
+        (Some(sub), Some(aud)) => Ok(IdHint {
+            sub: sub.to_string(),
+            aud: aud.to_string(),
         }),
         _ => Err(TokenError::Invalid),
     }

@@ -87,7 +87,7 @@ impl Ctx {
 }
 
 /// Marks a response as not cacheable.
-fn no_store(mut response: Response) -> Response {
+pub(super) fn no_store(mut response: Response) -> Response {
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -109,7 +109,7 @@ fn encode(text: &str) -> String {
 }
 
 /// The page that tells the user the request cannot go back to the app.
-fn error_page(issuer: &str, description: &str) -> Response {
+pub(super) fn error_page(issuer: &str, description: &str) -> Response {
     found(&format!(
         "{issuer}/app/#/authorize-error?error=invalid_request&error_description={}",
         encode(description)
@@ -127,7 +127,7 @@ async fn authorize(ctx: &Ctx, request: Request) -> Response {
 }
 
 /// Reads the query (GET) or the form body (POST) as decoded pairs.
-async fn read_pairs(request: Request) -> Result<Vec<(String, String)>, &'static str> {
+pub(super) async fn read_pairs(request: Request) -> Result<Vec<(String, String)>, &'static str> {
     if request.method() == http::Method::POST {
         let is_form = request
             .headers()

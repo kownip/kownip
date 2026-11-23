@@ -10,6 +10,7 @@
 mod login_codes;
 mod oidc;
 mod oidc_flow;
+mod oidc_logout;
 mod oidc_token;
 pub mod openapi;
 mod passkeys;
@@ -274,13 +275,21 @@ pub struct Server {
     mux: api::Mux,
     auth: Arc<auth::Service>,
     metrics: Arc<Registry>,
+    oidc: Option<Arc<crate::accounts::oidc::Provider>>,
 }
 
 impl Server {
+    /// The OpenID Connect provider, when it is on. The caller runs its
+    /// background cleanup.
+    pub fn oidc_provider(&self) -> Option<Arc<crate::accounts::oidc::Provider>> {
+        self.oidc.clone()
+    }
+
     /// Builds the full route table.
     pub fn new(deps: Deps) -> Server {
         let mut mux = api::Mux::new();
         let auth = Arc::clone(&deps.auth);
+        let oidc = deps.oidc.clone();
 
         // --- health, information and the contract ------------------------
         let db = deps.db.clone();
@@ -604,6 +613,7 @@ impl Server {
             mux,
             auth,
             metrics: deps.metrics,
+            oidc,
         }
     }
 
@@ -1822,6 +1832,8 @@ mod app_tests_online;
 mod login_codes_tests;
 #[cfg(test)]
 mod oidc_flow_tests;
+#[cfg(test)]
+mod oidc_logout_tests;
 #[cfg(test)]
 mod oidc_tests;
 #[cfg(test)]

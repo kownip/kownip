@@ -584,7 +584,7 @@ async fn codes_are_stored_hashed_and_expire_in_five_minutes() {
 }
 
 #[tokio::test]
-async fn issuing_deletes_old_rows() {
+async fn cleanup_deletes_old_interactions() {
     let h = Harness::new().await;
     let client = h.client(false).await;
     h.flow
@@ -596,10 +596,8 @@ async fn issuing_deletes_old_rows() {
     assert_eq!(h.count("oidc_auth_codes").await, 1);
     assert_eq!(h.count("oidc_interactions").await, 1);
     h.advance_ms(71 * 60 * 1000);
-    h.flow
-        .issue_code(&client, "u1", CB, "openid", None, None, Timestamp(0))
-        .await
-        .unwrap();
+    h.flow.cleanup().await.unwrap();
+    // The code is kept a day, for reuse detection.
     assert_eq!(h.count("oidc_auth_codes").await, 1);
     assert_eq!(h.count("oidc_interactions").await, 0);
 }
@@ -889,6 +887,7 @@ async fn redeem_returns_the_grant_once() {
         .redeem_code(&code, &client.id, Some(CB), None)
         .await
         .expect("redeem");
+    assert!(!redeemed.family_id.is_empty());
     assert_eq!(
         redeemed,
         Redeemed {
@@ -896,9 +895,43 @@ async fn redeem_returns_the_grant_once() {
             scope: "openid profile".to_string(),
             nonce: Some("nonce1".to_string()),
             auth_time: Timestamp(START - 5000),
+            family_id: redeemed.family_id.clone(),
         }
     );
     invalid_grant(h.flow.redeem_code(&code, &client.id, Some(CB), None).await);
+}
+
+#[tokio::test]
+async fn reusing_a_code_revokes_the_family_it_issued() {
+    let h = Harness::new().await;
+    let client = h.client(true).await;
+    let (code, user_id) = code_for(&h, &client, None).await;
+    let redeemed = h
+        .flow
+        .redeem_code(&code, &client.id, Some(CB), None)
+        .await
+        .expect("redeem");
+    let refresh = h
+        .flow
+        .refresh
+        .issue(&redeemed.family_id, &client.id, &user_id, "openid", 0, 3600)
+        .await
+        .expect("issue")
+        .expect("family not revoked");
+    invalid_grant(h.flow.redeem_code(&code, &client.id, Some(CB), None).await);
+    let info = h.flow.refresh.find(&refresh).await.expect("find").unwrap();
+    assert!(info.revoked_at.is_some());
+}
+
+#[tokio::test]
+async fn cleanup_keeps_expired_codes_for_a_day() {
+    let h = Harness::new().await;
+    let client = h.client(true).await;
+    code_for(&h, &client, None).await;
+    h.advance_ms(CODE_TTL_MS + 2 * 60 * 60 * 1000);
+    assert_eq!(h.flow.cleanup().await.expect("cleanup"), 0);
+    h.advance_ms(KEEP_CODES_MS);
+    assert_eq!(h.flow.cleanup().await.expect("cleanup"), 1);
 }
 
 #[tokio::test]

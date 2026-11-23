@@ -306,7 +306,7 @@ async fn roles_are_checked_deduplicated_and_sorted() {
 }
 
 #[tokio::test]
-async fn deleting_a_role_removes_it_from_clients() {
+async fn the_last_role_of_a_client_cannot_be_deleted() {
     let h = Harness::new().await;
     let db = h.db.clone();
     let access = crate::accounts::access::Service::new(
@@ -318,8 +318,17 @@ async fn deleting_a_role_removes_it_from_clients() {
     i.role_ids = vec![role.id.clone()];
     let (c, _) = h.clients.create(i).await.unwrap();
     assert_eq!(c.role_ids, std::slice::from_ref(&role.id));
+    assert!(matches!(
+        access.delete_role(&role.id).await,
+        Err(crate::accounts::access::Error::RoleRestrictsClient)
+    ));
+    assert_eq!(
+        h.clients.get(&c.id).await.unwrap().role_ids,
+        std::slice::from_ref(&role.id)
+    );
+    // Once the app lists no role, the role can go.
+    h.clients.update(&c.id, input("app")).await.unwrap();
     access.delete_role(&role.id).await.expect("delete role");
-    assert!(h.clients.get(&c.id).await.unwrap().role_ids.is_empty());
 }
 
 #[tokio::test]

@@ -12,6 +12,7 @@ use subtle::ConstantTimeEq as _;
 
 use super::claims::{self, Scope};
 use super::clients::{Client, ClientError, Clients};
+use super::refresh::Refresh;
 use crate::accounts::users;
 use crate::platform::db::{self, Db};
 use crate::timestamp::Timestamp;
@@ -20,8 +21,10 @@ use crate::timestamp::Timestamp;
 pub const INTERACTION_TTL_MS: i64 = 10 * 60 * 1000;
 /// How long an authorization code works, in milliseconds.
 pub const CODE_TTL_MS: i64 = 5 * 60 * 1000;
-/// Expired interactions and codes are kept this long before deletion.
+/// Expired interactions are kept this long before deletion.
 const KEEP_EXPIRED_MS: i64 = 60 * 60 * 1000;
+/// Expired codes are kept this long, so that a code used twice is noticed.
+const KEEP_CODES_MS: i64 = 24 * 60 * 60 * 1000;
 /// The longest `state` or `nonce`, in bytes.
 const MAX_OPAQUE_BYTES: usize = 512;
 
@@ -246,6 +249,7 @@ impl From<ClientError> for CompleteError {
 pub struct Flow {
     db: Db,
     clients: Arc<Clients>,
+    refresh: Refresh,
     issuer: String,
     now: users::Clock,
 }
@@ -289,6 +293,7 @@ impl Flow {
     /// responses and reads time from `now`.
     pub fn new(db: Db, clients: Arc<Clients>, issuer: String, now: users::Clock) -> Flow {
         Flow {
+            refresh: Refresh::new(db.clone(), now.clone()),
             db,
             clients,
             issuer,
@@ -569,8 +574,8 @@ impl Flow {
 impl Flow {
     /// Stores a new authorization code and returns its text. The code works
     /// for [`CODE_TTL_MS`]; only its hash is stored. The user's consent for
-    /// the client, when there is one, is marked as used. Codes and
-    /// interactions that expired over an hour ago are deleted.
+    /// the client, when there is one, is marked as used. The code starts a
+    /// new token family; its id is stored with the code.
     #[allow(clippy::too_many_arguments)]
     pub async fn issue_code(
         &self,
@@ -584,19 +589,12 @@ impl Flow {
     ) -> Result<String, db::Error> {
         let code = random_b64(32)?;
         let now = (self.now)().0;
-        let cutoff = now - KEEP_EXPIRED_MS;
-        for table in ["oidc_auth_codes", "oidc_interactions"] {
-            self.db
-                .query(&format!("DELETE FROM {table} WHERE expires_at < ?"))
-                .bind(cutoff)
-                .execute(&self.db)
-                .await?;
-        }
+        let family_id = random_b64(16)?;
         self.db
             .query(
                 "INSERT INTO oidc_auth_codes (code_hash, client_id, user_id, redirect_uri, scope, \
-                 nonce, code_challenge, auth_time, created_at, expires_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 nonce, code_challenge, auth_time, created_at, expires_at, family_id) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(users::hash_token(&code))
             .bind(client.id.clone())
@@ -608,6 +606,7 @@ impl Flow {
             .bind(auth_time.0)
             .bind(now)
             .bind(now + CODE_TTL_MS)
+            .bind(family_id)
             .execute(&self.db)
             .await?;
         self.touch_consent(user_id, &client.id).await?;
@@ -845,6 +844,8 @@ pub struct Redeemed {
     pub nonce: Option<String>,
     /// When the user signed in.
     pub auth_time: Timestamp,
+    /// The refresh token family of this sign-in.
+    pub family_id: String,
 }
 
 /// The longest authorization code accepted, in bytes.
@@ -886,14 +887,29 @@ impl Flow {
             .execute(&self.db)
             .await?;
         if claimed == 0 {
-            // P7: a code that was already used revokes the tokens it issued.
+            // A code used a second time revokes the tokens it issued. Known
+            // narrow race: a reuse that lands between the first claim and the
+            // first refresh token insert revokes nothing.
+            let row = self
+                .db
+                .query("SELECT family_id, used_at FROM oidc_auth_codes WHERE code_hash = ?")
+                .bind(hash)
+                .fetch_optional(&self.db)
+                .await?;
+            if let Some(row) = row {
+                let used: Option<i64> = row.get("used_at")?;
+                let family: Option<String> = row.get("family_id")?;
+                if let (Some(_), Some(family)) = (used, family) {
+                    self.refresh.revoke_family(&family).await?;
+                }
+            }
             return Err(BAD_CODE);
         }
         let row = self
             .db
             .query(
-                "SELECT client_id, user_id, redirect_uri, scope, nonce, code_challenge, auth_time \
-                 FROM oidc_auth_codes WHERE code_hash = ?",
+                "SELECT client_id, user_id, redirect_uri, scope, nonce, code_challenge, auth_time, \
+                 family_id FROM oidc_auth_codes WHERE code_hash = ?",
             )
             .bind(hash)
             .fetch_one(&self.db)
@@ -934,7 +950,27 @@ impl Flow {
             scope: row.get("scope")?,
             nonce: row.get("nonce")?,
             auth_time: Timestamp(row.get("auth_time")?),
+            family_id: row.get::<Option<String>>("family_id")?.unwrap_or_default(),
         })
+    }
+
+    /// Deletes expired interactions and, a day later, expired codes (they
+    /// are kept to notice reuse). Returns how many rows went.
+    pub async fn cleanup(&self) -> Result<u64, db::Error> {
+        let now = (self.now)().0;
+        let mut n = 0;
+        for (table, keep) in [
+            ("oidc_interactions", KEEP_EXPIRED_MS),
+            ("oidc_auth_codes", KEEP_CODES_MS),
+        ] {
+            n += self
+                .db
+                .query(&format!("DELETE FROM {table} WHERE expires_at < ?"))
+                .bind(now - keep)
+                .execute(&self.db)
+                .await?;
+        }
+        Ok(n)
     }
 }
 

@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use thiserror::Error;
 
+use crate::accounts::oidc::refresh as oidc_refresh;
 use crate::accounts::users;
 use crate::platform::db::{self, Db};
 use crate::platform::identity;
@@ -39,6 +40,10 @@ pub enum Error {
     /// A role name another role uses.
     #[error("access: role name taken")]
     NameTaken,
+    /// The role is the last one an app lets sign in; deleting it would open
+    /// the app to everyone.
+    #[error("access: role restricts an app")]
+    RoleRestrictsClient,
     /// A role name outside the allowed shape.
     #[error("access: invalid role name: {0}")]
     InvalidName(String),
@@ -155,8 +160,25 @@ impl Store {
     }
 
     /// Removes role `id` with its memberships and grants in one transaction.
+    /// A role that is the last one of an app is refused
+    /// ([`Error::RoleRestrictsClient`]): the app would turn open to everyone.
+    /// Members who only qualified through the role lose their refresh tokens
+    /// for apps that list other roles.
     pub async fn delete_role(&self, id: &str) -> Result<()> {
         let mut tx = self.db.begin().await?;
+        let last = tx
+            .fetch_optional(
+                tx.query(
+                    "SELECT 1 FROM oidc_client_roles WHERE role_id = ? AND client_id IN \
+                     (SELECT client_id FROM oidc_client_roles GROUP BY client_id \
+                      HAVING COUNT(*) = 1) LIMIT 1",
+                )
+                .bind(id.to_string()),
+            )
+            .await?;
+        if last.is_some() {
+            return Err(Error::RoleRestrictsClient);
+        }
         let n = tx
             .execute(
                 tx.query("DELETE FROM roles WHERE id = ?")
@@ -173,6 +195,7 @@ impl Store {
         ] {
             tx.execute(tx.query(statement).bind(id.to_string())).await?;
         }
+        oidc_refresh::revoke_unqualified(&mut tx, Timestamp::now().0, None, None).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -221,6 +244,7 @@ impl Store {
             )
             .await?;
         }
+        oidc_refresh::revoke_unqualified(&mut tx, Timestamp::now().0, Some(user_id), None).await?;
         tx.commit().await?;
         Ok(())
     }

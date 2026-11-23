@@ -574,8 +574,21 @@ impl Store {
     }
 
     /// Sets the disabled flag of `id` and bumps `updated_at`.
+    /// Disabling also revokes the user's OpenID Connect refresh tokens.
     pub async fn set_disabled(&self, id: &str, disabled: bool) -> Result<()> {
-        self.set_flag("disabled", id, disabled).await
+        self.set_flag("disabled", id, disabled).await?;
+        if disabled {
+            self.db
+                .query(
+                    "UPDATE oidc_refresh_tokens SET revoked_at = ? \
+                     WHERE user_id = ? AND revoked_at IS NULL",
+                )
+                .bind(Timestamp::now().0)
+                .bind(id.to_string())
+                .execute(&self.db)
+                .await?;
+        }
+        Ok(())
     }
 
     async fn set_flag(&self, column: &str, id: &str, value: bool) -> Result<()> {

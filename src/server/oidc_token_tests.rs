@@ -16,34 +16,35 @@ use crate::accounts::oidc::Provider;
 use crate::platform::config::publicurl::PublicUrl;
 use crate::timestamp::Timestamp;
 
-const ISSUER: &str = "https://media.example.com";
-const CB: &str = "https://app.example.com/cb";
+pub(super) const ISSUER: &str = "https://media.example.com";
+pub(super) const CB: &str = "https://app.example.com/cb";
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
-struct Fixture {
-    server: TestServer,
-    clients: Clients,
-    confidential: String,
-    secret: String,
-    public: String,
-    user_id: String,
-    bearer: String,
-    _dir: tempfile::TempDir,
+pub(super) struct Fixture {
+    pub(super) server: TestServer,
+    pub(super) provider: Arc<Provider>,
+    pub(super) clients: Clients,
+    pub(super) confidential: String,
+    pub(super) secret: String,
+    pub(super) public: String,
+    pub(super) user_id: String,
+    pub(super) bearer: String,
+    pub(super) _dir: tempfile::TempDir,
 }
 
-struct Resp {
-    status: u16,
-    headers: http::HeaderMap,
-    body: Vec<u8>,
+pub(super) struct Resp {
+    pub(super) status: u16,
+    pub(super) headers: http::HeaderMap,
+    pub(super) body: Vec<u8>,
 }
 
 impl Resp {
-    fn json(&self) -> Value {
+    pub(super) fn json(&self) -> Value {
         serde_json::from_slice(&self.body).unwrap_or(Value::Null)
     }
 
-    fn header(&self, name: header::HeaderName) -> String {
+    pub(super) fn header(&self, name: header::HeaderName) -> String {
         self.headers
             .get(name)
             .and_then(|v| v.to_str().ok())
@@ -52,14 +53,15 @@ impl Resp {
     }
 }
 
-async fn fixture() -> Fixture {
+pub(super) async fn fixture() -> Fixture {
     let dir = tempfile::tempdir().expect("tempdir");
     let url = PublicUrl::parse(ISSUER).unwrap();
     let db = crate::platform::db::dbtest::open_test_db().await;
     let provider = Provider::open(db.db().clone(), dir.path(), &url, Arc::new(Timestamp::now))
         .await
         .expect("provider");
-    let server = test_server_on(db, false, Some(url), Some(Arc::new(provider))).await;
+    let provider = Arc::new(provider);
+    let server = test_server_on(db, false, Some(url), Some(Arc::clone(&provider))).await;
     let clients = Clients::new(server._db.db().clone(), Arc::new(Timestamp::now));
     let (confidential, secret) = clients
         .create(Input {
@@ -83,6 +85,7 @@ async fn fixture() -> Fixture {
     let bearer = server.token("alice").await;
     Fixture {
         server,
+        provider,
         clients,
         confidential: confidential.id,
         secret: secret.expect("secret").secret,
@@ -93,7 +96,7 @@ async fn fixture() -> Fixture {
     }
 }
 
-async fn send_on(
+pub(super) async fn send_on(
     router: &axum::routing::Router,
     method: Method,
     path: &str,
@@ -124,21 +127,21 @@ async fn send_on(
     }
 }
 
-fn basic(id: &str, secret: &str) -> (&'static str, String) {
+pub(super) fn basic(id: &str, secret: &str) -> (&'static str, String) {
     (
         "authorization",
         format!("Basic {}", STANDARD.encode(format!("{id}:{secret}"))),
     )
 }
 
-fn form() -> (&'static str, String) {
+pub(super) fn form() -> (&'static str, String) {
     (
         "content-type",
         "application/x-www-form-urlencoded".to_string(),
     )
 }
 
-fn query_of(url: &str) -> std::collections::HashMap<String, String> {
+pub(super) fn query_of(url: &str) -> std::collections::HashMap<String, String> {
     url::Url::parse(url)
         .unwrap()
         .query_pairs()
@@ -146,7 +149,7 @@ fn query_of(url: &str) -> std::collections::HashMap<String, String> {
         .collect()
 }
 
-fn payload(jwt: &str) -> Value {
+pub(super) fn payload(jwt: &str) -> Value {
     serde_json::from_slice(
         &URL_SAFE_NO_PAD
             .decode(jwt.split('.').nth(1).unwrap())
@@ -156,7 +159,7 @@ fn payload(jwt: &str) -> Value {
 }
 
 impl Fixture {
-    async fn token_post(&self, headers: &[(&str, String)], body: &str) -> Resp {
+    pub(super) async fn token_post(&self, headers: &[(&str, String)], body: &str) -> Resp {
         send_on(
             &self.server.router,
             Method::POST,
@@ -167,7 +170,7 @@ impl Fixture {
         .await
     }
 
-    async fn userinfo(&self, token: Option<&str>) -> Resp {
+    pub(super) async fn userinfo(&self, token: Option<&str>) -> Resp {
         let headers: Vec<(&str, String)> = token
             .map(|t| ("authorization", format!("Bearer {t}")))
             .into_iter()
@@ -184,7 +187,7 @@ impl Fixture {
 
     /// Runs `/oidc/authorize` as the signed-in user, giving consent through
     /// the interaction when asked for, and returns the code.
-    async fn code(&self, client_id: &str, scope: &str, extra: &str) -> String {
+    pub(super) async fn code(&self, client_id: &str, scope: &str, extra: &str) -> String {
         let path = format!(
             "/oidc/authorize?client_id={client_id}&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb\
              &response_type=code&scope={}&state=s1{extra}",
@@ -218,13 +221,13 @@ impl Fixture {
         params["code"].clone()
     }
 
-    fn code_body(&self, code: &str, extra: &str) -> String {
+    pub(super) fn code_body(&self, code: &str, extra: &str) -> String {
         format!(
             "grant_type=authorization_code&code={code}&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb{extra}"
         )
     }
 
-    async fn confidential_tokens(&self, scope: &str) -> Value {
+    pub(super) async fn confidential_tokens(&self, scope: &str) -> Value {
         let code = self.code(&self.confidential, scope, "&nonce=n1").await;
         let response = self
             .token_post(
@@ -265,7 +268,7 @@ async fn basic_auth_flow_and_userinfo() {
     assert_eq!(body["token_type"], "Bearer");
     assert_eq!(body["expires_in"], 3600);
     assert_eq!(body["scope"], "openid profile email groups");
-    assert!(body.get("refresh_token").is_none());
+    assert!(body["refresh_token"].is_string());
     let id = payload(body["id_token"].as_str().unwrap());
     assert_eq!(id["sub"], f.user_id);
     assert_eq!(id["aud"], f.confidential);
@@ -424,7 +427,7 @@ async fn token_refusals() {
     assert_eq!(dup.status, 400);
     assert_eq!(dup.json()["error"], "invalid_request");
     // Grant types.
-    for grant in ["password", "refresh_token"] {
+    for grant in ["password", "client_credentials"] {
         let response = f
             .token_post(
                 &[form(), good.clone()],
@@ -471,14 +474,18 @@ async fn userinfo_refusals() {
     assert_eq!(f.userinfo(Some(access)).await.status, 200);
     f.server.users.set_disabled(&f.user_id, true).await.unwrap();
     assert_eq!(f.userinfo(Some(access)).await.status, 401);
+    // Disabling revoked the family: enabling the user again does not revive it.
     f.server
         .users
         .set_disabled(&f.user_id, false)
         .await
         .unwrap();
-    assert_eq!(f.userinfo(Some(access)).await.status, 200);
-    f.clients.delete(&f.confidential).await.unwrap();
     assert_eq!(f.userinfo(Some(access)).await.status, 401);
+    let fresh = f.confidential_tokens("openid").await;
+    let fresh = fresh["access_token"].as_str().unwrap();
+    assert_eq!(f.userinfo(Some(fresh)).await.status, 200);
+    f.clients.delete(&f.confidential).await.unwrap();
+    assert_eq!(f.userinfo(Some(fresh)).await.status, 401);
 }
 
 #[tokio::test]
@@ -486,6 +493,8 @@ async fn provider_off_answers_404() {
     let server = super::tests::test_server_with(false, None).await;
     for (method, path) in [
         (Method::POST, "/oidc/token"),
+        (Method::POST, "/oidc/revoke"),
+        (Method::POST, "/oidc/introspect"),
         (Method::GET, "/oidc/userinfo"),
         (Method::POST, "/oidc/userinfo"),
     ] {
@@ -493,6 +502,361 @@ async fn provider_off_answers_404() {
         assert_eq!(response.status, 404, "{path}");
         assert_eq!(response.json()["error"]["details"]["resource"], "oidc");
         assert_no_store(&response);
+    }
+}
+
+impl Fixture {
+    fn auth(&self) -> (&'static str, String) {
+        basic(&self.confidential, &self.secret)
+    }
+
+    pub(super) async fn refresh_grant(&self, token: &str, extra: &str) -> Resp {
+        self.token_post(
+            &[form(), self.auth()],
+            &format!("grant_type=refresh_token&refresh_token={token}{extra}"),
+        )
+        .await
+    }
+
+    /// Signs the public client in with PKCE and returns the token response.
+    async fn public_tokens(&self) -> Value {
+        let code = self
+            .code(
+                &self.public,
+                "openid",
+                &format!("&code_challenge={CHALLENGE}&code_challenge_method=S256"),
+            )
+            .await;
+        let response = self
+            .token_post(
+                &[form()],
+                &self.code_body(
+                    &code,
+                    &format!("&client_id={}&code_verifier={VERIFIER}", self.public),
+                ),
+            )
+            .await;
+        assert_eq!(
+            response.status,
+            200,
+            "{}",
+            String::from_utf8_lossy(&response.body)
+        );
+        response.json()
+    }
+
+    async fn post_as_confidential(&self, path: &str, body: &str) -> Resp {
+        send_on(
+            &self.server.router,
+            Method::POST,
+            path,
+            &[form(), self.auth()],
+            body,
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn the_refresh_grant_issues_new_tokens() {
+    let f = fixture().await;
+    let first = f.confidential_tokens("openid profile").await;
+    let refresh = first["refresh_token"].as_str().unwrap();
+    let response = f.refresh_grant(refresh, "").await;
+    assert_eq!(
+        response.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&response.body)
+    );
+    assert_no_store(&response);
+    let second = response.json();
+    assert_eq!(second["scope"], "openid profile");
+    assert_eq!(second["token_type"], "Bearer");
+    assert_ne!(second["refresh_token"], first["refresh_token"]);
+    assert_ne!(second["access_token"], first["access_token"]);
+    let before = payload(first["id_token"].as_str().unwrap());
+    let after = payload(second["id_token"].as_str().unwrap());
+    assert!(before.get("nonce").is_some());
+    assert!(after.get("nonce").is_none());
+    assert_eq!(after["auth_time"], before["auth_time"]);
+    assert_eq!(after["sub"], f.user_id);
+    assert_eq!(
+        f.userinfo(second["access_token"].as_str()).await.status,
+        200
+    );
+    // The new refresh token rotates on.
+    let third = f
+        .refresh_grant(second["refresh_token"].as_str().unwrap(), "")
+        .await;
+    assert_eq!(third.status, 200);
+}
+
+#[tokio::test]
+async fn the_refresh_grant_narrows_but_never_widens_the_scope() {
+    let f = fixture().await;
+    let first = f.confidential_tokens("openid profile email").await;
+    let refresh = first["refresh_token"].as_str().unwrap();
+    let widened = f.refresh_grant(refresh, "&scope=openid%20groups").await;
+    assert_eq!(widened.status, 400);
+    assert_eq!(widened.json()["error"], "invalid_scope");
+    let narrowed = f.refresh_grant(refresh, "&scope=openid").await;
+    assert_eq!(narrowed.status, 200);
+    let body = narrowed.json();
+    assert_eq!(body["scope"], "openid");
+    assert!(body["id_token"].is_string());
+    let info = f.userinfo(body["access_token"].as_str()).await.json();
+    assert!(info.get("email").is_none());
+    // The family keeps its original scope.
+    let again = f
+        .refresh_grant(body["refresh_token"].as_str().unwrap(), "")
+        .await
+        .json();
+    assert_eq!(again["scope"], "openid profile email");
+    // Without openid there is no ID token.
+    let plain = f
+        .refresh_grant(again["refresh_token"].as_str().unwrap(), "&scope=profile")
+        .await
+        .json();
+    assert!(plain.get("id_token").is_none());
+}
+
+#[tokio::test]
+async fn the_refresh_grant_refusals() {
+    let f = fixture().await;
+    let missing = f
+        .token_post(&[form(), f.auth()], "grant_type=refresh_token")
+        .await;
+    assert_eq!(missing.status, 400);
+    assert_eq!(missing.json()["error"], "invalid_request");
+    let unknown = f.refresh_grant("nope", "").await;
+    assert_eq!(unknown.status, 400);
+    assert_eq!(unknown.json()["error"], "invalid_grant");
+
+    // A refresh token of another client is refused, and stays usable.
+    let public = f.public_tokens().await;
+    let theirs = public["refresh_token"].as_str().unwrap();
+    assert_eq!(
+        f.refresh_grant(theirs, "").await.json()["error"],
+        "invalid_grant"
+    );
+    let own = f
+        .token_post(
+            &[form()],
+            &format!(
+                "grant_type=refresh_token&refresh_token={theirs}&client_id={}",
+                f.public
+            ),
+        )
+        .await;
+    assert_eq!(own.status, 200);
+}
+
+#[tokio::test]
+async fn refreshing_for_an_unavailable_user_revokes_the_family() {
+    let f = fixture().await;
+    let first = f.confidential_tokens("openid").await;
+    let refresh = first["refresh_token"].as_str().unwrap();
+    // Disable behind the service's back, so only the token endpoint notices.
+    f.server
+        ._db
+        .db()
+        .query("UPDATE users SET disabled = ? WHERE id = ?")
+        .bind(true)
+        .bind(f.user_id.clone())
+        .execute(f.server._db.db())
+        .await
+        .unwrap();
+    let response = f.refresh_grant(refresh, "").await;
+    assert_eq!(response.status, 400);
+    assert_eq!(response.json()["error"], "invalid_grant");
+    f.server
+        ._db
+        .db()
+        .query("UPDATE users SET disabled = ? WHERE id = ?")
+        .bind(false)
+        .bind(f.user_id.clone())
+        .execute(f.server._db.db())
+        .await
+        .unwrap();
+    // The family stays revoked: the user's return does not revive it.
+    assert_eq!(f.refresh_grant(refresh, "").await.status, 400);
+    assert_eq!(f.userinfo(first["access_token"].as_str()).await.status, 401);
+}
+
+#[tokio::test]
+async fn revoking_the_refresh_token_ends_the_family() {
+    let f = fixture().await;
+    let tokens = f.confidential_tokens("openid").await;
+    let refresh = tokens["refresh_token"].as_str().unwrap();
+    let access = tokens["access_token"].as_str().unwrap();
+    assert_eq!(f.userinfo(Some(access)).await.status, 200);
+    let response = f
+        .post_as_confidential(
+            "/oidc/revoke",
+            &format!("token={refresh}&token_type_hint=refresh_token"),
+        )
+        .await;
+    assert_eq!(response.status, 200);
+    assert!(response.body.is_empty());
+    assert_no_store(&response);
+    assert_eq!(f.userinfo(Some(access)).await.status, 401);
+    assert_eq!(f.refresh_grant(refresh, "").await.status, 400);
+}
+
+#[tokio::test]
+async fn revoking_an_access_token_ends_the_family() {
+    let f = fixture().await;
+    let tokens = f.confidential_tokens("openid").await;
+    let refresh = tokens["refresh_token"].as_str().unwrap();
+    let access = tokens["access_token"].as_str().unwrap();
+    // A wrong hint only changes the order.
+    let response = f
+        .post_as_confidential(
+            "/oidc/revoke",
+            &format!("token={access}&token_type_hint=refresh_token"),
+        )
+        .await;
+    assert_eq!(response.status, 200);
+    assert_eq!(f.userinfo(Some(access)).await.status, 401);
+    assert_eq!(f.refresh_grant(refresh, "").await.status, 400);
+}
+
+#[tokio::test]
+async fn revoke_ignores_unknown_and_foreign_tokens_and_checks_the_client() {
+    let f = fixture().await;
+    let unknown = f
+        .post_as_confidential("/oidc/revoke", "token=garbage")
+        .await;
+    assert_eq!(unknown.status, 200);
+    assert_no_store(&unknown);
+
+    // The confidential client cannot revoke the public client's tokens.
+    let public = f.public_tokens().await;
+    let theirs = public["refresh_token"].as_str().unwrap();
+    let foreign = f
+        .post_as_confidential("/oidc/revoke", &format!("token={theirs}"))
+        .await;
+    assert_eq!(foreign.status, 200);
+    let still = f
+        .token_post(
+            &[form()],
+            &format!(
+                "grant_type=refresh_token&refresh_token={theirs}&client_id={}",
+                f.public
+            ),
+        )
+        .await;
+    assert_eq!(still.status, 200);
+    // ...and the public client revokes its own with client_id alone.
+    let newest = still.json()["refresh_token"].as_str().unwrap().to_string();
+    let own = send_on(
+        &f.server.router,
+        Method::POST,
+        "/oidc/revoke",
+        &[form()],
+        &format!("token={newest}&client_id={}", f.public),
+    )
+    .await;
+    assert_eq!(own.status, 200);
+    let gone = f
+        .token_post(
+            &[form()],
+            &format!(
+                "grant_type=refresh_token&refresh_token={newest}&client_id={}",
+                f.public
+            ),
+        )
+        .await;
+    assert_eq!(gone.status, 400);
+
+    let missing = f
+        .post_as_confidential("/oidc/revoke", "token_type_hint=x")
+        .await;
+    assert_eq!(missing.status, 400);
+    assert_eq!(missing.json()["error"], "invalid_request");
+    let bad = send_on(
+        &f.server.router,
+        Method::POST,
+        "/oidc/revoke",
+        &[form(), basic(&f.confidential, "wrong")],
+        "token=x",
+    )
+    .await;
+    assert_eq!(bad.status, 401);
+    assert_eq!(bad.json()["error"], "invalid_client");
+}
+
+#[tokio::test]
+async fn introspection_reports_live_tokens_of_the_calling_client() {
+    let f = fixture().await;
+    let tokens = f.confidential_tokens("openid profile").await;
+    let refresh = tokens["refresh_token"].as_str().unwrap();
+    let access = tokens["access_token"].as_str().unwrap();
+
+    let active = f
+        .post_as_confidential("/oidc/introspect", &format!("token={refresh}"))
+        .await;
+    assert_eq!(active.status, 200);
+    assert_no_store(&active);
+    let body = active.json();
+    assert_eq!(body["active"], true);
+    assert_eq!(body["token_type"], "refresh_token");
+    assert_eq!(body["client_id"], f.confidential);
+    assert_eq!(body["sub"], f.user_id);
+    assert_eq!(body["scope"], "openid profile");
+    assert_eq!(body["iss"], ISSUER);
+    assert!(body["exp"].as_i64().unwrap() > body["iat"].as_i64().unwrap());
+
+    let at = f
+        .post_as_confidential(
+            "/oidc/introspect",
+            &format!("token={access}&token_type_hint=access_token"),
+        )
+        .await
+        .json();
+    assert_eq!(at["active"], true);
+    assert_eq!(at["token_type"], "Bearer");
+    assert_eq!(at["aud"], f.confidential);
+    assert_eq!(at["sub"], f.user_id);
+    assert_eq!(at["scope"], "openid profile");
+
+    // Another client's token is inactive.
+    let public = f.public_tokens().await;
+    for token in [
+        public["refresh_token"].as_str().unwrap(),
+        public["access_token"].as_str().unwrap(),
+    ] {
+        let other = f
+            .post_as_confidential("/oidc/introspect", &format!("token={token}"))
+            .await;
+        assert_eq!(other.json(), serde_json::json!({"active": false}));
+    }
+    let garbage = f
+        .post_as_confidential("/oidc/introspect", "token=garbage")
+        .await;
+    assert_eq!(garbage.json(), serde_json::json!({"active": false}));
+
+    // A public client may not introspect.
+    let denied = send_on(
+        &f.server.router,
+        Method::POST,
+        "/oidc/introspect",
+        &[form()],
+        &format!("token={refresh}&client_id={}", f.public),
+    )
+    .await;
+    assert_eq!(denied.status, 401);
+    assert_eq!(denied.json()["error"], "invalid_client");
+
+    // Revoked tokens are inactive.
+    f.post_as_confidential("/oidc/revoke", &format!("token={refresh}"))
+        .await;
+    for token in [refresh, access] {
+        let gone = f
+            .post_as_confidential("/oidc/introspect", &format!("token={token}"))
+            .await;
+        assert_eq!(gone.json(), serde_json::json!({"active": false}), "{token}");
     }
 }
 
@@ -621,4 +985,24 @@ async fn an_independent_client_library_signs_in() {
         .await
         .json();
     assert_eq!(info["sub"], f.user_id);
+
+    // The refresh token works through the library, and the new ID token
+    // verifies. (The library's revocation needs a revocation URL it reads
+    // from discovery's extra metadata, which is not simple to wire up here;
+    // revocation is covered by the tests above.)
+    let refreshed = client
+        .exchange_refresh_token(token_response.refresh_token().expect("refresh token"))
+        .expect("token endpoint")
+        .request_async(&http_client)
+        .await
+        .expect("refresh exchange");
+    let new_id = refreshed.id_token().expect("new id token");
+    let new_claims = new_id
+        .claims(&verifier, |_: Option<&Nonce>| Ok(()))
+        .expect("new id token claims");
+    assert_eq!(new_claims.subject().as_str(), f.user_id);
+    assert_ne!(
+        refreshed.access_token().secret(),
+        token_response.access_token().secret()
+    );
 }

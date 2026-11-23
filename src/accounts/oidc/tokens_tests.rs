@@ -93,6 +93,7 @@ fn access(key: &KeyPair, ttl: i64) -> String {
         "client1",
         "u1",
         "openid email",
+        "fam1",
         NOW,
         ttl,
         NOW,
@@ -117,6 +118,8 @@ fn access_token_is_rfc_9068() {
             sub: "u1".to_string(),
             client_id: "client1".to_string(),
             scope: "openid email".to_string(),
+            family_id: "fam1".to_string(),
+            iat: NOW,
             exp: NOW + 600,
         }
     );
@@ -173,6 +176,65 @@ fn check_refuses_bad_tokens() {
     );
     assert_eq!(
         check_access_token(&keys, ISS, "garbage", NOW),
+        Err(TokenError::Invalid)
+    );
+}
+
+#[test]
+fn access_token_requires_a_family() {
+    let (key, keys) = fixture();
+    let claims = json!({
+        "iss": ISS, "sub": "u1", "client_id": "client1", "scope": "openid",
+        "iat": NOW, "exp": NOW + 600,
+    });
+    let token = jwt::sign(&key, "k1", ACCESS_TOKEN_TYP, &claims).expect("sign");
+    assert_eq!(
+        check_access_token(&keys, ISS, &token, NOW),
+        Err(TokenError::Invalid)
+    );
+    assert!(payload(&access(&key, 600)).get("fid").is_some());
+}
+
+#[test]
+fn id_token_hint_ignores_expiry_and_takes_both_aud_shapes() {
+    let (key, keys) = fixture();
+    let token = id_token(
+        ("k1", &key),
+        ISS,
+        "client1",
+        user_claims(),
+        NOW,
+        None,
+        "abc",
+        NOW - 10 * ID_TOKEN_TTL_S,
+    )
+    .expect("sign");
+    assert!(payload(&token).get("fid").is_none());
+    let hint = check_id_token_hint(&keys, ISS, &token).expect("hint");
+    assert_eq!(hint.aud, "client1");
+
+    let claims = json!({"iss": ISS, "sub": "u1", "aud": ["client2"]});
+    let array = jwt::sign(&key, "k1", "JWT", &claims).expect("sign");
+    assert_eq!(
+        check_id_token_hint(&keys, ISS, &array).expect("hint"),
+        IdHint {
+            sub: "u1".to_string(),
+            aud: "client2".to_string()
+        }
+    );
+    let two = json!({"iss": ISS, "sub": "u1", "aud": ["a", "b"]});
+    let two = jwt::sign(&key, "k1", "JWT", &two).expect("sign");
+    assert_eq!(
+        check_id_token_hint(&keys, ISS, &two),
+        Err(TokenError::Invalid)
+    );
+    assert_eq!(
+        check_id_token_hint(&keys, "https://other.example.com", &token),
+        Err(TokenError::Invalid)
+    );
+    // An access token is not an ID token.
+    assert_eq!(
+        check_id_token_hint(&keys, ISS, &access(&key, 600)),
         Err(TokenError::Invalid)
     );
 }

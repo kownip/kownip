@@ -521,12 +521,14 @@ impl Clients {
             )
             .await?;
         }
+        // A changed role list can lock users out of the app: end their tokens.
+        super::refresh::revoke_unqualified(&mut tx, now.0, None, Some(id)).await?;
         tx.commit().await?;
         self.get(id).await
     }
 
     /// Deletes client `id` with its secrets, role rows, interactions, consents
-    /// and authorization codes.
+    /// authorization codes and refresh tokens.
     pub async fn delete(&self, id: &str) -> Result<(), ClientError> {
         let mut tx = self.db.begin().await?;
         let n = tx
@@ -544,7 +546,7 @@ impl Clients {
             "DELETE FROM oidc_interactions WHERE client_id = ?",
             "DELETE FROM oidc_consents WHERE client_id = ?",
             "DELETE FROM oidc_auth_codes WHERE client_id = ?",
-            // P7: also delete this client's tokens here.
+            "DELETE FROM oidc_refresh_tokens WHERE client_id = ?",
         ] {
             tx.execute(tx.query(statement).bind(id.to_string())).await?;
         }
