@@ -68,7 +68,17 @@ roxmltree = "0.21.2"
 sha1 = "0.10"
 librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
 
+# The built-in Usenet engine (src/download/engine_usenet.rs): InfiniDysk's crates
+# (MIT), pinned; they are not published on crates.io.
+infinidysk-core = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
+infinidysk-db = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
+infinidysk-nntp = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
+infinidysk-queue = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
+infinidysk-stream = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
+infinidysk-vfs = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
+
 [dev-dependencies]
+infinidysk-testkit = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
 tokio-tungstenite = "0.29"

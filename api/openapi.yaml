@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kownip API
-  version: 0.42.0
+  version: 0.43.0
   summary: HTTP API of the kownip media server.
   description: |
     Hand-written contract for kownip. It documents what the code does today,
@@ -8542,6 +8542,9 @@ components:
         A blackhole needs `watch_folder` and `completed_folder` and no host.
         `torrent` is moss's own torrent engine: no host; with `on_demand`
         it streams files into the library instead of downloading them.
+        `usenet` is moss's own Usenet engine: `host`, `port`, `use_tls`,
+        `username` and `secret` are the Usenet provider's; `on_demand` works
+        as for `torrent`.
         Every other kind needs `host`.
       required: [name, kind]
       additionalProperties: false
@@ -8552,7 +8555,7 @@ components:
         name: { type: string, maxLength: 100, description: Unique, ignoring case. }
         kind:
           type: string
-          enum: [sabnzbd, nzbget, qbittorrent, transmission, deluge, usenet_blackhole, torrent_blackhole, torrent]
+          enum: [sabnzbd, nzbget, qbittorrent, transmission, deluge, usenet_blackhole, torrent_blackhole, torrent, usenet]
         host: { type: string, maxLength: 253, description: A host name or address; no scheme or path. }
         port:
           type: integer
@@ -8580,7 +8583,7 @@ components:
           type: boolean
           default: false
           description: |
-            `torrent` only. Grabs are not downloaded: once a torrent's files are
+            `torrent` and `usenet` only. Grabs are not downloaded: once a torrent's files are
             known, a marker file per video goes into the library and its bytes
             are fetched as they are played.
     DownloadClient:
@@ -8593,7 +8596,7 @@ components:
         name: { type: string }
         kind:
           type: string
-          enum: [sabnzbd, nzbget, qbittorrent, transmission, deluge, usenet_blackhole, torrent_blackhole, torrent]
+          enum: [sabnzbd, nzbget, qbittorrent, transmission, deluge, usenet_blackhole, torrent_blackhole, torrent, usenet]
         protocol: { type: string, enum: [usenet, torrent] }
         host: { type: string }
         port: { type: integer }

@@ -770,9 +770,15 @@ impl App {
                 initial_peers: Vec::new(),
             },
         );
-        crate::storage::stream::install(Arc::new(crate::acquisition::streams::EngineOpener::new(
-            tokio::runtime::Handle::current(),
-        )));
+        crate::download::engine_usenet::configure(
+            std::path::Path::new(&cfg.data_dir).join("usenet"),
+        );
+        crate::storage::stream::install(Arc::new(
+            crate::acquisition::streams::EngineOpener::new(tokio::runtime::Handle::current())
+                .with_clients(crate::admin::acquisition::store::Store::new(
+                    database.clone(),
+                )),
+        ));
         let poll_token = CancellationToken::new();
         let poll_handle = {
             use crate::acquisition::{blocklist, grab, import, poll};

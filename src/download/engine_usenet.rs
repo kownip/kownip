@@ -1,0 +1,527 @@
+//! The built-in Usenet engine, on InfiniDysk's crates (MIT).
+//!
+//! The `usenet` download client kind runs it against the provider set on the
+//! client (host, port, TLS, user name, password). An NZB is imported with
+//! InfiniDysk's planner: it reads the first articles, names obfuscated files
+//! from the PAR2 index, maps stored RAR and 7z members to byte ranges and
+//! checks that the articles exist. Then, per mode:
+//! - **download**: every file is read through InfiniDysk's reader and
+//!   written to `<folder>/<category>/<job>/`; the poller imports it;
+//! - **on-demand**: nothing more is fetched; each file's layout is kept, the
+//!   importer writes stream markers, and articles are fetched as vod reads.
+//!
+//! Compressed or password-protected archives, and posts with articles gone
+//! from the provider, fail at import with InfiniDysk's reason; the poller
+//! blocklists them.
+//!
+//! Jobs live in memory: a restart forgets downloads in flight (their grabs
+//! end up lost). On-demand files survive: their markers hold the layout.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use base64::Engine as _;
+use infinidysk_core::FileMeta;
+use infinidysk_nntp::{
+    Client, Credentials, Downloads, Endpoint, Pool, PoolConfig, Provider, TlsMode,
+};
+use infinidysk_queue::import::{self as planner, Imported, Progress, Rules};
+use tokio::io::AsyncWriteExt;
+
+use super::{
+    ClientKind, ClientStatus, Connection, DownloadClient, DownloadItem, Error, Grab, GrabSource,
+    ItemStatus,
+};
+use crate::storage::stream::Stream;
+
+/// The output path prefix of an on-demand Usenet job.
+pub const STREAM_PREFIX: &str = "kownip-stream:usenet:";
+
+/// How many connections the engine opens to the provider.
+pub const DEFAULT_CONNECTIONS: usize = 8;
+
+/// Memory readers may hold for articles fetched ahead.
+const BUDGET_BYTES: usize = 256 * 1024 * 1024;
+
+/// How far a reader fetches ahead.
+const READ_AHEAD: u64 = 32 * 1024 * 1024;
+
+/// A provider.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Server {
+    /// Host name.
+    pub host: String,
+    /// Port (563 for TLS, 119 plain).
+    pub port: u16,
+    /// Implicit TLS with certificate checks.
+    pub tls: bool,
+    /// User name; empty for none.
+    pub username: String,
+    /// Password.
+    pub password: String,
+    /// Connections to open.
+    pub connections: usize,
+}
+
+impl Server {
+    /// A stable key for the provider (never holds the password).
+    pub fn key(&self) -> String {
+        format!("{}:{}:{}", self.host, self.port, self.username)
+    }
+
+    /// The provider of a `usenet` client's connection.
+    pub fn of(connection: &Connection) -> Server {
+        Server {
+            host: connection.host.trim().to_string(),
+            port: if connection.port == 0 {
+                if connection.tls {
+                    563
+                } else {
+                    119
+                }
+            } else {
+                connection.port
+            },
+            tls: connection.tls,
+            username: connection.username.clone(),
+            password: connection.secret.reveal().to_string(),
+            connections: DEFAULT_CONNECTIONS,
+        }
+    }
+}
+
+/// What a job is doing.
+#[derive(Debug, Clone, PartialEq)]
+enum State {
+    Importing,
+    Downloading { done: u64 },
+    Completed,
+    Failed(String),
+}
+
+/// One NZB.
+#[derive(Debug, Clone)]
+struct Job {
+    name: String,
+    category: String,
+    on_demand: bool,
+    state: State,
+    /// Each file: its path in the job and its layout.
+    files: Vec<(String, FileMeta)>,
+    total: u64,
+    dir: PathBuf,
+}
+
+/// The running engine for one provider.
+pub struct UsenetEngine {
+    key: String,
+    client: Arc<Client>,
+    vfs: infinidysk_vfs::Vfs,
+    folder: PathBuf,
+    jobs: Mutex<BTreeMap<String, Job>>,
+}
+
+static ENGINES: tokio::sync::Mutex<Option<HashMap<String, Arc<UsenetEngine>>>> =
+    tokio::sync::Mutex::const_new(None);
+static FOLDER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Sets where the engines write; the app calls it at start.
+pub fn configure(folder: PathBuf) {
+    let _ = FOLDER.set(folder);
+}
+
+/// The engine for `server`, started on first use.
+pub async fn engine(server: &Server) -> Result<Arc<UsenetEngine>, Error> {
+    let folder = FOLDER
+        .get()
+        .cloned()
+        .ok_or_else(|| Error::Refused("the built-in Usenet engine is not configured".into()))?;
+    let mut engines = ENGINES.lock().await;
+    let map = engines.get_or_insert_with(HashMap::new);
+    if let Some(e) = map.get(&server.key()) {
+        return Ok(Arc::clone(e));
+    }
+    let e = UsenetEngine::start(server, folder).await?;
+    map.insert(server.key(), Arc::clone(&e));
+    Ok(e)
+}
+
+/// The running engine that has job `id`, if any.
+pub async fn with_job(id: &str) -> Option<Arc<UsenetEngine>> {
+    let engines = ENGINES.lock().await;
+    engines
+        .as_ref()?
+        .values()
+        .find(|e| e.jobs.lock().expect("jobs").contains_key(id))
+        .cloned()
+}
+
+/// The provider key of an engine.
+pub fn key_of(engine: &UsenetEngine) -> &str {
+    &engine.key
+}
+
+/// The engine for the provider `key`, if it runs.
+pub async fn running(key: &str) -> Option<Arc<UsenetEngine>> {
+    ENGINES.lock().await.as_ref()?.get(key).cloned()
+}
+
+fn err(e: impl std::fmt::Display) -> Error {
+    Error::Refused(format!("usenet engine: {e}"))
+}
+
+/// A file name safe as one path part.
+fn safe(part: &str) -> String {
+    let clean: String = part
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    match clean.trim() {
+        "" | "." | ".." => "_".into(),
+        s => s.into(),
+    }
+}
+
+impl UsenetEngine {
+    /// Starts an engine for `server`, writing under `folder`.
+    pub async fn start(server: &Server, folder: PathBuf) -> Result<Arc<UsenetEngine>, Error> {
+        let credentials = (!server.username.is_empty()).then(|| Credentials {
+            username: server.username.clone(),
+            password: server.password.clone(),
+        });
+        let tls = if server.tls {
+            TlsMode::Verified
+        } else {
+            TlsMode::Plain
+        };
+        let endpoint = Endpoint::new(
+            server.host.clone(),
+            server.port,
+            tls,
+            credentials,
+            Duration::from_secs(30),
+        )
+        .map_err(err)?;
+        let connections = server.connections.max(1);
+        let pool = Pool::new(
+            endpoint,
+            PoolConfig {
+                max_connections: connections,
+                pipeline_depth: 4,
+                idle_timeout: Duration::from_secs(60),
+                min_connections: 0,
+            },
+            Downloads::new(connections * 4),
+        )
+        .map_err(err)?;
+        let client = Arc::new(Client::new([Provider {
+            pool,
+            key: server.key(),
+            name: server.host.clone(),
+            priority: 0,
+            backbone: None,
+        }]));
+        // The reader needs InfiniDysk's database handle; nothing is stored
+        // in it, so an in-memory one does.
+        let db = infinidysk_db::Db::connect("sqlite::memory:")
+            .await
+            .map_err(err)?;
+        let vfs = infinidysk_vfs::Vfs::new(
+            db,
+            Arc::clone(&client),
+            infinidysk_stream::Budget::new(BUDGET_BYTES),
+            READ_AHEAD,
+            "/",
+        );
+        Ok(Arc::new(UsenetEngine {
+            key: server.key(),
+            client,
+            vfs,
+            folder,
+            jobs: Mutex::new(BTreeMap::new()),
+        }))
+    }
+
+    /// Takes an NZB and returns the job id. The import and, in download
+    /// mode, the download run in the background.
+    pub fn add(
+        self: &Arc<Self>,
+        nzb: &[u8],
+        name: &str,
+        category: &str,
+        on_demand: bool,
+    ) -> Result<String, Error> {
+        let xml = infinidysk_queue::nzb::decompress(nzb).map_err(err)?;
+        let parsed = infinidysk_queue::nzb::parse(&xml).map_err(err)?;
+        let id = crate::catalog::new_id();
+        let dir = self.folder.join(safe(category)).join(safe(name));
+        self.jobs.lock().expect("jobs").insert(
+            id.clone(),
+            Job {
+                name: name.to_string(),
+                category: category.to_string(),
+                on_demand,
+                state: State::Importing,
+                files: Vec::new(),
+                total: 0,
+                dir,
+            },
+        );
+        let engine = Arc::clone(self);
+        let job_id = id.clone();
+        let release = name.to_string();
+        let category = category.to_string();
+        tokio::spawn(async move {
+            let result = planner::import(
+                &engine.client,
+                &parsed,
+                &release,
+                &category,
+                &Rules::default(),
+                None,
+                Arc::new(Progress::default()),
+                None,
+                None,
+                false,
+            )
+            .await;
+            let files = match result {
+                Ok(Imported::Files { outputs, .. }) => outputs
+                    .into_iter()
+                    .map(|o| (o.path.join("/"), o.meta))
+                    .collect::<Vec<_>>(),
+                Ok(Imported::Nzb(_)) => {
+                    engine.set(
+                        &job_id,
+                        State::Failed("the post holds only another NZB".into()),
+                    );
+                    return;
+                }
+                Err(e) => {
+                    engine.set(&job_id, State::Failed(e.to_string()));
+                    return;
+                }
+            };
+            let total = files.iter().map(|(_, m)| m.size()).sum();
+            let on_demand = {
+                let mut jobs = engine.jobs.lock().expect("jobs");
+                let Some(job) = jobs.get_mut(&job_id) else {
+                    return;
+                };
+                job.files = files.clone();
+                job.total = total;
+                job.on_demand
+            };
+            if on_demand {
+                engine.set(&job_id, State::Completed);
+                return;
+            }
+            engine.set(&job_id, State::Downloading { done: 0 });
+            match engine.download(&job_id, &files).await {
+                Ok(()) => engine.set(&job_id, State::Completed),
+                Err(e) => engine.set(&job_id, State::Failed(e.to_string())),
+            }
+        });
+        Ok(id)
+    }
+
+    fn set(&self, id: &str, state: State) {
+        if let Some(job) = self.jobs.lock().expect("jobs").get_mut(id) {
+            job.state = state;
+        }
+    }
+
+    /// Reads every file of a job to disk.
+    async fn download(&self, id: &str, files: &[(String, FileMeta)]) -> Result<(), Error> {
+        let dir = self
+            .jobs
+            .lock()
+            .expect("jobs")
+            .get(id)
+            .map(|j| j.dir.clone())
+            .ok_or_else(|| err("the job is gone"))?;
+        let mut done = 0u64;
+        for (path, meta) in files {
+            let mut target = dir.clone();
+            for part in path.split('/') {
+                target.push(safe(part));
+            }
+            if let Some(parent) = target.parent() {
+                tokio::fs::create_dir_all(parent).await.map_err(err)?;
+            }
+            let mut reader = self.vfs.open_meta(meta).map_err(err)?;
+            let tmp = target.with_extension("kownip-partial");
+            let mut out = tokio::fs::File::create(&tmp).await.map_err(err)?;
+            let mut buf = vec![0u8; 1024 * 1024];
+            loop {
+                let n = tokio::io::AsyncReadExt::read(&mut reader, &mut buf)
+                    .await
+                    .map_err(err)?;
+                if n == 0 {
+                    break;
+                }
+                out.write_all(&buf[..n]).await.map_err(err)?;
+                done += n as u64;
+                self.set(id, State::Downloading { done });
+            }
+            out.flush().await.map_err(err)?;
+            drop(out);
+            tokio::fs::rename(&tmp, &target).await.map_err(err)?;
+        }
+        Ok(())
+    }
+
+    /// The jobs of `category`, as client items.
+    pub fn items(&self, category: &str) -> Vec<DownloadItem> {
+        let jobs = self.jobs.lock().expect("jobs");
+        jobs.iter()
+            .filter(|(_, j)| j.category == category)
+            .map(|(id, j)| {
+                let (status, remaining, message) = match &j.state {
+                    State::Importing => (ItemStatus::Queued, None, None),
+                    State::Downloading { done } => (
+                        ItemStatus::Downloading,
+                        Some(j.total.saturating_sub(*done)),
+                        None,
+                    ),
+                    State::Completed => (ItemStatus::Completed, Some(0), None),
+                    State::Failed(m) => (ItemStatus::Failed, None, Some(m.clone())),
+                };
+                let output_path = (status == ItemStatus::Completed).then(|| {
+                    if j.on_demand {
+                        format!("{STREAM_PREFIX}{id}")
+                    } else {
+                        j.dir.display().to_string()
+                    }
+                });
+                DownloadItem {
+                    id: id.clone(),
+                    title: j.name.clone(),
+                    category: j.category.clone(),
+                    status,
+                    total_bytes: (j.total > 0).then_some(j.total),
+                    remaining_bytes: remaining,
+                    eta: None,
+                    output_path,
+                    message,
+                    seeding: false,
+                }
+            })
+            .collect()
+    }
+
+    /// The files of an on-demand job: path, size and the layout as a blob.
+    pub fn files(&self, id: &str) -> Option<Vec<(String, u64, String)>> {
+        let jobs = self.jobs.lock().expect("jobs");
+        let job = jobs.get(id)?;
+        job.files
+            .iter()
+            .map(|(path, meta)| {
+                let blob = infinidysk_core::blob::encode_meta(meta).ok()?;
+                Some((
+                    path.clone(),
+                    meta.size(),
+                    base64::engine::general_purpose::STANDARD.encode(blob),
+                ))
+            })
+            .collect()
+    }
+
+    /// A seekable reader over a file whose layout is `blob` (from
+    /// [`UsenetEngine::files`]).
+    pub fn open_blob(&self, blob: &str) -> Result<Pin<Box<dyn Stream>>, Error> {
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(blob)
+            .map_err(err)?;
+        let meta = infinidysk_core::blob::decode_meta(&raw).map_err(err)?;
+        let reader = self.vfs.open_meta(&meta).map_err(err)?;
+        Ok(Box::pin(reader))
+    }
+
+    /// Forgets a job, and deletes its folder when `delete_files`.
+    pub async fn remove(&self, id: &str, delete_files: bool) -> Result<(), Error> {
+        let job = self.jobs.lock().expect("jobs").remove(id);
+        if let (Some(job), true) = (job, delete_files) {
+            if !job.on_demand && job.dir.starts_with(&self.folder) {
+                let _ = tokio::fs::remove_dir_all(&job.dir).await;
+            }
+        }
+        Ok(())
+    }
+
+    /// Where the engine writes.
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+}
+
+/// The `usenet` download client: the built-in engine.
+pub struct BuiltinUsenet {
+    connection: Connection,
+}
+
+impl BuiltinUsenet {
+    /// An adapter for the provider in `connection`.
+    pub fn new(connection: Connection) -> BuiltinUsenet {
+        BuiltinUsenet { connection }
+    }
+}
+
+#[async_trait]
+impl DownloadClient for BuiltinUsenet {
+    fn kind(&self) -> ClientKind {
+        ClientKind::BuiltinUsenet
+    }
+
+    async fn test(&self) -> Result<ClientStatus, Error> {
+        let engine = engine(&Server::of(&self.connection)).await?;
+        // A connection and a login prove the provider works.
+        engine.client.warm().await;
+        Ok(ClientStatus {
+            version: "infinidysk".into(),
+            output_dirs: vec![engine
+                .folder()
+                .join(safe(self.connection.category()))
+                .display()
+                .to_string()],
+        })
+    }
+
+    async fn add(&self, grab: &Grab) -> Result<String, Error> {
+        let GrabSource::File { bytes, .. } = &grab.source else {
+            return Err(Error::Refused(
+                "the Usenet engine needs the NZB file".into(),
+            ));
+        };
+        let engine = engine(&Server::of(&self.connection)).await?;
+        engine.add(
+            bytes,
+            &grab.name,
+            self.connection.category(),
+            self.connection.on_demand,
+        )
+    }
+
+    async fn items(&self) -> Result<Vec<DownloadItem>, Error> {
+        Ok(engine(&Server::of(&self.connection))
+            .await?
+            .items(self.connection.category()))
+    }
+
+    async fn remove(&self, id: &str, delete_data: bool) -> Result<(), Error> {
+        engine(&Server::of(&self.connection))
+            .await?
+            .remove(id, delete_data)
+            .await
+    }
+}

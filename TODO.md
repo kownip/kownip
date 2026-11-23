@@ -39,56 +39,17 @@ engines (Usenet on InfiniDysk crates, torrent on librqbit), each with a download
 mode and an on-demand mode served through vod's `Source`. SABnzbd, NZBGet and the
 torrent clients are GPL: learn from their docs and API, copy no code.
 
-- [ ] **D1. Protocol clients, no storage.** `src/indexer/`: Newznab/Torznab caps and
-  result parsing into `IndexerRelease` and `release::Release`, search URL building
-  from caps. `src/download/`: the `DownloadClient` trait and types, the SABnzbd and
-  qBittorrent adapters, remote path mapping. Gate: unit tests on recorded feed and
-  caps XML (Usenet and torrent, missing attrs, bad XML); adapter tests against a
-  local fake HTTP server for test, add (URL and file), items (queue, history,
-  category filter, status mapping), remove, auth failure and a bad answer; path
-  mapping tests (longest prefix, host match, trailing slash, no match); `make check`.
-- [ ] **D2. Storage and admin API.** Migration for `indexers`, `download_clients`,
-  `remote_path_mappings`; CRUD routes, the two test routes and the client items route
-  of `docs/downloaders.md` §7; spec entries. Gate: API tests for every route and
-  refusal (name taken, unknown kind, bad URL, priority range), secrets never returned,
-  a test route against the fake servers; `make check`.
-- [ ] **D3a. Release search.** `src/acquisition/search.rs`: run a query (film or episode,
-  with ids, title, year, runtime) against every enabled indexer at once (caps fetched and
-  kept when missing), turn items into releases, decide and rank them with a quality
-  profile, the custom formats and the size limits; a Torznab release under the indexer's
-  minimum seeders is refused (`not_enough_seeders`). Route `POST
-  /api/v1/admin/release-searches`. Gate: tests with a Newznab and a Torznab fake and one
-  failing indexer: merged results, accepted ones ranked, every refusal with its code, the
-  failing indexer listed with its problem, disabled indexers not asked; spec entry;
-  `make check`.
-- [ ] **D3b. Grab.** `grabs` table; `POST /api/v1/admin/grabs` sends a release to the
-  first enabled client of its protocol (lowest priority number), fetching the `.torrent`
-  or `.nzb` through moss when the client needs the file or the info hash; records the
-  client's item id. Gate: tests with a fake indexer and fake SABnzbd and qBittorrent
-  (URL, file, magnet); no enabled client is a 409; `make check`.
-- [ ] **D3c. Poll, import and blocklist.** A scheduled task polls clients with open
-  grabs; completed → import into the library root (hardlink, else copy for torrents and
-  move for Usenet; name from the naming engine; scan that folder); failed → blocklist
-  (name, or info hash for torrents) and remove from the client when set; a grab missing
-  from its client for 3 polls is lost. Blocklist admin routes. Gate: end-to-end test with
-  fake client and temp folders: completed file lands under its naming-engine name and is
-  scanned; failed release is blocklisted and refused by the next search; `make check`.
-- [ ] **D3d. Requests.** (Was item 6.) Request record (user API, admin approve and
-  decline), `want_title`, library default profile, search on request and a search sweep
-  timer, re-search after a failure. Replaces the bare `wanted` flag. Gate: request →
-  search → grab → completed → file in the library, with fakes; `make check`.
-- [ ] **D4. NZBGet, Transmission, Deluge and blackhole adapters.** Gate: adapter tests
-  against fake servers and temp folders as in D1; `make check`.
-- [ ] **D5. Built-in torrent engine (librqbit).** Download mode first, then on-demand:
-  `video_files.backing`, `storage::torrent`, a composite vod source. Gate: a local
-  tracker-less test swarm (two sessions) downloads a test file; vod serves a segment of
-  an on-demand file before the download ends; a stall returns an error, not a hang;
-  `make check`.
-- [ ] **D6. Built-in Usenet engine (InfiniDysk crates).** Read their `par2`, `stream`
-  and `archive` crates first and record the verdict in `docs/downloaders.md`. On-demand
-  first, then download. Gate: InfiniDysk's loopback NNTP test server serves a stored-RAR
-  post; vod serves a segment on demand; download mode repairs a damaged post with PAR2
-  and imports it; `make check`.
+Built on branch `feat/downloaders` (D1 to D6 with their gates; not merged yet). As built:
+`docs/downloaders.md` sections 9 and 10. When merged, delete D1 to D6 and keep only:
+
+- [ ] **D7. kow screens for acquisition.** Indexers, download clients (all kinds, Test,
+  items), remote path mappings, release search with Grab, grabs, blocklist, requests (user
+  "Request" button and admin approval). Refresh `kow/api/moss-openapi.yaml` with
+  `api/sync.sh` first. Gate: kow build and tests; each screen shown against `./dev`.
+- [ ] **D8. Follow-ups found while building.** Per-library default quality profile and an
+  approval setting; store TVDB ids for guide titles so episode searches can use them;
+  persist built-in Usenet jobs in flight; seeding and ratio rules for the built-in torrent
+  engine. Gate: each with API tests; `make check`.
 
 ## Passkeys and OIDC provider (Pocket ID port)
 

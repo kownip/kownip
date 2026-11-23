@@ -13,6 +13,7 @@
 pub mod blackhole;
 pub mod deluge;
 pub mod engine_torrent;
+pub mod engine_usenet;
 pub mod nzbget;
 pub mod paths;
 pub mod qbittorrent;
@@ -24,6 +25,8 @@ pub mod transmission;
 mod adapter_tests;
 #[cfg(test)]
 mod engine_torrent_tests;
+#[cfg(test)]
+mod engine_usenet_tests;
 #[cfg(test)]
 mod tests;
 
@@ -63,11 +66,13 @@ pub enum ClientKind {
     TorrentBlackhole,
     /// moss's own torrent engine.
     BuiltinTorrent,
+    /// moss's own Usenet engine, against the provider set on the client.
+    BuiltinUsenet,
 }
 
 impl ClientKind {
     /// Every kind, in the order the admin portal lists them.
-    pub const ALL: [ClientKind; 8] = [
+    pub const ALL: [ClientKind; 9] = [
         ClientKind::Sabnzbd,
         ClientKind::Nzbget,
         ClientKind::Qbittorrent,
@@ -76,6 +81,7 @@ impl ClientKind {
         ClientKind::UsenetBlackhole,
         ClientKind::TorrentBlackhole,
         ClientKind::BuiltinTorrent,
+        ClientKind::BuiltinUsenet,
     ];
 
     /// The stored and API name.
@@ -89,6 +95,7 @@ impl ClientKind {
             ClientKind::UsenetBlackhole => "usenet_blackhole",
             ClientKind::TorrentBlackhole => "torrent_blackhole",
             ClientKind::BuiltinTorrent => "torrent",
+            ClientKind::BuiltinUsenet => "usenet",
         }
     }
 
@@ -100,9 +107,10 @@ impl ClientKind {
     /// What it downloads.
     pub fn protocol(self) -> Protocol {
         match self {
-            ClientKind::Sabnzbd | ClientKind::Nzbget | ClientKind::UsenetBlackhole => {
-                Protocol::Usenet
-            }
+            ClientKind::Sabnzbd
+            | ClientKind::Nzbget
+            | ClientKind::UsenetBlackhole
+            | ClientKind::BuiltinUsenet => Protocol::Usenet,
             ClientKind::Qbittorrent
             | ClientKind::Transmission
             | ClientKind::Deluge
@@ -118,6 +126,7 @@ impl ClientKind {
             ClientKind::Nzbget => 6789,
             ClientKind::Transmission => 9091,
             ClientKind::Deluge => 8112,
+            ClientKind::BuiltinUsenet => 563,
             ClientKind::UsenetBlackhole
             | ClientKind::TorrentBlackhole
             | ClientKind::BuiltinTorrent => 0,
@@ -126,12 +135,13 @@ impl ClientKind {
 
     /// Whether it runs inside moss.
     pub fn is_builtin(self) -> bool {
-        matches!(self, ClientKind::BuiltinTorrent)
+        matches!(self, ClientKind::BuiltinTorrent | ClientKind::BuiltinUsenet)
     }
 
-    /// Whether it needs a host to reach.
+    /// Whether it needs a host to reach (the Usenet engine's is its
+    /// provider).
     pub fn needs_host(self) -> bool {
-        !self.is_blackhole() && !self.is_builtin()
+        !self.is_blackhole() && self != ClientKind::BuiltinTorrent
     }
 
     /// Whether it is a pair of folders rather than a program on the network.
@@ -376,5 +386,6 @@ pub fn build(
             Box::new(blackhole::Blackhole::new(connection, Protocol::Torrent))
         }
         ClientKind::BuiltinTorrent => Box::new(engine_torrent::BuiltinTorrent::new(connection)),
+        ClientKind::BuiltinUsenet => Box::new(engine_usenet::BuiltinUsenet::new(connection)),
     }
 }

@@ -39,13 +39,24 @@ pub enum Marker {
         /// The file's path in the torrent.
         name: String,
     },
+    /// A file of a post, read through the built-in Usenet engine.
+    Usenet {
+        /// The provider's key (host, port, user name; no password).
+        server: String,
+        /// The file's layout (InfiniDysk's metadata blob, base64).
+        layout: String,
+        /// The file's size in bytes.
+        size: u64,
+        /// The file's path in the post.
+        name: String,
+    },
 }
 
 impl Marker {
     /// The file's size.
     pub fn size(&self) -> u64 {
         match self {
-            Marker::Torrent { size, .. } => *size,
+            Marker::Torrent { size, .. } | Marker::Usenet { size, .. } => *size,
         }
     }
 
@@ -55,6 +66,11 @@ impl Marker {
             Marker::Torrent {
                 hash, file, size, ..
             } => format!("torrent-{hash}-{file}-{size}"),
+            Marker::Usenet { layout, size, .. } => {
+                use sha2::Digest as _;
+                let digest = sha2::Sha256::digest(layout.as_bytes());
+                format!("usenet-{}-{size}", hex::encode(&digest[..12]))
+            }
         }
     }
 }

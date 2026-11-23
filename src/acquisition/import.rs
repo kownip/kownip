@@ -422,7 +422,7 @@ impl Importer {
             .get()
             .await
             .map_err(|e| ImportError::Store(e.to_string()))?;
-        let streamed = local_path.starts_with(crate::download::STREAM_PREFIX);
+        let streamed = local_path.starts_with("kownip-stream:");
         let found = if streamed {
             let streams = self
                 .streams
