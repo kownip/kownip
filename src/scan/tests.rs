@@ -1280,6 +1280,43 @@ async fn scan_unavailable_root_removes_nothing() {
     f.stop().await;
 }
 
+/// A root that is there but empty (a mount point with nothing mounted) fails
+/// the scan, and every file stays live. Hidden entries do not count.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_empty_root_removes_nothing() {
+    let f = Fixture::movies().await;
+    f.write("Dune (2021).mkv", "aa");
+    f.write("Arrival (2016)/Arrival (2016).mkv", "bb");
+    f.scan().await;
+
+    let away = f.root.with_extension("unmounted");
+    std::fs::rename(&f.root, &away).expect("move root");
+    std::fs::create_dir(&f.root).expect("empty mount point");
+    std::fs::write(f.root.join(".DS_Store"), b"").expect("hidden file");
+    let (_, job) = f.scan_job(&f.lib.id).await;
+    assert_eq!(job.state, JobState::Failed, "scan of an empty root");
+    assert!(job.error.contains("is the drive mounted"), "{}", job.error);
+    for rel in ["Dune (2021).mkv", "Arrival (2016)/Arrival (2016).mkv"] {
+        assert!(!f.file(rel).await.removed(), "{rel} was flagged removed");
+    }
+
+    // With the drive back, the next scan finds everything in place.
+    std::fs::remove_dir_all(&f.root).expect("drop mount point");
+    std::fs::rename(&away, &f.root).expect("restore root");
+    let (result, _) = f.scan().await;
+    expect(
+        "remounted",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 2,
+            unchanged: 2,
+            ..Result::default()
+        },
+    );
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn scan_purges_after_grace_period() {
     let f = Fixture::with_grace(catalog::KIND_MOVIES, "Films", Some(Duration(24 * HOUR.0))).await;

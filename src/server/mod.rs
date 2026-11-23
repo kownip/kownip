@@ -1443,11 +1443,15 @@ fn login_response(result: auth::LoginResult) -> LoginResponse {
 }
 
 async fn login(service: &auth::Service, request: Request) -> Response {
+    let peer = crate::admin::peer::peer_addr(&request).map(|addr| addr.ip());
     let body: LoginRequest = match api::decode_json(request).await {
         Ok(body) => body,
         Err(failure) => return api::write_error(failure),
     };
-    match service.login(&body.username, &body.password).await {
+    match service
+        .login_from(&body.username, &body.password, peer)
+        .await
+    {
         Ok(result) => {
             let cookie = auth::session_cookie(
                 service.config().cookie_secure,

@@ -164,12 +164,60 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";
 
+/// What [`migrate`] would do to a database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    /// How many migrations the database records as applied.
+    pub applied: usize,
+    /// The versions still to apply, in order.
+    pub pending: Vec<&'static str>,
+}
+
+/// Reads which migrations are still to apply. It fails when the database
+/// records a migration this build does not have (see [`migrate`]).
+pub async fn plan(db: &Db) -> Result<Plan, Error> {
+    create_migrations_table(db).await?;
+    let applied = applied_versions(db).await?;
+    check_known(&applied)?;
+    Ok(Plan {
+        applied: applied.len(),
+        pending: MIGRATIONS
+            .iter()
+            .filter(|(version, _)| !applied.contains(*version))
+            .map(|(version, _)| *version)
+            .collect(),
+    })
+}
+
+/// Fails when `applied` holds a version that is not in [`MIGRATIONS`]: a newer
+/// build wrote the schema, and this build would run against tables it does
+/// not know.
+fn check_known(applied: &HashSet<String>) -> Result<(), Error> {
+    let known: HashSet<&str> = MIGRATIONS.iter().map(|(version, _)| *version).collect();
+    let mut unknown: Vec<&str> = applied
+        .iter()
+        .map(String::as_str)
+        .filter(|version| !known.contains(version))
+        .collect();
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    unknown.sort_unstable();
+    Err(Error::Message(format!(
+        "the database has migrations this build does not know ({}): a newer moss wrote it; \
+         run that version, or restore a snapshot from the backups folder",
+        unknown.join(", ")
+    )))
+}
+
 /// Applies every embedded migration not yet recorded in `schema_migrations`.
 /// Each migration runs in its own transaction; running it twice applies
-/// nothing new.
+/// nothing new. It refuses a database that records a migration this build
+/// does not have.
 pub async fn migrate(db: &Db) -> Result<(), Error> {
     create_migrations_table(db).await?;
     let applied = applied_versions(db).await?;
+    check_known(&applied)?;
     for (version, body) in MIGRATIONS {
         if applied.contains(*version) {
             continue;

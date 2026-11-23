@@ -139,6 +139,21 @@ pub(crate) async fn walk(
         .unstamped_files(&lib.id, &walker.state.scan_id)
         .await
         .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
+    let live_gone = gone
+        .iter()
+        .filter(|file| !super::under_any(&file.rel_path, &walker.state.unreadable))
+        .count();
+    if walker.state.result.found == 0 && live_gone > 0 && root_is_empty(&lib.root_path).await {
+        // An empty root that held files is a drive that is not mounted, not a
+        // library that was emptied: marking every file removed would purge
+        // them and their watch progress after the grace period.
+        return Err(TaskFailure::fatal(format!(
+            "scan: library root {:?} is empty but the library has {live_gone} files; \
+             is the drive mounted? No file was marked removed. To empty the library \
+             on purpose, delete it",
+            lib.root_path
+        )));
+    }
     let mut removed_ids = Vec::new();
     for file in gone {
         if walker.rt.cancel_token().is_cancelled() {
@@ -526,6 +541,26 @@ impl Walker<'_> {
 type StatResult = std::result::Result<OnDisk, (bool, String)>;
 
 /// Reads one directory's entries, sorted by name as Go's `os.ReadDir` is.
+/// Whether `root` holds no entry other than hidden ones (`.DS_Store`,
+/// `.Trashes`): the look of a mount point with nothing mounted on it. A root
+/// that cannot be read is not called empty.
+async fn root_is_empty(root: &str) -> bool {
+    let Ok(mut entries) = tokio::fs::read_dir(root).await else {
+        return false;
+    };
+    loop {
+        match entries.next_entry().await {
+            Ok(Some(entry)) => {
+                if !entry.file_name().to_string_lossy().starts_with('.') {
+                    return false;
+                }
+            }
+            Ok(None) => return true,
+            Err(_) => return false,
+        }
+    }
+}
+
 async fn read_dir(root: &str, rel: &str) -> std::result::Result<Vec<Entry>, String> {
     let path = if rel.is_empty() {
         std::path::PathBuf::from(root)

@@ -1160,3 +1160,60 @@ fn a_signing_key_is_random_per_call() {
     assert!(first.reveal().chars().all(|c| c.is_ascii_hexdigit()));
     assert_ne!(first.reveal(), second.reveal());
 }
+
+/// The snapshot files in a data directory's backups folder.
+fn snapshot_names(data_dir: &std::path::Path) -> Vec<String> {
+    match std::fs::read_dir(data_dir.join(db::backup::DIR)) {
+        Ok(entries) => entries
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+fn sqlite_file_config(data_dir: &std::path::Path) -> Config {
+    Config {
+        data_dir: data_dir.to_string_lossy().into_owned(),
+        db_driver: "sqlite".to_string(),
+        db_dsn: data_dir.join("moss.db").to_string_lossy().into_owned(),
+        ..Config::default()
+    }
+}
+
+#[tokio::test]
+async fn pending_migrations_on_an_old_database_write_a_snapshot_first() {
+    let data = tempfile::tempdir().unwrap();
+    let cfg = sqlite_file_config(data.path());
+    let database = db::open(&cfg).await.unwrap();
+    // A database one migration behind this build.
+    let (_, first) = db::MIGRATIONS[0];
+    database
+        .execute("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)")
+        .await
+        .unwrap();
+    let mut tx = database.begin().await.unwrap();
+    tx.execute_raw(first).await.unwrap();
+    let insert = tx
+        .query("INSERT INTO schema_migrations (version, applied_at) VALUES (?, CURRENT_TIMESTAMP)")
+        .bind(db::MIGRATIONS[0].0);
+    tx.execute(insert).await.unwrap();
+    tx.commit().await.unwrap();
+
+    migrate_with_snapshot(&cfg, &database).await.unwrap();
+    database.close().await;
+
+    let names = snapshot_names(data.path());
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert!(names[0].ends_with("-pre-migrate.db"), "{names:?}");
+}
+
+#[tokio::test]
+async fn a_fresh_or_current_database_writes_no_snapshot() {
+    let data = tempfile::tempdir().unwrap();
+    let cfg = sqlite_file_config(data.path());
+    let database = db::open(&cfg).await.unwrap();
+    migrate_with_snapshot(&cfg, &database).await.unwrap();
+    migrate_with_snapshot(&cfg, &database).await.unwrap();
+    database.close().await;
+    assert!(snapshot_names(data.path()).is_empty());
+}

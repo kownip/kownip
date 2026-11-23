@@ -21,6 +21,7 @@
 //! SQL is written for both dialects with `?` placeholders and rewritten by
 //! [`Db::rebind`], exactly as the Go server did.
 
+pub mod backup;
 pub mod dbtest;
 mod migrate;
 
@@ -36,7 +37,7 @@ use thiserror::Error;
 
 use crate::platform::config::Config;
 
-pub use migrate::{migrate, MIGRATIONS};
+pub use migrate::{migrate, plan, Plan, MIGRATIONS};
 
 /// Which database a [`Db`] talks to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -838,7 +839,8 @@ pub async fn open_postgres(dsn: &str) -> Result<Db, Error> {
 /// Go's `database/sql` left Postgres unlimited; sqlx needs a number.
 const POSTGRES_MAX_CONNS: u32 = 32;
 
-fn is_memory_dsn(dsn: &str) -> bool {
+/// Whether a SQLite DSN names a private in-memory database.
+pub(crate) fn is_memory_dsn(dsn: &str) -> bool {
     dsn.starts_with(":memory:") || dsn.starts_with("file::memory:") || dsn.contains("mode=memory")
 }
 

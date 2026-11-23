@@ -483,3 +483,106 @@ fn cookie_text_matches_go() {
         "moss_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"
     );
 }
+
+fn ip(text: &str) -> Option<std::net::IpAddr> {
+    Some(text.parse().expect("ip"))
+}
+
+#[tokio::test]
+async fn login_lock_on_one_address_leaves_others_open() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    h.create_user("alice", false).await;
+    for _ in 0..10 {
+        let _ = h
+            .service
+            .login_from("alice", "wrong password", ip("203.0.113.9"))
+            .await;
+    }
+    assert!(matches!(
+        h.service
+            .login_from("alice", TEST_PASSWORD, ip("203.0.113.9"))
+            .await,
+        Err(Error::TooManyAttempts(_))
+    ));
+    // The account is not locked for anyone else.
+    h.service
+        .login_from("alice", TEST_PASSWORD, ip("198.51.100.4"))
+        .await
+        .expect("another address");
+    h.service
+        .login("alice", TEST_PASSWORD)
+        .await
+        .expect("no address");
+}
+
+#[tokio::test]
+async fn login_address_cap_spans_usernames() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    h.create_user("alice", false).await;
+    // 29 earlier failures from this address, each on another username.
+    for _ in 1..ADDRESS_FREE_FAILURES {
+        h.service.addresses.fail("203.0.113.9");
+    }
+    let _ = h
+        .service
+        .login_from("bob", "wrong password", ip("203.0.113.9"))
+        .await;
+    // A username this address never tried is refused, even with the right
+    // password.
+    assert!(matches!(
+        h.service
+            .login_from("alice", TEST_PASSWORD, ip("203.0.113.9"))
+            .await,
+        Err(Error::TooManyAttempts(_))
+    ));
+    h.service
+        .login_from("alice", TEST_PASSWORD, ip("198.51.100.4"))
+        .await
+        .expect("another address");
+}
+
+#[tokio::test]
+async fn login_from_loopback_keys_by_username() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    h.create_user("alice", false).await;
+    for peer in ["127.0.0.1", "::1", "::ffff:127.0.0.1", "127.0.0.2", "::1"] {
+        let _ = h.service.login_from("alice", "wrong", ip(peer)).await;
+        let _ = h.service.login_from("alice", "wrong", ip(peer)).await;
+    }
+    // Ten failures from loopback forms count as one username, as with no
+    // address, and no address limit is kept for them.
+    assert!(matches!(
+        h.service.login("alice", TEST_PASSWORD).await,
+        Err(Error::TooManyAttempts(_))
+    ));
+    assert!(h.service.addresses.blocked("127.0.0.1").is_none());
+}
+
+#[test]
+fn address_key_groups_ipv6_by_64() {
+    let key = |text: &str| address_key(text.parse().expect("ip"));
+    assert_eq!(key("203.0.113.9"), "203.0.113.9");
+    assert_eq!(key("::ffff:203.0.113.9"), "203.0.113.9");
+    assert_eq!(key("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::/64");
+    assert_eq!(key("2001:db8:1:2:bbbb::9"), key("2001:db8:1:2:aaaa::1"));
+    assert_ne!(key("2001:db8:1:3::1"), key("2001:db8:1:2::1"));
+}
+
+#[test]
+fn old_failures_are_forgotten() {
+    let at = Arc::new(Mutex::new(Timestamp(1_000_000_000)));
+    let read = Arc::clone(&at);
+    let limiter = Limiter::new(Arc::new(move || *read.lock().expect("clock")));
+    for _ in 0..9 {
+        limiter.fail("alice");
+    }
+    {
+        let mut clock = at.lock().expect("clock");
+        *clock = clock.add(61 * MINUTE);
+    }
+    limiter.fail("alice");
+    assert!(
+        limiter.blocked("alice").is_none(),
+        "a failure an hour after the last starts a new count"
+    );
+}
