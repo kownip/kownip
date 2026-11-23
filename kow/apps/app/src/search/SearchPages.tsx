@@ -2,8 +2,9 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ApiError, ErrorPanel, describeError, Panel, SearchIcon, getConfig, getTitleMetadata, posterSrc,
-  rememberSearch, searchCatalog, searchHitPath, searchOnline, type SearchHit, type SearchKind,
+  ApiError, ErrorPanel, describeError, Panel, PosterGrid, SearchIcon, Segmented, ViewCardsIcon, ViewListIcon, getConfig,
+  getTitleMetadata, posterSrc, rememberSearch, searchCatalog, searchHitPath, searchOnline, useStored,
+  type SearchHit, type SearchKind,
 } from '@kow/shared'
 import { useLibraries } from '../home/useHomeRows'
 import { AppShell } from '../AppShell'
@@ -44,6 +45,11 @@ function Result({ hit, onOpen }: { hit: SearchHit; onOpen: () => void }) {
         <span className="sr-text">
           <b>{hit.title}</b>
           <span>{hit.subtitle}</span>
+          {hit.snippet?.length ? (
+            <span className="sr-snippet">
+              {hit.snippet.map((seg, i) => (seg.match ? <mark key={i}>{seg.text}</mark> : seg.text))}
+            </span>
+          ) : null}
           {!hit.discovery && hit.kind !== 'library' && hit.kind !== 'setting' && <span className="sr-state is-owned">In {hit.library_name ?? 'your library'}</span>}
         </span>
       </button>
@@ -58,8 +64,27 @@ const KINDS = [
   { id: 'library', label: 'Libraries' },
 ] as const
 const ONLINE_KINDS = ['movie', 'series']
+/** Kinds a library holds as titles. Library and setting hits get their own section. */
+const TITLE_KINDS: string[] = ['movie', 'series', 'episode']
 
-/** The full search page searches the catalog and, when applicable, metadata providers. */
+type ResultView = 'list' | 'cards'
+const VIEWS: ResultView[] = ['list', 'cards']
+const VIEW_LABELS: Record<ResultView, string> = { list: 'List', cards: 'Cards' }
+const VIEW_ICONS: Record<ResultView, ReactNode> = { list: <ViewListIcon />, cards: <ViewCardsIcon /> }
+
+/** `hits` without repeats (same kind and id), in order; the first copy stays. */
+function unique(hits: SearchHit[]): SearchHit[] {
+  const seen = new Set<string>()
+  return hits.filter((h) => {
+    const key = `${h.kind}:${h.id}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+/** The full search page searches the catalog and, when applicable, the metadata providers. It shows the results
+    of both as one set, in two sections: titles a library holds and titles no library holds. */
 export function SearchPage() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
@@ -70,6 +95,8 @@ export function SearchPage() {
   const year = Number(params.get('year')) || undefined
   const [draft, setDraft] = useState(q)
   const [advanced, setAdvanced] = useState(kinds.length > 0 || !!libraryId || !!year)
+  const [storedView, setView] = useStored<ResultView>('kow.search.view', 'list')
+  const view: ResultView = storedView === 'cards' ? 'cards' : 'list'
   const patch = (changes: Record<string, string | undefined>) => {
     const next = new URLSearchParams(params)
     for (const [k, v] of Object.entries(changes)) { if (v) next.set(k, v); else next.delete(k) }
@@ -107,17 +134,30 @@ export function SearchPage() {
     if (res.data) void client.invalidateQueries({ queryKey: ['search'], refetchType: 'none' })
   }, [res.data, client])
   const failed = res.data?.providers.filter((p) => !p.ok) ?? []
-  const hits = owned.data?.pages.flatMap((p) => p.items)
-  const catalogIds = new Set(hits?.map((h) => `${h.kind}:${h.id}`))
-  const onlineHits = res.data?.items.filter((h) => !catalogIds.has(`${h.kind}:${h.id}`))
+  const catalogHits = owned.data?.pages.flatMap((p) => p.items) ?? []
+  const onlineItems = res.data?.items ?? []
+  // The catalog and the providers give one set of results, split by whether a library holds the title.
+  const inLibrary = unique([...catalogHits, ...onlineItems]).filter((h) => !h.discovery && TITLE_KINDS.includes(h.kind))
+  const notInLibrary = unique([...onlineItems, ...catalogHits]).filter((h) => h.discovery)
+  const places = catalogHits.filter((h) => !h.discovery && !TITLE_KINDS.includes(h.kind))
+  const retried = res.data?.retried_query
   const open = (h: SearchHit) => { const path = searchHitPath(h); if (path) navigate(path) }
+  const list = (items: SearchHit[]) => <ul className="sr-list">{items.map((h) => <Result key={`${h.kind}:${h.id}`} hit={h} onOpen={() => open(h)} />)}</ul>
+  const titles = (items: SearchHit[], label: string) => view === 'cards'
+    ? <PosterGrid label={label} items={items.map((h) => ({ id: `${h.kind}:${h.id}`, title: h.title, detail: h.subtitle, posterUrl: h.poster_url, href: searchHitPath(h) }))} />
+    : list(items)
   return (
     <Frame title="Search">
-      <form className="sr-form" role="search" onSubmit={submit}>
-        <label className="sr-field"><SearchIcon /><input type="search" aria-label="Search" placeholder="Title, library or setting" value={draft} onChange={(e) => setDraft(e.target.value)} /></label>
-        <button type="submit" className="btn primary">Search</button>
-        <button type="button" className="btn" aria-expanded={advanced} aria-controls="sr-advanced" onClick={() => setAdvanced((v) => !v)}>Advanced</button>
-      </form>
+      <div className="sr-bar sr-wide">
+        <form className="sr-form" role="search" onSubmit={submit}>
+          <label className="sr-field"><SearchIcon /><input type="search" aria-label="Search" placeholder="Title, library or setting" value={draft} onChange={(e) => setDraft(e.target.value)} /></label>
+          <button type="submit" className="btn primary">Search</button>
+          <button type="button" className="btn" aria-expanded={advanced} aria-controls="sr-advanced" onClick={() => setAdvanced((v) => !v)}>Advanced</button>
+        </form>
+        <div className="sr-views">
+          <Segmented label="Show results as" options={VIEWS} labels={VIEW_LABELS} icons={VIEW_ICONS} value={view} onChange={(v) => setView(v as ResultView)} />
+        </div>
+      </div>
       {advanced && (
         <Panel title="Advanced search">
           <div className="sr-adv" id="sr-advanced">
@@ -150,24 +190,23 @@ export function SearchPage() {
       {!q && <p className="sr-hint">Type a title, library or setting. Open Advanced to narrow your search.</p>}
       {q && owned.isFetching && !owned.isFetchingNextPage && <p className="sr-hint" aria-live="polite">Searching for “{q}”…</p>}
       {q && owned.isError && <ErrorPanel error={owned.error} title="Couldn't search" onRetry={() => void owned.refetch()} />}
-      {hits && (
-        <Panel title={`Catalog results for “${q}”`}>
-          {hits.length === 0
-            ? <p className="sr-hint">Nothing found.</p>
-            : (
-              <ul className="sr-list">
-                {hits.map((h) => <Result key={`${h.kind}:${h.id}`} hit={h} onOpen={() => open(h)} />)}
-              </ul>
-            )}
-          {owned.hasNextPage && <button type="button" className="btn" disabled={owned.isFetchingNextPage} onClick={() => void owned.fetchNextPage()}>{owned.isFetchingNextPage ? 'Loading…' : 'Show more'}</button>}
+      {q && retried && <p className="sr-hint" role="status">No title matched “{q}” online. Showing results for “{retried}”.</p>}
+      {q && owned.data && (
+        <Panel className="sr-wide" title="In your library">
+          {inLibrary.length === 0 ? <p className="sr-hint">No library has a match.</p> : titles(inLibrary, 'In your library')}
         </Panel>
       )}
-      {q && searchProviders && <Panel title="Online results">
-        {res.isFetching && <p className="sr-hint" aria-live="polite">Searching online…</p>}
-        {res.isError && <p className="sr-error" role="alert">{onlineProblem(res.error)}</p>}
-        {failed.length > 0 && <p className="sr-hint">Not answered: {failed.map((p) => `${p.name} (${p.error ?? 'failed'})`).join(', ')}</p>}
-        {onlineHits && (onlineHits.length === 0 ? <p className="sr-hint">No additional online results.</p> : <ul className="sr-list">{onlineHits.map((h) => <Result key={`${h.kind}:${h.id}`} hit={h} onOpen={() => open(h)} />)}</ul>)}
-      </Panel>}
+      {q && (searchProviders || notInLibrary.length > 0) && (
+        <Panel className="sr-wide" title="Not in your library">
+          {res.isFetching && <p className="sr-hint" aria-live="polite">Searching online…</p>}
+          {res.isError && <p className="sr-error" role="alert">{onlineProblem(res.error)}</p>}
+          {failed.length > 0 && <p className="sr-hint">Not answered: {failed.map((p) => `${p.name} (${p.error ?? 'failed'})`).join(', ')}</p>}
+          {notInLibrary.length > 0 && titles(notInLibrary, 'Not in your library')}
+          {notInLibrary.length === 0 && !res.isFetching && !res.isError && (res.data || !searchProviders) && <p className="sr-hint">Nothing found.</p>}
+        </Panel>
+      )}
+      {places.length > 0 && <Panel className="sr-wide" title="Libraries and settings">{list(places)}</Panel>}
+      {owned.hasNextPage && <button type="button" className="btn" disabled={owned.isFetchingNextPage} onClick={() => void owned.fetchNextPage()}>{owned.isFetchingNextPage ? 'Loading…' : 'Show more'}</button>}
     </Frame>
   )
 }
