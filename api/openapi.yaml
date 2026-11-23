@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kownip API
-  version: 0.45.0
+  version: 0.46.0
   summary: HTTP API of the kownip media server.
   description: |
     Hand-written contract for kownip. It documents what the code does today,
@@ -1659,11 +1659,23 @@ paths:
     get:
       operationId: listGrabs
       summary: Grabs
-      description: The newest 200 releases sent to a download client, newest first.
+      description: |
+        Releases sent to a download client, newest first, a page at a time.
+        `state` filters (comma-separated or repeated); the history is
+        `imported,failed,lost,removed`. An unknown state is `invalid_state`.
       tags: [admin]
       security:
         - bearerAuth: []
         - cookieAuth: []
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string }
+          description: "States to list, comma-separated: grabbed, downloading, completed, imported, failed, lost, removed."
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+        - $ref: "#/components/parameters/Cursor"
       responses:
         "200":
           description: The grabs.
@@ -1671,11 +1683,14 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, next_cursor]
                 properties:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/Grab" }
+                  next_cursor: { type: string, nullable: true, description: Null on the last page. }
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -1720,6 +1735,103 @@ paths:
           $ref: "#/components/responses/GrabRefused"
         "502":
           $ref: "#/components/responses/GrabFailed"
+  /api/v1/admin/grabs/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      operationId: deleteGrab
+      summary: Remove a download
+      description: |
+        Removes an open download from its client and marks the grab
+        `removed`. With `blocklist` the release goes on the blocklist and a
+        request that followed it searches for the next release; without it the
+        request is cancelled. A download that is over is `grab_closed` (409).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: blocklist
+          in: query
+          schema: { type: boolean, default: false }
+        - name: delete_data
+          in: query
+          schema: { type: boolean, default: false }
+          description: Delete what the client downloaded so far.
+      responses:
+        "204":
+          description: Removed.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The download is over (`grab_closed`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          $ref: "#/components/responses/GrabFailed"
+  /api/v1/admin/download-queue:
+    get:
+      operationId: getDownloadQueue
+      summary: The download queue
+      description: |
+        The open grabs (grabbed, downloading, completed), newest first, each
+        with what its client says about it now. Each client is asked once; a
+        client that fails gives `client_error` on its grabs.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The queue.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/QueueEntry" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/library-profiles:
+    get:
+      operationId: listLibraryQualityProfiles
+      summary: Every library's default quality profile
+      description: Libraries with no default set are left out.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The defaults.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [library_id, profile_id]
+                      properties:
+                        library_id: { type: string }
+                        profile_id: { type: string }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/admin/blocklist:
     get:
       operationId: listBlocklist
@@ -4265,6 +4377,15 @@ paths:
         allowed (`admin.settings.search.online_for_users`, on by default) and
         are limited to `admin.settings.search.online_per_minute` provider
         requests a minute; answers from memory do not count.
+
+        A provider answers only when every word of `q` is in a title, so one
+        wrong word ("was" for "got") hides the title. When every provider
+        answered and none found anything, shorter queries are tried in turn
+        (`q` without filler words such as "the" or "was", then, for 3 to 8
+        words, `q` without one other word at a time), at most 4 of them. The
+        first that finds something is the answer, and `retried_query` names it.
+        Each retry counts against the per-user limit; a retry over the limit
+        ends the retries with the empty answer.
       tags: [user, admin]
       security:
         - bearerAuth: []
@@ -4300,6 +4421,12 @@ paths:
                   providers:
                     type: array
                     items: { $ref: "#/components/schemas/ProviderStatus" }
+                  retried_query:
+                    type: string
+                    description: |
+                      Present only when `q` found nothing and a shorter query
+                      found `items`: that query, as sent to the providers.
+                      Clients show it ("Showing results for ...").
         "400":
           $ref: "#/components/responses/BadRequest"
         "403":
@@ -7882,6 +8009,7 @@ components:
         - `download_client_name_taken` (409): Another download client has that name.
         - `email_taken` (409): Another user has this email address.
         - `format_name_taken` (409): Another custom format has that name.
+        - `grab_closed` (409): The download is over; only an open download can be removed.
         - `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.
         - `indexer_name_taken` (409): Another indexer has that name.
         - `job_inactive` (409): The task's job was canceled or failed.
@@ -8015,6 +8143,7 @@ components:
         - download_client_name_taken
         - email_taken
         - format_name_taken
+        - grab_closed
         - indexer_limit_reached
         - indexer_name_taken
         - job_inactive
@@ -10724,15 +10853,34 @@ components:
             - $ref: "#/components/schemas/GrabTarget"
         state:
           type: string
-          enum: [grabbed, downloading, completed, imported, failed, lost]
+          enum: [grabbed, downloading, completed, imported, failed, lost, removed]
           description: |
             `grabbed` sent; `downloading` in the client; `completed` finished
             but not imported (`message` says why); `imported` in the library;
-            `failed` blocklisted; `lost` the client no longer has it. moss polls
-            the clients every minute.
+            `failed` blocklisted; `lost` the client no longer has it; `removed`
+            an administrator removed it. moss polls the clients every minute.
         message: { type: string, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    QueueEntry:
+      allOf:
+        - $ref: "#/components/schemas/Grab"
+        - type: object
+          required: [live, client_error]
+          properties:
+            live:
+              nullable: true
+              description: What the client says now; null when it could not be asked or does not list the download.
+              type: object
+              required: [status, total_bytes, remaining_bytes, eta_seconds, message, seeding]
+              properties:
+                status: { type: string, enum: [queued, downloading, paused, completed, failed, warning] }
+                total_bytes: { type: integer, nullable: true }
+                remaining_bytes: { type: integer, nullable: true }
+                eta_seconds: { type: integer, nullable: true }
+                message: { type: string, nullable: true }
+                seeding: { type: boolean }
+            client_error: { type: string, nullable: true, description: Why the client could not be asked. }
     BlocklistEntry:
       type: object
       required: [id, release_title, info_hash, protocol, indexer_id, grab_id, reason, created_at]
@@ -10789,12 +10937,15 @@ components:
           description: Episode numbers in the season; empty asks for the whole season.
     TitleRequest:
       type: object
-      required: [id, user_id, metadata_id, kind, library_id, profile_id, season, episodes, state,
-                 reason, grab_id, approved_by, searched_at, created_at, updated_at]
+      required: [id, user_id, requested_by, metadata_id, title, year, kind, library_id, profile_id, season,
+                 episodes, state, reason, grab_id, approved_by, searched_at, created_at, updated_at]
       properties:
         id: { type: string }
         user_id: { type: string }
+        requested_by: { type: string, nullable: true, description: The requester's display name; null when the user is gone. }
         metadata_id: { type: string }
+        title: { type: string, nullable: true, description: The title's name; null when the title is gone. }
+        year: { type: integer, nullable: true }
         kind: { type: string, enum: [movie, episode] }
         library_id: { type: string }
         profile_id: { type: string }

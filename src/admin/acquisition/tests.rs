@@ -1107,6 +1107,251 @@ async fn grabs_are_sent_listed_and_refused() {
     }
 }
 
+/// A fake SABnzbd that takes grabs and lists them as downloading until
+/// they are deleted; it records every `mode=queue&name=delete`.
+fn queue_sab() -> impl Fn(&Seen) -> crate::mock::http::Reply + Send + Sync + 'static {
+    let deleted = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    move |seen: &Seen| {
+        if seen.path.starts_with("/get/") {
+            return ok(r#"<?xml version="1.0"?><nzb></nzb>"#);
+        }
+        match (seen.q("mode"), seen.q("name")) {
+            ("addfile", _) => {
+                let n = seen.body_text().matches("Release").count();
+                ok(format!(
+                    r#"{{"status": true, "nzo_ids": ["nzo_{}"]}}"#,
+                    n.max(1)
+                ))
+            }
+            ("queue", "delete") | ("history", "delete") => {
+                deleted.lock().unwrap().push(seen.q("value").to_string());
+                ok(r#"{"status": true}"#)
+            }
+            ("queue", _) => {
+                let gone = deleted.lock().unwrap().clone();
+                let slots: Vec<String> = ["nzo_1"]
+                    .iter()
+                    .filter(|id| !gone.iter().any(|g| g == *id))
+                    .map(|id| {
+                        format!(
+                            r#"{{"nzo_id": "{id}", "filename": "Release", "cat": "kownip", "status": "Downloading",
+                               "mb": "2048", "mbleft": "1024", "timeleft": "0:01:00"}}"#
+                        )
+                    })
+                    .collect();
+                ok(format!(
+                    r#"{{"queue": {{"paused": false, "slots": [{}]}}}}"#,
+                    slots.join(",")
+                ))
+            }
+            ("history", _) => ok(r#"{"history": {"slots": []}}"#),
+            _ => ok("{}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
+    let fake = FakeHttp::start(queue_sab()).await;
+    let (app, db) = app().await;
+    let (_, client) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(sab("SAB", fake.port)),
+        ADMIN,
+    )
+    .await;
+    let release = json!({"title": "Release", "guid": "g1", "protocol": "usenet",
+                         "download_url": format!("{}/get/1", fake.url())});
+    let (status, grab) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs",
+        Some(release),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{grab}");
+    assert_eq!(grab["client_item_id"], "nzo_1");
+
+    let (status, queue) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/download-queue",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{queue}");
+    let entry = &queue["items"][0];
+    assert_eq!(entry["id"], grab["id"]);
+    assert_eq!(entry["client_error"], Value::Null);
+    assert_eq!(entry["live"]["status"], "downloading");
+    assert_eq!(entry["live"]["total_bytes"], 2048u64 * 1024 * 1024);
+    assert_eq!(entry["live"]["remaining_bytes"], 1024u64 * 1024 * 1024);
+    assert_eq!(entry["live"]["eta_seconds"], 60);
+
+    // Remove it and block the release.
+    let uri = format!(
+        "/api/v1/admin/grabs/{}?blocklist=true",
+        grab["id"].as_str().unwrap()
+    );
+    let (status, body) = call(&app, Method::DELETE, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(fake
+        .seen()
+        .iter()
+        .any(|s| s.q("name") == "delete" && s.q("value") == "nzo_1"));
+    let (_, queue) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/download-queue",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(queue["items"], json!([]));
+    let (_, blocked) = call(&app, Method::GET, "/api/v1/admin/blocklist", None, ADMIN).await;
+    assert_eq!(blocked["items"][0]["release_title"], "Release");
+    assert_eq!(blocked["items"][0]["reason"], "removed by an administrator");
+    let (_, history) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/grabs?state=removed",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(history["items"][0]["state"], "removed");
+
+    // A download that is over cannot be removed again.
+    let (status, body) = call(&app, Method::DELETE, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(code(&body), "grab_closed");
+    let (status, _) = call(
+        &app,
+        Method::DELETE,
+        "/api/v1/admin/grabs/nope",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A client that cannot be reached shows on its grabs.
+    let store = Store::new(db.db().clone());
+    let mut settings = store
+        .get_client(client["id"].as_str().unwrap())
+        .await
+        .unwrap()
+        .settings;
+    settings.port = closed_port().await;
+    store
+        .update_client(
+            client["id"].as_str().unwrap(),
+            &settings,
+            None,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    let mut open = grabs
+        .get(grab["id"].as_str().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    open.id = "g-open".into();
+    open.state = "downloading".into();
+    grabs.insert(&open).await.unwrap();
+    let (_, queue) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/download-queue",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(queue["items"][0]["live"], Value::Null);
+    assert!(queue["items"][0]["client_error"].is_string(), "{queue}");
+}
+
+#[tokio::test]
+async fn the_grab_history_pages_and_filters() {
+    let (app, db) = app().await;
+    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    let states = ["imported", "failed", "downloading", "imported", "lost"];
+    for (n, state) in states.iter().enumerate() {
+        let at = Timestamp(1_700_000_000_000 + n as i64 * 1000);
+        grabs
+            .insert(&crate::acquisition::grab::GrabRecord {
+                id: format!("g{n}"),
+                client_id: None,
+                client_name: "SAB".into(),
+                client_item_id: format!("nzo_{n}"),
+                protocol: crate::release::Protocol::Usenet,
+                indexer_id: None,
+                release_title: format!("Release.{n}"),
+                guid: format!("guid-{n}"),
+                info_hash: None,
+                size: None,
+                quality: None,
+                target: None,
+                state: state.to_string(),
+                message: None,
+                created_at: at,
+                updated_at: at,
+            })
+            .await
+            .unwrap();
+    }
+    let uri = "/api/v1/admin/grabs?state=imported,failed,lost&limit=2";
+    let (status, first) = call(&app, Method::GET, uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let ids = |v: &Value| -> Vec<String> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(ids(&first), ["g4", "g3"]);
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let (_, second) = call(
+        &app,
+        Method::GET,
+        &format!("{uri}&cursor={cursor}"),
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(ids(&second), ["g1", "g0"]);
+    assert_eq!(second["next_cursor"], Value::Null);
+
+    let (_, all) = call(&app, Method::GET, "/api/v1/admin/grabs", None, ADMIN).await;
+    assert_eq!(all["items"].as_array().unwrap().len(), 5);
+
+    for (query, want) in [
+        ("state=done", "invalid_state"),
+        ("limit=0", "invalid_limit"),
+        ("limit=501", "invalid_limit"),
+        ("cursor=not-a-cursor", "invalid_cursor"),
+    ] {
+        let (status, body) = call(
+            &app,
+            Method::GET,
+            &format!("/api/v1/admin/grabs?{query}"),
+            None,
+            ADMIN,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {body}");
+        assert_eq!(code(&body), want, "{query}");
+    }
+}
+
 #[tokio::test]
 async fn a_blackhole_needs_two_absolute_folders_and_no_host() {
     let (app, _db) = app().await;
@@ -1205,6 +1450,19 @@ async fn a_library_default_profile_is_kept() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, body) = call(&app, Method::GET, uri, None, ADMIN).await;
     assert_eq!(body["profile_id"], "p1");
+    let (status, all) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/library-profiles",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        all["items"],
+        json!([{"library_id": "lib1", "profile_id": "p1"}])
+    );
 
     let (status, _) = call(
         &app,

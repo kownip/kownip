@@ -52,6 +52,11 @@ pub trait GrabEvents: Send + Sync {
     async fn imported(&self, grab_id: &str);
     /// The grab failed (its release is blocklisted by now).
     async fn failed(&self, grab_id: &str, reason: &str);
+    /// An administrator removed the grab from its client; `blocked` when the
+    /// release went on the blocklist too.
+    async fn removed(&self, grab_id: &str, blocked: bool) {
+        let _ = (grab_id, blocked);
+    }
 }
 
 /// Follows open grabs.

@@ -1,5 +1,5 @@
 //! A fake HTTP server on a free local port. Each test hands it a responder
-//! that turns a request into a reply; the server records every request so the
+//! that turns a request into a reply; the server records every request a test sends (to `url()`) so the
 //! test can check what was sent. Used for indexer and download client tests.
 
 use std::collections::HashMap;
@@ -117,6 +117,14 @@ async fn handle(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    // Tests reach the fake only at `url()` (host 127.0.0.1). A request to another host name comes from outside the
+    // test, such as a tool on the machine that probes new local ports. It is not recorded and not given to the responder.
+    let host = headers
+        .get(http::header::HOST)
+        .and_then(|h| h.to_str().ok());
+    if host.is_some_and(|h| !h.starts_with("127.0.0.1:")) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let query = uri
         .query()
         .map(|q| {

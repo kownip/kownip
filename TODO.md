@@ -43,7 +43,13 @@ All of D1 to D9 is built and committed, not merged: moss branch `feat/downloader
 D9) and kow branch `feat/acquisition-screens` (D7: the Acquisition tabs Indexers, Download clients,
 Search, Activity and Requests, and Request on the Discover page; D9 screens). D9 is per-indexer
 limits, back-off, result cache, pages and download client. As built: `docs/downloaders.md`
-sections 9 to 11. To merge: look at the kow screens in a browser at 390px and desktop width (not
+sections 9 to 11.
+
+D10 (moss and kow branches `feat/request-pages`, on top of the two above): the Acquisition page is split into
+Requests, Releases and Download, each with a Settings view, and Naming moves to Library settings. moss adds
+`GET /admin/download-queue`, paging and state filters on `GET /admin/grabs`, `DELETE /admin/grabs/{id}`,
+`GET /admin/library-profiles`, and title and requester names on requests. Gate: `make check`, kow typecheck, lint,
+tests and build, and a browser look at 390px and desktop width (not done by the agent). To merge: look at the kow screens in a browser at 390px and desktop width (not
 done by the agent), merge both branches, then delete this section.
 
 ## Sign in with an outside provider (Google, Apple, any OIDC)

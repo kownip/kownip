@@ -1293,6 +1293,80 @@ mod request_flow {
     }
 
     #[tokio::test]
+    async fn a_removed_download_cancels_the_request_or_tries_the_next_release() {
+        use crate::acquisition::poll::GrabEvents;
+        // Removed without blocking: the request is cancelled.
+        let r = setup(profile_json()).await;
+        let req = r.requests.create(&ADMIN, film()).await.unwrap();
+        r.requests
+            .removed(req.grab_id.as_deref().unwrap(), false)
+            .await;
+        let got = r.requests.get_for(&ADMIN, &req.id).await.unwrap();
+        assert_eq!(got.state, state::CANCELLED);
+        assert_eq!(
+            got.reason.as_deref(),
+            Some("an administrator removed the download")
+        );
+
+        // Removed and blocked: the next release is grabbed.
+        let r = setup(profile_json()).await;
+        let req = r.requests.create(&ADMIN, film()).await.unwrap();
+        let first = req.grab_id.clone().unwrap();
+        r.blocklist
+            .add(
+                "The.Movie.2021.1080p.WEB-DL.H.264-BEST",
+                None,
+                Protocol::Usenet,
+                Some("i1"),
+                Some(&first),
+                "removed by an administrator",
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        r.requests.removed(&first, true).await;
+        let got = r.requests.get_for(&ADMIN, &req.id).await.unwrap();
+        assert_eq!(got.state, state::GRABBED);
+        let grab = r
+            .grabs
+            .get(got.grab_id.as_deref().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(grab.release_title, "The.Movie.2021.720p.WEB-DL.H.264-NEXT");
+    }
+
+    #[tokio::test]
+    async fn requests_name_their_title_and_requester() {
+        let r = setup(profile_json()).await;
+        let names = r
+            .requests
+            .title_names(&["t_movie", "gone", "t_movie"])
+            .await;
+        assert_eq!(names.len(), 1);
+        assert_eq!(names["t_movie"].0, "The Movie");
+        assert_eq!(names["t_movie"].1, Some(2021));
+
+        r.requests.create(&user("alice"), film()).await.unwrap();
+        let db = r.requests.store().db();
+        for (id, username, display) in [("alice", "alice", "Alice A."), ("bob", "bob", "")] {
+            db.query(
+                "INSERT INTO users (id, username, display_name, is_admin, disabled, created_at, updated_at) \
+                 VALUES (?, ?, ?, FALSE, FALSE, 0, 0)",
+            )
+            .bind(id)
+            .bind(username)
+            .bind(display)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+        let users = r.requests.store().user_names().await.unwrap();
+        assert_eq!(users.get("alice").map(String::as_str), Some("Alice A."));
+        assert!(!users.contains_key("bob"), "only requesters are listed");
+    }
+
+    #[tokio::test]
     async fn a_users_request_waits_for_approval() {
         let r = setup(profile_json()).await;
         let alice = user("alice");

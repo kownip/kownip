@@ -39,6 +39,20 @@ pub mod state {
     pub const FAILED: &str = "failed";
     /// The client no longer has it.
     pub const LOST: &str = "lost";
+    /// An administrator removed it from the client.
+    pub const REMOVED: &str = "removed";
+    /// Every state, in the order a download moves through them.
+    pub const ALL: [&str; 7] = [
+        GRABBED,
+        DOWNLOADING,
+        COMPLETED,
+        IMPORTED,
+        FAILED,
+        LOST,
+        REMOVED,
+    ];
+    /// The states of a download that is not over.
+    pub const OPEN: [&str; 3] = [GRABBED, DOWNLOADING, COMPLETED];
 }
 
 /// The protocol's stored name.
@@ -266,6 +280,35 @@ impl GrabStore {
     pub async fn list(&self, limit: i64) -> Result<Vec<GrabRecord>, db::Error> {
         let sql = format!("SELECT {COLUMNS} FROM grabs ORDER BY created_at DESC, id LIMIT ?");
         let rows = self.db.query(&sql).bind(limit).fetch_all(&self.db).await?;
+        rows.iter().map(scan).collect()
+    }
+
+    /// One page of grabs, newest first: those in `states` (every grab when
+    /// empty), after the grab `after` (its `created_at` and id) when given.
+    /// Up to `limit` grabs.
+    pub async fn page(
+        &self,
+        states: &[&str],
+        after: Option<(Timestamp, &str)>,
+        limit: i64,
+    ) -> Result<Vec<GrabRecord>, db::Error> {
+        let mut sql = format!("SELECT {COLUMNS} FROM grabs WHERE 1 = 1");
+        if !states.is_empty() {
+            let marks = vec!["?"; states.len()].join(", ");
+            sql.push_str(&format!(" AND state IN ({marks})"));
+        }
+        if after.is_some() {
+            sql.push_str(" AND (created_at < ? OR (created_at = ? AND id > ?))");
+        }
+        sql.push_str(" ORDER BY created_at DESC, id LIMIT ?");
+        let mut query = self.db.query(&sql);
+        for s in states {
+            query = query.bind(*s);
+        }
+        if let Some((at, id)) = after {
+            query = query.bind(at.0).bind(at.0).bind(id);
+        }
+        let rows = query.bind(limit).fetch_all(&self.db).await?;
         rows.iter().map(scan).collect()
     }
 
