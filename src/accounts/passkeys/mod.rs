@@ -102,7 +102,7 @@ struct Ceremony {
 
 /// Runs the passkey ceremonies and keeps the stored credentials.
 pub struct Service {
-    webauthn: Option<Webauthn>,
+    signin: Arc<super::signin::SignIn>,
     db: Db,
     users: Arc<users::Service>,
     ceremonies: Mutex<HashMap<String, Ceremony>>,
@@ -112,20 +112,16 @@ pub struct Service {
 const COLUMNS: &str = "id, user_id, name, credential_id, passkey, created_at, last_used_at";
 
 impl Service {
-    /// A service over `db`. Ceremonies work only when `public_url` allows
-    /// passkeys; list, rename and delete work either way.
+    /// A service over `db`. Ceremonies work only while `signin` has passkeys
+    /// on; list, rename and delete work either way.
     pub fn new(
         db: Db,
         users: Arc<users::Service>,
-        public_url: Option<&PublicUrl>,
+        signin: Arc<super::signin::SignIn>,
         now: users::Clock,
     ) -> Service {
-        let webauthn = match public_url {
-            Some(u) if u.features().passkeys => build_webauthn(u),
-            _ => None,
-        };
         Service {
-            webauthn,
+            signin,
             db,
             users,
             ceremonies: Mutex::new(HashMap::new()),
@@ -135,11 +131,13 @@ impl Service {
 
     /// Whether the registration and sign-in ceremonies can run.
     pub fn available(&self) -> bool {
-        self.webauthn.is_some()
+        self.signin.webauthn().is_some()
     }
 
-    fn webauthn(&self) -> Result<&Webauthn> {
-        self.webauthn.as_ref().ok_or(Error::Unavailable)
+    /// The relying party in effect. A ceremony started before a settings
+    /// change fails at its finish step, because the relying party changed.
+    fn webauthn(&self) -> Result<Arc<Webauthn>> {
+        self.signin.webauthn().ok_or(Error::Unavailable)
     }
 
     fn now_ms(&self) -> i64 {
@@ -519,7 +517,8 @@ impl Service {
     }
 }
 
-fn build_webauthn(url: &PublicUrl) -> Option<Webauthn> {
+/// The WebAuthn relying party for `url`; None when the URL cannot have one.
+pub(crate) fn build_webauthn(url: &PublicUrl) -> Option<Webauthn> {
     let rp_id = url.rp_id()?;
     let origin = match Url::parse(&url.origin()) {
         Ok(origin) => origin,

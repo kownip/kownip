@@ -182,7 +182,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
     let passkeys_service = Arc::new(crate::accounts::passkeys::Service::new(
         db.db().clone(),
         Arc::clone(&users),
-        None,
+        Arc::new(crate::accounts::signin::SignIn::fixed(None, None)),
         Arc::new(crate::timestamp::Timestamp::now),
     ));
     let login_codes_service = Arc::new(crate::accounts::logincodes::Service::new(
@@ -193,7 +193,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
     let deps = Deps {
         passkeys: passkeys_service,
         login_codes: login_codes_service,
-        oidc: None,
+        signin: Arc::new(crate::accounts::signin::SignIn::fixed(None, None)),
         oidc_clients: Arc::new(crate::accounts::oidc::clients::Clients::new(
             db.db().clone(),
             Arc::new(crate::timestamp::Timestamp::now),
@@ -216,7 +216,6 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         data_dir: String::new(),
         web_dir: String::new(),
         server_name: Arc::new(String::new) as Arc<dyn Fn() -> String + Send + Sync>,
-        public_url: None,
         started_at: crate::timestamp::Timestamp::now(),
         metadata_providers: Arc::new(Vec::new),
         memory: None,

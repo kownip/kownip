@@ -16,6 +16,7 @@ use super::{add, path_param, Deps, Level};
 use crate::accounts::oidc::clients::{ClientError, Clients};
 use crate::accounts::oidc::logout::{LogoutError, Pending};
 use crate::accounts::oidc::{tokens, Provider};
+use crate::accounts::signin::SignIn;
 use crate::accounts::{auth, users};
 use crate::platform::api::{self, Failure};
 use crate::platform::identity;
@@ -24,7 +25,7 @@ use crate::timestamp::Timestamp;
 /// What the logout and apps routes need.
 #[derive(Clone)]
 struct Ctx {
-    provider: Option<Arc<Provider>>,
+    signin: Arc<SignIn>,
     auth: Arc<auth::Service>,
     clients: Arc<Clients>,
 }
@@ -32,7 +33,7 @@ struct Ctx {
 /// Mounts the logout and connected apps routes.
 pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
     let ctx = Ctx {
-        provider: deps.oidc.clone(),
+        signin: Arc::clone(&deps.signin),
         auth: Arc::clone(&deps.auth),
         clients: Arc::clone(&deps.oidc_clients),
     };
@@ -128,7 +129,7 @@ impl Ctx {
 }
 
 async fn end_session(ctx: &Ctx, request: Request) -> Response {
-    let Some(provider) = ctx.provider.clone() else {
+    let Some(provider) = ctx.signin.oidc() else {
         return no_store(api::write_error(provider_off()));
     };
     no_store(match end_session_inner(ctx, &provider, request).await {
@@ -249,7 +250,7 @@ fn logout_not_found(id: &str) -> Failure {
 }
 
 async fn get_logout(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
-    let provider = ctx.provider.clone().ok_or_else(provider_off)?;
+    let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
     let user = user_id(&request)?;
     let id = path_param(&request, "id");
     let pending = provider
@@ -292,7 +293,7 @@ async fn complete_response(ctx: &Ctx, request: Request) -> Response {
 }
 
 async fn complete_logout(ctx: &Ctx, request: Request) -> Result<(RedirectBody, bool), Failure> {
-    let provider = ctx.provider.clone().ok_or_else(provider_off)?;
+    let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
     let user = user_id(&request)?;
     let id = path_param(&request, "id");
     let body: CompleteRequest = api::decode_json(request).await?;
@@ -332,7 +333,7 @@ struct AppsBody {
 }
 
 async fn list_apps(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
-    let provider = ctx.provider.clone().ok_or_else(provider_off)?;
+    let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
     let user = user_id(&request)?;
     let apps = provider
         .apps()
@@ -357,7 +358,7 @@ async fn list_apps(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
 }
 
 async fn delete_app(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
-    let provider = ctx.provider.clone().ok_or_else(provider_off)?;
+    let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
     let user = user_id(&request)?;
     let client_id = path_param(&request, "client_id");
     if !provider

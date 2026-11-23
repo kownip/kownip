@@ -1,0 +1,183 @@
+//! The live sign-in settings: the public URL and the passkeys switch, and the
+//! parts they turn on. A change applies at once, without a restart: the
+//! WebAuthn relying party and the OpenID Connect provider are made again
+//! from the new values. Signing keys stay open across changes.
+
+use std::path::Path;
+use std::sync::{Arc, RwLock};
+
+use tokio_util::sync::CancellationToken;
+use webauthn_rs::prelude::Webauthn;
+
+use super::oidc::{KeyStore, Provider};
+use super::{passkeys, users};
+use crate::platform::config::publicurl::{Features, PublicUrl};
+use crate::platform::db::Db;
+
+/// The sign-in settings now and what they turn on.
+struct State {
+    public_url: Option<PublicUrl>,
+    passkeys_on: bool,
+    webauthn: Option<Arc<Webauthn>>,
+    oidc: Option<Arc<Provider>>,
+}
+
+/// Holds the live sign-in settings. Readers take a snapshot on each request.
+pub struct SignIn {
+    db: Option<Db>,
+    keys: Option<Arc<KeyStore>>,
+    now: users::Clock,
+    state: RwLock<Arc<State>>,
+}
+
+impl SignIn {
+    /// Opens the OpenID Connect signing keys under `<data_dir>/oidc/` and
+    /// applies `public_url` and `passkeys_on`. When the keys cannot be
+    /// opened, the provider stays off and passkeys still work.
+    pub async fn open(
+        db: Db,
+        data_dir: &Path,
+        public_url: Option<PublicUrl>,
+        passkeys_on: bool,
+        now: users::Clock,
+    ) -> SignIn {
+        let keys = match KeyStore::open(db.clone(), data_dir, now.clone()).await {
+            Ok(keys) => Some(Arc::new(keys)),
+            Err(error) => {
+                tracing::error!(%error, "oidc: signing keys unusable; provider is off");
+                None
+            }
+        };
+        let sign_in = SignIn {
+            db: Some(db),
+            keys,
+            now,
+            state: RwLock::new(Arc::new(State {
+                public_url: None,
+                passkeys_on,
+                webauthn: None,
+                oidc: None,
+            })),
+        };
+        sign_in.set(public_url, passkeys_on);
+        sign_in
+    }
+
+    /// Fixed settings for tests: `public_url` with passkeys on, and `oidc` as
+    /// the provider. A later change cannot make a provider (there are no keys).
+    pub fn fixed(public_url: Option<PublicUrl>, oidc: Option<Arc<Provider>>) -> SignIn {
+        let webauthn = public_url
+            .as_ref()
+            .filter(|u| u.features().passkeys)
+            .and_then(passkeys::build_webauthn)
+            .map(Arc::new);
+        SignIn {
+            db: None,
+            keys: None,
+            now: Arc::new(crate::timestamp::Timestamp::now),
+            state: RwLock::new(Arc::new(State {
+                public_url,
+                passkeys_on: true,
+                webauthn,
+                oidc,
+            })),
+        }
+    }
+
+    fn state(&self) -> Arc<State> {
+        Arc::clone(&self.state.read().expect("sign-in state"))
+    }
+
+    /// The public URL in effect; None when unset.
+    pub fn public_url(&self) -> Option<PublicUrl> {
+        self.state().public_url.clone()
+    }
+
+    /// The sign-in features in effect: passkeys need the switch on and a
+    /// public URL that allows them; the provider needs the URL only.
+    pub fn features(&self) -> Features {
+        let state = self.state();
+        Features {
+            passkeys: state.webauthn.is_some(),
+            oidc_provider: state.oidc.is_some(),
+        }
+    }
+
+    /// The WebAuthn relying party; None when passkeys are off.
+    pub fn webauthn(&self) -> Option<Arc<Webauthn>> {
+        self.state().webauthn.clone()
+    }
+
+    /// The OpenID Connect provider; None when it is off.
+    pub fn oidc(&self) -> Option<Arc<Provider>> {
+        self.state().oidc.clone()
+    }
+
+    /// Applies a new public URL. None (or an empty setting) turns passkeys
+    /// and the provider off.
+    pub fn set_public_url(&self, public_url: Option<PublicUrl>) {
+        let passkeys_on = self.state().passkeys_on;
+        self.set(public_url, passkeys_on);
+    }
+
+    /// Turns passkeys on or off. On still needs a public URL that allows them.
+    pub fn set_passkeys(&self, on: bool) {
+        let public_url = self.state().public_url.clone();
+        self.set(public_url, on);
+    }
+
+    fn set(&self, public_url: Option<PublicUrl>, passkeys_on: bool) {
+        let features = Features::of(public_url.as_ref());
+        let current = self.state();
+        let webauthn = match &public_url {
+            Some(u) if passkeys_on && features.passkeys => {
+                passkeys::build_webauthn(u).map(Arc::new)
+            }
+            _ => None,
+        };
+        // Keep the provider when the URL did not change, so sign-ins and
+        // logouts in progress survive a passkeys switch.
+        let oidc = if public_url == current.public_url && current.oidc.is_some() {
+            current.oidc.clone()
+        } else {
+            match (&public_url, &self.db, &self.keys) {
+                (Some(u), Some(db), Some(keys)) if features.oidc_provider => Some(Arc::new(
+                    Provider::new(db.clone(), Arc::clone(keys), u, self.now.clone()),
+                )),
+                _ => None,
+            }
+        };
+        *self.state.write().expect("sign-in state") = Arc::new(State {
+            public_url,
+            passkeys_on,
+            webauthn,
+            oidc,
+        });
+    }
+
+    /// Runs the provider's cleanup once shortly after start-up and then every
+    /// hour, until `shutdown` is cancelled. Does nothing while the provider
+    /// is off. Logs only counts.
+    pub async fn run_cleanup(self: Arc<Self>, shutdown: CancellationToken) {
+        let mut tick = tokio::time::interval_at(
+            tokio::time::Instant::now() + std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(60 * 60),
+        );
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => return,
+                _ = tick.tick() => {}
+            }
+            let Some(provider) = self.oidc() else {
+                continue;
+            };
+            match provider.cleanup().await {
+                Ok(n) => tracing::debug!(rows = n, "oidc: cleanup"),
+                Err(error) => tracing::warn!(%error, "oidc: cleanup failed"),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

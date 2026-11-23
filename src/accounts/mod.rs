@@ -7,4 +7,5 @@ pub mod logincodes;
 pub mod oidc;
 pub mod passkeys;
 pub mod preferences;
+pub mod signin;
 pub mod users;

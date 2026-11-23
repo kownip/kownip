@@ -7,6 +7,7 @@
 
 pub mod file;
 pub mod http;
+pub mod mediadir;
 pub mod service;
 pub mod store;
 pub mod workdir;

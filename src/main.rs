@@ -198,12 +198,10 @@ async fn serve_on(
     }
 
     let server = moss::server::from_app(&app).await;
-    let oidc = server.oidc_provider();
+    let signin = server.signin();
     let router = server.into_router();
     let shutdown = shutdown.unwrap_or_default();
-    if let Some(provider) = oidc {
-        tokio::spawn(provider.run_cleanup(shutdown.clone()));
-    }
+    tokio::spawn(signin.run_cleanup(shutdown.clone()));
     let signal = shutdown.clone();
     tokio::spawn(async move {
         wait_for_signal().await;

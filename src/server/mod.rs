@@ -57,8 +57,9 @@ pub struct Deps {
     pub passkeys: Arc<crate::accounts::passkeys::Service>,
     /// The one-time login codes service.
     pub login_codes: Arc<crate::accounts::logincodes::Service>,
-    /// The OpenID Connect provider; set only when the public URL allows it.
-    pub oidc: Option<Arc<crate::accounts::oidc::Provider>>,
+    /// The live sign-in settings: the public URL, passkeys and the OpenID
+    /// Connect provider. Read per request, so a settings change shows at once.
+    pub signin: Arc<crate::accounts::signin::SignIn>,
     /// The OpenID Connect clients; always available.
     pub oidc_clients: Arc<crate::accounts::oidc::clients::Clients>,
     /// The preferences handler.
@@ -95,8 +96,6 @@ pub struct Deps {
     /// `KOWNIP_SERVER_NAME`; empty for none. Read per request, so a settings
     /// change shows at once.
     pub server_name: Arc<dyn Fn() -> String + Send + Sync>,
-    /// `KOWNIP_SERVER_PUBLIC_URL`, checked at start; None when unset.
-    pub public_url: Option<crate::platform::config::publicurl::PublicUrl>,
     /// The build version clients show.
     pub version: String,
     /// When the app was built; the dashboard reports uptime from it.
@@ -277,21 +276,21 @@ pub struct Server {
     mux: api::Mux,
     auth: Arc<auth::Service>,
     metrics: Arc<Registry>,
-    oidc: Option<Arc<crate::accounts::oidc::Provider>>,
+    signin: Arc<crate::accounts::signin::SignIn>,
 }
 
 impl Server {
-    /// The OpenID Connect provider, when it is on. The caller runs its
-    /// background cleanup.
-    pub fn oidc_provider(&self) -> Option<Arc<crate::accounts::oidc::Provider>> {
-        self.oidc.clone()
+    /// The live sign-in settings. The caller runs the provider's background
+    /// cleanup.
+    pub fn signin(&self) -> Arc<crate::accounts::signin::SignIn> {
+        Arc::clone(&self.signin)
     }
 
     /// Builds the full route table.
     pub fn new(deps: Deps) -> Server {
         let mut mux = api::Mux::new();
         let auth = Arc::clone(&deps.auth);
-        let oidc = deps.oidc.clone();
+        let signin = Arc::clone(&deps.signin);
 
         // --- health, information and the contract ------------------------
         let db = deps.db.clone();
@@ -301,7 +300,7 @@ impl Server {
         });
         let name = Arc::clone(&deps.server_name);
         let version = deps.version.clone();
-        let features = Features::of(deps.public_url.as_ref());
+        let features = Arc::clone(&deps.signin);
         add(
             &mut mux,
             "GET /api/v1/server",
@@ -309,6 +308,7 @@ impl Server {
             move |_request| {
                 let name = Arc::clone(&name);
                 let version = version.clone();
+                let features = features.features();
                 async move { server_info(&name(), &version, features) }
             },
         );
@@ -626,7 +626,7 @@ impl Server {
             mux,
             auth,
             metrics: deps.metrics,
-            oidc,
+            signin,
         }
     }
 
@@ -984,7 +984,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     let passkeys_service = Arc::new(crate::accounts::passkeys::Service::new(
         app.db.clone(),
         Arc::clone(&app.users),
-        app.config.public_url().as_ref(),
+        Arc::clone(&app.signin),
         Arc::new(Timestamp::now),
     ));
 
@@ -993,26 +993,6 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         Arc::clone(&app.users),
         Arc::new(Timestamp::now),
     ));
-
-    let oidc = match app.config.public_url() {
-        Some(url) if url.features().oidc_provider => {
-            match crate::accounts::oidc::Provider::open(
-                app.db.clone(),
-                std::path::Path::new(&app.config.data_dir),
-                &url,
-                Arc::new(Timestamp::now),
-            )
-            .await
-            {
-                Ok(provider) => Some(Arc::new(provider)),
-                Err(error) => {
-                    tracing::error!(%error, "oidc: provider is off");
-                    None
-                }
-            }
-        }
-        _ => None,
-    };
 
     let server_name = {
         let app = Arc::clone(app);
@@ -1046,7 +1026,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         auth: auth_service,
         passkeys: passkeys_service,
         login_codes: login_codes_service,
-        oidc,
+        signin: Arc::clone(&app.signin),
         oidc_clients: Arc::new(crate::accounts::oidc::clients::Clients::new(
             app.db.clone(),
             Arc::new(Timestamp::now),
@@ -1068,7 +1048,6 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         data_dir: app.config.data_dir.clone(),
         web_dir: app.config.web_dir.clone(),
         server_name,
-        public_url: app.config.public_url(),
         version: crate::app::build_version(),
         started_at: app.started_at,
         metadata_providers: {

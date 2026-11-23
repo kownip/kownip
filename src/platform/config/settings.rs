@@ -486,9 +486,8 @@ fn registry() -> Vec<Setting> {
             "Public URL",
             "server",
             SettingType::Str,
-            "The address people use to reach this server, such as https://media.example.com. Passkeys and signing in to other apps need an https address (or localhost). Empty for none. Set at start-up only.",
+            "The address people use to reach this server, such as https://media.example.com. Passkeys and signing in to other apps need an https address with a host name (or localhost); an IP address cannot have passkeys. Empty for none. A change applies at once.",
         )
-        .startup()
         .writable()
         .default_value(""),
         setting(
@@ -509,6 +508,15 @@ fn registry() -> Vec<Setting> {
         )
         .default_value("manual")
         .allow_manual()
+        .writable(),
+        setting(
+            "admin.settings.media.dir",
+            "Media folder",
+            "libraries",
+            SettingType::Path,
+            "The folder the folder browser opens at when you add a library, such as /media in a container. Empty opens at /. Set it to an absolute path to a folder that exists.",
+        )
+        .default_value("")
         .writable(),
         setting(
             "admin.settings.metadata.language",
@@ -827,6 +835,16 @@ fn registry() -> Vec<Setting> {
         .default_value("false")
         .options(&["true", "false"])
         .advanced(),
+        setting(
+            "admin.settings.accounts.passkeys",
+            "Passkeys",
+            "accounts",
+            SettingType::Enum,
+            "Whether people can add passkeys and sign in with them. Passkeys also need a public URL with a host name (https, or localhost). Saved passkeys are kept when this is off.",
+        )
+        .writable()
+        .default_value("true")
+        .options(&["true", "false"]),
         setting(
             "admin.settings.metadata.provider",
             "Metadata server",
@@ -1241,9 +1259,11 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
             cfg.auth_session_max_age = d;
         }
         "KOWNIP_ACCOUNTS_COOKIE_SECURE" => cfg.cookie_secure = text == "true",
+        "KOWNIP_ACCOUNTS_PASSKEYS" => cfg.passkeys_off = text != "true",
         "KOWNIP_SERVER_NAME" => cfg.server_name = text.to_string(),
         "KOWNIP_SERVER_PUBLIC_URL" => cfg.public_url = text.to_string(),
         "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => cfg.library_scan_schedule = text.to_string(),
+        "KOWNIP_MEDIA_DIR" => cfg.media_dir = text.to_string(),
         "KOWNIP_METADATA_CHANGES_SCHEDULE" => cfg.metadata_changes_schedule = text.to_string(),
         "KOWNIP_METADATA_SWEEP_SCHEDULE" => cfg.metadata_sweep_schedule = text.to_string(),
         "KOWNIP_JOBS_PRUNE_SCHEDULE" => cfg.jobs_prune_schedule = text.to_string(),
@@ -1402,6 +1422,7 @@ mod tests {
             "KOWNIP_SERVER_PUBLIC_URL",
             "KOWNIP_SERVER_TIMEZONE",
             "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE",
+            "KOWNIP_MEDIA_DIR",
             "KOWNIP_METADATA_LANGUAGE",
             "KOWNIP_METADATA_COUNTRY",
             "KOWNIP_TRANSCODE_FFMPEG_PATH",
@@ -1431,6 +1452,7 @@ mod tests {
             "KOWNIP_ACCOUNTS_SESSION_TTL",
             "KOWNIP_ACCOUNTS_SESSION_MAX_AGE",
             "KOWNIP_ACCOUNTS_COOKIE_SECURE",
+            "KOWNIP_ACCOUNTS_PASSKEYS",
             "KOWNIP_METADATA_PROVIDER",
             "KOWNIP_METADATA_TMDB_API_KEY",
             "KOWNIP_METADATA_TVDB_API_KEY",
@@ -1678,7 +1700,8 @@ mod tests {
         for s in settings().iter().filter(|s| s.startup) {
             assert!(s.writable, "{}: a start-up setting is editable", s.key);
         }
-        assert_eq!(settings().iter().filter(|s| s.startup).count(), 10);
+        // The public URL applies live, so it is not a start-up setting.
+        assert_eq!(settings().iter().filter(|s| s.startup).count(), 9);
     }
 
     #[test]

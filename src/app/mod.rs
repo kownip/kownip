@@ -160,6 +160,8 @@ pub struct App {
     pub store: Arc<Store>,
     /// Accounts.
     pub users: Arc<users::Service>,
+    /// The live sign-in settings: public URL, passkeys, OpenID Connect provider.
+    pub signin: Arc<crate::accounts::signin::SignIn>,
     /// Roles and library grants.
     pub access: Arc<access::Service>,
     /// Probes and packages media.
@@ -868,6 +870,16 @@ impl App {
         let thresholds = progress::Thresholds::new(cfg.resume_min_percent, resume_max);
         let playback_defaults = Arc::new(selection::DefaultsHolder::new(selection_defaults(&cfg)));
         let server_name = Arc::new(Live::new(cfg.server_name.clone()));
+        let signin = Arc::new(
+            crate::accounts::signin::SignIn::open(
+                database.clone(),
+                std::path::Path::new(&cfg.data_dir),
+                cfg.public_url(),
+                !cfg.passkeys_off,
+                Arc::new(Timestamp::now),
+            )
+            .await,
+        );
         let library_scan_schedule = Arc::new(Live::new(cfg.library_scan_schedule.clone()));
         let playback_ttl = Arc::new(AtomicI64::new(ttl.nanos()));
         let progress_store_db = database.clone();
@@ -886,6 +898,7 @@ impl App {
             thresholds: Arc::clone(&thresholds),
             defaults: Arc::clone(&playback_defaults),
             server_name: Arc::clone(&server_name),
+            signin: Arc::clone(&signin),
             library_scan_schedule: Arc::clone(&library_scan_schedule),
             zone: Arc::clone(&server_zone),
             changes: Arc::clone(&metadata_tasks),
@@ -985,6 +998,7 @@ impl App {
             db: database,
             store,
             users: user_service,
+            signin,
             access: access_service,
             engine,
             search: search_index,
@@ -1279,6 +1293,7 @@ impl search::online::OnlineProvider for OnlineProviderAdapter {
 
 /// The app's implementation of the settings applier: every live component.
 struct SettingsApplier {
+    signin: Arc<crate::accounts::signin::SignIn>,
     limit: Arc<admission::Limiter>,
     level: Arc<dyn logging::Handle>,
     ttl: Arc<AtomicI64>,
@@ -1307,6 +1322,21 @@ struct SettingsApplier {
 impl Applier for SettingsApplier {
     fn set_requests_need_approval(&self, on: bool) {
         self.requests.set_approval(on);
+    }
+
+    fn set_signin_setting(&self, key: &str, value: &SettingValue) {
+        match key {
+            "KOWNIP_SERVER_PUBLIC_URL" => {
+                let text = value.text().trim();
+                // The settings service checked the URL; an unusable one is off.
+                let url = (!text.is_empty())
+                    .then(|| config::publicurl::PublicUrl::parse(text).ok())
+                    .flatten();
+                self.signin.set_public_url(url);
+            }
+            "KOWNIP_ACCOUNTS_PASSKEYS" => self.signin.set_passkeys(value.text() == "true"),
+            _ => {}
+        }
     }
 
     fn set_metadata_provider(&self, choice: &str) {

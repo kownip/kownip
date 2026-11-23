@@ -13,13 +13,14 @@ use serde::{Deserialize, Serialize};
 use super::{add, path_param, Deps, Level};
 use crate::accounts::oidc::flow::{self, AuthError, CompleteError, Completed, Outcome};
 use crate::accounts::oidc::Provider;
+use crate::accounts::signin::SignIn;
 use crate::accounts::{access, auth, users};
 use crate::platform::api::{self, Failure};
 
 /// What the flow routes need.
 #[derive(Clone)]
 struct Ctx {
-    provider: Option<Arc<Provider>>,
+    signin: Arc<SignIn>,
     auth: Arc<auth::Service>,
     access: Option<Arc<access::Service>>,
 }
@@ -27,7 +28,7 @@ struct Ctx {
 /// Mounts the flow routes.
 pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
     let ctx = Ctx {
-        provider: deps.oidc.clone(),
+        signin: Arc::clone(&deps.signin),
         auth: Arc::clone(&deps.auth),
         access: deps.access.clone(),
     };
@@ -129,7 +130,7 @@ fn error_location(issuer: &str, description: &str) -> String {
 }
 
 async fn authorize(ctx: &Ctx, request: Request) -> Response {
-    let Some(provider) = ctx.provider.clone() else {
+    let Some(provider) = ctx.signin.oidc() else {
         return no_store(api::write_error(provider_off()));
     };
     no_store(match authorize_inner(ctx, &provider, request).await {
@@ -293,7 +294,7 @@ struct InteractionBody {
 }
 
 async fn get_interaction(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
-    let provider = ctx.provider.clone().ok_or_else(provider_off)?;
+    let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
     let id = path_param(&request, "id");
     let user = ctx.session(request.headers()).await.map(|(user, _)| user);
     let view = provider
@@ -333,7 +334,7 @@ struct CompletedBody {
 }
 
 async fn complete_interaction(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
-    let provider = ctx.provider.clone().ok_or_else(provider_off)?;
+    let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
     let id = path_param(&request, "id");
     let Some((user, session)) = ctx.session(request.headers()).await else {
         return Err(api::error(api::ErrorCode::Unauthenticated, "sign in required").into());

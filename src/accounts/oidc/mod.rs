@@ -25,7 +25,7 @@ pub use keys::{KeyError, KeyStore, PublicJwk};
 /// The provider's state: its issuer, signing keys and sign-in flow.
 pub struct Provider {
     issuer: String,
-    keys: KeyStore,
+    keys: std::sync::Arc<KeyStore>,
     flow: flow::Flow,
     refresh: refresh::Refresh,
     logouts: logout::Logouts,
@@ -41,20 +41,38 @@ impl Provider {
         public_url: &PublicUrl,
         now: users::Clock,
     ) -> Result<Provider, KeyError> {
+        let keys = KeyStore::open(db.clone(), data_dir, now.clone()).await?;
+        Ok(Provider::new(
+            db,
+            std::sync::Arc::new(keys),
+            public_url,
+            now,
+        ))
+    }
+
+    /// The provider for `public_url` over signing keys that are already open.
+    /// The sign-in settings use it to make a new provider when the public URL
+    /// changes; the keys stay the same.
+    pub fn new(
+        db: Db,
+        keys: std::sync::Arc<KeyStore>,
+        public_url: &PublicUrl,
+        now: users::Clock,
+    ) -> Provider {
         let issuer = public_url.issuer();
         let clients = std::sync::Arc::new(clients::Clients::new(db.clone(), now.clone()));
         let flow = flow::Flow::new(db.clone(), clients, issuer.clone(), now.clone());
         let refresh = refresh::Refresh::new(db.clone(), now.clone());
-        let apps = apps::Apps::new(db.clone(), now.clone());
-        let logouts = logout::Logouts::new(now.clone());
-        Ok(Provider {
+        let apps = apps::Apps::new(db, now.clone());
+        let logouts = logout::Logouts::new(now);
+        Provider {
             issuer,
-            keys: KeyStore::open(db, data_dir, now).await?,
+            keys,
             flow,
             refresh,
             logouts,
             apps,
-        })
+        }
     }
 
     /// The issuer URL.
@@ -92,28 +110,6 @@ impl Provider {
     pub async fn cleanup(&self) -> Result<u64, crate::platform::db::Error> {
         let now = self.flow.now().0;
         Ok(self.flow.cleanup().await? + self.refresh.cleanup(now).await?)
-    }
-
-    /// Runs [`Provider::cleanup`] once shortly after start-up and then every
-    /// hour, until `shutdown` is cancelled. Logs only counts.
-    pub async fn run_cleanup(
-        self: std::sync::Arc<Self>,
-        shutdown: tokio_util::sync::CancellationToken,
-    ) {
-        let mut tick = tokio::time::interval_at(
-            tokio::time::Instant::now() + std::time::Duration::from_secs(30),
-            std::time::Duration::from_secs(60 * 60),
-        );
-        loop {
-            tokio::select! {
-                _ = shutdown.cancelled() => return,
-                _ = tick.tick() => {}
-            }
-            match self.cleanup().await {
-                Ok(n) => tracing::debug!(rows = n, "oidc: cleanup"),
-                Err(error) => tracing::warn!(%error, "oidc: cleanup failed"),
-            }
-        }
     }
 
     /// The discovery document.

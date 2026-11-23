@@ -15,6 +15,7 @@ use crate::platform::logging::Level;
 use crate::platform::secrets::Secret;
 use crate::timestamp::Duration;
 
+use super::mediadir::{check_media_dir, MEDIA_DIR_KEY};
 use super::workdir::{prepare_work_dir, same_path, LibraryRoots, WORK_DIR_KEY};
 use super::Error;
 
@@ -87,6 +88,10 @@ pub trait Applier: Send + Sync {
     /// `KOWNIP_ACQUISITION_REQUIRE_APPROVAL`.
     fn set_requests_need_approval(&self, on: bool) {
         let _ = on;
+    }
+    /// A sign-in setting: `KOWNIP_SERVER_PUBLIC_URL` or `KOWNIP_ACCOUNTS_PASSKEYS`.
+    fn set_signin_setting(&self, key: &str, value: &SettingValue) {
+        let _ = (key, value);
     }
     /// A task scheduler setting: lane sizes, aging, retention, the TMDB
     /// limiter.
@@ -267,6 +272,16 @@ impl Service {
                 let resolved = self.check_work_dir(&raw_value).await?;
                 change.value = Some(SettingValue::Text(resolved));
             }
+            if setting.key == MEDIA_DIR_KEY && !change.remove {
+                let raw_value = change
+                    .value
+                    .as_ref()
+                    .map(|value| value.text().to_string())
+                    .unwrap_or_default();
+                let resolved = check_media_dir(&raw_value)
+                    .map_err(|reason| Failure::Api(invalid_value(MEDIA_DIR_KEY, &reason)))?;
+                change.value = Some(SettingValue::Text(resolved));
+            }
             changes.push(change);
         }
 
@@ -387,6 +402,9 @@ impl Service {
             | "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT"
             | "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT" => {
                 applier.set_playback_setting(r.key(), &r.value)
+            }
+            "KOWNIP_SERVER_PUBLIC_URL" | "KOWNIP_ACCOUNTS_PASSKEYS" => {
+                applier.set_signin_setting(r.key(), &r.value)
             }
             "KOWNIP_SERVER_NAME"
             | "KOWNIP_SERVER_TIMEZONE"

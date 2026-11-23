@@ -14,7 +14,6 @@ use crate::accounts::auth;
 use crate::accounts::logincodes::{self, Error};
 use crate::accounts::users;
 use crate::platform::api::{self, Failure};
-use crate::platform::config::publicurl::PublicUrl;
 use crate::platform::identity;
 use crate::timestamp::Timestamp;
 
@@ -23,7 +22,7 @@ use crate::timestamp::Timestamp;
 struct Ctx {
     codes: Arc<logincodes::Service>,
     auth: Arc<auth::Service>,
-    public_url: Option<PublicUrl>,
+    signin: Arc<crate::accounts::signin::SignIn>,
 }
 
 /// Mounts the login code routes.
@@ -31,7 +30,7 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
     let ctx = Ctx {
         codes: Arc::clone(&deps.login_codes),
         auth: Arc::clone(&deps.auth),
-        public_url: deps.public_url.clone(),
+        signin: Arc::clone(&deps.signin),
     };
     let create_ctx = ctx.clone();
     add(
@@ -103,8 +102,8 @@ async fn create(ctx: &Ctx, request: Request) -> Response {
     match ctx.codes.create(&user_id, &admin, body.ttl_minutes).await {
         Ok(created) => {
             let url = ctx
-                .public_url
-                .as_ref()
+                .signin
+                .public_url()
                 .map(|base| format!("{}/app/#/login/code/{}", base.as_str(), created.code));
             api::write_json(
                 StatusCode::CREATED,
