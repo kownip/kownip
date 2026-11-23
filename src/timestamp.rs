@@ -537,6 +537,69 @@ impl Timestamp {
         ))
     }
 
+    /// Reads an RFC 2822 date as RSS feeds write it (`Sun, 22 Nov 2026
+    /// 10:00:00 +0100`). The weekday and the seconds are optional; the zone is
+    /// a `+hhmm` / `-hhmm` offset, `GMT`, `UTC`, `UT`, `Z` or one of the US
+    /// names (`EST`, `PDT`, ...).
+    pub fn parse_rfc2822(text: &str) -> Option<Timestamp> {
+        let text = text.trim();
+        let text = match text.split_once(',') {
+            Some((_, rest)) => rest,
+            None => text,
+        };
+        let mut parts = text.split_whitespace();
+        let d: i64 = parts.next()?.parse().ok()?;
+        let month = parts.next()?.get(..3)?.to_ascii_lowercase();
+        let m = [
+            "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+        ]
+        .iter()
+        .position(|n| *n == month)? as u32
+            + 1;
+        let mut y: i64 = parts.next()?.parse().ok()?;
+        if y < 100 {
+            y += if y < 50 { 2000 } else { 1900 };
+        }
+        let mut clock = parts.next()?.split(':');
+        let h: i64 = clock.next()?.parse().ok()?;
+        let mi: i64 = clock.next()?.parse().ok()?;
+        let s: i64 = match clock.next() {
+            Some(s) => s.parse().ok()?,
+            None => 0,
+        };
+        if !(1..=31).contains(&d) || h > 23 || mi > 59 || s > 60 {
+            return None;
+        }
+        let offset_minutes: i64 = match parts.next().unwrap_or("+0000") {
+            "GMT" | "UTC" | "UT" | "Z" | "z" => 0,
+            "EST" => -300,
+            "EDT" => -240,
+            "CST" => -360,
+            "CDT" => -300,
+            "MST" => -420,
+            "MDT" => -360,
+            "PST" => -480,
+            "PDT" => -420,
+            zone => {
+                let (sign, digits) = match zone.as_bytes().first()? {
+                    b'+' => (1, &zone[1..]),
+                    b'-' => (-1, &zone[1..]),
+                    _ => return None,
+                };
+                let digits = digits.replace(':', "");
+                if digits.len() != 4 || !digits.bytes().all(|c| c.is_ascii_digit()) {
+                    return None;
+                }
+                let hh: i64 = digits[..2].parse().ok()?;
+                let mm: i64 = digits[2..].parse().ok()?;
+                sign * (hh * 60 + mm)
+            }
+        };
+        let days = days_from_civil(y, m, d as u32);
+        let secs = days * 86_400 + h * 3600 + mi * 60 + s - offset_minutes * 60;
+        Some(Timestamp(secs * 1000))
+    }
+
     /// The civil date and time in UTC.
     fn parts(self) -> (i64, i64, i64, i64, i64, i64, i64) {
         let millis = self.0;
@@ -599,6 +662,38 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 #[cfg(test)]
 mod timestamp_tests {
     use super::*;
+
+    #[test]
+    fn parse_rfc2822_reads_feed_dates() {
+        // 2023-11-14T22:13:20Z is 1_700_000_000 s.
+        let want = Some(Timestamp(1_700_000_000_000));
+        for text in [
+            "Tue, 14 Nov 2023 22:13:20 +0000",
+            "Tue, 14 Nov 2023 22:13:20 GMT",
+            "14 Nov 2023 22:13:20 UTC",
+            "Tue, 14 Nov 2023 23:13:20 +0100",
+            "Tue, 14 Nov 2023 23:13:20 +01:00",
+            "Tue, 14 Nov 2023 17:13:20 EST",
+            "Tue, 14 November 2023 22:13:20 +0000",
+            "  Tue, 14 Nov 23 22:13:20 +0000 ",
+        ] {
+            assert_eq!(Timestamp::parse_rfc2822(text), want, "{text}");
+        }
+        assert_eq!(
+            Timestamp::parse_rfc2822("Tue, 14 Nov 2023 22:13 +0000"),
+            Some(Timestamp(1_700_000_000_000 - 20_000))
+        );
+        for bad in [
+            "",
+            "Tue, 14 Foo 2023 22:13:20 +0000",
+            "Tue, 32 Nov 2023 22:13:20 +0000",
+            "Tue, 14 Nov 2023 24:00:00 +0000",
+            "Tue, 14 Nov 2023 22:13:20 +01",
+            "2023-11-14T22:13:20Z",
+        ] {
+            assert_eq!(Timestamp::parse_rfc2822(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn parse_rfc3339_round_trips() {

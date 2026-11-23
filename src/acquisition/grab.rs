@@ -1,0 +1,467 @@
+//! Grabbing: send a chosen release to a download client and record it.
+//!
+//! moss fetches the `.nzb` or `.torrent` itself and uploads the file, as
+//! Sonarr does: the client may not reach the indexer, a torrent client needs
+//! the info hash to find the item again, and a bad link fails here with a
+//! clear reason instead of inside the client. A link that redirects to a
+//! magnet link is sent as that magnet link.
+
+use std::time::Duration;
+
+use serde_json::Value as Json;
+use thiserror::Error;
+
+use crate::admin::acquisition::model::ClientSettings;
+use crate::admin::acquisition::store::{Store as ClientStore, Stored};
+use crate::download::{self, Grab, GrabSource};
+use crate::platform::db::{self, Db, Row};
+use crate::release::Protocol;
+use crate::timestamp::Timestamp;
+
+/// The largest `.nzb` or `.torrent` moss fetches.
+const MAX_FILE: usize = 20 * 1024 * 1024;
+
+/// How long fetching the file may take.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// A grab's states.
+pub mod state {
+    /// Sent to the client.
+    pub const GRABBED: &str = "grabbed";
+    /// The client is fetching it.
+    pub const DOWNLOADING: &str = "downloading";
+    /// The client finished; not imported yet.
+    pub const COMPLETED: &str = "completed";
+    /// The files are in the library.
+    pub const IMPORTED: &str = "imported";
+    /// The download failed.
+    pub const FAILED: &str = "failed";
+    /// The client no longer has it.
+    pub const LOST: &str = "lost";
+}
+
+/// The protocol's stored name.
+pub fn protocol_key(p: Protocol) -> &'static str {
+    match p {
+        Protocol::Usenet => "usenet",
+        Protocol::Torrent => "torrent",
+    }
+}
+
+fn protocol_of(key: &str) -> Protocol {
+    if key == "torrent" {
+        Protocol::Torrent
+    } else {
+        Protocol::Usenet
+    }
+}
+
+/// A release to grab, as a search listed it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GrabRequest {
+    /// The indexer that listed it, if known.
+    pub indexer_id: Option<String>,
+    /// The release name.
+    pub title: String,
+    /// The indexer's id for the item.
+    pub guid: String,
+    /// How it is fetched.
+    pub protocol: Protocol,
+    /// The `.nzb` or `.torrent` link.
+    pub download_url: Option<String>,
+    /// A magnet link.
+    pub magnet_url: Option<String>,
+    /// The info hash the indexer gave.
+    pub info_hash: Option<String>,
+    /// The size the indexer gave.
+    pub size: Option<u64>,
+    /// The quality key read from the name.
+    pub quality: Option<String>,
+    /// What the release is for (JSON), if anything.
+    pub target: Option<Json>,
+}
+
+/// A stored grab.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GrabRecord {
+    /// The id.
+    pub id: String,
+    /// The client, `None` once it was deleted.
+    pub client_id: Option<String>,
+    /// The client's name when the grab was made.
+    pub client_name: String,
+    /// The client's id for the item.
+    pub client_item_id: String,
+    /// How it is fetched.
+    pub protocol: Protocol,
+    /// The indexer that listed it.
+    pub indexer_id: Option<String>,
+    /// The release name.
+    pub release_title: String,
+    /// The indexer's id for the item.
+    pub guid: String,
+    /// The torrent info hash.
+    pub info_hash: Option<String>,
+    /// The size in bytes.
+    pub size: Option<u64>,
+    /// The quality key.
+    pub quality: Option<String>,
+    /// What it is for.
+    pub target: Option<Json>,
+    /// One of [`state`].
+    pub state: String,
+    /// The last message from the client or the import.
+    pub message: Option<String>,
+    /// When it was grabbed.
+    pub created_at: Timestamp,
+    /// When it last changed.
+    pub updated_at: Timestamp,
+}
+
+/// A grab that did not happen.
+#[derive(Debug, Error)]
+pub enum GrabError {
+    /// No enabled client downloads this protocol.
+    #[error("grab: no enabled download client for {}", protocol_key(*.0))]
+    NoClient(Protocol),
+    /// The release has no link moss can use.
+    #[error("grab: {0}")]
+    BadRelease(String),
+    /// The `.nzb` or `.torrent` could not be fetched.
+    #[error("grab: the indexer link failed: {0}")]
+    Fetch(String),
+    /// The client refused or failed.
+    #[error(transparent)]
+    Client(download::Error),
+    /// The database failed.
+    #[error("grab: {0}")]
+    Store(String),
+}
+
+/// Keeps grabs.
+#[derive(Clone)]
+pub struct GrabStore {
+    db: Db,
+}
+
+const COLUMNS: &str = "id, client_id, client_name, client_item_id, protocol, indexer_id, \
+     release_title, guid, info_hash, size, quality, target, state, message, created_at, updated_at";
+
+fn scan(row: &Row) -> Result<GrabRecord, db::Error> {
+    let protocol: String = row.get("protocol")?;
+    let size: Option<i64> = row.get("size")?;
+    let target: Option<String> = row.get("target")?;
+    Ok(GrabRecord {
+        id: row.get("id")?,
+        client_id: row.get("client_id")?,
+        client_name: row.get("client_name")?,
+        client_item_id: row.get("client_item_id")?,
+        protocol: protocol_of(&protocol),
+        indexer_id: row.get("indexer_id")?,
+        release_title: row.get("release_title")?,
+        guid: row.get("guid")?,
+        info_hash: row.get("info_hash")?,
+        size: size.and_then(|s| u64::try_from(s).ok()),
+        quality: row.get("quality")?,
+        target: target.and_then(|t| serde_json::from_str(&t).ok()),
+        state: row.get("state")?,
+        message: row.get("message")?,
+        created_at: Timestamp(row.get("created_at")?),
+        updated_at: Timestamp(row.get("updated_at")?),
+    })
+}
+
+impl GrabStore {
+    /// A store over `db`.
+    pub fn new(db: Db) -> GrabStore {
+        GrabStore { db }
+    }
+
+    /// Records a grab.
+    pub async fn insert(&self, g: &GrabRecord) -> Result<(), db::Error> {
+        let sql = format!(
+            "INSERT INTO grabs ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        );
+        self.db
+            .query(&sql)
+            .bind(g.id.as_str())
+            .bind(g.client_id.clone())
+            .bind(g.client_name.as_str())
+            .bind(g.client_item_id.as_str())
+            .bind(protocol_key(g.protocol))
+            .bind(g.indexer_id.clone())
+            .bind(g.release_title.as_str())
+            .bind(g.guid.as_str())
+            .bind(g.info_hash.clone())
+            .bind(g.size.and_then(|s| i64::try_from(s).ok()))
+            .bind(g.quality.clone())
+            .bind(g.target.as_ref().map(Json::to_string))
+            .bind(g.state.as_str())
+            .bind(g.message.clone())
+            .bind(g.created_at.0)
+            .bind(g.updated_at.0)
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// One grab.
+    pub async fn get(&self, id: &str) -> Result<Option<GrabRecord>, db::Error> {
+        let sql = format!("SELECT {COLUMNS} FROM grabs WHERE id = ?");
+        let row = self
+            .db
+            .query(&sql)
+            .bind(id)
+            .fetch_optional(&self.db)
+            .await?;
+        row.as_ref().map(scan).transpose()
+    }
+
+    /// The newest grabs first, at most `limit`.
+    pub async fn list(&self, limit: i64) -> Result<Vec<GrabRecord>, db::Error> {
+        let sql = format!("SELECT {COLUMNS} FROM grabs ORDER BY created_at DESC, id LIMIT ?");
+        let rows = self.db.query(&sql).bind(limit).fetch_all(&self.db).await?;
+        rows.iter().map(scan).collect()
+    }
+
+    /// Grabs whose download is not over yet (grabbed, downloading,
+    /// completed), oldest first.
+    pub async fn open(&self) -> Result<Vec<GrabRecord>, db::Error> {
+        let sql =
+            format!("SELECT {COLUMNS} FROM grabs WHERE state IN (?, ?, ?) ORDER BY created_at, id");
+        let rows = self
+            .db
+            .query(&sql)
+            .bind(state::GRABBED)
+            .bind(state::DOWNLOADING)
+            .bind(state::COMPLETED)
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter().map(scan).collect()
+    }
+
+    /// Sets a grab's state and message.
+    pub async fn set_state(
+        &self,
+        id: &str,
+        new_state: &str,
+        message: Option<&str>,
+        now: Timestamp,
+    ) -> Result<(), db::Error> {
+        self.db
+            .query("UPDATE grabs SET state = ?, message = ?, updated_at = ? WHERE id = ?")
+            .bind(new_state)
+            .bind(message.map(str::to_string))
+            .bind(now.0)
+            .bind(id)
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+}
+
+/// Sends releases to clients.
+#[derive(Clone)]
+pub struct Grabber {
+    clients: ClientStore,
+    grabs: GrabStore,
+    client_http: reqwest::Client,
+    fetch_http: reqwest::Client,
+}
+
+/// The HTTP client that fetches `.nzb` and `.torrent` files. It follows
+/// redirects, but stops at one to a magnet link so the link can be read.
+pub fn fetch_client() -> reqwest::Client {
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.url().scheme() == "magnet" || attempt.previous().len() >= 10 {
+            attempt.stop()
+        } else {
+            attempt.follow()
+        }
+    });
+    reqwest::Client::builder()
+        .timeout(FETCH_TIMEOUT)
+        .redirect(policy)
+        .build()
+        .unwrap_or_default()
+}
+
+/// A file name for the release: its name with path and control characters
+/// replaced, and the extension.
+fn file_name(title: &str, ext: &str) -> String {
+    let clean: String = title
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '"' | '*' | '?' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .take(200)
+        .collect();
+    format!("{}.{ext}", clean.trim())
+}
+
+impl Grabber {
+    /// A grabber over the client store and the grab store.
+    pub fn new(clients: ClientStore, grabs: GrabStore) -> Grabber {
+        Grabber {
+            clients,
+            grabs,
+            client_http: download::http_client(),
+            fetch_http: fetch_client(),
+        }
+    }
+
+    /// The enabled client that takes `protocol`: the lowest priority number,
+    /// then the name.
+    pub async fn client_for(
+        &self,
+        protocol: Protocol,
+    ) -> Result<Stored<ClientSettings>, GrabError> {
+        let mut clients: Vec<Stored<ClientSettings>> = self
+            .clients
+            .list_clients()
+            .await
+            .map_err(|e| GrabError::Store(e.to_string()))?
+            .into_iter()
+            .filter(|c| c.settings.enabled && c.settings.client_kind().protocol() == protocol)
+            .collect();
+        clients.sort_by(|a, b| {
+            a.settings.priority.cmp(&b.settings.priority).then_with(|| {
+                a.settings
+                    .name
+                    .to_lowercase()
+                    .cmp(&b.settings.name.to_lowercase())
+            })
+        });
+        clients
+            .into_iter()
+            .next()
+            .ok_or(GrabError::NoClient(protocol))
+    }
+
+    /// Fetches the release's file, or its magnet link.
+    async fn source(&self, req: &GrabRequest) -> Result<GrabSource, GrabError> {
+        let Some(url) = req.download_url.as_deref() else {
+            return match (&req.magnet_url, req.protocol) {
+                (Some(m), Protocol::Torrent) => Ok(GrabSource::Magnet(m.clone())),
+                _ => Err(GrabError::BadRelease(
+                    "the release has no download link".into(),
+                )),
+            };
+        };
+        if url.starts_with("magnet:") {
+            return Ok(GrabSource::Magnet(url.to_string()));
+        }
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Err(GrabError::BadRelease(
+                "the download link is not http or https".into(),
+            ));
+        }
+        let response = self
+            .fetch_http
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| GrabError::Fetch(e.without_url().to_string()))?;
+        let status = response.status();
+        if status.is_redirection() {
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            if location.starts_with("magnet:") && req.protocol == Protocol::Torrent {
+                return Ok(GrabSource::Magnet(location.to_string()));
+            }
+            return Err(GrabError::Fetch(format!("redirected with HTTP {status}")));
+        }
+        if !status.is_success() {
+            return Err(GrabError::Fetch(format!("HTTP {}", status.as_u16())));
+        }
+        if response
+            .content_length()
+            .is_some_and(|l| l > MAX_FILE as u64)
+        {
+            return Err(GrabError::Fetch("the file is larger than 20 MiB".into()));
+        }
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|e| GrabError::Fetch(e.without_url().to_string()))?;
+        if bytes.len() > MAX_FILE {
+            return Err(GrabError::Fetch("the file is larger than 20 MiB".into()));
+        }
+        match req.protocol {
+            Protocol::Usenet => {
+                let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).to_lowercase();
+                if !head.contains("<nzb") {
+                    return Err(GrabError::Fetch("the indexer did not send an NZB".into()));
+                }
+                Ok(GrabSource::File {
+                    file_name: file_name(&req.title, "nzb"),
+                    bytes: bytes.to_vec(),
+                })
+            }
+            Protocol::Torrent => {
+                if bytes.first() != Some(&b'd') {
+                    return Err(GrabError::Fetch(
+                        "the indexer did not send a torrent file".into(),
+                    ));
+                }
+                Ok(GrabSource::File {
+                    file_name: file_name(&req.title, "torrent"),
+                    bytes: bytes.to_vec(),
+                })
+            }
+        }
+    }
+
+    /// Sends `req` to the first enabled client of its protocol and records
+    /// the grab.
+    pub async fn grab(&self, req: &GrabRequest) -> Result<GrabRecord, GrabError> {
+        let client = self.client_for(req.protocol).await?;
+        let source = self.source(req).await?;
+        let adapter = download::build(
+            client.settings.client_kind(),
+            client.settings.connection(&client.secret),
+            self.client_http.clone(),
+        );
+        let grab = Grab {
+            name: req.title.clone(),
+            source,
+            info_hash: req.info_hash.clone(),
+        };
+        let item_id = adapter.add(&grab).await.map_err(GrabError::Client)?;
+        let now = Timestamp::now();
+        let info_hash = match req.protocol {
+            Protocol::Torrent => Some(item_id.clone()),
+            Protocol::Usenet => None,
+        };
+        let record = GrabRecord {
+            id: crate::catalog::new_id(),
+            client_id: Some(client.id.clone()),
+            client_name: client.settings.name.clone(),
+            client_item_id: item_id,
+            protocol: req.protocol,
+            indexer_id: req.indexer_id.clone(),
+            release_title: req.title.clone(),
+            guid: req.guid.clone(),
+            info_hash,
+            size: req.size,
+            quality: req.quality.clone(),
+            target: req.target.clone(),
+            state: state::GRABBED.into(),
+            message: None,
+            created_at: now,
+            updated_at: now,
+        };
+        self.grabs
+            .insert(&record)
+            .await
+            .map_err(|e| GrabError::Store(e.to_string()))?;
+        Ok(record)
+    }
+}

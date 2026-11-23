@@ -1,0 +1,435 @@
+//! The bodies of the acquisition routes and their checks.
+//!
+//! A request body carries the settings plus a write-only secret (`api_key`
+//! for an indexer, `secret` for a client). On a replace, a secret left out
+//! keeps the stored one; an empty one clears it.
+
+use serde::{Deserialize, Serialize};
+
+use crate::download::{ClientKind, Connection, DEFAULT_CATEGORY};
+use crate::indexer::{check_base_url, Feed, IndexerKind};
+use crate::platform::api::{self, ErrorCode, Expected, Got, Invalid};
+use crate::platform::secrets::Secret;
+
+/// The longest name.
+pub const MAX_NAME: usize = 100;
+/// The longest URL, path, host or folder.
+pub const MAX_TEXT: usize = 1000;
+/// The longest secret.
+pub const MAX_SECRET: usize = 500;
+/// The most categories an indexer searches.
+pub const MAX_CATEGORIES: usize = 100;
+/// Priorities run from 1 (first) to this.
+pub const MAX_PRIORITY: i64 = 50;
+
+/// An indexer's stored settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IndexerSettings {
+    /// The name shown in the admin portal; unique, ignoring case.
+    pub name: String,
+    /// `newznab` or `torznab`.
+    pub kind: String,
+    /// The feed's base URL.
+    pub base_url: String,
+    /// The API path, `/api` by default.
+    pub api_path: String,
+    /// The categories searched; empty searches all.
+    pub categories: Vec<u32>,
+    /// Extra query text added to every request.
+    pub extra_query: String,
+    /// 1 is first; equal releases from a lower number win.
+    pub priority: u8,
+    /// Used by automatic searches.
+    pub enable_automatic_search: bool,
+    /// Used by searches an administrator starts.
+    pub enable_interactive_search: bool,
+    /// Torznab: releases with fewer seeders are refused.
+    pub minimum_seeders: u32,
+}
+
+impl IndexerSettings {
+    /// The kind; settings are checked before they are stored.
+    pub fn indexer_kind(&self) -> IndexerKind {
+        IndexerKind::from_key(&self.kind).unwrap_or(IndexerKind::Newznab)
+    }
+
+    /// The feed to fetch with `secret` as the API key.
+    pub fn feed(&self, secret: &Secret) -> Feed {
+        Feed {
+            base_url: self.base_url.clone(),
+            api_path: self.api_path.clone(),
+            api_key: secret.clone(),
+            categories: self.categories.clone(),
+            extra_query: (!self.extra_query.is_empty()).then(|| self.extra_query.clone()),
+        }
+    }
+}
+
+/// A download client's stored settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClientSettings {
+    /// The name shown in the admin portal; unique, ignoring case.
+    pub name: String,
+    /// `sabnzbd` or `qbittorrent`.
+    pub kind: String,
+    /// Host name or address.
+    pub host: String,
+    /// TCP port.
+    pub port: u16,
+    /// Whether to use `https`.
+    pub use_tls: bool,
+    /// A path prefix behind a reverse proxy.
+    pub url_base: String,
+    /// The user name (qBittorrent).
+    pub username: String,
+    /// The category moss files its downloads under.
+    pub category: String,
+    /// 1 is first among clients of one protocol.
+    pub priority: u8,
+    /// Whether grabs go to it.
+    pub enabled: bool,
+    /// Remove a download from the client after it is imported.
+    pub remove_completed: bool,
+    /// Remove a failed download from the client.
+    pub remove_failed: bool,
+}
+
+impl ClientSettings {
+    /// The kind; settings are checked before they are stored.
+    pub fn client_kind(&self) -> ClientKind {
+        ClientKind::from_key(&self.kind).unwrap_or(ClientKind::Sabnzbd)
+    }
+
+    /// How to reach the client with `secret`.
+    pub fn connection(&self, secret: &Secret) -> Connection {
+        Connection {
+            host: self.host.clone(),
+            port: self.port,
+            tls: self.use_tls,
+            url_base: self.url_base.clone(),
+            username: self.username.clone(),
+            secret: secret.clone(),
+            category: self.category.clone(),
+        }
+    }
+}
+
+/// A remote path mapping.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MappingSettings {
+    /// The client's host, as set on the client.
+    pub host: String,
+    /// The folder as the client reports it.
+    pub remote_path: String,
+    /// The same folder as moss sees it (absolute).
+    pub local_path: String,
+}
+
+/// The body of an indexer create, replace or test.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IndexerInput {
+    /// Test only: a saved indexer whose key is used when `api_key` is left
+    /// out, and whose caps are stored when the test passes.
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    base_url: String,
+    #[serde(default)]
+    api_path: Option<String>,
+    #[serde(default)]
+    api_key: Option<String>,
+    #[serde(default)]
+    categories: Vec<i64>,
+    #[serde(default)]
+    extra_query: Option<String>,
+    #[serde(default)]
+    priority: Option<i64>,
+    #[serde(default)]
+    enable_automatic_search: Option<bool>,
+    #[serde(default)]
+    enable_interactive_search: Option<bool>,
+    #[serde(default)]
+    minimum_seeders: Option<i64>,
+}
+
+/// The body of a client create, replace or test.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientInput {
+    /// Test only: a saved client whose secret is used when `secret` is left
+    /// out.
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    host: String,
+    #[serde(default)]
+    port: Option<i64>,
+    #[serde(default)]
+    use_tls: bool,
+    #[serde(default)]
+    url_base: String,
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    secret: Option<String>,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    priority: Option<i64>,
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    remove_completed: Option<bool>,
+    #[serde(default)]
+    remove_failed: Option<bool>,
+}
+
+fn text_error(code: ErrorCode, field: &'static str, got: Got, max: usize) -> api::Error {
+    let message = match got {
+        Got::Missing => format!("{field} is required"),
+        Got::TooLong => format!("{field} has at most {max} characters"),
+        _ => format!("{field} is not valid"),
+    };
+    Invalid::new(field, Expected::String, got)
+        .max(max)
+        .error(code, message)
+}
+
+/// A trimmed text field of at most `max` characters; `required` refuses an
+/// empty one. Control characters are refused.
+fn text(
+    code: ErrorCode,
+    field: &'static str,
+    value: &str,
+    max: usize,
+    required: bool,
+) -> Result<String, api::Error> {
+    let value = value.trim();
+    if required && value.is_empty() {
+        return Err(text_error(code, field, Got::Missing, max));
+    }
+    if value.chars().count() > max {
+        return Err(text_error(code, field, Got::TooLong, max));
+    }
+    if value.chars().any(char::is_control) {
+        return Err(text_error(code, field, Got::Malformed, max));
+    }
+    Ok(value.to_string())
+}
+
+fn priority(code: ErrorCode, value: Option<i64>, default: u8) -> Result<u8, api::Error> {
+    match value {
+        None => Ok(default),
+        Some(p) if (1..=MAX_PRIORITY).contains(&p) => Ok(p as u8),
+        Some(_) => Err(Invalid::new("priority", Expected::Integer, Got::OutOfRange)
+            .range(1, MAX_PRIORITY)
+            .error(code, "priority runs from 1 to 50")),
+    }
+}
+
+/// A secret: `None` keeps the stored one, `Some("")` clears it.
+fn secret(
+    code: ErrorCode,
+    field: &'static str,
+    value: Option<&str>,
+) -> Result<Option<Secret>, api::Error> {
+    match value {
+        None => Ok(None),
+        Some(s) if s.trim().chars().count() > MAX_SECRET => {
+            Err(text_error(code, field, Got::TooLong, MAX_SECRET))
+        }
+        Some(s) => Ok(Some(Secret::new(s.trim()))),
+    }
+}
+
+fn kind_error<const N: usize>(keys: [&'static str; N], got: &str) -> api::Error {
+    let got_kind = if got.trim().is_empty() {
+        Got::Missing
+    } else {
+        Got::Unknown
+    };
+    Invalid::new("kind", Expected::OneOf, got_kind)
+        .allowed(keys)
+        .error(
+            ErrorCode::InvalidKind,
+            format!("kind must be one of {}", keys.join(", ")),
+        )
+}
+
+impl IndexerInput {
+    /// The checked settings and the secret (`None`: keep the stored one).
+    pub fn check(&self) -> Result<(IndexerSettings, Option<Secret>), api::Error> {
+        const CODE: ErrorCode = ErrorCode::InvalidIndexer;
+        let name = text(CODE, "name", &self.name, MAX_NAME, true)?;
+        let kind = IndexerKind::from_key(self.kind.trim())
+            .ok_or_else(|| kind_error(IndexerKind::ALL.map(IndexerKind::key), &self.kind))?;
+        let base_url = text(CODE, "base_url", &self.base_url, MAX_TEXT, true)?;
+        if check_base_url(&base_url).is_err() {
+            return Err(
+                Invalid::new("base_url", Expected::String, Got::Malformed).error(
+                    CODE,
+                    "base_url must start with http:// or https:// and name a host, with no query",
+                ),
+            );
+        }
+        let api_path = text(
+            CODE,
+            "api_path",
+            self.api_path.as_deref().unwrap_or("/api"),
+            MAX_TEXT,
+            false,
+        )?;
+        let api_path = match api_path.as_str() {
+            "" => "/api".to_string(),
+            p if p.starts_with('/') => p.to_string(),
+            p => format!("/{p}"),
+        };
+        if api_path.contains(['?', '#', ' ']) {
+            return Err(text_error(CODE, "api_path", Got::Malformed, MAX_TEXT));
+        }
+        if self.categories.len() > MAX_CATEGORIES {
+            return Err(Invalid::new("categories", Expected::List, Got::TooLong)
+                .max(MAX_CATEGORIES)
+                .error(CODE, "at most 100 categories"));
+        }
+        let mut categories = Vec::new();
+        for &c in &self.categories {
+            let Ok(c) = u32::try_from(c) else {
+                return Err(
+                    Invalid::new("categories", Expected::Integer, Got::OutOfRange)
+                        .min(0)
+                        .error(CODE, "a category is a whole number of 0 or more"),
+                );
+            };
+            if !categories.contains(&c) {
+                categories.push(c);
+            }
+        }
+        let extra_query = text(
+            CODE,
+            "extra_query",
+            self.extra_query.as_deref().unwrap_or(""),
+            MAX_TEXT,
+            false,
+        )?;
+        let extra_query = extra_query.trim_start_matches(['&', '?']).to_string();
+        if extra_query.contains(['#', ' ']) {
+            return Err(text_error(CODE, "extra_query", Got::Malformed, MAX_TEXT));
+        }
+        let minimum_seeders = match self.minimum_seeders {
+            None => 1,
+            Some(n) => u32::try_from(n).map_err(|_| {
+                Invalid::new("minimum_seeders", Expected::Integer, Got::OutOfRange)
+                    .min(0)
+                    .error(CODE, "minimum_seeders is 0 or more")
+            })?,
+        };
+        let settings = IndexerSettings {
+            name,
+            kind: kind.key().to_string(),
+            base_url: base_url.trim_end_matches('/').to_string(),
+            api_path,
+            categories,
+            extra_query,
+            priority: priority(CODE, self.priority, 25)?,
+            enable_automatic_search: self.enable_automatic_search.unwrap_or(true),
+            enable_interactive_search: self.enable_interactive_search.unwrap_or(true),
+            minimum_seeders,
+        };
+        Ok((settings, secret(CODE, "api_key", self.api_key.as_deref())?))
+    }
+}
+
+impl ClientInput {
+    /// The checked settings and the secret (`None`: keep the stored one).
+    pub fn check(&self) -> Result<(ClientSettings, Option<Secret>), api::Error> {
+        const CODE: ErrorCode = ErrorCode::InvalidDownloadClient;
+        let name = text(CODE, "name", &self.name, MAX_NAME, true)?;
+        let kind = ClientKind::from_key(self.kind.trim())
+            .ok_or_else(|| kind_error(ClientKind::ALL.map(ClientKind::key), &self.kind))?;
+        let host = text(CODE, "host", &self.host, 253, true)?;
+        let host = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_string();
+        if host.contains(['/', ' ', '?', '#', '@']) || host.contains("://") {
+            return Err(
+                Invalid::new("host", Expected::String, Got::Malformed).error(
+                    CODE,
+                    "host is a host name or address, without a scheme or path",
+                ),
+            );
+        }
+        let port = match self.port {
+            None => kind.default_port(),
+            Some(p) => u16::try_from(p).ok().filter(|&p| p > 0).ok_or_else(|| {
+                Invalid::new("port", Expected::Integer, Got::OutOfRange)
+                    .range(1, 65535)
+                    .error(CODE, "port runs from 1 to 65535")
+            })?,
+        };
+        let url_base = text(CODE, "url_base", &self.url_base, MAX_TEXT, false)?;
+        if url_base.contains(['?', '#', ' ']) {
+            return Err(text_error(CODE, "url_base", Got::Malformed, MAX_TEXT));
+        }
+        let username = text(CODE, "username", &self.username, MAX_NAME * 2, false)?;
+        let category = text(
+            CODE,
+            "category",
+            self.category.as_deref().unwrap_or(DEFAULT_CATEGORY),
+            MAX_NAME,
+            false,
+        )?;
+        let category = if category.is_empty() {
+            DEFAULT_CATEGORY.to_string()
+        } else {
+            category
+        };
+        let settings = ClientSettings {
+            name,
+            kind: kind.key().to_string(),
+            host,
+            port,
+            use_tls: self.use_tls,
+            url_base,
+            username,
+            category,
+            priority: priority(CODE, self.priority, 1)?,
+            enabled: self.enabled.unwrap_or(true),
+            remove_completed: self.remove_completed.unwrap_or(true),
+            remove_failed: self.remove_failed.unwrap_or(true),
+        };
+        Ok((settings, secret(CODE, "secret", self.secret.as_deref())?))
+    }
+}
+
+impl MappingSettings {
+    /// The checked, trimmed mapping.
+    pub fn check(&self) -> Result<MappingSettings, api::Error> {
+        const CODE: ErrorCode = ErrorCode::InvalidPathMapping;
+        let host = text(CODE, "host", &self.host, 253, true)?;
+        let remote_path = text(CODE, "remote_path", &self.remote_path, MAX_TEXT, true)?;
+        let local_path = text(CODE, "local_path", &self.local_path, MAX_TEXT, true)?;
+        if !std::path::Path::new(&local_path).is_absolute() {
+            return Err(
+                Invalid::new("local_path", Expected::AbsolutePath, Got::Malformed)
+                    .error(CODE, "local_path must be an absolute path"),
+            );
+        }
+        Ok(MappingSettings {
+            host,
+            remote_path,
+            local_path,
+        })
+    }
+}

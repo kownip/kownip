@@ -36,7 +36,7 @@ itoa = "1"
 percent-encoding = "2"
 postgres = "0.19"
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2", "multipart"] }
 rusqlite = "0.37"
 rustix = { version = "1", features = ["fs", "process"] }
 serde = { version = "1", features = ["derive"] }
@@ -64,6 +64,8 @@ croner = "4.0.3"
 chrono-tz = "0.10.4"
 chrono = "0.4.45"
 iana-time-zone = "0.1.65"
+roxmltree = "0.21.2"
+sha1 = "0.10"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }

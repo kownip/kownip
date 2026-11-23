@@ -1,0 +1,294 @@
+//! Download clients: the programs that fetch a release once moss picked it.
+//!
+//! One trait, [`DownloadClient`], with one adapter per outside client
+//! (SABnzbd, qBittorrent; NZBGet, Transmission, Deluge and the blackholes
+//! later) and, later, the built-in Usenet and torrent engines. The adapters
+//! speak each client's own HTTP API; they are written from the clients'
+//! public API docs, not from their (GPL) source. Design:
+//! `docs/downloaders.md`.
+//!
+//! moss keeps its downloads apart from the user's own by a category (default
+//! `kownip`): [`DownloadClient::items`] lists only items in it.
+
+pub mod paths;
+pub mod qbittorrent;
+pub mod sabnzbd;
+mod torrent_file;
+
+#[cfg(test)]
+mod tests;
+
+use std::time::Duration;
+
+use async_trait::async_trait;
+use thiserror::Error;
+
+use crate::platform::secrets::Secret;
+use crate::release::Protocol;
+
+pub use paths::{map_path, RemotePathMapping};
+pub use torrent_file::{info_hash_of_file, info_hash_of_magnet};
+
+/// The category moss files its downloads under when none is set.
+pub const DEFAULT_CATEGORY: &str = "kownip";
+
+/// How long one call to a client may take.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The kind of a download client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ClientKind {
+    /// SABnzbd, through its HTTP API with an API key.
+    Sabnzbd,
+    /// qBittorrent, through Web API v2 with a user name and password.
+    Qbittorrent,
+}
+
+impl ClientKind {
+    /// Every kind, in the order the admin portal lists them.
+    pub const ALL: [ClientKind; 2] = [ClientKind::Sabnzbd, ClientKind::Qbittorrent];
+
+    /// The stored and API name.
+    pub fn key(self) -> &'static str {
+        match self {
+            ClientKind::Sabnzbd => "sabnzbd",
+            ClientKind::Qbittorrent => "qbittorrent",
+        }
+    }
+
+    /// The kind with the stored name `key`.
+    pub fn from_key(key: &str) -> Option<ClientKind> {
+        ClientKind::ALL.into_iter().find(|k| k.key() == key)
+    }
+
+    /// What it downloads.
+    pub fn protocol(self) -> Protocol {
+        match self {
+            ClientKind::Sabnzbd => Protocol::Usenet,
+            ClientKind::Qbittorrent => Protocol::Torrent,
+        }
+    }
+
+    /// The port the client listens on out of the box.
+    pub fn default_port(self) -> u16 {
+        match self {
+            ClientKind::Sabnzbd => 8080,
+            ClientKind::Qbittorrent => 8080,
+        }
+    }
+}
+
+/// Where a client is and how to sign in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Connection {
+    /// Host name or address (an IPv6 address without brackets is fine).
+    pub host: String,
+    /// TCP port.
+    pub port: u16,
+    /// Whether to use `https`.
+    pub tls: bool,
+    /// A path prefix when the client sits behind a reverse proxy (`/sabnzbd`).
+    pub url_base: String,
+    /// The user name (qBittorrent); empty when not used.
+    pub username: String,
+    /// The API key (SABnzbd) or password (qBittorrent).
+    pub secret: Secret,
+    /// The category moss uses; empty means [`DEFAULT_CATEGORY`].
+    pub category: String,
+}
+
+impl Connection {
+    /// `http(s)://host:port/url_base`, with no trailing slash.
+    pub fn base_url(&self) -> String {
+        let scheme = if self.tls { "https" } else { "http" };
+        let host = self.host.trim();
+        let host = if host.contains(':') && !host.starts_with('[') {
+            format!("[{host}]")
+        } else {
+            host.to_string()
+        };
+        let base = self.url_base.trim().trim_matches('/');
+        if base.is_empty() {
+            format!("{scheme}://{host}:{}", self.port)
+        } else {
+            format!("{scheme}://{host}:{}/{base}", self.port)
+        }
+    }
+
+    /// The category in effect.
+    pub fn category(&self) -> &str {
+        match self.category.trim() {
+            "" => DEFAULT_CATEGORY,
+            c => c,
+        }
+    }
+}
+
+/// What to send to a client.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Grab {
+    /// The release name; SABnzbd names the job after it.
+    pub name: String,
+    /// Where the `.nzb` or `.torrent` comes from.
+    pub source: GrabSource,
+    /// The torrent info hash, lower case, when the indexer gave it. A torrent
+    /// client needs it to find the item again when the source is a URL.
+    pub info_hash: Option<String>,
+}
+
+/// The `.nzb` or `.torrent` to add.
+#[derive(Clone, PartialEq)]
+pub enum GrabSource {
+    /// A link the client fetches itself.
+    Url(String),
+    /// The file, already fetched by moss.
+    File {
+        /// The file name to send (`Name.nzb`).
+        file_name: String,
+        /// Its bytes.
+        bytes: Vec<u8>,
+    },
+    /// A magnet link.
+    Magnet(String),
+}
+
+impl std::fmt::Debug for GrabSource {
+    // Indexer links carry API keys: show only the kind.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            GrabSource::Url(_) => f.write_str("Url([redacted])"),
+            GrabSource::File { file_name, bytes } => {
+                write!(f, "File({file_name:?}, {} bytes)", bytes.len())
+            }
+            GrabSource::Magnet(_) => f.write_str("Magnet([redacted])"),
+        }
+    }
+}
+
+/// What a client reports about itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientStatus {
+    /// The client's version text.
+    pub version: String,
+    /// The folders finished downloads land in, as the client sees them. Map
+    /// them with [`map_path`] before reading.
+    pub output_dirs: Vec<String>,
+}
+
+/// Where an item is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemStatus {
+    /// Waiting in the client's queue.
+    Queued,
+    /// Paused by the user or the client.
+    Paused,
+    /// Downloading, or being checked, repaired or unpacked.
+    Downloading,
+    /// Done; the files are at the output path.
+    Completed,
+    /// Failed for good.
+    Failed,
+    /// Stuck or reporting a problem that may pass.
+    Warning,
+}
+
+/// One item in a client, in moss's category.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DownloadItem {
+    /// The client's id: the SABnzbd `nzo_id` or the torrent info hash.
+    pub id: String,
+    /// The name the client shows.
+    pub title: String,
+    /// The client's category.
+    pub category: String,
+    /// The status.
+    pub status: ItemStatus,
+    /// The total size in bytes, when known.
+    pub total_bytes: Option<u64>,
+    /// The bytes still to fetch, when known.
+    pub remaining_bytes: Option<u64>,
+    /// The client's time-left estimate.
+    pub eta: Option<Duration>,
+    /// The file or folder of the download, as the client sees it.
+    pub output_path: Option<String>,
+    /// The client's message for a failure or warning.
+    pub message: Option<String>,
+    /// A completed torrent that is still seeding.
+    pub seeding: bool,
+}
+
+/// A failed client call.
+#[derive(Debug, Error, Clone, PartialEq)]
+pub enum Error {
+    /// The client could not be reached (connection refused, DNS, TLS,
+    /// timeout).
+    #[error("download client: cannot connect: {0}")]
+    Connect(String),
+    /// The client refused the API key, user name or password.
+    #[error("download client: the credentials were refused")]
+    Auth,
+    /// The client answered with an HTTP error.
+    #[error("download client: HTTP {0}")]
+    Http(u16),
+    /// The client answered something moss could not read.
+    #[error("download client: unexpected answer: {0}")]
+    Answer(String),
+    /// The client read the request and refused it.
+    #[error("download client: refused: {0}")]
+    Refused(String),
+}
+
+impl Error {
+    pub(crate) fn from_reqwest(e: reqwest::Error) -> Error {
+        if let Some(status) = e.status() {
+            return Error::Http(status.as_u16());
+        }
+        if e.is_decode() {
+            return Error::Answer(e.to_string());
+        }
+        // The URL can hold an API key: leave it out of the text.
+        Error::Connect(e.without_url().to_string())
+    }
+}
+
+/// A download client.
+#[async_trait]
+pub trait DownloadClient: Send + Sync {
+    /// The kind of client.
+    fn kind(&self) -> ClientKind;
+
+    /// Checks the connection and the credentials, and reads the version and
+    /// the output folders.
+    async fn test(&self) -> Result<ClientStatus, Error>;
+
+    /// Adds a release in moss's category and returns the client's id for it.
+    async fn add(&self, grab: &Grab) -> Result<String, Error>;
+
+    /// The items in moss's category: queued, active and finished.
+    async fn items(&self) -> Result<Vec<DownloadItem>, Error>;
+
+    /// Removes an item, and its files when `delete_data` is set. Removing an
+    /// item the client no longer has is not an error.
+    async fn remove(&self, id: &str, delete_data: bool) -> Result<(), Error>;
+}
+
+/// The HTTP client the adapters share: a timeout, no proxy surprises.
+pub fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .unwrap_or_default()
+}
+
+/// The adapter for `kind`.
+pub fn build(
+    kind: ClientKind,
+    connection: Connection,
+    http: reqwest::Client,
+) -> Box<dyn DownloadClient> {
+    match kind {
+        ClientKind::Sabnzbd => Box::new(sabnzbd::Sabnzbd::new(connection, http)),
+        ClientKind::Qbittorrent => Box::new(qbittorrent::Qbittorrent::new(connection, http)),
+    }
+}

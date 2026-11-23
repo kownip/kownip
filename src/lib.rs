@@ -22,9 +22,12 @@ pub mod playback;
 pub mod timestamp;
 
 pub mod accounts;
+pub mod acquisition;
 pub mod admin;
 pub mod app;
 pub mod catalog;
+pub mod download;
+pub mod indexer;
 pub mod metadata;
 pub mod naming;
 pub mod release;

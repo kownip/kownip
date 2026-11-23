@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kownip API
-  version: 0.41.0
+  version: 0.42.0
   summary: HTTP API of the kownip media server.
   description: |
     Hand-written contract for kownip. It documents what the code does today,
@@ -1129,6 +1129,561 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/indexers:
+    get:
+      operationId: listIndexers
+      summary: Indexers
+      description: Every Newznab and Torznab indexer, ordered by name. API keys are never shown.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The indexers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Indexer" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createIndexer
+      summary: Add an indexer
+      description: |
+        A field that breaks a rule is `invalid_indexer` (`error.details.field`
+        names it); an unknown `kind` is `invalid_kind`. A name another indexer
+        has (ignoring case) is `indexer_name_taken`. Nothing is fetched: use
+        `testIndexer` to check the feed.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IndexerInput" }
+      responses:
+        "201":
+          description: The new indexer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Indexer" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/IndexerNameTaken"
+  /api/v1/admin/indexers/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getIndexer
+      summary: An indexer
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The indexer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Indexer" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: replaceIndexer
+      summary: Replace an indexer
+      description: |
+        Same checks as `createIndexer`. An `api_key` left out keeps the stored
+        key; an empty one clears it. A change of kind, base URL, API path or key
+        drops the stored caps.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IndexerInput" }
+      responses:
+        "200":
+          description: The changed indexer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Indexer" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/IndexerNameTaken"
+    delete:
+      operationId: deleteIndexer
+      summary: Delete an indexer
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/indexer-tests:
+    post:
+      operationId: testIndexer
+      summary: Test an indexer
+      description: |
+        Asks the indexer for its caps (`t=caps`). The body is an indexer,
+        saved or not; with `id`, a left-out `api_key` uses the saved key, and
+        caps read for the saved indexer as stored are kept on it. An indexer
+        that fails answers 200 with `ok: false`; only a bad body is a 4xx.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IndexerInput" }
+      responses:
+        "200":
+          description: The test result.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IndexerTestResult" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/download-clients:
+    get:
+      operationId: listDownloadClients
+      summary: Download clients
+      description: Every download client, ordered by name. Secrets are never shown.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The download clients.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/DownloadClient" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createDownloadClient
+      summary: Add a download client
+      description: |
+        A field that breaks a rule is `invalid_download_client`
+        (`error.details.field` names it); an unknown `kind` is `invalid_kind`.
+        A name another client has (ignoring case) is
+        `download_client_name_taken`. Nothing is contacted: use
+        `testDownloadClient`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DownloadClientInput" }
+      responses:
+        "201":
+          description: The new client.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloadClient" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/DownloadClientNameTaken"
+  /api/v1/admin/download-clients/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getDownloadClient
+      summary: A download client
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The client.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloadClient" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: replaceDownloadClient
+      summary: Replace a download client
+      description: |
+        Same checks as `createDownloadClient`. A `secret` left out keeps the
+        stored one; an empty one clears it.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DownloadClientInput" }
+      responses:
+        "200":
+          description: The changed client.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloadClient" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/DownloadClientNameTaken"
+    delete:
+      operationId: deleteDownloadClient
+      summary: Delete a download client
+      description: Removes the client from moss; nothing is removed from the client.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/download-clients/{id}/items:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: listDownloadClientItems
+      summary: A download client's items
+      description: |
+        The items in the client's category (queued, active and finished),
+        read live from the client. A client that fails is `download_client_error`
+        (502) with `error.details.reason` one of `connect`, `auth`, `http`,
+        `bad_answer`, `refused`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The items.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/DownloadItem" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/DownloadClientError"
+  /api/v1/admin/download-client-tests:
+    post:
+      operationId: testDownloadClient
+      summary: Test a download client
+      description: |
+        Signs in, reads the version and the folders finished downloads land
+        in, maps each through the remote path mappings and checks that moss
+        can read it. A qBittorrent client gets moss's category if it lacks
+        it. With `id`, a left-out `secret` uses the saved one. A client that
+        fails answers 200 with `ok: false`; only a bad body is a 4xx.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DownloadClientInput" }
+      responses:
+        "200":
+          description: The test result.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloadClientTestResult" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/remote-path-mappings:
+    get:
+      operationId: listRemotePathMappings
+      summary: Remote path mappings
+      description: Every mapping, ordered by host and remote folder.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The mappings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/RemotePathMapping" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createRemotePathMapping
+      summary: Add a remote path mapping
+      description: |
+        A field that breaks a rule is `invalid_path_mapping`
+        (`error.details.field` names it). A mapping for the same host (ignoring
+        case) and remote folder (ignoring a trailing separator) is
+        `path_mapping_taken`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RemotePathMappingInput" }
+      responses:
+        "201":
+          description: The new mapping.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RemotePathMapping" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/PathMappingTaken"
+  /api/v1/admin/remote-path-mappings/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      operationId: replaceRemotePathMapping
+      summary: Replace a remote path mapping
+      description: Same checks as `createRemotePathMapping`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RemotePathMappingInput" }
+      responses:
+        "200":
+          description: The changed mapping.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RemotePathMapping" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/PathMappingTaken"
+    delete:
+      operationId: deleteRemotePathMapping
+      summary: Delete a remote path mapping
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/release-searches:
+    post:
+      operationId: searchReleases
+      summary: Search the indexers for releases
+      description: |
+        Sends the query to every indexer enabled for interactive search at
+        once, judges each release with the quality profile, the custom formats
+        and the size limits, and ranks the accepted ones. Accepted releases come
+        first, best first; refused ones follow with every reason. A Torznab
+        release under the indexer's minimum seeders is refused with
+        `not_enough_seeders`. Indexers that fail are listed in
+        `indexer_errors`; the search still answers 200. A bad body is
+        `invalid_query` or `invalid_kind` (`error.details.field` names the
+        field); an unknown `profile_id` is `not_found`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReleaseSearchInput" }
+      responses:
+        "200":
+          description: The releases and the indexers that failed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReleaseSearchResult" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/grabs:
+    get:
+      operationId: listGrabs
+      summary: Grabs
+      description: The newest 200 releases sent to a download client, newest first.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The grabs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Grab" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createGrab
+      summary: Send a release to a download client
+      description: |
+        Sends a release (as `searchReleases` listed it) to the enabled client
+        of its protocol with the lowest priority number. moss fetches the
+        `.nzb` or `.torrent` itself and uploads it; a link that redirects to a
+        magnet link is sent as that link. A bad body is `invalid_grab`; no
+        enabled client for the protocol is `no_download_client` (409); a link
+        that fails is `indexer_error` (502); a client that refuses or fails is
+        `download_client_error` (502).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GrabInput" }
+      responses:
+        "201":
+          description: The grab.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Grab" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/NoDownloadClient"
+        "502":
+          $ref: "#/components/responses/GrabFailed"
   /api/v1/admin/transcode/hardware:
     get:
       operationId: getTranscodeHardware
@@ -4918,6 +5473,41 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    IndexerNameTaken:
+      description: Another indexer has that name (`indexer_name_taken`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    DownloadClientNameTaken:
+      description: Another download client has that name (`download_client_name_taken`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    PathMappingTaken:
+      description: Another mapping has that host and remote folder (`path_mapping_taken`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NoDownloadClient:
+      description: No enabled download client takes the release's protocol (`no_download_client`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    GrabFailed:
+      description: |
+        The indexer link failed (`indexer_error`) or the download client
+        refused or failed (`download_client_error`); `error.details.reason`
+        says how.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    DownloadClientError:
+      description: |
+        The download client failed or could not be reached
+        (`download_client_error`); `error.details.reason` says how.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     RoleNameTaken:
       description: Another role has that name (`role_name_taken`).
       content:
@@ -5422,9 +6012,12 @@ components:
         - `invalid_client_name` (400): The client name is too long.
         - `invalid_collection_id` (400): The collection filter is too long.
         - `invalid_cursor` (400): The pagination cursor is malformed.
+        - `invalid_download_client` (400): The download client settings are invalid.
         - `invalid_format` (400): The custom format is invalid.
         - `invalid_genre` (400): The genre filter is too long.
+        - `invalid_grab` (400): The release to grab is invalid.
         - `invalid_id` (400): The id in the body does not match the path.
+        - `invalid_indexer` (400): The indexer settings are invalid.
         - `invalid_items` (400): The import holds too few or too many folders.
         - `invalid_json` (400): The JSON body is malformed or has unknown fields.
         - `invalid_kind` (400): The kind is not one of the allowed values.
@@ -5438,6 +6031,7 @@ components:
         - `invalid_note` (400): The note is too long.
         - `invalid_password` (400): The new password does not meet the rules.
         - `invalid_path` (400): The path is missing or invalid.
+        - `invalid_path_mapping` (400): The remote path mapping is invalid.
         - `invalid_position` (400): The position is out of range.
         - `invalid_preference` (400): The preference value is invalid.
         - `invalid_preferences` (400): The preferences document is invalid.
@@ -5488,17 +6082,21 @@ components:
         - `unknown_preference` (404): No preference has that name.
         - `already_running` (409): The same job is already running.
         - `already_set_up` (409): An administrator already exists.
+        - `download_client_name_taken` (409): Another download client has that name.
         - `format_name_taken` (409): Another custom format has that name.
+        - `indexer_name_taken` (409): Another indexer has that name.
         - `job_inactive` (409): The task's job was canceled or failed.
         - `last_admin` (409): The change would leave no enabled administrator.
         - `library_busy` (409): A scan or metadata refresh holds the library.
         - `library_exists` (409): Another library uses this root path.
+        - `no_download_client` (409): No enabled download client takes the release's protocol.
         - `no_playable_file` (409): The item has no file to play.
         - `not_failed` (409): The task is not failed.
         - `not_in_library` (409): No library holds the title.
         - `not_paused` (409): The job is not paused.
         - `not_probed` (409): The file has not been probed.
         - `not_running` (409): The job is no longer active.
+        - `path_mapping_taken` (409): Another mapping has that host and remote folder.
         - `profile_name_taken` (409): Another profile has that name.
         - `role_name_taken` (409): Another role has that name.
         - `username_taken` (409): Another user has that username.
@@ -5513,6 +6111,8 @@ components:
         - `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.
         - `internal` (500): An internal error; the cause is in the server log.
         - `not_implemented` (501): The feature is not configured on this server.
+        - `download_client_error` (502): The download client failed or could not be reached.
+        - `indexer_error` (502): The indexer failed or could not be reached.
         - `provider_error` (502): No metadata provider answered.
         - `no_providers` (503): No metadata provider is configured.
         - `probe_timeout` (503): Probing the file took too long.
@@ -5526,9 +6126,12 @@ components:
         - invalid_client_name
         - invalid_collection_id
         - invalid_cursor
+        - invalid_download_client
         - invalid_format
         - invalid_genre
+        - invalid_grab
         - invalid_id
+        - invalid_indexer
         - invalid_items
         - invalid_json
         - invalid_kind
@@ -5542,6 +6145,7 @@ components:
         - invalid_note
         - invalid_password
         - invalid_path
+        - invalid_path_mapping
         - invalid_position
         - invalid_preference
         - invalid_preferences
@@ -5592,17 +6196,21 @@ components:
         - unknown_preference
         - already_running
         - already_set_up
+        - download_client_name_taken
         - format_name_taken
+        - indexer_name_taken
         - job_inactive
         - last_admin
         - library_busy
         - library_exists
+        - no_download_client
         - no_playable_file
         - not_failed
         - not_in_library
         - not_paused
         - not_probed
         - not_running
+        - path_mapping_taken
         - profile_name_taken
         - role_name_taken
         - username_taken
@@ -5617,6 +6225,8 @@ components:
         - too_many_attempts
         - internal
         - not_implemented
+        - download_client_error
+        - indexer_error
         - provider_error
         - no_providers
         - probe_timeout
@@ -7576,6 +8186,328 @@ components:
           required: [quality]
           properties:
             quality: { type: string, description: "A quality key. It must be in one of the profile's items. A group name is not accepted." }
+    IndexerInput:
+      type: object
+      description: |
+        An indexer to add, replace or test. Unknown fields are refused.
+      required: [name, kind, base_url]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          description: Test only. A saved indexer whose key is used when `api_key` is left out.
+        name: { type: string, maxLength: 100, description: Unique, ignoring case. }
+        kind: { type: string, enum: [newznab, torznab] }
+        base_url:
+          type: string
+          maxLength: 1000
+          description: "`http://` or `https://`, a host, no query. A Prowlarr feed works (`http://prowlarr:9696/1`)."
+        api_path: { type: string, maxLength: 1000, default: /api }
+        api_key:
+          type: string
+          maxLength: 500
+          writeOnly: true
+          description: Left out on a replace keeps the stored key; empty clears it.
+        categories:
+          type: array
+          maxItems: 100
+          items: { type: integer, minimum: 0 }
+          description: Newznab category numbers searched; empty searches all.
+        extra_query: { type: string, maxLength: 1000, description: "Added to every request (`attrs=poster`)." }
+        priority: { type: integer, minimum: 1, maximum: 50, default: 25 }
+        enable_automatic_search: { type: boolean, default: true }
+        enable_interactive_search: { type: boolean, default: true }
+        minimum_seeders: { type: integer, minimum: 0, default: 1, description: Torznab only. }
+    Indexer:
+      type: object
+      required: [id, name, kind, protocol, base_url, api_path, api_key_set, categories, extra_query,
+                 priority, enable_automatic_search, enable_interactive_search, minimum_seeders,
+                 caps, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [newznab, torznab] }
+        protocol: { type: string, enum: [usenet, torrent] }
+        base_url: { type: string }
+        api_path: { type: string }
+        api_key_set: { type: boolean }
+        categories: { type: array, items: { type: integer } }
+        extra_query: { type: string }
+        priority: { type: integer }
+        enable_automatic_search: { type: boolean }
+        enable_interactive_search: { type: boolean }
+        minimum_seeders: { type: integer }
+        caps:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/IndexerCaps"
+          description: The last caps a test read for this indexer; null before one.
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    IndexerCaps:
+      type: object
+      required: [server_title, limit_max, limit_default, search, tv_search, movie_search, categories]
+      properties:
+        server_title: { type: string, nullable: true }
+        limit_max: { type: integer, nullable: true }
+        limit_default: { type: integer, nullable: true }
+        search: { $ref: "#/components/schemas/IndexerSearchMode" }
+        tv_search: { $ref: "#/components/schemas/IndexerSearchMode" }
+        movie_search: { $ref: "#/components/schemas/IndexerSearchMode" }
+        categories:
+          type: array
+          items: { $ref: "#/components/schemas/IndexerCategory" }
+    IndexerSearchMode:
+      type: object
+      required: [available, params]
+      properties:
+        available: { type: boolean }
+        params:
+          type: array
+          items: { type: string }
+          description: "Lower case: `q`, `season`, `ep`, `imdbid`, `tvdbid`, `tmdbid`, ..."
+    IndexerCategory:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        subcategories:
+          type: array
+          items: { $ref: "#/components/schemas/IndexerCategory" }
+    TestProblem:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [connect, auth, http, bad_answer, refused, too_large, unsupported]
+        message: { type: string }
+    IndexerTestResult:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        caps: { $ref: "#/components/schemas/IndexerCaps" }
+        error: { $ref: "#/components/schemas/TestProblem" }
+    DownloadClientInput:
+      type: object
+      description: A download client to add, replace or test. Unknown fields are refused.
+      required: [name, kind, host]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          description: Test only. A saved client whose secret is used when `secret` is left out.
+        name: { type: string, maxLength: 100, description: Unique, ignoring case. }
+        kind: { type: string, enum: [sabnzbd, qbittorrent] }
+        host: { type: string, maxLength: 253, description: A host name or address; no scheme or path. }
+        port: { type: integer, minimum: 1, maximum: 65535, description: Default 8080. }
+        use_tls: { type: boolean, default: false }
+        url_base: { type: string, maxLength: 1000, description: "A path prefix behind a reverse proxy (`/sabnzbd`)." }
+        username: { type: string, maxLength: 200, description: qBittorrent. }
+        secret:
+          type: string
+          maxLength: 500
+          writeOnly: true
+          description: |
+            The API key (SABnzbd) or password (qBittorrent). Left out on a
+            replace keeps the stored one; empty clears it.
+        category: { type: string, maxLength: 100, default: kownip }
+        priority: { type: integer, minimum: 1, maximum: 50, default: 1 }
+        enabled: { type: boolean, default: true }
+        remove_completed: { type: boolean, default: true }
+        remove_failed: { type: boolean, default: true }
+    DownloadClient:
+      type: object
+      required: [id, name, kind, protocol, host, port, use_tls, url_base, username, secret_set,
+                 category, priority, enabled, remove_completed, remove_failed, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [sabnzbd, qbittorrent] }
+        protocol: { type: string, enum: [usenet, torrent] }
+        host: { type: string }
+        port: { type: integer }
+        use_tls: { type: boolean }
+        url_base: { type: string }
+        username: { type: string }
+        secret_set: { type: boolean }
+        category: { type: string }
+        priority: { type: integer }
+        enabled: { type: boolean }
+        remove_completed: { type: boolean }
+        remove_failed: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    DownloadClientTestResult:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        version: { type: string }
+        output_dirs:
+          type: array
+          items:
+            type: object
+            required: [remote, local, readable]
+            properties:
+              remote: { type: string, description: The folder as the client reports it. }
+              local: { type: string, description: The folder as moss sees it, through the mappings. }
+              readable: { type: boolean, description: Whether moss can list the local folder. }
+        error: { $ref: "#/components/schemas/TestProblem" }
+    DownloadItem:
+      type: object
+      required: [id, title, category, status, total_bytes, remaining_bytes, eta_seconds,
+                 output_path, local_path, message, seeding]
+      properties:
+        id: { type: string, description: The SABnzbd job id or the torrent info hash. }
+        title: { type: string }
+        category: { type: string }
+        status:
+          type: string
+          enum: [queued, paused, downloading, completed, failed, warning]
+        total_bytes: { type: integer, nullable: true }
+        remaining_bytes: { type: integer, nullable: true }
+        eta_seconds: { type: integer, nullable: true }
+        output_path: { type: string, nullable: true, description: As the client sees it. }
+        local_path: { type: string, nullable: true, description: As moss sees it, through the mappings. }
+        message: { type: string, nullable: true }
+        seeding: { type: boolean, description: A completed torrent that is still seeding. }
+    RemotePathMappingInput:
+      type: object
+      required: [host, remote_path, local_path]
+      additionalProperties: false
+      properties:
+        host: { type: string, maxLength: 253, description: The client's host as set on the client. }
+        remote_path: { type: string, maxLength: 1000, description: The folder as the client reports it. }
+        local_path: { type: string, maxLength: 1000, description: The same folder as moss sees it; absolute. }
+    RemotePathMapping:
+      type: object
+      required: [id, host, remote_path, local_path, created_at, updated_at]
+      properties:
+        id: { type: string }
+        host: { type: string }
+        remote_path: { type: string }
+        local_path: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ReleaseSearchInput:
+      type: object
+      required: [kind, profile_id]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum: [movie, episode, text]
+          description: "`movie` and `episode` use the ids the indexer supports, else the title; `text` sends `title` as is."
+        profile_id: { type: string, description: The quality profile that judges the releases. }
+        title: { type: string, maxLength: 300 }
+        year: { type: integer }
+        imdb_id: { type: string, description: "`tt0133093`." }
+        tmdb_id: { type: integer }
+        tvdb_id: { type: integer }
+        season: { type: integer }
+        episode: { type: integer, description: Needs `season`. }
+        runtime_minutes:
+          type: number
+          minimum: 1
+          maximum: 1440
+          description: The runtime of the film or of one episode, for the size limits.
+        anime: { type: boolean, default: false }
+    ReleaseSearchResult:
+      type: object
+      required: [indexers_asked, releases, indexer_errors]
+      properties:
+        indexers_asked: { type: integer }
+        releases:
+          type: array
+          items: { $ref: "#/components/schemas/FoundRelease" }
+        indexer_errors:
+          type: array
+          items:
+            type: object
+            required: [indexer_id, indexer_name, code, message]
+            properties:
+              indexer_id: { type: string }
+              indexer_name: { type: string }
+              code:
+                type: string
+                enum: [connect, auth, http, bad_answer, too_large, unsupported]
+              message: { type: string }
+    FoundRelease:
+      type: object
+      required: [indexer_id, indexer_name, protocol, title, guid, download_url, magnet_url,
+                 info_url, published, age_minutes, size, grabs, seeders, peers, info_hash,
+                 categories, flags, quality, score, accepted, rank, rejections]
+      properties:
+        indexer_id: { type: string }
+        indexer_name: { type: string }
+        protocol: { type: string, enum: [usenet, torrent] }
+        title: { type: string }
+        guid: { type: string }
+        download_url: { type: string, nullable: true }
+        magnet_url: { type: string, nullable: true }
+        info_url: { type: string, nullable: true }
+        published: { type: string, format: date-time, nullable: true }
+        age_minutes: { type: integer, nullable: true, description: Usenet only. }
+        size: { type: integer, nullable: true }
+        grabs: { type: integer, nullable: true }
+        seeders: { type: integer, nullable: true }
+        peers: { type: integer, nullable: true }
+        info_hash: { type: string, nullable: true }
+        categories: { type: array, items: { type: integer } }
+        flags: { type: array, items: { type: string } }
+        quality: { type: string, description: The quality key read from the name. }
+        score: { type: integer, description: The custom format score under the profile. }
+        accepted: { type: boolean }
+        rank: { type: integer, nullable: true, description: 1 is the best accepted release; null when refused. }
+        rejections:
+          type: array
+          items:
+            type: object
+            required: [code, text]
+            properties:
+              code:
+                type: string
+                description: A decision engine code (`quality_not_allowed`, `blocklisted`, ...) or `not_enough_seeders`.
+              text: { type: string }
+    GrabInput:
+      type: object
+      required: [title, protocol]
+      additionalProperties: false
+      properties:
+        indexer_id: { type: string }
+        title: { type: string, maxLength: 500 }
+        guid: { type: string }
+        protocol: { type: string, enum: [usenet, torrent] }
+        download_url: { type: string, description: "http, https or magnet. Needed unless `magnet_url` is set." }
+        magnet_url: { type: string, description: Torrents only. }
+        info_hash: { type: string }
+        size: { type: integer }
+        quality: { type: string }
+    Grab:
+      type: object
+      required: [id, client_id, client_name, client_item_id, protocol, indexer_id, release_title,
+                 guid, info_hash, size, quality, state, message, created_at, updated_at]
+      properties:
+        id: { type: string }
+        client_id: { type: string, nullable: true, description: Null once the client was deleted. }
+        client_name: { type: string }
+        client_item_id: { type: string, description: The SABnzbd job id or the torrent info hash. }
+        protocol: { type: string, enum: [usenet, torrent] }
+        indexer_id: { type: string, nullable: true }
+        release_title: { type: string }
+        guid: { type: string }
+        info_hash: { type: string, nullable: true }
+        size: { type: integer, nullable: true }
+        quality: { type: string, nullable: true }
+        state:
+          type: string
+          enum: [grabbed, downloading, completed, imported, failed, lost]
+        message: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     QualityProfile:
       allOf:
         - $ref: "#/components/schemas/QualityProfileInput"

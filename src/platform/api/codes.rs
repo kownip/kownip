@@ -52,9 +52,12 @@ codes! {
     InvalidClientName = "invalid_client_name", BAD_REQUEST, "The client name is too long.";
     InvalidCollectionId = "invalid_collection_id", BAD_REQUEST, "The collection filter is too long.";
     InvalidCursor = "invalid_cursor", BAD_REQUEST, "The pagination cursor is malformed.";
+    InvalidDownloadClient = "invalid_download_client", BAD_REQUEST, "The download client settings are invalid.";
     InvalidFormat = "invalid_format", BAD_REQUEST, "The custom format is invalid.";
     InvalidGenre = "invalid_genre", BAD_REQUEST, "The genre filter is too long.";
+    InvalidGrab = "invalid_grab", BAD_REQUEST, "The release to grab is invalid.";
     InvalidId = "invalid_id", BAD_REQUEST, "The id in the body does not match the path.";
+    InvalidIndexer = "invalid_indexer", BAD_REQUEST, "The indexer settings are invalid.";
     InvalidItems = "invalid_items", BAD_REQUEST, "The import holds too few or too many folders.";
     InvalidJson = "invalid_json", BAD_REQUEST, "The JSON body is malformed or has unknown fields.";
     InvalidKind = "invalid_kind", BAD_REQUEST, "The kind is not one of the allowed values.";
@@ -68,6 +71,7 @@ codes! {
     InvalidNote = "invalid_note", BAD_REQUEST, "The note is too long.";
     InvalidPassword = "invalid_password", BAD_REQUEST, "The new password does not meet the rules.";
     InvalidPath = "invalid_path", BAD_REQUEST, "The path is missing or invalid.";
+    InvalidPathMapping = "invalid_path_mapping", BAD_REQUEST, "The remote path mapping is invalid.";
     InvalidPosition = "invalid_position", BAD_REQUEST, "The position is out of range.";
     InvalidPreference = "invalid_preference", BAD_REQUEST, "The preference value is invalid.";
     InvalidPreferences = "invalid_preferences", BAD_REQUEST, "The preferences document is invalid.";
@@ -122,17 +126,21 @@ codes! {
     // 409
     AlreadyRunning = "already_running", CONFLICT, "The same job is already running.";
     AlreadySetUp = "already_set_up", CONFLICT, "An administrator already exists.";
+    DownloadClientNameTaken = "download_client_name_taken", CONFLICT, "Another download client has that name.";
     FormatNameTaken = "format_name_taken", CONFLICT, "Another custom format has that name.";
+    IndexerNameTaken = "indexer_name_taken", CONFLICT, "Another indexer has that name.";
     JobInactive = "job_inactive", CONFLICT, "The task's job was canceled or failed.";
     LastAdmin = "last_admin", CONFLICT, "The change would leave no enabled administrator.";
     LibraryBusy = "library_busy", CONFLICT, "A scan or metadata refresh holds the library.";
     LibraryExists = "library_exists", CONFLICT, "Another library uses this root path.";
+    NoDownloadClient = "no_download_client", CONFLICT, "No enabled download client takes the release's protocol.";
     NoPlayableFile = "no_playable_file", CONFLICT, "The item has no file to play.";
     NotFailed = "not_failed", CONFLICT, "The task is not failed.";
     NotInLibrary = "not_in_library", CONFLICT, "No library holds the title.";
     NotPaused = "not_paused", CONFLICT, "The job is not paused.";
     NotProbed = "not_probed", CONFLICT, "The file has not been probed.";
     NotRunning = "not_running", CONFLICT, "The job is no longer active.";
+    PathMappingTaken = "path_mapping_taken", CONFLICT, "Another mapping has that host and remote folder.";
     ProfileNameTaken = "profile_name_taken", CONFLICT, "Another profile has that name.";
     RoleNameTaken = "role_name_taken", CONFLICT, "Another role has that name.";
     UsernameTaken = "username_taken", CONFLICT, "Another user has that username.";
@@ -153,6 +161,8 @@ codes! {
     // 501
     NotImplemented = "not_implemented", NOT_IMPLEMENTED, "The feature is not configured on this server.";
     // 502
+    DownloadClientError = "download_client_error", BAD_GATEWAY, "The download client failed or could not be reached.";
+    IndexerError = "indexer_error", BAD_GATEWAY, "The indexer failed or could not be reached.";
     ProviderError = "provider_error", BAD_GATEWAY, "No metadata provider answered.";
     // 503
     NoProviders = "no_providers", SERVICE_UNAVAILABLE, "No metadata provider is configured.";

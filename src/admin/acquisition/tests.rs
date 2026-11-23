@@ -1,0 +1,934 @@
+use axum::body::Body;
+use http::{Method, Request, StatusCode};
+use http_body_util::BodyExt as _;
+use serde_json::{json, Value};
+use tower::ServiceExt as _;
+
+use super::store::Store;
+use super::*;
+use crate::mock::http::{closed_port, ok, FakeHttp, Seen};
+use crate::platform::db::dbtest;
+use crate::platform::identity::{with_user, User};
+
+const ADMIN: Option<bool> = Some(true);
+
+fn router(db: &crate::platform::db::Db) -> axum::Router {
+    let mut mux = api::Mux::new();
+    Handler::new(
+        Store::new(db.clone()),
+        crate::admin::quality::store::Store::new(db.clone()),
+    )
+    .routes(&mut mux);
+    mux.router()
+}
+
+async fn app() -> (axum::Router, dbtest::TestDb) {
+    let db = dbtest::open_test_db().await;
+    (router(db.db()), db)
+}
+
+async fn call(
+    app: &axum::Router,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+    admin: Option<bool>,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .body(Body::from(body.map(|b| b.to_string()).unwrap_or_default()))
+        .unwrap();
+    if let Some(is_admin) = admin {
+        with_user(
+            request.extensions_mut(),
+            User {
+                id: "u1".into(),
+                username: "u".into(),
+                display_name: "U".into(),
+                is_admin,
+            },
+        );
+    }
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    (status, value)
+}
+
+fn code(body: &Value) -> &str {
+    body["error"]["code"].as_str().unwrap_or("")
+}
+
+fn indexer(name: &str, base_url: &str) -> Value {
+    json!({
+        "name": name,
+        "kind": "newznab",
+        "base_url": base_url,
+        "api_key": "k3y",
+        "categories": [2000, 2040, 2000],
+    })
+}
+
+fn sab(name: &str, port: u16) -> Value {
+    json!({
+        "name": name,
+        "kind": "sabnzbd",
+        "host": "127.0.0.1",
+        "port": port,
+        "secret": "sabkey",
+    })
+}
+
+const CAPS: &str = r#"<caps><limits max="100"/><searching>
+  <search available="yes" supportedParams="q"/>
+  <movie-search available="yes" supportedParams="q,imdbid"/>
+</searching></caps>"#;
+
+fn indexer_responder(seen: &Seen) -> crate::mock::http::Reply {
+    if seen.q("apikey") != "k3y" {
+        return ok(r#"<error code="100" description="Incorrect user credentials"/>"#);
+    }
+    ok(CAPS)
+}
+
+fn sab_responder(seen: &Seen) -> crate::mock::http::Reply {
+    if seen.q("mode") != "version" && seen.q("apikey") != "sabkey" {
+        return ok(r#"{"status": false, "error": "API Key Incorrect"}"#);
+    }
+    match seen.q("mode") {
+        "version" => ok(r#"{"version": "4.5.1"}"#),
+        "get_config" => ok(
+            r#"{"config": {"misc": {"complete_dir": "/downloads/complete"},
+            "categories": [{"name": "kownip", "dir": ""}]}}"#,
+        ),
+        "queue" => ok(r#"{"queue": {"paused": false, "slots": []}}"#),
+        "history" => ok(r#"{"history": {"slots": [
+            {"nzo_id": "n1", "name": "Done", "category": "kownip", "status": "Completed",
+             "bytes": 10, "storage": "/downloads/complete/Done"}]}}"#),
+        _ => ok("{}"),
+    }
+}
+
+#[tokio::test]
+async fn the_routes_need_an_administrator() {
+    let (app, _db) = app().await;
+    for (method, uri) in [
+        (Method::GET, "/api/v1/admin/indexers"),
+        (Method::POST, "/api/v1/admin/indexer-tests"),
+        (Method::GET, "/api/v1/admin/download-clients"),
+        (Method::GET, "/api/v1/admin/download-clients/x/items"),
+        (Method::POST, "/api/v1/admin/download-client-tests"),
+        (Method::DELETE, "/api/v1/admin/remote-path-mappings/x"),
+    ] {
+        let (status, _) = call(&app, method.clone(), uri, None, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {uri}");
+        let (status, _) = call(&app, method.clone(), uri, None, Some(false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {uri}");
+    }
+}
+
+#[tokio::test]
+async fn indexers_are_created_read_changed_and_deleted() {
+    let (app, _db) = app().await;
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexers",
+        Some(indexer("My Indexer", "https://indexer.example/")),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["name"], "My Indexer");
+    assert_eq!(created["base_url"], "https://indexer.example");
+    assert_eq!(created["api_path"], "/api");
+    assert_eq!(created["categories"], json!([2000, 2040]));
+    assert_eq!(created["priority"], 25);
+    assert_eq!(created["enable_automatic_search"], true);
+    assert_eq!(created["minimum_seeders"], 1);
+    assert_eq!(created["protocol"], "usenet");
+    assert_eq!(created["api_key_set"], true);
+    assert_eq!(created["caps"], Value::Null);
+    assert!(created.get("api_key").is_none(), "the key is never shown");
+    assert!(!created.to_string().contains("k3y"));
+
+    let (status, list) = call(&app, Method::GET, "/api/v1/admin/indexers", None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+
+    // A replace without a key keeps the stored key.
+    let mut body = indexer("Renamed", "https://indexer.example");
+    body.as_object_mut().unwrap().remove("api_key");
+    body["kind"] = json!("torznab");
+    body["priority"] = json!(3);
+    let uri = format!("/api/v1/admin/indexers/{id}");
+    let (status, changed) = call(&app, Method::PUT, &uri, Some(body.clone()), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["name"], "Renamed");
+    assert_eq!(changed["protocol"], "torrent");
+    assert_eq!(changed["priority"], 3);
+    assert_eq!(changed["api_key_set"], true);
+
+    // An empty key clears it.
+    body["api_key"] = json!("");
+    let (_, changed) = call(&app, Method::PUT, &uri, Some(body), ADMIN).await;
+    assert_eq!(changed["api_key_set"], false);
+
+    let (status, got) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(got["name"], "Renamed");
+
+    let (status, _) = call(&app, Method::DELETE, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    for method in [Method::GET, Method::DELETE] {
+        let (status, body) = call(&app, method, &uri, None, ADMIN).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(code(&body), "not_found");
+        assert_eq!(body["error"]["details"]["resource"], "indexer");
+    }
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        &uri,
+        Some(indexer("X", "https://x")),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn indexer_refusals() {
+    let (app, _db) = app().await;
+    let post = |body: Value| {
+        let app = app.clone();
+        async move {
+            call(
+                &app,
+                Method::POST,
+                "/api/v1/admin/indexers",
+                Some(body),
+                ADMIN,
+            )
+            .await
+        }
+    };
+    let (status, _) = post(indexer("Taken", "https://a.example")).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, body) = post(indexer(" taken ", "https://b.example")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(code(&body), "indexer_name_taken");
+    assert_eq!(body["error"]["details"]["field"], "name");
+
+    let cases: Vec<(Value, &str, &str)> = vec![
+        (
+            json!({"name": "", "kind": "newznab", "base_url": "https://x"}),
+            "invalid_indexer",
+            "name",
+        ),
+        (
+            json!({"name": "a".repeat(101), "kind": "newznab", "base_url": "https://x"}),
+            "invalid_indexer",
+            "name",
+        ),
+        (
+            json!({"name": "A", "kind": "rss", "base_url": "https://x"}),
+            "invalid_kind",
+            "kind",
+        ),
+        (
+            json!({"name": "A", "base_url": "https://x"}),
+            "invalid_kind",
+            "kind",
+        ),
+        (
+            json!({"name": "A", "kind": "newznab", "base_url": "indexer.example"}),
+            "invalid_indexer",
+            "base_url",
+        ),
+        (
+            json!({"name": "A", "kind": "newznab", "base_url": "https://x/?apikey=1"}),
+            "invalid_indexer",
+            "base_url",
+        ),
+        (
+            json!({"name": "A", "kind": "newznab", "base_url": "https://x", "priority": 0}),
+            "invalid_indexer",
+            "priority",
+        ),
+        (
+            json!({"name": "A", "kind": "newznab", "base_url": "https://x", "priority": 51}),
+            "invalid_indexer",
+            "priority",
+        ),
+        (
+            json!({"name": "A", "kind": "newznab", "base_url": "https://x", "categories": [-1]}),
+            "invalid_indexer",
+            "categories",
+        ),
+        (
+            json!({"name": "A", "kind": "newznab", "base_url": "https://x", "minimum_seeders": -1}),
+            "invalid_indexer",
+            "minimum_seeders",
+        ),
+        (
+            json!({"name": "A", "kind": "newznab", "base_url": "https://x", "api_path": "/api?x"}),
+            "invalid_indexer",
+            "api_path",
+        ),
+    ];
+    for (body, want_code, field) in cases {
+        let (status, answer) = post(body.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+        assert_eq!(code(&answer), want_code, "{body}");
+        assert_eq!(answer["error"]["details"]["field"], field, "{body}");
+    }
+    let (status, answer) =
+        post(json!({"name": "A", "kind": "newznab", "base_url": "https://x", "bogus": 1})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(code(&answer), "invalid_json");
+}
+
+#[tokio::test]
+async fn an_indexer_test_reads_caps_and_keeps_them_for_the_saved_indexer() {
+    let fake = FakeHttp::start(indexer_responder).await;
+    let (app, _db) = app().await;
+
+    // An unsaved indexer.
+    let (status, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexer-tests",
+        Some(indexer("New", &fake.url())),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["ok"], true);
+    assert_eq!(
+        result["caps"]["movie_search"]["params"],
+        json!(["q", "imdbid"])
+    );
+    assert_eq!(fake.seen()[0].q("t"), "caps");
+
+    // A wrong key.
+    let mut wrong = indexer("New", &fake.url());
+    wrong["api_key"] = json!("nope");
+    let (_, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexer-tests",
+        Some(wrong),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(result["ok"], false);
+    assert_eq!(result["error"]["code"], "auth");
+
+    // A saved indexer: the stored key is used and the caps are kept.
+    let (_, created) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexers",
+        Some(indexer("Saved", &fake.url())),
+        ADMIN,
+    )
+    .await;
+    let id = created["id"].as_str().unwrap().to_string();
+    let mut body = indexer("Saved", &fake.url());
+    body.as_object_mut().unwrap().remove("api_key");
+    body["id"] = json!(id);
+    let (_, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexer-tests",
+        Some(body.clone()),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(result["ok"], true, "{result}");
+    let uri = format!("/api/v1/admin/indexers/{id}");
+    let (_, got) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(got["caps"]["limit_max"], 100);
+
+    // Moving the indexer to another server drops the caps.
+    let mut moved = indexer("Saved", "https://elsewhere.example");
+    moved.as_object_mut().unwrap().remove("api_key");
+    let (_, got) = call(&app, Method::PUT, &uri, Some(moved), ADMIN).await;
+    assert_eq!(got["caps"], Value::Null);
+
+    // An unknown saved id.
+    body["id"] = json!("missing");
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexer-tests",
+        Some(body),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_unreachable_indexer_is_a_failed_test() {
+    let port = closed_port().await;
+    let (app, _db) = app().await;
+    let (status, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexer-tests",
+        Some(indexer("Down", &format!("http://127.0.0.1:{port}"))),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["ok"], false);
+    assert_eq!(result["error"]["code"], "connect");
+    assert!(!result.to_string().contains("k3y"), "the key must not leak");
+}
+
+#[tokio::test]
+async fn download_clients_are_created_read_changed_and_deleted() {
+    let (app, _db) = app().await;
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(json!({"name": "SAB", "kind": "sabnzbd", "host": "sab.lan", "secret": "sabkey"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["port"], 8080);
+    assert_eq!(created["category"], "kownip");
+    assert_eq!(created["priority"], 1);
+    assert_eq!(created["enabled"], true);
+    assert_eq!(created["remove_completed"], true);
+    assert_eq!(created["protocol"], "usenet");
+    assert_eq!(created["secret_set"], true);
+    assert!(created.get("secret").is_none());
+    assert!(!created.to_string().contains("sabkey"));
+
+    let uri = format!("/api/v1/admin/download-clients/{id}");
+    let body = json!({"name": "qB", "kind": "qbittorrent", "host": "[::1]", "port": 8081,
+                      "username": "admin", "category": "films", "enabled": false});
+    let (status, changed) = call(&app, Method::PUT, &uri, Some(body), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["host"], "::1");
+    assert_eq!(changed["protocol"], "torrent");
+    assert_eq!(changed["category"], "films");
+    assert_eq!(changed["enabled"], false);
+    assert_eq!(changed["secret_set"], true, "kept");
+
+    let (_, list) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/download-clients",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(list["items"][0]["name"], "qB");
+
+    let (status, _) = call(&app, Method::DELETE, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"]["details"]["resource"], "download client");
+}
+
+#[tokio::test]
+async fn download_client_refusals() {
+    let (app, _db) = app().await;
+    let post = |body: Value| {
+        let app = app.clone();
+        async move {
+            call(
+                &app,
+                Method::POST,
+                "/api/v1/admin/download-clients",
+                Some(body),
+                ADMIN,
+            )
+            .await
+        }
+    };
+    let (status, _) = post(sab("Taken", 8080)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, body) = post(sab("TAKEN", 9090)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(code(&body), "download_client_name_taken");
+
+    let cases: Vec<(Value, &str, &str)> = vec![
+        (
+            json!({"name": "A", "kind": "nzbget", "host": "x"}),
+            "invalid_kind",
+            "kind",
+        ),
+        (
+            json!({"name": "A", "kind": "sabnzbd", "host": ""}),
+            "invalid_download_client",
+            "host",
+        ),
+        (
+            json!({"name": "A", "kind": "sabnzbd", "host": "http://x"}),
+            "invalid_download_client",
+            "host",
+        ),
+        (
+            json!({"name": "A", "kind": "sabnzbd", "host": "x/y"}),
+            "invalid_download_client",
+            "host",
+        ),
+        (
+            json!({"name": "A", "kind": "sabnzbd", "host": "x", "port": 0}),
+            "invalid_download_client",
+            "port",
+        ),
+        (
+            json!({"name": "A", "kind": "sabnzbd", "host": "x", "port": 65536}),
+            "invalid_download_client",
+            "port",
+        ),
+        (
+            json!({"name": "A", "kind": "sabnzbd", "host": "x", "priority": 99}),
+            "invalid_download_client",
+            "priority",
+        ),
+        (
+            json!({"name": "A", "kind": "sabnzbd", "host": "x", "secret": "s".repeat(501)}),
+            "invalid_download_client",
+            "secret",
+        ),
+    ];
+    for (body, want_code, field) in cases {
+        let (status, answer) = post(body.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+        assert_eq!(code(&answer), want_code, "{body}");
+        assert_eq!(answer["error"]["details"]["field"], field, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn a_client_test_maps_the_output_folders() {
+    let fake = FakeHttp::start(sab_responder).await;
+    let (app, _db) = app().await;
+    let local = tempfile::tempdir().unwrap();
+    let local_path = local.path().to_str().unwrap().to_string();
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/remote-path-mappings",
+        Some(json!({"host": "127.0.0.1", "remote_path": "/downloads/complete", "local_path": local_path})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-client-tests",
+        Some(sab("SAB", fake.port)),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["version"], "4.5.1");
+    assert_eq!(
+        result["output_dirs"],
+        json!([{"remote": "/downloads/complete", "local": local_path, "readable": true}])
+    );
+
+    // A saved client: its secret is used when the body has none.
+    let (_, created) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(sab("SAB", fake.port)),
+        ADMIN,
+    )
+    .await;
+    let mut body = sab("SAB", fake.port);
+    body.as_object_mut().unwrap().remove("secret");
+    body["id"] = created["id"].clone();
+    let (_, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-client-tests",
+        Some(body.clone()),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(result["ok"], true, "{result}");
+
+    // Without a saved id the secret is empty: refused.
+    body.as_object_mut().unwrap().remove("id");
+    let (_, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-client-tests",
+        Some(body),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(result["ok"], false);
+    assert_eq!(result["error"]["code"], "auth");
+}
+
+#[tokio::test]
+async fn client_items_show_local_paths_and_failures() {
+    let fake = FakeHttp::start(sab_responder).await;
+    let (app, _db) = app().await;
+    call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/remote-path-mappings",
+        Some(json!({"host": "127.0.0.1", "remote_path": "/downloads/", "local_path": "/mnt/dl"})),
+        ADMIN,
+    )
+    .await;
+    let (_, created) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(sab("SAB", fake.port)),
+        ADMIN,
+    )
+    .await;
+    let id = created["id"].as_str().unwrap();
+    let (status, items) = call(
+        &app,
+        Method::GET,
+        &format!("/api/v1/admin/download-clients/{id}/items"),
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{items}");
+    let item = &items["items"][0];
+    assert_eq!(item["id"], "n1");
+    assert_eq!(item["status"], "completed");
+    assert_eq!(item["output_path"], "/downloads/complete/Done");
+    assert_eq!(item["local_path"], "/mnt/dl/complete/Done");
+
+    let port = closed_port().await;
+    let (_, down) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(sab("Down", port)),
+        ADMIN,
+    )
+    .await;
+    let id = down["id"].as_str().unwrap();
+    let (status, body) = call(
+        &app,
+        Method::GET,
+        &format!("/api/v1/admin/download-clients/{id}/items"),
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(code(&body), "download_client_error");
+    assert_eq!(body["error"]["details"]["reason"], "connect");
+
+    let (status, _) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/download-clients/missing/items",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn remote_path_mappings_are_kept() {
+    let (app, _db) = app().await;
+    let uri = "/api/v1/admin/remote-path-mappings";
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        uri,
+        Some(json!({"host": " SAB.lan ", "remote_path": "/downloads/", "local_path": "/mnt/dl"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["host"], "SAB.lan");
+    let id = created["id"].as_str().unwrap().to_string();
+
+    // The same host (any case) and folder (with or without a slash) is taken.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        uri,
+        Some(json!({"host": "sab.LAN", "remote_path": "/downloads", "local_path": "/elsewhere"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(code(&body), "path_mapping_taken");
+
+    for (body, field) in [
+        (
+            json!({"host": "", "remote_path": "/a", "local_path": "/b"}),
+            "host",
+        ),
+        (
+            json!({"host": "h", "remote_path": "", "local_path": "/b"}),
+            "remote_path",
+        ),
+        (
+            json!({"host": "h", "remote_path": "/a", "local_path": "relative/b"}),
+            "local_path",
+        ),
+    ] {
+        let (status, answer) = call(&app, Method::POST, uri, Some(body.clone()), ADMIN).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(code(&answer), "invalid_path_mapping");
+        assert_eq!(answer["error"]["details"]["field"], field);
+    }
+
+    let item = format!("{uri}/{id}");
+    let (status, changed) = call(
+        &app,
+        Method::PUT,
+        &item,
+        Some(json!({"host": "sab.lan", "remote_path": "/data", "local_path": "/mnt/data"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(changed["remote_path"], "/data");
+    let (_, list) = call(&app, Method::GET, uri, None, ADMIN).await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+
+    let (status, _) = call(&app, Method::DELETE, &item, None, ADMIN).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = call(&app, Method::DELETE, &item, None, ADMIN).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        &item,
+        Some(json!({"host": "h", "remote_path": "/a", "local_path": "/b"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_release_search_shows_every_release_with_its_verdict() {
+    let fake = FakeHttp::start(|seen: &Seen| match seen.q("t") {
+        "caps" => ok(CAPS),
+        _ => ok(r#"<rss><channel>
+            <item><title>The.Movie.2021.1080p.WEB-DL.H.264-GRP</title><guid>g1</guid>
+              <link>https://feed.example/get/1</link>
+              <enclosure url="https://feed.example/get/1" length="4294967296"/></item>
+            <item><title>The.Movie.2021.CAM-GRP</title><guid>g2</guid>
+              <link>https://feed.example/get/2</link></item>
+            </channel></rss>"#),
+    })
+    .await;
+    let (app, db) = app().await;
+    let profile: crate::release::Profile = serde_json::from_value(json!({
+        "name": "HD",
+        "items": [{"qualities": ["webdl-1080p"], "allowed": true}],
+        "cutoff": 0,
+        "upgrade_allowed": false,
+        "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
+    }))
+    .unwrap();
+    crate::admin::quality::store::Store::new(db.db().clone())
+        .create_profile("p1", &profile, Timestamp::now())
+        .await
+        .unwrap();
+    call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexers",
+        Some(indexer("Feed", &fake.url())),
+        ADMIN,
+    )
+    .await;
+
+    let uri = "/api/v1/admin/release-searches";
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        uri,
+        Some(
+            json!({"kind": "movie", "title": "The Movie", "year": 2021, "imdb_id": "tt0133093",
+                    "runtime_minutes": 100, "profile_id": "p1"}),
+        ),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["indexers_asked"], 1);
+    assert_eq!(body["indexer_errors"], json!([]));
+    let releases = body["releases"].as_array().unwrap();
+    assert_eq!(releases.len(), 2);
+    assert_eq!(
+        releases[0]["title"],
+        "The.Movie.2021.1080p.WEB-DL.H.264-GRP"
+    );
+    assert_eq!(releases[0]["accepted"], true);
+    assert_eq!(releases[0]["rank"], 1);
+    assert_eq!(releases[0]["quality"], "webdl-1080p");
+    assert_eq!(releases[0]["protocol"], "usenet");
+    assert_eq!(releases[0]["download_url"], "https://feed.example/get/1");
+    assert_eq!(releases[0]["rejections"], json!([]));
+    assert_eq!(releases[1]["accepted"], false);
+    assert_eq!(releases[1]["rank"], Value::Null);
+    assert_eq!(releases[1]["rejections"][0]["code"], "quality_not_allowed");
+
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        uri,
+        Some(json!({"kind": "movie", "title": "X", "profile_id": "nope"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"]["details"]["resource"], "profile");
+
+    for (body, want_code, field) in [
+        (
+            json!({"kind": "film", "title": "X", "profile_id": "p1"}),
+            "invalid_kind",
+            "kind",
+        ),
+        (
+            json!({"title": "X", "profile_id": "p1"}),
+            "invalid_kind",
+            "kind",
+        ),
+        (
+            json!({"kind": "movie", "title": "X"}),
+            "invalid_query",
+            "profile_id",
+        ),
+        (
+            json!({"kind": "movie", "profile_id": "p1"}),
+            "invalid_query",
+            "title",
+        ),
+        (
+            json!({"kind": "text", "profile_id": "p1"}),
+            "invalid_query",
+            "title",
+        ),
+        (
+            json!({"kind": "movie", "title": "X", "imdb_id": "nm123", "profile_id": "p1"}),
+            "invalid_query",
+            "imdb_id",
+        ),
+        (
+            json!({"kind": "episode", "title": "X", "episode": 2, "profile_id": "p1"}),
+            "invalid_query",
+            "season",
+        ),
+        (
+            json!({"kind": "movie", "title": "X", "runtime_minutes": 0, "profile_id": "p1"}),
+            "invalid_query",
+            "runtime_minutes",
+        ),
+    ] {
+        let (status, answer) = call(&app, Method::POST, uri, Some(body.clone()), ADMIN).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+        assert_eq!(code(&answer), want_code, "{body}");
+        assert_eq!(answer["error"]["details"]["field"], field, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn grabs_are_sent_listed_and_refused() {
+    let fake = FakeHttp::start(|seen: &Seen| match seen.path.as_str() {
+        "/get/1" => ok(r#"<?xml version="1.0"?><nzb></nzb>"#),
+        "/get/broken" => ok("<html>nope</html>"),
+        _ => match seen.q("mode") {
+            "addfile" => ok(r#"{"status": true, "nzo_ids": ["SABnzbd_nzo_9"]}"#),
+            _ => ok("{}"),
+        },
+    })
+    .await;
+    let (app, _db) = app().await;
+    let uri = "/api/v1/admin/grabs";
+    let release = |path: &str| {
+        json!({"indexer_id": "i1", "title": "The.Movie.2021.1080p.WEB-DL-GRP", "guid": "g1",
+               "protocol": "usenet", "download_url": format!("{}{path}", fake.url()),
+               "size": 4294967296u64, "quality": "webdl-1080p"})
+    };
+
+    // No client yet.
+    let (status, body) = call(&app, Method::POST, uri, Some(release("/get/1")), ADMIN).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "no_download_client");
+    assert_eq!(body["error"]["details"]["protocol"], "usenet");
+
+    call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(sab("SAB", fake.port)),
+        ADMIN,
+    )
+    .await;
+    let (status, grab) = call(&app, Method::POST, uri, Some(release("/get/1")), ADMIN).await;
+    assert_eq!(status, StatusCode::CREATED, "{grab}");
+    assert_eq!(grab["client_name"], "SAB");
+    assert_eq!(grab["client_item_id"], "SABnzbd_nzo_9");
+    assert_eq!(grab["state"], "grabbed");
+    assert_eq!(grab["protocol"], "usenet");
+    assert_eq!(grab["size"], 4294967296u64);
+
+    let (status, list) = call(&app, Method::GET, uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["items"][0]["id"], grab["id"]);
+
+    let (status, body) = call(&app, Method::POST, uri, Some(release("/get/broken")), ADMIN).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert_eq!(code(&body), "indexer_error");
+
+    for (body, field) in [
+        (
+            json!({"protocol": "usenet", "download_url": "https://x"}),
+            "title",
+        ),
+        (
+            json!({"title": "X", "protocol": "ftp", "download_url": "https://x"}),
+            "protocol",
+        ),
+        (json!({"title": "X", "protocol": "usenet"}), "download_url"),
+        (
+            json!({"title": "X", "protocol": "usenet", "download_url": "ftp://x"}),
+            "download_url",
+        ),
+        (
+            json!({"title": "X", "protocol": "usenet", "magnet_url": "magnet:?xt=1"}),
+            "magnet_url",
+        ),
+    ] {
+        let (status, answer) = call(&app, Method::POST, uri, Some(body.clone()), ADMIN).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+        assert_eq!(code(&answer), "invalid_grab", "{body}");
+        assert_eq!(answer["error"]["details"]["field"], field, "{body}");
+    }
+}

@@ -1,0 +1,608 @@
+//! The acquisition settings API: indexers, download clients and remote path
+//! mappings, each with a test action. Design: `docs/downloaders.md`.
+//!
+//! Routes (all administrator only):
+//! - `GET`, `POST /api/v1/admin/indexers`; `GET`, `PUT`, `DELETE
+//!   /api/v1/admin/indexers/{id}`.
+//! - `POST /api/v1/admin/indexer-tests`: asks the indexer for its caps.
+//! - `GET`, `POST /api/v1/admin/download-clients`; `GET`, `PUT`, `DELETE
+//!   /api/v1/admin/download-clients/{id}`.
+//! - `GET /api/v1/admin/download-clients/{id}/items`: the client's items in
+//!   moss's category.
+//! - `POST /api/v1/admin/download-client-tests`: version and output folders.
+//! - `GET`, `POST /api/v1/admin/grabs`: the newest grabs; send a release to
+//!   a client (see [`grabs`]).
+//! - `POST /api/v1/admin/release-searches`: search every enabled indexer and
+//!   judge the releases with a quality profile (see [`searches`]).
+//! - `GET`, `POST /api/v1/admin/remote-path-mappings`; `PUT`, `DELETE
+//!   /api/v1/admin/remote-path-mappings/{id}`.
+//!
+//! Secrets are write-only: a response says only whether one is set. A test
+//! that reaches the outside answers 200 with `ok: false` and the reason when
+//! the indexer or client fails; only a bad request body is a 4xx.
+
+mod grabs;
+pub mod model;
+mod searches;
+pub mod store;
+
+use std::sync::Arc;
+
+use axum::extract::Request;
+use axum::response::Response;
+use http::StatusCode;
+use serde::Serialize;
+use serde_json::json;
+
+use self::model::{ClientInput, ClientSettings, IndexerInput, IndexerSettings, MappingSettings};
+use self::store::{Error, Store, Stored, StoredIndexer, StoredMapping};
+use crate::download::{self, map_path, DownloadItem, ItemStatus, RemotePathMapping};
+use crate::indexer::{self, Caps, FetchError};
+use crate::platform::api::{self, ErrorCode, Failure};
+use crate::platform::secrets::Secret;
+use crate::release::Protocol;
+use crate::server::{add, Level};
+use crate::timestamp::Timestamp;
+
+pub(crate) fn protocol_key(p: Protocol) -> &'static str {
+    match p {
+        Protocol::Usenet => "usenet",
+        Protocol::Torrent => "torrent",
+    }
+}
+
+/// An indexer as the routes show it.
+#[derive(Serialize)]
+struct IndexerBody<'a> {
+    id: &'a str,
+    #[serde(flatten)]
+    settings: &'a IndexerSettings,
+    protocol: &'static str,
+    api_key_set: bool,
+    caps: Option<&'a Caps>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+fn indexer_body(s: &StoredIndexer) -> IndexerBody<'_> {
+    IndexerBody {
+        id: &s.row.id,
+        settings: &s.row.settings,
+        protocol: protocol_key(s.row.settings.indexer_kind().protocol()),
+        api_key_set: s.row.secret.is_set(),
+        caps: s.caps.as_ref(),
+        created_at: s.row.created_at,
+        updated_at: s.row.updated_at,
+    }
+}
+
+/// A download client as the routes show it.
+#[derive(Serialize)]
+struct ClientBody<'a> {
+    id: &'a str,
+    #[serde(flatten)]
+    settings: &'a ClientSettings,
+    protocol: &'static str,
+    secret_set: bool,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
+    ClientBody {
+        id: &s.id,
+        settings: &s.settings,
+        protocol: protocol_key(s.settings.client_kind().protocol()),
+        secret_set: s.secret.is_set(),
+        created_at: s.created_at,
+        updated_at: s.updated_at,
+    }
+}
+
+/// A mapping as the routes show it.
+#[derive(Serialize)]
+struct MappingBody<'a> {
+    id: &'a str,
+    #[serde(flatten)]
+    mapping: &'a MappingSettings,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+fn mapping_body(s: &StoredMapping) -> MappingBody<'_> {
+    MappingBody {
+        id: &s.id,
+        mapping: &s.mapping,
+        created_at: s.created_at,
+        updated_at: s.updated_at,
+    }
+}
+
+/// One client item as the items route shows it.
+#[derive(Serialize)]
+struct ItemBody<'a> {
+    id: &'a str,
+    title: &'a str,
+    category: &'a str,
+    status: ItemStatus,
+    total_bytes: Option<u64>,
+    remaining_bytes: Option<u64>,
+    eta_seconds: Option<u64>,
+    output_path: Option<&'a str>,
+    /// The output path as moss sees it, through the mappings.
+    local_path: Option<String>,
+    message: Option<&'a str>,
+    seeding: bool,
+}
+
+/// The failure of an outside call, as a test result shows it.
+#[derive(Serialize)]
+pub(super) struct Problem {
+    /// `connect`, `auth`, `http`, `bad_answer`, `refused`, `too_large` or
+    /// `unsupported`.
+    code: &'static str,
+    message: String,
+}
+
+pub(super) fn client_problem(e: &download::Error) -> Problem {
+    let code = match e {
+        download::Error::Connect(_) => "connect",
+        download::Error::Auth => "auth",
+        download::Error::Http(_) => "http",
+        download::Error::Answer(_) => "bad_answer",
+        download::Error::Refused(_) => "refused",
+    };
+    Problem {
+        code,
+        message: e.to_string(),
+    }
+}
+
+pub(super) fn indexer_problem(e: &FetchError) -> Problem {
+    let code = match e {
+        FetchError::Url(_) => "unsupported",
+        FetchError::Connect(_) => "connect",
+        FetchError::Auth => "auth",
+        FetchError::Http(_) => "http",
+        FetchError::TooLarge => "too_large",
+        FetchError::Parse(_) => "bad_answer",
+    };
+    Problem {
+        code,
+        message: e.to_string(),
+    }
+}
+
+fn map_error(taken: (ErrorCode, &'static str)) -> impl Fn(Error) -> Failure {
+    move |error| {
+        match error {
+        Error::Taken => api::conflict(taken.0, taken.1)
+            .with_details(json!({ "field": if taken.0 == ErrorCode::PathMappingTaken { "remote_path" } else { "name" } }))
+            .into(),
+        other => Failure::internal(other),
+    }
+    }
+}
+
+const INDEXER_TAKEN: (ErrorCode, &str) = (
+    ErrorCode::IndexerNameTaken,
+    "another indexer already has that name",
+);
+const CLIENT_TAKEN: (ErrorCode, &str) = (
+    ErrorCode::DownloadClientNameTaken,
+    "another download client already has that name",
+);
+const MAPPING_TAKEN: (ErrorCode, &str) = (
+    ErrorCode::PathMappingTaken,
+    "another mapping already has that host and remote folder",
+);
+
+/// [`map_error`] for a lookup of `resource` `id`: a miss is a 404.
+fn lookup_error<'a>(
+    resource: &'static str,
+    id: &'a str,
+    taken: (ErrorCode, &'static str),
+) -> impl Fn(Error) -> Failure + 'a {
+    move |error| match error {
+        Error::NotFound => api::not_found(resource, id, format!("{resource} not found")).into(),
+        other => map_error(taken)(other),
+    }
+}
+
+/// Serves the acquisition routes.
+pub struct Handler {
+    store: Store,
+    searcher: crate::acquisition::search::Searcher,
+    grabber: crate::acquisition::grab::Grabber,
+    grab_store: crate::acquisition::grab::GrabStore,
+    indexer_http: reqwest::Client,
+    client_http: reqwest::Client,
+}
+
+impl Handler {
+    /// A handler over `store`, judging releases with the profiles and formats
+    /// in `quality`.
+    pub fn new(store: Store, quality: crate::admin::quality::store::Store) -> Handler {
+        let indexer_http = indexer::client::http_client();
+        let grab_store = crate::acquisition::grab::GrabStore::new(store.db());
+        Handler {
+            grabber: crate::acquisition::grab::Grabber::new(store.clone(), grab_store.clone()),
+            grab_store,
+            searcher: crate::acquisition::search::Searcher::new(
+                store.clone(),
+                quality,
+                indexer_http.clone(),
+            ),
+            store,
+            indexer_http,
+            client_http: download::http_client(),
+        }
+    }
+
+    /// Registers the routes on `mux`.
+    pub fn routes(self, mux: &mut api::Mux) {
+        let handler = Arc::new(self);
+        macro_rules! route {
+            ($pattern:literal, $method:ident) => {{
+                let h = Arc::clone(&handler);
+                add(mux, $pattern, Level::Admin, move |request| {
+                    let h = Arc::clone(&h);
+                    async move { api::finish(h.$method(request).await) }
+                });
+            }};
+        }
+        route!("GET /api/v1/admin/indexers", list_indexers);
+        route!("POST /api/v1/admin/indexers", create_indexer);
+        route!("GET /api/v1/admin/indexers/{id}", get_indexer);
+        route!("PUT /api/v1/admin/indexers/{id}", put_indexer);
+        route!("DELETE /api/v1/admin/indexers/{id}", delete_indexer);
+        route!("POST /api/v1/admin/indexer-tests", test_indexer);
+        route!("GET /api/v1/admin/download-clients", list_clients);
+        route!("POST /api/v1/admin/download-clients", create_client);
+        route!("GET /api/v1/admin/download-clients/{id}", get_client);
+        route!("PUT /api/v1/admin/download-clients/{id}", put_client);
+        route!("DELETE /api/v1/admin/download-clients/{id}", delete_client);
+        route!(
+            "GET /api/v1/admin/download-clients/{id}/items",
+            client_items
+        );
+        route!("POST /api/v1/admin/download-client-tests", test_client);
+        route!("GET /api/v1/admin/remote-path-mappings", list_mappings);
+        route!("POST /api/v1/admin/remote-path-mappings", create_mapping);
+        route!("PUT /api/v1/admin/remote-path-mappings/{id}", put_mapping);
+        route!(
+            "DELETE /api/v1/admin/remote-path-mappings/{id}",
+            delete_mapping
+        );
+        route!("POST /api/v1/admin/release-searches", release_search);
+        route!("GET /api/v1/admin/grabs", list_grabs);
+        route!("POST /api/v1/admin/grabs", create_grab);
+    }
+
+    // --- indexers -----------------------------------------------------
+
+    async fn list_indexers(&self, _request: Request) -> Result<Response, Failure> {
+        let stored = self
+            .store
+            .list_indexers()
+            .await
+            .map_err(map_error(INDEXER_TAKEN))?;
+        let items: Vec<IndexerBody> = stored.iter().map(indexer_body).collect();
+        Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
+    }
+
+    async fn get_indexer(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        let stored = self.store.get_indexer(&id).await.map_err(lookup_error(
+            "indexer",
+            &id,
+            INDEXER_TAKEN,
+        ))?;
+        Ok(api::write_json(StatusCode::OK, &indexer_body(&stored)))
+    }
+
+    async fn create_indexer(&self, request: Request) -> Result<Response, Failure> {
+        let input: IndexerInput = api::decode_json(request).await?;
+        let (settings, secret) = input.check()?;
+        let stored = self
+            .store
+            .create_indexer(
+                &crate::catalog::new_id(),
+                &settings,
+                &secret.unwrap_or_default(),
+                Timestamp::now(),
+            )
+            .await
+            .map_err(map_error(INDEXER_TAKEN))?;
+        Ok(api::write_json(StatusCode::CREATED, &indexer_body(&stored)))
+    }
+
+    async fn put_indexer(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        let input: IndexerInput = api::decode_json(request).await?;
+        let (settings, secret) = input.check()?;
+        let stored = self
+            .store
+            .update_indexer(&id, &settings, secret.as_ref(), Timestamp::now())
+            .await
+            .map_err(lookup_error("indexer", &id, INDEXER_TAKEN))?;
+        Ok(api::write_json(StatusCode::OK, &indexer_body(&stored)))
+    }
+
+    async fn delete_indexer(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        self.store.delete_indexer(&id).await.map_err(lookup_error(
+            "indexer",
+            &id,
+            INDEXER_TAKEN,
+        ))?;
+        Ok(no_content())
+    }
+
+    async fn test_indexer(&self, request: Request) -> Result<Response, Failure> {
+        let input: IndexerInput = api::decode_json(request).await?;
+        let (settings, secret) = input.check()?;
+        let saved = match input.id.as_deref() {
+            Some(id) => Some(self.store.get_indexer(id).await.map_err(lookup_error(
+                "indexer",
+                id,
+                INDEXER_TAKEN,
+            ))?),
+            None => None,
+        };
+        let secret = secret
+            .or_else(|| saved.as_ref().map(|s| s.row.secret.clone()))
+            .unwrap_or_default();
+        match indexer::fetch_caps(&self.indexer_http, &settings.feed(&secret)).await {
+            Ok(caps) => {
+                // Keep the caps when they belong to the saved indexer as it
+                // is stored (same server and key).
+                if let Some(saved) = &saved {
+                    let s = &saved.row.settings;
+                    if s.base_url == settings.base_url
+                        && s.api_path == settings.api_path
+                        && s.kind == settings.kind
+                        && saved.row.secret == secret
+                    {
+                        self.store
+                            .set_caps(&saved.row.id, &caps)
+                            .await
+                            .map_err(map_error(INDEXER_TAKEN))?;
+                    }
+                }
+                Ok(api::write_json(
+                    StatusCode::OK,
+                    &json!({ "ok": true, "caps": caps }),
+                ))
+            }
+            Err(e) => Ok(api::write_json(
+                StatusCode::OK,
+                &json!({ "ok": false, "error": indexer_problem(&e) }),
+            )),
+        }
+    }
+
+    // --- download clients ---------------------------------------------
+
+    async fn list_clients(&self, _request: Request) -> Result<Response, Failure> {
+        let stored = self
+            .store
+            .list_clients()
+            .await
+            .map_err(map_error(CLIENT_TAKEN))?;
+        let items: Vec<ClientBody> = stored.iter().map(client_body).collect();
+        Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
+    }
+
+    async fn get_client(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        let stored = self.store.get_client(&id).await.map_err(lookup_error(
+            "download client",
+            &id,
+            CLIENT_TAKEN,
+        ))?;
+        Ok(api::write_json(StatusCode::OK, &client_body(&stored)))
+    }
+
+    async fn create_client(&self, request: Request) -> Result<Response, Failure> {
+        let input: ClientInput = api::decode_json(request).await?;
+        let (settings, secret) = input.check()?;
+        let stored = self
+            .store
+            .create_client(
+                &crate::catalog::new_id(),
+                &settings,
+                &secret.unwrap_or_default(),
+                Timestamp::now(),
+            )
+            .await
+            .map_err(map_error(CLIENT_TAKEN))?;
+        Ok(api::write_json(StatusCode::CREATED, &client_body(&stored)))
+    }
+
+    async fn put_client(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        let input: ClientInput = api::decode_json(request).await?;
+        let (settings, secret) = input.check()?;
+        let stored = self
+            .store
+            .update_client(&id, &settings, secret.as_ref(), Timestamp::now())
+            .await
+            .map_err(lookup_error("download client", &id, CLIENT_TAKEN))?;
+        Ok(api::write_json(StatusCode::OK, &client_body(&stored)))
+    }
+
+    async fn delete_client(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        self.store.delete_client(&id).await.map_err(lookup_error(
+            "download client",
+            &id,
+            CLIENT_TAKEN,
+        ))?;
+        Ok(no_content())
+    }
+
+    async fn mappings(&self) -> Result<Vec<RemotePathMapping>, Failure> {
+        Ok(self
+            .store
+            .list_mappings()
+            .await
+            .map_err(map_error(MAPPING_TAKEN))?
+            .into_iter()
+            .map(|m| RemotePathMapping {
+                host: m.mapping.host,
+                remote_path: m.mapping.remote_path,
+                local_path: m.mapping.local_path,
+            })
+            .collect())
+    }
+
+    async fn client_items(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        let stored = self.store.get_client(&id).await.map_err(lookup_error(
+            "download client",
+            &id,
+            CLIENT_TAKEN,
+        ))?;
+        let client = download::build(
+            stored.settings.client_kind(),
+            stored.settings.connection(&stored.secret),
+            self.client_http.clone(),
+        );
+        let items: Vec<DownloadItem> = client.items().await.map_err(|e| {
+            let problem = client_problem(&e);
+            Failure::from(
+                api::Error::new(ErrorCode::DownloadClientError, problem.message.clone())
+                    .with_details(json!({ "reason": problem.code })),
+            )
+        })?;
+        let mappings = self.mappings().await?;
+        let host = stored.settings.host.as_str();
+        let body: Vec<ItemBody> = items
+            .iter()
+            .map(|i| ItemBody {
+                id: &i.id,
+                title: &i.title,
+                category: &i.category,
+                status: i.status,
+                total_bytes: i.total_bytes,
+                remaining_bytes: i.remaining_bytes,
+                eta_seconds: i.eta.map(|d| d.as_secs()),
+                output_path: i.output_path.as_deref(),
+                local_path: i
+                    .output_path
+                    .as_deref()
+                    .map(|p| map_path(&mappings, host, p)),
+                message: i.message.as_deref(),
+                seeding: i.seeding,
+            })
+            .collect();
+        Ok(api::write_json(StatusCode::OK, &json!({ "items": body })))
+    }
+
+    async fn test_client(&self, request: Request) -> Result<Response, Failure> {
+        let input: ClientInput = api::decode_json(request).await?;
+        let (settings, secret) = input.check()?;
+        let saved_secret: Option<Secret> = match input.id.as_deref() {
+            Some(id) => Some(
+                self.store
+                    .get_client(id)
+                    .await
+                    .map_err(lookup_error("download client", id, CLIENT_TAKEN))?
+                    .secret,
+            ),
+            None => None,
+        };
+        let secret = secret.or(saved_secret).unwrap_or_default();
+        let client = download::build(
+            settings.client_kind(),
+            settings.connection(&secret),
+            self.client_http.clone(),
+        );
+        let status = match client.test().await {
+            Ok(status) => status,
+            Err(e) => {
+                return Ok(api::write_json(
+                    StatusCode::OK,
+                    &json!({ "ok": false, "error": client_problem(&e) }),
+                ))
+            }
+        };
+        let mappings = self.mappings().await?;
+        let mut dirs = Vec::new();
+        for remote in &status.output_dirs {
+            let local = map_path(&mappings, &settings.host, remote);
+            let readable = readable_dir(&local).await;
+            dirs.push(json!({ "remote": remote, "local": local, "readable": readable }));
+        }
+        Ok(api::write_json(
+            StatusCode::OK,
+            &json!({ "ok": true, "version": status.version, "output_dirs": dirs }),
+        ))
+    }
+
+    // --- remote path mappings -----------------------------------------
+
+    async fn list_mappings(&self, _request: Request) -> Result<Response, Failure> {
+        let stored = self
+            .store
+            .list_mappings()
+            .await
+            .map_err(map_error(MAPPING_TAKEN))?;
+        let items: Vec<MappingBody> = stored.iter().map(mapping_body).collect();
+        Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
+    }
+
+    async fn create_mapping(&self, request: Request) -> Result<Response, Failure> {
+        let input: MappingSettings = api::decode_json(request).await?;
+        let mapping = input.check()?;
+        let stored = self
+            .store
+            .create_mapping(&crate::catalog::new_id(), &mapping, Timestamp::now())
+            .await
+            .map_err(map_error(MAPPING_TAKEN))?;
+        Ok(api::write_json(StatusCode::CREATED, &mapping_body(&stored)))
+    }
+
+    async fn put_mapping(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        let input: MappingSettings = api::decode_json(request).await?;
+        let mapping = input.check()?;
+        let stored = self
+            .store
+            .update_mapping(&id, &mapping, Timestamp::now())
+            .await
+            .map_err(lookup_error("remote path mapping", &id, MAPPING_TAKEN))?;
+        Ok(api::write_json(StatusCode::OK, &mapping_body(&stored)))
+    }
+
+    async fn delete_mapping(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        self.store.delete_mapping(&id).await.map_err(lookup_error(
+            "remote path mapping",
+            &id,
+            MAPPING_TAKEN,
+        ))?;
+        Ok(no_content())
+    }
+}
+
+/// Whether moss can list `path` as a folder.
+async fn readable_dir(path: &str) -> bool {
+    tokio::fs::read_dir(path).await.is_ok()
+}
+
+fn no_content() -> Response {
+    let mut response = Response::new(axum::body::Body::empty());
+    *response.status_mut() = StatusCode::NO_CONTENT;
+    response
+}
+
+fn id_param(request: &Request) -> String {
+    crate::http::path_value(request.extensions(), "id")
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests;

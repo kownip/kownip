@@ -1,0 +1,503 @@
+//! Stored indexers, download clients and remote path mappings.
+//!
+//! Indexers and clients share one layout: a JSON `body` of settings, a
+//! unique lower-case `name_key`, and a `secret` column the API never shows.
+
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use thiserror::Error;
+
+use super::model::{ClientSettings, IndexerSettings, MappingSettings};
+use crate::indexer::Caps;
+use crate::platform::db::{self, Db, Row};
+use crate::platform::secrets::Secret;
+use crate::timestamp::Timestamp;
+
+/// A store error.
+#[derive(Debug, Error)]
+pub enum Error {
+    /// No such row.
+    #[error("acquisition: not found")]
+    NotFound,
+    /// Another row has that name (or, for a mapping, that host and folder).
+    #[error("acquisition: name taken")]
+    Taken,
+    /// The database failed.
+    #[error(transparent)]
+    Db(#[from] db::Error),
+    /// A stored body is not valid JSON for its type.
+    #[error("acquisition: stored row {id}: {message}")]
+    Corrupt {
+        /// The row id.
+        id: String,
+        /// What was wrong.
+        message: String,
+    },
+}
+
+/// A stored row with its settings, secret and times.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stored<T> {
+    /// The id.
+    pub id: String,
+    /// The settings.
+    pub settings: T,
+    /// The API key or password.
+    pub secret: Secret,
+    /// When it was created.
+    pub created_at: Timestamp,
+    /// When it last changed.
+    pub updated_at: Timestamp,
+}
+
+/// An indexer with its last caps answer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredIndexer {
+    /// The row.
+    pub row: Stored<IndexerSettings>,
+    /// The last caps answer, if one was read.
+    pub caps: Option<Caps>,
+}
+
+/// A stored mapping.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredMapping {
+    /// The id.
+    pub id: String,
+    /// The mapping.
+    pub mapping: MappingSettings,
+    /// When it was created.
+    pub created_at: Timestamp,
+    /// When it last changed.
+    pub updated_at: Timestamp,
+}
+
+/// The two tables with the shared layout.
+#[derive(Clone, Copy)]
+enum Table {
+    Indexers,
+    Clients,
+}
+
+impl Table {
+    fn name(self) -> &'static str {
+        match self {
+            Table::Indexers => "indexers",
+            Table::Clients => "download_clients",
+        }
+    }
+}
+
+/// Keeps indexers, download clients and mappings.
+#[derive(Clone)]
+pub struct Store {
+    db: Db,
+}
+
+fn is_unique_violation(err: &db::Error) -> bool {
+    let message = err.to_string().to_lowercase();
+    message.contains("unique") || message.contains("duplicate key")
+}
+
+fn name_key(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
+/// The unique key of a mapping: the lower-case host and the remote folder
+/// without a trailing separator.
+fn match_key(m: &MappingSettings) -> String {
+    let remote = m.remote_path.trim();
+    let trimmed = remote.trim_end_matches(['/', '\\']);
+    let remote = if trimmed.is_empty() { remote } else { trimmed };
+    format!("{}\n{remote}", m.host.trim().to_lowercase())
+}
+
+fn scan<T: DeserializeOwned>(row: &Row) -> Result<Stored<T>, Error> {
+    let id: String = row.get("id")?;
+    let body: String = row.get("body")?;
+    let settings = serde_json::from_str(&body).map_err(|e| Error::Corrupt {
+        id: id.clone(),
+        message: e.to_string(),
+    })?;
+    let secret: String = row.get("secret")?;
+    Ok(Stored {
+        id,
+        settings,
+        secret: Secret::new(secret),
+        created_at: Timestamp(row.get("created_at")?),
+        updated_at: Timestamp(row.get("updated_at")?),
+    })
+}
+
+fn scan_indexer(row: &Row) -> Result<StoredIndexer, Error> {
+    let stored = scan(row)?;
+    let caps: Option<String> = row.get("caps")?;
+    // Caps that no longer read (an older layout) count as never read.
+    let caps = caps.and_then(|c| serde_json::from_str(&c).ok());
+    Ok(StoredIndexer { row: stored, caps })
+}
+
+fn scan_mapping(row: &Row) -> Result<StoredMapping, Error> {
+    Ok(StoredMapping {
+        id: row.get("id")?,
+        mapping: MappingSettings {
+            host: row.get("host")?,
+            remote_path: row.get("remote_path")?,
+            local_path: row.get("local_path")?,
+        },
+        created_at: Timestamp(row.get("created_at")?),
+        updated_at: Timestamp(row.get("updated_at")?),
+    })
+}
+
+impl Store {
+    /// A store over `db`.
+    pub fn new(db: Db) -> Store {
+        Store { db }
+    }
+
+    /// The database, for stores that sit beside this one.
+    pub fn db(&self) -> Db {
+        self.db.clone()
+    }
+
+    async fn rows(&self, table: Table, extra: &str) -> Result<Vec<Row>, Error> {
+        let sql = format!(
+            "SELECT id, body, secret, created_at, updated_at{extra} FROM {} ORDER BY name_key, id",
+            table.name()
+        );
+        Ok(self.db.query(&sql).fetch_all(&self.db).await?)
+    }
+
+    async fn row(&self, table: Table, extra: &str, id: &str) -> Result<Row, Error> {
+        let sql = format!(
+            "SELECT id, body, secret, created_at, updated_at{extra} FROM {} WHERE id = ?",
+            table.name()
+        );
+        self.db
+            .query(&sql)
+            .bind(id)
+            .fetch_optional(&self.db)
+            .await?
+            .ok_or(Error::NotFound)
+    }
+
+    async fn insert<T: Serialize>(
+        &self,
+        table: Table,
+        id: &str,
+        name: &str,
+        settings: &T,
+        secret: &Secret,
+        now: Timestamp,
+    ) -> Result<(), Error> {
+        let body = serde_json::to_string(settings).expect("settings are JSON");
+        let sql = format!(
+            "INSERT INTO {} (id, name_key, body, secret, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            table.name()
+        );
+        let result = self
+            .db
+            .query(&sql)
+            .bind(id)
+            .bind(name_key(name))
+            .bind(body)
+            .bind(secret.reveal())
+            .bind(now.0)
+            .bind(now.0)
+            .execute(&self.db)
+            .await;
+        match result {
+            Err(e) if is_unique_violation(&e) => Err(Error::Taken),
+            Err(e) => Err(Error::Db(e)),
+            Ok(_) => Ok(()),
+        }
+    }
+
+    /// Replaces the settings; the secret too when `secret` is `Some`.
+    #[allow(clippy::too_many_arguments)]
+    async fn update<T: Serialize>(
+        &self,
+        table: Table,
+        id: &str,
+        name: &str,
+        settings: &T,
+        secret: Option<&Secret>,
+        clear_caps: bool,
+        now: Timestamp,
+    ) -> Result<(), Error> {
+        let body = serde_json::to_string(settings).expect("settings are JSON");
+        let caps = if clear_caps { ", caps = NULL" } else { "" };
+        let result = match secret {
+            Some(secret) => {
+                let sql = format!(
+                    "UPDATE {} SET name_key = ?, body = ?, secret = ?, updated_at = ?{caps} WHERE id = ?",
+                    table.name()
+                );
+                self.db
+                    .query(&sql)
+                    .bind(name_key(name))
+                    .bind(body)
+                    .bind(secret.reveal())
+                    .bind(now.0)
+                    .bind(id)
+                    .execute(&self.db)
+                    .await
+            }
+            None => {
+                let sql = format!(
+                    "UPDATE {} SET name_key = ?, body = ?, updated_at = ?{caps} WHERE id = ?",
+                    table.name()
+                );
+                self.db
+                    .query(&sql)
+                    .bind(name_key(name))
+                    .bind(body)
+                    .bind(now.0)
+                    .bind(id)
+                    .execute(&self.db)
+                    .await
+            }
+        };
+        match result {
+            Err(e) if is_unique_violation(&e) => Err(Error::Taken),
+            Err(e) => Err(Error::Db(e)),
+            Ok(0) => Err(Error::NotFound),
+            Ok(_) => Ok(()),
+        }
+    }
+
+    async fn delete(&self, table: Table, id: &str) -> Result<(), Error> {
+        let sql = format!("DELETE FROM {} WHERE id = ?", table.name());
+        match self.db.query(&sql).bind(id).execute(&self.db).await? {
+            0 => Err(Error::NotFound),
+            _ => Ok(()),
+        }
+    }
+
+    // --- indexers -----------------------------------------------------
+
+    /// Every indexer, ordered by name.
+    pub async fn list_indexers(&self) -> Result<Vec<StoredIndexer>, Error> {
+        let rows = self.rows(Table::Indexers, ", caps").await?;
+        rows.iter().map(scan_indexer).collect()
+    }
+
+    /// One indexer.
+    pub async fn get_indexer(&self, id: &str) -> Result<StoredIndexer, Error> {
+        scan_indexer(&self.row(Table::Indexers, ", caps", id).await?)
+    }
+
+    /// Adds an indexer.
+    pub async fn create_indexer(
+        &self,
+        id: &str,
+        settings: &IndexerSettings,
+        secret: &Secret,
+        now: Timestamp,
+    ) -> Result<StoredIndexer, Error> {
+        self.insert(Table::Indexers, id, &settings.name, settings, secret, now)
+            .await?;
+        self.get_indexer(id).await
+    }
+
+    /// Replaces an indexer's settings, and its key when `secret` is `Some`.
+    /// A change of base URL, API path or key drops the stored caps: they
+    /// may belong to another server.
+    pub async fn update_indexer(
+        &self,
+        id: &str,
+        settings: &IndexerSettings,
+        secret: Option<&Secret>,
+        now: Timestamp,
+    ) -> Result<StoredIndexer, Error> {
+        let old = self.get_indexer(id).await?;
+        let moved = old.row.settings.base_url != settings.base_url
+            || old.row.settings.api_path != settings.api_path
+            || old.row.settings.kind != settings.kind
+            || secret.is_some_and(|s| *s != old.row.secret);
+        self.update(
+            Table::Indexers,
+            id,
+            &settings.name,
+            settings,
+            secret,
+            moved,
+            now,
+        )
+        .await?;
+        self.get_indexer(id).await
+    }
+
+    /// Stores the caps an indexer answered.
+    pub async fn set_caps(&self, id: &str, caps: &Caps) -> Result<(), Error> {
+        let caps = serde_json::to_string(caps).expect("caps are JSON");
+        self.db
+            .query("UPDATE indexers SET caps = ? WHERE id = ?")
+            .bind(caps)
+            .bind(id)
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// Removes an indexer.
+    pub async fn delete_indexer(&self, id: &str) -> Result<(), Error> {
+        self.delete(Table::Indexers, id).await
+    }
+
+    // --- download clients ---------------------------------------------
+
+    /// Every download client, ordered by name.
+    pub async fn list_clients(&self) -> Result<Vec<Stored<ClientSettings>>, Error> {
+        let rows = self.rows(Table::Clients, "").await?;
+        rows.iter().map(scan).collect()
+    }
+
+    /// One download client.
+    pub async fn get_client(&self, id: &str) -> Result<Stored<ClientSettings>, Error> {
+        scan(&self.row(Table::Clients, "", id).await?)
+    }
+
+    /// Adds a download client.
+    pub async fn create_client(
+        &self,
+        id: &str,
+        settings: &ClientSettings,
+        secret: &Secret,
+        now: Timestamp,
+    ) -> Result<Stored<ClientSettings>, Error> {
+        self.insert(Table::Clients, id, &settings.name, settings, secret, now)
+            .await?;
+        self.get_client(id).await
+    }
+
+    /// Replaces a client's settings, and its secret when `secret` is `Some`.
+    pub async fn update_client(
+        &self,
+        id: &str,
+        settings: &ClientSettings,
+        secret: Option<&Secret>,
+        now: Timestamp,
+    ) -> Result<Stored<ClientSettings>, Error> {
+        self.update(
+            Table::Clients,
+            id,
+            &settings.name,
+            settings,
+            secret,
+            false,
+            now,
+        )
+        .await?;
+        self.get_client(id).await
+    }
+
+    /// Removes a download client.
+    pub async fn delete_client(&self, id: &str) -> Result<(), Error> {
+        self.delete(Table::Clients, id).await
+    }
+
+    // --- remote path mappings -----------------------------------------
+
+    /// Every mapping, ordered by host and remote folder.
+    pub async fn list_mappings(&self) -> Result<Vec<StoredMapping>, Error> {
+        let rows = self
+            .db
+            .query(
+                "SELECT id, host, remote_path, local_path, created_at, updated_at \
+                 FROM remote_path_mappings ORDER BY match_key, id",
+            )
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter().map(scan_mapping).collect()
+    }
+
+    /// One mapping.
+    pub async fn get_mapping(&self, id: &str) -> Result<StoredMapping, Error> {
+        let row = self
+            .db
+            .query(
+                "SELECT id, host, remote_path, local_path, created_at, updated_at \
+                 FROM remote_path_mappings WHERE id = ?",
+            )
+            .bind(id)
+            .fetch_optional(&self.db)
+            .await?
+            .ok_or(Error::NotFound)?;
+        scan_mapping(&row)
+    }
+
+    /// Adds a mapping.
+    pub async fn create_mapping(
+        &self,
+        id: &str,
+        mapping: &MappingSettings,
+        now: Timestamp,
+    ) -> Result<StoredMapping, Error> {
+        let result = self
+            .db
+            .query(
+                "INSERT INTO remote_path_mappings \
+                 (id, match_key, host, remote_path, local_path, created_at, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(match_key(mapping))
+            .bind(mapping.host.as_str())
+            .bind(mapping.remote_path.as_str())
+            .bind(mapping.local_path.as_str())
+            .bind(now.0)
+            .bind(now.0)
+            .execute(&self.db)
+            .await;
+        match result {
+            Err(e) if is_unique_violation(&e) => Err(Error::Taken),
+            Err(e) => Err(Error::Db(e)),
+            Ok(_) => self.get_mapping(id).await,
+        }
+    }
+
+    /// Replaces a mapping.
+    pub async fn update_mapping(
+        &self,
+        id: &str,
+        mapping: &MappingSettings,
+        now: Timestamp,
+    ) -> Result<StoredMapping, Error> {
+        let result = self
+            .db
+            .query(
+                "UPDATE remote_path_mappings SET match_key = ?, host = ?, remote_path = ?, \
+                 local_path = ?, updated_at = ? WHERE id = ?",
+            )
+            .bind(match_key(mapping))
+            .bind(mapping.host.as_str())
+            .bind(mapping.remote_path.as_str())
+            .bind(mapping.local_path.as_str())
+            .bind(now.0)
+            .bind(id)
+            .execute(&self.db)
+            .await;
+        match result {
+            Err(e) if is_unique_violation(&e) => Err(Error::Taken),
+            Err(e) => Err(Error::Db(e)),
+            Ok(0) => Err(Error::NotFound),
+            Ok(_) => self.get_mapping(id).await,
+        }
+    }
+
+    /// Removes a mapping.
+    pub async fn delete_mapping(&self, id: &str) -> Result<(), Error> {
+        let n = self
+            .db
+            .query("DELETE FROM remote_path_mappings WHERE id = ?")
+            .bind(id)
+            .execute(&self.db)
+            .await?;
+        match n {
+            0 => Err(Error::NotFound),
+            _ => Ok(()),
+        }
+    }
+}
