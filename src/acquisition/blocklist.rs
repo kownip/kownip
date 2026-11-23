@@ -1,0 +1,133 @@
+//! The blocklist: releases that failed and must not be grabbed again.
+
+use crate::platform::db::{self, Db, Row};
+use crate::release::{Blocked, Protocol};
+use crate::timestamp::Timestamp;
+
+use super::grab::protocol_key;
+
+/// One entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockEntry {
+    /// The id.
+    pub id: String,
+    /// The release name.
+    pub release_title: String,
+    /// The torrent info hash.
+    pub info_hash: Option<String>,
+    /// `usenet` or `torrent`.
+    pub protocol: String,
+    /// The indexer that listed it.
+    pub indexer_id: Option<String>,
+    /// The grab that failed; `None` for an entry added by hand.
+    pub grab_id: Option<String>,
+    /// Why it is blocked.
+    pub reason: String,
+    /// When it was added.
+    pub created_at: Timestamp,
+}
+
+impl BlockEntry {
+    /// The entry as the decision engine takes it.
+    pub fn blocked(&self) -> Blocked {
+        Blocked {
+            title: self.release_title.clone(),
+            info_hash: self.info_hash.clone(),
+        }
+    }
+}
+
+/// Keeps the blocklist.
+#[derive(Clone)]
+pub struct Blocklist {
+    db: Db,
+}
+
+fn scan(row: &Row) -> Result<BlockEntry, db::Error> {
+    Ok(BlockEntry {
+        id: row.get("id")?,
+        release_title: row.get("release_title")?,
+        info_hash: row.get("info_hash")?,
+        protocol: row.get("protocol")?,
+        indexer_id: row.get("indexer_id")?,
+        grab_id: row.get("grab_id")?,
+        reason: row.get("reason")?,
+        created_at: Timestamp(row.get("created_at")?),
+    })
+}
+
+impl Blocklist {
+    /// A blocklist over `db`.
+    pub fn new(db: Db) -> Blocklist {
+        Blocklist { db }
+    }
+
+    /// Adds an entry and returns it.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn add(
+        &self,
+        release_title: &str,
+        info_hash: Option<&str>,
+        protocol: Protocol,
+        indexer_id: Option<&str>,
+        grab_id: Option<&str>,
+        reason: &str,
+        now: Timestamp,
+    ) -> Result<BlockEntry, db::Error> {
+        let entry = BlockEntry {
+            id: crate::catalog::new_id(),
+            release_title: release_title.to_string(),
+            info_hash: info_hash.map(str::to_ascii_lowercase),
+            protocol: protocol_key(protocol).to_string(),
+            indexer_id: indexer_id.map(str::to_string),
+            grab_id: grab_id.map(str::to_string),
+            reason: reason.to_string(),
+            created_at: now,
+        };
+        self.db
+            .query(
+                "INSERT INTO blocklist (id, release_title, info_hash, protocol, indexer_id, \
+                 grab_id, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(entry.id.as_str())
+            .bind(entry.release_title.as_str())
+            .bind(entry.info_hash.clone())
+            .bind(entry.protocol.as_str())
+            .bind(entry.indexer_id.clone())
+            .bind(entry.grab_id.clone())
+            .bind(entry.reason.as_str())
+            .bind(now.0)
+            .execute(&self.db)
+            .await?;
+        Ok(entry)
+    }
+
+    /// Every entry, newest first.
+    pub async fn list(&self) -> Result<Vec<BlockEntry>, db::Error> {
+        let rows = self
+            .db
+            .query(
+                "SELECT id, release_title, info_hash, protocol, indexer_id, grab_id, reason, \
+                 created_at FROM blocklist ORDER BY created_at DESC, id",
+            )
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter().map(scan).collect()
+    }
+
+    /// Every entry as the decision engine takes them.
+    pub async fn blocked(&self) -> Result<Vec<Blocked>, db::Error> {
+        Ok(self.list().await?.iter().map(BlockEntry::blocked).collect())
+    }
+
+    /// Removes an entry; `false` when there was none.
+    pub async fn remove(&self, id: &str) -> Result<bool, db::Error> {
+        let n = self
+            .db
+            .query("DELETE FROM blocklist WHERE id = ?")
+            .bind(id)
+            .execute(&self.db)
+            .await?;
+        Ok(n > 0)
+    }
+}

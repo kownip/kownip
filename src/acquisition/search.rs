@@ -33,7 +33,8 @@ pub struct SearchInput {
     /// An administrator started it: indexers enabled for interactive search
     /// are asked; otherwise those enabled for automatic search.
     pub interactive: bool,
-    /// Releases that failed before for this title.
+    /// Releases that failed before, beyond the stored blocklist (which is
+    /// always applied).
     pub blocklist: Vec<Blocked>,
 }
 
@@ -113,6 +114,7 @@ pub enum Error {
 pub struct Searcher {
     indexers: IndexerStore,
     quality: QualityStore,
+    blocklist: super::blocklist::Blocklist,
     http: reqwest::Client,
 }
 
@@ -126,6 +128,7 @@ impl Searcher {
     /// A searcher over the stores, fetching with `http`.
     pub fn new(indexers: IndexerStore, quality: QualityStore, http: reqwest::Client) -> Searcher {
         Searcher {
+            blocklist: super::blocklist::Blocklist::new(indexers.db()),
             indexers,
             quality,
             http,
@@ -184,6 +187,13 @@ impl Searcher {
                 )
             })
             .collect();
+        let mut blocked = input.blocklist.clone();
+        blocked.extend(
+            self.blocklist
+                .blocked()
+                .await
+                .map_err(|e| Error::Store(e.to_string()))?,
+        );
         let format_set = FormatSet::new(formats.iter().map(|f| (f.id.as_str(), &f.format)));
         let terms = TermSet::default();
         let ctx = Context {
@@ -192,7 +202,7 @@ impl Searcher {
             terms: &terms,
             limits: &limits,
             runtime_minutes: input.runtime_minutes,
-            blocklist: &input.blocklist,
+            blocklist: &blocked,
             held: None,
             propers: Propers::default(),
             preferred_protocol: None,

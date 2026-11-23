@@ -12,6 +12,7 @@
 //! - `POST /api/v1/admin/download-client-tests`: version and output folders.
 //! - `GET`, `POST /api/v1/admin/grabs`: the newest grabs; send a release to
 //!   a client (see [`grabs`]).
+//! - `GET /api/v1/admin/blocklist`, `DELETE /api/v1/admin/blocklist/{id}`.
 //! - `POST /api/v1/admin/release-searches`: search every enabled indexer and
 //!   judge the releases with a quality profile (see [`searches`]).
 //! - `GET`, `POST /api/v1/admin/remote-path-mappings`; `PUT`, `DELETE
@@ -21,6 +22,7 @@
 //! that reaches the outside answers 200 with `ok: false` and the reason when
 //! the indexer or client fails; only a bad request body is a 4xx.
 
+mod blocked;
 mod grabs;
 pub mod model;
 mod searches;
@@ -215,6 +217,7 @@ pub struct Handler {
     searcher: crate::acquisition::search::Searcher,
     grabber: crate::acquisition::grab::Grabber,
     grab_store: crate::acquisition::grab::GrabStore,
+    blocklist: crate::acquisition::blocklist::Blocklist,
     indexer_http: reqwest::Client,
     client_http: reqwest::Client,
 }
@@ -228,6 +231,7 @@ impl Handler {
         Handler {
             grabber: crate::acquisition::grab::Grabber::new(store.clone(), grab_store.clone()),
             grab_store,
+            blocklist: crate::acquisition::blocklist::Blocklist::new(store.db()),
             searcher: crate::acquisition::search::Searcher::new(
                 store.clone(),
                 quality,
@@ -277,6 +281,8 @@ impl Handler {
         route!("POST /api/v1/admin/release-searches", release_search);
         route!("GET /api/v1/admin/grabs", list_grabs);
         route!("POST /api/v1/admin/grabs", create_grab);
+        route!("GET /api/v1/admin/blocklist", list_blocklist);
+        route!("DELETE /api/v1/admin/blocklist/{id}", delete_blocked);
     }
 
     // --- indexers -----------------------------------------------------
@@ -592,13 +598,13 @@ async fn readable_dir(path: &str) -> bool {
     tokio::fs::read_dir(path).await.is_ok()
 }
 
-fn no_content() -> Response {
+pub(super) fn no_content() -> Response {
     let mut response = Response::new(axum::body::Body::empty());
     *response.status_mut() = StatusCode::NO_CONTENT;
     response
 }
 
-fn id_param(request: &Request) -> String {
+pub(super) fn id_param(request: &Request) -> String {
     crate::http::path_value(request.extensions(), "id")
         .unwrap_or_default()
         .to_string()

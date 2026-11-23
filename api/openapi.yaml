@@ -1684,6 +1684,242 @@ paths:
           $ref: "#/components/responses/NoDownloadClient"
         "502":
           $ref: "#/components/responses/GrabFailed"
+  /api/v1/admin/blocklist:
+    get:
+      operationId: listBlocklist
+      summary: The blocklist
+      description: |
+        Releases that failed and are refused by every search, newest first. A
+        torrent is matched by info hash when it has one, anything else by name.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/BlocklistEntry" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/blocklist/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      operationId: deleteBlocklistEntry
+      summary: Remove a blocklist entry
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Removed; the release may be grabbed again.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/requests:
+    post:
+      operationId: createRequest
+      summary: Ask for a film or episodes
+      description: |
+        Asks for a film (`metadata_id` of a film) or for episodes of one season
+        of a series (`metadata_id` of a series, `season`, and `episodes`; no
+        `episodes` asks for the whole season). An administrator's request is
+        approved at once and searched before this answers (`state` is then
+        `grabbed` or `wanted` with a `reason`); another user's waits as
+        `pending`. `profile_id` defaults to the first quality profile by
+        name. A bad body or unknown title, library or profile is
+        `invalid_request` (`error.details.field` names it).
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TitleRequestInput" }
+      responses:
+        "201":
+          description: The request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TitleRequest" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    get:
+      operationId: listRequests
+      summary: My requests
+      description: The caller's requests, newest first. An administrator may pass `all=true` for everyone's.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: all
+          in: query
+          required: false
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: The requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/TitleRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /api/v1/requests/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getRequest
+      summary: A request
+      description: A user sees only their own requests; others are `not_found`.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TitleRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: cancelRequest
+      summary: Cancel a request
+      description: |
+        Cancels an open request (`pending`, `wanted` or `grabbed`). An open
+        download is left in its client. A closed request is `request_state`.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The cancelled request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TitleRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/RequestState"
+  /api/v1/admin/requests/{id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: approveRequest
+      summary: Approve a pending request
+      description: Approves and searches it at once. A request that is not `pending` is `request_state`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The request after its search.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TitleRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/RequestState"
+  /api/v1/admin/requests/{id}/decline:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: declineRequest
+      summary: Decline a pending request
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: The declined request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TitleRequest" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/RequestState"
+  /api/v1/admin/requests/{id}/search:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: searchRequest
+      summary: Search a wanted request now
+      description: |
+        Searches the indexers enabled for automatic search and grabs the best
+        accepted release. A request that is not `wanted` is `request_state`.
+        Wanted requests are also searched by a sweep every 6 hours.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The request after its search.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TitleRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/RequestState"
   /api/v1/admin/transcode/hardware:
     get:
       operationId: getTranscodeHardware
@@ -5488,6 +5724,11 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    RequestState:
+      description: The request is not in a state that allows this (`request_state`); `error.details.state` is its state.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     NoDownloadClient:
       description: No enabled download client takes the release's protocol (`no_download_client`).
       content:
@@ -6042,6 +6283,7 @@ components:
         - `invalid_query_string` (400): The query string is malformed.
         - `invalid_release_name` (400): The release name is empty or too long.
         - `invalid_report` (400): The report names neither a request nor a job.
+        - `invalid_request` (400): The request for a title is invalid; `details.field` names the field.
         - `invalid_role` (400): The role is invalid.
         - `invalid_root_path` (400): The library root path is invalid.
         - `invalid_scan_interval` (400): The scan interval is out of range.
@@ -6098,6 +6340,7 @@ components:
         - `not_running` (409): The job is no longer active.
         - `path_mapping_taken` (409): Another mapping has that host and remote folder.
         - `profile_name_taken` (409): Another profile has that name.
+        - `request_state` (409): The request is not in a state that allows this.
         - `role_name_taken` (409): Another role has that name.
         - `username_taken` (409): Another user has that username.
         - `user_in_room` (409): The user is already in a Lounge Room.
@@ -6156,6 +6399,7 @@ components:
         - invalid_query_string
         - invalid_release_name
         - invalid_report
+        - invalid_request
         - invalid_role
         - invalid_root_path
         - invalid_scan_interval
@@ -6212,6 +6456,7 @@ components:
         - not_running
         - path_mapping_taken
         - profile_name_taken
+        - request_state
         - role_name_taken
         - username_taken
         - user_in_room
@@ -8292,40 +8537,54 @@ components:
         error: { $ref: "#/components/schemas/TestProblem" }
     DownloadClientInput:
       type: object
-      description: A download client to add, replace or test. Unknown fields are refused.
-      required: [name, kind, host]
+      description: |
+        A download client to add, replace or test. Unknown fields are refused.
+        A blackhole needs `watch_folder` and `completed_folder` and no host;
+        every other kind needs `host`.
+      required: [name, kind]
       additionalProperties: false
       properties:
         id:
           type: string
           description: Test only. A saved client whose secret is used when `secret` is left out.
         name: { type: string, maxLength: 100, description: Unique, ignoring case. }
-        kind: { type: string, enum: [sabnzbd, qbittorrent] }
+        kind:
+          type: string
+          enum: [sabnzbd, nzbget, qbittorrent, transmission, deluge, usenet_blackhole, torrent_blackhole]
         host: { type: string, maxLength: 253, description: A host name or address; no scheme or path. }
-        port: { type: integer, minimum: 1, maximum: 65535, description: Default 8080. }
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          description: "Default: SABnzbd and qBittorrent 8080, NZBGet 6789, Transmission 9091, Deluge 8112."
         use_tls: { type: boolean, default: false }
         url_base: { type: string, maxLength: 1000, description: "A path prefix behind a reverse proxy (`/sabnzbd`)." }
-        username: { type: string, maxLength: 200, description: qBittorrent. }
+        username: { type: string, maxLength: 200, description: NZBGet, qBittorrent and Transmission. }
         secret:
           type: string
           maxLength: 500
           writeOnly: true
           description: |
-            The API key (SABnzbd) or password (qBittorrent). Left out on a
+            The API key (SABnzbd) or password (the others). Left out on a
             replace keeps the stored one; empty clears it.
         category: { type: string, maxLength: 100, default: kownip }
         priority: { type: integer, minimum: 1, maximum: 50, default: 1 }
         enabled: { type: boolean, default: true }
         remove_completed: { type: boolean, default: true }
         remove_failed: { type: boolean, default: true }
+        watch_folder: { type: string, maxLength: 1000, description: Blackholes; absolute. moss writes the .nzb or .torrent here. }
+        completed_folder: { type: string, maxLength: 1000, description: Blackholes; absolute. Finished downloads appear here. }
     DownloadClient:
       type: object
       required: [id, name, kind, protocol, host, port, use_tls, url_base, username, secret_set,
-                 category, priority, enabled, remove_completed, remove_failed, created_at, updated_at]
+                 category, priority, enabled, remove_completed, remove_failed, watch_folder,
+                 completed_folder, created_at, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
-        kind: { type: string, enum: [sabnzbd, qbittorrent] }
+        kind:
+          type: string
+          enum: [sabnzbd, nzbget, qbittorrent, transmission, deluge, usenet_blackhole, torrent_blackhole]
         protocol: { type: string, enum: [usenet, torrent] }
         host: { type: string }
         port: { type: integer }
@@ -8338,6 +8597,8 @@ components:
         enabled: { type: boolean }
         remove_completed: { type: boolean }
         remove_failed: { type: boolean }
+        watch_folder: { type: string }
+        completed_folder: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     DownloadClientTestResult:
@@ -8486,10 +8747,11 @@ components:
         info_hash: { type: string }
         size: { type: integer }
         quality: { type: string }
+        target: { $ref: "#/components/schemas/GrabTarget" }
     Grab:
       type: object
       required: [id, client_id, client_name, client_item_id, protocol, indexer_id, release_title,
-                 guid, info_hash, size, quality, state, message, created_at, updated_at]
+                 guid, info_hash, size, quality, target, state, message, created_at, updated_at]
       properties:
         id: { type: string }
         client_id: { type: string, nullable: true, description: Null once the client was deleted. }
@@ -8502,10 +8764,100 @@ components:
         info_hash: { type: string, nullable: true }
         size: { type: integer, nullable: true }
         quality: { type: string, nullable: true }
+        target:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/GrabTarget"
         state:
           type: string
           enum: [grabbed, downloading, completed, imported, failed, lost]
+          description: |
+            `grabbed` sent; `downloading` in the client; `completed` finished
+            but not imported (`message` says why); `imported` in the library;
+            `failed` blocklisted; `lost` the client no longer has it. moss polls
+            the clients every minute.
         message: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    BlocklistEntry:
+      type: object
+      required: [id, release_title, info_hash, protocol, indexer_id, grab_id, reason, created_at]
+      properties:
+        id: { type: string }
+        release_title: { type: string }
+        info_hash: { type: string, nullable: true }
+        protocol: { type: string, enum: [usenet, torrent] }
+        indexer_id: { type: string, nullable: true }
+        grab_id: { type: string, nullable: true, description: The grab that failed. }
+        reason: { type: string }
+        created_at: { type: string, format: date-time }
+    GrabTarget:
+      type: object
+      description: |
+        What a grab is for, so the finished download can be imported: a film
+        (`kind: movie`) or episodes of one season (`kind: episode`; no
+        `episodes` takes the whole season). Without a target the download is
+        left in the client and its grab stays `completed` with a message.
+      required: [kind, library_id, title]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [movie, episode] }
+        library_id: { type: string }
+        title: { type: string }
+        year: { type: integer }
+        imdb_id: { type: string }
+        tmdb_id: { type: integer }
+        tvdb_id: { type: integer, description: Episodes only. }
+        season: { type: integer, description: Episodes only; required for them. }
+        episodes:
+          type: array
+          description: Episodes only.
+          items:
+            type: object
+            required: [number]
+            additionalProperties: false
+            properties:
+              number: { type: integer }
+              title: { type: string }
+    TitleRequestInput:
+      type: object
+      required: [metadata_id, library_id]
+      additionalProperties: false
+      properties:
+        metadata_id: { type: string, description: The guide row of a film or a series. }
+        library_id: { type: string, description: The library the files go into. }
+        profile_id: { type: string, description: Default the first quality profile by name. }
+        season: { type: integer, description: Required for a series. }
+        episodes:
+          type: array
+          maxItems: 1000
+          items: { type: integer }
+          description: Episode numbers in the season; empty asks for the whole season.
+    TitleRequest:
+      type: object
+      required: [id, user_id, metadata_id, kind, library_id, profile_id, season, episodes, state,
+                 reason, grab_id, approved_by, searched_at, created_at, updated_at]
+      properties:
+        id: { type: string }
+        user_id: { type: string }
+        metadata_id: { type: string }
+        kind: { type: string, enum: [movie, episode] }
+        library_id: { type: string }
+        profile_id: { type: string }
+        season: { type: integer, nullable: true }
+        episodes: { type: array, items: { type: integer } }
+        state:
+          type: string
+          enum: [pending, wanted, grabbed, available, declined, cancelled]
+          description: |
+            `pending` waits for an administrator; `wanted` is searched (the
+            last search's outcome is in `reason`); `grabbed` has an open
+            download (`grab_id`); `available` was imported. A failed download
+            goes back to `wanted` and is searched again.
+        reason: { type: string, nullable: true }
+        grab_id: { type: string, nullable: true }
+        approved_by: { type: string, nullable: true }
+        searched_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     QualityProfile:

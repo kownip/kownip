@@ -1,8 +1,8 @@
 //! Download clients: the programs that fetch a release once moss picked it.
 //!
 //! One trait, [`DownloadClient`], with one adapter per outside client
-//! (SABnzbd, qBittorrent; NZBGet, Transmission, Deluge and the blackholes
-//! later) and, later, the built-in Usenet and torrent engines. The adapters
+//! (SABnzbd, NZBGet, qBittorrent, Transmission, Deluge, and blackhole folders
+//! for any other) and, later, the built-in Usenet and torrent engines. The adapters
 //! speak each client's own HTTP API; they are written from the clients'
 //! public API docs, not from their (GPL) source. Design:
 //! `docs/downloaders.md`.
@@ -10,11 +10,17 @@
 //! moss keeps its downloads apart from the user's own by a category (default
 //! `kownip`): [`DownloadClient::items`] lists only items in it.
 
+pub mod blackhole;
+pub mod deluge;
+pub mod nzbget;
 pub mod paths;
 pub mod qbittorrent;
 pub mod sabnzbd;
 mod torrent_file;
+pub mod transmission;
 
+#[cfg(test)]
+mod adapter_tests;
 #[cfg(test)]
 mod tests;
 
@@ -40,19 +46,42 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 pub enum ClientKind {
     /// SABnzbd, through its HTTP API with an API key.
     Sabnzbd,
+    /// NZBGet, through JSON-RPC with a user name and password.
+    Nzbget,
     /// qBittorrent, through Web API v2 with a user name and password.
     Qbittorrent,
+    /// Transmission, through its RPC.
+    Transmission,
+    /// Deluge, through its web UI's JSON-RPC with a password.
+    Deluge,
+    /// A watch folder and a completed folder, for any Usenet client.
+    UsenetBlackhole,
+    /// A watch folder and a completed folder, for any torrent client.
+    TorrentBlackhole,
 }
 
 impl ClientKind {
     /// Every kind, in the order the admin portal lists them.
-    pub const ALL: [ClientKind; 2] = [ClientKind::Sabnzbd, ClientKind::Qbittorrent];
+    pub const ALL: [ClientKind; 7] = [
+        ClientKind::Sabnzbd,
+        ClientKind::Nzbget,
+        ClientKind::Qbittorrent,
+        ClientKind::Transmission,
+        ClientKind::Deluge,
+        ClientKind::UsenetBlackhole,
+        ClientKind::TorrentBlackhole,
+    ];
 
     /// The stored and API name.
     pub fn key(self) -> &'static str {
         match self {
             ClientKind::Sabnzbd => "sabnzbd",
+            ClientKind::Nzbget => "nzbget",
             ClientKind::Qbittorrent => "qbittorrent",
+            ClientKind::Transmission => "transmission",
+            ClientKind::Deluge => "deluge",
+            ClientKind::UsenetBlackhole => "usenet_blackhole",
+            ClientKind::TorrentBlackhole => "torrent_blackhole",
         }
     }
 
@@ -64,22 +93,38 @@ impl ClientKind {
     /// What it downloads.
     pub fn protocol(self) -> Protocol {
         match self {
-            ClientKind::Sabnzbd => Protocol::Usenet,
-            ClientKind::Qbittorrent => Protocol::Torrent,
+            ClientKind::Sabnzbd | ClientKind::Nzbget | ClientKind::UsenetBlackhole => {
+                Protocol::Usenet
+            }
+            ClientKind::Qbittorrent
+            | ClientKind::Transmission
+            | ClientKind::Deluge
+            | ClientKind::TorrentBlackhole => Protocol::Torrent,
         }
     }
 
-    /// The port the client listens on out of the box.
+    /// The port the client listens on out of the box; 0 for a blackhole.
     pub fn default_port(self) -> u16 {
         match self {
-            ClientKind::Sabnzbd => 8080,
-            ClientKind::Qbittorrent => 8080,
+            ClientKind::Sabnzbd | ClientKind::Qbittorrent => 8080,
+            ClientKind::Nzbget => 6789,
+            ClientKind::Transmission => 9091,
+            ClientKind::Deluge => 8112,
+            ClientKind::UsenetBlackhole | ClientKind::TorrentBlackhole => 0,
         }
+    }
+
+    /// Whether it is a pair of folders rather than a program on the network.
+    pub fn is_blackhole(self) -> bool {
+        matches!(
+            self,
+            ClientKind::UsenetBlackhole | ClientKind::TorrentBlackhole
+        )
     }
 }
 
 /// Where a client is and how to sign in.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Connection {
     /// Host name or address (an IPv6 address without brackets is fine).
     pub host: String,
@@ -95,6 +140,10 @@ pub struct Connection {
     pub secret: Secret,
     /// The category moss uses; empty means [`DEFAULT_CATEGORY`].
     pub category: String,
+    /// Blackholes: where moss writes the `.nzb` or `.torrent`.
+    pub watch_folder: String,
+    /// Blackholes: where finished downloads appear.
+    pub completed_folder: String,
 }
 
 impl Connection {
@@ -289,6 +338,15 @@ pub fn build(
 ) -> Box<dyn DownloadClient> {
     match kind {
         ClientKind::Sabnzbd => Box::new(sabnzbd::Sabnzbd::new(connection, http)),
+        ClientKind::Nzbget => Box::new(nzbget::Nzbget::new(connection, http)),
         ClientKind::Qbittorrent => Box::new(qbittorrent::Qbittorrent::new(connection, http)),
+        ClientKind::Transmission => Box::new(transmission::Transmission::new(connection, http)),
+        ClientKind::Deluge => Box::new(deluge::Deluge::new(connection, http)),
+        ClientKind::UsenetBlackhole => {
+            Box::new(blackhole::Blackhole::new(connection, Protocol::Usenet))
+        }
+        ClientKind::TorrentBlackhole => {
+            Box::new(blackhole::Blackhole::new(connection, Protocol::Torrent))
+        }
     }
 }

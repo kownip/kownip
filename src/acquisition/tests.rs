@@ -344,6 +344,8 @@ mod grabs {
             enabled,
             remove_completed: true,
             remove_failed: true,
+            watch_folder: String::new(),
+            completed_folder: String::new(),
         }
     }
 
@@ -533,5 +535,874 @@ mod grabs {
             !g.fake.seen().iter().any(|s| s.path.starts_with("/get")),
             "nothing is fetched without a client"
         );
+    }
+}
+
+// --- imports and polls ---------------------------------------------------
+
+mod imports {
+    use std::collections::HashMap;
+    use std::path::Path;
+
+    use super::*;
+    use crate::acquisition::blocklist::Blocklist;
+    use crate::acquisition::grab::{state, GrabRecord, GrabStore};
+    use crate::acquisition::import::{
+        ImportError, Importer, Libraries, LibraryRoot, ScanTrigger, Target, TargetEpisode,
+    };
+    use crate::acquisition::poll::{Poller, LOST_AFTER};
+    use crate::admin::acquisition::model::{ClientSettings, MappingSettings};
+    use crate::admin::naming::store::Store as NamingStore;
+    use async_trait::async_trait;
+
+    struct FakeLibraries(HashMap<String, LibraryRoot>);
+
+    #[async_trait]
+    impl Libraries for FakeLibraries {
+        async fn library_root(&self, id: &str) -> Result<Option<LibraryRoot>, String> {
+            Ok(self.0.get(id).cloned())
+        }
+    }
+
+    #[derive(Default)]
+    struct Scans(Mutex<Vec<String>>);
+
+    #[async_trait]
+    impl ScanTrigger for Scans {
+        async fn scan(&self, library_id: &str) {
+            self.0.lock().unwrap().push(library_id.to_string());
+        }
+    }
+
+    struct I {
+        importer: Importer,
+        scans: Arc<Scans>,
+        movies: tempfile::TempDir,
+        shows: tempfile::TempDir,
+        downloads: tempfile::TempDir,
+        db: dbtest::TestDb,
+    }
+
+    async fn setup() -> I {
+        let db = dbtest::open_test_db().await;
+        let movies = tempfile::tempdir().unwrap();
+        let shows = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let libraries = FakeLibraries(HashMap::from([
+            (
+                "lm".to_string(),
+                LibraryRoot {
+                    root_path: movies.path().to_str().unwrap().into(),
+                    kind: "movies".into(),
+                },
+            ),
+            (
+                "ls".to_string(),
+                LibraryRoot {
+                    root_path: shows.path().to_str().unwrap().into(),
+                    kind: "shows".into(),
+                },
+            ),
+        ]));
+        let scans = Arc::new(Scans::default());
+        let importer = Importer::new(
+            Arc::new(libraries),
+            NamingStore::new(db.db().clone()),
+            QualityStore::new(db.db().clone()),
+            Some(Arc::clone(&scans) as Arc<dyn ScanTrigger>),
+        );
+        I {
+            importer,
+            scans,
+            movies,
+            shows,
+            downloads,
+            db,
+        }
+    }
+
+    fn write(path: &Path, bytes: usize) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, vec![7u8; bytes]).unwrap();
+    }
+
+    fn files_under(root: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                if e.path().is_dir() {
+                    stack.push(e.path());
+                } else {
+                    out.push(
+                        e.path()
+                            .strip_prefix(root)
+                            .unwrap()
+                            .to_str()
+                            .unwrap()
+                            .to_string(),
+                    );
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    fn movie_target() -> Target {
+        Target::Movie {
+            library_id: "lm".into(),
+            title: "The Movie".into(),
+            year: Some(2021),
+            imdb_id: Some("tt0133093".into()),
+            tmdb_id: Some(603),
+        }
+    }
+
+    const MOVIE_RELEASE: &str = "The.Movie.2021.1080p.WEB-DL.H.264-GRP";
+
+    #[tokio::test]
+    async fn a_film_is_moved_into_its_folder_and_scanned() {
+        let i = setup().await;
+        let job = i.downloads.path().join(MOVIE_RELEASE);
+        write(&job.join("abc123.mkv"), 4000);
+        write(&job.join("Sample/sample-grp.mkv"), 100);
+        write(&job.join("grp.nfo"), 10);
+
+        let imported = i
+            .importer
+            .import(
+                Some(&movie_target()),
+                job.to_str().unwrap(),
+                MOVIE_RELEASE,
+                Protocol::Usenet,
+            )
+            .await
+            .unwrap();
+        let files = files_under(i.movies.path());
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(
+            files[0].starts_with("The Movie (2021)/The Movie (2021)"),
+            "{files:?}"
+        );
+        assert!(files[0].ends_with(".mkv"), "{files:?}");
+        assert!(
+            files[0].contains("1080p"),
+            "the quality comes from the release name: {files:?}"
+        );
+        assert_eq!(imported.files.len(), 1);
+        assert_eq!(*i.scans.0.lock().unwrap(), ["lm"]);
+        assert!(
+            !job.join("abc123.mkv").exists(),
+            "a Usenet download is moved"
+        );
+
+        // The same file again counts as done.
+        write(&job.join("abc123.mkv"), 4000);
+        i.importer
+            .import(
+                Some(&movie_target()),
+                job.to_str().unwrap(),
+                MOVIE_RELEASE,
+                Protocol::Torrent,
+            )
+            .await
+            .unwrap();
+        assert!(job.join("abc123.mkv").exists(), "a torrent keeps its file");
+
+        // Another file in the way is refused.
+        write(&job.join("abc123.mkv"), 5000);
+        let err = i
+            .importer
+            .import(
+                Some(&movie_target()),
+                job.to_str().unwrap(),
+                MOVIE_RELEASE,
+                Protocol::Torrent,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ImportError::Exists(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn a_season_pack_imports_the_wanted_episodes() {
+        let i = setup().await;
+        let job = i.downloads.path().join("The.Show.S01.720p.WEB-DL-GRP");
+        write(&job.join("The.Show.S01E01.720p.WEB-DL-GRP.mkv"), 1000);
+        write(&job.join("The.Show.S01E02.720p.WEB-DL-GRP.mkv"), 1000);
+        write(&job.join("The.Show.S02E01.720p.WEB-DL-GRP.mkv"), 1000);
+        let mut target = Target::Episode {
+            library_id: "ls".into(),
+            title: "The Show".into(),
+            year: Some(2008),
+            imdb_id: None,
+            tmdb_id: None,
+            tvdb_id: Some(81189),
+            season: 1,
+            episodes: vec![TargetEpisode {
+                number: 2,
+                title: "Second".into(),
+            }],
+        };
+        i.importer
+            .import(
+                Some(&target),
+                job.to_str().unwrap(),
+                "The.Show.S01.720p.WEB-DL-GRP",
+                Protocol::Torrent,
+            )
+            .await
+            .unwrap();
+        let files = files_under(i.shows.path());
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(
+            files[0].starts_with("The Show/Season 1/The Show - S01E02 - Second"),
+            "{files:?}"
+        );
+
+        // No episodes listed: the whole season (into an empty library, as
+        // episode 2 is named without its title this time).
+        std::fs::remove_dir_all(i.shows.path().join("The Show")).unwrap();
+        if let Target::Episode { episodes, .. } = &mut target {
+            episodes.clear();
+        }
+        i.importer
+            .import(
+                Some(&target),
+                job.to_str().unwrap(),
+                "The.Show.S01.720p.WEB-DL-GRP",
+                Protocol::Torrent,
+            )
+            .await
+            .unwrap();
+        let files = files_under(i.shows.path());
+        assert_eq!(files.len(), 2, "season 2 is left out: {files:?}");
+        assert!(files.iter().any(|f| f.contains("S01E01")));
+    }
+
+    #[tokio::test]
+    async fn imports_that_cannot_happen_say_why() {
+        let i = setup().await;
+        let job = i.downloads.path().join(MOVIE_RELEASE);
+        write(&job.join("sample.mkv"), 10);
+        let path = job.to_str().unwrap();
+        let import = |target: Option<Target>| {
+            let importer = i.importer.clone();
+            let path = path.to_string();
+            async move {
+                importer
+                    .import(target.as_ref(), &path, MOVIE_RELEASE, Protocol::Usenet)
+                    .await
+            }
+        };
+        assert_eq!(import(None).await.unwrap_err(), ImportError::NoTarget);
+        assert!(matches!(
+            import(Some(movie_target())).await,
+            Err(ImportError::NoVideo(_))
+        ));
+        let mut gone = movie_target();
+        if let Target::Movie { library_id, .. } = &mut gone {
+            *library_id = "missing".into();
+        }
+        assert_eq!(
+            import(Some(gone)).await.unwrap_err(),
+            ImportError::NoLibrary
+        );
+        let mut wrong = movie_target();
+        if let Target::Movie { library_id, .. } = &mut wrong {
+            *library_id = "ls".into();
+        }
+        assert_eq!(
+            import(Some(wrong)).await.unwrap_err(),
+            ImportError::WrongLibrary("film")
+        );
+        assert!(i.scans.0.lock().unwrap().is_empty());
+    }
+
+    // --- the poller ---
+
+    fn sab_client(port: u16) -> ClientSettings {
+        ClientSettings {
+            name: "SAB".into(),
+            kind: "sabnzbd".into(),
+            host: "127.0.0.1".into(),
+            port,
+            use_tls: false,
+            url_base: String::new(),
+            username: String::new(),
+            category: "kownip".into(),
+            priority: 1,
+            enabled: true,
+            remove_completed: true,
+            remove_failed: true,
+            watch_folder: String::new(),
+            completed_folder: String::new(),
+        }
+    }
+
+    fn grab(id: &str, client: Option<&str>, item: &str, title: &str) -> GrabRecord {
+        let now = Timestamp::now();
+        GrabRecord {
+            id: id.into(),
+            client_id: client.map(str::to_string),
+            client_name: "SAB".into(),
+            client_item_id: item.into(),
+            protocol: Protocol::Usenet,
+            indexer_id: Some("i1".into()),
+            release_title: title.into(),
+            guid: title.into(),
+            info_hash: None,
+            size: None,
+            quality: None,
+            target: Some(serde_json::to_value(movie_target()).unwrap()),
+            state: state::GRABBED.into(),
+            message: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_poller_imports_blocklists_and_loses_grabs() {
+        let fake = FakeHttp::start(|seen: &Seen| match (seen.q("mode"), seen.q("name")) {
+            (_, "delete") => ok(r#"{"status": true}"#),
+            ("queue", _) => ok(r#"{"queue": {"paused": false, "slots": [
+                {"nzo_id": "n_busy", "filename": "Busy", "cat": "kownip", "status": "Downloading",
+                 "mb": "10", "mbleft": "5"}]}}"#),
+            ("history", _) => ok(r#"{"history": {"slots": [
+                {"nzo_id": "n_done", "name": "Done", "category": "kownip", "status": "Completed",
+                 "bytes": 4000, "storage": "/downloads/complete/The.Movie.2021.1080p.WEB-DL.H.264-GRP"},
+                {"nzo_id": "n_fail", "name": "Bad", "category": "kownip", "status": "Failed",
+                 "bytes": 10, "fail_message": "CRC failed"}]}}"#),
+            _ => ok("{}"),
+        })
+        .await;
+        let i = setup().await;
+        write(
+            &i.downloads
+                .path()
+                .join("complete")
+                .join(MOVIE_RELEASE)
+                .join("movie.mkv"),
+            4000,
+        );
+        let clients = IndexerStore::new(i.db.db().clone());
+        clients
+            .create_client(
+                "c0",
+                &sab_client(fake.port),
+                &Secret::new("k"),
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        clients
+            .create_mapping(
+                "m0",
+                &MappingSettings {
+                    host: "127.0.0.1".into(),
+                    remote_path: "/downloads".into(),
+                    local_path: i.downloads.path().to_str().unwrap().into(),
+                },
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        let grabs = GrabStore::new(i.db.db().clone());
+        for g in [
+            grab("g_done", Some("c0"), "n_done", MOVIE_RELEASE),
+            grab(
+                "g_fail",
+                Some("c0"),
+                "n_fail",
+                "The.Movie.2021.720p.WEB-DL-BAD",
+            ),
+            grab("g_busy", Some("c0"), "n_busy", "Busy"),
+            grab("g_gone", Some("c0"), "n_gone", "Gone"),
+            grab("g_orphan", None, "n_x", "Orphan"),
+        ] {
+            grabs.insert(&g).await.unwrap();
+        }
+        let blocklist = Blocklist::new(i.db.db().clone());
+        let poller = Poller::new(
+            grabs.clone(),
+            clients,
+            blocklist.clone(),
+            i.importer.clone(),
+        );
+
+        let report = poller.poll_once().await;
+        assert_eq!(report.checked, 5);
+        assert_eq!(report.imported, 1, "{report:?}");
+        assert_eq!(report.failed, 1);
+        assert_eq!(report.lost, 1, "the orphan");
+        assert!(report.client_errors.is_empty(), "{report:?}");
+
+        let get = |id: &'static str| {
+            let grabs = grabs.clone();
+            async move { grabs.get(id).await.unwrap().unwrap() }
+        };
+        assert_eq!(get("g_done").await.state, state::IMPORTED);
+        assert_eq!(files_under(i.movies.path()).len(), 1);
+        assert_eq!(get("g_fail").await.state, state::FAILED);
+        assert_eq!(get("g_fail").await.message.as_deref(), Some("CRC failed"));
+        assert_eq!(get("g_busy").await.state, state::DOWNLOADING);
+        assert_eq!(get("g_gone").await.state, state::GRABBED, "missed once");
+        assert_eq!(get("g_orphan").await.state, state::LOST);
+
+        let blocked = blocklist.list().await.unwrap();
+        assert_eq!(blocked.len(), 1);
+        assert_eq!(blocked[0].release_title, "The.Movie.2021.720p.WEB-DL-BAD");
+        assert_eq!(blocked[0].grab_id.as_deref(), Some("g_fail"));
+        assert_eq!(blocked[0].reason, "CRC failed");
+
+        let deletes: Vec<String> = fake
+            .seen()
+            .iter()
+            .filter(|s| s.q("name") == "delete" && s.q("mode") == "history")
+            .map(|s| s.q("value").to_string())
+            .collect();
+        assert!(deletes.contains(&"n_fail".to_string()), "{deletes:?}");
+        assert!(deletes.contains(&"n_done".to_string()), "{deletes:?}");
+
+        for _ in 1..LOST_AFTER {
+            poller.poll_once().await;
+        }
+        assert_eq!(get("g_gone").await.state, state::LOST);
+        assert_eq!(get("g_busy").await.state, state::DOWNLOADING, "still seen");
+    }
+
+    #[tokio::test]
+    async fn a_blocklisted_release_is_refused_by_the_next_search() {
+        let nzb = FakeHttp::start(newznab).await;
+        let s = setup_search_with_blocklist().await;
+        s.0.indexers
+            .create_indexer(
+                "i1",
+                &settings("Usenet", "newznab", &nzb.url()),
+                &Secret::new("k"),
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        Blocklist::new(s.0._db.db().clone())
+            .add(
+                "The.Movie.2021.1080p.WEB-DL.H.264-GRP",
+                None,
+                Protocol::Usenet,
+                None,
+                None,
+                "failed",
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        let mut input = movie_input();
+        input.blocklist.clear();
+        let outcome = s.0.searcher.search(&input).await.unwrap();
+        let grp = outcome
+            .found
+            .iter()
+            .find(|f| f.item.title == "The.Movie.2021.1080p.WEB-DL.H.264-GRP")
+            .unwrap();
+        assert_eq!(grp.refusals[0].code, "blocklisted");
+    }
+
+    struct SearchSetup(Setup);
+
+    async fn setup_search_with_blocklist() -> SearchSetup {
+        SearchSetup(super::setup().await)
+    }
+}
+
+// --- requests ------------------------------------------------------------
+
+mod request_flow {
+    use std::collections::HashMap;
+
+    use super::*;
+    use crate::acquisition::blocklist::Blocklist;
+    use crate::acquisition::grab::{GrabStore, Grabber};
+    use crate::acquisition::import::{Libraries, LibraryRoot};
+    use crate::acquisition::poll::GrabEvents;
+    use crate::acquisition::requests::{
+        state, Actor, NewRequest, RequestError, RequestStore, Requests, TitleFacts, Titles,
+    };
+    use crate::admin::acquisition::model::ClientSettings;
+    use async_trait::async_trait;
+
+    #[derive(Default)]
+    struct FakeTitles {
+        wanted: Mutex<HashMap<String, bool>>,
+    }
+
+    #[async_trait]
+    impl Titles for FakeTitles {
+        async fn title(&self, id: &str) -> Result<Option<TitleFacts>, String> {
+            Ok(match id {
+                "t_movie" => Some(TitleFacts {
+                    kind: "movie".into(),
+                    title: "The Movie".into(),
+                    year: Some(2021),
+                    tmdb_id: Some(603),
+                    runtime_minutes: Some(100.0),
+                }),
+                "t_show" => Some(TitleFacts {
+                    kind: "series".into(),
+                    title: "The Show".into(),
+                    year: Some(2008),
+                    tmdb_id: Some(1396),
+                    runtime_minutes: Some(45.0),
+                }),
+                "t_episode" => Some(TitleFacts {
+                    kind: "episode".into(),
+                    title: "Pilot".into(),
+                    year: None,
+                    tmdb_id: None,
+                    runtime_minutes: None,
+                }),
+                _ => None,
+            })
+        }
+
+        async fn set_wanted(&self, id: &str, wanted: bool) -> Result<(), String> {
+            self.wanted.lock().unwrap().insert(id.to_string(), wanted);
+            Ok(())
+        }
+    }
+
+    struct Libs;
+
+    #[async_trait]
+    impl Libraries for Libs {
+        async fn library_root(&self, id: &str) -> Result<Option<LibraryRoot>, String> {
+            Ok(match id {
+                "lm" => Some(LibraryRoot {
+                    root_path: "/films".into(),
+                    kind: "movies".into(),
+                }),
+                "ls" => Some(LibraryRoot {
+                    root_path: "/shows".into(),
+                    kind: "shows".into(),
+                }),
+                _ => None,
+            })
+        }
+    }
+
+    /// The indexer (`/api?t=...`, `/get/...`) and SABnzbd (`/api?mode=...`)
+    /// in one fake.
+    fn responder(seen: &Seen) -> crate::mock::http::Reply {
+        if seen.path.starts_with("/get/") {
+            return ok(r#"<?xml version="1.0"?><nzb></nzb>"#);
+        }
+        match (seen.q("t"), seen.q("mode")) {
+            ("caps", _) => ok(CAPS),
+            ("movie", _) | ("search", _) | ("tvsearch", _) => ok(format!(
+                r#"<rss xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel>
+                <item><title>The.Movie.2021.1080p.WEB-DL.H.264-BEST</title><guid>g1</guid>
+                  <link>{0}/get/best</link><newznab:attr name="size" value="4294967296"/></item>
+                <item><title>The.Movie.2021.720p.WEB-DL.H.264-NEXT</title><guid>g2</guid>
+                  <link>{0}/get/next</link><newznab:attr name="size" value="2147483648"/></item>
+                </channel></rss>"#,
+                seen.headers
+                    .get("host")
+                    .map(|h| format!("http://{}", h.to_str().unwrap()))
+                    .unwrap_or_default()
+            )),
+            (_, "addfile") => ok(r#"{"status": true, "nzo_ids": ["SABnzbd_nzo_1"]}"#),
+            _ => ok("{}"),
+        }
+    }
+
+    struct R {
+        requests: Arc<Requests>,
+        titles: Arc<FakeTitles>,
+        grabs: GrabStore,
+        blocklist: Blocklist,
+        _fake: FakeHttp,
+        _db: dbtest::TestDb,
+    }
+
+    const ADMIN: Actor = Actor {
+        id: String::new(),
+        is_admin: true,
+    };
+
+    fn user(id: &str) -> Actor {
+        Actor {
+            id: id.into(),
+            is_admin: false,
+        }
+    }
+
+    async fn setup(profile_json: serde_json::Value) -> R {
+        let fake = FakeHttp::start(responder).await;
+        let db = dbtest::open_test_db().await;
+        let quality = QualityStore::new(db.db().clone());
+        quality
+            .create_profile(
+                "p1",
+                &serde_json::from_value::<Profile>(profile_json).unwrap(),
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        let clients = IndexerStore::new(db.db().clone());
+        clients
+            .create_indexer(
+                "i1",
+                &settings("Feed", "newznab", &fake.url()),
+                &Secret::new("k"),
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        clients
+            .create_client(
+                "c1",
+                &ClientSettings {
+                    name: "SAB".into(),
+                    kind: "sabnzbd".into(),
+                    host: "127.0.0.1".into(),
+                    port: fake.port,
+                    use_tls: false,
+                    url_base: String::new(),
+                    username: String::new(),
+                    category: "kownip".into(),
+                    priority: 1,
+                    enabled: true,
+                    remove_completed: true,
+                    remove_failed: true,
+                    watch_folder: String::new(),
+                    completed_folder: String::new(),
+                },
+                &Secret::new("k"),
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        let grabs = GrabStore::new(db.db().clone());
+        let titles = Arc::new(FakeTitles::default());
+        let requests = Arc::new(Requests::new(
+            RequestStore::new(db.db().clone()),
+            Arc::clone(&titles) as Arc<dyn Titles>,
+            Arc::new(Libs),
+            quality.clone(),
+            Searcher::new(
+                clients.clone(),
+                quality,
+                crate::indexer::client::http_client(),
+            ),
+            Grabber::new(clients, grabs.clone()),
+        ));
+        R {
+            requests,
+            titles,
+            grabs,
+            blocklist: Blocklist::new(db.db().clone()),
+            _fake: fake,
+            _db: db,
+        }
+    }
+
+    fn film() -> NewRequest {
+        NewRequest {
+            metadata_id: "t_movie".into(),
+            library_id: "lm".into(),
+            profile_id: None,
+            season: None,
+            episodes: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_administrators_request_is_searched_and_grabbed_at_once() {
+        let r = setup(profile_json()).await;
+        let req = r.requests.create(&ADMIN, film()).await.unwrap();
+        assert_eq!(req.state, state::GRABBED, "{:?}", req.reason);
+        assert_eq!(req.profile_id, "p1", "the first profile");
+        assert!(req.searched_at.is_some());
+        let grab = r
+            .grabs
+            .get(req.grab_id.as_deref().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(grab.release_title, "The.Movie.2021.1080p.WEB-DL.H.264-BEST");
+        assert_eq!(grab.target.as_ref().unwrap()["kind"], "movie");
+        assert_eq!(grab.target.as_ref().unwrap()["library_id"], "lm");
+        assert_eq!(r.titles.wanted.lock().unwrap().get("t_movie"), Some(&true));
+
+        // The download is imported: the request is available.
+        r.requests.imported(&grab.id).await;
+        let got = r.requests.get_for(&ADMIN, &req.id).await.unwrap();
+        assert_eq!(got.state, state::AVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn a_failed_download_searches_again_and_takes_the_next_release() {
+        let r = setup(profile_json()).await;
+        let req = r.requests.create(&ADMIN, film()).await.unwrap();
+        let first = req.grab_id.clone().unwrap();
+        // The poller blocklists the release, then tells the requests.
+        r.blocklist
+            .add(
+                "The.Movie.2021.1080p.WEB-DL.H.264-BEST",
+                None,
+                Protocol::Usenet,
+                Some("i1"),
+                Some(&first),
+                "CRC failed",
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        r.requests.failed(&first, "CRC failed").await;
+        let got = r.requests.get_for(&ADMIN, &req.id).await.unwrap();
+        assert_eq!(got.state, state::GRABBED);
+        let second = got.grab_id.clone().unwrap();
+        assert_ne!(second, first);
+        let grab = r.grabs.get(&second).await.unwrap().unwrap();
+        assert_eq!(grab.release_title, "The.Movie.2021.720p.WEB-DL.H.264-NEXT");
+    }
+
+    #[tokio::test]
+    async fn a_users_request_waits_for_approval() {
+        let r = setup(profile_json()).await;
+        let alice = user("alice");
+        let req = r.requests.create(&alice, film()).await.unwrap();
+        assert_eq!(req.state, state::PENDING);
+        assert!(req.grab_id.is_none());
+        assert_eq!(
+            r.requests.get_for(&user("bob"), &req.id).await.unwrap_err(),
+            RequestError::NotFound,
+            "another user's request is hidden"
+        );
+        assert!(matches!(
+            r.requests.search_now(&req.id).await,
+            Err(RequestError::WrongState(_))
+        ));
+        let approved = r.requests.approve(&ADMIN, &req.id).await.unwrap();
+        assert_eq!(approved.state, state::GRABBED);
+        assert!(matches!(
+            r.requests.approve(&ADMIN, &req.id).await,
+            Err(RequestError::WrongState(_))
+        ));
+
+        let second = r.requests.create(&alice, film()).await.unwrap();
+        let declined = r
+            .requests
+            .decline(&second.id, Some("we have it".into()))
+            .await
+            .unwrap();
+        assert_eq!(declined.state, state::DECLINED);
+        assert_eq!(declined.reason.as_deref(), Some("we have it"));
+        assert_eq!(
+            r.titles.wanted.lock().unwrap().get("t_movie"),
+            Some(&true),
+            "the first request still wants it"
+        );
+
+        let cancelled = r.requests.cancel(&alice, &req.id).await.unwrap();
+        assert_eq!(cancelled.state, state::CANCELLED);
+        assert_eq!(r.titles.wanted.lock().unwrap().get("t_movie"), Some(&false));
+        assert!(matches!(
+            r.requests.cancel(&alice, &req.id).await,
+            Err(RequestError::WrongState(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn nothing_accepted_leaves_the_request_wanted_with_the_reason() {
+        let r = setup(serde_json::json!({
+            "name": "UHD",
+            "items": [{"qualities": ["webdl-2160p"], "allowed": true}],
+            "cutoff": 0,
+            "upgrade_allowed": false,
+            "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
+        }))
+        .await;
+        let req = r.requests.create(&ADMIN, film()).await.unwrap();
+        assert_eq!(req.state, state::WANTED);
+        assert_eq!(req.reason.as_deref(), Some("no release was accepted"));
+        let again = r.requests.search_now(&req.id).await.unwrap();
+        assert_eq!(again.state, state::WANTED);
+        assert_eq!(r.requests.sweep_once().await, 0, "searched just now");
+    }
+
+    #[tokio::test]
+    async fn requests_that_do_not_fit_are_refused() {
+        let r = setup(profile_json()).await;
+        let mut wrong_library = film();
+        wrong_library.library_id = "ls".into();
+        assert!(matches!(
+            r.requests.create(&ADMIN, wrong_library).await,
+            Err(RequestError::Mismatch(_))
+        ));
+        let mut seasoned_film = film();
+        seasoned_film.season = Some(1);
+        assert!(matches!(
+            r.requests.create(&ADMIN, seasoned_film).await,
+            Err(RequestError::Mismatch(_))
+        ));
+        let show = NewRequest {
+            metadata_id: "t_show".into(),
+            library_id: "ls".into(),
+            profile_id: None,
+            season: None,
+            episodes: vec![],
+        };
+        assert!(matches!(
+            r.requests.create(&ADMIN, show.clone()).await,
+            Err(RequestError::Mismatch(_))
+        ));
+        let mut episode = show.clone();
+        episode.metadata_id = "t_episode".into();
+        episode.season = Some(1);
+        assert!(matches!(
+            r.requests.create(&ADMIN, episode).await,
+            Err(RequestError::Mismatch(_))
+        ));
+        let mut unknown = film();
+        unknown.metadata_id = "nope".into();
+        assert_eq!(
+            r.requests.create(&ADMIN, unknown).await.unwrap_err(),
+            RequestError::NoTitle
+        );
+        let mut no_library = film();
+        no_library.library_id = "nope".into();
+        assert_eq!(
+            r.requests.create(&ADMIN, no_library).await.unwrap_err(),
+            RequestError::NoLibrary
+        );
+        let mut no_profile = film();
+        no_profile.profile_id = Some("nope".into());
+        assert_eq!(
+            r.requests.create(&ADMIN, no_profile).await.unwrap_err(),
+            RequestError::NoProfile
+        );
+
+        // A season request is searched as a TV search.
+        let mut season = show;
+        season.season = Some(1);
+        season.episodes = vec![2];
+        let req = r.requests.create(&ADMIN, season).await.unwrap();
+        assert_eq!(req.kind, "episode");
+        assert_eq!(req.episodes, [2]);
+    }
+
+    fn profile_json() -> serde_json::Value {
+        serde_json::json!({
+            "name": "HD",
+            "items": [
+                {"qualities": ["webdl-720p"], "allowed": true},
+                {"qualities": ["webdl-1080p"], "allowed": true},
+            ],
+            "cutoff": 1,
+            "upgrade_allowed": true,
+            "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
+        })
     }
 }

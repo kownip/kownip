@@ -240,6 +240,10 @@ pub struct App {
     snapshots: Mutex<Option<(CancellationToken, tokio::task::JoinHandle<()>)>>,
     credits: Mutex<Option<tokio::task::JoinHandle<()>>>,
     scan_timer: Mutex<Option<scan::TimerHandle>>,
+    /// Title requests: search, grab and follow (docs/downloaders.md).
+    pub requests: Arc<crate::acquisition::requests::Requests>,
+    /// The download poller and the request sweep.
+    downloads: Mutex<Option<(CancellationToken, Vec<tokio::task::JoinHandle<()>>)>>,
     scheduler_run: Mutex<Option<(CancellationToken, tokio::task::JoinHandle<()>)>>,
     closed: Mutex<bool>,
 }
@@ -748,6 +752,35 @@ impl App {
         scan_timer.zone = Arc::clone(&server_zone);
         let scan_timer = Arc::new(scan_timer).start(CancellationToken::new());
 
+        // 23b. the download poller: follows grabs, imports finished
+        // downloads, blocklists failed ones (docs/downloaders.md).
+        let requests = Arc::new(crate::acquisition::requests::Requests::from_db(
+            database.clone(),
+            Arc::clone(&store),
+        ));
+        let poll_token = CancellationToken::new();
+        let poll_handle = {
+            use crate::acquisition::{blocklist, grab, import, poll};
+            let clients = crate::admin::acquisition::store::Store::new(database.clone());
+            let importer = import::Importer::new(
+                Arc::clone(&store) as Arc<dyn import::Libraries>,
+                crate::admin::naming::store::Store::new(database.clone()),
+                crate::admin::quality::store::Store::new(database.clone()),
+                Some(Arc::clone(&scans) as Arc<dyn import::ScanTrigger>),
+            );
+            Arc::new(
+                poll::Poller::new(
+                    grab::GrabStore::new(database.clone()),
+                    clients,
+                    blocklist::Blocklist::new(database.clone()),
+                    importer,
+                )
+                .with_events(Arc::clone(&requests) as Arc<dyn poll::GrabEvents>),
+            )
+            .start(poll_token.clone())
+        };
+        let sweep_handle = Arc::clone(&requests).start_sweep(poll_token.clone());
+
         // 24. the signer.
         let signer = match signedlink::Signer::new(&generate_signing_key()) {
             Ok(signer) => Arc::new(signer),
@@ -973,6 +1006,8 @@ impl App {
             snapshots: Mutex::new(snapshots),
             credits: Mutex::new(credits),
             scan_timer: Mutex::new(Some(scan_timer)),
+            requests,
+            downloads: Mutex::new(Some((poll_token, vec![poll_handle, sweep_handle]))),
             scheduler_run: Mutex::new(Some((scheduler_token, scheduler_run))),
             closed: Mutex::new(false),
         });
@@ -1039,6 +1074,7 @@ impl App {
         let sampler = self.sampler.lock().expect("app: sampler").take();
         let sweep = self.sweep.lock().expect("app: sweep").take();
         let scan_timer = self.scan_timer.lock().expect("app: scan timer").take();
+        let downloads = self.downloads.lock().expect("app: downloads").take();
         let timers = self.timers.lock().expect("app: timers").take();
         let prune = self.prune.lock().expect("app: prune").take();
         let logs_maintenance = self.logs_maintenance.lock().expect("app: logs").take();
@@ -1055,6 +1091,12 @@ impl App {
         }
         if let Some(handle) = scan_timer {
             handle.stop().await;
+        }
+        if let Some((token, handles)) = downloads {
+            token.cancel();
+            for handle in handles {
+                let _ = handle.await;
+            }
         }
         if let Some((token, handle)) = timers {
             token.cancel();

@@ -1,0 +1,512 @@
+//! Import: put a finished download into its library under the name the
+//! naming engine gives it, then ask for a scan.
+//!
+//! The file is hardlinked when the download and the library are on one file
+//! system (a torrent keeps seeding from the same bytes). Otherwise a torrent
+//! is copied (the client still seeds the original) and a Usenet download is
+//! moved.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::admin::naming::store::Store as NamingStore;
+use crate::admin::quality::store::Store as QualityStore;
+use crate::naming::{EpisodeInfo, FileInfo, Limits, MovieInfo, QualityName, SeriesInfo};
+use crate::release::{parse, Protocol};
+
+/// Video file extensions an import takes.
+pub const VIDEO_EXTENSIONS: &[&str] = &[
+    "mkv", "mp4", "m4v", "avi", "mov", "wmv", "webm", "ts", "m2ts", "mpg", "mpeg",
+];
+
+/// A file under this size whose name says `sample` is a sample.
+const SAMPLE_MAX_BYTES: u64 = 300 * 1024 * 1024;
+
+/// What a grab is for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Target {
+    /// A film.
+    Movie {
+        /// The library it goes into.
+        library_id: String,
+        /// Its title.
+        title: String,
+        #[serde(default)]
+        year: Option<u16>,
+        #[serde(default)]
+        imdb_id: Option<String>,
+        #[serde(default)]
+        tmdb_id: Option<u32>,
+    },
+    /// Episodes of one season of a show (none listed: the whole season).
+    Episode {
+        /// The library it goes into.
+        library_id: String,
+        /// The show's title.
+        title: String,
+        #[serde(default)]
+        year: Option<u16>,
+        #[serde(default)]
+        imdb_id: Option<String>,
+        #[serde(default)]
+        tmdb_id: Option<u32>,
+        #[serde(default)]
+        tvdb_id: Option<u32>,
+        /// The season.
+        season: u32,
+        /// The episodes wanted; empty takes every episode of the season.
+        #[serde(default)]
+        episodes: Vec<TargetEpisode>,
+    },
+}
+
+/// One wanted episode.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetEpisode {
+    /// The number in the season.
+    pub number: u32,
+    /// Its title, for the file name.
+    #[serde(default)]
+    pub title: String,
+}
+
+impl Target {
+    /// The library it goes into.
+    pub fn library_id(&self) -> &str {
+        match self {
+            Target::Movie { library_id, .. } | Target::Episode { library_id, .. } => library_id,
+        }
+    }
+}
+
+/// A library as an import needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryRoot {
+    /// The root folder.
+    pub root_path: String,
+    /// `movies` or `shows`.
+    pub kind: String,
+}
+
+/// Looks up libraries.
+#[async_trait]
+pub trait Libraries: Send + Sync {
+    /// The library `id`, `None` when it does not exist.
+    async fn library_root(&self, id: &str) -> Result<Option<LibraryRoot>, String>;
+}
+
+#[async_trait]
+impl Libraries for crate::catalog::Store {
+    async fn library_root(&self, id: &str) -> Result<Option<LibraryRoot>, String> {
+        match self.get_library(id).await {
+            Ok(l) => Ok(Some(LibraryRoot {
+                root_path: l.root_path,
+                kind: l.kind,
+            })),
+            Err(crate::catalog::Error::NotFound) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+/// Starts a scan after an import.
+#[async_trait]
+pub trait ScanTrigger: Send + Sync {
+    /// Asks for a scan of the library `id`.
+    async fn scan(&self, library_id: &str);
+}
+
+#[async_trait]
+impl ScanTrigger for crate::scan::Starter {
+    async fn scan(&self, library_id: &str) {
+        if let Err(e) = self.start(library_id, "").await {
+            tracing::warn!(library = library_id, error = %e, "import: the scan did not start");
+        }
+    }
+}
+
+/// An import that did not happen.
+#[derive(Debug, Error, PartialEq)]
+pub enum ImportError {
+    /// The grab names no title, so moss does not know where it goes.
+    #[error("import: the grab names no title; import it by hand")]
+    NoTarget,
+    /// The target's library is gone.
+    #[error("import: the library no longer exists")]
+    NoLibrary,
+    /// The target does not fit the library (an episode for a film library).
+    #[error("import: a {0} cannot go into this library")]
+    WrongLibrary(&'static str),
+    /// The download folder holds no video file moss could use.
+    #[error("import: no video file for the title in {0}")]
+    NoVideo(String),
+    /// The naming engine gave no name.
+    #[error("import: the naming settings give no file name")]
+    NoName,
+    /// Another file is already at the target path.
+    #[error("import: another file is already at {0}")]
+    Exists(String),
+    /// A file operation failed.
+    #[error("import: {0}")]
+    Io(String),
+    /// A store failed.
+    #[error("import: {0}")]
+    Store(String),
+}
+
+/// What an import did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Imported {
+    /// The files written, as full paths.
+    pub files: Vec<PathBuf>,
+    /// The library scanned.
+    pub library_id: String,
+}
+
+/// Imports finished downloads.
+#[derive(Clone)]
+pub struct Importer {
+    libraries: Arc<dyn Libraries>,
+    naming: NamingStore,
+    quality: QualityStore,
+    scans: Option<Arc<dyn ScanTrigger>>,
+}
+
+/// A video file found in a download.
+#[derive(Debug, Clone)]
+struct Video {
+    path: PathBuf,
+    size: u64,
+}
+
+fn is_video(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| VIDEO_EXTENSIONS.iter().any(|v| v.eq_ignore_ascii_case(e)))
+}
+
+fn is_sample(v: &Video) -> bool {
+    let name = v
+        .path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    v.size < SAMPLE_MAX_BYTES
+        && name
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| w == "sample")
+}
+
+/// The video files under `path` (a file or a folder), samples left out.
+fn videos(path: &Path) -> Result<Vec<Video>, ImportError> {
+    let meta =
+        std::fs::metadata(path).map_err(|e| ImportError::Io(format!("{}: {e}", path.display())))?;
+    let mut out = Vec::new();
+    if meta.is_file() {
+        if is_video(path) {
+            out.push(Video {
+                path: path.to_path_buf(),
+                size: meta.len(),
+            });
+        }
+    } else {
+        let mut stack = vec![path.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            let entries = std::fs::read_dir(&dir)
+                .map_err(|e| ImportError::Io(format!("{}: {e}", dir.display())))?;
+            for entry in entries.flatten() {
+                let p = entry.path();
+                let Ok(m) = entry.metadata() else { continue };
+                if m.is_dir() {
+                    stack.push(p);
+                } else if m.is_file() && is_video(&p) {
+                    out.push(Video {
+                        path: p,
+                        size: m.len(),
+                    });
+                }
+            }
+        }
+    }
+    out.retain(|v| !is_sample(v));
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(out)
+}
+
+/// Puts `from` at `to`: a hardlink when possible, else a copy (torrents) or
+/// a move (Usenet). A file of the same size already at `to` counts as done.
+fn transfer(from: &Path, to: &Path, protocol: Protocol) -> Result<(), ImportError> {
+    let io = |e: std::io::Error| ImportError::Io(format!("{}: {e}", to.display()));
+    if let Ok(existing) = std::fs::metadata(to) {
+        let size = std::fs::metadata(from).map(|m| m.len()).unwrap_or(u64::MAX);
+        if existing.len() == size {
+            return Ok(());
+        }
+        return Err(ImportError::Exists(to.display().to_string()));
+    }
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent).map_err(io)?;
+    }
+    if std::fs::hard_link(from, to).is_ok() {
+        if protocol == Protocol::Usenet {
+            // The library keeps the bytes; the download folder can go.
+            let _ = std::fs::remove_file(from);
+        }
+        return Ok(());
+    }
+    match protocol {
+        Protocol::Torrent => {
+            copy_whole(from, to).map_err(io)?;
+        }
+        Protocol::Usenet => {
+            if std::fs::rename(from, to).is_err() {
+                copy_whole(from, to).map_err(io)?;
+                let _ = std::fs::remove_file(from);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Copies through a temporary name, so a half-copied file never sits at
+/// the target path.
+fn copy_whole(from: &Path, to: &Path) -> std::io::Result<()> {
+    let tmp = to.with_extension("kownip-partial");
+    std::fs::copy(from, &tmp)?;
+    std::fs::rename(&tmp, to).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+fn extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{}", e.to_ascii_lowercase()))
+        .unwrap_or_default()
+}
+
+fn join(root: &str, rel: &str) -> PathBuf {
+    let mut path = PathBuf::from(root);
+    for part in rel.split('/').filter(|p| !p.is_empty()) {
+        path.push(part);
+    }
+    path
+}
+
+impl Importer {
+    /// An importer. `scans` starts a library scan after each import.
+    pub fn new(
+        libraries: Arc<dyn Libraries>,
+        naming: NamingStore,
+        quality: QualityStore,
+        scans: Option<Arc<dyn ScanTrigger>>,
+    ) -> Importer {
+        Importer {
+            libraries,
+            naming,
+            quality,
+            scans,
+        }
+    }
+
+    /// The facts of a file, as the naming engine needs them.
+    async fn file_info(&self, video: &Video, release_title: &str) -> Result<FileInfo, ImportError> {
+        let titles = self
+            .quality
+            .titles()
+            .await
+            .map_err(|e| ImportError::Store(e.to_string()))?;
+        // The release name says more than a renamed file: prefer it.
+        let parsed = parse(release_title);
+        let stem = video
+            .path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        Ok(FileInfo {
+            quality: Some(QualityName {
+                title: titles
+                    .get(&parsed.quality)
+                    .cloned()
+                    .unwrap_or_else(|| parsed.quality.name().to_string()),
+                version: parsed.revision.version,
+                real: parsed.revision.real,
+                anime: false,
+            }),
+            release_group: parsed.group.clone(),
+            scene_name: Some(release_title.to_string()),
+            original_filename: Some(stem),
+            edition: parsed.edition.clone(),
+            media: None,
+            custom_formats: Vec::new(),
+            extension: extension(&video.path),
+            is_new: true,
+        })
+    }
+
+    /// Imports the download at `local_path` (a file or folder as moss sees
+    /// it) for `target`.
+    pub async fn import(
+        &self,
+        target: Option<&Target>,
+        local_path: &str,
+        release_title: &str,
+        protocol: Protocol,
+    ) -> Result<Imported, ImportError> {
+        let target = target.ok_or(ImportError::NoTarget)?;
+        let library = self
+            .libraries
+            .library_root(target.library_id())
+            .await
+            .map_err(ImportError::Store)?
+            .ok_or(ImportError::NoLibrary)?;
+        let config = self
+            .naming
+            .get()
+            .await
+            .map_err(|e| ImportError::Store(e.to_string()))?;
+        let source = PathBuf::from(local_path);
+        let found = tokio::task::spawn_blocking(move || videos(&source))
+            .await
+            .map_err(|e| ImportError::Io(e.to_string()))??;
+
+        let mut plan: Vec<(PathBuf, PathBuf)> = Vec::new();
+        match target {
+            Target::Movie {
+                title,
+                year,
+                imdb_id,
+                tmdb_id,
+                ..
+            } => {
+                if library.kind != "movies" {
+                    return Err(ImportError::WrongLibrary("film"));
+                }
+                let video = found
+                    .iter()
+                    .max_by_key(|v| v.size)
+                    .ok_or_else(|| ImportError::NoVideo(local_path.to_string()))?;
+                let info = MovieInfo {
+                    title: title.clone(),
+                    year: *year,
+                    imdb: imdb_id.clone(),
+                    tmdb: *tmdb_id,
+                    ..MovieInfo::default()
+                };
+                let file = self.file_info(video, release_title).await?;
+                let name = config.movie_file_name(&info, &file);
+                if name.is_empty() {
+                    return Err(ImportError::NoName);
+                }
+                let rel = format!(
+                    "{}/{name}{}",
+                    config.movie_folder_name(&info),
+                    file.extension
+                );
+                plan.push((video.path.clone(), join(&library.root_path, &rel)));
+            }
+            Target::Episode {
+                title,
+                year,
+                imdb_id,
+                tmdb_id,
+                tvdb_id,
+                season,
+                episodes,
+                ..
+            } => {
+                if library.kind == "movies" {
+                    return Err(ImportError::WrongLibrary("show"));
+                }
+                let series = SeriesInfo {
+                    title: title.clone(),
+                    year: *year,
+                    imdb: imdb_id.clone(),
+                    tvdb: *tvdb_id,
+                    tmdb: *tmdb_id,
+                    ..SeriesInfo::default()
+                };
+                let single = found.len() == 1;
+                for video in &found {
+                    // A lone file may be renamed by the poster: the release
+                    // name numbers it then.
+                    let file_name = video
+                        .path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("");
+                    let mut numbers = parse(file_name).episodes;
+                    if numbers.episodes.is_empty() && single {
+                        numbers = parse(release_title).episodes;
+                    }
+                    let file_season = numbers.seasons.first().copied().unwrap_or(*season);
+                    if file_season != *season || numbers.episodes.is_empty() {
+                        continue;
+                    }
+                    let eps: Vec<EpisodeInfo> = numbers
+                        .episodes
+                        .iter()
+                        .filter(|n| episodes.is_empty() || episodes.iter().any(|e| e.number == **n))
+                        .map(|n| EpisodeInfo {
+                            season: *season,
+                            number: *n,
+                            title: episodes
+                                .iter()
+                                .find(|e| e.number == *n)
+                                .map(|e| e.title.clone())
+                                .unwrap_or_default(),
+                            ..EpisodeInfo::default()
+                        })
+                        .collect();
+                    if eps.is_empty() {
+                        continue;
+                    }
+                    let file = self.file_info(video, release_title).await?;
+                    let name = config
+                        .episode_file_name(&series, &eps, &file, 0, &Limits::default())
+                        .map_err(|_| ImportError::NoName)?;
+                    if name.is_empty() {
+                        return Err(ImportError::NoName);
+                    }
+                    let rel = format!(
+                        "{}/{}/{name}{}",
+                        config.series_folder_name(&series),
+                        config.season_folder_name(&series, *season, None),
+                        file.extension
+                    );
+                    plan.push((video.path.clone(), join(&library.root_path, &rel)));
+                }
+                if plan.is_empty() {
+                    return Err(ImportError::NoVideo(local_path.to_string()));
+                }
+            }
+        }
+
+        let moves = plan.clone();
+        tokio::task::spawn_blocking(move || {
+            for (from, to) in &moves {
+                transfer(from, to, protocol)?;
+            }
+            Ok::<(), ImportError>(())
+        })
+        .await
+        .map_err(|e| ImportError::Io(e.to_string()))??;
+
+        let library_id = target.library_id().to_string();
+        if let Some(scans) = &self.scans {
+            scans.scan(&library_id).await;
+        }
+        Ok(Imported {
+            files: plan.into_iter().map(|(_, to)| to).collect(),
+            library_id,
+        })
+    }
+}

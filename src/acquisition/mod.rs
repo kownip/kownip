@@ -5,8 +5,17 @@
 //!
 //! - [`search`]: ask every enabled indexer, decide and rank what they list.
 //! - [`grab`]: send a release to a download client and record it.
+//! - [`poll`]: follow open grabs, [`import`] what finished, put what failed on
+//!   the [`blocklist`].
+//! - [`requests`]: someone asks for a title; search, grab and follow it
+//!   (routes in [`http`]).
 
+pub mod blocklist;
 pub mod grab;
+pub mod http;
+pub mod import;
+pub mod poll;
+pub mod requests;
 pub mod search;
 
 #[cfg(test)]

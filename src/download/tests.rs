@@ -24,6 +24,7 @@ impl Connect for Fake {
             username: "admin".into(),
             secret: secret.into(),
             category: String::new(),
+            ..Connection::default()
         }
     }
 }
@@ -282,6 +283,7 @@ async fn an_unreachable_client_is_a_connect_error() {
         username: String::new(),
         secret: "secret-key-123".into(),
         category: String::new(),
+        ..Connection::default()
     };
     let err = build(ClientKind::Sabnzbd, connection, http_client())
         .test()
@@ -604,7 +606,7 @@ fn kinds_round_trip() {
     for kind in ClientKind::ALL {
         assert_eq!(ClientKind::from_key(kind.key()), Some(kind));
     }
-    assert_eq!(ClientKind::from_key("nzbget"), None);
+    assert_eq!(ClientKind::from_key("rtorrent"), None);
     assert_eq!(
         ClientKind::Sabnzbd.protocol(),
         crate::release::Protocol::Usenet
@@ -625,6 +627,7 @@ fn base_url_and_category() {
         username: String::new(),
         secret: Secret::default(),
         category: " ".into(),
+        ..Connection::default()
     };
     assert_eq!(c.base_url(), "http://sab.lan:8080");
     assert_eq!(c.category(), "kownip");

@@ -82,6 +82,7 @@ codes! {
     InvalidQueryString = "invalid_query_string", BAD_REQUEST, "The query string is malformed.";
     InvalidReleaseName = "invalid_release_name", BAD_REQUEST, "The release name is empty or too long.";
     InvalidReport = "invalid_report", BAD_REQUEST, "The report names neither a request nor a job.";
+    InvalidRequest = "invalid_request", BAD_REQUEST, "The request for a title is invalid; `details.field` names the field.";
     InvalidRole = "invalid_role", BAD_REQUEST, "The role is invalid.";
     InvalidRootPath = "invalid_root_path", BAD_REQUEST, "The library root path is invalid.";
     InvalidScanInterval = "invalid_scan_interval", BAD_REQUEST, "The scan interval is out of range.";
@@ -142,6 +143,7 @@ codes! {
     NotRunning = "not_running", CONFLICT, "The job is no longer active.";
     PathMappingTaken = "path_mapping_taken", CONFLICT, "Another mapping has that host and remote folder.";
     ProfileNameTaken = "profile_name_taken", CONFLICT, "Another profile has that name.";
+    RequestState = "request_state", CONFLICT, "The request is not in a state that allows this.";
     RoleNameTaken = "role_name_taken", CONFLICT, "Another role has that name.";
     UsernameTaken = "username_taken", CONFLICT, "Another user has that username.";
     UserInRoom = "user_in_room", CONFLICT, "The user is already in a Lounge Room.";

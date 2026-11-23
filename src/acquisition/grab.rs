@@ -240,7 +240,30 @@ impl GrabStore {
         rows.iter().map(scan).collect()
     }
 
-    /// Sets a grab's state and message.
+    /// Counts one more poll that did not find the grab in its client, and
+    /// returns the count.
+    pub async fn mark_missing(&self, id: &str, now: Timestamp) -> Result<i64, db::Error> {
+        self.db
+            .query(
+                "UPDATE grabs SET missing_polls = missing_polls + 1, updated_at = ? WHERE id = ?",
+            )
+            .bind(now.0)
+            .bind(id)
+            .execute(&self.db)
+            .await?;
+        let row = self
+            .db
+            .query("SELECT missing_polls FROM grabs WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.db)
+            .await?;
+        match row {
+            Some(row) => row.get("missing_polls"),
+            None => Ok(0),
+        }
+    }
+
+    /// Sets a grab's state and message, and clears its missed polls.
     pub async fn set_state(
         &self,
         id: &str,
@@ -249,7 +272,7 @@ impl GrabStore {
         now: Timestamp,
     ) -> Result<(), db::Error> {
         self.db
-            .query("UPDATE grabs SET state = ?, message = ?, updated_at = ? WHERE id = ?")
+            .query("UPDATE grabs SET state = ?, message = ?, missing_polls = 0, updated_at = ? WHERE id = ?")
             .bind(new_state)
             .bind(message.map(str::to_string))
             .bind(now.0)

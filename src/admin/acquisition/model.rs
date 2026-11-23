@@ -70,7 +70,8 @@ impl IndexerSettings {
 pub struct ClientSettings {
     /// The name shown in the admin portal; unique, ignoring case.
     pub name: String,
-    /// `sabnzbd` or `qbittorrent`.
+    /// `sabnzbd`, `nzbget`, `qbittorrent`, `transmission`, `deluge`,
+    /// `usenet_blackhole` or `torrent_blackhole`.
     pub kind: String,
     /// Host name or address.
     pub host: String,
@@ -92,6 +93,12 @@ pub struct ClientSettings {
     pub remove_completed: bool,
     /// Remove a failed download from the client.
     pub remove_failed: bool,
+    /// Blackholes: where moss writes the `.nzb` or `.torrent` (absolute).
+    #[serde(default)]
+    pub watch_folder: String,
+    /// Blackholes: where finished downloads appear (absolute).
+    #[serde(default)]
+    pub completed_folder: String,
 }
 
 impl ClientSettings {
@@ -110,6 +117,8 @@ impl ClientSettings {
             username: self.username.clone(),
             secret: secret.clone(),
             category: self.category.clone(),
+            watch_folder: self.watch_folder.clone(),
+            completed_folder: self.completed_folder.clone(),
         }
     }
 }
@@ -192,6 +201,10 @@ pub struct ClientInput {
     remove_completed: Option<bool>,
     #[serde(default)]
     remove_failed: Option<bool>,
+    #[serde(default)]
+    watch_folder: String,
+    #[serde(default)]
+    completed_folder: String,
 }
 
 fn text_error(code: ErrorCode, field: &'static str, got: Got, max: usize) -> api::Error {
@@ -357,11 +370,22 @@ impl ClientInput {
         let name = text(CODE, "name", &self.name, MAX_NAME, true)?;
         let kind = ClientKind::from_key(self.kind.trim())
             .ok_or_else(|| kind_error(ClientKind::ALL.map(ClientKind::key), &self.kind))?;
-        let host = text(CODE, "host", &self.host, 253, true)?;
+        let blackhole = kind.is_blackhole();
+        let host = text(CODE, "host", &self.host, 253, !blackhole)?;
         let host = host
             .trim_start_matches('[')
             .trim_end_matches(']')
             .to_string();
+        let folder = |field: &'static str, value: &str| -> Result<String, api::Error> {
+            let value = text(CODE, field, value, MAX_TEXT, blackhole)?;
+            if blackhole && !std::path::Path::new(&value).is_absolute() {
+                return Err(Invalid::new(field, Expected::AbsolutePath, Got::Malformed)
+                    .error(CODE, format!("{field} must be an absolute path")));
+            }
+            Ok(value)
+        };
+        let watch_folder = folder("watch_folder", &self.watch_folder)?;
+        let completed_folder = folder("completed_folder", &self.completed_folder)?;
         if host.contains(['/', ' ', '?', '#', '@']) || host.contains("://") {
             return Err(
                 Invalid::new("host", Expected::String, Got::Malformed).error(
@@ -408,6 +432,8 @@ impl ClientInput {
             enabled: self.enabled.unwrap_or(true),
             remove_completed: self.remove_completed.unwrap_or(true),
             remove_failed: self.remove_failed.unwrap_or(true),
+            watch_folder,
+            completed_folder,
         };
         Ok((settings, secret(CODE, "secret", self.secret.as_deref())?))
     }

@@ -127,6 +127,8 @@ pub struct Deps {
     pub diagnostics: Option<Arc<crate::admin::diagnostics::Diagnostics>>,
     /// Issues users sent; when set, the issue routes are served.
     pub issues: Option<Arc<crate::admin::issues::Service>>,
+    /// Title requests (`/api/v1/requests`, `/api/v1/admin/requests/...`).
+    pub requests: Option<Arc<crate::acquisition::requests::Requests>>,
 }
 
 /// The process log the request middleware writes through. Go logged both
@@ -521,6 +523,9 @@ impl Server {
             crate::admin::quality::store::Store::new(deps.db.clone()),
         )
         .routes(&mut mux);
+        if let Some(requests) = deps.requests.clone() {
+            crate::acquisition::http::Handler::new(requests).routes(&mut mux);
+        }
         if let Some(catalog) = deps.catalog.clone() {
             crate::admin::naming::Handler::new(
                 crate::admin::naming::store::Store::new(deps.db.clone()),
@@ -1027,6 +1032,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             Arc::clone(&diagnostics),
         ))),
         diagnostics: Some(diagnostics),
+        requests: Some(Arc::clone(&app.requests)),
     };
     Server::new(deps)
 }

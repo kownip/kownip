@@ -9,6 +9,7 @@ use serde_json::json;
 
 use super::{client_problem, Handler};
 use crate::acquisition::grab::{protocol_key, GrabError, GrabRecord, GrabRequest};
+use crate::acquisition::import::Target;
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
 use crate::release::Protocol;
 use crate::timestamp::Timestamp;
@@ -38,6 +39,9 @@ pub(super) struct GrabBody {
     size: Option<u64>,
     #[serde(default)]
     quality: Option<String>,
+    /// What the release is for, so a finished download can be imported.
+    #[serde(default)]
+    target: Option<serde_json::Value>,
 }
 
 /// A grab as the routes show it.
@@ -54,6 +58,7 @@ pub(super) struct GrabView<'a> {
     info_hash: Option<&'a str>,
     size: Option<u64>,
     quality: Option<&'a str>,
+    target: Option<&'a serde_json::Value>,
     state: &'a str,
     message: Option<&'a str>,
     created_at: Timestamp,
@@ -73,6 +78,7 @@ pub(super) fn grab_view(g: &GrabRecord) -> GrabView<'_> {
         info_hash: g.info_hash.as_deref(),
         size: g.size,
         quality: g.quality.as_deref(),
+        target: g.target.as_ref(),
         state: &g.state,
         message: g.message.as_deref(),
         created_at: g.created_at,
@@ -148,6 +154,21 @@ impl GrabBody {
                 ));
             }
         }
+        let target = match self.target {
+            None | Some(serde_json::Value::Null) => None,
+            Some(raw) => {
+                let target: Target = serde_json::from_value(raw).map_err(|e| {
+                    Failure::from(
+                        Invalid::new("target", Expected::Object, Got::Invalid)
+                            .error(ErrorCode::InvalidGrab, format!("target is not valid: {e}")),
+                    )
+                })?;
+                if target.library_id().trim().is_empty() {
+                    return Err(invalid("target", Got::Missing, "target needs a library_id"));
+                }
+                Some(serde_json::to_value(&target).expect("a target is JSON"))
+            }
+        };
         let guid = opt(Some(self.guid))
             .or_else(|| download_url.clone())
             .or_else(|| magnet_url.clone())
@@ -162,7 +183,7 @@ impl GrabBody {
             info_hash: opt(self.info_hash).map(|h| h.to_ascii_lowercase()),
             size: self.size,
             quality: opt(self.quality),
-            target: None,
+            target,
         })
     }
 }

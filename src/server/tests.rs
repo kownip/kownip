@@ -554,6 +554,10 @@ async fn test_deps() -> DepsFixture {
         ),
         library_scan_schedule: Some(Arc::new(|| "manual".to_string())),
         diagnostics: Some(Arc::clone(&diagnostics)),
+        requests: Some(Arc::new(crate::acquisition::requests::Requests::from_db(
+            db.db().clone(),
+            Arc::clone(&store),
+        ))),
         issues: Some(Arc::new(crate::admin::issues::Service::new(
             crate::admin::issues::Store::new(db.db().clone()),
             Arc::clone(&diagnostics),
@@ -632,6 +636,7 @@ async fn test_server(secure_cookie: bool) -> TestServer {
         libraries_invalidator: None,
         library_scan_schedule: None,
         diagnostics: None,
+        requests: None,
         issues: None,
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),

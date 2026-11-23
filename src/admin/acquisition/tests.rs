@@ -470,7 +470,7 @@ async fn download_client_refusals() {
 
     let cases: Vec<(Value, &str, &str)> = vec![
         (
-            json!({"name": "A", "kind": "nzbget", "host": "x"}),
+            json!({"name": "A", "kind": "rtorrent", "host": "x"}),
             "invalid_kind",
             "kind",
         ),
@@ -929,6 +929,61 @@ async fn grabs_are_sent_listed_and_refused() {
         let (status, answer) = call(&app, Method::POST, uri, Some(body.clone()), ADMIN).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
         assert_eq!(code(&answer), "invalid_grab", "{body}");
+        assert_eq!(answer["error"]["details"]["field"], field, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn a_blackhole_needs_two_absolute_folders_and_no_host() {
+    let (app, _db) = app().await;
+    let uri = "/api/v1/admin/download-clients";
+    let watch = tempfile::tempdir().unwrap();
+    let done = tempfile::tempdir().unwrap();
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        uri,
+        Some(json!({"name": "Hole", "kind": "torrent_blackhole",
+                    "watch_folder": watch.path().to_str().unwrap(),
+                    "completed_folder": done.path().to_str().unwrap()})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["protocol"], "torrent");
+    assert_eq!(created["host"], "");
+    assert_eq!(created["completed_folder"], done.path().to_str().unwrap());
+
+    let (_, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-client-tests",
+        Some(json!({"name": "Hole", "kind": "torrent_blackhole",
+                    "watch_folder": watch.path().to_str().unwrap(),
+                    "completed_folder": done.path().to_str().unwrap()})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["output_dirs"][0]["readable"], true);
+
+    for (body, field) in [
+        (
+            json!({"name": "A", "kind": "usenet_blackhole", "completed_folder": "/x"}),
+            "watch_folder",
+        ),
+        (
+            json!({"name": "A", "kind": "usenet_blackhole", "watch_folder": "rel", "completed_folder": "/x"}),
+            "watch_folder",
+        ),
+        (
+            json!({"name": "A", "kind": "usenet_blackhole", "watch_folder": "/w"}),
+            "completed_folder",
+        ),
+        (json!({"name": "A", "kind": "nzbget"}), "host"),
+    ] {
+        let (status, answer) = call(&app, Method::POST, uri, Some(body.clone()), ADMIN).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
         assert_eq!(answer["error"]["details"]["field"], field, "{body}");
     }
 }
