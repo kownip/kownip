@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
 import {
-  BlocklistIcon, FilterIcon, HistoryIcon, ListIcon, QualityIcon, RulerIcon, SearchIcon, ServerIcon, type IconProps, type NavIconName,
+  BlocklistIcon, CardsIcon, HistoryIcon, LayersIcon, RulerIcon, SearchIcon, ServerIcon, TagIcon, type IconProps, type NavIconName,
 } from '@kow/shared'
 
 export interface NavItem {
@@ -67,14 +67,14 @@ export interface SettingsTab { id: string; label: string; icon?: ComponentType<I
 
 /** The Releases settings tabs (`/releases/settings/<id>`). */
 export const RELEASE_TABS: SettingsTab[] = [
-  { id: 'profiles', label: 'Profiles', icon: QualityIcon },
-  { id: 'formats', label: 'Formats', icon: FilterIcon },
+  { id: 'profiles', label: 'Profiles', icon: LayersIcon },
+  { id: 'formats', label: 'Formats', icon: TagIcon },
   { id: 'sizes', label: 'Sizes', icon: RulerIcon },
 ]
 
 /** The Requests page's other pages (`/requests/<id>`); the page itself lists the requests that wait. */
 export const REQUEST_VIEWS: SettingsTab[] = [
-  { id: 'all', label: 'All', icon: ListIcon },
+  { id: 'all', label: 'All', icon: CardsIcon },
 ]
 
 /** The Download page's other pages (`/download/<id>`); the page itself is the queue. */
