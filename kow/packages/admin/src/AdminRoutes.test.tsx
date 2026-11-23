@@ -249,3 +249,20 @@ test('pressing Library in the side rail from the settings view goes back to the 
   await waitFor(() => expect(screen.queryAllByRole('tab')).toHaveLength(0))
   expect(settingsButton()).toHaveAttribute('aria-pressed', 'false')
 })
+
+test('choosing a tab in the side rail keeps the page tab strip, so its capsule slides to the tab', async () => {
+  for (const [path, item, target] of [
+    ['/download/history', 'Download', 'Blocklist'],
+    ['/library/settings/defaults', 'Library', 'Naming'],
+    ['/releases/settings/profiles', 'Releases', 'Sizes'],
+    ['/download/settings/indexers', 'Download', 'Download clients'],
+  ] as const) {
+    renderAt(path)
+    const strip = await screen.findByRole('tablist', { name: /./ })
+    const sub = screen.getByRole('link', { name: item }).closest('li')!.querySelector('.side-rail-sub') as HTMLElement
+    fireEvent.click(within(sub).getByRole('link', { name: target }))
+    await waitFor(() => expect(screen.getByRole('tab', { name: target })).toHaveAttribute('aria-selected', 'true'))
+    expect(screen.getByRole('tablist', { name: /./ })).toBe(strip)
+    cleanup()
+  }
+})

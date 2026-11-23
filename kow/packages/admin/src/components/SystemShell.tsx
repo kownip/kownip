@@ -48,9 +48,12 @@ const groupsFor = (pathname: string, openIssues: number, waitingRequests: number
     })),
   )
 const MORE = adminPath(MORE_PATH)
-/** A settings view's tabs are routes, but one page: moving between them slides the panel instead of remounting. */
+/** A settings view's tabs are routes, but one page: moving between them slides the tab strip's capsule instead of remounting. */
 const settingsPrefixes = [LIBRARY_SETTINGS, RELEASES_SETTINGS, DOWNLOAD_SETTINGS].map(adminPath)
-const pageKey = (pathname: string) => settingsPrefixes.find((prefix) => pathname.startsWith(`${prefix}/`)) ?? pathname
+/** Pages that share one tab strip, one route per tab (History and Blocklist): kept as one page for the same reason. */
+const tabGroups = [DOWNLOAD_VIEWS.map((view) => adminPath(`${DOWNLOAD_PATH}/${view.id}`))]
+const pageKey = (pathname: string) =>
+  settingsPrefixes.find((prefix) => pathname.startsWith(`${prefix}/`)) ?? tabGroups.find((group) => group.includes(pathname))?.[0] ?? pathname
 
 function Frame() {
   const primary = useNavPrimary()
