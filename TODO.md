@@ -44,34 +44,3 @@ and kow branch `feat/acquisition-screens` (D7: the Acquisition tabs Indexers, Do
 Search, Activity and Requests, and Request on the Discover page). As built: `docs/downloaders.md`
 sections 9 and 10. To merge: look at the kow screens in a browser at 390px and desktop width (not
 done by the agent), merge both branches, then delete this section.
-
-## Passkeys and OIDC provider (Pocket ID port)
-
-Design, decisions and schema: `docs/passkeys-oidc.md` (read it first). Reference
-source: `../reference/pocket-id` (v2.19.3, BSD-2-Clause, read only; keep its
-notice where logic is ported). Items in order; kow screens follow in `kow/TODO.md`.
-
-- [ ] **P1. Public URL and server flags.** `KOWNIP_SERVER_PUBLIC_URL`; RP ID and issuer derived from it;
-  `/api/v1/server` gains `passkeys` and `oidc_provider`. Gate: config tests (unset, `http` LAN host, `http://localhost`,
-  `https` with path and port), spec entry, `make check`.
-- [ ] **P2. Passkey register, login and management.** Migration `passkeys`, `credentials.password_hash` nullable, the
-  passkey routes and `DELETE /auth/password` in the design. Gate: API tests with the `webauthn-authenticator-rs` soft
-  passkey for register and discoverable login, plus refusals (wrong origin, replayed challenge, unknown credential,
-  disabled user, removing the last sign-in method); spec entries; `make check`.
-- [ ] **P3. One-time login codes.** Migration `login_codes`, admin create route, `POST /auth/login-code`. Gate: tests for
-  single use, expiry, disabled user, rate limit, only the hash stored; spec entries; `make check`.
-- [ ] **P4. Signing keys, discovery, JWKS.** Key file under `<data_dir>/oidc/`, `oidc_signing_keys`, rotate route.
-  Gate: tests that discovery matches the issuer, a signed token checks against the published JWKS, a retired key stays
-  published for the longest token lifetime, the private key never enters the database; `make check`.
-- [ ] **P5. Client admin.** `oidc_clients`, secrets, roles; `/api/v1/admin/oidc/clients` CRUD, secrets, claims preview;
-  `users.email` and `email_verified`. Gate: API tests for every route and refusal, secret shown once and stored hashed;
-  `make check`.
-- [ ] **P6. Authorization code flow.** `/oidc/authorize`, interactions API, consent, `/oidc/token` (code grant), PKCE
-  S256, ID and access tokens, `/oidc/userinfo`. Gate: end-to-end test with the `openidconnect` crate as relying party
-  (confidential and public client), plus refusals: wrong redirect URI, code reuse, bad PKCE verifier, wrong secret,
-  expired code, user outside the client's roles, `prompt=none` without a session; `make check`.
-- [ ] **P7. Refresh, revoke, introspect, logout, connected apps.** Rotation with 30 s grace and family revocation,
-  `/oidc/revoke`, `/oidc/introspect`, `/oidc/end-session`, `/api/v1/me/oidc/apps`, cleanup task, revocation on user
-  disable or role removal. Gate: tests for each; `make check`.
-- [ ] **P8. Real-world check.** Gate: Grafana or oauth2-proxy signs in against `./dev` behind HTTPS, and the OpenID
-  conformance suite (Basic OP, Config OP) passes or each failure is written down with a reason.

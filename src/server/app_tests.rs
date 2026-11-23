@@ -366,6 +366,46 @@ async fn routes() {
         "GET /api/v1/auth/me",
         "GET /api/v1/auth/setup",
         "POST /api/v1/auth/setup",
+        "POST /api/v1/auth/passkeys/register/start",
+        "POST /api/v1/auth/passkeys/register/finish",
+        "POST /api/v1/auth/passkey/start",
+        "POST /api/v1/auth/passkey/finish",
+        "GET /api/v1/me/passkeys",
+        "PATCH /api/v1/me/passkeys/{id}",
+        "DELETE /api/v1/me/passkeys/{id}",
+        "DELETE /api/v1/auth/password",
+        "GET /api/v1/admin/users/{id}/passkeys",
+        "DELETE /api/v1/admin/users/{id}/passkeys/{passkey_id}",
+        "POST /api/v1/admin/users/{id}/login-codes",
+        "POST /api/v1/auth/login-code",
+        "GET /.well-known/openid-configuration",
+        "GET /.well-known/oauth-authorization-server",
+        "GET /.well-known/jwks.json",
+        "POST /api/v1/admin/oidc/keys/rotate",
+        "GET /api/v1/admin/oidc/clients",
+        "POST /api/v1/admin/oidc/clients",
+        "GET /api/v1/admin/oidc/clients/{id}",
+        "PUT /api/v1/admin/oidc/clients/{id}",
+        "DELETE /api/v1/admin/oidc/clients/{id}",
+        "GET /api/v1/admin/oidc/clients/{id}/secrets",
+        "POST /api/v1/admin/oidc/clients/{id}/secrets",
+        "DELETE /api/v1/admin/oidc/clients/{id}/secrets/{secret_id}",
+        "GET /api/v1/admin/oidc/clients/{id}/preview/{user_id}",
+        "GET /oidc/authorize",
+        "POST /oidc/authorize",
+        "GET /api/v1/oidc/interactions/{id}",
+        "POST /api/v1/oidc/interactions/{id}/complete",
+        "POST /oidc/token",
+        "POST /oidc/revoke",
+        "POST /oidc/introspect",
+        "GET /oidc/end-session",
+        "POST /oidc/end-session",
+        "GET /api/v1/oidc/logouts/{id}",
+        "POST /api/v1/oidc/logouts/{id}/complete",
+        "GET /api/v1/me/oidc/apps",
+        "DELETE /api/v1/me/oidc/apps/{client_id}",
+        "GET /oidc/userinfo",
+        "POST /oidc/userinfo",
         "POST /api/v1/auth/password",
         "GET /api/v1/admin/users",
         "POST /api/v1/admin/users",
@@ -517,6 +557,8 @@ async fn routes_stay_inside_reserved_prefixes() {
             path.starts_with("/api/")
                 || path.starts_with("/video/")
                 || path.starts_with("/images/")
+                || path.starts_with("/.well-known/")
+                || path.starts_with("/oidc/")
                 || path == "/healthz"
                 || path == "/metrics"
                 || path == "/openapi.yaml"
@@ -549,7 +591,9 @@ async fn server_info_needs_no_sign_in() {
     assert_eq!(str_at(&body, &["name"]), "");
     assert!(!str_at(&body, &["version"]).is_empty());
     assert_eq!(str_at(&body, &["spec_version"]), SPEC_VERSION);
-    assert_eq!(body.as_object().map(|o| o.len()), Some(3));
+    assert_eq!(body["passkeys"], false);
+    assert_eq!(body["oidc_provider"], false);
+    assert_eq!(body.as_object().map(|o| o.len()), Some(5));
 }
 
 /// `TestServerInfoNameFollowsSetting`.

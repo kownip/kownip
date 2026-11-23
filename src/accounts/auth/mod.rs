@@ -197,6 +197,11 @@ impl Service {
         })
     }
 
+    /// Starts a session for a user another sign-in method has already checked (a passkey).
+    pub async fn issue_session(&self, user: &users::User) -> Result<LoginResult> {
+        self.issue(user).await
+    }
+
     /// Resolves `token` to an enabled user and records activity.
     pub async fn authenticate(&self, token: &str) -> Result<Authenticated> {
         let (mut session, user) = self.users.lookup_session(token).await?;

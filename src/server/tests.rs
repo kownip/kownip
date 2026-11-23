@@ -163,7 +163,11 @@ fn spec_operations_are_tagged_and_secured() {
             .unwrap_or_default();
         let admin = tags.contains(&"admin");
         let user = tags.contains(&"user");
-        assert!(admin || user, "{key}: needs the tag admin, user or both");
+        let provider = tags.contains(&"oidc-provider");
+        assert!(
+            admin || user || provider,
+            "{key}: needs the tag admin, user, oidc-provider or both of the first two"
+        );
         let security = op
             .as_mapping()
             .and_then(|m| m.get(serde_yaml::Value::String("security".to_string())));
@@ -492,7 +496,25 @@ async fn test_deps() -> DepsFixture {
         "test".to_string(),
         Timestamp::now(),
     ));
+    let passkeys_service = Arc::new(crate::accounts::passkeys::Service::new(
+        db.db().clone(),
+        Arc::clone(&users),
+        None,
+        Arc::new(Timestamp::now),
+    ));
+    let login_codes_service = Arc::new(crate::accounts::logincodes::Service::new(
+        db.db().clone(),
+        Arc::clone(&users),
+        Arc::new(Timestamp::now),
+    ));
     let deps = Deps {
+        passkeys: passkeys_service,
+        login_codes: login_codes_service,
+        oidc: None,
+        oidc_clients: Arc::new(crate::accounts::oidc::clients::Clients::new(
+            db.db().clone(),
+            Arc::new(Timestamp::now),
+        )),
         playback: Some(playback),
         progress: Some(progress),
         activity: Some(activity),
@@ -513,6 +535,7 @@ async fn test_deps() -> DepsFixture {
         data_dir: String::new(),
         web_dir: String::new(),
         server_name: Arc::new(String::new) as Arc<dyn Fn() -> String + Send + Sync>,
+        public_url: None,
         started_at: Timestamp::now(),
         metadata_providers: Arc::new(Vec::new),
         memory: None,
@@ -576,7 +599,34 @@ async fn test_deps() -> DepsFixture {
 }
 
 async fn test_server(secure_cookie: bool) -> TestServer {
+    test_server_with(secure_cookie, None).await
+}
+
+pub(super) async fn test_server_with(
+    secure_cookie: bool,
+    public_url: Option<config::publicurl::PublicUrl>,
+) -> TestServer {
+    test_server_with_oidc(secure_cookie, public_url, None).await
+}
+
+/// Like `test_server_with`, with an OpenID Connect provider when `oidc` is set.
+pub(super) async fn test_server_with_oidc(
+    secure_cookie: bool,
+    public_url: Option<config::publicurl::PublicUrl>,
+    oidc: Option<Arc<crate::accounts::oidc::Provider>>,
+) -> TestServer {
     let db = dbtest::open_test_db().await;
+    test_server_on(db, secure_cookie, public_url, oidc).await
+}
+
+/// Like `test_server_with_oidc`, over a test database the caller opened, so
+/// a provider built on it shares the server's data.
+pub(super) async fn test_server_on(
+    db: dbtest::TestDb,
+    secure_cookie: bool,
+    public_url: Option<config::publicurl::PublicUrl>,
+    oidc: Option<Arc<crate::accounts::oidc::Provider>>,
+) -> TestServer {
     let users = Arc::new(users::Service::new(users::Store::new(db.db().clone())));
     let access_service = Arc::new(access::Service::new(
         access::Store::new(db.db().clone()),
@@ -600,7 +650,25 @@ async fn test_server(secure_cookie: bool) -> TestServer {
         db.db().clone(),
         None,
     )));
+    let passkeys_service = Arc::new(crate::accounts::passkeys::Service::new(
+        db.db().clone(),
+        Arc::clone(&users),
+        public_url.as_ref(),
+        Arc::new(Timestamp::now),
+    ));
+    let login_codes_service = Arc::new(crate::accounts::logincodes::Service::new(
+        db.db().clone(),
+        Arc::clone(&users),
+        Arc::new(Timestamp::now),
+    ));
     let deps = Deps {
+        passkeys: passkeys_service,
+        login_codes: login_codes_service,
+        oidc,
+        oidc_clients: Arc::new(crate::accounts::oidc::clients::Clients::new(
+            db.db().clone(),
+            Arc::new(Timestamp::now),
+        )),
         db: db.db().clone(),
         users: Arc::clone(&users),
         auth: auth_service,
@@ -619,6 +687,7 @@ async fn test_server(secure_cookie: bool) -> TestServer {
         data_dir: String::new(),
         web_dir: String::new(),
         server_name: Arc::new(String::new) as Arc<dyn Fn() -> String + Send + Sync>,
+        public_url,
         started_at: Timestamp::now(),
         metadata_providers: Arc::new(Vec::new),
         memory: None,
@@ -660,7 +729,7 @@ impl TestResponse {
         serde_json::from_slice(&self.body).unwrap_or(serde_json::Value::Null)
     }
 
-    fn header(&self, name: header::HeaderName) -> String {
+    pub(super) fn header(&self, name: header::HeaderName) -> String {
         self.headers
             .get(name)
             .and_then(|v| v.to_str().ok())
@@ -726,7 +795,7 @@ impl TestServer {
         self.call(Method::GET, path, None, bearer, None).await
     }
 
-    async fn login(&self, username: &str, password: &str) -> TestResponse {
+    pub(super) async fn login(&self, username: &str, password: &str) -> TestResponse {
         let body = format!(r#"{{"username":"{username}","password":"{password}"}}"#);
         self.call(Method::POST, "/api/v1/auth/login", Some(&body), None, None)
             .await
@@ -749,7 +818,7 @@ impl TestServer {
     }
 }
 
-fn session_cookie(response: &TestResponse) -> Option<String> {
+pub(super) fn session_cookie(response: &TestResponse) -> Option<String> {
     response
         .headers
         .get_all(header::SET_COOKIE)
@@ -1172,12 +1241,24 @@ async fn server_info_needs_no_sign_in() {
     assert_eq!(info.json()["name"], "");
     assert_eq!(info.json()["version"], "test");
     assert_eq!(info.json()["spec_version"], SPEC_VERSION);
+    assert_eq!(info.json()["passkeys"], false);
+    assert_eq!(info.json()["oidc_provider"], false);
     assert_eq!(
         info.json().as_object().expect("object").len(),
-        3,
-        "want exactly name, version and spec_version: {}",
+        5,
+        "want exactly name, version, spec_version, passkeys and oidc_provider: {}",
         String::from_utf8_lossy(&info.body)
     );
+}
+
+#[tokio::test]
+async fn server_info_reports_public_url_features() {
+    let url = config::publicurl::PublicUrl::parse("https://media.example.com").unwrap();
+    let server = test_server_with(false, Some(url)).await;
+    let info = server.get("/api/v1/server", None).await;
+    assert_eq!(info.status, 200, "{}", String::from_utf8_lossy(&info.body));
+    assert_eq!(info.json()["passkeys"], true);
+    assert_eq!(info.json()["oidc_provider"], true);
 }
 
 // --- the rest of internal/server, ported ---------------------------------
@@ -1580,9 +1661,11 @@ async fn routes_stay_inside_reserved_prefixes() {
                 || path == "/healthz"
                 || path == "/metrics"
                 || path == "/openapi.yaml"
-                || path == "/openapi.json",
-            "route {route:?} is outside /api/, /video/, /images/, /healthz, \
-             /metrics and the spec documents"
+                || path == "/openapi.json"
+                || path.starts_with("/.well-known/")
+                || path.starts_with("/oidc/"),
+            "route {route:?} is outside /api/, /video/, /images/, /.well-known/, /oidc/, \
+             /healthz, /metrics and the spec documents"
         );
     }
 }

@@ -737,3 +737,160 @@ async fn update_session() {
         Err(Error::NotFound)
     ));
 }
+
+#[test]
+fn normalize_email_folds_trims_and_checks_shape() {
+    assert_eq!(
+        normalize_email("  Alice@Example.COM ").unwrap(),
+        "alice@example.com"
+    );
+    assert_eq!(normalize_email("a@b.c").unwrap(), "a@b.c");
+    let long = format!("{}@example.com", "a".repeat(243));
+    assert_eq!(long.len(), 255);
+    for bad in [
+        "",
+        "plain",
+        "a@@b.com",
+        "a@b@c.com",
+        "@example.com",
+        "a@example",
+        "a@.example.com",
+        "a@example.com.",
+        "a b@example.com",
+        "a@exa\tmple.com",
+        "a@exa\u{7}mple.com",
+        long.as_str(),
+    ] {
+        assert!(
+            matches!(normalize_email(bad), Err(Error::InvalidEmail(_))),
+            "{bad:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn email_set_clear_taken_and_verified() {
+    let (service, _db) = service().await;
+    let alice = create_user(&service, "alice").await;
+    let bob = create_user(&service, "bobby").await;
+    assert_eq!(alice.email, None);
+    assert!(!alice.email_verified);
+
+    let set = |email: Option<&str>| Update {
+        email: Some(email.map(str::to_string)),
+        ..Update::default()
+    };
+    let u = service
+        .update(&alice.id, set(Some(" Alice@Example.com ")))
+        .await
+        .unwrap();
+    assert_eq!(u.email.as_deref(), Some("alice@example.com"));
+    assert!(!u.email_verified);
+
+    // Verify, then confirm that the same email keeps it and a new one resets it.
+    let u = service
+        .update(
+            &alice.id,
+            Update {
+                email_verified: Some(true),
+                ..Update::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(u.email_verified);
+    let u = service
+        .update(&alice.id, set(Some("ALICE@example.com")))
+        .await
+        .unwrap();
+    assert!(u.email_verified, "unchanged email stays verified");
+    let u = service
+        .update(&alice.id, set(Some("alice@example.org")))
+        .await
+        .unwrap();
+    assert!(!u.email_verified, "a changed email is unverified");
+    let u = service
+        .update(
+            &alice.id,
+            Update {
+                email: Some(Some("new@example.org".into())),
+                email_verified: Some(true),
+                ..Update::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(u.email_verified, "explicit verify wins");
+
+    // Another user cannot take it.
+    assert!(matches!(
+        service.update(&bob.id, set(Some("New@example.org"))).await,
+        Err(Error::EmailTaken)
+    ));
+    assert_eq!(service.by_id(&bob.id).await.unwrap().email, None);
+
+    // Clearing.
+    let u = service.update(&alice.id, set(None)).await.unwrap();
+    assert_eq!(u.email, None);
+    assert!(!u.email_verified);
+    service
+        .update(&bob.id, set(Some("new@example.org")))
+        .await
+        .unwrap();
+
+    // Invalid.
+    assert!(matches!(
+        service.update(&bob.id, set(Some("nope"))).await,
+        Err(Error::InvalidEmail(_))
+    ));
+}
+
+#[tokio::test]
+async fn verifying_without_an_email_is_refused() {
+    let (service, _db) = service().await;
+    let alice = create_user(&service, "alice").await;
+    let verify = Update {
+        email_verified: Some(true),
+        ..Update::default()
+    };
+    assert!(matches!(
+        service.update(&alice.id, verify.clone()).await,
+        Err(Error::InvalidEmail(_))
+    ));
+    let clear_and_verify = Update {
+        email: Some(None),
+        email_verified: Some(true),
+        ..Update::default()
+    };
+    assert!(matches!(
+        service.update(&alice.id, clear_and_verify).await,
+        Err(Error::InvalidEmail(_))
+    ));
+}
+
+#[tokio::test]
+async fn create_with_email_normalises_and_refuses_duplicates() {
+    let (service, _db) = service().await;
+    let u = service
+        .create_with_email("alice", "", TEST_PASSWORD, false, Some("A@Example.com"))
+        .await
+        .unwrap();
+    assert_eq!(u.email.as_deref(), Some("a@example.com"));
+    assert_eq!(service.by_username("alice").await.unwrap().email, u.email);
+    assert!(matches!(
+        service
+            .create_with_email("bobby", "", TEST_PASSWORD, false, Some("a@example.com"))
+            .await,
+        Err(Error::EmailTaken)
+    ));
+    assert!(matches!(
+        service.by_username("bobby").await,
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        service
+            .create_with_email("carol", "", TEST_PASSWORD, false, Some("bad"))
+            .await,
+        Err(Error::InvalidEmail(_))
+    ));
+}

@@ -45,6 +45,7 @@ const ALL_ENV: &[&str] = &[
     "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT",
     "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT",
     "KOWNIP_SERVER_NAME",
+    "KOWNIP_SERVER_PUBLIC_URL",
     "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE",
     "KOWNIP_METADATA_LANGUAGE",
     "KOWNIP_METADATA_COUNTRY",
@@ -788,6 +789,26 @@ fn load_playback_defaults() {
             "load({vars:?}) accepted an invalid value"
         );
     }
+}
+
+#[test]
+fn public_url_loads_and_validates() {
+    let home = TempDir::new().unwrap();
+    let load = |vars: &[(&str, &str)]| load_with(&test_env(vars, home.path()));
+
+    let cfg = load(&[("KOWNIP_SERVER_PUBLIC_URL", " https://media.example.com ")]).unwrap();
+    assert_eq!(cfg.public_url, "https://media.example.com");
+    cfg.validate().expect("valid public URL");
+    assert!(cfg.public_url().is_some());
+
+    let cfg = load(&[("KOWNIP_SERVER_PUBLIC_URL", "ftp://x")]).unwrap();
+    let err = cfg.validate().unwrap_err().to_string();
+    assert!(err.contains("KOWNIP_SERVER_PUBLIC_URL"), "{err}");
+    assert!(cfg.public_url().is_none());
+
+    let cfg = load(&[]).unwrap();
+    assert_eq!(cfg.public_url, "");
+    assert!(cfg.public_url().is_none());
 }
 
 #[test]

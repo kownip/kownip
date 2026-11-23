@@ -137,24 +137,48 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0031_issues.sql"),
     ),
     (
-        "0032_indexers_download_clients",
-        include_str!("../../../migrations/0032_indexers_download_clients.sql"),
+        "0032_passkeys",
+        include_str!("../../../migrations/0032_passkeys.sql"),
     ),
     (
-        "0033_grabs",
-        include_str!("../../../migrations/0033_grabs.sql"),
+        "0033_login_codes",
+        include_str!("../../../migrations/0033_login_codes.sql"),
     ),
     (
-        "0034_blocklist",
-        include_str!("../../../migrations/0034_blocklist.sql"),
+        "0034_oidc_keys",
+        include_str!("../../../migrations/0034_oidc_keys.sql"),
     ),
     (
-        "0035_requests",
-        include_str!("../../../migrations/0035_requests.sql"),
+        "0035_oidc_clients",
+        include_str!("../../../migrations/0035_oidc_clients.sql"),
     ),
     (
-        "0036_library_profiles",
-        include_str!("../../../migrations/0036_library_profiles.sql"),
+        "0036_oidc_flow",
+        include_str!("../../../migrations/0036_oidc_flow.sql"),
+    ),
+    (
+        "0037_oidc_refresh",
+        include_str!("../../../migrations/0037_oidc_refresh.sql"),
+    ),
+    (
+        "0038_indexers_download_clients",
+        include_str!("../../../migrations/0038_indexers_download_clients.sql"),
+    ),
+    (
+        "0039_grabs",
+        include_str!("../../../migrations/0039_grabs.sql"),
+    ),
+    (
+        "0040_blocklist",
+        include_str!("../../../migrations/0040_blocklist.sql"),
+    ),
+    (
+        "0041_requests",
+        include_str!("../../../migrations/0041_requests.sql"),
+    ),
+    (
+        "0042_library_profiles",
+        include_str!("../../../migrations/0042_library_profiles.sql"),
     ),
 ];
 

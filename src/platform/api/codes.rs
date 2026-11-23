@@ -50,9 +50,11 @@ codes! {
     InvalidAfter = "invalid_after", BAD_REQUEST, "The `after` value is not a non-negative integer.";
     InvalidClient = "invalid_client", BAD_REQUEST, "A field of the client info is too long.";
     InvalidClientName = "invalid_client_name", BAD_REQUEST, "The client name is too long.";
+    InvalidClientField = "invalid_client_field", BAD_REQUEST, "A client field is invalid; the message names it.";
     InvalidCollectionId = "invalid_collection_id", BAD_REQUEST, "The collection filter is too long.";
     InvalidCursor = "invalid_cursor", BAD_REQUEST, "The pagination cursor is malformed.";
     InvalidDownloadClient = "invalid_download_client", BAD_REQUEST, "The download client settings are invalid.";
+    InvalidEmail = "invalid_email", BAD_REQUEST, "The email address is not valid.";
     InvalidFormat = "invalid_format", BAD_REQUEST, "The custom format is invalid.";
     InvalidGenre = "invalid_genre", BAD_REQUEST, "The genre filter is too long.";
     InvalidGrab = "invalid_grab", BAD_REQUEST, "The release to grab is invalid.";
@@ -69,6 +71,7 @@ codes! {
     InvalidName = "invalid_name", BAD_REQUEST, "The name is empty or too long.";
     InvalidNaming = "invalid_naming", BAD_REQUEST, "The naming settings break a rule; `details` lists every violation.";
     InvalidNote = "invalid_note", BAD_REQUEST, "The note is too long.";
+    InvalidPasskeyName = "invalid_passkey_name", BAD_REQUEST, "The passkey name must be 1 to 64 characters.";
     InvalidPassword = "invalid_password", BAD_REQUEST, "The new password does not meet the rules.";
     InvalidPath = "invalid_path", BAD_REQUEST, "The path is missing or invalid.";
     InvalidPathMapping = "invalid_path_mapping", BAD_REQUEST, "The remote path mapping is invalid.";
@@ -98,17 +101,20 @@ codes! {
     InvalidTag = "invalid_tag", BAD_REQUEST, "The tag filter is too long.";
     InvalidTime = "invalid_time", BAD_REQUEST, "A time is not an RFC 3339 time, or a needed time window is missing.";
     InvalidTitle = "invalid_title", BAD_REQUEST, "The title is too long.";
+    InvalidTtl = "invalid_ttl", BAD_REQUEST, "ttl_minutes must be 1 to 10080.";
     InvalidUser = "invalid_user", BAD_REQUEST, "A user field is invalid.";
     InvalidUsername = "invalid_username", BAD_REQUEST, "The username does not meet the rules.";
     InvalidValue = "invalid_value", BAD_REQUEST, "A setting value is invalid.";
     InvalidWindow = "invalid_window", BAD_REQUEST, "The time window is not a positive duration.";
     InvalidYear = "invalid_year", BAD_REQUEST, "The year is not a four-digit year.";
     NotADirectory = "not_a_directory", BAD_REQUEST, "The path is not a directory.";
+    PasskeyRejected = "passkey_rejected", BAD_REQUEST, "The authenticator response was not accepted.";
     TooManyShortcuts = "too_many_shortcuts", BAD_REQUEST, "The user keeps the most shortcuts allowed.";
     UnknownFormat = "unknown_format", BAD_REQUEST, "A score names a custom format that does not exist.";
     UnsafeRoot = "unsafe_root", BAD_REQUEST, "Files are not deleted from the top of a disk.";
     // 401
     InvalidCredentials = "invalid_credentials", UNAUTHORIZED, "The username or password is wrong.";
+    InvalidLoginCode = "invalid_login_code", UNAUTHORIZED, "The login code is invalid, used or expired.";
     Unauthenticated = "unauthenticated", UNAUTHORIZED, "No valid session was sent.";
     // 403
     FilesNotWritable = "files_not_writable", FORBIDDEN, "The server cannot write to the library folder.";
@@ -127,11 +133,14 @@ codes! {
     // 409
     AlreadyRunning = "already_running", CONFLICT, "The same job is already running.";
     AlreadySetUp = "already_set_up", CONFLICT, "An administrator already exists.";
+    ClientIsPublic = "client_is_public", CONFLICT, "A public client has no secrets.";
     DownloadClientNameTaken = "download_client_name_taken", CONFLICT, "Another download client has that name.";
+    EmailTaken = "email_taken", CONFLICT, "Another user has this email address.";
     FormatNameTaken = "format_name_taken", CONFLICT, "Another custom format has that name.";
     IndexerNameTaken = "indexer_name_taken", CONFLICT, "Another indexer has that name.";
     JobInactive = "job_inactive", CONFLICT, "The task's job was canceled or failed.";
     LastAdmin = "last_admin", CONFLICT, "The change would leave no enabled administrator.";
+    LastSignInMethod = "last_sign_in_method", CONFLICT, "The change would leave the account with no way to sign in.";
     LibraryBusy = "library_busy", CONFLICT, "A scan or metadata refresh holds the library.";
     LibraryExists = "library_exists", CONFLICT, "Another library uses this root path.";
     NoDownloadClient = "no_download_client", CONFLICT, "No enabled download client takes the release's protocol.";
@@ -141,10 +150,16 @@ codes! {
     NotPaused = "not_paused", CONFLICT, "The job is not paused.";
     NotProbed = "not_probed", CONFLICT, "The file has not been probed.";
     NotRunning = "not_running", CONFLICT, "The job is no longer active.";
+    OidcUnavailable = "oidc_unavailable", CONFLICT, "Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.";
+    PasskeyExists = "passkey_exists", CONFLICT, "The passkey is already registered.";
+    PasskeysUnavailable = "passkeys_unavailable", CONFLICT, "Passkeys need KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.";
     PathMappingTaken = "path_mapping_taken", CONFLICT, "Another mapping has that host and remote folder.";
     ProfileNameTaken = "profile_name_taken", CONFLICT, "Another profile has that name.";
     RequestState = "request_state", CONFLICT, "The request is not in a state that allows this.";
     RoleNameTaken = "role_name_taken", CONFLICT, "Another role has that name.";
+    RoleRestrictsClient = "role_restricts_client", CONFLICT, "The role is the last one an app lets sign in; remove it from the app first.";
+    ReauthenticationRequired = "reauthentication_required", CONFLICT, "The app asked the user to sign in again; sign in and retry.";
+    TooManySecrets = "too_many_secrets", CONFLICT, "The client keeps the most secrets allowed.";
     UsernameTaken = "username_taken", CONFLICT, "Another user has that username.";
     UserInRoom = "user_in_room", CONFLICT, "The user is already in a Lounge Room.";
     // 413

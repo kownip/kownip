@@ -296,6 +296,11 @@ fn map_error(error: access::Error) -> Failure {
             "that role name is already in use",
         )
         .into(),
+        access::Error::RoleRestrictsClient => api::conflict(
+            api::ErrorCode::RoleRestrictsClient,
+            "an app lets only this role sign in; remove the role from the app first",
+        )
+        .into(),
         access::Error::InvalidName(message) => {
             api::Invalid::new("name", api::Expected::String, api::Got::Invalid)
                 .error(api::ErrorCode::InvalidRole, message.clone())

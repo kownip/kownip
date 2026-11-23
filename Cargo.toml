@@ -22,6 +22,7 @@ required-features = ["mock"]
 vod = { path = "../vod" }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 async-trait = "0.1"
+aws-lc-rs = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query", "ws"] }
 base64 = "0.22"
 futures-util = "0.3"
@@ -54,6 +55,9 @@ tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt", "registry"] }
 unicode-normalization = "0.1"
+url = "2"
+webauthn-rs = { version = "0.6.2", default-features = false, features = ["conditional-ui"] }
+webauthn-rs-proto = "0.6.2"
 
 # The global allocator (handoff O20): jemalloc's stats feed the dashboard's
 # memory section through the library's MemoryStats trait.
@@ -81,7 +85,9 @@ infinidysk-vfs = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa
 infinidysk-testkit = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
+webauthn-authenticator-rs = { version = "0.6.2", default-features = false, features = ["softpasskey"] }
 tokio-tungstenite = "0.29"
+openidconnect = { version = "4", default-features = false }
 # Lets tests/, benches/ and examples/ use src/mock/ without a feature flag.
 moss = { path = ".", features = ["mock"] }
 

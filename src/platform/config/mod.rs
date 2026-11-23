@@ -5,6 +5,7 @@
 //! so tests can present an exact environment without mutating the process's;
 //! [`load`] is the real entry point.
 
+pub mod publicurl;
 pub mod settings;
 
 use std::fmt;
@@ -306,6 +307,8 @@ pub struct Config {
     pub resume_max_percent: i64,
     /// KOWNIP_SERVER_NAME, writable; empty for none.
     pub server_name: String,
+    /// KOWNIP_SERVER_PUBLIC_URL, writable, read at start; empty for none.
+    pub public_url: String,
     /// KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE, writable, default manual.
     pub library_scan_schedule: String,
     /// KOWNIP_METADATA_LANGUAGE (BCP 47), default en-US.
@@ -383,6 +386,7 @@ impl Default for Config {
             resume_min_percent: 0,
             resume_max_percent: 0,
             server_name: String::new(),
+            public_url: String::new(),
             library_scan_schedule: String::new(),
             metadata_language: String::new(),
             metadata_country: String::new(),
@@ -438,6 +442,9 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         audio_use_default_track: true,
         resume_max_percent: 90,
         server_name: env_str(env, "KOWNIP_SERVER_NAME", ""),
+        public_url: env_str(env, "KOWNIP_SERVER_PUBLIC_URL", "")
+            .trim()
+            .to_string(),
         library_scan_schedule: env_str(env, "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE", "manual"),
         metadata_changes_schedule: env_str(env, "KOWNIP_METADATA_CHANGES_SCHEDULE", ""),
         metadata_sweep_schedule: env_str(env, "KOWNIP_METADATA_SWEEP_SCHEDULE", ""),
@@ -694,6 +701,15 @@ fn load_checked_settings(env: &dyn Env, cfg: &mut Config) -> Result<(), Error> {
 }
 
 impl Config {
+    /// The checked public URL; None when unset or invalid (validate reports invalid).
+    pub fn public_url(&self) -> Option<publicurl::PublicUrl> {
+        if self.public_url.is_empty() {
+            None
+        } else {
+            publicurl::PublicUrl::parse(&self.public_url).ok()
+        }
+    }
+
     /// Reports every invalid setting in one error.
     pub fn validate(&self) -> Result<(), Error> {
         let mut errs: Vec<Error> = Vec::new();
@@ -797,6 +813,14 @@ impl Config {
 
         if self.data_dir.is_empty() {
             errs.push(Error::msg("config: KOWNIP_SERVER_DATA_DIR is required"));
+        }
+        if !self.public_url.is_empty() {
+            if let Err(e) = publicurl::PublicUrl::parse(&self.public_url) {
+                errs.push(Error::msg(format!(
+                    "config: KOWNIP_SERVER_PUBLIC_URL {:?} {e}",
+                    self.public_url
+                )));
+            }
         }
         if !self.web_dir.is_empty() {
             if let Err(e) = check_web_dir(&self.web_dir) {
@@ -1248,6 +1272,7 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
         "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT" => SettingValue::Integer(cfg.resume_min_percent),
         "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT" => SettingValue::Integer(cfg.resume_max_percent),
         "KOWNIP_SERVER_NAME" => SettingValue::Text(cfg.server_name.clone()),
+        "KOWNIP_SERVER_PUBLIC_URL" => SettingValue::Text(cfg.public_url.clone()),
         "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => {
             SettingValue::Text(cfg.library_scan_schedule.clone())
         }

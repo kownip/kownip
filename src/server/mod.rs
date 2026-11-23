@@ -3,10 +3,17 @@
 //!
 //! Reserved prefixes: `/api/` answers JSON only, `/video/` is vod's media
 //! handler, `/images/` serves artwork, `/healthz` is the health check,
-//! `/metrics` is the Prometheus scrape endpoint. Anything else is left for the
+//! `/metrics` is the Prometheus scrape endpoint, `/oidc/` is the OpenID Connect
+//! browser endpoints. Anything else is left for the
 //! web UI.
 
+mod login_codes;
+mod oidc;
+mod oidc_flow;
+mod oidc_logout;
+mod oidc_token;
 pub mod openapi;
+mod passkeys;
 pub mod playback;
 pub mod video;
 pub mod webapp;
@@ -23,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use crate::accounts::{auth, preferences, users};
 use crate::platform::api::requestid::RequestId;
 use crate::platform::api::{self, Failure};
+use crate::platform::config::publicurl::Features;
 use crate::platform::db::Db;
 use crate::platform::identity;
 use crate::platform::metrics::Registry;
@@ -45,6 +53,14 @@ pub struct Deps {
     pub users: Arc<users::Service>,
     /// The sign-in service.
     pub auth: Arc<auth::Service>,
+    /// Passkey ceremonies and storage.
+    pub passkeys: Arc<crate::accounts::passkeys::Service>,
+    /// The one-time login codes service.
+    pub login_codes: Arc<crate::accounts::logincodes::Service>,
+    /// The OpenID Connect provider; set only when the public URL allows it.
+    pub oidc: Option<Arc<crate::accounts::oidc::Provider>>,
+    /// The OpenID Connect clients; always available.
+    pub oidc_clients: Arc<crate::accounts::oidc::clients::Clients>,
     /// The preferences handler.
     pub preferences: Arc<preferences::Handler>,
     /// The catalog store.
@@ -79,6 +95,8 @@ pub struct Deps {
     /// `KOWNIP_SERVER_NAME`; empty for none. Read per request, so a settings
     /// change shows at once.
     pub server_name: Arc<dyn Fn() -> String + Send + Sync>,
+    /// `KOWNIP_SERVER_PUBLIC_URL`, checked at start; None when unset.
+    pub public_url: Option<crate::platform::config::publicurl::PublicUrl>,
     /// The build version clients show.
     pub version: String,
     /// When the app was built; the dashboard reports uptime from it.
@@ -259,13 +277,21 @@ pub struct Server {
     mux: api::Mux,
     auth: Arc<auth::Service>,
     metrics: Arc<Registry>,
+    oidc: Option<Arc<crate::accounts::oidc::Provider>>,
 }
 
 impl Server {
+    /// The OpenID Connect provider, when it is on. The caller runs its
+    /// background cleanup.
+    pub fn oidc_provider(&self) -> Option<Arc<crate::accounts::oidc::Provider>> {
+        self.oidc.clone()
+    }
+
     /// Builds the full route table.
     pub fn new(deps: Deps) -> Server {
         let mut mux = api::Mux::new();
         let auth = Arc::clone(&deps.auth);
+        let oidc = deps.oidc.clone();
 
         // --- health, information and the contract ------------------------
         let db = deps.db.clone();
@@ -275,6 +301,7 @@ impl Server {
         });
         let name = Arc::clone(&deps.server_name);
         let version = deps.version.clone();
+        let features = Features::of(deps.public_url.as_ref());
         add(
             &mut mux,
             "GET /api/v1/server",
@@ -282,7 +309,7 @@ impl Server {
             move |_request| {
                 let name = Arc::clone(&name);
                 let version = version.clone();
-                async move { server_info(&name(), &version) }
+                async move { server_info(&name(), &version, features) }
             },
         );
         add(
@@ -378,6 +405,9 @@ impl Server {
                 async move { setup(&auth_svc, request).await }
             },
         );
+        passkeys::routes(&mut mux, &deps);
+        login_codes::routes(&mut mux, &deps);
+        oidc::routes(&mut mux, &deps);
 
         // --- preferences -------------------------------------------------
         let prefs = Arc::clone(&deps.preferences);
@@ -593,6 +623,7 @@ impl Server {
             mux,
             auth,
             metrics: deps.metrics,
+            oidc,
         }
     }
 
@@ -947,6 +978,39 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         ),
     ));
 
+    let passkeys_service = Arc::new(crate::accounts::passkeys::Service::new(
+        app.db.clone(),
+        Arc::clone(&app.users),
+        app.config.public_url().as_ref(),
+        Arc::new(Timestamp::now),
+    ));
+
+    let login_codes_service = Arc::new(crate::accounts::logincodes::Service::new(
+        app.db.clone(),
+        Arc::clone(&app.users),
+        Arc::new(Timestamp::now),
+    ));
+
+    let oidc = match app.config.public_url() {
+        Some(url) if url.features().oidc_provider => {
+            match crate::accounts::oidc::Provider::open(
+                app.db.clone(),
+                std::path::Path::new(&app.config.data_dir),
+                &url,
+                Arc::new(Timestamp::now),
+            )
+            .await
+            {
+                Ok(provider) => Some(Arc::new(provider)),
+                Err(error) => {
+                    tracing::error!(%error, "oidc: provider is off");
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+
     let server_name = {
         let app = Arc::clone(app);
         Arc::new(move || app.server_name()) as Arc<dyn Fn() -> String + Send + Sync>
@@ -977,6 +1041,13 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         db: app.db.clone(),
         users: Arc::clone(&app.users),
         auth: auth_service,
+        passkeys: passkeys_service,
+        login_codes: login_codes_service,
+        oidc,
+        oidc_clients: Arc::new(crate::accounts::oidc::clients::Clients::new(
+            app.db.clone(),
+            Arc::new(Timestamp::now),
+        )),
         preferences: Arc::new(crate::accounts::preferences::Handler::new(
             (*app.preferences).clone(),
         )),
@@ -994,6 +1065,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         data_dir: app.config.data_dir.clone(),
         web_dir: app.config.web_dir.clone(),
         server_name,
+        public_url: app.config.public_url(),
         version: crate::app::build_version(),
         started_at: app.started_at,
         metadata_providers: {
@@ -1295,15 +1367,19 @@ struct ServerInfoBody {
     name: String,
     version: String,
     spec_version: String,
+    passkeys: bool,
+    oidc_provider: bool,
 }
 
-fn server_info(name: &str, version: &str) -> Response {
+fn server_info(name: &str, version: &str, features: Features) -> Response {
     api::write_json(
         StatusCode::OK,
         &ServerInfoBody {
             name: name.to_string(),
             version: version.to_string(),
             spec_version: SPEC_VERSION.to_string(),
+            passkeys: features.passkeys,
+            oidc_provider: features.oidc_provider,
         },
     )
 }
@@ -1764,7 +1840,21 @@ mod app_tests_lounge_api;
 #[cfg(test)]
 mod app_tests_lounge_socket;
 #[cfg(test)]
+mod app_tests_oidc;
+#[cfg(test)]
 mod app_tests_online;
+#[cfg(test)]
+mod login_codes_tests;
+#[cfg(test)]
+mod oidc_flow_tests;
+#[cfg(test)]
+mod oidc_logout_tests;
+#[cfg(test)]
+mod oidc_tests;
+#[cfg(test)]
+mod oidc_token_tests;
+#[cfg(test)]
+mod passkeys_tests;
 #[cfg(test)]
 mod search_tests;
 
