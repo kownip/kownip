@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kownip API
-  version: 0.41.0
+  version: 0.45.0
   summary: HTTP API of the kownip media server.
   description: |
     Hand-written contract for kownip. It documents what the code does today,
@@ -84,6 +84,8 @@ tags:
     description: Server administration. For the admin portal.
   - name: user
     description: Browsing and playback. For `nip-*` clients.
+  - name: oidc-provider
+    description: OpenID Connect provider endpoints for other apps. Present only when `oidc_provider` is true in `/api/v1/server`.
   - name: ops
     description: |
       Grouping for monitors, not a surface: the `admin` and `user` rule above
@@ -125,7 +127,10 @@ paths:
         then shows `kownip`. `version` is the kownip build and `spec_version` the
         version of this spec the server serves. Read-only: it says nothing
         about libraries, users or the admin dashboard. It needs no credentials,
-        signed in or not.
+        signed in or not. `passkeys` and `oidc_provider` say which sign-in features
+        are on now, so a client can hide what it cannot use. They follow the
+        public URL (`KOWNIP_SERVER_PUBLIC_URL`) and the passkeys switch
+        (`KOWNIP_ACCOUNTS_PASSKEYS`); a change to either shows at once.
       tags: [admin, user]
       security: []
       responses:
@@ -1129,6 +1134,903 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/indexers:
+    get:
+      operationId: listIndexers
+      summary: Indexers
+      description: Every Newznab and Torznab indexer, ordered by name. API keys are never shown.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The indexers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Indexer" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createIndexer
+      summary: Add an indexer
+      description: |
+        A field that breaks a rule is `invalid_indexer` (`error.details.field`
+        names it); an unknown `kind` is `invalid_kind`. A name another indexer
+        has (ignoring case) is `indexer_name_taken`. Nothing is fetched: use
+        `testIndexer` to check the feed.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IndexerInput" }
+      responses:
+        "201":
+          description: The new indexer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Indexer" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/IndexerNameTaken"
+  /api/v1/admin/indexers/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getIndexer
+      summary: An indexer
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The indexer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Indexer" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: replaceIndexer
+      summary: Replace an indexer
+      description: |
+        Same checks as `createIndexer`. An `api_key` left out keeps the stored
+        key; an empty one clears it. A change of kind, base URL, API path or key
+        drops the stored caps.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IndexerInput" }
+      responses:
+        "200":
+          description: The changed indexer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Indexer" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/IndexerNameTaken"
+    delete:
+      operationId: deleteIndexer
+      summary: Delete an indexer
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/indexers/{id}/resume:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: resumeIndexer
+      summary: Resume a paused indexer
+      description: |
+        Clears the indexer's pauses (after failures, or a limit it reported)
+        and its failure count, and drops its cached results, so the next
+        search asks it. Limits set on the indexer still count.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The indexer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Indexer" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/indexer-tests:
+    post:
+      operationId: testIndexer
+      summary: Test an indexer
+      description: |
+        Asks the indexer for its caps (`t=caps`). The body is an indexer,
+        saved or not; with `id`, a left-out `api_key` uses the saved key, and
+        caps read for the saved indexer as stored are kept on it. An indexer
+        that fails answers 200 with `ok: false`; only a bad body is a 4xx.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IndexerInput" }
+      responses:
+        "200":
+          description: The test result.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IndexerTestResult" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/download-clients:
+    get:
+      operationId: listDownloadClients
+      summary: Download clients
+      description: Every download client, ordered by name. Secrets are never shown.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The download clients.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/DownloadClient" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createDownloadClient
+      summary: Add a download client
+      description: |
+        A field that breaks a rule is `invalid_download_client`
+        (`error.details.field` names it); an unknown `kind` is `invalid_kind`.
+        A name another client has (ignoring case) is
+        `download_client_name_taken`. Nothing is contacted: use
+        `testDownloadClient`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DownloadClientInput" }
+      responses:
+        "201":
+          description: The new client.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloadClient" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/DownloadClientNameTaken"
+  /api/v1/admin/download-clients/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getDownloadClient
+      summary: A download client
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The client.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloadClient" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: replaceDownloadClient
+      summary: Replace a download client
+      description: |
+        Same checks as `createDownloadClient`. A `secret` left out keeps the
+        stored one; an empty one clears it.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DownloadClientInput" }
+      responses:
+        "200":
+          description: The changed client.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloadClient" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/DownloadClientNameTaken"
+    delete:
+      operationId: deleteDownloadClient
+      summary: Delete a download client
+      description: Removes the client from moss; nothing is removed from the client.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/download-clients/{id}/items:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: listDownloadClientItems
+      summary: A download client's items
+      description: |
+        The items in the client's category (queued, active and finished),
+        read live from the client. A client that fails is `download_client_error`
+        (502) with `error.details.reason` one of `connect`, `auth`, `http`,
+        `bad_answer`, `refused`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The items.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/DownloadItem" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/DownloadClientError"
+  /api/v1/admin/download-client-tests:
+    post:
+      operationId: testDownloadClient
+      summary: Test a download client
+      description: |
+        Signs in, reads the version and the folders finished downloads land
+        in, maps each through the remote path mappings and checks that moss
+        can read it. A qBittorrent client gets moss's category if it lacks
+        it. With `id`, a left-out `secret` uses the saved one. A client that
+        fails answers 200 with `ok: false`; only a bad body is a 4xx.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DownloadClientInput" }
+      responses:
+        "200":
+          description: The test result.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DownloadClientTestResult" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/remote-path-mappings:
+    get:
+      operationId: listRemotePathMappings
+      summary: Remote path mappings
+      description: Every mapping, ordered by host and remote folder.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The mappings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/RemotePathMapping" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createRemotePathMapping
+      summary: Add a remote path mapping
+      description: |
+        A field that breaks a rule is `invalid_path_mapping`
+        (`error.details.field` names it). A mapping for the same host (ignoring
+        case) and remote folder (ignoring a trailing separator) is
+        `path_mapping_taken`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RemotePathMappingInput" }
+      responses:
+        "201":
+          description: The new mapping.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RemotePathMapping" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/PathMappingTaken"
+  /api/v1/admin/remote-path-mappings/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      operationId: replaceRemotePathMapping
+      summary: Replace a remote path mapping
+      description: Same checks as `createRemotePathMapping`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RemotePathMappingInput" }
+      responses:
+        "200":
+          description: The changed mapping.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RemotePathMapping" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/PathMappingTaken"
+    delete:
+      operationId: deleteRemotePathMapping
+      summary: Delete a remote path mapping
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/release-searches:
+    post:
+      operationId: searchReleases
+      summary: Search the indexers for releases
+      description: |
+        Sends the query to every indexer enabled for interactive search at
+        once, judges each release with the quality profile, the custom formats
+        and the size limits, and ranks the accepted ones. Accepted releases come
+        first, best first; refused ones follow with every reason. A Torznab
+        release under the indexer's minimum seeders is refused with
+        `not_enough_seeders`. Indexers that fail are listed in
+        `indexer_errors`; the search still answers 200. A bad body is
+        `invalid_query` or `invalid_kind` (`error.details.field` names the
+        field); an unknown `profile_id` is `not_found`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReleaseSearchInput" }
+      responses:
+        "200":
+          description: The releases and the indexers that failed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReleaseSearchResult" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/grabs:
+    get:
+      operationId: listGrabs
+      summary: Grabs
+      description: The newest 200 releases sent to a download client, newest first.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The grabs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Grab" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createGrab
+      summary: Send a release to a download client
+      description: |
+        Sends a release (as `searchReleases` listed it) to the client its
+        indexer names in `download_client_id`, else to the enabled client of
+        its protocol with the lowest priority number. moss fetches the
+        `.nzb` or `.torrent` itself and uploads it; a link that redirects to a
+        magnet link is sent as that link. A bad body is `invalid_grab`; no
+        enabled client for the protocol, or an indexer client that is gone,
+        disabled or of the other protocol, is `no_download_client` (409); an
+        indexer whose `grab_limit` is used up, or that said its download limit
+        is reached, is `indexer_limit_reached` (409, `details.until`); a link
+        that fails is `indexer_error` (502); a client that refuses or fails is
+        `download_client_error` (502).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GrabInput" }
+      responses:
+        "201":
+          description: The grab.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Grab" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/GrabRefused"
+        "502":
+          $ref: "#/components/responses/GrabFailed"
+  /api/v1/admin/blocklist:
+    get:
+      operationId: listBlocklist
+      summary: The blocklist
+      description: |
+        Releases that failed and are refused by every search, newest first. A
+        torrent is matched by info hash when it has one, anything else by name.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/BlocklistEntry" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/blocklist/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      operationId: deleteBlocklistEntry
+      summary: Remove a blocklist entry
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Removed; the release may be grabbed again.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/requests:
+    post:
+      operationId: createRequest
+      summary: Ask for a film or episodes
+      description: |
+        Asks for a film (`metadata_id` of a film) or for episodes of one season
+        of a series (`metadata_id` of a series, `season`, and `episodes`; no
+        `episodes` asks for the whole season). An administrator's request is
+        approved at once and searched before this answers (`state` is then
+        `grabbed` or `wanted` with a `reason`); another user's waits as
+        `pending` unless the setting "Requests need approval" is off.
+        `profile_id` defaults to the library's default profile, else the first
+        quality profile by name. A bad body or unknown title, library or profile is
+        `invalid_request` (`error.details.field` names it).
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TitleRequestInput" }
+      responses:
+        "201":
+          description: The request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TitleRequest" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    get:
+      operationId: listRequests
+      summary: My requests
+      description: The caller's requests, newest first. An administrator may pass `all=true` for everyone's.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: all
+          in: query
+          required: false
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: The requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/TitleRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /api/v1/requests/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getRequest
+      summary: A request
+      description: A user sees only their own requests; others are `not_found`.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TitleRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: cancelRequest
+      summary: Cancel a request
+      description: |
+        Cancels an open request (`pending`, `wanted` or `grabbed`). An open
+        download is left in its client. A closed request is `request_state`.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The cancelled request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TitleRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/RequestState"
+  /api/v1/admin/requests/{id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: approveRequest
+      summary: Approve a pending request
+      description: Approves and searches it at once. A request that is not `pending` is `request_state`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The request after its search.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TitleRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/RequestState"
+  /api/v1/admin/requests/{id}/decline:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: declineRequest
+      summary: Decline a pending request
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: The declined request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TitleRequest" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/RequestState"
+  /api/v1/admin/requests/{id}/search:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: searchRequest
+      summary: Search a wanted request now
+      description: |
+        Searches the indexers enabled for automatic search and grabs the best
+        accepted release. A request that is not `wanted` is `request_state`.
+        Wanted requests are also searched by a sweep every 6 hours.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The request after its search.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TitleRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/RequestState"
+  /api/v1/admin/libraries/{id}/quality-profile:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getLibraryQualityProfile
+      summary: A library's default quality profile
+      description: The profile a request for this library uses when it names none; null when none is set (the first profile by name is used then).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The default.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [profile_id]
+                properties:
+                  profile_id: { type: string, nullable: true }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      operationId: setLibraryQualityProfile
+      summary: Set a library's default quality profile
+      description: An unknown library or profile is `not_found`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profile_id]
+              additionalProperties: false
+              properties:
+                profile_id: { type: string }
+      responses:
+        "200":
+          description: The default.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [profile_id]
+                properties:
+                  profile_id: { type: string }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: clearLibraryQualityProfile
+      summary: Clear a library's default quality profile
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Cleared.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/admin/transcode/hardware:
     get:
       operationId: getTranscodeHardware
@@ -1170,7 +2072,9 @@ paths:
       summary: List the subdirectories of a host directory
       description: |
         One directory of the host's filesystem, for the admin surface's
-        directory picker (the Add library drawer of the admin portal). The answer is `path` (cleaned,
+        directory picker (the Add library drawer of the admin portal). The picker
+        opens at `KOWNIP_MEDIA_DIR` (see `getConfig`) when that is set, and at `/`
+        otherwise. The answer is `path` (cleaned,
         with symlinks and `..` resolved), `parent` (null at `/`) and `entries`,
         the directories inside it sorted by name, each as `{name, path}` where
         `path` is absolute and resolved: the value to send back as a library's
@@ -4392,6 +5296,277 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "429":
           $ref: "#/components/responses/TooManyAttempts"
+    delete:
+      operationId: removeMyPassword
+      summary: Remove your own password
+      description: |
+        Leaves passkeys as the only way to sign in. Answers 409
+        `last_sign_in_method` when the account has no passkey, because it
+        would have no way to sign in.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Removed.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "409":
+          description: The account has no passkey (`last_sign_in_method`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/auth/passkeys/register/start:
+    post:
+      operationId: startPasskeyRegistration
+      summary: Start registering a passkey
+      description: |
+        Returns the WebAuthn creation options for the caller. Pass them to
+        `navigator.credentials.create()` and send the result to
+        `finishPasskeyRegistration`.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The ceremony.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyCeremony" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "409":
+          description: "Passkeys are off: `KOWNIP_ACCOUNTS_PASSKEYS` is false, or the server has no https public URL with a host name (`passkeys_unavailable`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          $ref: "#/components/responses/TooManyAttempts"
+  /api/v1/auth/passkeys/register/finish:
+    post:
+      operationId: finishPasskeyRegistration
+      summary: Finish registering a passkey
+      description: |
+        Verifies the authenticator response of a ceremony the caller started
+        and stores the passkey under `name`. A ceremony is single use. A bad
+        or expired ceremony, or a rejected response, answers 400
+        `passkey_rejected`. A name of 0 or over 64 characters answers 400
+        `invalid_passkey_name`.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ceremony_id, name, credential]
+              properties:
+                ceremony_id: { type: string }
+                name: { type: string, minLength: 1, maxLength: 64 }
+                credential:
+                  type: object
+                  description: The `PublicKeyCredential` from `navigator.credentials.create()`, as JSON.
+      responses:
+        "201":
+          description: Registered.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Passkey" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "409":
+          description: Passkeys are off (`passkeys_unavailable`), or the credential is already registered (`passkey_exists`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/auth/passkey/start:
+    post:
+      operationId: startPasskeySignIn
+      summary: Start a passkey sign-in
+      description: |
+        Sign-in uses discoverable credentials only: there is no username, the
+        authenticator picks the account. Pass `options` to
+        `navigator.credentials.get()` and send the result to
+        `finishPasskeySignIn`. Answers 429 `too_many_attempts` while too many
+        sign-ins are in progress.
+      tags: [admin, user]
+      security: []
+      responses:
+        "200":
+          description: The ceremony.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyCeremony" }
+        "409":
+          description: "Passkeys are off: `KOWNIP_ACCOUNTS_PASSKEYS` is false, or the server has no https public URL with a host name (`passkeys_unavailable`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          $ref: "#/components/responses/TooManyAttempts"
+  /api/v1/auth/passkey/finish:
+    post:
+      operationId: finishPasskeySignIn
+      summary: Finish a passkey sign-in
+      description: |
+        Returns a session token and sets the `moss_session` cookie, exactly
+        as `login` does. Every failure, including an unknown or expired
+        ceremony, an unknown passkey and a disabled account, answers the same
+        401 `invalid_credentials`.
+      tags: [admin, user]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ceremony_id, credential]
+              properties:
+                ceremony_id: { type: string }
+                credential:
+                  type: object
+                  description: The `PublicKeyCredential` from `navigator.credentials.get()`, as JSON.
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/InvalidCredentials"
+        "409":
+          description: "Passkeys are off: `KOWNIP_ACCOUNTS_PASSKEYS` is false, or the server has no https public URL with a host name (`passkeys_unavailable`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          $ref: "#/components/responses/TooManyAttempts"
+  /api/v1/auth/login-code:
+    post:
+      operationId: redeemLoginCode
+      summary: Sign in with a one-time login code
+      description: |
+        Returns a session token and sets the `moss_session` cookie, exactly
+        as `login` does. A code works once. Every failure, including an
+        unknown, used or expired code and a disabled account, answers the
+        same 401 `invalid_login_code`.
+      tags: [admin, user]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: The code is invalid, used or expired (`invalid_login_code`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/me/passkeys:
+    get:
+      operationId: listMyPasskeys
+      summary: List your passkeys
+      description: Oldest first. `has_password` says whether you can still sign in with a password.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The passkeys.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, has_password]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Passkey" }
+                  has_password: { type: boolean }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /api/v1/me/passkeys/{id}:
+    patch:
+      operationId: renameMyPasskey
+      summary: Rename one of your passkeys
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        "200":
+          description: The renamed passkey.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Passkey" }
+        "400":
+          description: The body is malformed (`invalid_json`), or the name is not 1 to 64 characters (`invalid_passkey_name`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteMyPasskey
+      summary: Delete one of your passkeys
+      description: |
+        Answers 409 `last_sign_in_method` when it is the only passkey and the
+        account has no password, because the account would have no way to
+        sign in.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: It is the last way to sign in (`last_sign_in_method`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/users:
     get:
       operationId: listUsers
@@ -4442,6 +5617,7 @@ paths:
                 display_name: { type: string, description: "1-100 characters; defaults to the username." }
                 password: { type: string, format: password, description: "At least 12 characters." }
                 is_admin: { type: boolean, default: false }
+                email: { type: string, description: "Optional email address; trimmed, lowercased, at most 254 bytes. Starts unverified. Answers 409 `email_taken` when another user has it." }
       responses:
         "201":
           description: Created.
@@ -4554,7 +5730,12 @@ paths:
     delete:
       operationId: deleteRole
       summary: Delete a role
-      description: Also removes its memberships and library grants.
+      description: |
+        Also removes its memberships and library grants. Answers 409
+        `role_restricts_client` when the role is the only role an OpenID
+        Connect app lets sign in: deleting it would open the app to every user,
+        so remove the role from the app first. Members who only used an app
+        through this role lose that app's refresh tokens.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -4570,6 +5751,11 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: The role is the last role of an app (`role_restricts_client`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/users/{id}/roles:
     get:
       operationId: getUserRoles
@@ -4725,6 +5911,12 @@ paths:
                 display_name: { type: string }
                 is_admin: { type: boolean }
                 disabled: { type: boolean }
+                email:
+                  type: [string, "null"]
+                  description: "A new email address, or null to clear it. A changed email becomes unverified unless the same request sets `email_verified`. Answers 400 `invalid_email` for a malformed address and 409 `email_taken` when another user has it."
+                email_verified:
+                  type: boolean
+                  description: "Marks the email verified. Answers 400 `invalid_email` when the user has no email."
                 password: { type: string, format: password, description: "Resets the password." }
       responses:
         "200":
@@ -4745,6 +5937,1110 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/users/{id}/passkeys:
+    get:
+      operationId: listUserPasskeys
+      summary: List a user's passkeys
+      description: Oldest first. An unknown user answers 404 `not_found`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The passkeys.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Passkey" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/users/{id}/passkeys/{passkey_id}:
+    delete:
+      operationId: deleteUserPasskey
+      summary: Delete a user's passkey
+      description: |
+        Has no last-sign-in-method check: an administrator can still set a
+        password for the user afterwards. An unknown user or passkey answers
+        404 `not_found`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: passkey_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/users/{id}/login-codes:
+    post:
+      operationId: createLoginCode
+      summary: Create a one-time login code for a user
+      description: |
+        For example so a new user can sign in once and add a passkey. The
+        body is optional; without it the code lives 60 minutes. Creating a
+        code cancels the user's earlier unused codes. An unknown user answers
+        404 `not_found`; a `ttl_minutes` outside 1 to 10080 answers 400
+        `invalid_ttl`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ttl_minutes: { type: integer, minimum: 1, maximum: 10080, description: "Minutes the code stays valid. Default 60." }
+      responses:
+        "201":
+          description: The code, shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginCode" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /.well-known/openid-configuration:
+    get:
+      operationId: getOpenIDConfiguration
+      summary: OpenID Connect discovery document
+      description: |
+        The provider metadata of OpenID Connect Discovery 1.0. Main fields:
+        `issuer`, `authorization_endpoint`, `token_endpoint`,
+        `userinfo_endpoint`, `jwks_uri`, `end_session_endpoint`,
+        `revocation_endpoint`, `introspection_endpoint`, and the supported
+        response types, grant types, scopes, claims, signing algorithms and
+        PKCE methods. Answers 404 `not_found` when the server is not an
+        OpenID Connect provider.
+      tags: [oidc-provider]
+      security: []
+      responses:
+        "200":
+          description: The discovery document.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "public, max-age=300" }
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /.well-known/oauth-authorization-server:
+    get:
+      operationId: getOAuthAuthorizationServer
+      summary: OAuth 2.0 authorization server metadata
+      description: The same document as `getOpenIDConfiguration`, at the RFC 8414 path.
+      tags: [oidc-provider]
+      security: []
+      responses:
+        "200":
+          description: The discovery document.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "public, max-age=300" }
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /.well-known/jwks.json:
+    get:
+      operationId: getJWKS
+      summary: The public keys that verify tokens
+      description: The active signing key and every retired key that can still have unexpired tokens. Answers 404 `not_found` when the server is not an OpenID Connect provider.
+      tags: [oidc-provider]
+      security: []
+      responses:
+        "200":
+          description: The JWKS.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "public, max-age=300" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JWKS" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /oidc/authorize:
+    get:
+      operationId: authorizeGet
+      summary: Start an OpenID Connect sign-in
+      description: &authorize_description |
+        The authorization endpoint of the authorization code flow. An app sends
+        the user's browser here. Not a JSON endpoint: every answer is a redirect
+        (or, for `response_mode=form_post`, a small HTML page that POSTs the
+        answer to the app) and carries `Cache-Control: no-store`.
+
+        Parameters: `client_id` and `redirect_uri` (required), `response_type`
+        (must be `code`), `scope` (must include `openid`; the known scopes are
+        `openid`, `profile`, `email` and `groups`, others are dropped), `state`
+        and `nonce` (at most 512 bytes each), `code_challenge` with
+        `code_challenge_method=S256` (43 to 128 characters of `A-Z a-z 0-9 - . _ ~`;
+        required when the client requires PKCE; `plain` is refused),
+        `response_mode` (`query` or `form_post`, default `query`), `prompt`
+        (`none`, `login`, `consent`, `select_account`; `none` cannot be combined,
+        `select_account` acts like `login`) and `max_age` (seconds). `request`
+        and `request_uri` are not supported. A parameter given more than once is
+        refused.
+
+        Errors that are NOT redirected to the app, because its redirect URI is
+        not trusted: a missing `client_id` or `redirect_uri`, an unknown client,
+        a `redirect_uri` that is not one of the client's, byte for byte, and a
+        repeated parameter. The browser goes to
+        `<issuer>/app/#/authorize-error?error=invalid_request&error_description=...`.
+
+        Every other error goes to the app as `error`, `error_description`,
+        `state` and `iss` (RFC 9207): `request_not_supported`,
+        `request_uri_not_supported`, `unsupported_response_type`,
+        `invalid_request`, `invalid_scope`, `access_denied` (the user is not
+        allowed to use the client), `login_required` and `consent_required`
+        (only with `prompt=none`).
+
+        When the request is valid and the browser carries a session (cookie or
+        bearer token) of an allowed user who has consented (or the client skips
+        consent), and no fresh sign-in is asked for, the browser goes straight
+        to the app with `code`, `state` and `iss`. Otherwise the server stores an
+        interaction and redirects to `<issuer>/app/#/authorize/<interaction id>`.
+        The web app signs the user in if needed, shows the consent, and calls
+        `getOIDCInteraction` and `completeOIDCInteraction`. An interaction lives
+        10 minutes and works once. A code lives 5 minutes. Answers 404
+        `not_found` when the server is not an OpenID Connect provider.
+      tags: [oidc-provider]
+      security: []
+      parameters:
+        - { name: client_id, in: query, required: true, schema: { type: string } }
+        - { name: redirect_uri, in: query, required: true, schema: { type: string } }
+        - { name: response_type, in: query, schema: { type: string, enum: [code] } }
+        - { name: scope, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+        - { name: nonce, in: query, schema: { type: string } }
+        - { name: code_challenge, in: query, schema: { type: string } }
+        - { name: code_challenge_method, in: query, schema: { type: string, enum: [S256] } }
+        - { name: response_mode, in: query, schema: { type: string, enum: [query, form_post] } }
+        - { name: prompt, in: query, schema: { type: string } }
+        - { name: max_age, in: query, schema: { type: integer, minimum: 0 } }
+      responses:
+        "200":
+          description: With `response_mode=form_post`, an HTML page that POSTs the answer to the app.
+          content:
+            text/html:
+              schema: { type: string }
+        "302":
+          description: A redirect to the app (code or error), to the web app (interaction) or to the web app's error page.
+          headers:
+            Location:
+              schema: { type: string }
+            Cache-Control:
+              schema: { type: string, example: "no-store" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: authorizePost
+      summary: Start an OpenID Connect sign-in (form body)
+      description: The same as `authorizeGet`, with the parameters in an `application/x-www-form-urlencoded` body.
+      tags: [oidc-provider]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [client_id, redirect_uri]
+              properties:
+                client_id: { type: string }
+                redirect_uri: { type: string }
+                response_type: { type: string, enum: [code] }
+                scope: { type: string }
+                state: { type: string }
+                nonce: { type: string }
+                code_challenge: { type: string }
+                code_challenge_method: { type: string, enum: [S256] }
+                response_mode: { type: string, enum: [query, form_post] }
+                prompt: { type: string }
+                max_age: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: With `response_mode=form_post`, an HTML page that POSTs the answer to the app.
+          content:
+            text/html:
+              schema: { type: string }
+        "302":
+          description: A redirect to the app (code or error), to the web app (interaction) or to the web app's error page.
+          headers:
+            Location:
+              schema: { type: string }
+            Cache-Control:
+              schema: { type: string, example: "no-store" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /oidc/token:
+    post:
+      operationId: oidcToken
+      summary: Exchange an authorization code or a refresh token for tokens
+      description: |
+        The token endpoint (RFC 6749 4.1.3 and 6). The body is
+        `application/x-www-form-urlencoded`; a parameter given more than once is
+        refused (`invalid_request`). `grant_type` is `authorization_code` or
+        `refresh_token`; any other value is `unsupported_grant_type`.
+
+        `security` is empty because the client authenticates itself here, not
+        with a user token. A confidential client sends its secret either as
+        `Authorization: Basic base64(client_id:client_secret)` (each half
+        form-urlencoded first) or as `client_id` and `client_secret` in the
+        body, never both (`invalid_request`). A public client sends `client_id`
+        only and must NOT send a secret. A Basic `client_id` must equal a body
+        `client_id`. An unknown client, a wrong or missing secret, or a secret
+        sent by a public client is `invalid_client` (401, with
+        `WWW-Authenticate: Basic realm="kownip"` when Basic was used).
+
+        `code` and `redirect_uri` (the same as in the authorize request) are
+        required. `code_verifier` is required when the authorize request had a
+        `code_challenge`, and refused when it had none. A code works once and for
+        5 minutes; a wrong, used, expired or other client's code, a wrong
+        redirect URI or verifier, and a user who is disabled or no longer
+        allowed are all `invalid_grant`. Errors are JSON `error` and
+        `error_description` with status 400, except `invalid_client` (401). Every
+        answer carries `Cache-Control: no-store` and `Pragma: no-cache`. Answers
+        404 `not_found` when the server is not an OpenID Connect provider.
+
+        The access token is a JWT (RFC 9068, header `typ` `at+jwt`) that works
+        for the client's `access_token_ttl_s`. The ID token works for 1 hour and
+        carries `nonce` (when the request had one), `auth_time` and `at_hash`.
+        The code grant also returns a `refresh_token`.
+
+        The `refresh_token` grant needs `refresh_token` and may send `scope`,
+        which must be within the scope the user granted (else `invalid_scope`;
+        the stored grant keeps its full scope). Every use rotates the token: the
+        answer holds a new `refresh_token` and the lifetime restarts
+        (`refresh_token_ttl_s`). The old token still works for 30 seconds, so a
+        retried request does not fail. Presenting it later is reuse, and revokes
+        every token that descends from the same sign-in. A used authorization
+        code revokes the tokens it issued in the same way. An unknown, expired,
+        revoked or other client's token, and a user who is disabled or no longer
+        allowed (which also revokes the family), are `invalid_grant`. The ID
+        token of a refresh carries no `nonce`; `auth_time` is the original sign-in.
+      tags: [oidc-provider]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type]
+              properties:
+                grant_type: { type: string, enum: [authorization_code, refresh_token] }
+                code: { type: string }
+                redirect_uri: { type: string }
+                code_verifier: { type: string }
+                refresh_token: { type: string }
+                scope: { type: string }
+                client_id: { type: string }
+                client_secret: { type: string }
+      responses:
+        "200":
+          description: The tokens.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "no-store" }
+            Pragma:
+              schema: { type: string, example: "no-cache" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCTokenResponse" }
+        "400":
+          description: "`invalid_request`, `invalid_grant`, `invalid_scope` or `unsupported_grant_type`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCError" }
+        "401":
+          description: "`invalid_client`."
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, example: 'Basic realm="kownip"' }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCError" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /oidc/revoke:
+    post:
+      operationId: oidcRevoke
+      summary: Revoke a token
+      description: |
+        Token revocation (RFC 7009). The body and client authentication are as
+        for `oidcToken` (a public client sends `client_id` only). `token`
+        (required) is a refresh token or an access token issued to the calling
+        client; revoking either revokes every token of the same sign-in, so the
+        access tokens stop working at userinfo and introspection too.
+        `token_type_hint` (`refresh_token` or `access_token`) only changes which
+        kind is tried first; other values are ignored. A token that is unknown,
+        expired, garbage or another client's is not an error: the answer is 200
+        with an empty body whatever the token was. Every answer carries
+        `Cache-Control: no-store`. Answers 404 `not_found` when the server is not
+        an OpenID Connect provider.
+      tags: [oidc-provider]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+                token_type_hint: { type: string }
+                client_id: { type: string }
+                client_secret: { type: string }
+      responses:
+        "200":
+          description: Revoked, or nothing to revoke. The body is empty.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "no-store" }
+        "400":
+          description: "`invalid_request`: no `token`, or a malformed request."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCError" }
+        "401":
+          description: "`invalid_client`."
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, example: 'Basic realm="kownip"' }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCError" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /oidc/introspect:
+    post:
+      operationId: oidcIntrospect
+      summary: Introspect a token
+      description: |
+        Token introspection (RFC 7662), for confidential clients only: a public
+        client gets 401 `invalid_client`. The body and client authentication are
+        as for `oidcToken`; `token` is required and `token_type_hint` as for
+        `oidcRevoke`. Only tokens issued to the calling client are reported;
+        every other token, and every token that is expired, revoked, rotated
+        away, or of a user who is gone, disabled or no longer allowed, is
+        `{"active": false}`. An active token carries `token_type`
+        (`refresh_token` or `Bearer`), `client_id`, `sub`, `scope`, `exp`, `iat`
+        (seconds), `iss` and, for an access token, `aud`. Every answer carries
+        `Cache-Control: no-store`. Answers 404 `not_found` when the server is not
+        an OpenID Connect provider.
+      tags: [oidc-provider]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+                token_type_hint: { type: string }
+                client_id: { type: string }
+                client_secret: { type: string }
+      responses:
+        "200":
+          description: The token's state.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "no-store" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCIntrospection" }
+        "400":
+          description: "`invalid_request`: no `token`, or a malformed request."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCError" }
+        "401":
+          description: "`invalid_client`, also for a public client."
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, example: 'Basic realm="kownip"' }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCError" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /oidc/end-session:
+    get:
+      operationId: oidcEndSessionGet
+      summary: Sign the user out of kownip (RP-Initiated Logout)
+      description: &end_session_description |
+        RP-Initiated Logout 1.0. An app sends the user's browser here. Not a
+        JSON endpoint: every answer is a 303 redirect with `Cache-Control:
+        no-store`. Parameters (query on GET, form body on POST): `id_token_hint`,
+        `client_id`, `post_logout_redirect_uri` and `state`; `logout_hint` and
+        `ui_locales` are ignored.
+
+        An `id_token_hint` that kownip signed counts even when it has expired;
+        an invalid one counts as absent. The client is the hint's audience or
+        `client_id`; when both are given they must agree. A
+        `post_logout_redirect_uri` is honoured only when the client is known and
+        the URI is one of its registered post-logout redirect URIs, byte for
+        byte. Otherwise the browser goes to the web app's
+        `/app/#/authorize-error` page (with `during=logout`), never to the URI. The destination is the
+        URI with `state` added, or the web app's `/app/#/signed-out` page.
+
+        With no session the browser goes to the destination. With a session and
+        an `id_token_hint` for that same user the session ends (and its cookie
+        is cleared) and the browser goes to the destination. With a session and
+        no valid hint, or a hint for another user, the browser goes to the web
+        app's `/app/#/logout/{id}` page, which asks the user (see
+        `getOIDCLogout` and `completeOIDCLogout`). Answers 404 `not_found` when
+        the server is not an OpenID Connect provider.
+      tags: [oidc-provider]
+      security: []
+      parameters:
+        - { name: id_token_hint, in: query, schema: { type: string } }
+        - { name: client_id, in: query, schema: { type: string } }
+        - { name: post_logout_redirect_uri, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+      responses:
+        "303":
+          description: Redirect to the destination, the confirmation page or the error page.
+          headers:
+            Location:
+              schema: { type: string }
+            Cache-Control:
+              schema: { type: string, example: "no-store" }
+            Set-Cookie:
+              description: Clears the session cookie when the session ended.
+              schema: { type: string }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: oidcEndSessionPost
+      summary: Sign the user out of kownip (RP-Initiated Logout, POST)
+      description: *end_session_description
+      tags: [oidc-provider]
+      security: []
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                id_token_hint: { type: string }
+                client_id: { type: string }
+                post_logout_redirect_uri: { type: string }
+                state: { type: string }
+      responses:
+        "303":
+          description: Redirect to the destination, the confirmation page or the error page.
+          headers:
+            Location:
+              schema: { type: string }
+            Cache-Control:
+              schema: { type: string, example: "no-store" }
+            Set-Cookie:
+              description: Clears the session cookie when the session ended.
+              schema: { type: string }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /oidc/userinfo:
+    get:
+      operationId: oidcUserinfoGet
+      summary: The signed-in user's claims
+      description: |
+        The claims the access token's scopes release (`sub` always; `profile`,
+        `email` and `groups` as granted). Send the access token from `oidcToken`
+        as `Authorization: Bearer <token>`, which is not a moss session token,
+        so `security` is empty. The token must be a current access token of this
+        issuer; the client must still exist and the user must still exist, be
+        enabled and be allowed to use the client. Every failure is 401 with
+        `WWW-Authenticate: Bearer error="invalid_token"` (just `Bearer` when no
+        token was sent) and `{"error":"invalid_token"}`. Answers 404 `not_found`
+        when the server is not an OpenID Connect provider.
+      tags: [oidc-provider]
+      security: []
+      responses:
+        "200":
+          description: The claims.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "no-store" }
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "400":
+          description: "`invalid_request`: the token was sent in two places."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCUserinfoError" }
+        "401":
+          description: The token is missing or not accepted.
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, example: 'Bearer error="invalid_token"' }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCUserinfoError" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: oidcUserinfoPost
+      summary: The signed-in user's claims (POST)
+      description: |
+        The same as `oidcUserinfoGet`. The token may also be sent as
+        `access_token` in an `application/x-www-form-urlencoded` body (RFC 6750
+        2.2); sending it in both places is `invalid_request`.
+      tags: [oidc-provider]
+      security: []
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                access_token: { type: string }
+      responses:
+        "200":
+          description: The claims.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: "no-store" }
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "400":
+          description: "`invalid_request`: the token was sent in two places."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCUserinfoError" }
+        "401":
+          description: The token is missing or not accepted.
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, example: 'Bearer error="invalid_token"' }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCUserinfoError" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/oidc/interactions/{id}:
+    get:
+      operationId: getOIDCInteraction
+      summary: Read a pending OpenID Connect sign-in
+      description: |
+        What the web app shows for an interaction made by `authorizeGet`. No sign-in
+        is needed. When the request carries a valid session, `consent_required`
+        is computed for that user; otherwise it is true unless the client skips
+        consent. Answers 404 `not_found` (resource `oidc_interaction`) when the
+        interaction is unknown, used or expired, and 404 `not_found` (resource
+        `oidc`) when the server is not an OpenID Connect provider.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+        - {}
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The interaction.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCInteraction" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/oidc/interactions/{id}/complete:
+    post:
+      operationId: completeOIDCInteraction
+      summary: Approve or decline a pending OpenID Connect sign-in
+      description: |
+        Finishes the interaction for the signed-in user. The interaction works
+        once. With `approve` true the server stores the consent (unless the
+        client skips it) and issues an authorization code; with `approve` false,
+        or when the user may not use the client, the answer carries
+        `access_denied`. The web app then sends the browser to `redirect_to`
+        (`response_mode` `query`) or POSTs `params` to it (`form_post`).
+        Answers 409 `reauthentication_required` when the app asked for a fresh
+        sign-in and the session is older than the request; the interaction is
+        kept, so sign in again and retry. Answers 404 `not_found` when the
+        interaction is unknown, used or expired.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approve]
+              properties:
+                approve: { type: boolean }
+      responses:
+        "200":
+          description: Where to send the browser.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCInteractionResult" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The user must sign in again (`reauthentication_required`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/oidc/logouts/{id}:
+    get:
+      operationId: getOIDCLogout
+      summary: Read a pending sign-out request
+      description: |
+        What the web app shows when an app asked to sign the user out without
+        proving who it means (see `oidcEndSessionGet`). Answers 404 `not_found`
+        (resource `oidc_logout`) when the request is unknown, expired (10
+        minutes), used, or started by another user, and 404 `not_found`
+        (resource `oidc`) when the server is not an OpenID Connect provider.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCLogout" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/oidc/logouts/{id}/complete:
+    post:
+      operationId: completeOIDCLogout
+      summary: Confirm or cancel a pending sign-out request
+      description: |
+        Answers a request read with `getOIDCLogout`. The request works once and
+        the same 404 rules apply. With `confirm` true the caller's session ends
+        and its cookie is cleared, and `redirect_to` is the app's destination.
+        With `confirm` false the session stays and `redirect_to` is the web app.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm: { type: boolean }
+      responses:
+        "200":
+          description: Where to send the browser.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCLogoutResult" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/me/oidc/apps:
+    get:
+      operationId: listMyOIDCApps
+      summary: List the apps you signed in to
+      description: |
+        Apps the caller has agreed to share data with, or holds a live refresh
+        token for, ordered by name. For an app that skips the consent screen the
+        times come from the caller's live tokens. Answers 404 `not_found`
+        (resource `oidc`) when the server is not an OpenID Connect provider.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The apps.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [apps]
+                properties:
+                  apps:
+                    type: array
+                    items: { $ref: "#/components/schemas/OIDCApp" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/me/oidc/apps/{client_id}:
+    delete:
+      operationId: deleteMyOIDCApp
+      summary: Disconnect an app
+      description: |
+        Deletes the caller's consent for the app, revokes their refresh tokens
+        for it and deletes their unused authorization codes for it. Answers 404
+        `not_found` (resource `oidc_app`) when there was neither a consent nor a
+        live token.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Disconnected.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/oidc/keys/rotate:
+    post:
+      operationId: rotateOIDCSigningKey
+      summary: Rotate the OIDC signing key
+      description: |
+        Creates a new signing key and retires the current one. The retired key
+        stays in the JWKS for 25 hours. Answers 409 `oidc_unavailable` when
+        the server is not an OpenID Connect provider.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The new key.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kid]
+                properties:
+                  kid: { type: string }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: The server is not an OpenID Connect provider (`oidc_unavailable`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/oidc/clients:
+    get:
+      operationId: listOIDCClients
+      summary: List OIDC clients
+      description: |
+        Apps that sign in through this server, ordered by name.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The clients.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/OIDCClient" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createOIDCClient
+      summary: Register an OIDC client
+      description: |
+        Registers an app that signs in through this server. A confidential client
+        (`is_public` false) gets its first secret, returned once in `secret` and never
+        again; a public client gets none (`secret` is null). Redirect URIs must be
+        https, http on localhost or a loopback address, a reverse-domain scheme for a
+        native app (such as `com.example.app:/callback`), or any http only when
+        `allow_http_redirects` is on. They are compared exactly. A public client
+        always requires PKCE. Empty `role_ids` means every user may sign in.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OIDCClientInput" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client, secret]
+                properties:
+                  client: { $ref: "#/components/schemas/OIDCClient" }
+                  secret: { type: [string, "null"], description: "The first secret, shown once." }
+        "400":
+          description: A client field is invalid (`invalid_client_field`); `error.details.field` names it and the message says why.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/oidc/clients/{id}:
+    get:
+      operationId: getOIDCClient
+      summary: An OIDC client
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The client.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OIDCClient"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: replaceOIDCClient
+      summary: Replace an OIDC client
+      description: |
+        Replaces every field. Changing a client to public deletes its secrets.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OIDCClientInput" }
+      responses:
+        "200":
+          description: The client now stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OIDCClient"
+        "400":
+          description: A client field is invalid (`invalid_client_field`); `error.details.field` names it and the message says why.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteOIDCClient
+      summary: Delete an OIDC client
+      description: |
+        Deletes the client and its secrets.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/oidc/clients/{id}/secrets:
+    get:
+      operationId: listOIDCClientSecrets
+      summary: List the secrets of a client
+      description: |
+        Never returns a secret itself, only its first characters (`prefix`).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The secrets, oldest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/OIDCClientSecret" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: createOIDCClientSecret
+      summary: Add a secret to a client
+      description: |
+        The secret is shown once in this response and cannot be read again. A client keeps at most 20 secrets (409 `too_many_secrets`); a public client has none (409 `client_is_public`).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/OIDCClientSecret"
+                  - type: object
+                    required: [secret]
+                    properties:
+                      secret: { type: string, description: "The secret, shown once." }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The client is public (`client_is_public`) or has the most secrets (`too_many_secrets`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/oidc/clients/{id}/secrets/{secret_id}:
+    delete:
+      operationId: deleteOIDCClientSecret
+      summary: Delete a client secret
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: secret_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/oidc/clients/{id}/preview/{user_id}:
+    get:
+      operationId: previewOIDCClaims
+      summary: Preview the claims a user would release to a client
+      description: |
+        Shows what the client would receive if the user signed in with the scopes
+        `openid profile email groups`. `allowed` is false when the user is disabled or
+        the client lists roles and the user holds none of them. The tokens are a
+        preview: they carry no `exp` or `iat`, and `iss` is null when this server is not
+        an OpenID Connect provider.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The preview.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowed, id_token, userinfo, access_token]
+                properties:
+                  allowed: { type: boolean }
+                  id_token: { type: object, additionalProperties: true }
+                  userinfo: { type: object, additionalProperties: true }
+                  access_token: { type: object, additionalProperties: true }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /video/{token}/{path}:
     get:
       operationId: getMedia
@@ -4918,6 +7214,54 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    IndexerNameTaken:
+      description: Another indexer has that name (`indexer_name_taken`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    DownloadClientNameTaken:
+      description: Another download client has that name (`download_client_name_taken`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    PathMappingTaken:
+      description: Another mapping has that host and remote folder (`path_mapping_taken`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RequestState:
+      description: The request is not in a state that allows this (`request_state`); `error.details.state` is its state.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    GrabRefused:
+      description: |
+        No enabled download client takes the release (`no_download_client`),
+        or the indexer takes no more grabs for now (`indexer_limit_reached`,
+        `error.details.until` says when it frees up, if known).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NoDownloadClient:
+      description: No enabled download client takes the release's protocol (`no_download_client`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    GrabFailed:
+      description: |
+        The indexer link failed (`indexer_error`) or the download client
+        refused or failed (`download_client_error`); `error.details.reason`
+        says how.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    DownloadClientError:
+      description: |
+        The download client failed or could not be reached
+        (`download_client_error`); `error.details.reason` says how.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     RoleNameTaken:
       description: Another role has that name (`role_name_taken`).
       content:
@@ -4926,7 +7270,8 @@ components:
     InvalidUser:
       description: |
         A field is invalid (`invalid_user`); `error.details.field` names it:
-        `username`, `password` or `display_name`. Malformed JSON is
+        `username`, `password` or `display_name`. An invalid email is
+        `invalid_email` with the field `email`. Malformed JSON is
         `invalid_json`.
       content:
         application/json:
@@ -5420,11 +7765,16 @@ components:
         - `invalid_after` (400): The `after` value is not a non-negative integer.
         - `invalid_client` (400): A field of the client info is too long.
         - `invalid_client_name` (400): The client name is too long.
+        - `invalid_client_field` (400): A client field is invalid; the message names it.
         - `invalid_collection_id` (400): The collection filter is too long.
         - `invalid_cursor` (400): The pagination cursor is malformed.
+        - `invalid_download_client` (400): The download client settings are invalid.
+        - `invalid_email` (400): The email address is not valid.
         - `invalid_format` (400): The custom format is invalid.
         - `invalid_genre` (400): The genre filter is too long.
+        - `invalid_grab` (400): The release to grab is invalid.
         - `invalid_id` (400): The id in the body does not match the path.
+        - `invalid_indexer` (400): The indexer settings are invalid.
         - `invalid_items` (400): The import holds too few or too many folders.
         - `invalid_json` (400): The JSON body is malformed or has unknown fields.
         - `invalid_kind` (400): The kind is not one of the allowed values.
@@ -5436,8 +7786,10 @@ components:
         - `invalid_name` (400): The name is empty or too long.
         - `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.
         - `invalid_note` (400): The note is too long.
+        - `invalid_passkey_name` (400): The passkey name must be 1 to 64 characters.
         - `invalid_password` (400): The new password does not meet the rules.
         - `invalid_path` (400): The path is missing or invalid.
+        - `invalid_path_mapping` (400): The remote path mapping is invalid.
         - `invalid_position` (400): The position is out of range.
         - `invalid_preference` (400): The preference value is invalid.
         - `invalid_preferences` (400): The preferences document is invalid.
@@ -5448,6 +7800,7 @@ components:
         - `invalid_query_string` (400): The query string is malformed.
         - `invalid_release_name` (400): The release name is empty or too long.
         - `invalid_report` (400): The report names neither a request nor a job.
+        - `invalid_request` (400): The request for a title is invalid; `details.field` names the field.
         - `invalid_role` (400): The role is invalid.
         - `invalid_root_path` (400): The library root path is invalid.
         - `invalid_scan_interval` (400): The scan interval is out of range.
@@ -5463,16 +7816,19 @@ components:
         - `invalid_tag` (400): The tag filter is too long.
         - `invalid_time` (400): A time is not an RFC 3339 time, or a needed time window is missing.
         - `invalid_title` (400): The title is too long.
+        - `invalid_ttl` (400): ttl_minutes must be 1 to 10080.
         - `invalid_user` (400): A user field is invalid.
         - `invalid_username` (400): The username does not meet the rules.
         - `invalid_value` (400): A setting value is invalid.
         - `invalid_window` (400): The time window is not a positive duration.
         - `invalid_year` (400): The year is not a four-digit year.
         - `not_a_directory` (400): The path is not a directory.
+        - `passkey_rejected` (400): The authenticator response was not accepted.
         - `too_many_shortcuts` (400): The user keeps the most shortcuts allowed.
         - `unknown_format` (400): A score names a custom format that does not exist.
         - `unsafe_root` (400): Files are not deleted from the top of a disk.
         - `invalid_credentials` (401): The username or password is wrong.
+        - `invalid_login_code` (401): The login code is invalid, used or expired.
         - `unauthenticated` (401): No valid session was sent.
         - `files_not_writable` (403): The server cannot write to the library folder.
         - `forbidden` (403): The operation needs an administrator.
@@ -5488,19 +7844,34 @@ components:
         - `unknown_preference` (404): No preference has that name.
         - `already_running` (409): The same job is already running.
         - `already_set_up` (409): An administrator already exists.
+        - `client_is_public` (409): A public client has no secrets.
+        - `download_client_name_taken` (409): Another download client has that name.
+        - `email_taken` (409): Another user has this email address.
         - `format_name_taken` (409): Another custom format has that name.
+        - `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.
+        - `indexer_name_taken` (409): Another indexer has that name.
         - `job_inactive` (409): The task's job was canceled or failed.
         - `last_admin` (409): The change would leave no enabled administrator.
+        - `last_sign_in_method` (409): The change would leave the account with no way to sign in.
         - `library_busy` (409): A scan or metadata refresh holds the library.
         - `library_exists` (409): Another library uses this root path.
+        - `no_download_client` (409): No enabled download client takes the release's protocol.
         - `no_playable_file` (409): The item has no file to play.
         - `not_failed` (409): The task is not failed.
         - `not_in_library` (409): No library holds the title.
         - `not_paused` (409): The job is not paused.
         - `not_probed` (409): The file has not been probed.
         - `not_running` (409): The job is no longer active.
+        - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
+        - `passkey_exists` (409): The passkey is already registered.
+        - `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_PASSKEYS true and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
+        - `path_mapping_taken` (409): Another mapping has that host and remote folder.
         - `profile_name_taken` (409): Another profile has that name.
+        - `request_state` (409): The request is not in a state that allows this.
         - `role_name_taken` (409): Another role has that name.
+        - `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.
+        - `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.
+        - `too_many_secrets` (409): The client keeps the most secrets allowed.
         - `username_taken` (409): Another user has that username.
         - `user_in_room` (409): The user is already in a Lounge Room.
         - `body_too_large` (413): The request body is too large.
@@ -5513,6 +7884,8 @@ components:
         - `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.
         - `internal` (500): An internal error; the cause is in the server log.
         - `not_implemented` (501): The feature is not configured on this server.
+        - `download_client_error` (502): The download client failed or could not be reached.
+        - `indexer_error` (502): The indexer failed or could not be reached.
         - `provider_error` (502): No metadata provider answered.
         - `no_providers` (503): No metadata provider is configured.
         - `probe_timeout` (503): Probing the file took too long.
@@ -5524,11 +7897,16 @@ components:
         - invalid_after
         - invalid_client
         - invalid_client_name
+        - invalid_client_field
         - invalid_collection_id
         - invalid_cursor
+        - invalid_download_client
+        - invalid_email
         - invalid_format
         - invalid_genre
+        - invalid_grab
         - invalid_id
+        - invalid_indexer
         - invalid_items
         - invalid_json
         - invalid_kind
@@ -5540,8 +7918,10 @@ components:
         - invalid_name
         - invalid_naming
         - invalid_note
+        - invalid_passkey_name
         - invalid_password
         - invalid_path
+        - invalid_path_mapping
         - invalid_position
         - invalid_preference
         - invalid_preferences
@@ -5552,6 +7932,7 @@ components:
         - invalid_query_string
         - invalid_release_name
         - invalid_report
+        - invalid_request
         - invalid_role
         - invalid_root_path
         - invalid_scan_interval
@@ -5567,16 +7948,19 @@ components:
         - invalid_tag
         - invalid_time
         - invalid_title
+        - invalid_ttl
         - invalid_user
         - invalid_username
         - invalid_value
         - invalid_window
         - invalid_year
         - not_a_directory
+        - passkey_rejected
         - too_many_shortcuts
         - unknown_format
         - unsafe_root
         - invalid_credentials
+        - invalid_login_code
         - unauthenticated
         - files_not_writable
         - forbidden
@@ -5592,19 +7976,34 @@ components:
         - unknown_preference
         - already_running
         - already_set_up
+        - client_is_public
+        - download_client_name_taken
+        - email_taken
         - format_name_taken
+        - indexer_limit_reached
+        - indexer_name_taken
         - job_inactive
         - last_admin
+        - last_sign_in_method
         - library_busy
         - library_exists
+        - no_download_client
         - no_playable_file
         - not_failed
         - not_in_library
         - not_paused
         - not_probed
         - not_running
+        - oidc_unavailable
+        - passkey_exists
+        - passkeys_unavailable
+        - path_mapping_taken
         - profile_name_taken
+        - request_state
         - role_name_taken
+        - role_restricts_client
+        - reauthentication_required
+        - too_many_secrets
         - username_taken
         - user_in_room
         - body_too_large
@@ -5617,6 +8016,8 @@ components:
         - too_many_attempts
         - internal
         - not_implemented
+        - download_client_error
+        - indexer_error
         - provider_error
         - no_providers
         - probe_timeout
@@ -5640,7 +8041,7 @@ components:
         and `library_ids` are the direct grants: a role's libraries reach the
         user through the role, not here. A user with no role and no grant sees
         no library (default deny).
-      required: [id, username, display_name, is_admin, disabled, created_at, updated_at, last_seen_at, role_ids, library_ids]
+      required: [id, username, display_name, is_admin, disabled, created_at, updated_at, email, email_verified, last_seen_at, role_ids, library_ids]
       properties:
         id: { type: string }
         username: { type: string }
@@ -5649,9 +8050,153 @@ components:
         disabled: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        email: { type: [string, "null"], description: "The email address, or null. It goes into the `email` claim of OpenID Connect." }
+        email_verified: { type: boolean, description: "Whether an administrator marked the email verified." }
         last_seen_at: { type: [string, "null"], format: date-time }
         role_ids: { type: array, items: { type: string } }
         library_ids: { type: array, items: { type: string } }
+    OIDCClient:
+      type: object
+      description: |
+        An app that signs in through this server. Redirect URIs are compared
+        exactly. A public client always requires PKCE and has no secrets. Empty
+        `role_ids` means every user may use the client.
+      required: [id, name, redirect_uris, post_logout_redirect_uris, is_public, require_pkce, skip_consent, allow_http_redirects, access_token_ttl_s, refresh_token_ttl_s, role_ids, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        redirect_uris: { type: array, items: { type: string } }
+        post_logout_redirect_uris: { type: array, items: { type: string } }
+        is_public: { type: boolean }
+        require_pkce: { type: boolean }
+        skip_consent: { type: boolean }
+        allow_http_redirects: { type: boolean }
+        access_token_ttl_s: { type: integer }
+        refresh_token_ttl_s: { type: integer }
+        role_ids: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    OIDCTokenResponse:
+      type: object
+      description: |
+        The tokens of a successful token request. `id_token` is present when the
+        granted scope includes `openid`.
+      required: [access_token, token_type, expires_in, scope]
+      properties:
+        access_token: { type: string, description: A JWT access token (RFC 9068). }
+        token_type: { type: string, enum: [Bearer] }
+        expires_in: { type: integer, description: The access token's lifetime in seconds. }
+        id_token: { type: string }
+        scope: { type: string, description: The granted scopes, space separated. }
+        refresh_token: { type: string, description: A refresh token. Every use returns a new one. }
+    OIDCIntrospection:
+      type: object
+      description: The state of a token (RFC 7662). Only `active` is set for an inactive token.
+      required: [active]
+      properties:
+        active: { type: boolean }
+        token_type: { type: string, enum: [refresh_token, Bearer] }
+        client_id: { type: string }
+        sub: { type: string }
+        scope: { type: string }
+        exp: { type: integer, description: Unix seconds. }
+        iat: { type: integer, description: Unix seconds. }
+        iss: { type: string }
+        aud: { type: string, description: Only for an access token. }
+    OIDCLogout:
+      type: object
+      description: A sign-out an app asked for, waiting for the user's answer.
+      required: [client_name]
+      properties:
+        client_name: { type: [string, "null"], description: The app that asked, when it is known. }
+    OIDCLogoutResult:
+      type: object
+      required: [redirect_to]
+      properties:
+        redirect_to: { type: string, description: Where to send the browser. }
+    OIDCApp:
+      type: object
+      description: An app the user has signed in to.
+      required: [client_id, name, scope, granted_at, last_used_at]
+      properties:
+        client_id: { type: string }
+        name: { type: string }
+        scope: { type: string, description: The scopes the app holds, space separated. }
+        granted_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+    OIDCError:
+      type: object
+      description: An OAuth 2.0 error (RFC 6749 5.2).
+      required: [error, error_description]
+      properties:
+        error: { type: string, enum: [invalid_request, invalid_client, invalid_grant, invalid_scope, unsupported_grant_type] }
+        error_description: { type: string }
+    OIDCUserinfoError:
+      type: object
+      description: A bearer token error (RFC 6750 3).
+      required: [error]
+      properties:
+        error: { type: string, enum: [invalid_token, invalid_request] }
+    OIDCInteraction:
+      type: object
+      description: A pending sign-in an app asked for, waiting for the web app.
+      required: [client_id, client_name, scopes, force_login, consent_required]
+      properties:
+        client_id: { type: string }
+        client_name: { type: string }
+        scopes: { type: array, items: { type: string } }
+        force_login: { type: boolean, description: The app asked the user to sign in again. }
+        consent_required: { type: boolean, description: The user must agree before the app gets a code. }
+    OIDCInteractionResult:
+      type: object
+      description: Where to send the browser after an interaction.
+      required: [redirect_to, response_mode, params]
+      properties:
+        redirect_to: { type: string }
+        response_mode: { type: string, enum: [query, form_post] }
+        params:
+          type: array
+          description: The answer's parameters. With `query` they are already in `redirect_to`; with `form_post` POST them to it.
+          items:
+            type: object
+            required: [name, value]
+            properties:
+              name: { type: string }
+              value: { type: string }
+    OIDCClientInput:
+      type: object
+      description: |
+        Every field of a client. Redirect URIs (and post-logout redirect URIs)
+        must each be at most 2048 bytes, with no fragment and no user info, and
+        one of: https; http on `localhost`, `*.localhost` or a loopback
+        address; a reverse-domain scheme for a native app such as
+        `com.example.app:/callback`; or http on any host when
+        `allow_http_redirects` is true. Up to 20 each, no duplicates, and at
+        least one redirect URI. They are matched exactly. `is_public` true
+        forces `require_pkce` true. Each role in `role_ids` must exist; empty
+        means every user.
+      required: [name, redirect_uris]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        redirect_uris: { type: array, minItems: 1, maxItems: 20, items: { type: string } }
+        post_logout_redirect_uris: { type: array, maxItems: 20, items: { type: string }, default: [] }
+        is_public: { type: boolean, default: false }
+        require_pkce: { type: boolean, default: false }
+        skip_consent: { type: boolean, default: false }
+        allow_http_redirects: { type: boolean, default: false }
+        access_token_ttl_s: { type: integer, minimum: 60, maximum: 86400, default: 3600 }
+        refresh_token_ttl_s: { type: integer, minimum: 3600, maximum: 31536000, default: 2592000 }
+        role_ids: { type: array, items: { type: string }, default: [] }
+    OIDCClientSecret:
+      type: object
+      description: A client secret as listed. The secret text is shown once, when it is created, and is never returned again.
+      required: [id, prefix, created_at, last_used_at]
+      properties:
+        id: { type: string }
+        prefix: { type: string, description: "The first four characters of the secret, to tell secrets apart." }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
     Role:
       type: object
       description: |
@@ -5675,6 +8220,55 @@ components:
       properties:
         role_ids: { type: array, items: { type: string } }
         user_ids: { type: array, items: { type: string } }
+    JWKS:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items: { $ref: "#/components/schemas/JWK" }
+    JWK:
+      type: object
+      description: The public half of an RSA signing key (RFC 7517).
+      required: [kty, use, alg, kid, n, e]
+      properties:
+        kty: { type: string, enum: [RSA] }
+        use: { type: string, enum: [sig] }
+        alg: { type: string, enum: [RS256] }
+        kid: { type: string }
+        n: { type: string, description: "Modulus, base64url without padding." }
+        e: { type: string, description: "Exponent, base64url without padding." }
+    LoginCode:
+      type: object
+      description: "Shown once. `url` opens the web app's sign-in with the code; it is null when `KOWNIP_SERVER_PUBLIC_URL` is unset. Creating a code cancels the user's earlier unused codes."
+      required: [code, url, expires_at]
+      properties:
+        code: { type: string }
+        url: { type: [string, "null"] }
+        expires_at: { type: string, format: date-time }
+    Passkey:
+      type: object
+      required: [id, name, created_at, last_used_at, backup_eligible, backup_state]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time, description: "Null when the passkey never signed in." }
+        backup_eligible: { type: boolean, description: "The credential may be synced between devices." }
+        backup_state: { type: boolean, description: "The credential is currently backed up." }
+    PasskeyCeremony:
+      type: object
+      required: [ceremony_id, options]
+      description: |
+        `options` is the WebAuthn options object to pass to
+        `navigator.credentials.create()` (registration, under `publicKey`) or
+        `navigator.credentials.get()` (sign-in). Binary fields are base64url
+        strings. Sign-in options carry `mediation: conditional` for browser
+        autofill; a client that shows a button may drop it. A ceremony is
+        single use and expires after 5 minutes.
+      properties:
+        ceremony_id: { type: string }
+        options: { type: object }
     LoginResponse:
       type: object
       required: [token, expires_at, user]
@@ -6367,6 +8961,19 @@ components:
         KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE:
           type: [string, "null"]
           description: The scan schedule a new library gets when its create request leaves `scan_schedule` and `scan_interval_s` out, as an interval, a cron schedule or `manual`. Existing libraries keep theirs.
+        KOWNIP_MEDIA_DIR:
+          type: [string, "null"]
+          description: |
+            The folder the admin portal's folder browser opens at when an admin
+            adds a library, for example `/media` in a container. Empty (the
+            default) opens at `/`. It is only a start point: the browser can
+            still go above it. A new value must be an absolute path to a
+            directory that kownip can read, or it is `400 invalid_value`.
+            kownip stores it with symlinks and `..` resolved and never creates
+            the folder. It applies at once. A value from the environment is not
+            checked, so a folder that is missing at start (a volume that is not
+            mounted) does not stop kownip; the browser then reports the folder
+            as not found.
         KOWNIP_SERVER_TIMEZONE:
           type: [string, "null"]
           description: The time zone cron schedules run in, as an IANA name such as `Europe/London`. Empty uses the host's zone.
@@ -7289,13 +9896,19 @@ components:
           $ref: "#/components/schemas/NextEpisode"
     ServerInfo:
       type: object
-      required: [name, version, spec_version]
+      required: [name, version, spec_version, passkeys, oidc_provider]
       properties:
         name:
           type: string
           description: The `KOWNIP_SERVER_NAME` setting; empty when unset.
         version: { type: string, description: "The kownip build version, or `dev`." }
         spec_version: { type: string, description: "info.version of the spec this server serves." }
+        passkeys:
+          type: boolean
+          description: Whether passkey sign-in can be offered. True when `KOWNIP_ACCOUNTS_PASSKEYS` is true (the default) and `KOWNIP_SERVER_PUBLIC_URL` is an https address (or localhost) whose host is a name, not an IP address.
+        oidc_provider:
+          type: boolean
+          description: Whether other apps can sign in through this server (OpenID Connect). True when `KOWNIP_SERVER_PUBLIC_URL` is an https address (or a loopback address) and the signing keys could be opened.
     Preference:
       type: object
       required: [key, value, updated_at]
@@ -7346,10 +9959,40 @@ components:
           description: Overrides the 90% rule.
     ContinueItem:
       type: object
-      required: [item_id, title, year, position_ms, duration_ms, updated_at, next_episode]
+      description: |
+        One card of `listContinueWatching`. `kind` names the catalog route for
+        `item_id`; the episode fields are null for movies, so a client can draw
+        the card without calling `getEpisode`.
+      required:
+        - item_id
+        - kind
+        - series_id
+        - season_number
+        - episode_number
+        - title
+        - year
+        - position_ms
+        - duration_ms
+        - updated_at
+        - next_episode
       properties:
         item_id: { type: string }
-        title: { type: string }
+        kind:
+          description: Which catalog route `item_id` belongs to (`getMovie` or `getEpisode`).
+          type: string
+          enum: [movie, episode]
+        series_id:
+          description: The episode's series. Null for movies.
+          type: [string, "null"]
+        season_number:
+          description: The episode's season number (0 for specials). Null for movies.
+          type: [integer, "null"]
+        episode_number:
+          description: The episode number within its season. Null for movies.
+          type: [integer, "null"]
+        title:
+          description: The movie title, or the series title for an episode.
+          type: string
         year: { type: integer }
         position_ms: { type: integer, format: int64 }
         duration_ms: { type: integer, format: int64 }
@@ -7546,6 +10189,569 @@ components:
           required: [quality]
           properties:
             quality: { type: string, description: "A quality key. It must be in one of the profile's items. A group name is not accepted." }
+    IndexerInput:
+      type: object
+      description: |
+        An indexer to add, replace or test. Unknown fields are refused.
+      required: [name, kind, base_url]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          description: Test only. A saved indexer whose key is used when `api_key` is left out.
+        name: { type: string, maxLength: 100, description: Unique, ignoring case. }
+        kind: { type: string, enum: [newznab, torznab] }
+        base_url:
+          type: string
+          maxLength: 1000
+          description: "`http://` or `https://`, a host, no query. A Prowlarr feed works (`http://prowlarr:9696/1`)."
+        api_path: { type: string, maxLength: 1000, default: /api }
+        api_key:
+          type: string
+          maxLength: 500
+          writeOnly: true
+          description: Left out on a replace keeps the stored key; empty clears it.
+        categories:
+          type: array
+          maxItems: 100
+          items: { type: integer, minimum: 0 }
+          description: Newznab category numbers searched; empty searches all.
+        extra_query: { type: string, maxLength: 1000, description: "Added to every request (`attrs=poster`)." }
+        priority: { type: integer, minimum: 1, maximum: 50, default: 25 }
+        enable_automatic_search: { type: boolean, default: true }
+        enable_interactive_search: { type: boolean, default: true }
+        minimum_seeders: { type: integer, minimum: 0, default: 1, description: Torznab only. }
+        query_limit:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+          description: |
+            At most this many requests to the indexer per `limit_period`; each
+            result page and caps call is one. Left out: no limit. A search that
+            would pass it skips the indexer, or reads fewer pages.
+        grab_limit:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+          description: At most this many `.nzb` or `.torrent` files fetched per `limit_period`. Left out, no limit.
+        limit_period:
+          type: string
+          enum: [day, hour]
+          default: day
+          description: The rolling window both limits count over (the last 24 hours, or the last hour).
+        search_pages:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 3
+          description: Result pages one search reads (each is one request).
+        cache_minutes:
+          type: integer
+          minimum: 0
+          maximum: 1440
+          default: 60
+          description: |
+            How long a search's results are reused before the indexer is asked
+            again (a failed download trying the next release reuses them). 0
+            turns the cache off.
+        download_client_id:
+          type: string
+          maxLength: 100
+          description: |
+            Grabs from this indexer go to this client instead of the first one
+            of the protocol. Must name a client of the indexer's protocol
+            (`invalid_indexer`). Empty or left out: none.
+    Indexer:
+      type: object
+      required: [id, name, kind, protocol, base_url, api_path, api_key_set, categories, extra_query,
+                 priority, enable_automatic_search, enable_interactive_search, minimum_seeders,
+                 limit_period, search_pages, cache_minutes, caps, status, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [newznab, torznab] }
+        protocol: { type: string, enum: [usenet, torrent] }
+        base_url: { type: string }
+        api_path: { type: string }
+        api_key_set: { type: boolean }
+        categories: { type: array, items: { type: integer } }
+        extra_query: { type: string }
+        priority: { type: integer }
+        enable_automatic_search: { type: boolean }
+        enable_interactive_search: { type: boolean }
+        minimum_seeders: { type: integer }
+        query_limit: { type: integer, description: Left out when there is no limit. }
+        grab_limit: { type: integer, description: Left out when there is no limit. }
+        limit_period: { type: string, enum: [day, hour] }
+        search_pages: { type: integer }
+        cache_minutes: { type: integer }
+        download_client_id: { type: string, description: Left out when grabs go to the first client of the protocol. }
+        status: { $ref: "#/components/schemas/IndexerStatus" }
+        caps:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/IndexerCaps"
+          description: The last caps a test read for this indexer; null before one.
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    IndexerStatus:
+      type: object
+      description: |
+        How the indexer is doing. A failed call pauses it for longer each time
+        it fails in a row (5 minutes, then 15, 30, 60 minutes, 3, 6, 12 and 24
+        hours); a good answer clears that. HTTP 429 or Newznab error 500 or 501
+        pauses it for the `Retry-After` it sent, else an hour. Automatic
+        searches skip a paused indexer; an administrator's search still asks a
+        failing one, not a limited one.
+      required: [state, paused_until, grabs_paused_until, failures, last_error, last_failure_at,
+                 queries_used, queries_free_at, grabs_used, grabs_free_at]
+      properties:
+        state:
+          type: string
+          enum: [ok, failing, limited, query_limit, grab_limit, grabs_limited]
+          description: |
+            `failing`: paused after failures. `limited`: it said its request
+            limit is reached. `query_limit` and `grab_limit`: a limit set on it
+            is used up. `grabs_limited`: it said its download limit is reached.
+        paused_until: { type: string, format: date-time, nullable: true, description: Searches skip it until then. }
+        grabs_paused_until: { type: string, format: date-time, nullable: true, description: Grabs skip it until then. }
+        failures: { type: integer, description: Failed calls in a row. }
+        last_error: { type: string, nullable: true }
+        last_failure_at: { type: string, format: date-time, nullable: true }
+        queries_used: { type: integer, description: Requests in the current `limit_period` window. }
+        queries_free_at: { type: string, format: date-time, nullable: true, description: When the oldest counted request leaves the window. }
+        grabs_used: { type: integer, description: Files fetched in the current window. }
+        grabs_free_at: { type: string, format: date-time, nullable: true }
+    IndexerCaps:
+      type: object
+      required: [server_title, limit_max, limit_default, search, tv_search, movie_search, categories]
+      properties:
+        server_title: { type: string, nullable: true }
+        limit_max: { type: integer, nullable: true }
+        limit_default: { type: integer, nullable: true }
+        search: { $ref: "#/components/schemas/IndexerSearchMode" }
+        tv_search: { $ref: "#/components/schemas/IndexerSearchMode" }
+        movie_search: { $ref: "#/components/schemas/IndexerSearchMode" }
+        categories:
+          type: array
+          items: { $ref: "#/components/schemas/IndexerCategory" }
+    IndexerSearchMode:
+      type: object
+      required: [available, params]
+      properties:
+        available: { type: boolean }
+        params:
+          type: array
+          items: { type: string }
+          description: "Lower case: `q`, `season`, `ep`, `imdbid`, `tvdbid`, `tmdbid`, ..."
+    IndexerCategory:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        subcategories:
+          type: array
+          items: { $ref: "#/components/schemas/IndexerCategory" }
+    TestProblem:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [connect, auth, http, limited, bad_answer, refused, too_large, unsupported]
+        message: { type: string }
+    IndexerTestResult:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        caps: { $ref: "#/components/schemas/IndexerCaps" }
+        error: { $ref: "#/components/schemas/TestProblem" }
+    DownloadClientInput:
+      type: object
+      description: |
+        A download client to add, replace or test. Unknown fields are refused.
+        A blackhole needs `watch_folder` and `completed_folder` and no host.
+        `torrent` is moss's own torrent engine: no host; with `on_demand`
+        it streams files into the library instead of downloading them.
+        `usenet` is moss's own Usenet engine: `host`, `port`, `use_tls`,
+        `username` and `secret` are the Usenet provider's; `on_demand` works
+        as for `torrent`.
+        Every other kind needs `host`.
+      required: [name, kind]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          description: Test only. A saved client whose secret is used when `secret` is left out.
+        name: { type: string, maxLength: 100, description: Unique, ignoring case. }
+        kind:
+          type: string
+          enum: [sabnzbd, nzbget, qbittorrent, transmission, deluge, usenet_blackhole, torrent_blackhole, torrent, usenet]
+        host: { type: string, maxLength: 253, description: A host name or address; no scheme or path. }
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          description: "Default: SABnzbd and qBittorrent 8080, NZBGet 6789, Transmission 9091, Deluge 8112."
+        use_tls: { type: boolean, default: false }
+        url_base: { type: string, maxLength: 1000, description: "A path prefix behind a reverse proxy (`/sabnzbd`)." }
+        username: { type: string, maxLength: 200, description: NZBGet, qBittorrent and Transmission. }
+        secret:
+          type: string
+          maxLength: 500
+          writeOnly: true
+          description: |
+            The API key (SABnzbd) or password (the others). Left out on a
+            replace keeps the stored one; empty clears it.
+        category: { type: string, maxLength: 100, default: kownip }
+        priority: { type: integer, minimum: 1, maximum: 50, default: 1 }
+        enabled: { type: boolean, default: true }
+        remove_completed: { type: boolean, default: true }
+        remove_failed: { type: boolean, default: true }
+        watch_folder: { type: string, maxLength: 1000, description: Blackholes; absolute. moss writes the .nzb or .torrent here. }
+        completed_folder: { type: string, maxLength: 1000, description: Blackholes; absolute. Finished downloads appear here. }
+        on_demand:
+          type: boolean
+          default: false
+          description: |
+            `torrent` and `usenet` only. Grabs are not downloaded: once a torrent's files are
+            known, a marker file per video goes into the library and its bytes
+            are fetched as they are played.
+        seed_ratio:
+          type: number
+          minimum: 0
+          maximum: 1000
+          description: "`torrent` only: stop seeding a finished download at this upload ratio. Unset seeds on."
+        seed_minutes:
+          type: integer
+          minimum: 0
+          maximum: 5256000
+          description: "`torrent` only: stop seeding this many minutes after the download finished. Unset seeds on."
+    DownloadClient:
+      type: object
+      required: [id, name, kind, protocol, host, port, use_tls, url_base, username, secret_set,
+                 category, priority, enabled, remove_completed, remove_failed, watch_folder,
+                 completed_folder, on_demand, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind:
+          type: string
+          enum: [sabnzbd, nzbget, qbittorrent, transmission, deluge, usenet_blackhole, torrent_blackhole, torrent, usenet]
+        protocol: { type: string, enum: [usenet, torrent] }
+        host: { type: string }
+        port: { type: integer }
+        use_tls: { type: boolean }
+        url_base: { type: string }
+        username: { type: string }
+        secret_set: { type: boolean }
+        category: { type: string }
+        priority: { type: integer }
+        enabled: { type: boolean }
+        remove_completed: { type: boolean }
+        remove_failed: { type: boolean }
+        watch_folder: { type: string }
+        completed_folder: { type: string }
+        on_demand: { type: boolean }
+        seed_ratio: { type: number, nullable: true }
+        seed_minutes: { type: integer, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    DownloadClientTestResult:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        version: { type: string }
+        output_dirs:
+          type: array
+          items:
+            type: object
+            required: [remote, local, readable]
+            properties:
+              remote: { type: string, description: The folder as the client reports it. }
+              local: { type: string, description: The folder as moss sees it, through the mappings. }
+              readable: { type: boolean, description: Whether moss can list the local folder. }
+        error: { $ref: "#/components/schemas/TestProblem" }
+    DownloadItem:
+      type: object
+      required: [id, title, category, status, total_bytes, remaining_bytes, eta_seconds,
+                 output_path, local_path, message, seeding]
+      properties:
+        id: { type: string, description: The SABnzbd job id or the torrent info hash. }
+        title: { type: string }
+        category: { type: string }
+        status:
+          type: string
+          enum: [queued, paused, downloading, completed, failed, warning]
+        total_bytes: { type: integer, nullable: true }
+        remaining_bytes: { type: integer, nullable: true }
+        eta_seconds: { type: integer, nullable: true }
+        output_path: { type: string, nullable: true, description: As the client sees it. }
+        local_path: { type: string, nullable: true, description: As moss sees it, through the mappings. }
+        message: { type: string, nullable: true }
+        seeding: { type: boolean, description: A completed torrent that is still seeding. }
+    RemotePathMappingInput:
+      type: object
+      required: [host, remote_path, local_path]
+      additionalProperties: false
+      properties:
+        host: { type: string, maxLength: 253, description: The client's host as set on the client. }
+        remote_path: { type: string, maxLength: 1000, description: The folder as the client reports it. }
+        local_path: { type: string, maxLength: 1000, description: The same folder as moss sees it; absolute. }
+    RemotePathMapping:
+      type: object
+      required: [id, host, remote_path, local_path, created_at, updated_at]
+      properties:
+        id: { type: string }
+        host: { type: string }
+        remote_path: { type: string }
+        local_path: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ReleaseSearchInput:
+      type: object
+      required: [kind, profile_id]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum: [movie, episode, text]
+          description: "`movie` and `episode` use the ids the indexer supports, else the title; `text` sends `title` as is."
+        profile_id: { type: string, description: The quality profile that judges the releases. }
+        title: { type: string, maxLength: 300 }
+        year: { type: integer }
+        imdb_id: { type: string, description: "`tt0133093`." }
+        tmdb_id: { type: integer }
+        tvdb_id: { type: integer }
+        season: { type: integer }
+        episode: { type: integer, description: Needs `season`. }
+        runtime_minutes:
+          type: number
+          minimum: 1
+          maximum: 1440
+          description: The runtime of the film or of one episode, for the size limits.
+        anime: { type: boolean, default: false }
+        refresh:
+          type: boolean
+          default: false
+          description: Ask every indexer even when it has cached results for the search.
+    ReleaseSearchResult:
+      type: object
+      required: [indexers_asked, releases, indexer_errors, indexers_skipped, indexers_cached]
+      properties:
+        indexers_asked:
+          type: integer
+          description: Indexers enabled for the search, whether asked, answered from the cache or skipped.
+        releases:
+          type: array
+          items: { $ref: "#/components/schemas/FoundRelease" }
+        indexer_errors:
+          type: array
+          items:
+            type: object
+            required: [indexer_id, indexer_name, code, message]
+            properties:
+              indexer_id: { type: string }
+              indexer_name: { type: string }
+              code:
+                type: string
+                enum: [connect, auth, http, limited, bad_answer, too_large, unsupported]
+              message: { type: string }
+        indexers_skipped:
+          type: array
+          description: Indexers not asked.
+          items:
+            type: object
+            required: [indexer_id, indexer_name, reason, message, until]
+            properties:
+              indexer_id: { type: string }
+              indexer_name: { type: string }
+              reason:
+                type: string
+                enum: [failing, indexer_limit, query_limit]
+                description: |
+                  `failing`: paused after failures (automatic searches only).
+                  `indexer_limit`: it said its request limit is reached.
+                  `query_limit`: its `query_limit` is used up.
+              message: { type: string }
+              until: { type: string, format: date-time, nullable: true, description: When it may be asked again, if known. }
+        indexers_cached:
+          type: array
+          description: Indexers whose results came from the cache.
+          items:
+            type: object
+            required: [indexer_id, indexer_name, fetched_at]
+            properties:
+              indexer_id: { type: string }
+              indexer_name: { type: string }
+              fetched_at: { type: string, format: date-time }
+    FoundRelease:
+      type: object
+      required: [indexer_id, indexer_name, protocol, title, guid, download_url, magnet_url,
+                 info_url, published, age_minutes, size, grabs, seeders, peers, info_hash,
+                 categories, flags, quality, score, accepted, rank, rejections]
+      properties:
+        indexer_id: { type: string }
+        indexer_name: { type: string }
+        protocol: { type: string, enum: [usenet, torrent] }
+        title: { type: string }
+        guid: { type: string }
+        download_url: { type: string, nullable: true }
+        magnet_url: { type: string, nullable: true }
+        info_url: { type: string, nullable: true }
+        published: { type: string, format: date-time, nullable: true }
+        age_minutes: { type: integer, nullable: true, description: Usenet only. }
+        size: { type: integer, nullable: true }
+        grabs: { type: integer, nullable: true }
+        seeders: { type: integer, nullable: true }
+        peers: { type: integer, nullable: true }
+        info_hash: { type: string, nullable: true }
+        categories: { type: array, items: { type: integer } }
+        flags: { type: array, items: { type: string } }
+        quality: { type: string, description: The quality key read from the name. }
+        score: { type: integer, description: The custom format score under the profile. }
+        accepted: { type: boolean }
+        rank: { type: integer, nullable: true, description: 1 is the best accepted release; null when refused. }
+        rejections:
+          type: array
+          items:
+            type: object
+            required: [code, text]
+            properties:
+              code:
+                type: string
+                description: A decision engine code (`quality_not_allowed`, `blocklisted`, ...) or `not_enough_seeders`.
+              text: { type: string }
+    GrabInput:
+      type: object
+      required: [title, protocol]
+      additionalProperties: false
+      properties:
+        indexer_id: { type: string }
+        title: { type: string, maxLength: 500 }
+        guid: { type: string }
+        protocol: { type: string, enum: [usenet, torrent] }
+        download_url: { type: string, description: "http, https or magnet. Needed unless `magnet_url` is set." }
+        magnet_url: { type: string, description: Torrents only. }
+        info_hash: { type: string }
+        size: { type: integer }
+        quality: { type: string }
+        target: { $ref: "#/components/schemas/GrabTarget" }
+    Grab:
+      type: object
+      required: [id, client_id, client_name, client_item_id, protocol, indexer_id, release_title,
+                 guid, info_hash, size, quality, target, state, message, created_at, updated_at]
+      properties:
+        id: { type: string }
+        client_id: { type: string, nullable: true, description: Null once the client was deleted. }
+        client_name: { type: string }
+        client_item_id: { type: string, description: The SABnzbd job id or the torrent info hash. }
+        protocol: { type: string, enum: [usenet, torrent] }
+        indexer_id: { type: string, nullable: true }
+        release_title: { type: string }
+        guid: { type: string }
+        info_hash: { type: string, nullable: true }
+        size: { type: integer, nullable: true }
+        quality: { type: string, nullable: true }
+        target:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/GrabTarget"
+        state:
+          type: string
+          enum: [grabbed, downloading, completed, imported, failed, lost]
+          description: |
+            `grabbed` sent; `downloading` in the client; `completed` finished
+            but not imported (`message` says why); `imported` in the library;
+            `failed` blocklisted; `lost` the client no longer has it. moss polls
+            the clients every minute.
+        message: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    BlocklistEntry:
+      type: object
+      required: [id, release_title, info_hash, protocol, indexer_id, grab_id, reason, created_at]
+      properties:
+        id: { type: string }
+        release_title: { type: string }
+        info_hash: { type: string, nullable: true }
+        protocol: { type: string, enum: [usenet, torrent] }
+        indexer_id: { type: string, nullable: true }
+        grab_id: { type: string, nullable: true, description: The grab that failed. }
+        reason: { type: string }
+        created_at: { type: string, format: date-time }
+    GrabTarget:
+      type: object
+      description: |
+        What a grab is for, so the finished download can be imported: a film
+        (`kind: movie`) or episodes of one season (`kind: episode`; no
+        `episodes` takes the whole season). Without a target the download is
+        left in the client and its grab stays `completed` with a message.
+      required: [kind, library_id, title]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [movie, episode] }
+        library_id: { type: string }
+        title: { type: string }
+        year: { type: integer }
+        imdb_id: { type: string }
+        tmdb_id: { type: integer }
+        tvdb_id: { type: integer, description: Episodes only. }
+        season: { type: integer, description: Episodes only; required for them. }
+        episodes:
+          type: array
+          description: Episodes only.
+          items:
+            type: object
+            required: [number]
+            additionalProperties: false
+            properties:
+              number: { type: integer }
+              title: { type: string }
+    TitleRequestInput:
+      type: object
+      required: [metadata_id, library_id]
+      additionalProperties: false
+      properties:
+        metadata_id: { type: string, description: The guide row of a film or a series. }
+        library_id: { type: string, description: The library the files go into. }
+        profile_id: { type: string, description: Default the first quality profile by name. }
+        season: { type: integer, description: Required for a series. }
+        episodes:
+          type: array
+          maxItems: 1000
+          items: { type: integer }
+          description: Episode numbers in the season; empty asks for the whole season.
+    TitleRequest:
+      type: object
+      required: [id, user_id, metadata_id, kind, library_id, profile_id, season, episodes, state,
+                 reason, grab_id, approved_by, searched_at, created_at, updated_at]
+      properties:
+        id: { type: string }
+        user_id: { type: string }
+        metadata_id: { type: string }
+        kind: { type: string, enum: [movie, episode] }
+        library_id: { type: string }
+        profile_id: { type: string }
+        season: { type: integer, nullable: true }
+        episodes: { type: array, items: { type: integer } }
+        state:
+          type: string
+          enum: [pending, wanted, grabbed, available, declined, cancelled]
+          description: |
+            `pending` waits for an administrator; `wanted` is searched (the
+            last search's outcome is in `reason`); `grabbed` has an open
+            download (`grab_id`); `available` was imported. A failed download
+            goes back to `wanted` and is searched again.
+        reason: { type: string, nullable: true }
+        grab_id: { type: string, nullable: true }
+        approved_by: { type: string, nullable: true }
+        searched_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     QualityProfile:
       allOf:
         - $ref: "#/components/schemas/QualityProfileInput"

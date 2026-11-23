@@ -107,5 +107,5 @@ export const demoMore = (libraryId: string) => titles.filter((t) => t.lib === li
 export const demoLibrary = (id: string) => ({ id, name: libraries.find((l) => l.id === id)?.name ?? 'Library' }) as components['schemas']['Library']
 export const demoContinue = (tid: string) => {
   const at = resumeEpisode(byId[tid]!)
-  return at ? { items: [{ item_id: `${tid}-s${at.s}-e${at.e}`, title: '', year: 0, position_ms: 0, duration_ms: 0, updated_at: '', next_episode: { id: `${tid}-s${at.s}-e${at.e}`, series_id: tid, season_id: `${tid}-s${at.s}`, season_number: at.s, number: at.e, title: '' } }] } : { items: [] }
+  return at ? { items: [{ item_id: `${tid}-s${at.s}-e${at.e}`, kind: 'episode' as const, series_id: tid, season_number: at.s, episode_number: at.e, title: '', year: 0, position_ms: 0, duration_ms: 0, updated_at: '', next_episode: { id: `${tid}-s${at.s}-e${at.e}`, series_id: tid, season_id: `${tid}-s${at.s}`, season_number: at.s, number: at.e, title: '' } }] } : { items: [] }
 }

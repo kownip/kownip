@@ -1,0 +1,152 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter, Route, Routes } from 'react-router'
+import { StrictMode } from 'react'
+import { AuthProvider } from '../api/auth'
+import { Login } from './Login'
+
+const user = { id: 'u', username: 'ann', display_name: 'Ann', is_admin: false }
+const json = (status: number, body?: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status })
+const err = (status: number, code: string) => json(status, { error: { code, message: code } })
+
+let calls: string[]
+let routes: Record<string, () => Response>
+let credentials: { get: ReturnType<typeof vi.fn> }
+
+function mock(passkeys: boolean) {
+  calls = []
+  routes = {
+    'GET /api/v1/auth/me': () => err(401, 'unauthenticated'),
+    'GET /api/v1/auth/setup': () => json(200, { needs_setup: false }),
+    'GET /api/v1/server': () => json(200, { name: '', version: 'dev', spec_version: '1', passkeys, oidc_provider: false }),
+    'POST /api/v1/auth/passkey/start': () => json(200, { ceremony_id: 'c1', options: { challenge: 'AQI' } }),
+    'POST /api/v1/auth/passkey/finish': () => json(200, { token: 't', expires_at: '2030-01-01T00:00:00Z', user }),
+  }
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const key = `${init?.method ?? 'GET'} ${url}`
+    calls.push(key)
+    return routes[key]?.() ?? err(404, 'not_found')
+  }))
+}
+
+/** A browser with passkeys. `conditional` is whether the autofill ceremony exists. */
+function browser(conditional: boolean) {
+  vi.stubGlobal('PublicKeyCredential', Object.assign(function () {}, { isConditionalMediationAvailable: async () => conditional }))
+  credentials = { get: vi.fn(async () => ({ toJSON: () => ({ id: 'cred' }) })) }
+  vi.stubGlobal('navigator', { credentials })
+}
+
+const view = (strict = false) => {
+  const tree = (
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/login?next=%2Ftitle%2F7']}>
+          <Routes>
+            <Route path="/login" element={<Login />} />
+            <Route path="/title/:id" element={<p>title page</p>} />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>
+    </QueryClientProvider>
+  )
+  return render(strict ? <StrictMode>{tree}</StrictMode> : tree)
+}
+
+beforeEach(() => mock(true))
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+const button = () => screen.queryByRole('button', { name: 'Sign in with a passkey' })
+
+test('the passkey button is hidden when the server has passkeys off', async () => {
+  mock(false)
+  browser(false)
+  view()
+  await screen.findByRole('button', { name: 'Sign in' })
+  await waitFor(() => expect(calls).toContain('GET /api/v1/server'))
+  expect(button()).toBeNull()
+})
+
+test('the passkey button is hidden when the browser has no passkeys', async () => {
+  view()
+  await screen.findByRole('button', { name: 'Sign in' })
+  await waitFor(() => expect(calls).toContain('GET /api/v1/server'))
+  await new Promise((r) => setTimeout(r))
+  expect(button()).toBeNull()
+})
+
+test('the button runs start, get and finish, then goes to next', async () => {
+  browser(false)
+  view()
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in with a passkey' }))
+  expect(await screen.findByText('title page')).toBeInTheDocument()
+  expect(calls).toEqual(expect.arrayContaining(['POST /api/v1/auth/passkey/start', 'POST /api/v1/auth/passkey/finish']))
+  expect(credentials.get).toHaveBeenCalledTimes(1)
+  expect(credentials.get.mock.calls[0]![0]).not.toHaveProperty('mediation')
+})
+
+test('a rejected passkey says so', async () => {
+  browser(false)
+  routes['POST /api/v1/auth/passkey/finish'] = () => err(400, 'passkey_rejected')
+  view()
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in with a passkey' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('That passkey did not work. Try again or use your password.')
+})
+
+test('closing the prompt shows nothing', async () => {
+  browser(false)
+  credentials.get.mockRejectedValue(new DOMException('closed', 'NotAllowedError'))
+  view()
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in with a passkey' }))
+  await waitFor(() => expect(credentials.get).toHaveBeenCalled())
+  await new Promise((r) => setTimeout(r))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(calls).not.toContain('POST /api/v1/auth/passkey/finish')
+  expect(button()).toBeEnabled()
+})
+
+test('autofill starts one conditional ceremony per mount and stops it on unmount', async () => {
+  browser(true)
+  const signals: AbortSignal[] = []
+  credentials.get.mockImplementation(((opts: { signal: AbortSignal }) => { signals.push(opts.signal); return new Promise(() => {}) }) as never)
+  const { unmount } = view(true)
+  expect(await screen.findByLabelText('Username')).toHaveAttribute('autocomplete', 'username webauthn')
+  await waitFor(() => expect(credentials.get).toHaveBeenCalled())
+  await new Promise((r) => setTimeout(r, 20))
+  expect(credentials.get).toHaveBeenCalledTimes(1)
+  expect(credentials.get.mock.calls[0]![0]).toMatchObject({ mediation: 'conditional' })
+  expect(signals[0]!.aborted).toBe(false)
+  unmount()
+  expect(signals[0]!.aborted).toBe(true)
+})
+
+test('an autofill pick signs in like the button', async () => {
+  browser(true)
+  view()
+  expect(await screen.findByText('title page')).toBeInTheDocument()
+  expect(credentials.get.mock.calls[0]![0]).toMatchObject({ mediation: 'conditional' })
+})
+
+test('the button stops the pending autofill ceremony first', async () => {
+  browser(true)
+  const signals: AbortSignal[] = []
+  // Like a browser: the open autofill request ends with AbortError when it is stopped. The button flow must wait for
+  // that, because a browser refuses a second request while the first is still open.
+  let autofillOpen = false
+  credentials.get.mockImplementationOnce(((opts: { signal: AbortSignal }) => {
+    signals.push(opts.signal)
+    autofillOpen = true
+    return new Promise((_, reject) => opts.signal.addEventListener('abort', () => {
+      setTimeout(() => { autofillOpen = false; reject(new DOMException('stopped', 'AbortError')) }, 0)
+    }))
+  }) as never)
+  credentials.get.mockImplementationOnce((async () => {
+    if (autofillOpen) throw new DOMException('A request is already pending.', 'NotAllowedError')
+    return { toJSON: () => ({ id: 'cred' }) }
+  }) as never)
+  view()
+  await waitFor(() => expect(signals).toHaveLength(1))
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in with a passkey' }))
+  expect(signals[0]!.aborted).toBe(true)
+  expect(await screen.findByText('title page')).toBeInTheDocument()
+})

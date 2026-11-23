@@ -1,0 +1,13 @@
+:where(html[data-app="admin"]) {
+  /* The indexer and download client drawers. */
+  .acq-form .acq-form-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--gap); }
+  .acq-form .acq-form-gap { flex: 1; }
+  .acq-form .acq-test { margin: 0; font-size: var(--fs-md); }
+  .acq-form .acq-test.ok { color: var(--pill-positive-ink); }
+  .acq-form .acq-test.failed { color: var(--pill-negative-ink); }
+  .acq-form .acq-test-dirs { margin: 0; padding-left: 18px; color: var(--faint); font-size: var(--fs-sm); }
+  .acq-form .edit-actions { flex-wrap: wrap; }
+  .acq-form .acq-form-group { display: grid; gap: var(--gap); margin: 0; padding: 0; border: 0; min-width: 0; }
+  .acq-form .acq-form-group legend { padding: 0; font-weight: 600; }
+  .acq-form .acq-form-group > .field-hint { margin: 0; }
+}

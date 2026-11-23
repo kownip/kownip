@@ -1,0 +1,23 @@
+:where(html[data-app="admin"]) {
+  /* The Acquisition tabs for indexers, download clients, search, activity and requests. */
+  .acquisition-page {
+    .acq-help, .acq-empty { margin: 0; color: var(--faint); font-size: var(--fs-md); }
+    .acq-mappings { display: grid; gap: var(--gap); margin-top: var(--gap); padding: var(--gap); }
+    .acq-mappings h2, .acq-activity h2 { margin: 0; font-size: var(--fs-lg); }
+    .acq-mapping-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+    .acq-mapping-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); overflow-wrap: anywhere; }
+    .acq-mapping-form, .acq-search-form { display: flex; flex-wrap: wrap; gap: 8px; }
+    .acq-mapping-form input, .acq-search-form input, .acq-search-form select {
+      flex: 1 1 140px; min-width: 0; height: var(--control-height); padding: 0 12px;
+      border-radius: 10px; border: 1px solid var(--control); background: var(--surface); color: var(--text);
+    }
+    .acq-search, .acq-activity, .acq-requests { display: grid; gap: var(--gap); }
+    .acq-refused { color: var(--faint); }
+    .acq-row-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+    .acq-card-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+    .acq-cached { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+  }
+  .acq-queue { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+  .acq-queue li { display: grid; gap: 2px; overflow-wrap: anywhere; }
+  .acq-queue-line { color: var(--faint); font-size: var(--fs-sm); }
+}

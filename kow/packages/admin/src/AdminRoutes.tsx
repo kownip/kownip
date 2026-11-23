@@ -12,6 +12,7 @@ import { More } from './pages/More'
 import { PlaybackSettings, Settings } from './pages/Settings'
 import { Setup } from './pages/Setup'
 import { Users } from './pages/Users'
+import { Apps } from './pages/Apps'
 import { Developer } from './pages/Developer'
 import { Issues } from './pages/Issues'
 import { Logs } from './pages/Logs'
@@ -43,6 +44,7 @@ export function AdminPages() {
         <Route path="settings" element={<Settings />} />
         <Route path="playback" element={<PlaybackSettings />} />
         <Route path="users" element={<Users />} />
+        <Route path="apps" element={<Apps />} />
         <Route path="acquisition" element={<Acquisition />} />
         <Route path="issues" element={<Issues />} />
         <Route path="logs" element={<Logs />} />

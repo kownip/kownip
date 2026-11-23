@@ -15,6 +15,7 @@ li.settings-card:has(.settings-card-open:focus-visible), button.settings-card:fo
 .settings-card-status { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 .settings-card-dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; vertical-align: middle; border-radius: 50%; background: var(--faint); }
 .settings-card-dot[data-dot="active"] { background: var(--pill-positive-ink); }
+.settings-card-dot[data-dot="warning"] { background: var(--pill-warning-ink); }
 .settings-card-segment + .settings-card-segment::before { content: '·'; margin: 0 6px; color: var(--faint); }
 .settings-card-segment strong { color: var(--text); font-weight: 500; white-space: nowrap; }
 

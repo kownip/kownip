@@ -118,20 +118,3 @@ Plan: `../moss/docs/lounge-rooms.md` (local only). L1 to L9 are merged. One part
   playback behaviour. Gate: find which part Safari refuses (10-bit, PQ, level 150, or the master); kow probes what it
   sends with `mediaCapabilities` (profile, `transferFunction: 'pq'`, size), or moss picks a variant Safari plays;
   "The Biggest Little Farm: The Return" plays in Safari 27 and still plays as remux in Chrome.
-
-## Passkeys and OIDC provider (waits on moss `TODO.md` P1 to P7)
-
-Design: `../moss/docs/passkeys-oidc.md`. Re-pin the moss spec after each moss item lands. Hide every passkey and OIDC
-control when `/api/v1/server` reports `passkeys: false` or `oidc_provider: false`.
-
-- [ ] **K1. Sign in with a passkey** (after moss P2): button on the login page, plus browser autofill (conditional UI).
-  Gate: component tests with a mocked `navigator.credentials`; checked by hand in a browser against `./dev` over HTTPS.
-- [ ] **K2. Account → Passkeys** (after P2): list, add, rename, remove, remove password. Gate: component tests including
-  the `last_sign_in_method` refusal; checked by hand.
-- [ ] **K3. Login codes** (after P3): admin "Create login link" on a user, with copy and expiry; `/#/login/code/<code>`
-  signs in and offers to add a passkey. Gate: component tests; link used once by hand.
-- [ ] **K4. Admin → Apps (OIDC clients)** (after P5): list, create, edit, secrets shown once, allowed roles, claims
-  preview, key rotation. Gate: component tests for each form and refusal.
-- [ ] **K5. Authorize and consent page** (after P6): `/#/authorize/<id>` signs in if needed, shows the app and scopes,
-  approves or denies. Gate: component tests; a full sign-in from a test client by hand.
-- [ ] **K6. Account → Connected apps** (after P7): list and revoke. Gate: component tests.

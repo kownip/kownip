@@ -1,0 +1,158 @@
+/* Indexers, download clients, remote path mappings, release search, grabs, the blocklist and requests
+   (moss `docs/downloaders.md`). Types come from the pinned spec. */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { request, type components } from '@kow/shared'
+
+type S = components['schemas']
+export type Indexer = S['Indexer']
+export type IndexerInput = S['IndexerInput']
+export type IndexerTestResult = S['IndexerTestResult']
+export type IndexerStatus = S['IndexerStatus']
+export type DownloadClient = S['DownloadClient']
+export type DownloadClientInput = S['DownloadClientInput']
+export type DownloadClientTestResult = S['DownloadClientTestResult']
+export type DownloadItem = S['DownloadItem']
+export type RemotePathMapping = S['RemotePathMapping']
+export type RemotePathMappingInput = S['RemotePathMappingInput']
+export type ReleaseSearchInput = S['ReleaseSearchInput']
+export type ReleaseSearchResult = S['ReleaseSearchResult']
+export type FoundRelease = S['FoundRelease']
+export type Grab = S['Grab']
+export type GrabInput = S['GrabInput']
+export type BlocklistEntry = S['BlocklistEntry']
+export type TitleRequest = S['TitleRequest']
+export type ClientKind = DownloadClient['kind']
+export type IndexerKind = Indexer['kind']
+
+const INDEXERS = '/api/v1/admin/indexers'
+const CLIENTS = '/api/v1/admin/download-clients'
+const MAPPINGS = '/api/v1/admin/remote-path-mappings'
+const id = (value: string) => encodeURIComponent(value)
+
+export const listIndexers = () => request<{ items: Indexer[] }>(INDEXERS)
+export const saveIndexer = (indexer: IndexerInput, existing?: string) =>
+  existing
+    ? request<Indexer>(`${INDEXERS}/${id(existing)}`, { method: 'PUT', body: indexer })
+    : request<Indexer>(INDEXERS, { method: 'POST', body: indexer })
+export const deleteIndexer = (indexer: string) => request<undefined>(`${INDEXERS}/${id(indexer)}`, { method: 'DELETE' })
+export const resumeIndexer = (indexer: string) =>
+  request<Indexer>(`${INDEXERS}/${id(indexer)}/resume`, { method: 'POST' })
+export const testIndexer = (indexer: IndexerInput) =>
+  request<IndexerTestResult>('/api/v1/admin/indexer-tests', { method: 'POST', body: indexer })
+
+export const listClients = () => request<{ items: DownloadClient[] }>(CLIENTS)
+export const saveClient = (client: DownloadClientInput, existing?: string) =>
+  existing
+    ? request<DownloadClient>(`${CLIENTS}/${id(existing)}`, { method: 'PUT', body: client })
+    : request<DownloadClient>(CLIENTS, { method: 'POST', body: client })
+export const deleteClient = (client: string) => request<undefined>(`${CLIENTS}/${id(client)}`, { method: 'DELETE' })
+export const testClient = (client: DownloadClientInput) =>
+  request<DownloadClientTestResult>('/api/v1/admin/download-client-tests', { method: 'POST', body: client })
+export const listClientItems = (client: string) => request<{ items: DownloadItem[] }>(`${CLIENTS}/${id(client)}/items`)
+
+export const listMappings = () => request<{ items: RemotePathMapping[] }>(MAPPINGS)
+export const saveMapping = (mapping: RemotePathMappingInput, existing?: string) =>
+  existing
+    ? request<RemotePathMapping>(`${MAPPINGS}/${id(existing)}`, { method: 'PUT', body: mapping })
+    : request<RemotePathMapping>(MAPPINGS, { method: 'POST', body: mapping })
+export const deleteMapping = (mapping: string) => request<undefined>(`${MAPPINGS}/${id(mapping)}`, { method: 'DELETE' })
+
+export const searchReleases = (input: ReleaseSearchInput) =>
+  request<ReleaseSearchResult>('/api/v1/admin/release-searches', { method: 'POST', body: input })
+export const listGrabs = () => request<{ items: Grab[] }>('/api/v1/admin/grabs')
+export const createGrab = (grab: GrabInput) => request<Grab>('/api/v1/admin/grabs', { method: 'POST', body: grab })
+export const listBlocklist = () => request<{ items: BlocklistEntry[] }>('/api/v1/admin/blocklist')
+export const deleteBlocked = (entry: string) =>
+  request<undefined>(`/api/v1/admin/blocklist/${id(entry)}`, { method: 'DELETE' })
+
+export const listRequests = () => request<{ items: TitleRequest[] }>('/api/v1/requests?all=true')
+export type RequestAction = 'approve' | 'decline' | 'search'
+export const actOnRequest = (request_id: string, action: RequestAction) =>
+  request<TitleRequest>(`/api/v1/admin/requests/${id(request_id)}/${action}`, { method: 'POST' })
+export const cancelRequest = (request_id: string) =>
+  request<TitleRequest>(`/api/v1/requests/${id(request_id)}`, { method: 'DELETE' })
+
+const keys = {
+  indexers: ['indexers'],
+  clients: ['download-clients'],
+  mappings: ['remote-path-mappings'],
+  grabs: ['grabs'],
+  blocklist: ['blocklist'],
+  requests: ['title-requests'],
+}
+
+export const useIndexers = () => useQuery({ queryKey: keys.indexers, queryFn: listIndexers })
+export const useClients = () => useQuery({ queryKey: keys.clients, queryFn: listClients })
+export const useMappings = () => useQuery({ queryKey: keys.mappings, queryFn: listMappings })
+/** The client's items, read live from the client; polled while shown. */
+export const useClientItems = (client: string | undefined) =>
+  useQuery({ queryKey: ['client-items', client], queryFn: () => listClientItems(client!), enabled: !!client, refetchInterval: 10_000 })
+/** The newest grabs; moss polls the clients every minute, so this follows at the same pace. */
+export const useGrabs = () => useQuery({ queryKey: keys.grabs, queryFn: listGrabs, refetchInterval: 30_000 })
+export const useBlocklist = () => useQuery({ queryKey: keys.blocklist, queryFn: listBlocklist })
+export const useRequests = () => useQuery({ queryKey: keys.requests, queryFn: listRequests, refetchInterval: 30_000 })
+
+/** A mutation that refreshes the lists named by `refresh` when it succeeds. */
+function useSaving<A, R>(fn: (args: A) => Promise<R>, refresh: string[][]) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => Promise.all(refresh.map((key) => queryClient.invalidateQueries({ queryKey: key }))),
+  })
+}
+
+export const useSaveIndexer = () =>
+  useSaving(({ indexer, existing }: { indexer: IndexerInput; existing?: string }) => saveIndexer(indexer, existing), [keys.indexers])
+export const useDeleteIndexer = () => useSaving(deleteIndexer, [keys.indexers])
+export const useTestIndexer = () => useSaving(testIndexer, [keys.indexers])
+export const useResumeIndexer = () => useSaving(resumeIndexer, [keys.indexers])
+export const useSaveClient = () =>
+  useSaving(({ client, existing }: { client: DownloadClientInput; existing?: string }) => saveClient(client, existing), [keys.clients])
+export const useDeleteClient = () => useSaving(deleteClient, [keys.clients])
+export const useTestClient = () => useMutation({ mutationFn: testClient })
+export const useSaveMapping = () =>
+  useSaving(({ mapping, existing }: { mapping: RemotePathMappingInput; existing?: string }) => saveMapping(mapping, existing), [keys.mappings])
+export const useDeleteMapping = () => useSaving(deleteMapping, [keys.mappings])
+export const useSearchReleases = () => useMutation({ mutationFn: searchReleases })
+export const useGrab = () => useSaving(createGrab, [keys.grabs])
+export const useDeleteBlocked = () => useSaving(deleteBlocked, [keys.blocklist])
+export const useActOnRequest = () =>
+  useSaving(({ requestId, action }: { requestId: string; action: RequestAction }) => actOnRequest(requestId, action), [keys.requests, keys.grabs])
+export const useCancelRequest = () => useSaving(cancelRequest, [keys.requests])
+
+/** The client kinds, in the order the form lists them, with what each needs. */
+export const CLIENT_KINDS: { value: ClientKind; label: string; protocol: 'usenet' | 'torrent'; port?: number; folders?: boolean; builtin?: boolean; user?: boolean; secret: string }[] = [
+  { value: 'sabnzbd', label: 'SABnzbd', protocol: 'usenet', port: 8080, secret: 'API key' },
+  { value: 'nzbget', label: 'NZBGet', protocol: 'usenet', port: 6789, user: true, secret: 'Password' },
+  { value: 'qbittorrent', label: 'qBittorrent', protocol: 'torrent', port: 8080, user: true, secret: 'Password' },
+  { value: 'transmission', label: 'Transmission', protocol: 'torrent', port: 9091, user: true, secret: 'Password' },
+  { value: 'deluge', label: 'Deluge', protocol: 'torrent', port: 8112, secret: 'Password' },
+  { value: 'usenet_blackhole', label: 'Usenet blackhole', protocol: 'usenet', folders: true, secret: '' },
+  { value: 'torrent_blackhole', label: 'Torrent blackhole', protocol: 'torrent', folders: true, secret: '' },
+  { value: 'torrent', label: 'kownip torrent engine', protocol: 'torrent', builtin: true, secret: '' },
+  { value: 'usenet', label: 'kownip Usenet engine', protocol: 'usenet', port: 563, builtin: true, user: true, secret: 'Provider password' },
+]
+
+export const kindInfo = (kind: string) => CLIENT_KINDS.find((k) => k.value === kind) ?? CLIENT_KINDS[0]!
+
+const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+const at = (iso: string) => {
+  const date = new Date(iso)
+  return date.toDateString() === new Date().toDateString() ? time(iso) : date.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+}
+
+/** The indexer's state in a few words, `undefined` when it is fine. */
+export function indexerPause(status: IndexerStatus): string | undefined {
+  const until = (iso: string | null) => (iso ? ` until ${at(iso)}` : '')
+  switch (status.state) {
+    case 'failing': return `Paused${until(status.paused_until)} after ${status.failures} ${status.failures === 1 ? 'failure' : 'failures'}`
+    case 'limited': return `Request limit reached${until(status.paused_until)}`
+    case 'query_limit': return `Request limit used up${until(status.paused_until)}`
+    case 'grab_limit': return `Grab limit used up${until(status.grabs_paused_until)}`
+    case 'grabs_limited': return `Download limit reached${until(status.grabs_paused_until)}`
+    default: return undefined
+  }
+}
+
+/** Whether Resume clears the state: pauses can be cleared, used-up limits set on the indexer cannot. */
+export const canResume = (status: IndexerStatus) => ['failing', 'limited', 'grabs_limited'].includes(status.state)

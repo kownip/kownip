@@ -150,6 +150,23 @@ The layout follows Sonarr and Radarr. It has a title, one lead line, then `Tabs`
   reversing and the other pure logic (moves, groups, checks that repeat moss's, size reading, scores as typed).
   `formatModel.ts` holds the same for custom formats (and export, import and clone).
 
+## Apps
+
+`packages/admin/src/pages/Apps.tsx` (route `/apps`, next to Users) manages the apps that sign in through moss's OpenID Connect
+provider. A list page: toolbar (add, then refresh, rotate signing key, table settings), `AppsTable`, and `AppDrawer` for
+add and edit.
+
+- Off state: when `/api/v1/server` says `oidc_provider: false` (or the list answers 404 resource `oidc`) the page shows one
+  panel that says the public URL must be https or localhost. No table. The public URL is the `KOWNIP_SERVER_PUBLIC_URL`
+  setting; there is no admin setting to link to yet.
+- Drawer form: name, redirect addresses (one per line), sign-out addresses, switches (Public app, Require PKCE, Skip the
+  consent screen, Allow plain http), two lifetimes (number and unit, sent as seconds) and allowed roles (none: everyone). A
+  public app forces PKCE on. `invalid_client_field` shows under the field `error.details.field` names. Below the form, for an
+  edit: Secrets (confidential apps), Claims preview, Setup help, Delete.
+- A secret is shown once, in `AppSecret` (a dialog with copy buttons), and only in the state of the opener. Lists show the
+  `prefix` only.
+- `components/CopyButton` copies a value (icon form for tables, labelled form for panels). Pure logic is in `appsModel.ts`.
+
 ## A library's own page
 
 The Library page uses accordion cards. Each card shows a chevron, a library icon, the name,
@@ -282,7 +299,11 @@ people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
 
 - A page that cannot load shows `ErrorPanel` (`@kow/shared`) with the react-query `error`, a title such as
   "Couldn't load the jobs", and `onRetry`. It shows moss's message (or "Can't reach the server" for a network
-  failure), Retry and Details. An admin also sees the code and the request id.
+  failure, or "The server did not answer in time" after the request timeout), Retry and Details. An admin also
+  sees the code and the request id. `retryLabel` and `message` change the button label and the shown text.
+- A render error does not leave a blank page. `ErrorBoundary` (`@kow/shared`) wraps the app and the routes, and
+  shows `CrashPanel`: "This screen stopped working" with Reload and Details. The route boundary clears when the
+  route changes. A page needs no boundary of its own.
 - A failed action shows `useErrorToast()(err, "Couldn't save …")`: a toast with a "Details" button. The toast
   stays while the pointer or focus is on it.
 - Details opens `ErrorDialog`: code, status, request id (click to copy), time, "View report" (a preview with

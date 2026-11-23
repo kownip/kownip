@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
 import { AcquisitionIcon } from './AcquisitionIcon'
 import { ApiDocsIcon } from './ApiDocsIcon'
+import { AppsIcon } from './AppsIcon'
 import { DashboardIcon } from './DashboardIcon'
 import type { IconProps } from './Icon'
 import { InspectorIcon } from './InspectorIcon'
@@ -28,6 +29,7 @@ const NAV_ICONS = {
   more: MoreIcon,
   settings: SettingsIcon,
   users: UsersIcon,
+  apps: AppsIcon,
 } satisfies Record<string, ComponentType<IconProps>>
 
 export type NavIconName = keyof typeof NAV_ICONS

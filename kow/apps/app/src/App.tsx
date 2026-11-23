@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { HashRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
-import { AuthPending, AuthProvider, Backdrop, Login, RequireAuth, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks } from '@kow/shared'
+import { AuthPending, AuthProvider, Backdrop, ErrorBoundary, Login, RequireAuth, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks } from '@kow/shared'
 import { AppLayout } from './AppShell'
 import { HomePage } from './home/HomePage'
 import { PreferencesPage } from './preferences/PreferencesPage'
@@ -16,6 +16,11 @@ import { AdminRoutes, loadAdmin } from './adminChunk'
 import { LoungeRoot } from './lounge/session'
 import { LoungeBridge, ResumeCard } from './lounge/LoungeBridge'
 import { JoinPage } from './lounge/JoinPage'
+import { LoginCodePage } from './login/LoginCodePage'
+import { AuthorizePage } from './oidc/AuthorizePage'
+import { AuthorizeErrorPage } from './oidc/AuthorizeErrorPage'
+import { LogoutPage } from './oidc/LogoutPage'
+import { SignedOutPage } from './oidc/SignedOutPage'
 import { KeyboardTip } from './help/KeyboardTip'
 
 /** The admin portal is its own chunk: a viewer who never opens /admin never downloads it. Once it is loaded (a
@@ -111,8 +116,15 @@ export function AppRoutes() {
   return (
     <>
     <Backdrop />
+    {/* A render error on one screen shows the error panel there; going to another route clears it. */}
+    <ErrorBoundary resetKey={pathname}>
     <Routes>
       <Route path="login" element={<Login home="/" setupPath="/admin/setup" />} />
+      <Route path="login/code/:code?" element={<LoginCodePage />} />
+      <Route path="authorize/:id" element={<AuthorizePage />} />
+      <Route path="authorize-error" element={<AuthorizeErrorPage />} />
+      <Route path="signed-out" element={<SignedOutPage />} />
+      <Route path="logout/:id" element={<RequireAuth><LogoutPage /></RequireAuth>} />
       <Route path="admin/*" element={<AdminEntry />} />
       <Route path="preferences/:section?" element={<RequireAuth><ToastProvider><PreferencesPage /></ToastProvider></RequireAuth>} />
       <Route element={<RequireAuth><ToastProvider><AppLayout /></ToastProvider></RequireAuth>}>
@@ -127,6 +139,7 @@ export function AppRoutes() {
       <Route path="watch/:id" element={<RequireAuth><div /></RequireAuth>} />
       <Route path="*" element={<RequireAuth><ToastProvider><HomePage chrome={tokensChrome} /></ToastProvider></RequireAuth>} />
     </Routes>
+    </ErrorBoundary>
     </>
   )
 }
