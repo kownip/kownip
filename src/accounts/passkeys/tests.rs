@@ -64,7 +64,7 @@ impl Harness {
     /// Registers a passkey for `user` with `auth` and returns its info.
     async fn register(&self, user: &users::User, auth: &mut SoftPasskey, name: &str) -> Info {
         let (ceremony, options) = self.service.start_registration(user).await.expect("start");
-        let options: CreationChallengeResponse = serde_json::from_value(options).expect("options");
+        let options = for_soft_passkey(options);
         let reg = auth
             .do_registration(Url::parse(ORIGIN).unwrap(), options)
             .expect("authenticator");
@@ -125,6 +125,18 @@ pub(crate) fn soft() -> SoftPasskey {
     SoftPasskey::new(true)
 }
 
+/// The creation options as the test authenticator can use them. `SoftPasskey`
+/// cannot store a resident key, so the test drops that one requirement; the
+/// real requirement is checked in `registration_asks_for_a_discoverable_passkey`.
+fn for_soft_passkey(options: serde_json::Value) -> CreationChallengeResponse {
+    let mut options: CreationChallengeResponse = serde_json::from_value(options).expect("options");
+    if let Some(selection) = options.public_key.authenticator_selection.as_mut() {
+        selection.resident_key = None;
+        selection.require_resident_key = false;
+    }
+    options
+}
+
 #[tokio::test]
 async fn register_then_login() {
     let h = Harness::new().await;
@@ -169,7 +181,7 @@ async fn wrong_origin_is_rejected() {
     let h = Harness::new().await;
     let user = h.user("alice").await;
     let (ceremony, options) = h.service.start_registration(&user).await.unwrap();
-    let options: CreationChallengeResponse = serde_json::from_value(options).unwrap();
+    let options = for_soft_passkey(options);
     // A sub-domain passes the authenticator's own relying party check but is
     // not the configured origin.
     let reg = soft()
@@ -221,7 +233,7 @@ async fn registration_is_bound_to_its_user() {
     let a = h.user("alice").await;
     let b = h.user("bobby").await;
     let (ceremony, options) = h.service.start_registration(&a).await.unwrap();
-    let options: CreationChallengeResponse = serde_json::from_value(options).unwrap();
+    let options = for_soft_passkey(options);
     let reg = soft()
         .do_registration(Url::parse(ORIGIN).unwrap(), options)
         .unwrap();
@@ -289,7 +301,7 @@ async fn registering_a_known_credential_is_refused() {
             .map(Vec::len),
         Some(1)
     );
-    let options: CreationChallengeResponse = serde_json::from_value(options).unwrap();
+    let options = for_soft_passkey(options);
     let reg = soft()
         .do_registration(Url::parse(ORIGIN).unwrap(), options)
         .unwrap();
@@ -402,4 +414,16 @@ async fn too_many_ceremonies_are_busy() {
     // Expired ceremonies make room again.
     h.advance_ms(CEREMONY_TTL_MS + 1);
     h.service.start_login().await.expect("room again");
+}
+
+#[tokio::test]
+async fn registration_asks_for_a_discoverable_passkey() {
+    // Sign-in sends no credential list, so a passkey the authenticator does not
+    // store (a non-resident key) could never sign in.
+    let h = Harness::new().await;
+    let user = h.user("alice").await;
+    let (_, options) = h.service.start_registration(&user).await.unwrap();
+    let selection = &options["publicKey"]["authenticatorSelection"];
+    assert_eq!(selection["residentKey"], "required");
+    assert_eq!(selection["requireResidentKey"], true);
 }

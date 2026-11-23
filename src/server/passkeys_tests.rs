@@ -52,8 +52,7 @@ async fn register(
         String::from_utf8_lossy(&start.body)
     );
     let started = start.json();
-    let options: CreationChallengeResponse =
-        serde_json::from_value(started["options"].clone()).expect("options");
+    let options = for_soft_passkey(started["options"].clone());
     let reg = auth
         .do_registration(Url::parse(ORIGIN).unwrap(), options)
         .expect("authenticator");
@@ -108,6 +107,18 @@ async fn answer_login(
         "ceremony_id": started["ceremony_id"],
         "credential": serde_json::to_value(&pkc).unwrap(),
     })
+}
+
+/// The creation options as the test authenticator can use them. `SoftPasskey`
+/// cannot store a resident key, so the test drops that one requirement; the
+/// real requirement is checked in `registration_asks_for_a_discoverable_passkey`.
+fn for_soft_passkey(options: serde_json::Value) -> CreationChallengeResponse {
+    let mut options: CreationChallengeResponse = serde_json::from_value(options).expect("options");
+    if let Some(selection) = options.public_key.authenticator_selection.as_mut() {
+        selection.resident_key = None;
+        selection.require_resident_key = false;
+    }
+    options
 }
 
 #[tokio::test]

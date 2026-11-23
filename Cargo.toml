@@ -57,6 +57,7 @@ tracing-subscriber = { version = "0.3", features = ["fmt", "registry"] }
 unicode-normalization = "0.1"
 url = "2"
 webauthn-rs = { version = "0.6.2", default-features = false, features = ["conditional-ui"] }
+webauthn-rs-proto = "0.6.2"
 
 # The global allocator (handoff O20): jemalloc's stats feed the dashboard's
 # memory section through the library's MemoryStats trait.

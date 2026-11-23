@@ -12,6 +12,7 @@ use webauthn_rs::prelude::{
     DiscoverableAuthentication, Passkey, PasskeyRegistration, PublicKeyCredential,
     RegisterPublicKeyCredential, Url, Uuid, Webauthn, WebauthnBuilder,
 };
+use webauthn_rs_proto::ResidentKeyRequirement;
 
 use super::users;
 use crate::platform::config::publicurl::PublicUrl;
@@ -203,9 +204,18 @@ impl Service {
             let passkey: Passkey = parse_passkey(&row.get::<String>("passkey")?)?;
             exclude.push(passkey.cred_id().clone());
         }
-        let (ccr, state) = webauthn
+        let (mut ccr, state) = webauthn
             .start_passkey_registration(handle, &user.username, &user.display_name, Some(exclude))
             .map_err(rejected)?;
+        // Sign-in is discoverable only (no username first), so the passkey must
+        // be stored on the authenticator. webauthn-rs asks for the opposite by
+        // default; a passkey made that way could never sign in.
+        let selection = ccr
+            .public_key
+            .authenticator_selection
+            .get_or_insert_with(Default::default);
+        selection.resident_key = Some(ResidentKeyRequirement::Required);
+        selection.require_resident_key = true;
         let ceremony = self.insert(Pending::Register {
             user_id: user.id.clone(),
             state,
