@@ -2,7 +2,7 @@
    and the download clients (with remote path mappings); the built-in engines' settings join it later. */
 import { useParams, useSearchParams } from 'react-router'
 import { Tabs, tabPanelId } from '@kow/shared'
-import { DOWNLOAD_PATH, DOWNLOAD_SETTINGS } from '../components/navItems'
+import { DOWNLOAD_PATH, DOWNLOAD_SETTINGS, DOWNLOAD_TABS as DOWNLOAD_AREAS } from '../components/navItems'
 import { SettingsToggle } from '../components/SettingsToggle'
 import { useNavigate } from '../router'
 import { BlocklistPanel, ClientsPanel, HistoryPanel, IndexersPanel, QueuePanel } from './AcquisitionDownloads'
@@ -42,11 +42,6 @@ export function Download() {
   )
 }
 
-/** The tabs of the Download settings view, one route each (`/download/settings/<id>`). */
-export const DOWNLOAD_AREAS = [
-  { id: 'indexers', label: 'Indexers' },
-  { id: 'clients', label: 'Download clients' },
-]
 
 const AREA_LEADS: Record<string, string> = {
   indexers: 'An indexer lists releases. kownip asks every enabled indexer when it searches.',

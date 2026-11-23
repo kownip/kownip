@@ -79,6 +79,8 @@ key and where the value comes from on the left, and the control on the right (un
 
 Three pages that find and fetch releases. Each is a useful page, and keeps its settings behind a **Settings** button on
 the title row, as Library does (`components/SettingsToggle.tsx`; the button is lit on the settings view and goes back).
+While you are on one of these pages, its settings tabs unfold under its side rail item, as Library's do
+(`components/SettingsNav.tsx`; Requests has one Settings link, as its settings view has no tabs).
 The panels are in `pages/AcquisitionDownloads.tsx`. The old `/acquisition?area=…` links open the page that has the tab now.
 
 - **Requests** (`pages/Requests.tsx`, `/requests`): `Tabs` Waiting (requests that wait for approval, with Approve and

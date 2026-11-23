@@ -184,6 +184,20 @@ test('the rail has no gear, and the Library item unfolds its tabs while you are 
   expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull()
 })
 
+test.each([
+  ['/requests', 'Requests', ['Settings']],
+  ['/releases', 'Releases', ['Profiles', 'Formats', 'Sizes']],
+  ['/download', 'Download', ['Indexers', 'Download clients']],
+])('the %s item unfolds its settings tabs while you are on it', async (path, name, tabs) => {
+  renderAt(path)
+  const subOf = () => screen.getByRole('link', { name }).closest('li')!.querySelector('.side-rail-sub') as HTMLElement
+  await waitFor(() => expect(subOf()).not.toHaveAttribute('data-folded'))
+  expect(within(subOf()).getAllByRole('link').map((l) => l.textContent)).toEqual(tabs)
+  // Library's tabs stay folded away.
+  const library = screen.getByRole('link', { name: 'Library' }).closest('li')!.querySelector('.side-rail-sub') as HTMLElement
+  expect(library).toHaveAttribute('data-folded')
+})
+
 test('the settings button opens the Library settings view and closes it again', async () => {
   stubSettings()
   renderAt('/library')

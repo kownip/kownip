@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, type ReactNode } from 'react'
 import { useNavigate as useAppNavigate } from 'react-router'
 import { AccountMenu, NavIcon, Shell, ToastProvider, originLabel, originPath, originTarget, goToOrigin, slideTo, type ShellItem } from '@kow/shared'
 import { useRequests } from '../api/acquisition'
@@ -8,10 +8,25 @@ import { useNavPrimary } from '../hooks/useNavPrimary'
 import { adminPath, useLocation, useNavigate } from '../router'
 import { useHeaderSearch } from './Header'
 import { LibrarySettingsNav } from './LibrarySettingsNav'
-import { LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS } from './navItems'
+import { SettingsNav } from './SettingsNav'
+import {
+  DOWNLOAD_PATH, DOWNLOAD_SETTINGS, DOWNLOAD_TABS, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS, RELEASE_TABS, RELEASES_PATH,
+  RELEASES_SETTINGS, REQUESTS_PATH, REQUESTS_SETTINGS,
+} from './navItems'
 
-/** The destinations. Library unfolds its settings tabs while you are on it, and folds them when you leave. */
-const groupsFor = (inLibrary: boolean, openIssues: number, waitingRequests: number): ShellItem[][] =>
+/** The pages that list their settings tabs under them in the side rail, and those tabs. */
+const SUB_NAVS: { page: string; sub: () => ReactNode }[] = [
+  { page: LIBRARY_PATH, sub: () => <LibrarySettingsNav /> },
+  { page: REQUESTS_PATH, sub: () => <SettingsNav settings={REQUESTS_SETTINGS} tabs={[]} /> },
+  { page: RELEASES_PATH, sub: () => <SettingsNav settings={RELEASES_SETTINGS} tabs={RELEASE_TABS} /> },
+  { page: DOWNLOAD_PATH, sub: () => <SettingsNav settings={DOWNLOAD_SETTINGS} tabs={DOWNLOAD_TABS} /> },
+]
+
+const isIn = (pathname: string, page: string) => pathname === page || pathname.startsWith(`${page}/`)
+
+/** The destinations. Library, Requests, Releases and Download unfold their settings tabs while you are on them, and
+    fold them when you leave. */
+const groupsFor = (pathname: string, openIssues: number, waitingRequests: number): ShellItem[][] =>
   NAV_GROUPS.map((group) =>
     group.map((item) => ({
       to: adminPath(item.to),
@@ -25,17 +40,17 @@ const groupsFor = (inLibrary: boolean, openIssues: number, waitingRequests: numb
         badge: waitingRequests,
         badgeLabel: `${waitingRequests} waiting`,
       }),
-      ...(item.to === LIBRARY_PATH && {
-        sub: <LibrarySettingsNav />,
-        folded: !inLibrary,
+      ...SUB_NAVS.filter((nav) => nav.page === item.to).map((nav) => ({
+        sub: nav.sub(),
+        folded: !isIn(pathname, nav.page),
         leaveSub: true,
-      }),
+      }))[0],
     })),
   )
 const MORE = adminPath(MORE_PATH)
-/** The Library settings tabs are routes, but one page: moving between them slides the panel instead of remounting. */
-const settingsPrefix = adminPath(LIBRARY_SETTINGS)
-const pageKey = (pathname: string) => (pathname.startsWith(`${settingsPrefix}/`) ? settingsPrefix : pathname)
+/** A settings view's tabs are routes, but one page: moving between them slides the panel instead of remounting. */
+const settingsPrefixes = [LIBRARY_SETTINGS, RELEASES_SETTINGS, DOWNLOAD_SETTINGS].map(adminPath)
+const pageKey = (pathname: string) => settingsPrefixes.find((prefix) => pathname.startsWith(`${prefix}/`)) ?? pathname
 
 function Frame() {
   const primary = useNavPrimary()
@@ -43,7 +58,8 @@ function Frame() {
   const appNavigate = useAppNavigate() // outside the portal: Home, search, browse and preferences belong to the app
   const search = useHeaderSearch()
   const { pathname } = useLocation()
-  const inLibrary = pathname === LIBRARY_PATH || pathname.startsWith(`${LIBRARY_PATH}/`)
+  // Only which page you are on matters for the folds, not which of its routes.
+  const section = SUB_NAVS.find((nav) => isIn(pathname, nav.page))?.page ?? ''
   // The badge is the only sign of a new issue: asked about every minute and again on each page change.
   const issues = useIssueSummary()
   const { refetch: refetchIssues } = issues
@@ -51,7 +67,7 @@ function Frame() {
   const openIssues = issues.data?.open ?? 0
   // Requests that wait for approval; the list is asked for every 30 seconds.
   const waitingRequests = (useRequests().data?.items ?? []).filter((r) => r.state === 'pending').length
-  const groups = useMemo(() => groupsFor(inLibrary, openIssues, waitingRequests), [inLibrary, openIssues, waitingRequests])
+  const groups = useMemo(() => groupsFor(section, openIssues, waitingRequests), [section, openIssues, waitingRequests])
   const adminPrimary = useMemo(() => new Set([...primary].map(adminPath)), [primary])
   return (
     <Shell

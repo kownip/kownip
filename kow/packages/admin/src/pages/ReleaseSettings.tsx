@@ -10,18 +10,12 @@ import { ExportDialog } from '../components/FormatTransfer'
 import { ProfileModal } from '../components/ProfileModal'
 import { AddCard, SettingsCard, TipChip } from '../components/SettingsCard'
 import { SizeRow } from '../components/SizeRow'
-import { RELEASES_PATH, RELEASES_SETTINGS } from '../components/navItems'
+import { RELEASE_TABS as RELEASE_AREAS, RELEASES_PATH, RELEASES_SETTINGS } from '../components/navItems'
 import { SettingsToggle } from '../components/SettingsToggle'
 import { useNavigate } from '../router'
 import './pages.css'
 import './Acquisition.css'
 
-/** The tabs of the Releases settings view, one route each (`/releases/settings/<id>`). */
-export const RELEASE_AREAS = [
-  { id: 'profiles', label: 'Profiles' },
-  { id: 'formats', label: 'Formats' },
-  { id: 'sizes', label: 'Sizes' },
-]
 
 const CUTOFF_TIP = 'Upgrade until this quality is met or exceeded.'
 

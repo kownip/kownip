@@ -57,3 +57,19 @@ export const RELEASES_PATH = '/releases'
 export const RELEASES_SETTINGS = '/releases/settings'
 export const DOWNLOAD_PATH = '/download'
 export const DOWNLOAD_SETTINGS = '/download/settings'
+
+/** A tab of a page's settings view: a route under the page's settings path. */
+export interface SettingsTab { id: string; label: string }
+
+/** The Releases settings tabs (`/releases/settings/<id>`). */
+export const RELEASE_TABS: SettingsTab[] = [
+  { id: 'profiles', label: 'Profiles' },
+  { id: 'formats', label: 'Formats' },
+  { id: 'sizes', label: 'Sizes' },
+]
+
+/** The Download settings tabs (`/download/settings/<id>`). */
+export const DOWNLOAD_TABS: SettingsTab[] = [
+  { id: 'indexers', label: 'Indexers' },
+  { id: 'clients', label: 'Download clients' },
+]

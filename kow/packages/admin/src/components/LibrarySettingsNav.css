@@ -1,4 +1,5 @@
 :where(html[data-app="admin"]) {
+/* The settings tabs listed under a page in the side rail (Library, Requests, Releases, Download). */
 .lib-sub { list-style: none; margin: 0; padding: 0; }
 .app .side-rail-list .side-rail-sub a.lib-sub-link { display: flex; align-items: center; width: 100%; height: 36px; margin: 0; padding: 0 8px; border: 0; border-radius: var(--radius-item); background: none; box-shadow: none; font-size: var(--fs-sm); color: var(--muted); }
 .app .side-rail-list .side-rail-sub a.lib-sub-link:hover { background: var(--glass-row-hover); color: var(--text); }
