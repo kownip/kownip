@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ApiError, ConfirmDialog, Panel, TextInput, deletePasskey, describeError, listMyPasskeys, passkeyRegisterError, passkeysSupported,
   registerPasskey, removeMyPassword, renamePasskey, useServerInfo, useToast, type Passkey,
@@ -9,9 +9,9 @@ const focusOnce = (el: HTMLInputElement | null) => el?.focus()
 const LAST_METHOD = "You can't remove your last way to sign in. Add another passkey or keep your password."
 
 /** Passkeys for this account: add, rename and remove them, and stop using a password. Absent when the server cannot
-    offer passkeys. moss does not say whether the account has a password, so "Stop using a password" shows
-    whenever there is a passkey, and the server refuses when there is nothing to remove. */
-export function Passkeys({ passwordGone, onPasswordRemoved }: { passwordGone: boolean; onPasswordRemoved: () => void }) {
+    offer passkeys. moss says in the list whether the account has a password (`has_password`); the page above
+    keeps that value, so "Stop using a password" shows only when there is a password and a passkey. */
+export function Passkeys({ hasPassword, onHasPassword }: { hasPassword: boolean; onHasPassword: (has: boolean) => void }) {
   const toast = useToast()
   const info = useServerInfo()
   const [items, setItems] = useState<Passkey[] | null>(null)
@@ -26,10 +26,12 @@ export function Passkeys({ passwordGone, onPasswordRemoved }: { passwordGone: bo
   const [pending, setPending] = useState(false)
   const [removeError, setRemoveError] = useState<string | null>(null)
   const on = info.data?.passkeys === true
+  const report = useRef(onHasPassword)
+  useEffect(() => { report.current = onHasPassword })
 
   useEffect(() => {
     if (!on) return
-    listMyPasskeys().then((res) => setItems(res.items), (err) => setFailed(describeError(err, '').message))
+    listMyPasskeys().then((res) => { setItems(res.items); report.current(res.has_password) }, (err) => setFailed(describeError(err, '').message))
   }, [on])
 
   if (!on) return null
@@ -86,7 +88,7 @@ export function Passkeys({ passwordGone, onPasswordRemoved }: { passwordGone: bo
     setRemoveError(null)
     try {
       await removeMyPassword()
-      onPasswordRemoved()
+      onHasPassword(false)
       toast('Password removed. You sign in with a passkey.')
     } catch (err) {
       setRemoveError(err instanceof ApiError && err.code === 'last_sign_in_method' ? 'Add a passkey first. Without one you could not sign in.' : describeError(err, '').message)
@@ -143,13 +145,13 @@ export function Passkeys({ passwordGone, onPasswordRemoved }: { passwordGone: bo
       ) : (
         <p className="pf-hint">This browser cannot make passkeys.</p>
       )}
-      {items && items.length > 0 && !passwordGone && (
+      {items && items.length > 0 && hasPassword && (
         <div className="pf-field pf-password-off">
           <span className="pf-hint">Want to sign in only with passkeys? Remove your password.</span>
           <button type="button" className="btn" onClick={() => setAskingPassword(true)}>Stop using a password</button>
         </div>
       )}
-      {passwordGone && <p className="pf-hint">You have no password. You sign in with a passkey.</p>}
+      {!hasPassword && <p className="pf-hint">You have no password. You sign in with a passkey.</p>}
       {asking && (
         <ConfirmDialog layer="page" title={`Remove ${asking.name}?`} confirmLabel="Remove" tone="danger" pending={pending}
           onConfirm={() => void remove(asking)} onCancel={() => setAsking(null)}>

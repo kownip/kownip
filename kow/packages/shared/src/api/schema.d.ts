@@ -2959,7 +2959,7 @@ export interface paths {
         };
         /**
          * List your passkeys
-         * @description Oldest first.
+         * @description Oldest first. `has_password` says whether you can still sign in with a password.
          */
         get: operations["listMyPasskeys"];
         put?: never;
@@ -11236,6 +11236,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         items: components["schemas"]["Passkey"][];
+                        has_password: boolean;
                     };
                 };
             };

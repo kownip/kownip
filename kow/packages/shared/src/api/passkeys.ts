@@ -23,7 +23,7 @@ export const finishPasskeySignIn = (ceremony_id: string, credential: unknown) =>
   post<LoginResponse>('/api/v1/auth/passkey/finish', { ceremony_id, credential })
 export const redeemLoginCode = (code: string) => post<LoginResponse>('/api/v1/auth/login-code', { code })
 
-export const listMyPasskeys = () => request<{ items: Passkey[] }>('/api/v1/me/passkeys')
+export const listMyPasskeys = () => request<{ items: Passkey[]; has_password: boolean }>('/api/v1/me/passkeys')
 export const renamePasskey = (id: string, name: string) =>
   request<Passkey>(`/api/v1/me/passkeys/${encodeURIComponent(id)}`, { method: 'PATCH', body: { name } })
 export const deletePasskey = (id: string) => request<void>(`/api/v1/me/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' })

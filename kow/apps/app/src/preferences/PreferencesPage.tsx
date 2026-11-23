@@ -119,12 +119,12 @@ function ChangePassword() {
 }
 
 function Security() {
-  // moss does not say whether a password is set, so this only remembers a removal made on this page.
-  const [passwordGone, setPasswordGone] = useState(false)
+  // Until the passkey list answers, assume a password: that is the usual case.
+  const [hasPassword, setHasPassword] = useState(true)
   return (
     <>
-      <Passkeys passwordGone={passwordGone} onPasswordRemoved={() => setPasswordGone(true)} />
-      {!passwordGone && <ChangePassword />}
+      <Passkeys hasPassword={hasPassword} onHasPassword={setHasPassword} />
+      {hasPassword && <ChangePassword />}
       <ConnectedApps />
     </>
   )

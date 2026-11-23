@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -10,13 +11,13 @@ const key = (id: string, name: string, last: string | null = null) => ({ id, nam
 
 let routes: Record<string, (body: unknown) => Response>
 let calls: { key: string; body: unknown }[]
-let passwordGone = false
+let hasPassword = true
 
 function mock(passkeys = true) {
   calls = []
   routes = {
     'GET /api/v1/server': () => json(200, { name: '', version: 'dev', spec_version: '1', passkeys, oidc_provider: false }),
-    'GET /api/v1/me/passkeys': () => json(200, { items: [key('p1', 'Work laptop', '2026-03-05T10:00:00Z'), key('p2', 'Phone')] }),
+    'GET /api/v1/me/passkeys': () => json(200, { items: [key('p1', 'Work laptop', '2026-03-05T10:00:00Z'), key('p2', 'Phone')], has_password: hasPassword }),
   }
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const k = `${init?.method ?? 'GET'} ${url}`
@@ -28,9 +29,18 @@ function mock(passkeys = true) {
 
 function view() {
   const onGone = vi.fn()
+  function Host() {
+    const [has, setHas] = useState(true)
+    return (
+      <>
+        <Passkeys hasPassword={has} onHasPassword={(v) => { setHas(v); if (!v) onGone() }} />
+        {has && <button type="button">Change password</button>}
+      </>
+    )
+  }
   const out = render(
     <QueryClientProvider client={new QueryClient()}>
-      <ToastProvider><Passkeys passwordGone={passwordGone} onPasswordRemoved={onGone} /></ToastProvider>
+      <ToastProvider><Host /></ToastProvider>
     </QueryClientProvider>,
   )
   return { ...out, onGone }
@@ -38,7 +48,7 @@ function view() {
 
 const create = vi.fn()
 beforeEach(() => {
-  passwordGone = false
+  hasPassword = true
   mock()
   vi.stubGlobal('PublicKeyCredential', function () {})
   create.mockReset().mockResolvedValue({ toJSON: () => ({ id: 'new-cred' }) })
@@ -136,8 +146,31 @@ test('Stop using a password warns, then removes it', async () => {
 })
 
 test('Stop using a password is not offered without a passkey', async () => {
-  routes['GET /api/v1/me/passkeys'] = () => json(200, { items: [] })
+  routes['GET /api/v1/me/passkeys'] = () => json(200, { items: [], has_password: true })
   view()
   expect(await screen.findByText('You have no passkeys.')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Stop using a password' })).toBeNull()
+})
+
+test('a user without a password sees neither Change password nor Stop using a password', async () => {
+  hasPassword = false
+  view()
+  expect(await screen.findByText('You have no password. You sign in with a passkey.')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Stop using a password' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Change password' })).toBeNull()
+})
+
+test('a user with a password and a passkey sees both', async () => {
+  view()
+  expect(await screen.findByRole('button', { name: 'Stop using a password' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Change password' })).toBeInTheDocument()
+})
+
+test('removing the password hides both', async () => {
+  routes['DELETE /api/v1/auth/password'] = () => json(204)
+  view()
+  fireEvent.click(await screen.findByRole('button', { name: 'Stop using a password' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove password' }))
+  expect(await screen.findByText('You have no password. You sign in with a passkey.')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Change password' })).toBeNull()
 })
