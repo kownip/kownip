@@ -696,6 +696,486 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/indexers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Indexers
+         * @description Every Newznab and Torznab indexer, ordered by name. API keys are never shown.
+         */
+        get: operations["listIndexers"];
+        put?: never;
+        /**
+         * Add an indexer
+         * @description A field that breaks a rule is `invalid_indexer` (`error.details.field`
+         *     names it); an unknown `kind` is `invalid_kind`. A name another indexer
+         *     has (ignoring case) is `indexer_name_taken`. Nothing is fetched: use
+         *     `testIndexer` to check the feed.
+         */
+        post: operations["createIndexer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/indexers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** An indexer */
+        get: operations["getIndexer"];
+        /**
+         * Replace an indexer
+         * @description Same checks as `createIndexer`. An `api_key` left out keeps the stored
+         *     key; an empty one clears it. A change of kind, base URL, API path or key
+         *     drops the stored caps.
+         */
+        put: operations["replaceIndexer"];
+        post?: never;
+        /** Delete an indexer */
+        delete: operations["deleteIndexer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/indexer-tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test an indexer
+         * @description Asks the indexer for its caps (`t=caps`). The body is an indexer,
+         *     saved or not; with `id`, a left-out `api_key` uses the saved key, and
+         *     caps read for the saved indexer as stored are kept on it. An indexer
+         *     that fails answers 200 with `ok: false`; only a bad body is a 4xx.
+         */
+        post: operations["testIndexer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/download-clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download clients
+         * @description Every download client, ordered by name. Secrets are never shown.
+         */
+        get: operations["listDownloadClients"];
+        put?: never;
+        /**
+         * Add a download client
+         * @description A field that breaks a rule is `invalid_download_client`
+         *     (`error.details.field` names it); an unknown `kind` is `invalid_kind`.
+         *     A name another client has (ignoring case) is
+         *     `download_client_name_taken`. Nothing is contacted: use
+         *     `testDownloadClient`.
+         */
+        post: operations["createDownloadClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/download-clients/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** A download client */
+        get: operations["getDownloadClient"];
+        /**
+         * Replace a download client
+         * @description Same checks as `createDownloadClient`. A `secret` left out keeps the
+         *     stored one; an empty one clears it.
+         */
+        put: operations["replaceDownloadClient"];
+        post?: never;
+        /**
+         * Delete a download client
+         * @description Removes the client from moss; nothing is removed from the client.
+         */
+        delete: operations["deleteDownloadClient"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/download-clients/{id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A download client's items
+         * @description The items in the client's category (queued, active and finished),
+         *     read live from the client. A client that fails is `download_client_error`
+         *     (502) with `error.details.reason` one of `connect`, `auth`, `http`,
+         *     `bad_answer`, `refused`.
+         */
+        get: operations["listDownloadClientItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/download-client-tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a download client
+         * @description Signs in, reads the version and the folders finished downloads land
+         *     in, maps each through the remote path mappings and checks that moss
+         *     can read it. A qBittorrent client gets moss's category if it lacks
+         *     it. With `id`, a left-out `secret` uses the saved one. A client that
+         *     fails answers 200 with `ok: false`; only a bad body is a 4xx.
+         */
+        post: operations["testDownloadClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/remote-path-mappings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Remote path mappings
+         * @description Every mapping, ordered by host and remote folder.
+         */
+        get: operations["listRemotePathMappings"];
+        put?: never;
+        /**
+         * Add a remote path mapping
+         * @description A field that breaks a rule is `invalid_path_mapping`
+         *     (`error.details.field` names it). A mapping for the same host (ignoring
+         *     case) and remote folder (ignoring a trailing separator) is
+         *     `path_mapping_taken`.
+         */
+        post: operations["createRemotePathMapping"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/remote-path-mappings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace a remote path mapping
+         * @description Same checks as `createRemotePathMapping`.
+         */
+        put: operations["replaceRemotePathMapping"];
+        post?: never;
+        /** Delete a remote path mapping */
+        delete: operations["deleteRemotePathMapping"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/release-searches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search the indexers for releases
+         * @description Sends the query to every indexer enabled for interactive search at
+         *     once, judges each release with the quality profile, the custom formats
+         *     and the size limits, and ranks the accepted ones. Accepted releases come
+         *     first, best first; refused ones follow with every reason. A Torznab
+         *     release under the indexer's minimum seeders is refused with
+         *     `not_enough_seeders`. Indexers that fail are listed in
+         *     `indexer_errors`; the search still answers 200. A bad body is
+         *     `invalid_query` or `invalid_kind` (`error.details.field` names the
+         *     field); an unknown `profile_id` is `not_found`.
+         */
+        post: operations["searchReleases"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/grabs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Grabs
+         * @description The newest 200 releases sent to a download client, newest first.
+         */
+        get: operations["listGrabs"];
+        put?: never;
+        /**
+         * Send a release to a download client
+         * @description Sends a release (as `searchReleases` listed it) to the enabled client
+         *     of its protocol with the lowest priority number. moss fetches the
+         *     `.nzb` or `.torrent` itself and uploads it; a link that redirects to a
+         *     magnet link is sent as that link. A bad body is `invalid_grab`; no
+         *     enabled client for the protocol is `no_download_client` (409); a link
+         *     that fails is `indexer_error` (502); a client that refuses or fails is
+         *     `download_client_error` (502).
+         */
+        post: operations["createGrab"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/blocklist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The blocklist
+         * @description Releases that failed and are refused by every search, newest first. A
+         *     torrent is matched by info hash when it has one, anything else by name.
+         */
+        get: operations["listBlocklist"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/blocklist/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a blocklist entry */
+        delete: operations["deleteBlocklistEntry"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My requests
+         * @description The caller's requests, newest first. An administrator may pass `all=true` for everyone's.
+         */
+        get: operations["listRequests"];
+        put?: never;
+        /**
+         * Ask for a film or episodes
+         * @description Asks for a film (`metadata_id` of a film) or for episodes of one season
+         *     of a series (`metadata_id` of a series, `season`, and `episodes`; no
+         *     `episodes` asks for the whole season). An administrator's request is
+         *     approved at once and searched before this answers (`state` is then
+         *     `grabbed` or `wanted` with a `reason`); another user's waits as
+         *     `pending` unless the setting "Requests need approval" is off.
+         *     `profile_id` defaults to the library's default profile, else the first
+         *     quality profile by name. A bad body or unknown title, library or profile is
+         *     `invalid_request` (`error.details.field` names it).
+         */
+        post: operations["createRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A request
+         * @description A user sees only their own requests; others are `not_found`.
+         */
+        get: operations["getRequest"];
+        put?: never;
+        post?: never;
+        /**
+         * Cancel a request
+         * @description Cancels an open request (`pending`, `wanted` or `grabbed`). An open
+         *     download is left in its client. A closed request is `request_state`.
+         */
+        delete: operations["cancelRequest"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a pending request
+         * @description Approves and searches it at once. A request that is not `pending` is `request_state`.
+         */
+        post: operations["approveRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decline a pending request */
+        post: operations["declineRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/requests/{id}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search a wanted request now
+         * @description Searches the indexers enabled for automatic search and grabs the best
+         *     accepted release. A request that is not `wanted` is `request_state`.
+         *     Wanted requests are also searched by a sweep every 6 hours.
+         */
+        post: operations["searchRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/libraries/{id}/quality-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A library's default quality profile
+         * @description The profile a request for this library uses when it names none; null when none is set (the first profile by name is used then).
+         */
+        get: operations["getLibraryQualityProfile"];
+        /**
+         * Set a library's default quality profile
+         * @description An unknown library or profile is `not_found`.
+         */
+        put: operations["setLibraryQualityProfile"];
+        post?: never;
+        /** Clear a library's default quality profile */
+        delete: operations["clearLibraryQualityProfile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/transcode/hardware": {
         parameters: {
             query?: never;
@@ -3366,9 +3846,12 @@ export interface components {
          *     - `invalid_client_name` (400): The client name is too long.
          *     - `invalid_collection_id` (400): The collection filter is too long.
          *     - `invalid_cursor` (400): The pagination cursor is malformed.
+         *     - `invalid_download_client` (400): The download client settings are invalid.
          *     - `invalid_format` (400): The custom format is invalid.
          *     - `invalid_genre` (400): The genre filter is too long.
+         *     - `invalid_grab` (400): The release to grab is invalid.
          *     - `invalid_id` (400): The id in the body does not match the path.
+         *     - `invalid_indexer` (400): The indexer settings are invalid.
          *     - `invalid_items` (400): The import holds too few or too many folders.
          *     - `invalid_json` (400): The JSON body is malformed or has unknown fields.
          *     - `invalid_kind` (400): The kind is not one of the allowed values.
@@ -3382,6 +3865,7 @@ export interface components {
          *     - `invalid_note` (400): The note is too long.
          *     - `invalid_password` (400): The new password does not meet the rules.
          *     - `invalid_path` (400): The path is missing or invalid.
+         *     - `invalid_path_mapping` (400): The remote path mapping is invalid.
          *     - `invalid_position` (400): The position is out of range.
          *     - `invalid_preference` (400): The preference value is invalid.
          *     - `invalid_preferences` (400): The preferences document is invalid.
@@ -3392,6 +3876,7 @@ export interface components {
          *     - `invalid_query_string` (400): The query string is malformed.
          *     - `invalid_release_name` (400): The release name is empty or too long.
          *     - `invalid_report` (400): The report names neither a request nor a job.
+         *     - `invalid_request` (400): The request for a title is invalid; `details.field` names the field.
          *     - `invalid_role` (400): The role is invalid.
          *     - `invalid_root_path` (400): The library root path is invalid.
          *     - `invalid_scan_interval` (400): The scan interval is out of range.
@@ -3432,18 +3917,23 @@ export interface components {
          *     - `unknown_preference` (404): No preference has that name.
          *     - `already_running` (409): The same job is already running.
          *     - `already_set_up` (409): An administrator already exists.
+         *     - `download_client_name_taken` (409): Another download client has that name.
          *     - `format_name_taken` (409): Another custom format has that name.
+         *     - `indexer_name_taken` (409): Another indexer has that name.
          *     - `job_inactive` (409): The task's job was canceled or failed.
          *     - `last_admin` (409): The change would leave no enabled administrator.
          *     - `library_busy` (409): A scan or metadata refresh holds the library.
          *     - `library_exists` (409): Another library uses this root path.
+         *     - `no_download_client` (409): No enabled download client takes the release's protocol.
          *     - `no_playable_file` (409): The item has no file to play.
          *     - `not_failed` (409): The task is not failed.
          *     - `not_in_library` (409): No library holds the title.
          *     - `not_paused` (409): The job is not paused.
          *     - `not_probed` (409): The file has not been probed.
          *     - `not_running` (409): The job is no longer active.
+         *     - `path_mapping_taken` (409): Another mapping has that host and remote folder.
          *     - `profile_name_taken` (409): Another profile has that name.
+         *     - `request_state` (409): The request is not in a state that allows this.
          *     - `role_name_taken` (409): Another role has that name.
          *     - `username_taken` (409): Another user has that username.
          *     - `user_in_room` (409): The user is already in a Lounge Room.
@@ -3457,6 +3947,8 @@ export interface components {
          *     - `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.
          *     - `internal` (500): An internal error; the cause is in the server log.
          *     - `not_implemented` (501): The feature is not configured on this server.
+         *     - `download_client_error` (502): The download client failed or could not be reached.
+         *     - `indexer_error` (502): The indexer failed or could not be reached.
          *     - `provider_error` (502): No metadata provider answered.
          *     - `no_providers` (503): No metadata provider is configured.
          *     - `probe_timeout` (503): Probing the file took too long.
@@ -3464,7 +3956,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_collection_id" | "invalid_cursor" | "invalid_format" | "invalid_genre" | "invalid_id" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_password" | "invalid_path" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "format_name_taken" | "job_inactive" | "last_admin" | "library_busy" | "library_exists" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "profile_name_taken" | "role_name_taken" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "internal" | "not_implemented" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "download_client_name_taken" | "format_name_taken" | "indexer_name_taken" | "job_inactive" | "last_admin" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -4938,8 +5430,25 @@ export interface components {
             /** @description Overrides the 90% rule. */
             watched?: boolean;
         };
+        /**
+         * @description One card of `listContinueWatching`. `kind` names the catalog route for
+         *     `item_id`; the episode fields are null for movies, so a client can draw
+         *     the card without calling `getEpisode`.
+         */
         ContinueItem: {
             item_id: string;
+            /**
+             * @description Which catalog route `item_id` belongs to (`getMovie` or `getEpisode`).
+             * @enum {string}
+             */
+            kind: "movie" | "episode";
+            /** @description The episode's series. Null for movies. */
+            series_id: string | null;
+            /** @description The episode's season number (0 for specials). Null for movies. */
+            season_number: number | null;
+            /** @description The episode number within its season. Null for movies. */
+            episode_number: number | null;
+            /** @description The movie title, or the series title for an episode. */
             title: string;
             year: number;
             /** Format: int64 */
@@ -5124,6 +5633,412 @@ export interface components {
         QualityProfileSize: components["schemas"]["SizeLimits"] & {
             /** @description A quality key. It must be in one of the profile's items. A group name is not accepted. */
             quality: string;
+        };
+        /** @description An indexer to add, replace or test. Unknown fields are refused. */
+        IndexerInput: {
+            /** @description Test only. A saved indexer whose key is used when `api_key` is left out. */
+            id?: string;
+            /** @description Unique */
+            name: string;
+            /** @enum {string} */
+            kind: "newznab" | "torznab";
+            /** @description `http://` or `https://`, a host, no query. A Prowlarr feed works (`http://prowlarr:9696/1`). */
+            base_url: string;
+            /** @default /api */
+            api_path: string;
+            /** @description Left out on a replace keeps the stored key; empty clears it. */
+            api_key?: string;
+            /** @description Newznab category numbers searched; empty searches all. */
+            categories?: number[];
+            /** @description Added to every request (`attrs=poster`). */
+            extra_query?: string;
+            /** @default 25 */
+            priority: number;
+            /** @default true */
+            enable_automatic_search: boolean;
+            /** @default true */
+            enable_interactive_search: boolean;
+            /**
+             * @description Torznab only.
+             * @default 1
+             */
+            minimum_seeders: number;
+        };
+        Indexer: {
+            id: string;
+            name: string;
+            /** @enum {string} */
+            kind: "newznab" | "torznab";
+            /** @enum {string} */
+            protocol: "usenet" | "torrent";
+            base_url: string;
+            api_path: string;
+            api_key_set: boolean;
+            categories: number[];
+            extra_query: string;
+            priority: number;
+            enable_automatic_search: boolean;
+            enable_interactive_search: boolean;
+            minimum_seeders: number;
+            /** @description The last caps a test read for this indexer; null before one. */
+            caps: components["schemas"]["IndexerCaps"] | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        IndexerCaps: {
+            server_title: string | null;
+            limit_max: number | null;
+            limit_default: number | null;
+            search: components["schemas"]["IndexerSearchMode"];
+            tv_search: components["schemas"]["IndexerSearchMode"];
+            movie_search: components["schemas"]["IndexerSearchMode"];
+            categories: components["schemas"]["IndexerCategory"][];
+        };
+        IndexerSearchMode: {
+            available: boolean;
+            /** @description Lower case: `q`, `season`, `ep`, `imdbid`, `tvdbid`, `tmdbid`, ... */
+            params: string[];
+        };
+        IndexerCategory: {
+            id: number;
+            name: string;
+            subcategories?: components["schemas"]["IndexerCategory"][];
+        };
+        TestProblem: {
+            /** @enum {string} */
+            code: "connect" | "auth" | "http" | "bad_answer" | "refused" | "too_large" | "unsupported";
+            message: string;
+        };
+        IndexerTestResult: {
+            ok: boolean;
+            caps?: components["schemas"]["IndexerCaps"];
+            error?: components["schemas"]["TestProblem"];
+        };
+        /**
+         * @description A download client to add, replace or test. Unknown fields are refused.
+         *     A blackhole needs `watch_folder` and `completed_folder` and no host.
+         *     `torrent` is moss's own torrent engine: no host; with `on_demand`
+         *     it streams files into the library instead of downloading them.
+         *     `usenet` is moss's own Usenet engine: `host`, `port`, `use_tls`,
+         *     `username` and `secret` are the Usenet provider's; `on_demand` works
+         *     as for `torrent`.
+         *     Every other kind needs `host`.
+         */
+        DownloadClientInput: {
+            /** @description Test only. A saved client whose secret is used when `secret` is left out. */
+            id?: string;
+            /** @description Unique */
+            name: string;
+            /** @enum {string} */
+            kind: "sabnzbd" | "nzbget" | "qbittorrent" | "transmission" | "deluge" | "usenet_blackhole" | "torrent_blackhole" | "torrent" | "usenet";
+            /** @description A host name or address; no scheme or path. */
+            host?: string;
+            /** @description Default: SABnzbd and qBittorrent 8080, NZBGet 6789, Transmission 9091, Deluge 8112. */
+            port?: number;
+            /** @default false */
+            use_tls: boolean;
+            /** @description A path prefix behind a reverse proxy (`/sabnzbd`). */
+            url_base?: string;
+            /** @description NZBGet */
+            username?: string;
+            /**
+             * @description The API key (SABnzbd) or password (the others). Left out on a
+             *     replace keeps the stored one; empty clears it.
+             */
+            secret?: string;
+            /** @default kownip */
+            category: string;
+            /** @default 1 */
+            priority: number;
+            /** @default true */
+            enabled: boolean;
+            /** @default true */
+            remove_completed: boolean;
+            /** @default true */
+            remove_failed: boolean;
+            /** @description Blackholes; absolute. moss writes the .nzb or .torrent here. */
+            watch_folder?: string;
+            /** @description Blackholes; absolute. Finished downloads appear here. */
+            completed_folder?: string;
+            /**
+             * @description `torrent` and `usenet` only. Grabs are not downloaded: once a torrent's files are
+             *     known, a marker file per video goes into the library and its bytes
+             *     are fetched as they are played.
+             * @default false
+             */
+            on_demand: boolean;
+            /** @description `torrent` only: stop seeding a finished download at this upload ratio. Unset seeds on. */
+            seed_ratio?: number;
+            /** @description `torrent` only: stop seeding this many minutes after the download finished. Unset seeds on. */
+            seed_minutes?: number;
+        };
+        DownloadClient: {
+            id: string;
+            name: string;
+            /** @enum {string} */
+            kind: "sabnzbd" | "nzbget" | "qbittorrent" | "transmission" | "deluge" | "usenet_blackhole" | "torrent_blackhole" | "torrent" | "usenet";
+            /** @enum {string} */
+            protocol: "usenet" | "torrent";
+            host: string;
+            port: number;
+            use_tls: boolean;
+            url_base: string;
+            username: string;
+            secret_set: boolean;
+            category: string;
+            priority: number;
+            enabled: boolean;
+            remove_completed: boolean;
+            remove_failed: boolean;
+            watch_folder: string;
+            completed_folder: string;
+            on_demand: boolean;
+            seed_ratio?: number | null;
+            seed_minutes?: number | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        DownloadClientTestResult: {
+            ok: boolean;
+            version?: string;
+            output_dirs?: {
+                /** @description The folder as the client reports it. */
+                remote: string;
+                /** @description The folder as moss sees it */
+                local: string;
+                /** @description Whether moss can list the local folder. */
+                readable: boolean;
+            }[];
+            error?: components["schemas"]["TestProblem"];
+        };
+        DownloadItem: {
+            /** @description The SABnzbd job id or the torrent info hash. */
+            id: string;
+            title: string;
+            category: string;
+            /** @enum {string} */
+            status: "queued" | "paused" | "downloading" | "completed" | "failed" | "warning";
+            total_bytes: number | null;
+            remaining_bytes: number | null;
+            eta_seconds: number | null;
+            /** @description As the client sees it. */
+            output_path: string | null;
+            /** @description As moss sees it */
+            local_path: string | null;
+            message: string | null;
+            /** @description A completed torrent that is still seeding. */
+            seeding: boolean;
+        };
+        RemotePathMappingInput: {
+            /** @description The client's host as set on the client. */
+            host: string;
+            /** @description The folder as the client reports it. */
+            remote_path: string;
+            /** @description The same folder as moss sees it; absolute. */
+            local_path: string;
+        };
+        RemotePathMapping: {
+            id: string;
+            host: string;
+            remote_path: string;
+            local_path: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ReleaseSearchInput: {
+            /**
+             * @description `movie` and `episode` use the ids the indexer supports, else the title; `text` sends `title` as is.
+             * @enum {string}
+             */
+            kind: "movie" | "episode" | "text";
+            /** @description The quality profile that judges the releases. */
+            profile_id: string;
+            title?: string;
+            year?: number;
+            /** @description `tt0133093`. */
+            imdb_id?: string;
+            tmdb_id?: number;
+            tvdb_id?: number;
+            season?: number;
+            /** @description Needs `season`. */
+            episode?: number;
+            /** @description The runtime of the film or of one episode, for the size limits. */
+            runtime_minutes?: number;
+            /** @default false */
+            anime: boolean;
+        };
+        ReleaseSearchResult: {
+            indexers_asked: number;
+            releases: components["schemas"]["FoundRelease"][];
+            indexer_errors: {
+                indexer_id: string;
+                indexer_name: string;
+                /** @enum {string} */
+                code: "connect" | "auth" | "http" | "bad_answer" | "too_large" | "unsupported";
+                message: string;
+            }[];
+        };
+        FoundRelease: {
+            indexer_id: string;
+            indexer_name: string;
+            /** @enum {string} */
+            protocol: "usenet" | "torrent";
+            title: string;
+            guid: string;
+            download_url: string | null;
+            magnet_url: string | null;
+            info_url: string | null;
+            /** Format: date-time */
+            published: string | null;
+            /** @description Usenet only. */
+            age_minutes: number | null;
+            size: number | null;
+            grabs: number | null;
+            seeders: number | null;
+            peers: number | null;
+            info_hash: string | null;
+            categories: number[];
+            flags: string[];
+            /** @description The quality key read from the name. */
+            quality: string;
+            /** @description The custom format score under the profile. */
+            score: number;
+            accepted: boolean;
+            /** @description 1 is the best accepted release; null when refused. */
+            rank: number | null;
+            rejections: {
+                /** @description A decision engine code (`quality_not_allowed`, `blocklisted`, ...) or `not_enough_seeders`. */
+                code: string;
+                text: string;
+            }[];
+        };
+        GrabInput: {
+            indexer_id?: string;
+            title: string;
+            guid?: string;
+            /** @enum {string} */
+            protocol: "usenet" | "torrent";
+            /** @description http, https or magnet. Needed unless `magnet_url` is set. */
+            download_url?: string;
+            /** @description Torrents only. */
+            magnet_url?: string;
+            info_hash?: string;
+            size?: number;
+            quality?: string;
+            target?: components["schemas"]["GrabTarget"];
+        };
+        Grab: {
+            id: string;
+            /** @description Null once the client was deleted. */
+            client_id: string | null;
+            client_name: string;
+            /** @description The SABnzbd job id or the torrent info hash. */
+            client_item_id: string;
+            /** @enum {string} */
+            protocol: "usenet" | "torrent";
+            indexer_id: string | null;
+            release_title: string;
+            guid: string;
+            info_hash: string | null;
+            size: number | null;
+            quality: string | null;
+            target: components["schemas"]["GrabTarget"] | null;
+            /**
+             * @description `grabbed` sent; `downloading` in the client; `completed` finished
+             *     but not imported (`message` says why); `imported` in the library;
+             *     `failed` blocklisted; `lost` the client no longer has it. moss polls
+             *     the clients every minute.
+             * @enum {string}
+             */
+            state: "grabbed" | "downloading" | "completed" | "imported" | "failed" | "lost";
+            message: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        BlocklistEntry: {
+            id: string;
+            release_title: string;
+            info_hash: string | null;
+            /** @enum {string} */
+            protocol: "usenet" | "torrent";
+            indexer_id: string | null;
+            /** @description The grab that failed. */
+            grab_id: string | null;
+            reason: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        /**
+         * @description What a grab is for, so the finished download can be imported: a film
+         *     (`kind: movie`) or episodes of one season (`kind: episode`; no
+         *     `episodes` takes the whole season). Without a target the download is
+         *     left in the client and its grab stays `completed` with a message.
+         */
+        GrabTarget: {
+            /** @enum {string} */
+            kind: "movie" | "episode";
+            library_id: string;
+            title: string;
+            year?: number;
+            imdb_id?: string;
+            tmdb_id?: number;
+            /** @description Episodes only. */
+            tvdb_id?: number;
+            /** @description Episodes only; required for them. */
+            season?: number;
+            /** @description Episodes only. */
+            episodes?: {
+                number: number;
+                title?: string;
+            }[];
+        };
+        TitleRequestInput: {
+            /** @description The guide row of a film or a series. */
+            metadata_id: string;
+            /** @description The library the files go into. */
+            library_id: string;
+            /** @description Default the first quality profile by name. */
+            profile_id?: string;
+            /** @description Required for a series. */
+            season?: number;
+            /** @description Episode numbers in the season; empty asks for the whole season. */
+            episodes?: number[];
+        };
+        TitleRequest: {
+            id: string;
+            user_id: string;
+            metadata_id: string;
+            /** @enum {string} */
+            kind: "movie" | "episode";
+            library_id: string;
+            profile_id: string;
+            season: number | null;
+            episodes: number[];
+            /**
+             * @description `pending` waits for an administrator; `wanted` is searched (the
+             *     last search's outcome is in `reason`); `grabbed` has an open
+             *     download (`grab_id`); `available` was imported. A failed download
+             *     goes back to `wanted` and is searched again.
+             * @enum {string}
+             */
+            state: "pending" | "wanted" | "grabbed" | "available" | "declined" | "cancelled";
+            reason: string | null;
+            grab_id: string | null;
+            approved_by: string | null;
+            /** Format: date-time */
+            searched_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
         };
         QualityProfile: components["schemas"]["QualityProfileInput"] & {
             id: string;
@@ -5738,6 +6653,76 @@ export interface components {
         };
         /** @description Another profile has that name (`profile_name_taken`). */
         ProfileNameTaken: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Another indexer has that name (`indexer_name_taken`). */
+        IndexerNameTaken: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Another download client has that name (`download_client_name_taken`). */
+        DownloadClientNameTaken: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Another mapping has that host and remote folder (`path_mapping_taken`). */
+        PathMappingTaken: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The request is not in a state that allows this (`request_state`); `error.details.state` is its state. */
+        RequestState: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description No enabled download client takes the release's protocol (`no_download_client`). */
+        NoDownloadClient: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description The indexer link failed (`indexer_error`) or the download client
+         *     refused or failed (`download_client_error`); `error.details.reason`
+         *     says how.
+         */
+        GrabFailed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description The download client failed or could not be reached
+         *     (`download_client_error`); `error.details.reason` says how.
+         */
+        DownloadClientError: {
             headers: {
                 [name: string]: unknown;
             };
@@ -6743,6 +7728,853 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listIndexers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The indexers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Indexer"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createIndexer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndexerInput"];
+            };
+        };
+        responses: {
+            /** @description The new indexer. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Indexer"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["IndexerNameTaken"];
+        };
+    };
+    getIndexer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The indexer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Indexer"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    replaceIndexer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndexerInput"];
+            };
+        };
+        responses: {
+            /** @description The changed indexer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Indexer"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["IndexerNameTaken"];
+        };
+    };
+    deleteIndexer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    testIndexer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndexerInput"];
+            };
+        };
+        responses: {
+            /** @description The test result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexerTestResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listDownloadClients: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The download clients. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["DownloadClient"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createDownloadClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DownloadClientInput"];
+            };
+        };
+        responses: {
+            /** @description The new client. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadClient"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["DownloadClientNameTaken"];
+        };
+    };
+    getDownloadClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The client. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadClient"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    replaceDownloadClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DownloadClientInput"];
+            };
+        };
+        responses: {
+            /** @description The changed client. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadClient"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["DownloadClientNameTaken"];
+        };
+    };
+    deleteDownloadClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listDownloadClientItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The items. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["DownloadItem"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            502: components["responses"]["DownloadClientError"];
+        };
+    };
+    testDownloadClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DownloadClientInput"];
+            };
+        };
+        responses: {
+            /** @description The test result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadClientTestResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listRemotePathMappings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mappings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["RemotePathMapping"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createRemotePathMapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemotePathMappingInput"];
+            };
+        };
+        responses: {
+            /** @description The new mapping. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemotePathMapping"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["PathMappingTaken"];
+        };
+    };
+    replaceRemotePathMapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemotePathMappingInput"];
+            };
+        };
+        responses: {
+            /** @description The changed mapping. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemotePathMapping"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["PathMappingTaken"];
+        };
+    };
+    deleteRemotePathMapping: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    searchReleases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseSearchInput"];
+            };
+        };
+        responses: {
+            /** @description The releases and the indexers that failed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseSearchResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listGrabs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The grabs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Grab"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createGrab: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrabInput"];
+            };
+        };
+        responses: {
+            /** @description The grab. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Grab"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["NoDownloadClient"];
+            502: components["responses"]["GrabFailed"];
+        };
+    };
+    listBlocklist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["BlocklistEntry"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    deleteBlocklistEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed; the release may be grabbed again. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listRequests: {
+        parameters: {
+            query?: {
+                all?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requests. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["TitleRequest"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    createRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TitleRequestInput"];
+            };
+        };
+        responses: {
+            /** @description The request. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    getRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleRequest"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    cancelRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cancelled request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleRequest"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["RequestState"];
+        };
+    };
+    approveRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request after its search. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleRequest"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["RequestState"];
+        };
+    };
+    declineRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The declined request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["RequestState"];
+        };
+    };
+    searchRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request after its search. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleRequest"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["RequestState"];
+        };
+    };
+    getLibraryQualityProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The default. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        profile_id: string | null;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setLibraryQualityProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    profile_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The default. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        profile_id: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    clearLibraryQualityProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cleared. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
         };

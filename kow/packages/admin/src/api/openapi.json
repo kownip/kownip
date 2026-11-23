@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "kownip API",
-    "version": "0.40.0",
+    "version": "0.44.0",
     "summary": "HTTP API of the kownip media server.",
-    "description": "Hand-written contract for kownip. It documents what the code does today,\nplus operations marked `x-status: proposed` that are specified but not\nbuilt. A test (`internal/server/openapi_test.go`) fails when the registered\nroutes and this file disagree. See `docs/api.md`.\n\n**Surfaces.** Every operation carries the tag `admin`, `user`, or both.\n`admin` is for the admin portal. `user` is for the `nip-*`\nplayback clients. An operation tagged only `user` must never be needed by\nan admin tool, and a user token must never be accepted by an operation\ntagged only `admin`.\n\n**Auth.** Every operation needs a signed-in user (`bearerAuth` or\n`cookieAuth`) and answers 401 `unauthenticated` without one, except those\nmarked `security: []`: the health check, the server information\n(`/api/v1/server`), `login`, `logout`, the setup operations and the signed\n`/video/` link. `/metrics` keeps its own\n`adminToken`, which is not enforced yet. Operations tagged only `admin`\nalso need an administrator and answer 403 `forbidden` otherwise.\n\n**Conventions.** Everything under `/api/v1/` is JSON. Errors use the\n`Error` body; clients branch on `error.code`, never on `message`. Lists\nare `{\"items\": [...]}` and are `[]`, never `null`. Pagination is cursor\nbased. Ids are opaque UUID strings. Within v1 only additive changes are\nmade, except the ones the changelog below lists.\n\n**Changelog.**\n\n- 0.34.0: the job routes are served by the persistent task scheduler\n  (breaking inside v1; the admin portal is the only consumer of them). Jobs and their\n  logs now survive a restart, so the \"held in memory only\" rule and the\n  client rule to drop cached jobs when `server.started_at` changes are\n  gone. `Job` gains `priority`, `tasks` counters, `created_by` and\n  `warnings`. The start routes (`startScan`, `startMetadataRefresh`,\n  `reindexSearch`) answer 202 with the job plus `promoted`, and no longer\n  answer 409 `already_running`: a start while a job of the same kind and\n  key is active joins it and raises it. Scan `progress` is now the walk\n  (`phase`, `found`, `dir`); probing progress is the job's `tasks`\n  counters. Stored job log entries are kept by count and age (see the\n  jobs settings). New operations: `promoteJob`, `listJobTasks`, `getTask`,\n  `retryTask`, `getQueue`, `streamQueueLogs`, `refreshTitleMetadata` and\n  `listLibraryFiles`. `Library` gains `auto_metadata`. New settings:\n  the four task lane sizes, task aging, job and log retention, and the\n  TMDB rate, burst and share. `KOWNIP_JOBS_CONCURRENCY` and\n  `KOWNIP_JOBS_LOG_ENTRIES` are gone.\n\n**Root documents.** `/openapi.yaml` and `/openapi.json` serve this spec\nitself, the same content in two formats, at the root and not under\n`/api/v1/`. They are admin-only (`admin` tag): a signed-in administrator\nneeds one, and a non-administrator gets 403 `forbidden`. `info.version`\nin the served copy is the version of the running build.\n\n**Web app.** When `KOWNIP_SERVER_WEB_DIR` is set, `/app/` serves that directory\n(the web app bundle), `/` redirects to `/app/`, and `/admin` and `/admin/`\nredirect to `/app/#/admin/`. Those are browser pages, not operations, so\nthey are not listed here. Without `KOWNIP_SERVER_WEB_DIR` none of them exist.\n",
+    "description": "Hand-written contract for kownip. It documents what the code does today,\nplus operations marked `x-status: proposed` that are specified but not\nbuilt. A test (`internal/server/openapi_test.go`) fails when the registered\nroutes and this file disagree. See `docs/api.md`.\n\n**Surfaces.** Every operation carries the tag `admin`, `user`, or both.\n`admin` is for the admin portal. `user` is for the `nip-*`\nplayback clients. An operation tagged only `user` must never be needed by\nan admin tool, and a user token must never be accepted by an operation\ntagged only `admin`.\n\n**Auth.** Every operation needs a signed-in user (`bearerAuth` or\n`cookieAuth`) and answers 401 `unauthenticated` without one, except those\nmarked `security: []`: the health check, the server information\n(`/api/v1/server`), `login`, `logout`, the setup operations and the signed\n`/video/` link. `/metrics` keeps its own\n`adminToken`, which is not enforced yet. Operations tagged only `admin`\nalso need an administrator and answer 403 `forbidden` otherwise.\n\n**Conventions.** Everything under `/api/v1/` is JSON. Errors use the\n`Error` body; clients branch on `error.code`, never on `message`. The\ncodes are the `ErrorCode` enum. Every response except `/video/` media\ncarries an `X-Request-Id` header (`components.headers.XRequestId`), and\nan error body repeats it as `error.request_id`. A wrong method under\n`/api/` is a JSON 404 `not_found`, not a 405. Lists\nare `{\"items\": [...]}` and are `[]`, never `null`. Pagination is cursor\nbased. Ids are opaque UUID strings. Within v1 only additive changes are\nmade, except the ones the changelog below lists.\n\n**Changelog.**\n\n- 0.34.0: the job routes are served by the persistent task scheduler\n  (breaking inside v1; the admin portal is the only consumer of them). Jobs and their\n  logs now survive a restart, so the \"held in memory only\" rule and the\n  client rule to drop cached jobs when `server.started_at` changes are\n  gone. `Job` gains `priority`, `tasks` counters, `created_by` and\n  `warnings`. The start routes (`startScan`, `startMetadataRefresh`,\n  `reindexSearch`) answer 202 with the job plus `promoted`, and no longer\n  answer 409 `already_running`: a start while a job of the same kind and\n  key is active joins it and raises it. Scan `progress` is now the walk\n  (`phase`, `found`, `dir`); probing progress is the job's `tasks`\n  counters. Stored job log entries are kept by count and age (see the\n  jobs settings). New operations: `promoteJob`, `listJobTasks`, `getTask`,\n  `retryTask`, `getQueue`, `streamQueueLogs`, `refreshTitleMetadata` and\n  `listLibraryFiles`. `Library` gains `auto_metadata`. New settings:\n  the four task lane sizes, task aging, job and log retention, and the\n  TMDB rate, burst and share. `KOWNIP_JOBS_CONCURRENCY` and\n  `KOWNIP_JOBS_LOG_ENTRIES` are gone.\n\n**Root documents.** `/openapi.yaml` and `/openapi.json` serve this spec\nitself, the same content in two formats, at the root and not under\n`/api/v1/`. They are admin-only (`admin` tag): a signed-in administrator\nneeds one, and a non-administrator gets 403 `forbidden`. `info.version`\nin the served copy is the version of the running build.\n\n**Web app.** When `KOWNIP_SERVER_WEB_DIR` is set, `/app/` serves that directory\n(the web app bundle), `/` redirects to `/app/`, and `/admin` and `/admin/`\nredirect to `/app/#/admin/`. Those are browser pages, not operations, so\nthey are not listed here. Without `KOWNIP_SERVER_WEB_DIR` none of them exist.\n",
     "license": {
       "name": "Unlicensed (placeholder)"
     }
@@ -1605,6 +1605,1513 @@
         }
       }
     },
+    "/api/v1/admin/indexers": {
+      "get": {
+        "operationId": "listIndexers",
+        "summary": "Indexers",
+        "description": "Every Newznab and Torznab indexer, ordered by name. API keys are never shown.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The indexers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Indexer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createIndexer",
+        "summary": "Add an indexer",
+        "description": "A field that breaks a rule is `invalid_indexer` (`error.details.field`\nnames it); an unknown `kind` is `invalid_kind`. A name another indexer\nhas (ignoring case) is `indexer_name_taken`. Nothing is fetched: use\n`testIndexer` to check the feed.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new indexer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Indexer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/IndexerNameTaken"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/indexers/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getIndexer",
+        "summary": "An indexer",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The indexer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Indexer"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceIndexer",
+        "summary": "Replace an indexer",
+        "description": "Same checks as `createIndexer`. An `api_key` left out keeps the stored\nkey; an empty one clears it. A change of kind, base URL, API path or key\ndrops the stored caps.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The changed indexer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Indexer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/IndexerNameTaken"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteIndexer",
+        "summary": "Delete an indexer",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/indexer-tests": {
+      "post": {
+        "operationId": "testIndexer",
+        "summary": "Test an indexer",
+        "description": "Asks the indexer for its caps (`t=caps`). The body is an indexer,\nsaved or not; with `id`, a left-out `api_key` uses the saved key, and\ncaps read for the saved indexer as stored are kept on it. An indexer\nthat fails answers 200 with `ok: false`; only a bad body is a 4xx.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The test result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexerTestResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/download-clients": {
+      "get": {
+        "operationId": "listDownloadClients",
+        "summary": "Download clients",
+        "description": "Every download client, ordered by name. Secrets are never shown.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The download clients.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DownloadClient"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createDownloadClient",
+        "summary": "Add a download client",
+        "description": "A field that breaks a rule is `invalid_download_client`\n(`error.details.field` names it); an unknown `kind` is `invalid_kind`.\nA name another client has (ignoring case) is\n`download_client_name_taken`. Nothing is contacted: use\n`testDownloadClient`.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadClientInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new client.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadClient"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/DownloadClientNameTaken"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/download-clients/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getDownloadClient",
+        "summary": "A download client",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The client.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadClient"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceDownloadClient",
+        "summary": "Replace a download client",
+        "description": "Same checks as `createDownloadClient`. A `secret` left out keeps the\nstored one; an empty one clears it.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadClientInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The changed client.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadClient"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/DownloadClientNameTaken"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteDownloadClient",
+        "summary": "Delete a download client",
+        "description": "Removes the client from moss; nothing is removed from the client.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/download-clients/{id}/items": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "listDownloadClientItems",
+        "summary": "A download client's items",
+        "description": "The items in the client's category (queued, active and finished),\nread live from the client. A client that fails is `download_client_error`\n(502) with `error.details.reason` one of `connect`, `auth`, `http`,\n`bad_answer`, `refused`.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The items.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DownloadItem"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "502": {
+            "$ref": "#/components/responses/DownloadClientError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/download-client-tests": {
+      "post": {
+        "operationId": "testDownloadClient",
+        "summary": "Test a download client",
+        "description": "Signs in, reads the version and the folders finished downloads land\nin, maps each through the remote path mappings and checks that moss\ncan read it. A qBittorrent client gets moss's category if it lacks\nit. With `id`, a left-out `secret` uses the saved one. A client that\nfails answers 200 with `ok: false`; only a bad body is a 4xx.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadClientInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The test result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadClientTestResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/remote-path-mappings": {
+      "get": {
+        "operationId": "listRemotePathMappings",
+        "summary": "Remote path mappings",
+        "description": "Every mapping, ordered by host and remote folder.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The mappings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RemotePathMapping"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createRemotePathMapping",
+        "summary": "Add a remote path mapping",
+        "description": "A field that breaks a rule is `invalid_path_mapping`\n(`error.details.field` names it). A mapping for the same host (ignoring\ncase) and remote folder (ignoring a trailing separator) is\n`path_mapping_taken`.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemotePathMappingInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new mapping.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemotePathMapping"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/PathMappingTaken"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/remote-path-mappings/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "put": {
+        "operationId": "replaceRemotePathMapping",
+        "summary": "Replace a remote path mapping",
+        "description": "Same checks as `createRemotePathMapping`.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemotePathMappingInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The changed mapping.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemotePathMapping"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/PathMappingTaken"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteRemotePathMapping",
+        "summary": "Delete a remote path mapping",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/release-searches": {
+      "post": {
+        "operationId": "searchReleases",
+        "summary": "Search the indexers for releases",
+        "description": "Sends the query to every indexer enabled for interactive search at\nonce, judges each release with the quality profile, the custom formats\nand the size limits, and ranks the accepted ones. Accepted releases come\nfirst, best first; refused ones follow with every reason. A Torznab\nrelease under the indexer's minimum seeders is refused with\n`not_enough_seeders`. Indexers that fail are listed in\n`indexer_errors`; the search still answers 200. A bad body is\n`invalid_query` or `invalid_kind` (`error.details.field` names the\nfield); an unknown `profile_id` is `not_found`.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseSearchInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The releases and the indexers that failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseSearchResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/grabs": {
+      "get": {
+        "operationId": "listGrabs",
+        "summary": "Grabs",
+        "description": "The newest 200 releases sent to a download client, newest first.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The grabs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Grab"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createGrab",
+        "summary": "Send a release to a download client",
+        "description": "Sends a release (as `searchReleases` listed it) to the enabled client\nof its protocol with the lowest priority number. moss fetches the\n`.nzb` or `.torrent` itself and uploads it; a link that redirects to a\nmagnet link is sent as that link. A bad body is `invalid_grab`; no\nenabled client for the protocol is `no_download_client` (409); a link\nthat fails is `indexer_error` (502); a client that refuses or fails is\n`download_client_error` (502).\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrabInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The grab.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Grab"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/NoDownloadClient"
+          },
+          "502": {
+            "$ref": "#/components/responses/GrabFailed"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/blocklist": {
+      "get": {
+        "operationId": "listBlocklist",
+        "summary": "The blocklist",
+        "description": "Releases that failed and are refused by every search, newest first. A\ntorrent is matched by info hash when it has one, anything else by name.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The entries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/BlocklistEntry"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/blocklist/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "delete": {
+        "operationId": "deleteBlocklistEntry",
+        "summary": "Remove a blocklist entry",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed; the release may be grabbed again."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/requests": {
+      "post": {
+        "operationId": "createRequest",
+        "summary": "Ask for a film or episodes",
+        "description": "Asks for a film (`metadata_id` of a film) or for episodes of one season\nof a series (`metadata_id` of a series, `season`, and `episodes`; no\n`episodes` asks for the whole season). An administrator's request is\napproved at once and searched before this answers (`state` is then\n`grabbed` or `wanted` with a `reason`); another user's waits as\n`pending` unless the setting \"Requests need approval\" is off.\n`profile_id` defaults to the library's default profile, else the first\nquality profile by name. A bad body or unknown title, library or profile is\n`invalid_request` (`error.details.field` names it).\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TitleRequestInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      },
+      "get": {
+        "operationId": "listRequests",
+        "summary": "My requests",
+        "description": "The caller's requests, newest first. An administrator may pass `all=true` for everyone's.",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "all",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TitleRequest"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/v1/requests/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getRequest",
+        "summary": "A request",
+        "description": "A user sees only their own requests; others are `not_found`.",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "cancelRequest",
+        "summary": "Cancel a request",
+        "description": "Cancels an open request (`pending`, `wanted` or `grabbed`). An open\ndownload is left in its client. A closed request is `request_state`.\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The cancelled request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestState"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/requests/{id}/approve": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "approveRequest",
+        "summary": "Approve a pending request",
+        "description": "Approves and searches it at once. A request that is not `pending` is `request_state`.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request after its search.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestState"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/requests/{id}/decline": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "declineRequest",
+        "summary": "Decline a pending request",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The declined request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestState"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/requests/{id}/search": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "searchRequest",
+        "summary": "Search a wanted request now",
+        "description": "Searches the indexers enabled for automatic search and grabs the best\naccepted release. A request that is not `wanted` is `request_state`.\nWanted requests are also searched by a sweep every 6 hours.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request after its search.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestState"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/libraries/{id}/quality-profile": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getLibraryQualityProfile",
+        "summary": "A library's default quality profile",
+        "description": "The profile a request for this library uses when it names none; null when none is set (the first profile by name is used then).",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The default.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "profile_id"
+                  ],
+                  "properties": {
+                    "profile_id": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setLibraryQualityProfile",
+        "summary": "Set a library's default quality profile",
+        "description": "An unknown library or profile is `not_found`.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "profile_id"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "profile_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The default.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "profile_id"
+                  ],
+                  "properties": {
+                    "profile_id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "clearLibraryQualityProfile",
+        "summary": "Clear a library's default quality profile",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cleared."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/api/v1/admin/transcode/hardware": {
       "get": {
         "operationId": "getTranscodeHardware",
@@ -1712,6 +3219,759 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/logs": {
+      "get": {
+        "operationId": "listLogs",
+        "summary": "Read the stored server log",
+        "description": "Rows of the stored log (`logs.db`), newest first. Secrets were\nscrubbed before the rows were stored. Filters combine with AND.\nPass `next_cursor` back as `cursor` for the next page; it is null on\nthe last page. A text search (`q`) needs `from`, because it scans\nrows; `%` and `_` in it are literal.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "level",
+            "in": "query",
+            "description": "Rows at this level or above.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "trace",
+                "debug",
+                "info",
+                "warn",
+                "error"
+              ]
+            }
+          },
+          {
+            "name": "priority",
+            "in": "query",
+            "description": "Rows with exactly this priority.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "low",
+                "normal",
+                "high"
+              ]
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Rows at or after this RFC 3339 time.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Rows before this RFC 3339 time.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "query",
+            "description": "Rows of one request (the `X-Request-Id` the server sent).",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "job",
+            "in": "query",
+            "description": "Rows of one job.",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "task",
+            "in": "query",
+            "description": "Rows of one task.",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Text in the message or the fields. Needs `from`.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the previous page.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Rows per page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A filter is invalid: `invalid_level`, `invalid_priority`,\n`invalid_time` (a bad time, or `q` without `from`), `invalid_id`,\n`invalid_query` (`q` too long), `invalid_cursor` or `invalid_limit`.\n`error.details` is a `ValidationDetails`.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/logs/status": {
+      "get": {
+        "operationId": "getLogStatus",
+        "summary": "The stored log's size, retention and counters",
+        "description": "What the Logs settings show: the used size of `logs.db`, the size cap,\nthe age kept per priority, the rows lost to a full queue or the\npurge since the process started, the last purge, and the end of the\ndebug logging window while it is on. Change the retention through\n`patchConfig` (`KOWNIP_LOGS_*`).\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/logs/files": {
+      "get": {
+        "operationId": "listLogFiles",
+        "summary": "List the text log files",
+        "description": "`moss.log` and its rotated files (`moss.log.1` and on), newest first.\nThey hold the same scrubbed lines as the stored log and also work when\n`logs.db` cannot be read.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The files.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogFileList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/logs/files/{name}": {
+      "get": {
+        "operationId": "getLogFile",
+        "summary": "Read one text log file",
+        "description": "The file as `text/plain`. `name` must be one of the names\n`listLogFiles` returns; any other name is `404 not_found`\n(`details.resource = \"log_file\"`).\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tail",
+            "in": "query",
+            "description": "Only the last lines of the file.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "description": "`1` adds `Content-Disposition: attachment`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file text.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`tail` is out of range (`invalid_limit`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/diagnostics/report": {
+      "get": {
+        "operationId": "getDiagnosticsReport",
+        "summary": "Build a troubleshooting report",
+        "description": "One text report about a request, a job, or both: a summary, the\nstored log rows of the request, the job's facts and stored job log\n(with a note when earlier lines were trimmed), the stored log rows\nof the job, the end of `moss.log`, and system facts (version, OS,\ndatabase, uptime, retention, counters, and settings changed from\nthe default, with secrets shown only as set or not set).\n\nWith only `request_id`, the job the request started is found\nthrough the job's stored request id. Every part is scrubbed again\nand the home folder is shown as `~`. Log text sits in fenced blocks.\n\nThe JSON answer carries the sections and the whole `text`. With\n`download=1` the answer is the text as a `text/plain` attachment.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "job",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "description": "`1` returns the text as an attachment.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticsReport"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Neither `request_id` nor `job` was passed (`invalid_report`), or\none is not a valid id (`invalid_id`).\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "`job` names no job (`not_found`, `details.resource = \"job\"`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/issues": {
+      "post": {
+        "operationId": "sendIssue",
+        "summary": "Send an error to the admin",
+        "description": "Any signed-in user sends an error they met to the admin as an issue.\nThe server builds the troubleshooting report itself (the same text as\n`getDiagnosticsReport`, scrubbed, with a \"Sent by\" section first) and\nkeeps it as a snapshot, so the issue outlives the stored log.\n\n`request_id` is the `X-Request-Id` moss sent with the failed\nresponse. A user may send only for a request they made; an admin may\nsend for any request. `client` is shown to the admin and never\ntrusted.\n\nA second send for the same request while its issue is open updates\nthat issue (the note is added) and answers 200 with\n`updated: true`. Each user may send 10 issues per hour. At most 500\nissues are kept; when the list is full, the oldest resolved issues\nmake room, and with none resolved the send is refused\n(`429 issues_full`).\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueSend"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The open issue for the same request was updated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueSent"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "A new issue.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueSent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_json`, `invalid_id` (`request_id` missing or not a valid\nid), `invalid_note` (over 1000 characters) or `invalid_client` (a\n`client` field over 300 characters). `error.details` is a\n`ValidationDetails`.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "description": "No stored request with this id was made by the user\n(`not_found`, `details.resource = \"request\"`).\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited` with `Retry-After` (10 sends per hour), or\n`issues_full` (an admin must resolve or delete issues first).\n",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/issues": {
+      "get": {
+        "operationId": "listIssues",
+        "summary": "List issues",
+        "description": "Issues users sent, newest first, without their reports. Pass\n`next_cursor` back as `cursor` for the next page.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "resolved",
+                "all"
+              ],
+              "default": "open"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_state`, `invalid_cursor` or `invalid_limit`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/issues/summary": {
+      "get": {
+        "operationId": "getIssueSummary",
+        "summary": "Count issues, for the portal badge",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The counts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "open",
+                    "total"
+                  ],
+                  "properties": {
+                    "open": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/issues/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getIssue",
+        "summary": "Read one issue with its report",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The issue.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Issue"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "patchIssue",
+        "summary": "Resolve or reopen an issue",
+        "description": "Resolved issues are deleted 30 days after they were resolved.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "resolved"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The issue after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Issue"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_json` or `invalid_state`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteIssue",
+        "summary": "Delete an issue",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         }
       }
@@ -4706,6 +6966,423 @@
         }
       }
     },
+    "/api/v1/lounges": {
+      "post": {
+        "operationId": "createLounge",
+        "summary": "Create a Lounge Room",
+        "description": "Creates a room that plays `item_id` and makes the caller its host. A\nuser is in at most one room at a time. Without `name` the server picks\none. `file_id` picks a file the way `startPlayback` does.\nThe caller needs access to the item, the same rule as `startPlayback`.\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoungeCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The room.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoungeCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "description": "The item does not exist or the caller cannot see it (`not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The caller is already in a room (`user_in_room`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The item has no playable file (`no_file`) or the name is not\nallowed (`bad_name`: empty, over 40 characters or with control\ncharacters).\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listLounges",
+        "summary": "List the rooms the caller may join",
+        "description": "A room is listed only to a user who can see its item. `join` says how\nthe entry appears to the caller: `open`, `invited` (a closed or hidden\nroom the caller is invited to or is a member of) or `locked` (closed,\nneeds the code). `item` is present only for `open` and `invited`\nentries. Hidden rooms are listed only to members and invitees. Order:\n`invited`, `open`, `locked`, then by name.\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rooms.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/LoungeListEntry"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/v1/lounges/current": {
+      "get": {
+        "operationId": "getCurrentLounge",
+        "summary": "The caller's room",
+        "description": "The room the caller is a member of, so a client can open it again on\nstart-up.\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The room.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoungeCurrent"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "description": "The caller is in no room (`not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/lounges/by-code/{code}": {
+      "get": {
+        "operationId": "getLoungeByCode",
+        "summary": "Preview a room by its join code",
+        "description": "For a join page. The code is read without regard to case, dashes or\nspaces. Knowing the code allows the title. An unknown code and an ended\nroom answer the same 404. Wrong codes are limited to 5 per minute per\nuser.\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The preview.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoungePreview"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "description": "No room has this code (`not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong codes (`rate_limited`).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/lounges/{id}/invitable": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "listLoungeInvitable",
+        "summary": "Users a host can invite to the room",
+        "description": "Every enabled user on the server who is not a member of the room and\nis not the caller, sorted by name. `own_access` says whether the user\ncan see the room's current item through their own grants. Only a\nhost-like member answers (the host, or a device of the acting host);\nany other caller, a missing room and an ended room get the same 404.\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The users.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/LoungeInvitable"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "description": "No such room, or the caller is not a host of it (`not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/lounges/{id}/ws": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "connectLounge",
+        "summary": "The room socket (WebSocket)",
+        "description": "Upgrades to a WebSocket. Optional query `code` is the join code.\nBefore the upgrade: a request with an `Origin` header must carry the\nhost and port of the request's own `Host` (case-insensitive, scheme\nignored, default ports 80 and 443 ignored), else 403\n`forbidden_origin`; a client without `Origin` (not a browser) is allowed.\nAn unknown room is 404 and a wrong `code` counts toward the 5 per\nminute limit of `getLoungeByCode` (429 `rate_limited`).\n\nFrames are JSON text, `{\"t\": \"<type>\", ...}`, snake_case keys. Times\nare epoch milliseconds of the server clock, positions are\nmilliseconds, `c0` is echoed untouched. The first client frame must\nbe `hello` within 10 s, else `error {code: \"bad_hello\"}` and close. The\nmember id is `{user_id}:{device_id}`.\n\nClient to server: `hello {device_id, caps:{rate}, engine}`,\n`ping {c0}`, `play {seen_rev}`, `pause {seen_rev}`,\n`seek {position_ms}`, `ready {rev, position_ms}`,\n`buffering {position_ms}`, `buffered {position_ms}`,\n`in_sync {position_ms, at}`, `restarting {}`, `cant_play {reason}`,\n`rejoin_gate {}`, `report {position_ms, at}`, `wait_for {member}`,\n`resume_now {}`, `next_now {}`, `cancel_next {}`,\n`next_decision {choice: share|without|stop}`, `share {user_ids}`,\n`share_decision {user_id, allow}`, `invite {user_ids}`,\n`uninvite {user_id}`, `kick {member}`, `transfer {member}`,\n`transfer_acting {member}`, `leave {}`,\n`set_settings {name?, control?, stall_policy?, auto_next?, access?,\nmax_members?, gate_timeout_ms?}`.\n\nServer to client: `welcome {member_id, server_now, room}` (first frame\nof a joined socket), `pong {c0, s1, s2}` (`s1` when the ping arrived,\n`s2` when the pong left), `state {room}` after every revision,\n`members {members}`, `resync {}`, `error {code}`,\n`join_prompt {members}`, `share_prompt {kind: join|next, users:\n[{user_id, name}], item_id, shareable}`, `pending {reason: \"approval\"}`,\n`removed {reason}`, `ended {reason}`. `room` is `LoungeRoom` and each\nmember is `LoungeMember`.\n\nA user without access who joins with a valid code gets `pending` and\nwaits for the host (`share_decision`); then `welcome`, or\n`error {code: \"need_share\"}` and a close. Join errors are\n`error {code}` then a close: `need_code`, `need_share`, `full`,\n`refused`, `bad_hello`, `rate_limited`. A frame that does not parse or\nis unknown gets `error {code: \"bad_message\"}` and the socket stays\nopen. `removed` and `ended` are followed by a close.\n\nLimits: text frames only (a binary frame closes with 1003), 4 KiB\nper message (more closes with 1009), 20 messages per second (more\nsends `error {code: \"rate_limited\"}` and closes with 1008). The server\nsends a WebSocket Ping frame every 20 s and closes a connection that\nhas been silent for 45 s. When the socket closes the member goes\noffline but stays in the room.\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "description": "The join code, for a closed or hidden room.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switching to the WebSocket protocol."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "The `Origin` is not the server's own (`forbidden_origin`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown room (`not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong codes (`rate_limited`).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/lounges": {
+      "get": {
+        "operationId": "listAdminLounges",
+        "summary": "Every Lounge Room",
+        "description": "Every room, hidden ones included, with its code and members.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rooms.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/LoungeAdminEntry"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/api/v1/admin/search": {
       "get": {
         "operationId": "adminSearch",
@@ -6686,6 +9363,15 @@
         }
       }
     },
+    "headers": {
+      "XRequestId": {
+        "description": "The id the server gave this request. Every response carries it except\n`/video/` media. The server makes its own id: an `X-Request-Id` the\nclient sends is never used as the id (it is only logged as\n`client_request_id`).\n",
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        }
+      }
+    },
     "responses": {
       "BadRequest": {
         "description": "The request is invalid. Codes seen: `invalid_json`, `invalid_username`, `invalid_password`, `invalid_limit`,\n`invalid_cursor`, `invalid_query`, `invalid_query_string`, and the\nfield codes of the operation (`invalid_name`, `invalid_kind`, ...).\n",
@@ -6749,6 +9435,76 @@
       },
       "ProfileNameTaken": {
         "description": "Another profile has that name (`profile_name_taken`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "IndexerNameTaken": {
+        "description": "Another indexer has that name (`indexer_name_taken`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "DownloadClientNameTaken": {
+        "description": "Another download client has that name (`download_client_name_taken`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "PathMappingTaken": {
+        "description": "Another mapping has that host and remote folder (`path_mapping_taken`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "RequestState": {
+        "description": "The request is not in a state that allows this (`request_state`); `error.details.state` is its state.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NoDownloadClient": {
+        "description": "No enabled download client takes the release's protocol (`no_download_client`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "GrabFailed": {
+        "description": "The indexer link failed (`indexer_error`) or the download client\nrefused or failed (`download_client_error`); `error.details.reason`\nsays how.\n",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "DownloadClientError": {
+        "description": "The download client failed or could not be reached\n(`download_client_error`); `error.details.reason` says how.\n",
         "content": {
           "application/json": {
             "schema": {
@@ -6872,6 +9628,440 @@
       }
     },
     "schemas": {
+      "IssueSend": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "client": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "What the browser says about itself. Shown only.",
+            "properties": {
+              "build": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "route": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "user_agent": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "message": {
+                "type": "string",
+                "maxLength": 300,
+                "description": "The error message kow showed."
+              }
+            }
+          }
+        }
+      },
+      "IssueSent": {
+        "type": "object",
+        "required": [
+          "id",
+          "updated"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "updated": {
+            "type": "boolean",
+            "description": "True when the open issue for the same request was updated."
+          }
+        }
+      },
+      "Issue": {
+        "type": "object",
+        "required": [
+          "id",
+          "created_at",
+          "updated_at",
+          "reporter_id",
+          "reporter_name",
+          "request_id",
+          "job_id",
+          "code",
+          "status",
+          "title",
+          "note",
+          "resolved_at",
+          "resolved_by"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reporter_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "Null once the user is deleted."
+          },
+          "reporter_name": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "job_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "code": {
+            "type": "string",
+            "description": "The error code of the request",
+            "or `unknown`.": null
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "resolved"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "report": {
+            "type": "string",
+            "description": "The report snapshot. Left out of the list."
+          },
+          "resolved_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "resolved_by": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "IssuePage": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "LogRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "time",
+          "level",
+          "priority",
+          "target",
+          "message"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "trace",
+              "debug",
+              "info",
+              "warn",
+              "error"
+            ]
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ],
+            "description": "Retention deletes low rows first and high rows last."
+          },
+          "target": {
+            "type": "string",
+            "description": "The source module."
+          },
+          "message": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The other fields of the event, as text."
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "client_request_id": {
+            "type": "string",
+            "description": "The `X-Request-Id` the client sent. Never trusted as the id."
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          }
+        }
+      },
+      "LogPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LogRow"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "LogStatus": {
+        "type": "object",
+        "required": [
+          "stored",
+          "file",
+          "used_bytes",
+          "max_bytes",
+          "max_age_seconds",
+          "dropped",
+          "purged",
+          "last_purge",
+          "debug_until"
+        ],
+        "properties": {
+          "stored": {
+            "type": "boolean",
+            "description": "Whether the stored log is on."
+          },
+          "file": {
+            "type": "boolean",
+            "description": "Whether the text log file is on."
+          },
+          "used_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "max_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "max_age_seconds": {
+            "type": "object",
+            "required": [
+              "low",
+              "normal",
+              "high"
+            ],
+            "properties": {
+              "low": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "normal": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "high": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          "dropped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rows lost to a full queue since the process started."
+          },
+          "purged": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rows deleted by the purge since the process started."
+          },
+          "last_purge": {
+            "type": "object",
+            "nullable": true,
+            "required": [
+              "at",
+              "by_age",
+              "by_size",
+              "used_bytes"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by_age": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "by_size": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "used_bytes": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          "debug_until": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "The end of the debug logging window; null when it is off."
+          }
+        }
+      },
+      "LogFileList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "size",
+                "modified"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "modified": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          }
+        }
+      },
+      "DiagnosticsReport": {
+        "type": "object",
+        "required": [
+          "generated_at",
+          "sections",
+          "text"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string"
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "title",
+                "body"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "`sender` is only in an issue's report.",
+                  "enum": [
+                    "sender",
+                    "summary",
+                    "request_log",
+                    "job",
+                    "job_log",
+                    "job_app_log",
+                    "file_tail",
+                    "system"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "body": {
+                  "type": "string",
+                  "description": "Scrubbed text."
+                },
+                "note": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "text": {
+            "type": "string",
+            "description": "The whole report as Markdown, the same text `download=1` returns."
+          }
+        }
+      },
       "LibraryFilesDeleted": {
         "type": "object",
         "required": [
@@ -6935,8 +10125,450 @@
           }
         }
       },
+      "LoungeCreate": {
+        "type": "object",
+        "required": [
+          "item_id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "item_id": {
+            "type": "string"
+          },
+          "file_id": {
+            "type": "string",
+            "description": "A file of the item; the default file when omitted."
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 40 characters after trimming; generated when omitted."
+          }
+        }
+      },
+      "LoungeCreated": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "description": "The join code."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "LoungeUserRef": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "LoungeItemRef": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "description": "For an episode, the series, the episode code and its title."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "movie",
+              "episode"
+            ]
+          }
+        }
+      },
+      "LoungeListEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "host",
+          "member_count",
+          "join",
+          "full"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "host": {
+            "$ref": "#/components/schemas/LoungeUserRef"
+          },
+          "member_count": {
+            "type": "integer"
+          },
+          "join": {
+            "type": "string",
+            "enum": [
+              "open",
+              "invited",
+              "locked"
+            ]
+          },
+          "full": {
+            "type": "boolean",
+            "description": "The room has reached `max_members`."
+          },
+          "item": {
+            "$ref": "#/components/schemas/LoungeItemRef",
+            "description": "Present for `open` and `invited` entries only."
+          }
+        }
+      },
+      "LoungePreview": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "host",
+          "member_count",
+          "item"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "host": {
+            "$ref": "#/components/schemas/LoungeUserRef"
+          },
+          "member_count": {
+            "type": "integer"
+          },
+          "item": {
+            "$ref": "#/components/schemas/LoungeItemRef"
+          }
+        }
+      },
+      "LoungeCurrent": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "item"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "item": {
+            "$ref": "#/components/schemas/LoungeItemRef"
+          }
+        }
+      },
+      "LoungeInvitable": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "own_access"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "own_access": {
+            "type": "boolean",
+            "description": "The user can see the room's current item through their own grants."
+          }
+        }
+      },
+      "LoungeAdminEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "code",
+          "host",
+          "item_id",
+          "access",
+          "phase",
+          "members"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "host": {
+            "$ref": "#/components/schemas/LoungeUserRef"
+          },
+          "item_id": {
+            "type": "string"
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed",
+              "hidden"
+            ]
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "paused",
+              "playing",
+              "waiting",
+              "ended"
+            ]
+          },
+          "members": {
+            "type": "array",
+            "description": "One entry per user; `connected` when any device is.",
+            "items": {
+              "type": "object",
+              "required": [
+                "user_id",
+                "name",
+                "connected"
+              ],
+              "properties": {
+                "user_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "connected": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "LoungeSettings": {
+        "type": "object",
+        "required": [
+          "name",
+          "control",
+          "stall_policy",
+          "auto_next",
+          "access",
+          "max_members",
+          "gate_timeout_ms"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "control": {
+            "type": "string",
+            "enum": [
+              "everyone",
+              "host"
+            ]
+          },
+          "stall_policy": {
+            "type": "string",
+            "enum": [
+              "pause_once",
+              "never",
+              "always"
+            ]
+          },
+          "auto_next": {
+            "type": "boolean"
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed",
+              "hidden"
+            ]
+          },
+          "max_members": {
+            "type": "integer"
+          },
+          "gate_timeout_ms": {
+            "type": "integer"
+          }
+        }
+      },
+      "LoungeRoom": {
+        "description": "The room state of a `welcome` or `state` frame.",
+        "type": "object",
+        "required": [
+          "rev",
+          "name",
+          "item_id",
+          "file_id",
+          "phase",
+          "position_ms",
+          "anchor",
+          "settings",
+          "host",
+          "waiting_on"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "item_id": {
+            "type": "string"
+          },
+          "file_id": {
+            "type": "string"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "paused",
+              "playing",
+              "waiting",
+              "ended"
+            ]
+          },
+          "resume": {
+            "type": "boolean",
+            "description": "While `waiting`, whether play follows the gate."
+          },
+          "deadline": {
+            "type": "integer",
+            "description": "While `waiting`, when the gate gives up (epoch ms)."
+          },
+          "position_ms": {
+            "type": "integer"
+          },
+          "anchor": {
+            "type": "integer",
+            "description": "The server time (epoch ms) `position_ms` applies to."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/LoungeSettings"
+          },
+          "host": {
+            "type": "string",
+            "description": "The host's user id."
+          },
+          "acting_host": {
+            "type": "string",
+            "description": "The member id acting as host while the host is away."
+          },
+          "waiting_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "changed_by": {
+            "type": "string",
+            "description": "The member id whose command (play, pause, seek, next_now, cancel_next, resume_now, wait_for) made the last playback change. Absent when the room changed on its own (a gate pass, a stall, the item ending, the up-next switch)."
+          },
+          "up_next": {
+            "type": "object",
+            "required": [
+              "item_id"
+            ],
+            "properties": {
+              "item_id": {
+                "type": "string"
+              },
+              "at": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "LoungeMember": {
+        "description": "One device of a `members` frame.",
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "name",
+          "connected",
+          "gate",
+          "stalled",
+          "own_access"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "gate": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "joining",
+              "catch_up"
+            ]
+          },
+          "stalled": {
+            "type": "boolean"
+          },
+          "own_access": {
+            "type": "boolean"
+          },
+          "cant_play": {
+            "type": "string"
+          }
+        }
+      },
       "Error": {
-        "description": "Every non-2xx JSON response. Internal errors are `internal` with a\ngeneric message; details stay in the server log.\n",
+        "description": "Every non-2xx JSON response. Internal errors are `internal` with a\ngeneric message; details stay in the server log, found by\n`request_id`.\n",
         "type": "object",
         "required": [
           "error"
@@ -6950,7 +10582,7 @@
             ],
             "properties": {
               "code": {
-                "type": "string",
+                "$ref": "#/components/schemas/ErrorCode",
                 "description": "Stable and machine-readable. Branch on this."
               },
               "message": {
@@ -6958,11 +10590,198 @@
                 "description": "For people. Not stable."
               },
               "details": {
-                "description": "Extra body for some codes, such as the running job."
+                "description": "Extra body for some codes, such as the running job. For\n`not_found` it names the missing resource:\n`{\"resource\": \"library\", \"id\": \"...\"}`. A path no route serves\nis `{\"resource\": \"endpoint\"}` with no `id`.\n\nA 400 that names one field is a `ValidationDetails`, for\nexample `{\"field\": \"limit\", \"expected\": \"integer\",\n\"got_kind\": \"out_of_range\", \"min\": 1, \"max\": 200}`. This\ncovers `invalid_json`, `empty_patch`, `not_a_directory` and\nevery `invalid_*` code except these, which keep their own\nshape: `invalid_setting` (`key` or `keys`), `invalid_value`\n(`key`, `reason`), `invalid_profile` (`reason`, `quality`) and\n`invalid_format` (`reason`, `condition`). `invalid_query_string`\nhas no `details`.\n"
+              },
+              "request_id": {
+                "type": "string",
+                "description": "The id the server gave this request, the same as the\n`X-Request-Id` response header. Quote it when reporting a\nproblem. Present on errors written while serving a request;\ndo not assume it is always there.\n"
               }
             }
           }
         }
+      },
+      "ValidationDetails": {
+        "description": "The `details` of a 400 that names one field. The bad value is never\nsent back. `min` and `max` bound the value of an `integer` or `year`,\nthe length of a `string`, and the item count of a `list`.\n",
+        "type": "object",
+        "required": [
+          "field",
+          "expected",
+          "got_kind"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "The field, query parameter or header, such as `limit` or\n`root_path`. `body` means the whole JSON body. A nested field is\ndotted (`value.version`). An unknown JSON field is named as sent,\ncut to 64 characters.\n"
+          },
+          "expected": {
+            "type": "string",
+            "enum": [
+              "string",
+              "integer",
+              "year",
+              "duration",
+              "time",
+              "cursor",
+              "absolute_path",
+              "directory",
+              "one_of",
+              "list",
+              "object",
+              "path_id"
+            ],
+            "description": "The kind of value the field takes. `one_of` lists the values in\n`allowed`. `path_id` is the id in the request path.\n"
+          },
+          "got_kind": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "too_long",
+              "out_of_range",
+              "not_a_number",
+              "malformed",
+              "unknown",
+              "mismatch",
+              "invalid"
+            ],
+            "description": "What was wrong. `missing`: not sent, empty or blank. `too_long`:\nlonger, or with more items, than `max`. `out_of_range`: a number\noutside `min` and `max`. `not_a_number`: not a whole number.\n`malformed`: could not be decoded. `unknown`: not in `allowed`, or\na field the server does not know. `mismatch`: differs from the\npath. `invalid`: breaks another rule; `message` says which.\n"
+          },
+          "min": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "max": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "allowed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The values the field takes, for `one_of`."
+          }
+        }
+      },
+      "ErrorCode": {
+        "type": "string",
+        "description": "Every `error.code` the server sends, with the status it comes with.\nGenerated from `src/platform/api/codes.rs`.\n\n- `empty_patch` (400): The patch sets no field.\n- `invalid_access` (400): A replace request left out a required list.\n- `invalid_after` (400): The `after` value is not a non-negative integer.\n- `invalid_client` (400): A field of the client info is too long.\n- `invalid_client_name` (400): The client name is too long.\n- `invalid_collection_id` (400): The collection filter is too long.\n- `invalid_cursor` (400): The pagination cursor is malformed.\n- `invalid_download_client` (400): The download client settings are invalid.\n- `invalid_format` (400): The custom format is invalid.\n- `invalid_genre` (400): The genre filter is too long.\n- `invalid_grab` (400): The release to grab is invalid.\n- `invalid_id` (400): The id in the body does not match the path.\n- `invalid_indexer` (400): The indexer settings are invalid.\n- `invalid_items` (400): The import holds too few or too many folders.\n- `invalid_json` (400): The JSON body is malformed or has unknown fields.\n- `invalid_kind` (400): The kind is not one of the allowed values.\n- `invalid_last_event_id` (400): Last-Event-ID is not a non-negative integer.\n- `invalid_level` (400): The log level is not one of the allowed values.\n- `invalid_library_id` (400): The library filter is invalid.\n- `invalid_limit` (400): The page size is out of range.\n- `invalid_min_items` (400): min_items is out of range.\n- `invalid_name` (400): The name is empty or too long.\n- `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.\n- `invalid_note` (400): The note is too long.\n- `invalid_password` (400): The new password does not meet the rules.\n- `invalid_path` (400): The path is missing or invalid.\n- `invalid_path_mapping` (400): The remote path mapping is invalid.\n- `invalid_position` (400): The position is out of range.\n- `invalid_preference` (400): The preference value is invalid.\n- `invalid_preferences` (400): The preferences document is invalid.\n- `invalid_priority` (400): The priority is not one of the allowed values.\n- `invalid_profile` (400): The quality profile is invalid.\n- `invalid_quality` (400): The quality definition is invalid.\n- `invalid_query` (400): The search query is invalid.\n- `invalid_query_string` (400): The query string is malformed.\n- `invalid_release_name` (400): The release name is empty or too long.\n- `invalid_report` (400): The report names neither a request nor a job.\n- `invalid_request` (400): The request for a title is invalid; `details.field` names the field.\n- `invalid_role` (400): The role is invalid.\n- `invalid_root_path` (400): The library root path is invalid.\n- `invalid_scan_interval` (400): The scan interval is out of range.\n- `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.\n- `invalid_schedule` (400): The schedule is not a valid interval or cron pattern.\n- `invalid_season` (400): The season is not a number.\n- `invalid_setting` (400): The settings request is invalid.\n- `invalid_size_limits` (400): The size limits are invalid.\n- `invalid_sort` (400): The sort order is not one of the allowed values.\n- `invalid_state` (400): The state filter is not one of the allowed values.\n- `invalid_step` (400): The step is not one of the allowed values.\n- `invalid_subtitle` (400): The subtitle track is invalid.\n- `invalid_tag` (400): The tag filter is too long.\n- `invalid_time` (400): A time is not an RFC 3339 time, or a needed time window is missing.\n- `invalid_title` (400): The title is too long.\n- `invalid_user` (400): A user field is invalid.\n- `invalid_username` (400): The username does not meet the rules.\n- `invalid_value` (400): A setting value is invalid.\n- `invalid_window` (400): The time window is not a positive duration.\n- `invalid_year` (400): The year is not a four-digit year.\n- `not_a_directory` (400): The path is not a directory.\n- `too_many_shortcuts` (400): The user keeps the most shortcuts allowed.\n- `unknown_format` (400): A score names a custom format that does not exist.\n- `unsafe_root` (400): Files are not deleted from the top of a disk.\n- `invalid_credentials` (401): The username or password is wrong.\n- `unauthenticated` (401): No valid session was sent.\n- `files_not_writable` (403): The server cannot write to the library folder.\n- `forbidden` (403): The operation needs an administrator.\n- `forbidden_origin` (403): The page origin may not open a Lounge Room socket.\n- `loopback_only` (403): The operation is open only from a loopback address.\n- `online_search_disabled` (403): Online search is turned off for users.\n- `permission_denied` (403): The server may not read the path.\n- `file_not_found` (404): The file does not belong to the item.\n- `no_preference` (404): Nothing is stored for the preference.\n- `no_progress` (404): No progress is stored for the item.\n- `not_found` (404): The resource does not exist; `details` names it.\n- `path_not_found` (404): The directory does not exist.\n- `unknown_preference` (404): No preference has that name.\n- `already_running` (409): The same job is already running.\n- `already_set_up` (409): An administrator already exists.\n- `download_client_name_taken` (409): Another download client has that name.\n- `format_name_taken` (409): Another custom format has that name.\n- `indexer_name_taken` (409): Another indexer has that name.\n- `job_inactive` (409): The task's job was canceled or failed.\n- `last_admin` (409): The change would leave no enabled administrator.\n- `library_busy` (409): A scan or metadata refresh holds the library.\n- `library_exists` (409): Another library uses this root path.\n- `no_download_client` (409): No enabled download client takes the release's protocol.\n- `no_playable_file` (409): The item has no file to play.\n- `not_failed` (409): The task is not failed.\n- `not_in_library` (409): No library holds the title.\n- `not_paused` (409): The job is not paused.\n- `not_probed` (409): The file has not been probed.\n- `not_running` (409): The job is no longer active.\n- `path_mapping_taken` (409): Another mapping has that host and remote folder.\n- `profile_name_taken` (409): Another profile has that name.\n- `request_state` (409): The request is not in a state that allows this.\n- `role_name_taken` (409): Another role has that name.\n- `username_taken` (409): Another user has that username.\n- `user_in_room` (409): The user is already in a Lounge Room.\n- `body_too_large` (413): The request body is too large.\n- `bad_name` (422): The Lounge Room name is invalid.\n- `cannot_play` (422): No playback plan fits the file and client.\n- `no_file` (422): The item has no playable file for a Lounge Room.\n- `probe_failed` (422): The file could not be probed.\n- `issues_full` (429): The issue list is full until an admin resolves or deletes issues.\n- `rate_limited` (429): Too many requests; wait for Retry-After.\n- `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.\n- `internal` (500): An internal error; the cause is in the server log.\n- `not_implemented` (501): The feature is not configured on this server.\n- `download_client_error` (502): The download client failed or could not be reached.\n- `indexer_error` (502): The indexer failed or could not be reached.\n- `provider_error` (502): No metadata provider answered.\n- `no_providers` (503): No metadata provider is configured.\n- `probe_timeout` (503): Probing the file took too long.\n- `transcode_busy` (503): Transcoding is at capacity.\n- `unhealthy` (503): The database is unreachable.\n",
+        "enum": [
+          "empty_patch",
+          "invalid_access",
+          "invalid_after",
+          "invalid_client",
+          "invalid_client_name",
+          "invalid_collection_id",
+          "invalid_cursor",
+          "invalid_download_client",
+          "invalid_format",
+          "invalid_genre",
+          "invalid_grab",
+          "invalid_id",
+          "invalid_indexer",
+          "invalid_items",
+          "invalid_json",
+          "invalid_kind",
+          "invalid_last_event_id",
+          "invalid_level",
+          "invalid_library_id",
+          "invalid_limit",
+          "invalid_min_items",
+          "invalid_name",
+          "invalid_naming",
+          "invalid_note",
+          "invalid_password",
+          "invalid_path",
+          "invalid_path_mapping",
+          "invalid_position",
+          "invalid_preference",
+          "invalid_preferences",
+          "invalid_priority",
+          "invalid_profile",
+          "invalid_quality",
+          "invalid_query",
+          "invalid_query_string",
+          "invalid_release_name",
+          "invalid_report",
+          "invalid_request",
+          "invalid_role",
+          "invalid_root_path",
+          "invalid_scan_interval",
+          "invalid_scan_schedule",
+          "invalid_schedule",
+          "invalid_season",
+          "invalid_setting",
+          "invalid_size_limits",
+          "invalid_sort",
+          "invalid_state",
+          "invalid_step",
+          "invalid_subtitle",
+          "invalid_tag",
+          "invalid_time",
+          "invalid_title",
+          "invalid_user",
+          "invalid_username",
+          "invalid_value",
+          "invalid_window",
+          "invalid_year",
+          "not_a_directory",
+          "too_many_shortcuts",
+          "unknown_format",
+          "unsafe_root",
+          "invalid_credentials",
+          "unauthenticated",
+          "files_not_writable",
+          "forbidden",
+          "forbidden_origin",
+          "loopback_only",
+          "online_search_disabled",
+          "permission_denied",
+          "file_not_found",
+          "no_preference",
+          "no_progress",
+          "not_found",
+          "path_not_found",
+          "unknown_preference",
+          "already_running",
+          "already_set_up",
+          "download_client_name_taken",
+          "format_name_taken",
+          "indexer_name_taken",
+          "job_inactive",
+          "last_admin",
+          "library_busy",
+          "library_exists",
+          "no_download_client",
+          "no_playable_file",
+          "not_failed",
+          "not_in_library",
+          "not_paused",
+          "not_probed",
+          "not_running",
+          "path_mapping_taken",
+          "profile_name_taken",
+          "request_state",
+          "role_name_taken",
+          "username_taken",
+          "user_in_room",
+          "body_too_large",
+          "bad_name",
+          "cannot_play",
+          "no_file",
+          "probe_failed",
+          "issues_full",
+          "rate_limited",
+          "too_many_attempts",
+          "internal",
+          "not_implemented",
+          "download_client_error",
+          "indexer_error",
+          "provider_error",
+          "no_providers",
+          "probe_timeout",
+          "transcode_busy",
+          "unhealthy"
+        ]
       },
       "User": {
         "type": "object",
@@ -7154,7 +10973,8 @@
           "scan_schedule",
           "created_at",
           "can_delete_files",
-          "auto_metadata"
+          "auto_metadata",
+          "lounge_sharing"
         ],
         "properties": {
           "id": {
@@ -7199,6 +11019,10 @@
           "auto_metadata": {
             "type": "boolean",
             "description": "Whether a scan hands the titles it creates to the metadata lookup.\nOff, new titles stay unmatched until an admin refreshes metadata.\n"
+          },
+          "lounge_sharing": {
+            "type": "boolean",
+            "description": "Members of a Lounge Room may watch this library's titles through a room pass."
           },
           "can_delete_files": {
             "type": "boolean",
@@ -7570,6 +11394,9 @@
             "$ref": "#/components/schemas/ScanSchedule"
           },
           "auto_metadata": {
+            "type": "boolean"
+          },
+          "lounge_sharing": {
             "type": "boolean"
           }
         }
@@ -8307,6 +12134,20 @@
             ],
             "description": "When kownip asks the metadata provider which titles changed and refreshes them, as an interval such as `24h` (at least `1m`) or a cron schedule such as `0 3 * * *`. An interval also runs at start when overdue; a missed cron time is skipped."
           },
+          "KOWNIP_METADATA_SWEEP_SCHEDULE": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When kownip checks stored provider data for stale or removed titles, as an interval such as `24h` (at least `1m`) or a cron schedule such as `0 4 * * *`. An interval first runs a minute after start."
+          },
+          "KOWNIP_JOBS_PRUNE_SCHEDULE": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When kownip deletes finished jobs, tasks and log lines past the history limits, as an interval such as `1h` (at least `1m`) or a cron schedule such as `30 * * * *`."
+          },
           "KOWNIP_METADATA_TMDB_RATE": {
             "type": [
               "integer",
@@ -8344,6 +12185,54 @@
               "error",
               null
             ]
+          },
+          "KOWNIP_LOGS_STDERR": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "true",
+              "false",
+              null
+            ],
+            "description": "Whether log lines also go to stderr."
+          },
+          "KOWNIP_LOGS_MAX_SIZE_MB": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "The largest size of the stored log (`logs.db`) in MB; over it the oldest rows go, lowest priority first. Job logs do not count."
+          },
+          "KOWNIP_LOGS_MAX_AGE_LOW": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Debug rows older than this are deleted from the stored log, as a duration such as `48h`."
+          },
+          "KOWNIP_LOGS_MAX_AGE_NORMAL": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Info rows and request lines older than this are deleted, as a duration such as `336h`."
+          },
+          "KOWNIP_LOGS_MAX_AGE_HIGH": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Warnings, errors and panics older than this are deleted, as a duration such as `2160h`."
+          },
+          "KOWNIP_LOGS_DEBUG_UNTIL": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Debug lines go to the stored log and `moss.log` until this UTC time\n(RFC 3339). A duration such as `1h` means that long from now and is\nstored as the time it ends. An empty string turns it off; moss clears\nit once the time has passed. stderr keeps `KOWNIP_SERVER_LOG_LEVEL`.\n"
           },
           "KOWNIP_TRANSCODE_MAX_STREAMS": {
             "type": [
@@ -10309,6 +14198,10 @@
             "type": "string",
             "description": "A specific file of the item. Omit to let kownip choose."
           },
+          "lounge": {
+            "type": "string",
+            "description": "A Lounge Room id. Lets a member without library access play the room's current item with a room pass."
+          },
           "quality": {
             "type": "string",
             "enum": [
@@ -10356,7 +14249,11 @@
         }
       },
       "NextEpisode": {
-        "type": "object",
+        "description": "The episode to play next, or null when there is none. Nullable here,\nnot at each use, so that every generator can read it (some do not\nsupport `oneOf` with a `null` branch).\n",
+        "type": [
+          "object",
+          "null"
+        ],
         "required": [
           "id",
           "series_id",
@@ -10489,42 +14386,38 @@
           },
           "subtitle": {
             "description": "The chosen subtitle track as a file the client renders itself:\n`format: ass` is a complete .ass document for libass (ASS and SSA\ntracks in Matroska or WebM), `format: vtt` is a complete WebVTT\ndocument (SRT and WebVTT tracks in Matroska or WebM), and\n`format: pgs` is a raw .sup stream for a bitmap renderer (PGS\ntracks in Matroska). Otherwise null,\nso a client that cannot render a format ignores the object. It\nis also null for a track burned into the picture (`transcode_reason: burn_subtitle`).\nA transcoded stream with a selected text track keeps its document:\nit is served from the source file.\n",
-            "oneOf": [
-              {
-                "type": "null"
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "number",
+              "format",
+              "codec",
+              "url"
+            ],
+            "properties": {
+              "number": {
+                "type": "integer"
               },
-              {
-                "type": "object",
-                "required": [
-                  "number",
-                  "format",
-                  "codec",
-                  "url"
-                ],
-                "properties": {
-                  "number": {
-                    "type": "integer"
-                  },
-                  "format": {
-                    "type": "string",
-                    "enum": [
-                      "ass",
-                      "pgs",
-                      "vtt"
-                    ]
-                  },
-                  "codec": {
-                    "type": "string"
-                  },
-                  "language": {
-                    "type": "string"
-                  },
-                  "url": {
-                    "type": "string"
-                  }
-                }
+              "format": {
+                "type": "string",
+                "enum": [
+                  "ass",
+                  "pgs",
+                  "vtt"
+                ]
+              },
+              "codec": {
+                "type": "string"
+              },
+              "language": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
               }
-            ]
+            }
           },
           "unavailable": {
             "type": "array",
@@ -10540,14 +14433,7 @@
             "format": "int64"
           },
           "next_episode": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/NextEpisode"
-              }
-            ]
+            "$ref": "#/components/schemas/NextEpisode"
           }
         }
       },
@@ -10686,8 +14572,13 @@
       },
       "ContinueItem": {
         "type": "object",
+        "description": "One card of `listContinueWatching`. `kind` names the catalog route for\n`item_id`; the episode fields are null for movies, so a client can draw\nthe card without calling `getEpisode`.\n",
         "required": [
           "item_id",
+          "kind",
+          "series_id",
+          "season_number",
+          "episode_number",
           "title",
           "year",
           "position_ms",
@@ -10699,7 +14590,37 @@
           "item_id": {
             "type": "string"
           },
+          "kind": {
+            "description": "Which catalog route `item_id` belongs to (`getMovie` or `getEpisode`).",
+            "type": "string",
+            "enum": [
+              "movie",
+              "episode"
+            ]
+          },
+          "series_id": {
+            "description": "The episode's series. Null for movies.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "season_number": {
+            "description": "The episode's season number (0 for specials). Null for movies.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "episode_number": {
+            "description": "The episode number within its season. Null for movies.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "title": {
+            "description": "The movie title, or the series title for an episode.",
             "type": "string"
           },
           "year": {
@@ -10719,14 +14640,7 @@
           },
           "next_episode": {
             "description": "Null for movies and for the last episode.",
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/NextEpisode"
-              }
-            ]
+            "$ref": "#/components/schemas/NextEpisode"
           }
         }
       },
@@ -11216,6 +15130,1325 @@
             }
           }
         ]
+      },
+      "IndexerInput": {
+        "type": "object",
+        "description": "An indexer to add, replace or test. Unknown fields are refused.\n",
+        "required": [
+          "name",
+          "kind",
+          "base_url"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Test only. A saved indexer whose key is used when `api_key` is left out."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Unique",
+            "ignoring case.": null
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "newznab",
+              "torznab"
+            ]
+          },
+          "base_url": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "`http://` or `https://`, a host, no query. A Prowlarr feed works (`http://prowlarr:9696/1`)."
+          },
+          "api_path": {
+            "type": "string",
+            "maxLength": 1000,
+            "default": "/api"
+          },
+          "api_key": {
+            "type": "string",
+            "maxLength": 500,
+            "writeOnly": true,
+            "description": "Left out on a replace keeps the stored key; empty clears it."
+          },
+          "categories": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Newznab category numbers searched; empty searches all."
+          },
+          "extra_query": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Added to every request (`attrs=poster`)."
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 25
+          },
+          "enable_automatic_search": {
+            "type": "boolean",
+            "default": true
+          },
+          "enable_interactive_search": {
+            "type": "boolean",
+            "default": true
+          },
+          "minimum_seeders": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 1,
+            "description": "Torznab only."
+          }
+        }
+      },
+      "Indexer": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "protocol",
+          "base_url",
+          "api_path",
+          "api_key_set",
+          "categories",
+          "extra_query",
+          "priority",
+          "enable_automatic_search",
+          "enable_interactive_search",
+          "minimum_seeders",
+          "caps",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "newznab",
+              "torznab"
+            ]
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "usenet",
+              "torrent"
+            ]
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "api_path": {
+            "type": "string"
+          },
+          "api_key_set": {
+            "type": "boolean"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "extra_query": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "enable_automatic_search": {
+            "type": "boolean"
+          },
+          "enable_interactive_search": {
+            "type": "boolean"
+          },
+          "minimum_seeders": {
+            "type": "integer"
+          },
+          "caps": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/IndexerCaps"
+              }
+            ],
+            "description": "The last caps a test read for this indexer; null before one."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "IndexerCaps": {
+        "type": "object",
+        "required": [
+          "server_title",
+          "limit_max",
+          "limit_default",
+          "search",
+          "tv_search",
+          "movie_search",
+          "categories"
+        ],
+        "properties": {
+          "server_title": {
+            "type": "string",
+            "nullable": true
+          },
+          "limit_max": {
+            "type": "integer",
+            "nullable": true
+          },
+          "limit_default": {
+            "type": "integer",
+            "nullable": true
+          },
+          "search": {
+            "$ref": "#/components/schemas/IndexerSearchMode"
+          },
+          "tv_search": {
+            "$ref": "#/components/schemas/IndexerSearchMode"
+          },
+          "movie_search": {
+            "$ref": "#/components/schemas/IndexerSearchMode"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IndexerCategory"
+            }
+          }
+        }
+      },
+      "IndexerSearchMode": {
+        "type": "object",
+        "required": [
+          "available",
+          "params"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "params": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Lower case: `q`, `season`, `ep`, `imdbid`, `tvdbid`, `tmdbid`, ..."
+          }
+        }
+      },
+      "IndexerCategory": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "subcategories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IndexerCategory"
+            }
+          }
+        }
+      },
+      "TestProblem": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "connect",
+              "auth",
+              "http",
+              "bad_answer",
+              "refused",
+              "too_large",
+              "unsupported"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "IndexerTestResult": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "caps": {
+            "$ref": "#/components/schemas/IndexerCaps"
+          },
+          "error": {
+            "$ref": "#/components/schemas/TestProblem"
+          }
+        }
+      },
+      "DownloadClientInput": {
+        "type": "object",
+        "description": "A download client to add, replace or test. Unknown fields are refused.\nA blackhole needs `watch_folder` and `completed_folder` and no host.\n`torrent` is moss's own torrent engine: no host; with `on_demand`\nit streams files into the library instead of downloading them.\n`usenet` is moss's own Usenet engine: `host`, `port`, `use_tls`,\n`username` and `secret` are the Usenet provider's; `on_demand` works\nas for `torrent`.\nEvery other kind needs `host`.\n",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Test only. A saved client whose secret is used when `secret` is left out."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Unique",
+            "ignoring case.": null
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "sabnzbd",
+              "nzbget",
+              "qbittorrent",
+              "transmission",
+              "deluge",
+              "usenet_blackhole",
+              "torrent_blackhole",
+              "torrent",
+              "usenet"
+            ]
+          },
+          "host": {
+            "type": "string",
+            "maxLength": 253,
+            "description": "A host name or address; no scheme or path."
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "Default: SABnzbd and qBittorrent 8080, NZBGet 6789, Transmission 9091, Deluge 8112."
+          },
+          "use_tls": {
+            "type": "boolean",
+            "default": false
+          },
+          "url_base": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "A path prefix behind a reverse proxy (`/sabnzbd`)."
+          },
+          "username": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "NZBGet",
+            "qBittorrent and Transmission.": null
+          },
+          "secret": {
+            "type": "string",
+            "maxLength": 500,
+            "writeOnly": true,
+            "description": "The API key (SABnzbd) or password (the others). Left out on a\nreplace keeps the stored one; empty clears it.\n"
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 100,
+            "default": "kownip"
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 1
+          },
+          "enabled": {
+            "type": "boolean",
+            "default": true
+          },
+          "remove_completed": {
+            "type": "boolean",
+            "default": true
+          },
+          "remove_failed": {
+            "type": "boolean",
+            "default": true
+          },
+          "watch_folder": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Blackholes; absolute. moss writes the .nzb or .torrent here."
+          },
+          "completed_folder": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Blackholes; absolute. Finished downloads appear here."
+          },
+          "on_demand": {
+            "type": "boolean",
+            "default": false,
+            "description": "`torrent` and `usenet` only. Grabs are not downloaded: once a torrent's files are\nknown, a marker file per video goes into the library and its bytes\nare fetched as they are played.\n"
+          },
+          "seed_ratio": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "`torrent` only: stop seeding a finished download at this upload ratio. Unset seeds on."
+          },
+          "seed_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5256000,
+            "description": "`torrent` only: stop seeding this many minutes after the download finished. Unset seeds on."
+          }
+        }
+      },
+      "DownloadClient": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "protocol",
+          "host",
+          "port",
+          "use_tls",
+          "url_base",
+          "username",
+          "secret_set",
+          "category",
+          "priority",
+          "enabled",
+          "remove_completed",
+          "remove_failed",
+          "watch_folder",
+          "completed_folder",
+          "on_demand",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "sabnzbd",
+              "nzbget",
+              "qbittorrent",
+              "transmission",
+              "deluge",
+              "usenet_blackhole",
+              "torrent_blackhole",
+              "torrent",
+              "usenet"
+            ]
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "usenet",
+              "torrent"
+            ]
+          },
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "use_tls": {
+            "type": "boolean"
+          },
+          "url_base": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "secret_set": {
+            "type": "boolean"
+          },
+          "category": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "remove_completed": {
+            "type": "boolean"
+          },
+          "remove_failed": {
+            "type": "boolean"
+          },
+          "watch_folder": {
+            "type": "string"
+          },
+          "completed_folder": {
+            "type": "string"
+          },
+          "on_demand": {
+            "type": "boolean"
+          },
+          "seed_ratio": {
+            "type": "number",
+            "nullable": true
+          },
+          "seed_minutes": {
+            "type": "integer",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "DownloadClientTestResult": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          },
+          "output_dirs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "remote",
+                "local",
+                "readable"
+              ],
+              "properties": {
+                "remote": {
+                  "type": "string",
+                  "description": "The folder as the client reports it."
+                },
+                "local": {
+                  "type": "string",
+                  "description": "The folder as moss sees it",
+                  "through the mappings.": null
+                },
+                "readable": {
+                  "type": "boolean",
+                  "description": "Whether moss can list the local folder."
+                }
+              }
+            }
+          },
+          "error": {
+            "$ref": "#/components/schemas/TestProblem"
+          }
+        }
+      },
+      "DownloadItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "category",
+          "status",
+          "total_bytes",
+          "remaining_bytes",
+          "eta_seconds",
+          "output_path",
+          "local_path",
+          "message",
+          "seeding"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The SABnzbd job id or the torrent info hash."
+          },
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "paused",
+              "downloading",
+              "completed",
+              "failed",
+              "warning"
+            ]
+          },
+          "total_bytes": {
+            "type": "integer",
+            "nullable": true
+          },
+          "remaining_bytes": {
+            "type": "integer",
+            "nullable": true
+          },
+          "eta_seconds": {
+            "type": "integer",
+            "nullable": true
+          },
+          "output_path": {
+            "type": "string",
+            "nullable": true,
+            "description": "As the client sees it."
+          },
+          "local_path": {
+            "type": "string",
+            "nullable": true,
+            "description": "As moss sees it",
+            "through the mappings.": null
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "seeding": {
+            "type": "boolean",
+            "description": "A completed torrent that is still seeding."
+          }
+        }
+      },
+      "RemotePathMappingInput": {
+        "type": "object",
+        "required": [
+          "host",
+          "remote_path",
+          "local_path"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "type": "string",
+            "maxLength": 253,
+            "description": "The client's host as set on the client."
+          },
+          "remote_path": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "The folder as the client reports it."
+          },
+          "local_path": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "The same folder as moss sees it; absolute."
+          }
+        }
+      },
+      "RemotePathMapping": {
+        "type": "object",
+        "required": [
+          "id",
+          "host",
+          "remote_path",
+          "local_path",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "remote_path": {
+            "type": "string"
+          },
+          "local_path": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ReleaseSearchInput": {
+        "type": "object",
+        "required": [
+          "kind",
+          "profile_id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "movie",
+              "episode",
+              "text"
+            ],
+            "description": "`movie` and `episode` use the ids the indexer supports, else the title; `text` sends `title` as is."
+          },
+          "profile_id": {
+            "type": "string",
+            "description": "The quality profile that judges the releases."
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "year": {
+            "type": "integer"
+          },
+          "imdb_id": {
+            "type": "string",
+            "description": "`tt0133093`."
+          },
+          "tmdb_id": {
+            "type": "integer"
+          },
+          "tvdb_id": {
+            "type": "integer"
+          },
+          "season": {
+            "type": "integer"
+          },
+          "episode": {
+            "type": "integer",
+            "description": "Needs `season`."
+          },
+          "runtime_minutes": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 1440,
+            "description": "The runtime of the film or of one episode, for the size limits."
+          },
+          "anime": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "ReleaseSearchResult": {
+        "type": "object",
+        "required": [
+          "indexers_asked",
+          "releases",
+          "indexer_errors"
+        ],
+        "properties": {
+          "indexers_asked": {
+            "type": "integer"
+          },
+          "releases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FoundRelease"
+            }
+          },
+          "indexer_errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "indexer_id",
+                "indexer_name",
+                "code",
+                "message"
+              ],
+              "properties": {
+                "indexer_id": {
+                  "type": "string"
+                },
+                "indexer_name": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "connect",
+                    "auth",
+                    "http",
+                    "bad_answer",
+                    "too_large",
+                    "unsupported"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "FoundRelease": {
+        "type": "object",
+        "required": [
+          "indexer_id",
+          "indexer_name",
+          "protocol",
+          "title",
+          "guid",
+          "download_url",
+          "magnet_url",
+          "info_url",
+          "published",
+          "age_minutes",
+          "size",
+          "grabs",
+          "seeders",
+          "peers",
+          "info_hash",
+          "categories",
+          "flags",
+          "quality",
+          "score",
+          "accepted",
+          "rank",
+          "rejections"
+        ],
+        "properties": {
+          "indexer_id": {
+            "type": "string"
+          },
+          "indexer_name": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "usenet",
+              "torrent"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "guid": {
+            "type": "string"
+          },
+          "download_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "magnet_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "info_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "published": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "age_minutes": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Usenet only."
+          },
+          "size": {
+            "type": "integer",
+            "nullable": true
+          },
+          "grabs": {
+            "type": "integer",
+            "nullable": true
+          },
+          "seeders": {
+            "type": "integer",
+            "nullable": true
+          },
+          "peers": {
+            "type": "integer",
+            "nullable": true
+          },
+          "info_hash": {
+            "type": "string",
+            "nullable": true
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "quality": {
+            "type": "string",
+            "description": "The quality key read from the name."
+          },
+          "score": {
+            "type": "integer",
+            "description": "The custom format score under the profile."
+          },
+          "accepted": {
+            "type": "boolean"
+          },
+          "rank": {
+            "type": "integer",
+            "nullable": true,
+            "description": "1 is the best accepted release; null when refused."
+          },
+          "rejections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "text"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "description": "A decision engine code (`quality_not_allowed`, `blocklisted`, ...) or `not_enough_seeders`."
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "GrabInput": {
+        "type": "object",
+        "required": [
+          "title",
+          "protocol"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "indexer_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "guid": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "usenet",
+              "torrent"
+            ]
+          },
+          "download_url": {
+            "type": "string",
+            "description": "http, https or magnet. Needed unless `magnet_url` is set."
+          },
+          "magnet_url": {
+            "type": "string",
+            "description": "Torrents only."
+          },
+          "info_hash": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "quality": {
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/GrabTarget"
+          }
+        }
+      },
+      "Grab": {
+        "type": "object",
+        "required": [
+          "id",
+          "client_id",
+          "client_name",
+          "client_item_id",
+          "protocol",
+          "indexer_id",
+          "release_title",
+          "guid",
+          "info_hash",
+          "size",
+          "quality",
+          "target",
+          "state",
+          "message",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "Null once the client was deleted."
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "client_item_id": {
+            "type": "string",
+            "description": "The SABnzbd job id or the torrent info hash."
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "usenet",
+              "torrent"
+            ]
+          },
+          "indexer_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "release_title": {
+            "type": "string"
+          },
+          "guid": {
+            "type": "string"
+          },
+          "info_hash": {
+            "type": "string",
+            "nullable": true
+          },
+          "size": {
+            "type": "integer",
+            "nullable": true
+          },
+          "quality": {
+            "type": "string",
+            "nullable": true
+          },
+          "target": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GrabTarget"
+              }
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "grabbed",
+              "downloading",
+              "completed",
+              "imported",
+              "failed",
+              "lost"
+            ],
+            "description": "`grabbed` sent; `downloading` in the client; `completed` finished\nbut not imported (`message` says why); `imported` in the library;\n`failed` blocklisted; `lost` the client no longer has it. moss polls\nthe clients every minute.\n"
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "BlocklistEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "release_title",
+          "info_hash",
+          "protocol",
+          "indexer_id",
+          "grab_id",
+          "reason",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "release_title": {
+            "type": "string"
+          },
+          "info_hash": {
+            "type": "string",
+            "nullable": true
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "usenet",
+              "torrent"
+            ]
+          },
+          "indexer_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "grab_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "The grab that failed."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "GrabTarget": {
+        "type": "object",
+        "description": "What a grab is for, so the finished download can be imported: a film\n(`kind: movie`) or episodes of one season (`kind: episode`; no\n`episodes` takes the whole season). Without a target the download is\nleft in the client and its grab stays `completed` with a message.\n",
+        "required": [
+          "kind",
+          "library_id",
+          "title"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "movie",
+              "episode"
+            ]
+          },
+          "library_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "year": {
+            "type": "integer"
+          },
+          "imdb_id": {
+            "type": "string"
+          },
+          "tmdb_id": {
+            "type": "integer"
+          },
+          "tvdb_id": {
+            "type": "integer",
+            "description": "Episodes only."
+          },
+          "season": {
+            "type": "integer",
+            "description": "Episodes only; required for them."
+          },
+          "episodes": {
+            "type": "array",
+            "description": "Episodes only.",
+            "items": {
+              "type": "object",
+              "required": [
+                "number"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "number": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "TitleRequestInput": {
+        "type": "object",
+        "required": [
+          "metadata_id",
+          "library_id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "metadata_id": {
+            "type": "string",
+            "description": "The guide row of a film or a series."
+          },
+          "library_id": {
+            "type": "string",
+            "description": "The library the files go into."
+          },
+          "profile_id": {
+            "type": "string",
+            "description": "Default the first quality profile by name."
+          },
+          "season": {
+            "type": "integer",
+            "description": "Required for a series."
+          },
+          "episodes": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "integer"
+            },
+            "description": "Episode numbers in the season; empty asks for the whole season."
+          }
+        }
+      },
+      "TitleRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "metadata_id",
+          "kind",
+          "library_id",
+          "profile_id",
+          "season",
+          "episodes",
+          "state",
+          "reason",
+          "grab_id",
+          "approved_by",
+          "searched_at",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "metadata_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "movie",
+              "episode"
+            ]
+          },
+          "library_id": {
+            "type": "string"
+          },
+          "profile_id": {
+            "type": "string"
+          },
+          "season": {
+            "type": "integer",
+            "nullable": true
+          },
+          "episodes": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "wanted",
+              "grabbed",
+              "available",
+              "declined",
+              "cancelled"
+            ],
+            "description": "`pending` waits for an administrator; `wanted` is searched (the\nlast search's outcome is in `reason`); `grabbed` has an open\ndownload (`grab_id`); `available` was imported. A failed download\ngoes back to `wanted` and is searched again.\n"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "grab_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "approved_by": {
+            "type": "string",
+            "nullable": true
+          },
+          "searched_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       },
       "QualityProfile": {
         "allOf": [
