@@ -17,15 +17,14 @@ const VIEW_LEADS: Record<View, string> = {
   blocklist: 'Releases that failed. kownip does not grab them again.',
 }
 
-/** The title row of the Download page and its other pages: History, Blocklist and Settings open them and go back. */
+/** The title row of the Download page and its other pages. History opens History and Blocklist (one tab strip);
+    Settings opens the settings view. Pressed again, each goes back to the queue. */
 function DownloadTitle({ view, settings = false }: { view?: View; settings?: boolean }) {
   return (
     <div className="title-row">
       <h1>Download</h1>
       <span className="acq-title-tools">
-        {DOWNLOAD_VIEWS.map((v) => (
-          <PageToggle key={v.id} open={view === v.id} page={DOWNLOAD_PATH} target={`${DOWNLOAD_PATH}/${v.id}`} label={v.label} />
-        ))}
+        <PageToggle open={view === 'history' || view === 'blocklist'} page={DOWNLOAD_PATH} target={`${DOWNLOAD_PATH}/history`} label="History" />
         <SettingsToggle open={settings} page={DOWNLOAD_PATH} settings={DOWNLOAD_SETTINGS} title="Download settings" />
       </span>
     </div>
@@ -36,14 +35,24 @@ function DownloadTitle({ view, settings = false }: { view?: View; settings?: boo
 export function Download({ view = 'queue' }: { view?: View }) {
   // An old link names the page in the query (`/download?tab=history`).
   const old = useSearchParams()[0].get('tab')
+  const navigate = useNavigate()
   if (view === 'queue' && (old === 'history' || old === 'blocklist')) return <Navigate to={`${DOWNLOAD_PATH}/${old}`} replace />
   return (
     <div className="list-page page-head acquisition-page">
       <DownloadTitle view={view} />
       <p className="acq-lead">{VIEW_LEADS[view]}</p>
-      <section className="acq-view" aria-label={view === 'queue' ? 'Queue' : view === 'history' ? 'History' : 'Blocklist'}>
-        {view === 'queue' ? <QueuePanel /> : view === 'history' ? <HistoryPanel /> : <BlocklistPanel />}
-      </section>
+      {view === 'queue' ? (
+        <section className="acq-view" aria-label="Queue"><QueuePanel /></section>
+      ) : (
+        <>
+          <div className="acq-tabbar">
+            <Tabs label="History" tabs={DOWNLOAD_VIEWS} value={view} onChange={(id) => navigate(`${DOWNLOAD_PATH}/${id}`, { replace: true })} />
+          </div>
+          <div role="tabpanel" id={tabPanelId(view)} aria-labelledby={`tab-${view}`} className="acq-view">
+            {view === 'history' ? <HistoryPanel /> : <BlocklistPanel />}
+          </div>
+        </>
+      )}
     </div>
   )
 }

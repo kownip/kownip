@@ -94,13 +94,14 @@ The panels are in `pages/AcquisitionDownloads.tsx`. The old `/acquisition?area=â
 - **Releases** (`pages/Releases.tsx`, `/releases`): the release search. Every release shows its rank or why it was
   refused, and Grab sends it to a client. Settings (`pages/ReleaseSettings.tsx`, `/releases/settings/<tab>`): the
   rules moss uses to pick a release, as tabs Profiles, Formats and Sizes (below).
-- **Download** (`pages/Download.tsx`, `/download`): the queue, with no tabs: the open downloads with the client's
+- **Download** (`pages/Download.tsx`, `/download`): the queue, with no tab strip: the open downloads with the client's
   status, progress and time left, polled every 10 seconds; Remove asks first and can add the release to the
   blocklist. **History** (`/download/history`: imported, failed, lost and removed downloads, newest first; "Show
-  older downloads" loads the next page) and **Blocklist** (`/download/blocklist`) are pages of their own. Settings
+  older downloads" loads the next page) and **Blocklist** (`/download/blocklist`) are pages of their own, under one
+  tab strip (History Â· Blocklist) that the title row's History button opens. Settings
   (`/download/settings/<tab>`): Indexers and Download clients (with remote path mappings). The built-in engines'
   settings will join it.
-- A page's other pages (All; History, Blocklist) are buttons on its title row beside Settings (`PageToggle` in
+- A page's other pages (All; History, which holds Blocklist too) are buttons on its title row beside Settings (`PageToggle` in
   `components/SettingsToggle.tsx`): pressed, a button opens its page; pressed again, it goes back. Old `?tab=` links
   open the page.
 

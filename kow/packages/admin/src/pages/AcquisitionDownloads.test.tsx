@@ -241,13 +241,17 @@ test('removes a blocked release', async () => {
   expect(await screen.findByText('No release is blocked.')).toBeTruthy()
 })
 
-test('the Download page is the queue, with no tabs; History and Blocklist are buttons beside Settings', async () => {
+test('the Download page is the queue, with no tabs; History opens History and Blocklist under one tab strip', async () => {
   renderPage('/download')
   expect(await screen.findByRole('table', { name: 'Queue' })).toBeTruthy()
   expect(screen.queryByRole('tab')).toBeNull()
   expect(screen.getByRole('button', { name: 'History' })).toHaveAttribute('aria-pressed', 'false')
   fireEvent.click(screen.getByRole('button', { name: 'History' }))
   expect(await screen.findByText('Done.Release')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'History' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['History', 'Blocklist'])
+  fireEvent.click(screen.getByRole('tab', { name: 'Blocklist' }))
+  expect(await screen.findByRole('button', { name: 'Remove Bad.Release from the blocklist' })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'History' })).toHaveAttribute('aria-pressed', 'true')
   // Pressed again, it goes back to the queue.
   fireEvent.click(screen.getByRole('button', { name: 'History' }))
