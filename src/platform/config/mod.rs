@@ -275,6 +275,9 @@ pub struct Config {
     pub search_alias_languages: String,
     /// KOWNIP_SEARCH_ALIAS_COUNTRIES.
     pub search_alias_countries: String,
+    /// Users' requests are searched without an administrator's approval
+    /// (KOWNIP_ACQUISITION_REQUIRE_APPROVAL=false).
+    pub acquisition_approval_off: bool,
     /// KOWNIP_SEARCH_METADATA_MAX_AGE.
     pub title_metadata_max_age: Duration,
     /// KOWNIP_PLAYBACK_LINK_TTL ("6h").
@@ -365,6 +368,7 @@ impl Default for Config {
             search_online_per_minute: 0,
             search_alias_languages: String::new(),
             search_alias_countries: String::new(),
+            acquisition_approval_off: false,
             title_metadata_max_age: Duration::ZERO,
             playback_link_ttl: Duration::ZERO,
             session_idle: Duration::ZERO,
@@ -571,6 +575,14 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
             ))
         })?;
         cfg.search_online_users_denied = !b;
+    }
+    if let Some(raw) = non_empty(env, "KOWNIP_ACQUISITION_REQUIRE_APPROVAL") {
+        let b = parse_bool(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: KOWNIP_ACQUISITION_REQUIRE_APPROVAL {raw:?}: invalid syntax"
+            ))
+        })?;
+        cfg.acquisition_approval_off = !b;
     }
     if let Some(raw) = non_empty(env, "KOWNIP_SEARCH_ONLINE_PER_MINUTE") {
         match parse_i64(&raw) {
@@ -1122,6 +1134,9 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
             SettingValue::Text(cfg.title_metadata_max_age.to_string())
         }
         "KOWNIP_SEARCH_ALIAS_COUNTRIES" => SettingValue::Text(cfg.search_alias_countries.clone()),
+        "KOWNIP_ACQUISITION_REQUIRE_APPROVAL" => {
+            SettingValue::Text((!cfg.acquisition_approval_off).to_string())
+        }
         "KOWNIP_SERVER_DATA_DIR" => SettingValue::Text(cfg.data_dir.clone()),
         "KOWNIP_SERVER_CONFIG" => SettingValue::Text(cfg.settings_file.clone()),
         "KOWNIP_SERVER_WEB_DIR" => SettingValue::Text(cfg.web_dir.clone()),

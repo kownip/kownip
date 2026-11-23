@@ -39,18 +39,14 @@ engines (Usenet on InfiniDysk crates, torrent on librqbit), each with a download
 mode and an on-demand mode served through vod's `Source`. SABnzbd, NZBGet and the
 torrent clients are GPL: learn from their docs and API, copy no code.
 
-Built on branch `feat/downloaders` (D1 to D6 with their gates; not merged yet). As built:
+Built on branch `feat/downloaders` (D1 to D6 and the D8 follow-ups: approval setting, library default
+profiles, TVDB/IMDb ids on guide titles, saved Usenet jobs, seeding rules; not merged yet). As built:
 `docs/downloaders.md` sections 9 and 10. When merged, delete D1 to D6 and keep only:
 
 - [ ] **D7. kow screens for acquisition.** Indexers, download clients (all kinds, Test,
   items), remote path mappings, release search with Grab, grabs, blocklist, requests (user
   "Request" button and admin approval). Refresh `kow/api/moss-openapi.yaml` with
   `api/sync.sh` first. Gate: kow build and tests; each screen shown against `./dev`.
-- [ ] **D8. Follow-ups found while building.** Per-library default quality profile and an
-  approval setting; store TVDB ids for guide titles so episode searches can use them;
-  persist built-in Usenet jobs in flight; seeding and ratio rules for the built-in torrent
-  engine. Gate: each with API tests; `make check`.
-
 ## Passkeys and OIDC provider (Pocket ID port)
 
 Design, decisions and schema: `docs/passkeys-oidc.md` (read it first). Reference

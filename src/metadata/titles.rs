@@ -118,6 +118,29 @@ pub(super) fn year_of_date(date: &str) -> i64 {
     date[..4].parse().unwrap_or(0)
 }
 
+/// Keeps `ids` (provider name to id) on the guide row `meta_id`, in
+/// external_ids under the row's id. A failure is logged: the ids only help
+/// searches for requests.
+pub(super) async fn keep_title_ids(
+    service: &Service,
+    owner_kind: &str,
+    meta_id: &str,
+    ids: &std::collections::BTreeMap<String, String>,
+) {
+    if meta_id.is_empty() {
+        return;
+    }
+    for (name, value) in ids {
+        if let Err(e) = service
+            .store
+            .set_external_id(owner_kind, meta_id, name, value)
+            .await
+        {
+            tracing::warn!(title = meta_id, provider = %name, error = %e, "metadata: cannot keep a title id");
+        }
+    }
+}
+
 /// Stores `t` in titles_metadata and links the item to it.
 pub(super) async fn link_title(
     service: &Service,

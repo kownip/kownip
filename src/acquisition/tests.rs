@@ -347,6 +347,8 @@ mod grabs {
             watch_folder: String::new(),
             completed_folder: String::new(),
             on_demand: false,
+            seed_ratio: None,
+            seed_minutes: None,
         }
     }
 
@@ -840,6 +842,8 @@ mod imports {
             watch_folder: String::new(),
             completed_folder: String::new(),
             on_demand: false,
+            seed_ratio: None,
+            seed_minutes: None,
         }
     }
 
@@ -1049,6 +1053,8 @@ mod request_flow {
                     year: Some(2021),
                     tmdb_id: Some(603),
                     runtime_minutes: Some(100.0),
+                    imdb_id: None,
+                    tvdb_id: None,
                 }),
                 "t_show" => Some(TitleFacts {
                     kind: "series".into(),
@@ -1056,6 +1062,8 @@ mod request_flow {
                     year: Some(2008),
                     tmdb_id: Some(1396),
                     runtime_minutes: Some(45.0),
+                    imdb_id: None,
+                    tvdb_id: None,
                 }),
                 "t_episode" => Some(TitleFacts {
                     kind: "episode".into(),
@@ -1063,6 +1071,8 @@ mod request_flow {
                     year: None,
                     tmdb_id: None,
                     runtime_minutes: None,
+                    imdb_id: None,
+                    tvdb_id: None,
                 }),
                 _ => None,
             })
@@ -1180,6 +1190,8 @@ mod request_flow {
                     watch_folder: String::new(),
                     completed_folder: String::new(),
                     on_demand: false,
+                    seed_ratio: None,
+                    seed_minutes: None,
                 },
                 &Secret::new("k"),
                 Timestamp::now(),
@@ -1511,5 +1523,126 @@ mod on_demand {
             )
             .await
             .unwrap();
+    }
+}
+
+// --- D8: approval switch and library defaults ---------------------------
+
+mod request_settings {
+    use super::*;
+    use crate::acquisition::grab::{GrabStore, Grabber};
+    use crate::acquisition::import::{Libraries, LibraryRoot};
+    use crate::acquisition::requests::{
+        state, Actor, NewRequest, RequestStore, Requests, TitleFacts, Titles,
+    };
+    use async_trait::async_trait;
+
+    struct OneTitle;
+
+    #[async_trait]
+    impl Titles for OneTitle {
+        async fn title(&self, id: &str) -> Result<Option<TitleFacts>, String> {
+            Ok((id == "t").then(|| TitleFacts {
+                kind: "movie".into(),
+                title: "The Movie".into(),
+                year: Some(2021),
+                tmdb_id: Some(603),
+                runtime_minutes: Some(100.0),
+                imdb_id: Some("tt0133093".into()),
+                tvdb_id: None,
+            }))
+        }
+        async fn set_wanted(&self, _: &str, _: bool) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct Lib;
+
+    #[async_trait]
+    impl Libraries for Lib {
+        async fn library_root(&self, _: &str) -> Result<Option<LibraryRoot>, String> {
+            Ok(Some(LibraryRoot {
+                root_path: "/films".into(),
+                kind: "movies".into(),
+            }))
+        }
+    }
+
+    fn profile(name: &str) -> Profile {
+        serde_json::from_value(serde_json::json!({
+            "name": name,
+            "items": [{"qualities": ["webdl-1080p"], "allowed": true}],
+            "cutoff": 0,
+            "upgrade_allowed": false,
+            "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn approval_off_and_a_library_default_profile() {
+        let db = dbtest::open_test_db().await;
+        db.db()
+            .query("INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES (?, ?, ?, ?, ?)")
+            .bind("lm")
+            .bind("Films")
+            .bind("movies")
+            .bind("/films")
+            .bind(0i64)
+            .execute(db.db())
+            .await
+            .unwrap();
+        let quality = QualityStore::new(db.db().clone());
+        quality
+            .create_profile("pa", &profile("A first"), Timestamp::now())
+            .await
+            .unwrap();
+        quality
+            .create_profile("pz", &profile("Z last"), Timestamp::now())
+            .await
+            .unwrap();
+        let clients = IndexerStore::new(db.db().clone());
+        let requests = Requests::new(
+            RequestStore::new(db.db().clone()),
+            Arc::new(OneTitle),
+            Arc::new(Lib),
+            quality.clone(),
+            Searcher::new(
+                clients.clone(),
+                quality,
+                crate::indexer::client::http_client(),
+            ),
+            Grabber::new(clients.clone(), GrabStore::new(db.db().clone())),
+        )
+        .with_library_defaults(clients.clone());
+        let user = Actor {
+            id: "u".into(),
+            is_admin: false,
+        };
+        let new = || NewRequest {
+            metadata_id: "t".into(),
+            library_id: "lm".into(),
+            profile_id: None,
+            season: None,
+            episodes: vec![],
+        };
+        let first = requests.create(&user, new()).await.unwrap();
+        assert_eq!(first.state, state::PENDING);
+        assert_eq!(first.profile_id, "pa", "no default: the first by name");
+
+        clients.set_library_profile("lm", "pz").await.unwrap();
+        requests.set_approval(false);
+        let second = requests.create(&user, new()).await.unwrap();
+        assert_eq!(second.profile_id, "pz", "the library's default");
+        assert_eq!(
+            second.state,
+            state::WANTED,
+            "approval is off: searched at once"
+        );
+        assert_eq!(
+            second.reason.as_deref(),
+            Some("no indexer is enabled for automatic search")
+        );
     }
 }

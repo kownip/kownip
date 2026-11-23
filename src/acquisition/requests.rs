@@ -64,6 +64,10 @@ pub struct TitleFacts {
     pub tmdb_id: Option<u32>,
     /// The runtime of the film or of one episode, in minutes.
     pub runtime_minutes: Option<f64>,
+    /// The IMDb id (`tt0133093`), when known.
+    pub imdb_id: Option<String>,
+    /// The TVDB id (shows), when known.
+    pub tvdb_id: Option<u32>,
 }
 
 /// Where titles come from.
@@ -83,7 +87,17 @@ impl Titles for crate::catalog::Store {
             Err(crate::catalog::Error::NotFound) => return Ok(None),
             Err(e) => return Err(e.to_string()),
         };
+        let owner = if t.kind == crate::catalog::TITLE_MOVIE {
+            crate::catalog::OWNER_MOVIE
+        } else {
+            crate::catalog::OWNER_SERIES
+        };
+        // The ids the metadata refresh kept for the guide row (none for a
+        // title only seen in a search).
+        let ids = self.external_ids(owner, id).await.unwrap_or_default();
         Ok(Some(TitleFacts {
+            imdb_id: ids.get("imdb").filter(|v| v.starts_with("tt")).cloned(),
+            tvdb_id: ids.get("tvdb").and_then(|v| v.parse().ok()),
             kind: t.kind.clone(),
             title: t.title.clone(),
             year: u16::try_from(t.year).ok().filter(|y| *y > 0),
@@ -374,11 +388,15 @@ fn store_err(e: impl std::fmt::Display) -> RequestError {
 /// Runs requests.
 pub struct Requests {
     store: RequestStore,
+    /// Whether a user's request waits for an administrator.
+    approval: std::sync::atomic::AtomicBool,
     titles: Arc<dyn Titles>,
     libraries: Arc<dyn Libraries>,
     quality: QualityStore,
     searcher: Searcher,
     grabber: Grabber,
+    /// Libraries' default profiles.
+    defaults: Option<crate::admin::acquisition::store::Store>,
 }
 
 impl Requests {
@@ -393,12 +411,23 @@ impl Requests {
     ) -> Requests {
         Requests {
             store,
+            approval: std::sync::atomic::AtomicBool::new(true),
             titles,
             libraries,
             quality,
             searcher,
             grabber,
+            defaults: None,
         }
+    }
+
+    /// Reads libraries' default profiles from `store`.
+    pub fn with_library_defaults(
+        mut self,
+        store: crate::admin::acquisition::store::Store,
+    ) -> Requests {
+        self.defaults = Some(store);
+        self
     }
 
     /// The service over one database and the catalog, with the real
@@ -416,8 +445,20 @@ impl Requests {
                 quality,
                 crate::indexer::client::http_client(),
             ),
-            Grabber::new(clients, super::grab::GrabStore::new(db)),
+            Grabber::new(clients.clone(), super::grab::GrabStore::new(db)),
         )
+        .with_library_defaults(clients)
+    }
+
+    /// Sets whether a user's request waits for an administrator
+    /// (`KOWNIP_ACQUISITION_REQUIRE_APPROVAL`).
+    pub fn set_approval(&self, on: bool) {
+        self.approval
+            .store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn approval(&self) -> bool {
+        self.approval.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The store, for the routes.
@@ -482,15 +523,27 @@ impl Requests {
                 .await
                 .map(|p| p.id)
                 .map_err(|_| RequestError::NoProfile)?,
-            None => self
-                .quality
-                .list_profiles()
-                .await
-                .map_err(store_err)?
-                .into_iter()
-                .next()
-                .map(|p| p.id)
-                .ok_or(RequestError::NoProfile)?,
+            None => {
+                let default = match &self.defaults {
+                    Some(store) => store
+                        .library_profile(&new.library_id)
+                        .await
+                        .map_err(store_err)?,
+                    None => None,
+                };
+                match default {
+                    Some(id) => id,
+                    None => self
+                        .quality
+                        .list_profiles()
+                        .await
+                        .map_err(store_err)?
+                        .into_iter()
+                        .next()
+                        .map(|p| p.id)
+                        .ok_or(RequestError::NoProfile)?,
+                }
+            }
         };
         let mut episodes = new.episodes;
         episodes.sort_unstable();
@@ -505,7 +558,7 @@ impl Requests {
             profile_id,
             season: new.season,
             episodes,
-            state: if actor.is_admin {
+            state: if actor.is_admin || !self.approval() {
                 state::WANTED.into()
             } else {
                 state::PENDING.into()
@@ -513,6 +566,7 @@ impl Requests {
             reason: None,
             grab_id: None,
             approved_by: actor.is_admin.then(|| actor.id.clone()),
+            // (A user's request with approval off has no approver.)
             searched_at: None,
             created_at: now,
             updated_at: now,
@@ -646,14 +700,14 @@ impl Requests {
                 Query::Movie {
                     title: title.title.clone(),
                     year: title.year.map(i32::from),
-                    imdb_id: None,
+                    imdb_id: title.imdb_id.clone(),
                     tmdb_id: title.tmdb_id,
                 },
                 Target::Movie {
                     library_id: r.library_id.clone(),
                     title: title.title.clone(),
                     year: title.year,
-                    imdb_id: None,
+                    imdb_id: title.imdb_id.clone(),
                     tmdb_id: title.tmdb_id,
                 },
             )
@@ -662,9 +716,9 @@ impl Requests {
             (
                 Query::Episode {
                     title: title.title.clone(),
-                    tvdb_id: None,
+                    tvdb_id: title.tvdb_id,
                     tmdb_id: title.tmdb_id,
-                    imdb_id: None,
+                    imdb_id: title.imdb_id.clone(),
                     season: Some(season),
                     episode: (r.episodes.len() == 1).then(|| r.episodes[0]),
                 },
@@ -672,9 +726,9 @@ impl Requests {
                     library_id: r.library_id.clone(),
                     title: title.title.clone(),
                     year: title.year,
-                    imdb_id: None,
+                    imdb_id: title.imdb_id.clone(),
                     tmdb_id: title.tmdb_id,
-                    tvdb_id: None,
+                    tvdb_id: title.tvdb_id,
                     season,
                     episodes: r
                         .episodes

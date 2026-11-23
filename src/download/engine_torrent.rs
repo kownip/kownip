@@ -54,10 +54,22 @@ pub struct TorrentFile {
     pub size: u64,
 }
 
+/// When a finished torrent stops seeding: at a ratio, after a time, or
+/// whichever comes first; neither seeds on.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SeedRules {
+    /// Uploaded bytes over the torrent's size.
+    pub ratio: Option<f64>,
+    /// Minutes since the download finished.
+    pub minutes: Option<u32>,
+}
+
 /// The running engine.
 pub struct TorrentEngine {
     session: Arc<Session>,
     options: EngineOptions,
+    /// When each torrent was first seen finished.
+    finished_at: std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
 }
 
 static OPTIONS: OnceLock<EngineOptions> = OnceLock::new();
@@ -144,7 +156,11 @@ impl TorrentEngine {
         let session = Session::new_with_opts(options.folder.clone(), opts)
             .await
             .map_err(err)?;
-        Ok(Arc::new(TorrentEngine { session, options }))
+        Ok(Arc::new(TorrentEngine {
+            session,
+            options,
+            finished_at: std::sync::Mutex::default(),
+        }))
     }
 
     /// The folder torrents of `category` are written to.
@@ -219,8 +235,15 @@ impl TorrentEngine {
         }
     }
 
-    /// Every torrent, as client items.
+    /// Every torrent, as client items (seeding on).
     pub fn items(&self, category: &str) -> Vec<DownloadItem> {
+        self.items_with(category, SeedRules::default()).0
+    }
+
+    /// Every torrent, as client items, and the torrents that met `rules`
+    /// and should stop seeding.
+    pub fn items_with(&self, category: &str, rules: SeedRules) -> (Vec<DownloadItem>, Vec<String>) {
+        let done = std::cell::RefCell::new(Vec::new());
         let out = std::cell::RefCell::new(Vec::new());
         self.session.with_torrents(|torrents| {
             for (_, handle) in torrents {
@@ -250,6 +273,26 @@ impl TorrentEngine {
                 } else {
                     (!name.is_empty()).then(|| output.join(&name).display().to_string())
                 };
+                let live_seed =
+                    !on_demand && stats.finished && matches!(stats.state, TorrentStatsState::Live);
+                let mut seeding = live_seed;
+                if live_seed {
+                    let since = *self
+                        .finished_at
+                        .lock()
+                        .expect("finished_at")
+                        .entry(hex(handle))
+                        .or_insert_with(std::time::Instant::now);
+                    let ratio = stats.uploaded_bytes as f64 / stats.total_bytes.max(1) as f64;
+                    let ratio_met = rules.ratio.is_some_and(|r| ratio >= r);
+                    let time_met = rules
+                        .minutes
+                        .is_some_and(|m| since.elapsed() >= Duration::from_secs(u64::from(m) * 60));
+                    if ratio_met || time_met {
+                        seeding = false;
+                        done.borrow_mut().push(hex(handle));
+                    }
+                }
                 out.borrow_mut().push(DownloadItem {
                     id: hex(handle),
                     title: name,
@@ -260,13 +303,19 @@ impl TorrentEngine {
                     eta: None,
                     output_path,
                     message,
-                    seeding: !on_demand
-                        && stats.finished
-                        && matches!(stats.state, TorrentStatsState::Live),
+                    seeding,
                 });
             }
         });
-        out.into_inner()
+        (out.into_inner(), done.into_inner())
+    }
+
+    /// Stops a torrent (it keeps its files and stays listed).
+    pub async fn pause(&self, hash: &str) -> Result<(), Error> {
+        let Some(handle) = self.handle(hash) else {
+            return Ok(());
+        };
+        self.session.pause(&handle).await.map_err(err)
     }
 
     /// Removes a torrent, and its files when `delete_files`.
@@ -350,7 +399,18 @@ impl DownloadClient for BuiltinTorrent {
     }
 
     async fn items(&self) -> Result<Vec<DownloadItem>, Error> {
-        Ok(self.engine().await?.items(self.connection.category()))
+        let engine = self.engine().await?;
+        let rules = SeedRules {
+            ratio: self.connection.seed_ratio,
+            minutes: self.connection.seed_minutes,
+        };
+        let (items, done) = engine.items_with(self.connection.category(), rules);
+        for hash in done {
+            if let Err(e) = engine.pause(&hash).await {
+                tracing::warn!(torrent = %hash, error = %e, "torrent engine: cannot stop seeding");
+            }
+        }
+        Ok(items)
     }
 
     async fn remove(&self, id: &str, delete_data: bool) -> Result<(), Error> {

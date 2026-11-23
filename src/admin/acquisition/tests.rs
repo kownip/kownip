@@ -987,3 +987,74 @@ async fn a_blackhole_needs_two_absolute_folders_and_no_host() {
         assert_eq!(answer["error"]["details"]["field"], field, "{body}");
     }
 }
+
+#[tokio::test]
+async fn a_library_default_profile_is_kept() {
+    let (app, db) = app().await;
+    db.db()
+        .query(
+            "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind("lib1")
+        .bind("Films")
+        .bind("movies")
+        .bind("/films")
+        .bind(0i64)
+        .execute(db.db())
+        .await
+        .unwrap();
+    let profile: crate::release::Profile = serde_json::from_value(json!({
+        "name": "HD",
+        "items": [{"qualities": ["webdl-1080p"], "allowed": true}],
+        "cutoff": 0,
+        "upgrade_allowed": false,
+        "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
+    }))
+    .unwrap();
+    crate::admin::quality::store::Store::new(db.db().clone())
+        .create_profile("p1", &profile, Timestamp::now())
+        .await
+        .unwrap();
+    let uri = "/api/v1/admin/libraries/lib1/quality-profile";
+    let (status, body) = call(&app, Method::GET, uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["profile_id"], Value::Null);
+
+    let (status, body) = call(
+        &app,
+        Method::PUT,
+        uri,
+        Some(json!({"profile_id": "p1"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = call(&app, Method::GET, uri, None, ADMIN).await;
+    assert_eq!(body["profile_id"], "p1");
+
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        uri,
+        Some(json!({"profile_id": "nope"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        "/api/v1/admin/libraries/nope/quality-profile",
+        Some(json!({"profile_id": "p1"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = call(&app, Method::PUT, uri, Some(json!({})), ADMIN).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let (status, _) = call(&app, Method::DELETE, uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, body) = call(&app, Method::GET, uri, None, ADMIN).await;
+    assert_eq!(body["profile_id"], Value::Null);
+}

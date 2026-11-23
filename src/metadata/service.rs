@@ -246,7 +246,7 @@ impl Service {
             }
         }
 
-        if let Err(e) = super::titles::link_title(
+        match super::titles::link_title(
             self,
             catalog::OWNER_MOVIE,
             movie_id,
@@ -254,7 +254,11 @@ impl Service {
         )
         .await
         {
-            return (Some(Outcome::Matched), Some(e));
+            Ok(meta) => {
+                super::titles::keep_title_ids(self, catalog::OWNER_MOVIE, &meta, &merged.other_ids)
+                    .await
+            }
+            Err(e) => return (Some(Outcome::Matched), Some(e)),
         }
         if let Err(e) = self.refresh_images(movie_id, &merged, cancel).await {
             return (Some(Outcome::Matched), Some(e));

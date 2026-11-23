@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kownip API
-  version: 0.43.0
+  version: 0.44.0
   summary: HTTP API of the kownip media server.
   description: |
     Hand-written contract for kownip. It documents what the code does today,
@@ -1740,8 +1740,9 @@ paths:
         `episodes` asks for the whole season). An administrator's request is
         approved at once and searched before this answers (`state` is then
         `grabbed` or `wanted` with a `reason`); another user's waits as
-        `pending`. `profile_id` defaults to the first quality profile by
-        name. A bad body or unknown title, library or profile is
+        `pending` unless the setting "Requests need approval" is off.
+        `profile_id` defaults to the library's default profile, else the first
+        quality profile by name. A bad body or unknown title, library or profile is
         `invalid_request` (`error.details.field` names it).
       tags: [user]
       security:
@@ -1920,6 +1921,81 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/RequestState"
+  /api/v1/admin/libraries/{id}/quality-profile:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getLibraryQualityProfile
+      summary: A library's default quality profile
+      description: The profile a request for this library uses when it names none; null when none is set (the first profile by name is used then).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The default.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [profile_id]
+                properties:
+                  profile_id: { type: string, nullable: true }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      operationId: setLibraryQualityProfile
+      summary: Set a library's default quality profile
+      description: An unknown library or profile is `not_found`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [profile_id]
+              additionalProperties: false
+              properties:
+                profile_id: { type: string }
+      responses:
+        "200":
+          description: The default.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [profile_id]
+                properties:
+                  profile_id: { type: string }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: clearLibraryQualityProfile
+      summary: Clear a library's default quality profile
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Cleared.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/admin/transcode/hardware:
     get:
       operationId: getTranscodeHardware
@@ -8586,6 +8662,16 @@ components:
             `torrent` and `usenet` only. Grabs are not downloaded: once a torrent's files are
             known, a marker file per video goes into the library and its bytes
             are fetched as they are played.
+        seed_ratio:
+          type: number
+          minimum: 0
+          maximum: 1000
+          description: "`torrent` only: stop seeding a finished download at this upload ratio. Unset seeds on."
+        seed_minutes:
+          type: integer
+          minimum: 0
+          maximum: 5256000
+          description: "`torrent` only: stop seeding this many minutes after the download finished. Unset seeds on."
     DownloadClient:
       type: object
       required: [id, name, kind, protocol, host, port, use_tls, url_base, username, secret_set,
@@ -8612,6 +8698,8 @@ components:
         watch_folder: { type: string }
         completed_folder: { type: string }
         on_demand: { type: boolean }
+        seed_ratio: { type: number, nullable: true }
+        seed_minutes: { type: integer, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     DownloadClientTestResult:

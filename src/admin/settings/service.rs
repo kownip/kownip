@@ -84,6 +84,10 @@ pub trait Applier: Send + Sync {
     fn set_server_setting(&self, key: &str, value: &SettingValue) {
         let _ = (key, value);
     }
+    /// `KOWNIP_ACQUISITION_REQUIRE_APPROVAL`.
+    fn set_requests_need_approval(&self, on: bool) {
+        let _ = on;
+    }
     /// A task scheduler setting: lane sizes, aging, retention, the TMDB
     /// limiter.
     fn set_task_setting(&self, key: &str, value: &SettingValue) {
@@ -373,6 +377,9 @@ impl Service {
                 }
             }
             "KOWNIP_METADATA_PROVIDER" => applier.set_metadata_provider(r.value.text()),
+            "KOWNIP_ACQUISITION_REQUIRE_APPROVAL" => {
+                applier.set_requests_need_approval(r.value.text() == "true")
+            }
             "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE"
             | "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE"
             | "KOWNIP_PLAYBACK_AUDIO_DEFAULT_LANGUAGE"

@@ -398,6 +398,70 @@ impl Store {
         self.delete(Table::Clients, id).await
     }
 
+    // --- library default profiles -------------------------------------
+
+    /// The default profile of a library, if one is set.
+    pub async fn library_profile(&self, library_id: &str) -> Result<Option<String>, Error> {
+        let row = self
+            .db
+            .query("SELECT profile_id FROM library_profiles WHERE library_id = ?")
+            .bind(library_id)
+            .fetch_optional(&self.db)
+            .await?;
+        Ok(match row {
+            Some(row) => Some(row.get("profile_id")?),
+            None => None,
+        })
+    }
+
+    /// Sets a library's default profile. `NotFound` when the library or the
+    /// profile does not exist.
+    pub async fn set_library_profile(
+        &self,
+        library_id: &str,
+        profile_id: &str,
+    ) -> Result<(), Error> {
+        for (sql, id) in [
+            ("SELECT id FROM libraries WHERE id = ?", library_id),
+            ("SELECT id FROM quality_profiles WHERE id = ?", profile_id),
+        ] {
+            if self
+                .db
+                .query(sql)
+                .bind(id)
+                .fetch_optional(&self.db)
+                .await?
+                .is_none()
+            {
+                return Err(Error::NotFound);
+            }
+        }
+        let mut tx = self.db.begin().await?;
+        self.db
+            .query("DELETE FROM library_profiles WHERE library_id = ?")
+            .bind(library_id)
+            .execute_tx(&mut tx)
+            .await?;
+        self.db
+            .query("INSERT INTO library_profiles (library_id, profile_id) VALUES (?, ?)")
+            .bind(library_id)
+            .bind(profile_id)
+            .execute_tx(&mut tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Clears a library's default profile.
+    pub async fn clear_library_profile(&self, library_id: &str) -> Result<(), Error> {
+        self.db
+            .query("DELETE FROM library_profiles WHERE library_id = ?")
+            .bind(library_id)
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
     // --- remote path mappings -----------------------------------------
 
     /// Every mapping, ordered by host and remote folder.

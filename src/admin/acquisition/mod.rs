@@ -281,6 +281,18 @@ impl Handler {
         route!("POST /api/v1/admin/release-searches", release_search);
         route!("GET /api/v1/admin/grabs", list_grabs);
         route!("POST /api/v1/admin/grabs", create_grab);
+        route!(
+            "GET /api/v1/admin/libraries/{id}/quality-profile",
+            get_library_profile
+        );
+        route!(
+            "PUT /api/v1/admin/libraries/{id}/quality-profile",
+            put_library_profile
+        );
+        route!(
+            "DELETE /api/v1/admin/libraries/{id}/quality-profile",
+            delete_library_profile
+        );
         route!("GET /api/v1/admin/blocklist", list_blocklist);
         route!("DELETE /api/v1/admin/blocklist/{id}", delete_blocked);
     }
@@ -545,6 +557,64 @@ impl Handler {
             StatusCode::OK,
             &json!({ "ok": true, "version": status.version, "output_dirs": dirs }),
         ))
+    }
+
+    // --- library default profiles -------------------------------------
+
+    async fn get_library_profile(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        let profile = self
+            .store
+            .library_profile(&id)
+            .await
+            .map_err(map_error(MAPPING_TAKEN))?;
+        Ok(api::write_json(
+            StatusCode::OK,
+            &json!({ "profile_id": profile }),
+        ))
+    }
+
+    async fn put_library_profile(&self, request: Request) -> Result<Response, Failure> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Body {
+            #[serde(default)]
+            profile_id: String,
+        }
+        let id = id_param(&request);
+        let body: Body = api::decode_json(request).await?;
+        let profile = body.profile_id.trim().to_string();
+        if profile.is_empty() {
+            return Err(
+                api::Invalid::new("profile_id", api::Expected::String, api::Got::Missing)
+                    .error(ErrorCode::InvalidRequest, "profile_id is required")
+                    .into(),
+            );
+        }
+        self.store
+            .set_library_profile(&id, &profile)
+            .await
+            .map_err(|e| match e {
+                Error::NotFound => Failure::from(api::not_found(
+                    "library or profile",
+                    &id,
+                    "no such library or profile",
+                )),
+                other => Failure::internal(other),
+            })?;
+        Ok(api::write_json(
+            StatusCode::OK,
+            &json!({ "profile_id": profile }),
+        ))
+    }
+
+    async fn delete_library_profile(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        self.store
+            .clear_library_profile(&id)
+            .await
+            .map_err(map_error(MAPPING_TAKEN))?;
+        Ok(no_content())
     }
 
     // --- remote path mappings -----------------------------------------

@@ -890,6 +890,16 @@ fn registry() -> Vec<Setting> {
         )
         .default_value("US")
         .writable(),
+        setting(
+            "admin.settings.acquisition.require_approval",
+            "Requests need approval",
+            "acquisition",
+            SettingType::Enum,
+            "Whether a request from a user who is not an administrator waits for an administrator to approve it before moss searches; an administrator's request never waits.",
+        )
+        .default_value("true")
+        .options(&["true", "false"])
+        .writable(),
     ]
 }
 
@@ -1128,6 +1138,7 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
             cfg.title_metadata_max_age = Duration::parse(text).unwrap_or_default();
         }
         "KOWNIP_SEARCH_ALIAS_COUNTRIES" => cfg.search_alias_countries = text.to_string(),
+        "KOWNIP_ACQUISITION_REQUIRE_APPROVAL" => cfg.acquisition_approval_off = text != "true",
         "KOWNIP_SERVER_LOG_LEVEL" => cfg.log_level = text.to_string(),
         "KOWNIP_LOGS_STDERR" => cfg.logs_stderr = text == "true",
         "KOWNIP_LOGS_MAX_SIZE_MB" => cfg.logs_max_size_mb = int,
@@ -1408,6 +1419,7 @@ mod tests {
             "KOWNIP_SEARCH_METADATA_MAX_AGE",
             "KOWNIP_SEARCH_ALIAS_LANGUAGES",
             "KOWNIP_SEARCH_ALIAS_COUNTRIES",
+            "KOWNIP_ACQUISITION_REQUIRE_APPROVAL",
         ];
         let got = settings();
         assert_eq!(got.len(), want.len());

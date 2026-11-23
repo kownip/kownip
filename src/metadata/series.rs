@@ -214,6 +214,10 @@ impl Service {
                 Ok(series_meta) => series_meta,
                 Err(e) => return (Some(Outcome::Matched), Some(e)),
             };
+        // The guide row keeps the other providers' ids too, so a request for
+        // the show can search by its TVDB or IMDb id.
+        super::titles::keep_title_ids(self, catalog::OWNER_SERIES, &series_meta, &merged.other_ids)
+            .await;
         // Seasons and episodes come from the highest-priority provider that
         // matched, because a season's episodes belong to one numbering.
         let Some(sp) = provider.as_series() else {

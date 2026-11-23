@@ -14,8 +14,10 @@
 //! from the provider, fail at import with InfiniDysk's reason; the poller
 //! blocklists them.
 //!
-//! Jobs live in memory: a restart forgets downloads in flight (their grabs
-//! end up lost). On-demand files survive: their markers hold the layout.
+//! Jobs are saved under `<folder>/.jobs/` (state, file layouts, the NZB):
+//! after a restart an unfinished job starts again where it can (a known
+//! layout skips the import). On-demand files survive anyway: their markers
+//! hold the layout.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -114,6 +116,25 @@ struct Job {
     files: Vec<(String, FileMeta)>,
     total: u64,
     dir: PathBuf,
+    /// The NZB, kept so an unfinished job can start again after a restart.
+    nzb: Vec<u8>,
+}
+
+/// A job as saved in `<folder>/.jobs/<id>.json`.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Saved {
+    name: String,
+    category: String,
+    on_demand: bool,
+    /// `importing`, `downloading`, `completed` or `failed`.
+    state: String,
+    message: Option<String>,
+    /// Each file: its path and its layout (InfiniDysk's blob, base64).
+    files: Vec<(String, String)>,
+    total: u64,
+    dir: PathBuf,
+    /// The NZB, base64.
+    nzb: String,
 }
 
 /// The running engine for one provider.
@@ -243,13 +264,15 @@ impl UsenetEngine {
             READ_AHEAD,
             "/",
         );
-        Ok(Arc::new(UsenetEngine {
+        let engine = Arc::new(UsenetEngine {
             key: server.key(),
             client,
             vfs,
             folder,
             jobs: Mutex::new(BTreeMap::new()),
-        }))
+        });
+        engine.resume();
+        Ok(engine)
     }
 
     /// Takes an NZB and returns the job id. The import and, in download
@@ -262,7 +285,7 @@ impl UsenetEngine {
         on_demand: bool,
     ) -> Result<String, Error> {
         let xml = infinidysk_queue::nzb::decompress(nzb).map_err(err)?;
-        let parsed = infinidysk_queue::nzb::parse(&xml).map_err(err)?;
+        infinidysk_queue::nzb::parse(&xml).map_err(err)?;
         let id = crate::catalog::new_id();
         let dir = self.folder.join(safe(category)).join(safe(name));
         self.jobs.lock().expect("jobs").insert(
@@ -275,54 +298,75 @@ impl UsenetEngine {
                 files: Vec::new(),
                 total: 0,
                 dir,
+                nzb: nzb.to_vec(),
             },
         );
+        self.save(&id);
+        self.spawn_run(&id);
+        Ok(id)
+    }
+
+    /// Runs a job from where it is: the import when its files are not
+    /// known, then the download (download mode).
+    fn spawn_run(self: &Arc<Self>, id: &str) {
         let engine = Arc::clone(self);
-        let job_id = id.clone();
-        let release = name.to_string();
-        let category = category.to_string();
+        let job_id = id.to_string();
         tokio::spawn(async move {
-            let result = planner::import(
-                &engine.client,
-                &parsed,
-                &release,
-                &category,
-                &Rules::default(),
-                None,
-                Arc::new(Progress::default()),
-                None,
-                None,
-                false,
-            )
-            .await;
-            let files = match result {
-                Ok(Imported::Files { outputs, .. }) => outputs
-                    .into_iter()
-                    .map(|o| (o.path.join("/"), o.meta))
-                    .collect::<Vec<_>>(),
-                Ok(Imported::Nzb(_)) => {
-                    engine.set(
-                        &job_id,
-                        State::Failed("the post holds only another NZB".into()),
-                    );
-                    return;
-                }
-                Err(e) => {
-                    engine.set(&job_id, State::Failed(e.to_string()));
-                    return;
-                }
+            let Some(job) = engine.jobs.lock().expect("jobs").get(&job_id).cloned() else {
+                return;
             };
-            let total = files.iter().map(|(_, m)| m.size()).sum();
-            let on_demand = {
-                let mut jobs = engine.jobs.lock().expect("jobs");
-                let Some(job) = jobs.get_mut(&job_id) else {
-                    return;
+            let files = if job.files.is_empty() {
+                let parsed = match infinidysk_queue::nzb::decompress(&job.nzb)
+                    .map_err(err)
+                    .and_then(|xml| infinidysk_queue::nzb::parse(&xml).map_err(err))
+                {
+                    Ok(p) => p,
+                    Err(e) => {
+                        engine.set(&job_id, State::Failed(e.to_string()));
+                        return;
+                    }
                 };
-                job.files = files.clone();
-                job.total = total;
-                job.on_demand
+                let result = planner::import(
+                    &engine.client,
+                    &parsed,
+                    &job.name,
+                    &job.category,
+                    &Rules::default(),
+                    None,
+                    Arc::new(Progress::default()),
+                    None,
+                    None,
+                    false,
+                )
+                .await;
+                let files = match result {
+                    Ok(Imported::Files { outputs, .. }) => outputs
+                        .into_iter()
+                        .map(|o| (o.path.join("/"), o.meta))
+                        .collect::<Vec<_>>(),
+                    Ok(Imported::Nzb(_)) => {
+                        engine.set(
+                            &job_id,
+                            State::Failed("the post holds only another NZB".into()),
+                        );
+                        return;
+                    }
+                    Err(e) => {
+                        engine.set(&job_id, State::Failed(e.to_string()));
+                        return;
+                    }
+                };
+                let total = files.iter().map(|(_, m)| m.size()).sum();
+                if let Some(j) = engine.jobs.lock().expect("jobs").get_mut(&job_id) {
+                    j.files = files.clone();
+                    j.total = total;
+                }
+                engine.save(&job_id);
+                files
+            } else {
+                job.files.clone()
             };
-            if on_demand {
+            if job.on_demand {
                 engine.set(&job_id, State::Completed);
                 return;
             }
@@ -332,12 +376,130 @@ impl UsenetEngine {
                 Err(e) => engine.set(&job_id, State::Failed(e.to_string())),
             }
         });
-        Ok(id)
+    }
+
+    fn jobs_dir(&self) -> PathBuf {
+        self.folder.join(".jobs")
+    }
+
+    /// Writes job `id` to its file (a failure is logged; the job runs on).
+    fn save(&self, id: &str) {
+        let saved = {
+            let jobs = self.jobs.lock().expect("jobs");
+            let Some(j) = jobs.get(id) else { return };
+            let (state, message) = match &j.state {
+                State::Importing => ("importing", None),
+                State::Downloading { .. } => ("downloading", None),
+                State::Completed => ("completed", None),
+                State::Failed(m) => ("failed", Some(m.clone())),
+            };
+            let files = j
+                .files
+                .iter()
+                .filter_map(|(path, meta)| {
+                    let blob = infinidysk_core::blob::encode_meta(meta).ok()?;
+                    Some((
+                        path.clone(),
+                        base64::engine::general_purpose::STANDARD.encode(blob),
+                    ))
+                })
+                .collect();
+            Saved {
+                name: j.name.clone(),
+                category: j.category.clone(),
+                on_demand: j.on_demand,
+                state: state.into(),
+                message,
+                files,
+                total: j.total,
+                dir: j.dir.clone(),
+                nzb: base64::engine::general_purpose::STANDARD.encode(&j.nzb),
+            }
+        };
+        let dir = self.jobs_dir();
+        let write = std::fs::create_dir_all(&dir).and_then(|()| {
+            let path = dir.join(format!("{id}.json"));
+            let tmp = dir.join(format!("{id}.json.tmp"));
+            std::fs::write(&tmp, serde_json::to_vec(&saved).expect("a job is JSON"))?;
+            std::fs::rename(&tmp, &path)
+        });
+        if let Err(e) = write {
+            tracing::warn!(job = id, error = %e, "usenet engine: cannot save the job");
+        }
+    }
+
+    /// Loads the saved jobs and starts the unfinished ones again.
+    fn resume(self: &Arc<Self>) {
+        let Ok(entries) = std::fs::read_dir(self.jobs_dir()) else {
+            return;
+        };
+        let mut unfinished = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let Some(id) = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            let Ok(saved) = std::fs::read(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|b| serde_json::from_slice::<Saved>(&b).map_err(|e| e.to_string()))
+            else {
+                continue;
+            };
+            let b64 = base64::engine::general_purpose::STANDARD;
+            let files: Vec<(String, FileMeta)> = saved
+                .files
+                .iter()
+                .filter_map(|(p, blob)| {
+                    let raw = b64.decode(blob).ok()?;
+                    Some((p.clone(), infinidysk_core::blob::decode_meta(&raw).ok()?))
+                })
+                .collect();
+            let state = match saved.state.as_str() {
+                "completed" => State::Completed,
+                "failed" => State::Failed(saved.message.clone().unwrap_or_default()),
+                "downloading" => State::Downloading { done: 0 },
+                _ => State::Importing,
+            };
+            if matches!(state, State::Importing | State::Downloading { .. }) {
+                unfinished.push(id.clone());
+            }
+            self.jobs.lock().expect("jobs").insert(
+                id,
+                Job {
+                    name: saved.name,
+                    category: saved.category,
+                    on_demand: saved.on_demand,
+                    state,
+                    files,
+                    total: saved.total,
+                    dir: saved.dir,
+                    nzb: b64.decode(&saved.nzb).unwrap_or_default(),
+                },
+            );
+        }
+        for id in unfinished {
+            self.spawn_run(&id);
+        }
     }
 
     fn set(&self, id: &str, state: State) {
-        if let Some(job) = self.jobs.lock().expect("jobs").get_mut(id) {
+        let changed = {
+            let mut jobs = self.jobs.lock().expect("jobs");
+            let Some(job) = jobs.get_mut(id) else { return };
+            let changed = std::mem::discriminant(&job.state) != std::mem::discriminant(&state);
             job.state = state;
+            changed
+        };
+        // Progress ticks are not saved; a new state is.
+        if changed {
+            self.save(id);
         }
     }
 
@@ -451,6 +613,7 @@ impl UsenetEngine {
     /// Forgets a job, and deletes its folder when `delete_files`.
     pub async fn remove(&self, id: &str, delete_files: bool) -> Result<(), Error> {
         let job = self.jobs.lock().expect("jobs").remove(id);
+        let _ = tokio::fs::remove_file(self.jobs_dir().join(format!("{id}.json"))).await;
         if let (Some(job), true) = (job, delete_files) {
             if !job.on_demand && job.dir.starts_with(&self.folder) {
                 let _ = tokio::fs::remove_dir_all(&job.dir).await;

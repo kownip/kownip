@@ -758,6 +758,7 @@ impl App {
             database.clone(),
             Arc::clone(&store),
         ));
+        requests.set_approval(!cfg.acquisition_approval_off);
         // The built-in torrent engine starts on first use; on-demand files
         // read through it.
         crate::download::engine_torrent::configure(
@@ -895,6 +896,7 @@ impl App {
             tmdb: Arc::clone(&provider),
             tvdb: Arc::clone(&tvdb_client),
             routing: Arc::clone(&routing),
+            requests: Arc::clone(&requests),
         });
         let settings_service = Arc::new(Settings::new(
             env_cfg,
@@ -1299,9 +1301,14 @@ struct SettingsApplier {
     tmdb: Arc<tmdb::Client>,
     tvdb: Arc<metadata::tvdb::Client>,
     routing: Arc<metadata::Routing>,
+    requests: Arc<crate::acquisition::requests::Requests>,
 }
 
 impl Applier for SettingsApplier {
+    fn set_requests_need_approval(&self, on: bool) {
+        self.requests.set_approval(on);
+    }
+
     fn set_metadata_provider(&self, choice: &str) {
         if let Some(choice) = metadata::Choice::parse(choice) {
             self.routing.set(choice);

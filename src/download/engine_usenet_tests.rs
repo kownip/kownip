@@ -136,3 +136,39 @@ async fn a_post_with_missing_articles_fails() {
     assert!(item.message.is_some());
     assert!(engine.add(b"not an nzb", "x", "kownip", false).is_err());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn jobs_survive_a_restart() {
+    let data = mkv(60_000);
+    let articles = post("r", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let first = UsenetEngine::start(&server(nntp.addr().port()), folder.path().to_path_buf())
+        .await
+        .unwrap();
+    let id = first.add(&xml, "Kept", "kownip", true).unwrap();
+    assert_eq!(wait_done(&first, &id).await.status, ItemStatus::Completed);
+    drop(first);
+
+    let second = UsenetEngine::start(&server(nntp.addr().port()), folder.path().to_path_buf())
+        .await
+        .unwrap();
+    let item = second
+        .items("kownip")
+        .into_iter()
+        .find(|i| i.id == id)
+        .expect("the job is back");
+    assert_eq!(item.status, ItemStatus::Completed);
+    let files = second.files(&id).unwrap();
+    let mut reader = second.open_blob(&files[0].2).unwrap();
+    let mut buf = vec![0u8; 1000];
+    reader.read_exact(&mut buf).await.unwrap();
+    assert_eq!(buf, data[..1000]);
+    second.remove(&id, true).await.unwrap();
+    assert!(!folder
+        .path()
+        .join(".jobs")
+        .join(format!("{id}.json"))
+        .exists());
+}

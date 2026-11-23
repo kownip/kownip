@@ -176,6 +176,10 @@ pub struct Connection {
     pub completed_folder: String,
     /// Built-in engines: stream on demand instead of downloading.
     pub on_demand: bool,
+    /// Built-in torrent engine: stop seeding at this upload ratio.
+    pub seed_ratio: Option<f64>,
+    /// Built-in torrent engine: stop seeding after this many minutes.
+    pub seed_minutes: Option<u32>,
 }
 
 /// The output path of an on-demand download: what follows names the item in

@@ -102,6 +102,12 @@ pub struct ClientSettings {
     /// The built-in engine: stream on demand instead of downloading.
     #[serde(default)]
     pub on_demand: bool,
+    /// The built-in torrent engine: stop seeding at this ratio.
+    #[serde(default)]
+    pub seed_ratio: Option<f64>,
+    /// The built-in torrent engine: stop seeding after this many minutes.
+    #[serde(default)]
+    pub seed_minutes: Option<u32>,
 }
 
 impl ClientSettings {
@@ -123,6 +129,8 @@ impl ClientSettings {
             watch_folder: self.watch_folder.clone(),
             completed_folder: self.completed_folder.clone(),
             on_demand: self.on_demand,
+            seed_ratio: self.seed_ratio,
+            seed_minutes: self.seed_minutes,
         }
     }
 }
@@ -211,6 +219,10 @@ pub struct ClientInput {
     completed_folder: String,
     #[serde(default)]
     on_demand: bool,
+    #[serde(default)]
+    seed_ratio: Option<f64>,
+    #[serde(default)]
+    seed_minutes: Option<i64>,
 }
 
 fn text_error(code: ErrorCode, field: &'static str, got: Got, max: usize) -> api::Error {
@@ -390,6 +402,30 @@ impl ClientInput {
             }
             Ok(value)
         };
+        let seed_ratio = match self.seed_ratio {
+            None => None,
+            Some(r) if r.is_finite() && (0.0..=1000.0).contains(&r) => Some(r),
+            Some(_) => {
+                return Err(
+                    Invalid::new("seed_ratio", Expected::Integer, Got::OutOfRange)
+                        .range(0, 1000)
+                        .error(CODE, "seed_ratio runs from 0 to 1000"),
+                )
+            }
+        };
+        let seed_minutes = match self.seed_minutes {
+            None => None,
+            Some(m) => Some(
+                u32::try_from(m)
+                    .ok()
+                    .filter(|m| *m <= 5_256_000)
+                    .ok_or_else(|| {
+                        Invalid::new("seed_minutes", Expected::Integer, Got::OutOfRange)
+                            .range(0, 5_256_000)
+                            .error(CODE, "seed_minutes runs from 0 to 5256000 (ten years)")
+                    })?,
+            ),
+        };
         let watch_folder = folder("watch_folder", &self.watch_folder)?;
         let completed_folder = folder("completed_folder", &self.completed_folder)?;
         if host.contains(['/', ' ', '?', '#', '@']) || host.contains("://") {
@@ -441,6 +477,8 @@ impl ClientInput {
             watch_folder,
             completed_folder,
             on_demand: self.on_demand && kind.is_builtin(),
+            seed_ratio,
+            seed_minutes,
         };
         Ok((settings, secret(CODE, "secret", self.secret.as_deref())?))
     }
