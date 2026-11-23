@@ -1,6 +1,6 @@
 //! The stored request log over the real router: request rows carry the
-//! request id the client saw and the signed-in user, and a `warn` level
-//! stores only failed requests.
+//! request id the client saw and the signed-in user. A normal request is a
+//! debug line, so the `info` and `warn` levels store only failed ones.
 
 use http::Method;
 
@@ -46,11 +46,14 @@ fn options(dir: &std::path::Path, level: Level) -> logs::Options {
 #[tokio::test]
 async fn request_rows_carry_the_request_id_and_the_user() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let built = logs::build(options(dir.path(), Level::Info));
+    let built = logs::build(options(dir.path(), Level::Debug));
     let guard = built.guard.expect("writer");
+    let levels = built.levels;
     let _default = tracing::subscriber::set_default(built.subscriber);
     let mut env = new_env().await;
     env.use_tracing_request_log().await;
+    // The app sets the configured level; keep the test's.
+    levels.set_level(Level::Debug);
     let admin = env.user_id("admin").await;
 
     let (status, _, headers) = env.call(Method::GET, "/api/v1/libraries", None).await;
@@ -69,7 +72,7 @@ async fn request_rows_carry_the_request_id_and_the_user() {
     assert_eq!(rows.len(), 3, "{rows:?}");
     assert_eq!(rows[0].0, ok_id);
     assert_eq!(rows[0].1.as_deref(), Some(admin.as_str()));
-    assert_eq!((rows[0].2, rows[0].3), (2, 1), "info, normal priority");
+    assert_eq!((rows[0].2, rows[0].3), (1, 1), "debug, normal priority");
     assert_eq!(rows[1].0, missing_id);
     assert_eq!(
         (rows[1].2, rows[1].3),
@@ -89,16 +92,25 @@ async fn request_rows_carry_the_request_id_and_the_user() {
 }
 
 #[tokio::test]
-async fn a_warn_level_stores_only_failed_requests() {
+async fn info_stores_only_failed_requests() {
+    only_failed_requests_at(Level::Info).await;
+}
+
+#[tokio::test]
+async fn warn_stores_only_failed_requests() {
+    only_failed_requests_at(Level::Warn).await;
+}
+
+async fn only_failed_requests_at(level: Level) {
     let dir = tempfile::tempdir().expect("temp dir");
-    let built = logs::build(options(dir.path(), Level::Warn));
+    let built = logs::build(options(dir.path(), level));
     let guard = built.guard.expect("writer");
     let levels = built.levels;
     let _default = tracing::subscriber::set_default(built.subscriber);
     let mut env = new_env().await;
     env.use_tracing_request_log().await;
     // The app sets the configured level; keep the test's.
-    levels.set_level(Level::Warn);
+    levels.set_level(level);
 
     let (status, _, _) = env.call(Method::GET, "/api/v1/libraries", None).await;
     assert_eq!(status, 200);
