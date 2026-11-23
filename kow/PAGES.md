@@ -84,7 +84,7 @@ While you are on one of these pages (or Library), a list unfolds under its side 
 item itself opens the page (Waiting; the queue). Every item has an icon, sized from the label's text (0.95em; the chevron 0.85em): the other pages
 (`HistoryIcon`, `BlocklistIcon`, `ListIcon`), Settings (`SlidersIcon`, its chevron at the end) and each settings tab
 (General `SettingsIcon`, Metadata `InfoIcon`, Naming `PencilIcon`, Profiles `QualityIcon`, Formats `FilterIcon`, Sizes
-`RulerIcon`, Indexers `SearchIcon`, Download clients `ServerIcon`). The settings tabs line up under Settings' label. Settings
+`RulerIcon`, Indexers `SearchIcon`, Download clients `ServerIcon`). The settings tabs line up under Settings' label. While its tabs are unfolded, Settings takes the current page's colour (`--accent`). Settings
 opens the settings view, and its tabs unfold under it (a chevron turns down, `Collapse`) while the view is open; a page
 tab folds them again. Requests' Settings is a plain link, as its settings view has no tabs.
 The panels are in `pages/AcquisitionDownloads.tsx`. The old `/acquisition?area=…` links open the page that has the tab now.
