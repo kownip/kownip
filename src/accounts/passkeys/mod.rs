@@ -451,6 +451,17 @@ impl Service {
         Ok(())
     }
 
+    /// Whether `user_id` has a password.
+    pub async fn has_password(&self, user_id: &str) -> Result<bool> {
+        let row = self
+            .db
+            .query("SELECT 1 FROM credentials WHERE user_id = ?")
+            .bind(user_id.to_string())
+            .fetch_optional(&self.db)
+            .await?;
+        Ok(row.is_some())
+    }
+
     /// Removes the password of `user_id`. It needs at least one passkey.
     pub async fn remove_password(&self, user_id: &str) -> Result<()> {
         let mut tx = self.db.begin().await?;

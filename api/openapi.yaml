@@ -4588,7 +4588,7 @@ paths:
     get:
       operationId: listMyPasskeys
       summary: List your passkeys
-      description: Oldest first.
+      description: Oldest first. `has_password` says whether you can still sign in with a password.
       tags: [user]
       security:
         - bearerAuth: []
@@ -4600,11 +4600,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, has_password]
                 properties:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/Passkey" }
+                  has_password: { type: boolean }
         "401":
           $ref: "#/components/responses/Unauthenticated"
   /api/v1/me/passkeys/{id}:

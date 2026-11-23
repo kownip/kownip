@@ -100,13 +100,17 @@ fn body_of(info: Info) -> PasskeyBody {
 #[derive(Serialize)]
 struct ListBody {
     items: Vec<PasskeyBody>,
+    /// Only on the caller's own list: whether they still have a password.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    has_password: Option<bool>,
 }
 
-fn list_response(items: Vec<Info>) -> Response {
+fn list_response(items: Vec<Info>, has_password: Option<bool>) -> Response {
     api::write_json(
         StatusCode::OK,
         &ListBody {
             items: items.into_iter().map(body_of).collect(),
+            has_password,
         },
     )
 }
@@ -291,8 +295,12 @@ async fn list_mine(ctx: &Ctx, request: Request) -> Response {
     let Some(id) = user_id(&request) else {
         return unauthenticated();
     };
+    let has_password = match ctx.passkeys.has_password(&id).await {
+        Ok(has) => has,
+        Err(e) => return failure(e, ""),
+    };
     match ctx.passkeys.list(&id).await {
-        Ok(items) => list_response(items),
+        Ok(items) => list_response(items, Some(has_password)),
         Err(e) => failure(e, ""),
     }
 }
@@ -350,7 +358,7 @@ async fn list_for_user(ctx: &Ctx, request: Request) -> Response {
         return *response;
     }
     match ctx.passkeys.list(&id).await {
-        Ok(items) => list_response(items),
+        Ok(items) => list_response(items, None),
         Err(e) => failure(e, ""),
     }
 }

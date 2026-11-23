@@ -286,6 +286,8 @@ async fn removing_the_password_needs_a_passkey() {
 
     let (finish, _) = register(&server, &token, &mut soft(), "Laptop").await;
     assert_eq!(finish.status, 201);
+    let before = server.get("/api/v1/me/passkeys", Some(&token)).await;
+    assert_eq!(before.json()["has_password"], true);
     let removed = server
         .call(
             Method::DELETE,
@@ -296,6 +298,8 @@ async fn removing_the_password_needs_a_passkey() {
         )
         .await;
     assert_eq!(removed.status, 204);
+    let after = server.get("/api/v1/me/passkeys", Some(&token)).await;
+    assert_eq!(after.json()["has_password"], false);
     let login = server.login("alice", PASSWORD).await;
     assert_eq!(login.status, 401);
 }
