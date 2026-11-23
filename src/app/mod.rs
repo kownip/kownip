@@ -875,11 +875,12 @@ impl App {
                 database.clone(),
                 std::path::Path::new(&cfg.data_dir),
                 cfg.public_url(),
-                !cfg.passkeys_off,
+                cfg.signin_methods,
                 Arc::new(Timestamp::now),
             )
             .await,
         );
+        signin.set_artwork(cfg.signin_artwork);
         let library_scan_schedule = Arc::new(Live::new(cfg.library_scan_schedule.clone()));
         let playback_ttl = Arc::new(AtomicI64::new(ttl.nanos()));
         let progress_store_db = database.clone();
@@ -1334,7 +1335,12 @@ impl Applier for SettingsApplier {
                     .flatten();
                 self.signin.set_public_url(url);
             }
-            "KOWNIP_ACCOUNTS_PASSKEYS" => self.signin.set_passkeys(value.text() == "true"),
+            "KOWNIP_ACCOUNTS_SIGNIN_METHODS" => self.signin.set_methods(
+                crate::platform::config::SigninMethods::parse(value.text()).unwrap_or_default(),
+            ),
+            "KOWNIP_SIGNIN_ARTWORK" => self.signin.set_artwork(
+                crate::platform::config::SigninArtwork::parse(value.text()).unwrap_or_default(),
+            ),
             _ => {}
         }
     }

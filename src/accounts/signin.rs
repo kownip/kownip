@@ -1,4 +1,4 @@
-//! The live sign-in settings: the public URL and the passkeys switch, and the
+//! The live sign-in settings: the public URL and the sign-in methods, and the
 //! parts they turn on. A change applies at once, without a restart: the
 //! WebAuthn relying party and the OpenID Connect provider are made again
 //! from the new values. Signing keys stay open across changes.
@@ -12,12 +12,13 @@ use webauthn_rs::prelude::Webauthn;
 use super::oidc::{KeyStore, Provider};
 use super::{passkeys, users};
 use crate::platform::config::publicurl::{Features, PublicUrl};
+use crate::platform::config::{SigninArtwork, SigninMethods};
 use crate::platform::db::Db;
 
 /// The sign-in settings now and what they turn on.
 struct State {
     public_url: Option<PublicUrl>,
-    passkeys_on: bool,
+    methods: SigninMethods,
     webauthn: Option<Arc<Webauthn>>,
     oidc: Option<Arc<Provider>>,
 }
@@ -28,17 +29,18 @@ pub struct SignIn {
     keys: Option<Arc<KeyStore>>,
     now: users::Clock,
     state: RwLock<Arc<State>>,
+    artwork: RwLock<SigninArtwork>,
 }
 
 impl SignIn {
     /// Opens the OpenID Connect signing keys under `<data_dir>/oidc/` and
-    /// applies `public_url` and `passkeys_on`. When the keys cannot be
+    /// applies `public_url` and `methods`. When the keys cannot be
     /// opened, the provider stays off and passkeys still work.
     pub async fn open(
         db: Db,
         data_dir: &Path,
         public_url: Option<PublicUrl>,
-        passkeys_on: bool,
+        methods: SigninMethods,
         now: users::Clock,
     ) -> SignIn {
         let keys = match KeyStore::open(db.clone(), data_dir, now.clone()).await {
@@ -52,18 +54,19 @@ impl SignIn {
             db: Some(db),
             keys,
             now,
+            artwork: RwLock::new(SigninArtwork::default()),
             state: RwLock::new(Arc::new(State {
                 public_url: None,
-                passkeys_on,
+                methods,
                 webauthn: None,
                 oidc: None,
             })),
         };
-        sign_in.set(public_url, passkeys_on);
+        sign_in.set(public_url, methods);
         sign_in
     }
 
-    /// Fixed settings for tests: `public_url` with passkeys on, and `oidc` as
+    /// Fixed settings for tests: `public_url` with both methods on, and `oidc` as
     /// the provider. A later change cannot make a provider (there are no keys).
     pub fn fixed(public_url: Option<PublicUrl>, oidc: Option<Arc<Provider>>) -> SignIn {
         let webauthn = public_url
@@ -75,9 +78,10 @@ impl SignIn {
             db: None,
             keys: None,
             now: Arc::new(crate::timestamp::Timestamp::now),
+            artwork: RwLock::new(SigninArtwork::default()),
             state: RwLock::new(Arc::new(State {
                 public_url,
-                passkeys_on: true,
+                methods: SigninMethods::Both,
                 webauthn,
                 oidc,
             })),
@@ -93,14 +97,46 @@ impl SignIn {
         self.state().public_url.clone()
     }
 
-    /// The sign-in features in effect: passkeys need the switch on and a
-    /// public URL that allows them; the provider needs the URL only.
+    /// The sign-in features in effect: passkeys need a methods setting that
+    /// allows them and a public URL that allows them; the provider needs the
+    /// URL only.
     pub fn features(&self) -> Features {
         let state = self.state();
         Features {
             passkeys: state.webauthn.is_some(),
             oidc_provider: state.oidc.is_some(),
         }
+    }
+
+    /// The ways to sign in that work now, in display order. `passkey` needs
+    /// passkeys to work; `password` is on unless the setting is passkey only
+    /// and passkeys work, so a server is never left with no way in.
+    pub fn methods(&self) -> Vec<&'static str> {
+        let mut out = Vec::with_capacity(2);
+        if self.features().passkeys {
+            out.push("passkey");
+        }
+        if self.password_allowed() {
+            out.push("password");
+        }
+        out
+    }
+
+    /// Whether `POST /auth/login` takes a password now.
+    pub fn password_allowed(&self) -> bool {
+        let state = self.state();
+        state.methods != SigninMethods::Passkey || state.webauthn.is_none()
+    }
+
+    /// What the sign-in page shows beside the form, as set. Backdrops still
+    /// need enough of them in the libraries.
+    pub fn artwork(&self) -> SigninArtwork {
+        *self.artwork.read().expect("sign-in artwork")
+    }
+
+    /// Applies a new sign-in artwork setting.
+    pub fn set_artwork(&self, artwork: SigninArtwork) {
+        *self.artwork.write().expect("sign-in artwork") = artwork;
     }
 
     /// The WebAuthn relying party; None when passkeys are off.
@@ -116,17 +152,19 @@ impl SignIn {
     /// Applies a new public URL. None (or an empty setting) turns passkeys
     /// and the provider off.
     pub fn set_public_url(&self, public_url: Option<PublicUrl>) {
-        let passkeys_on = self.state().passkeys_on;
-        self.set(public_url, passkeys_on);
+        let methods = self.state().methods;
+        self.set(public_url, methods);
     }
 
-    /// Turns passkeys on or off. On still needs a public URL that allows them.
-    pub fn set_passkeys(&self, on: bool) {
+    /// Applies new sign-in methods. Passkeys still need a public URL that
+    /// allows them.
+    pub fn set_methods(&self, methods: SigninMethods) {
         let public_url = self.state().public_url.clone();
-        self.set(public_url, on);
+        self.set(public_url, methods);
     }
 
-    fn set(&self, public_url: Option<PublicUrl>, passkeys_on: bool) {
+    fn set(&self, public_url: Option<PublicUrl>, methods: SigninMethods) {
+        let passkeys_on = methods != SigninMethods::Password;
         let features = Features::of(public_url.as_ref());
         let current = self.state();
         let webauthn = match &public_url {
@@ -136,7 +174,7 @@ impl SignIn {
             _ => None,
         };
         // Keep the provider when the URL did not change, so sign-ins and
-        // logouts in progress survive a passkeys switch.
+        // logouts in progress survive a change of methods.
         let oidc = if public_url == current.public_url && current.oidc.is_some() {
             current.oidc.clone()
         } else {
@@ -149,7 +187,7 @@ impl SignIn {
         };
         *self.state.write().expect("sign-in state") = Arc::new(State {
             public_url,
-            passkeys_on,
+            methods,
             webauthn,
             oidc,
         });

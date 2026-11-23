@@ -1502,6 +1502,28 @@ impl Store {
 
     // --- images, external ids and credits ------------------------------
 
+    /// Up to `limit` movies and series that have a backdrop, in random order,
+    /// as `(owner_kind, owner_id)`.
+    pub async fn random_backdrop_owners(&self, limit: i64) -> Result<Vec<(String, String)>> {
+        let mut db = DbRef::Db(&self.db);
+        let rows = db
+            .query(
+                "SELECT i.owner_kind, i.owner_id FROM images i \
+                 WHERE i.kind = 'backdrop' AND ( \
+                   (i.owner_kind = 'movie' AND EXISTS (SELECT 1 FROM movies m WHERE m.id = i.owner_id)) \
+                   OR (i.owner_kind = 'series' AND EXISTS (SELECT 1 FROM series s WHERE s.id = i.owner_id))) \
+                 ORDER BY RANDOM() LIMIT ?",
+            )
+            .bind(limit)
+            .fetch_all_on(&mut db)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push((row.get("owner_kind")?, row.get("owner_id")?));
+        }
+        Ok(out)
+    }
+
     /// Images of one owner ordered by kind, creation time, id.
     pub async fn list_images(&self, owner_kind: &str, owner_id: &str) -> Result<Vec<Image>> {
         let mut db = DbRef::Db(&self.db);

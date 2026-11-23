@@ -979,6 +979,18 @@ impl Handler {
             .await
     }
 
+    /// Serves the backdrop of `(owner_kind, id)` with no access check. Only
+    /// for the sign-in artwork, which moss picked itself.
+    pub async fn serve_backdrop_unchecked(
+        &self,
+        request: Request,
+        owner_kind: &'static str,
+        id: &str,
+    ) -> R<Response> {
+        self.serve_image_of(request, owner_kind, id, IMAGE_BACKDROP)
+            .await
+    }
+
     async fn serve_image_of(
         &self,
         request: Request,

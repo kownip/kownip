@@ -11,20 +11,68 @@ use serde_json::Value;
 
 use crate::platform::api::{self, Failure};
 use crate::platform::config::{Resolved, SettingType, SettingValue, Source};
+use crate::platform::identity;
 use crate::server::{add, Level};
 
 use super::service::Service;
 use crate::admin::peer;
 
+const SIGNIN_METHODS_KEY: &str = "KOWNIP_ACCOUNTS_SIGNIN_METHODS";
+
 /// Serves `GET` and `PATCH /api/v1/admin/config`.
 pub struct Handler {
     svc: Arc<Service>,
+    passkeys: Option<Arc<crate::accounts::passkeys::Service>>,
 }
 
 impl Handler {
     /// Builds the handler over `svc`.
     pub fn new(svc: Arc<Service>) -> Handler {
-        Handler { svc }
+        Handler {
+            svc,
+            passkeys: None,
+        }
+    }
+
+    /// Refuses passkey-only sign-in from an admin who has no passkey, so the
+    /// change cannot lock that admin out.
+    pub fn with_passkeys(mut self, passkeys: Arc<crate::accounts::passkeys::Service>) -> Handler {
+        self.passkeys = Some(passkeys);
+        self
+    }
+
+    /// `400 invalid_value` when `patch` sets passkey-only sign-in and the
+    /// caller has no passkey.
+    async fn check_passkey_only(
+        &self,
+        caller: Option<String>,
+        patch: &std::collections::BTreeMap<String, Box<serde_json::value::RawValue>>,
+    ) -> Result<(), Failure> {
+        let Some(passkeys) = &self.passkeys else {
+            return Ok(());
+        };
+        let wants_passkey_only = patch
+            .get(SIGNIN_METHODS_KEY)
+            .and_then(|raw| serde_json::from_str::<String>(raw.get()).ok())
+            .is_some_and(|value| value.trim() == "passkey");
+        if !wants_passkey_only {
+            return Ok(());
+        }
+        let has_one = match caller {
+            Some(id) => !passkeys
+                .list(&id)
+                .await
+                .map_err(Failure::internal)?
+                .is_empty(),
+            None => false,
+        };
+        if has_one {
+            return Ok(());
+        }
+        Err(Failure::Api(super::service::invalid_value(
+            SIGNIN_METHODS_KEY,
+            "add a passkey to your own account before you turn password sign-in off",
+        )))
     }
 
     /// Registers the endpoints on `mux`.
@@ -68,11 +116,15 @@ impl Handler {
                 "settings can be changed only from a loopback address until accounts exist",
             )));
         }
+        let caller = identity::user_from(request.extensions()).map(|u| u.id.clone());
         let patch: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> =
             match api::decode_json(request).await {
                 Ok(patch) => patch,
                 Err(failure) => return api::write_error(failure),
             };
+        if let Err(failure) = self.check_passkey_only(caller, &patch).await {
+            return api::write_error(failure);
+        }
         match self.svc.patch(patch).await {
             Ok(resolved) => api::write_json(StatusCode::OK, &to_json(&resolved)),
             Err(failure) => api::write_error(failure),

@@ -293,9 +293,10 @@ pub struct Config {
     pub auth_session_max_age: Duration,
     /// KOWNIP_ACCOUNTS_COOKIE_SECURE.
     pub cookie_secure: bool,
-    /// Passkeys switched off (KOWNIP_ACCOUNTS_PASSKEYS=false). On still needs
-    /// a public URL that allows them.
-    pub passkeys_off: bool,
+    /// KOWNIP_ACCOUNTS_SIGNIN_METHODS: which ways to sign in are on.
+    pub signin_methods: SigninMethods,
+    /// KOWNIP_SIGNIN_ARTWORK: what the sign-in page shows beside the form.
+    pub signin_artwork: SigninArtwork,
     /// KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE.
     pub subtitle_default_language: String,
     /// KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE.
@@ -385,7 +386,8 @@ impl Default for Config {
             auth_session_ttl: Duration::ZERO,
             auth_session_max_age: Duration::ZERO,
             cookie_secure: false,
-            passkeys_off: false,
+            signin_methods: SigninMethods::Both,
+            signin_artwork: SigninArtwork::Forest,
             subtitle_default_language: String::new(),
             subtitle_default_mode: String::new(),
             audio_default_language: String::new(),
@@ -502,10 +504,17 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
             ))
         })?;
     }
-    if let Some(raw) = non_empty(env, "KOWNIP_ACCOUNTS_PASSKEYS") {
-        cfg.passkeys_off = !parse_bool(&raw).ok_or_else(|| {
+    if let Some(raw) = non_empty(env, "KOWNIP_ACCOUNTS_SIGNIN_METHODS") {
+        cfg.signin_methods = SigninMethods::parse(&raw).ok_or_else(|| {
             Error::msg(format!(
-                "config: KOWNIP_ACCOUNTS_PASSKEYS {raw:?}: invalid syntax"
+                "config: KOWNIP_ACCOUNTS_SIGNIN_METHODS {raw:?}: want both, password or passkey"
+            ))
+        })?;
+    }
+    if let Some(raw) = non_empty(env, "KOWNIP_SIGNIN_ARTWORK") {
+        cfg.signin_artwork = SigninArtwork::parse(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: KOWNIP_SIGNIN_ARTWORK {raw:?}: want forest or backdrops"
             ))
         })?;
     }
@@ -1273,7 +1282,10 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
             SettingValue::Text(max_age.to_string())
         }
         "KOWNIP_ACCOUNTS_COOKIE_SECURE" => SettingValue::Text(cfg.cookie_secure.to_string()),
-        "KOWNIP_ACCOUNTS_PASSKEYS" => SettingValue::Text((!cfg.passkeys_off).to_string()),
+        "KOWNIP_ACCOUNTS_SIGNIN_METHODS" => {
+            SettingValue::Text(cfg.signin_methods.as_str().to_string())
+        }
+        "KOWNIP_SIGNIN_ARTWORK" => SettingValue::Text(cfg.signin_artwork.as_str().to_string()),
         "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE" => {
             SettingValue::Text(cfg.subtitle_default_language.clone())
         }
@@ -1303,3 +1315,65 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
 
 #[cfg(test)]
 mod tests;
+
+/// Which ways to sign in are on (`KOWNIP_ACCOUNTS_SIGNIN_METHODS`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SigninMethods {
+    /// Passwords and passkeys.
+    #[default]
+    Both,
+    /// Passwords only: no passkey sign-in and no new passkeys.
+    Password,
+    /// Passkeys only: password sign-in is refused while passkeys can work.
+    Passkey,
+}
+
+impl SigninMethods {
+    /// The setting's text form; None for an unknown value.
+    pub fn parse(raw: &str) -> Option<SigninMethods> {
+        match raw.trim() {
+            "both" => Some(SigninMethods::Both),
+            "password" => Some(SigninMethods::Password),
+            "passkey" => Some(SigninMethods::Passkey),
+            _ => None,
+        }
+    }
+
+    /// The setting's text form.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SigninMethods::Both => "both",
+            SigninMethods::Password => "password",
+            SigninMethods::Passkey => "passkey",
+        }
+    }
+}
+
+/// What the sign-in page shows beside the form (`KOWNIP_SIGNIN_ARTWORK`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SigninArtwork {
+    /// The forest photo that ships with the web app.
+    #[default]
+    Forest,
+    /// Backdrops from the library, served on `/images/signin/{slot}`.
+    Backdrops,
+}
+
+impl SigninArtwork {
+    /// The setting's text form; None for an unknown value.
+    pub fn parse(raw: &str) -> Option<SigninArtwork> {
+        match raw.trim() {
+            "forest" => Some(SigninArtwork::Forest),
+            "backdrops" => Some(SigninArtwork::Backdrops),
+            _ => None,
+        }
+    }
+
+    /// The setting's text form.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SigninArtwork::Forest => "forest",
+            SigninArtwork::Backdrops => "backdrops",
+        }
+    }
+}

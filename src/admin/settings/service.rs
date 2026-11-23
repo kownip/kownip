@@ -89,7 +89,8 @@ pub trait Applier: Send + Sync {
     fn set_requests_need_approval(&self, on: bool) {
         let _ = on;
     }
-    /// A sign-in setting: `KOWNIP_SERVER_PUBLIC_URL` or `KOWNIP_ACCOUNTS_PASSKEYS`.
+    /// A sign-in setting: `KOWNIP_SERVER_PUBLIC_URL`, `KOWNIP_ACCOUNTS_SIGNIN_METHODS`
+    /// or `KOWNIP_SIGNIN_ARTWORK`.
     fn set_signin_setting(&self, key: &str, value: &SettingValue) {
         let _ = (key, value);
     }
@@ -403,9 +404,9 @@ impl Service {
             | "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT" => {
                 applier.set_playback_setting(r.key(), &r.value)
             }
-            "KOWNIP_SERVER_PUBLIC_URL" | "KOWNIP_ACCOUNTS_PASSKEYS" => {
-                applier.set_signin_setting(r.key(), &r.value)
-            }
+            "KOWNIP_SERVER_PUBLIC_URL"
+            | "KOWNIP_ACCOUNTS_SIGNIN_METHODS"
+            | "KOWNIP_SIGNIN_ARTWORK" => applier.set_signin_setting(r.key(), &r.value),
             "KOWNIP_SERVER_NAME"
             | "KOWNIP_SERVER_TIMEZONE"
             | "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => {
@@ -496,7 +497,7 @@ fn parse_change(setting: &Setting, raw: &RawValue) -> Result<Change, Failure> {
     }
 }
 
-fn invalid_value(key: &str, reason: &str) -> api::Error {
+pub(crate) fn invalid_value(key: &str, reason: &str) -> api::Error {
     api::bad_request(api::ErrorCode::InvalidValue, format!("{key}: {reason}"))
         .with_details(serde_json::json!({ "key": key, "reason": reason }))
 }
