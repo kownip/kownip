@@ -293,6 +293,9 @@ pub struct Config {
     pub auth_session_max_age: Duration,
     /// KOWNIP_ACCOUNTS_COOKIE_SECURE.
     pub cookie_secure: bool,
+    /// Passkeys switched off (KOWNIP_ACCOUNTS_PASSKEYS=false). On still needs
+    /// a public URL that allows them.
+    pub passkeys_off: bool,
     /// KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE.
     pub subtitle_default_language: String,
     /// KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE.
@@ -382,6 +385,7 @@ impl Default for Config {
             auth_session_ttl: Duration::ZERO,
             auth_session_max_age: Duration::ZERO,
             cookie_secure: false,
+            passkeys_off: false,
             subtitle_default_language: String::new(),
             subtitle_default_mode: String::new(),
             audio_default_language: String::new(),
@@ -495,6 +499,13 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         cfg.cookie_secure = parse_bool(&raw).ok_or_else(|| {
             Error::msg(format!(
                 "config: KOWNIP_ACCOUNTS_COOKIE_SECURE {raw:?}: invalid syntax"
+            ))
+        })?;
+    }
+    if let Some(raw) = non_empty(env, "KOWNIP_ACCOUNTS_PASSKEYS") {
+        cfg.passkeys_off = !parse_bool(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: KOWNIP_ACCOUNTS_PASSKEYS {raw:?}: invalid syntax"
             ))
         })?;
     }
@@ -1262,6 +1273,7 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
             SettingValue::Text(max_age.to_string())
         }
         "KOWNIP_ACCOUNTS_COOKIE_SECURE" => SettingValue::Text(cfg.cookie_secure.to_string()),
+        "KOWNIP_ACCOUNTS_PASSKEYS" => SettingValue::Text((!cfg.passkeys_off).to_string()),
         "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE" => {
             SettingValue::Text(cfg.subtitle_default_language.clone())
         }

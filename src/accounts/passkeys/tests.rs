@@ -39,7 +39,8 @@ impl Harness {
             Arc::clone(&now),
         ));
         let url = url.map(|u| PublicUrl::parse(u).expect("public url"));
-        let service = Service::new(db.clone(), Arc::clone(&users), url.as_ref(), now);
+        let signin = Arc::new(crate::accounts::signin::SignIn::fixed(url, None));
+        let service = Service::new(db.clone(), Arc::clone(&users), signin, now);
         Harness {
             service,
             users,

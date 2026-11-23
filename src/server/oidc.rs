@@ -14,6 +14,7 @@ use super::{add, path_param, Deps, Level};
 use crate::accounts::oidc::claims::{self, Scope};
 use crate::accounts::oidc::clients::{Client, ClientError, Clients, Input, SecretInfo};
 use crate::accounts::oidc::Provider;
+use crate::accounts::signin::SignIn;
 use crate::accounts::{access, users};
 use crate::platform::api::{self, Failure};
 use crate::timestamp::Timestamp;
@@ -23,34 +24,33 @@ const CACHE: &str = "public, max-age=300";
 
 /// Mounts the OIDC routes.
 pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
-    let provider = deps.oidc.clone();
-    let discovery = provider.clone();
     for pattern in [
         "GET /.well-known/openid-configuration",
         "GET /.well-known/oauth-authorization-server",
     ] {
-        let provider = discovery.clone();
+        let signin = Arc::clone(&deps.signin);
         add(mux, pattern, Level::Public, move |_request| {
-            let provider = provider.clone();
+            let provider = signin.oidc();
             async move { published(provider.as_deref(), Provider::discovery) }
         });
     }
-    let jwks = provider.clone();
+    let signin = Arc::clone(&deps.signin);
     add(
         mux,
         "GET /.well-known/jwks.json",
         Level::Public,
         move |_request| {
-            let provider = jwks.clone();
+            let provider = signin.oidc();
             async move { published(provider.as_deref(), Provider::jwks) }
         },
     );
+    let signin = Arc::clone(&deps.signin);
     add(
         mux,
         "POST /api/v1/admin/oidc/keys/rotate",
         Level::Admin,
         move |_request| {
-            let provider = provider.clone();
+            let provider = signin.oidc();
             async move { rotate(provider).await }
         },
     );
@@ -66,7 +66,7 @@ struct Ctx {
     clients: Arc<Clients>,
     users: Arc<users::Service>,
     access: Option<Arc<access::Service>>,
-    provider: Option<Arc<Provider>>,
+    signin: Arc<SignIn>,
 }
 
 /// Mounts the administrator's client routes.
@@ -75,7 +75,7 @@ fn client_routes(mux: &mut api::Mux, deps: &Deps) {
         clients: Arc::clone(&deps.oidc_clients),
         users: Arc::clone(&deps.users),
         access: deps.access.clone(),
-        provider: deps.oidc.clone(),
+        signin: Arc::clone(&deps.signin),
     };
     macro_rules! mount {
         ($pattern:expr, $handler:ident) => {{
@@ -370,7 +370,7 @@ async fn preview(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
     };
     let scopes = Scope::parse_list(PREVIEW_SCOPES);
     let userinfo = claims::user_claims(&user, &role_names, &scopes);
-    let issuer = ctx.provider.as_ref().map(|p| p.issuer().to_string());
+    let issuer = ctx.signin.oidc().map(|p| p.issuer().to_string());
     let mut id_token = serde_json::Map::new();
     id_token.insert("iss".to_string(), json!(issuer));
     id_token.insert("aud".to_string(), json!(client.id));

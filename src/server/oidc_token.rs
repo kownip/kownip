@@ -17,13 +17,14 @@ use crate::accounts::oidc::clients::{Client, ClientError, Clients};
 use crate::accounts::oidc::flow::GrantError;
 use crate::accounts::oidc::refresh::RefreshError;
 use crate::accounts::oidc::{tokens, Provider};
+use crate::accounts::signin::SignIn;
 use crate::accounts::{access, users};
 use crate::platform::api::{self, Failure};
 
 /// What the token and userinfo routes need.
 #[derive(Clone)]
 struct Ctx {
-    provider: Option<Arc<Provider>>,
+    signin: Arc<SignIn>,
     clients: Arc<Clients>,
     users: Arc<users::Service>,
     access: Option<Arc<access::Service>>,
@@ -32,7 +33,7 @@ struct Ctx {
 /// Mounts the token and userinfo routes.
 pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
     let ctx = Ctx {
-        provider: deps.oidc.clone(),
+        signin: Arc::clone(&deps.signin),
         clients: Arc::clone(&deps.oidc_clients),
         users: Arc::clone(&deps.users),
         access: deps.access.clone(),
@@ -157,7 +158,7 @@ fn basic_credentials(headers: &HeaderMap) -> Option<Result<(String, String), ()>
 }
 
 async fn token(ctx: &Ctx, request: Request) -> Response {
-    let Some(provider) = ctx.provider.clone() else {
+    let Some(provider) = ctx.signin.oidc() else {
         return no_store(provider_off());
     };
     no_store(match token_inner(ctx, &provider, request).await {
@@ -551,7 +552,7 @@ impl Ctx {
 }
 
 async fn revoke(ctx: &Ctx, request: Request) -> Response {
-    let Some(provider) = ctx.provider.clone() else {
+    let Some(provider) = ctx.signin.oidc() else {
         return no_store(provider_off());
     };
     no_store(match revoke_inner(ctx, &provider, request).await {
@@ -624,7 +625,7 @@ async fn revoke_inner(
 }
 
 async fn introspect(ctx: &Ctx, request: Request) -> Response {
-    let Some(provider) = ctx.provider.clone() else {
+    let Some(provider) = ctx.signin.oidc() else {
         return no_store(provider_off());
     };
     no_store(match introspect_inner(ctx, &provider, request).await {
@@ -757,7 +758,7 @@ fn bearer_failure(status: StatusCode, error: Option<&str>) -> Response {
 }
 
 async fn userinfo(ctx: &Ctx, request: Request) -> Response {
-    let Some(provider) = ctx.provider.clone() else {
+    let Some(provider) = ctx.signin.oidc() else {
         return no_store(provider_off());
     };
     no_store(match userinfo_inner(ctx, &provider, request).await {

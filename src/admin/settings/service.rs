@@ -89,6 +89,10 @@ pub trait Applier: Send + Sync {
     fn set_requests_need_approval(&self, on: bool) {
         let _ = on;
     }
+    /// A sign-in setting: `KOWNIP_SERVER_PUBLIC_URL` or `KOWNIP_ACCOUNTS_PASSKEYS`.
+    fn set_signin_setting(&self, key: &str, value: &SettingValue) {
+        let _ = (key, value);
+    }
     /// A task scheduler setting: lane sizes, aging, retention, the TMDB
     /// limiter.
     fn set_task_setting(&self, key: &str, value: &SettingValue) {
@@ -398,6 +402,9 @@ impl Service {
             | "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT"
             | "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT" => {
                 applier.set_playback_setting(r.key(), &r.value)
+            }
+            "KOWNIP_SERVER_PUBLIC_URL" | "KOWNIP_ACCOUNTS_PASSKEYS" => {
+                applier.set_signin_setting(r.key(), &r.value)
             }
             "KOWNIP_SERVER_NAME"
             | "KOWNIP_SERVER_TIMEZONE"

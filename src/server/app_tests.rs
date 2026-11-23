@@ -617,6 +617,70 @@ async fn server_info_name_follows_setting() {
     assert_eq!(str_at(&body, &["server", "name"]), "Living room");
 }
 
+/// The public URL and the passkeys switch apply at once, without a restart.
+#[tokio::test]
+async fn sign_in_settings_apply_without_a_restart() {
+    let env = new_env().await;
+    let features = |body: &Value| (body["passkeys"].clone(), body["oidc_provider"].clone());
+    let patch = |value: Value| {
+        let env = &env;
+        async move {
+            let (status, body, _) = env
+                .call(Method::PATCH, "/api/v1/admin/config", Some(value))
+                .await;
+            assert_eq!(status, 200, "PATCH config: {body}");
+            body
+        }
+    };
+    let (status, _, _) = env
+        .call_with(None, Method::GET, "/.well-known/openid-configuration", None)
+        .await;
+    assert_eq!(status, 404);
+
+    let body = patch(json!({"KOWNIP_SERVER_PUBLIC_URL": "https://media.example.com"})).await;
+    let item = body["items"]
+        .as_array()
+        .and_then(|items| {
+            items
+                .iter()
+                .find(|i| i["key"] == "KOWNIP_SERVER_PUBLIC_URL")
+        })
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(item["restart_required"], false, "{item}");
+    let (_, body, _) = env
+        .call_with(None, Method::GET, "/api/v1/server", None)
+        .await;
+    assert_eq!(features(&body), (json!(true), json!(true)));
+    let (status, body, _) = env
+        .call_with(None, Method::GET, "/.well-known/openid-configuration", None)
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(str_at(&body, &["issuer"]), "https://media.example.com");
+
+    patch(json!({"KOWNIP_ACCOUNTS_PASSKEYS": "false"})).await;
+    let (_, body, _) = env
+        .call_with(None, Method::GET, "/api/v1/server", None)
+        .await;
+    assert_eq!(features(&body), (json!(false), json!(true)));
+    let (status, body, _) = env
+        .call_with(
+            None,
+            Method::POST,
+            "/api/v1/auth/passkey/start",
+            Some(json!({})),
+        )
+        .await;
+    assert!(status >= 400, "{status} {body}");
+    assert_eq!(error_code(&body), "passkeys_unavailable");
+
+    patch(json!({"KOWNIP_ACCOUNTS_PASSKEYS": "true", "KOWNIP_SERVER_PUBLIC_URL": ""})).await;
+    let (_, body, _) = env
+        .call_with(None, Method::GET, "/api/v1/server", None)
+        .await;
+    assert_eq!(features(&body), (json!(false), json!(false)));
+}
+
 /// `TestUnknownAPIPathsAreJSON`.
 #[tokio::test]
 async fn unknown_api_paths_are_json() {

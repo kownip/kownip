@@ -499,7 +499,7 @@ async fn test_deps() -> DepsFixture {
     let passkeys_service = Arc::new(crate::accounts::passkeys::Service::new(
         db.db().clone(),
         Arc::clone(&users),
-        None,
+        Arc::new(crate::accounts::signin::SignIn::fixed(None, None)),
         Arc::new(Timestamp::now),
     ));
     let login_codes_service = Arc::new(crate::accounts::logincodes::Service::new(
@@ -510,7 +510,7 @@ async fn test_deps() -> DepsFixture {
     let deps = Deps {
         passkeys: passkeys_service,
         login_codes: login_codes_service,
-        oidc: None,
+        signin: Arc::new(crate::accounts::signin::SignIn::fixed(None, None)),
         oidc_clients: Arc::new(crate::accounts::oidc::clients::Clients::new(
             db.db().clone(),
             Arc::new(Timestamp::now),
@@ -535,7 +535,6 @@ async fn test_deps() -> DepsFixture {
         data_dir: String::new(),
         web_dir: String::new(),
         server_name: Arc::new(String::new) as Arc<dyn Fn() -> String + Send + Sync>,
-        public_url: None,
         started_at: Timestamp::now(),
         metadata_providers: Arc::new(Vec::new),
         memory: None,
@@ -650,10 +649,11 @@ pub(super) async fn test_server_on(
         db.db().clone(),
         None,
     )));
+    let signin = Arc::new(crate::accounts::signin::SignIn::fixed(public_url, oidc));
     let passkeys_service = Arc::new(crate::accounts::passkeys::Service::new(
         db.db().clone(),
         Arc::clone(&users),
-        public_url.as_ref(),
+        Arc::clone(&signin),
         Arc::new(Timestamp::now),
     ));
     let login_codes_service = Arc::new(crate::accounts::logincodes::Service::new(
@@ -664,7 +664,7 @@ pub(super) async fn test_server_on(
     let deps = Deps {
         passkeys: passkeys_service,
         login_codes: login_codes_service,
-        oidc,
+        signin,
         oidc_clients: Arc::new(crate::accounts::oidc::clients::Clients::new(
             db.db().clone(),
             Arc::new(Timestamp::now),
@@ -687,7 +687,6 @@ pub(super) async fn test_server_on(
         data_dir: String::new(),
         web_dir: String::new(),
         server_name: Arc::new(String::new) as Arc<dyn Fn() -> String + Send + Sync>,
-        public_url,
         started_at: Timestamp::now(),
         metadata_providers: Arc::new(Vec::new),
         memory: None,
@@ -1254,7 +1253,17 @@ async fn server_info_needs_no_sign_in() {
 #[tokio::test]
 async fn server_info_reports_public_url_features() {
     let url = config::publicurl::PublicUrl::parse("https://media.example.com").unwrap();
-    let server = test_server_with(false, Some(url)).await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db = dbtest::open_test_db().await;
+    let provider = crate::accounts::oidc::Provider::open(
+        db.db().clone(),
+        dir.path(),
+        &url,
+        Arc::new(Timestamp::now),
+    )
+    .await
+    .expect("provider");
+    let server = test_server_on(db, false, Some(url), Some(Arc::new(provider))).await;
     let info = server.get("/api/v1/server", None).await;
     assert_eq!(info.status, 200, "{}", String::from_utf8_lossy(&info.body));
     assert_eq!(info.json()["passkeys"], true);

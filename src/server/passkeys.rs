@@ -165,7 +165,7 @@ fn failure(e: passkeys::Error, passkey_id: &str) -> Response {
     let error = match e {
         passkeys::Error::Unavailable => api::error(
             api::ErrorCode::PasskeysUnavailable,
-            "passkeys need KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name",
+            "passkeys are off: they need the Passkeys setting on and a public URL with a host name (https, or localhost)",
         ),
         passkeys::Error::InvalidName => invalid_string(
             "name",
