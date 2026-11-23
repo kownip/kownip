@@ -156,6 +156,9 @@ pub struct OnlineAnswer {
     pub providers: Vec<ProviderStatus>,
     /// Why the search failed, if it did.
     pub error: Option<OnlineError>,
+    /// The query that found the results when the one asked for found nothing
+    /// and a shorter one was tried (see [`retry_queries`]).
+    pub retried_query: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -168,6 +171,57 @@ struct Cached {
 struct State {
     cache: HashMap<String, Cached>,
     sent: HashMap<String, Vec<Timestamp>>,
+}
+
+/// The status error of a provider that has no credentials.
+const NOT_CONFIGURED: &str = "not configured";
+
+/// The most shorter queries one online search tries after it found nothing.
+/// Each goes to every provider and kind, and counts against the per-user limit.
+pub const MAX_RETRIES: usize = 4;
+
+/// Words a remembered title often gets wrong or adds ("was" for "got", an extra
+/// "the"). Compared folded.
+const FILLER_WORDS: &[&str] = &[
+    "a", "an", "the", "i", "was", "is", "am", "are", "were", "be", "been", "of", "to", "in", "on",
+    "at", "and", "or", "my", "me", "it", "its", "that", "this",
+];
+
+/// Shorter queries to try, in order, when `query` found nothing. A provider such
+/// as TMDB answers only when every word of the query is in a title, so one wrong
+/// word hides the title. First the query without filler words, then (for 3 to 8
+/// words) the query without one other word at a time, in word order. A query is
+/// never empty, never the original, and never listed twice.
+pub fn retry_queries(query: &str) -> Vec<String> {
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let is_filler = |w: &str| FILLER_WORDS.contains(&fold(w).as_str());
+    let original = words.join(" ");
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |candidate: Vec<&str>| {
+        let candidate = candidate.join(" ");
+        if !fold(&candidate).is_empty() && candidate != original && !out.contains(&candidate) {
+            out.push(candidate);
+        }
+    };
+    push(words.iter().copied().filter(|w| !is_filler(w)).collect());
+    if (3..=8).contains(&words.len()) {
+        for (i, word) in words.iter().enumerate() {
+            if is_filler(word) {
+                continue;
+            }
+            let rest: Vec<&str> = words
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != i)
+                .map(|(_, w)| *w)
+                .collect();
+            if rest.iter().all(|w| is_filler(w)) {
+                continue;
+            }
+            push(rest);
+        }
+    }
+    out
 }
 
 /// Runs online searches.
@@ -218,8 +272,42 @@ impl Online {
         &self.index
     }
 
-    /// Asks the providers (or the cache) and stores the results.
+    /// Asks the providers (or the cache) and stores the results. When every
+    /// provider answered and none found anything, shorter queries from
+    /// [`retry_queries`] are tried in turn, at most [`MAX_RETRIES`] of them; the
+    /// first that finds something is the answer, with `retried_query` set. Each
+    /// retry counts against the per-user limit like any other search, and a
+    /// retry that fails ends the retries with the first, empty, answer.
     pub async fn search(
+        &self,
+        user: &identity::User,
+        query: &str,
+        kinds: &[String],
+        year: i64,
+    ) -> OnlineAnswer {
+        let answer = self.search_once(user, query, kinds, year).await;
+        let every_provider_answered = answer
+            .providers
+            .iter()
+            .all(|p| p.ok || p.error == NOT_CONFIGURED);
+        if answer.error.is_some() || !answer.ids.is_empty() || !every_provider_answered {
+            return answer;
+        }
+        for candidate in retry_queries(query).into_iter().take(MAX_RETRIES) {
+            let mut retried = self.search_once(user, &candidate, kinds, year).await;
+            if retried.error.is_some() {
+                break;
+            }
+            if !retried.ids.is_empty() {
+                retried.retried_query = Some(candidate);
+                return retried;
+            }
+        }
+        answer
+    }
+
+    /// One search for `query`, from the providers or the cache.
+    async fn search_once(
         &self,
         user: &identity::User,
         query: &str,
@@ -343,7 +431,7 @@ impl Online {
             if skipped {
                 st.ok = false;
                 st.cached = false;
-                st.error = "not configured".to_string();
+                st.error = NOT_CONFIGURED.to_string();
                 continue;
             }
             if let Some(error) = error {
@@ -510,6 +598,9 @@ impl Index {
 struct OnlineResponse {
     items: Vec<HitJson>,
     providers: Vec<ProviderStatus>,
+    /// The query that found `items` when the one asked for found nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retried_query: Option<String>,
 }
 
 impl Handler {
@@ -629,6 +720,7 @@ impl Handler {
         let mut out = OnlineResponse {
             items: Vec::with_capacity(hits.len()),
             providers: answer.providers,
+            retried_query: answer.retried_query,
         };
         for hit in &hits {
             out.items.push(to_hit_json(hit));

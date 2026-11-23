@@ -14,7 +14,8 @@ use tower::ServiceExt as _;
 
 use super::http::Titles;
 use super::online::{
-    Online, OnlinePolicy, OnlineProvider, OnlineResult, ProviderError, DEFAULT_ONLINE_POLICY,
+    retry_queries, Online, OnlinePolicy, OnlineProvider, OnlineResult, ProviderError,
+    DEFAULT_ONLINE_POLICY, MAX_RETRIES,
 };
 use super::tests::{new_env, titles, Env};
 use super::*;
@@ -507,6 +508,11 @@ struct FakeProvider {
     results: HashMap<String, Vec<OnlineResult>>,
     /// A kind the provider is not chosen for.
     not_serving: Mutex<Option<String>>,
+    /// When set, the provider answers only a query whose every word is in it,
+    /// as TMDB does.
+    vocabulary: Mutex<Option<Vec<String>>>,
+    /// Every query asked, in order.
+    queries: Mutex<Vec<String>>,
 }
 
 impl FakeProvider {
@@ -515,6 +521,8 @@ impl FakeProvider {
             calls: Mutex::new(0),
             error: Mutex::new(None),
             not_serving: Mutex::new(None),
+            vocabulary: Mutex::new(None),
+            queries: Mutex::new(Vec::new()),
             results: results
                 .iter()
                 .map(|(kind, list)| ((*kind).to_string(), list.clone()))
@@ -533,6 +541,15 @@ impl FakeProvider {
     fn fail(&self, error: Option<ProviderError>) {
         *self.error.lock().expect("error") = error;
     }
+
+    fn answer_only_words_of(&self, title: &str) {
+        *self.vocabulary.lock().expect("vocabulary") =
+            Some(title.split_whitespace().map(fold).collect());
+    }
+
+    fn queries(&self) -> Vec<String> {
+        self.queries.lock().expect("queries").clone()
+    }
 }
 
 #[async_trait]
@@ -548,12 +565,21 @@ impl OnlineProvider for FakeProvider {
     async fn search(
         &self,
         kind: &str,
-        _query: &str,
+        query: &str,
         _year: i64,
     ) -> StdResult<Vec<OnlineResult>, ProviderError> {
         *self.calls.lock().expect("calls") += 1;
+        self.queries
+            .lock()
+            .expect("queries")
+            .push(query.to_string());
         if let Some(error) = self.error.lock().expect("error").clone() {
             return Err(error);
+        }
+        if let Some(words) = self.vocabulary.lock().expect("vocabulary").as_ref() {
+            if !query.split_whitespace().all(|w| words.contains(&fold(w))) {
+                return Ok(Vec::new());
+            }
         }
         Ok(self.results.get(kind).cloned().unwrap_or_default())
     }
@@ -762,6 +788,167 @@ async fn online_search_store() {
         .do_request(Method::GET, "/api/v1/search/online?q=other", Some(admin))
         .await;
     assert_eq!(missing.status, 503, "not configured");
+}
+
+const SLIME: &str = "That Time I Got Reincarnated as a Slime";
+
+/// The shorter queries: without filler words first, then without one other
+/// word at a time; never empty, never the original, never twice.
+#[test]
+fn retry_queries_drop_filler_then_one_word() {
+    assert_eq!(
+        retry_queries("That Time I Was Reincarnated as a Slime"),
+        [
+            "Time Reincarnated as Slime",
+            "That I Was Reincarnated as a Slime",
+            "That Time I Was as a Slime",
+            "That Time I Was Reincarnated a Slime",
+            "That Time I Was Reincarnated as a",
+        ]
+    );
+    assert_eq!(
+        retry_queries("dune part two"),
+        ["part two", "dune two", "dune part"]
+    );
+    assert_eq!(retry_queries("the  batman"), ["batman"]);
+    assert!(retry_queries("slime").is_empty());
+    assert!(retry_queries("the a").is_empty());
+    assert!(retry_queries("one two three four five six seven eight nine").is_empty());
+}
+
+/// An online search with a fake that answers like TMDB; series only, so each
+/// query is one provider call.
+async fn slime_env(
+    grants: Arc<Grants>,
+    policy: Arc<Mutex<OnlinePolicy>>,
+) -> (HttpEnv, Arc<FakeProvider>) {
+    let mut h = new_http_env(grants).await;
+    let fake = Arc::new(FakeProvider::new(&[(
+        KIND_SERIES,
+        vec![online_result("82684", SLIME, 2018, 70.0)],
+    )]));
+    fake.answer_only_words_of(SLIME);
+    let online = Arc::new(Online::new(
+        Arc::clone(&h.env.index),
+        Arc::clone(&h.env.store) as Arc<dyn OnlineStore>,
+        vec![Arc::clone(&fake) as Arc<dyn OnlineProvider>],
+        Some(Box::new(move || policy.lock().expect("policy").clone())),
+    ));
+    h.rebuild(Some(online));
+    (h, fake)
+}
+
+fn online_url(q: &str) -> String {
+    format!(
+        "/api/v1/search/online?kind=series&q={}",
+        q.replace(' ', "%20")
+    )
+}
+
+/// One wrong word finds nothing; the retry without filler words finds the
+/// title and names the query it used. A query that finds something is not
+/// retried and has no `retried_query`.
+#[tokio::test]
+async fn online_search_retries_a_query_that_finds_nothing() {
+    let policy = Arc::new(Mutex::new(DEFAULT_ONLINE_POLICY));
+    let (h, fake) = slime_env(Arc::new(Grants::default()), policy).await;
+    let admin = Some(("admin", true));
+
+    let reply = h
+        .do_request(
+            Method::GET,
+            &online_url("That Time I Was Reincarnated as a Slime"),
+            admin,
+        )
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let body = reply.json();
+    assert_eq!(body["items"][0]["title"], SLIME, "{body}");
+    assert_eq!(
+        body["retried_query"], "Time Reincarnated as Slime",
+        "{body}"
+    );
+    assert_eq!(
+        fake.queries(),
+        [
+            "That Time I Was Reincarnated as a Slime",
+            "Time Reincarnated as Slime"
+        ]
+    );
+
+    let reply = h
+        .do_request(Method::GET, &online_url("reincarnated slime"), admin)
+        .await;
+    let body = reply.json();
+    assert_eq!(body["items"][0]["title"], SLIME, "{body}");
+    assert!(body.get("retried_query").is_none(), "{body}");
+    assert_eq!(fake.calls(), 3, "no retry after a hit");
+}
+
+/// A query nothing matches tries at most MAX_RETRIES shorter ones, then
+/// answers empty without `retried_query`.
+#[tokio::test]
+async fn online_search_retries_at_most_max_retries() {
+    let policy = Arc::new(Mutex::new(OnlinePolicy {
+        users_allowed: true,
+        per_minute: 0,
+    }));
+    let (h, fake) = slime_env(Arc::new(Grants::default()), policy).await;
+    let reply = h
+        .do_request(
+            Method::GET,
+            &online_url("grumpy wizard eats seven cold pancakes"),
+            Some(("admin", true)),
+        )
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let body = reply.json();
+    assert_eq!(body["items"].as_array().map(Vec::len), Some(0), "{body}");
+    assert!(body.get("retried_query").is_none(), "{body}");
+    assert_eq!(fake.calls(), 1 + MAX_RETRIES as i64);
+}
+
+/// A provider error is reported, not retried.
+#[tokio::test]
+async fn online_search_does_not_retry_a_provider_error() {
+    let policy = Arc::new(Mutex::new(DEFAULT_ONLINE_POLICY));
+    let (h, fake) = slime_env(Arc::new(Grants::default()), policy).await;
+    fake.fail(Some(ProviderError::Failed("boom".to_string())));
+    let reply = h
+        .do_request(
+            Method::GET,
+            &online_url("That Time I Was Reincarnated as a Slime"),
+            Some(("admin", true)),
+        )
+        .await;
+    assert_eq!(reply.status, 502, "{}", reply.text());
+    assert_eq!(fake.calls(), 1);
+}
+
+/// Retries count against the per-user limit; one over the limit ends the
+/// retries with the empty answer, not a 429. The next new query is limited.
+#[tokio::test]
+async fn online_search_retries_count_against_the_rate_limit() {
+    let grants = Arc::new(Grants::default());
+    grants.set("bob", Some(Vec::new()));
+    let policy = Arc::new(Mutex::new(OnlinePolicy {
+        users_allowed: true,
+        per_minute: 2,
+    }));
+    let (h, fake) = slime_env(grants, policy).await;
+    let bob = Some(("bob", false));
+    let reply = h
+        .do_request(
+            Method::GET,
+            &online_url("grumpy wizard eats seven cold pancakes"),
+            bob,
+        )
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert!(reply.json().get("retried_query").is_none());
+    assert_eq!(fake.calls(), 2, "the query and one retry");
+    let limited = h.do_request(Method::GET, &online_url("slime"), bob).await;
+    assert_eq!(limited.status, 429, "{}", limited.text());
 }
 
 // --- the title sweep ---------------------------------------------------------

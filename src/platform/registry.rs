@@ -126,11 +126,13 @@ fn all_match(tokens: &[String], ws: &[String]) -> Option<bool> {
 
 /// Whether `t` is within the allowed edit distance of `w` or of `w`'s prefix of
 /// `t`'s length: none below 4 runes, 1 up to 7, 2 from 8. Words of fewer than 5
-/// runes never take a typo, so "usres" finds "users" but not "uses".
+/// runes never take a typo, so "usres" finds "users" but not "uses". The first
+/// letter must be the same: people rarely mistype it, and without this rule
+/// "gore" finds "foreign" (through its prefix "fore").
 fn typo_match(t: &str, w: &str) -> bool {
     let tr: Vec<char> = t.chars().collect();
     let wr: Vec<char> = w.chars().collect();
-    if wr.len() < 5 {
+    if wr.len() < 5 || tr.first() != wr.first() {
         return false;
     }
     let allowed = match tr.len() {
@@ -417,6 +419,25 @@ mod tests {
         let m = search(&entries(), "usres");
         assert!(m[0].typo);
         assert_eq!(m[0].score, 1);
+    }
+
+    #[test]
+    fn a_typo_keeps_the_first_letter() {
+        assert!(typo_match("usres", "users"));
+        assert!(typo_match("foriegn", "foreign"));
+        // "gore" is one edit from "fore", the prefix of "foreign"
+        assert!(!typo_match("gore", "foreign"));
+        assert!(!typo_match("sers", "users"));
+
+        let subtitles = vec![Entry {
+            kind: "setting".into(),
+            name: "user.settings.playback.subtitle_mode".into(),
+            label: "Default subtitle mode".into(),
+            description: "Off, always, or only for foreign speech.".into(),
+            page: "playback".into(),
+        }];
+        assert!(search(&subtitles, "al gore").is_empty());
+        assert_eq!(search(&subtitles, "al foriegn").len(), 1);
     }
 
     fn settings() -> Vec<Entry> {

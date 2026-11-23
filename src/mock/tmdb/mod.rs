@@ -792,5 +792,24 @@ pub fn default_catalogue() -> Vec<Title> {
             )]),
             ..Title::default()
         },
+        // A long title that is easy to misremember ("was" for "got"): online
+        // search finds it only through a retry with fewer words.
+        Title {
+            id: 82684,
+            kind: "tv".into(),
+            title: "That Time I Got Reincarnated as a Slime".into(),
+            original_title: "転生したらスライムだった件".into(),
+            date: "2018-10-02".into(),
+            language: "ja".into(),
+            popularity: 70.0,
+            overview: "A man stabbed by a robber wakes up in another world as a slime.".into(),
+            genres: vec!["Animation".into(), "Action & Adventure".into()],
+            aliases: vec![Alias {
+                country: "JP".into(),
+                title: "Tensei Shitara Slime Datta Ken".into(),
+                r#type: String::new(),
+            }],
+            ..Title::default()
+        },
     ]
 }
