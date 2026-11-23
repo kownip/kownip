@@ -16,6 +16,7 @@ import { AdminRoutes, loadAdmin } from './adminChunk'
 import { LoungeRoot } from './lounge/session'
 import { LoungeBridge, ResumeCard } from './lounge/LoungeBridge'
 import { JoinPage } from './lounge/JoinPage'
+import { LoginCodePage } from './login/LoginCodePage'
 import { AuthorizePage } from './oidc/AuthorizePage'
 import { AuthorizeErrorPage } from './oidc/AuthorizeErrorPage'
 import { LogoutPage } from './oidc/LogoutPage'
@@ -119,6 +120,7 @@ export function AppRoutes() {
     <ErrorBoundary resetKey={pathname}>
     <Routes>
       <Route path="login" element={<Login home="/" setupPath="/admin/setup" />} />
+      <Route path="login/code/:code?" element={<LoginCodePage />} />
       <Route path="authorize/:id" element={<AuthorizePage />} />
       <Route path="authorize-error" element={<AuthorizeErrorPage />} />
       <Route path="signed-out" element={<SignedOutPage />} />

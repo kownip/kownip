@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { ApiError, ConfirmDialog, Panel, describeError, useToast } from '@kow/shared'
 import { disconnectApp, listConnectedApps, type ConnectedApp } from '../oidc/api'
+import { day } from './day'
 import { scopeWords, splitScopes } from '../oidc/scopes'
 
-const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 
 /** The apps that sign in with this kownip account, and a way to cut each one off. The panel is absent when the
     server is not an OpenID Connect provider. */

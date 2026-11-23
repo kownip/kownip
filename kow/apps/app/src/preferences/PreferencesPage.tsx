@@ -8,6 +8,7 @@ import {
 import { APPEARANCE, PLAYBACK } from './plan'
 import { PreferencesShell } from './PreferencesShell'
 import { SettingsSection, SettingsTabs } from './SettingsTabs'
+import { Passkeys } from './Passkeys'
 import { ConnectedApps } from './ConnectedApps'
 import { SettingPreview } from './SettingPreview'
 import { useHelpButton } from '../help/helpButton'
@@ -118,9 +119,12 @@ function ChangePassword() {
 }
 
 function Security() {
+  // moss does not say whether a password is set, so this only remembers a removal made on this page.
+  const [passwordGone, setPasswordGone] = useState(false)
   return (
     <>
-      <ChangePassword />
+      <Passkeys passwordGone={passwordGone} onPasswordRemoved={() => setPasswordGone(true)} />
+      {!passwordGone && <ChangePassword />}
       <ConnectedApps />
     </>
   )
