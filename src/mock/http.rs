@@ -86,12 +86,22 @@ impl FakeHttp {
     }
 }
 
-/// A port nothing listens on (bound, then released).
+/// A port where no server answers: every connection is closed at once, so
+/// a request fails as if the port were closed. The port stays taken for the
+/// rest of the test run. (A port that was bound and released could be handed
+/// to the fake server of a test running alongside, which then saw requests
+/// meant to fail.)
 pub async fn closed_port() -> u16 {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind a local port");
-    listener.local_addr().expect("local address").port()
+    let port = listener.local_addr().expect("local address").port();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            drop(stream);
+        }
+    });
+    port
 }
 
 fn decode(s: &str) -> String {

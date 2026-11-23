@@ -283,6 +283,36 @@ async fn indexer_refusals() {
             "invalid_indexer",
             "api_path",
         ),
+        (
+            json!({"name": "A", "kind": "newznab", "base_url": "https://x", "query_limit": 0}),
+            "invalid_indexer",
+            "query_limit",
+        ),
+        (
+            json!({"name": "A", "kind": "newznab", "base_url": "https://x", "grab_limit": 1_000_001}),
+            "invalid_indexer",
+            "grab_limit",
+        ),
+        (
+            json!({"name": "A", "kind": "newznab", "base_url": "https://x", "limit_period": "week"}),
+            "invalid_indexer",
+            "limit_period",
+        ),
+        (
+            json!({"name": "A", "kind": "newznab", "base_url": "https://x", "search_pages": 11}),
+            "invalid_indexer",
+            "search_pages",
+        ),
+        (
+            json!({"name": "A", "kind": "newznab", "base_url": "https://x", "cache_minutes": 1441}),
+            "invalid_indexer",
+            "cache_minutes",
+        ),
+        (
+            json!({"name": "A", "kind": "newznab", "base_url": "https://x", "download_client_id": "nope"}),
+            "invalid_indexer",
+            "download_client_id",
+        ),
     ];
     for (body, want_code, field) in cases {
         let (status, answer) = post(body.clone()).await;
@@ -294,6 +324,150 @@ async fn indexer_refusals() {
         post(json!({"name": "A", "kind": "newznab", "base_url": "https://x", "bogus": 1})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(code(&answer), "invalid_json");
+}
+
+#[tokio::test]
+async fn indexer_limits_status_and_resume() {
+    let (app, db) = app().await;
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexers",
+        Some(indexer("Plain", "https://a.example")),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(created["limit_period"], "day");
+    assert_eq!(created["search_pages"], 3);
+    assert_eq!(created["cache_minutes"], 60);
+    assert!(created.get("query_limit").is_none_or(Value::is_null));
+    assert_eq!(created["status"]["state"], "ok");
+    assert_eq!(created["status"]["queries_used"], 0);
+
+    // A torrent client cannot take a Usenet indexer's grabs.
+    let (_, qbit) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(json!({"name": "Q", "kind": "qbittorrent", "host": "127.0.0.1"})),
+        ADMIN,
+    )
+    .await;
+    let (_, sab_client) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(sab("S", 8080)),
+        ADMIN,
+    )
+    .await;
+    let mut body = indexer("Limited", "https://b.example");
+    body["query_limit"] = json!(100);
+    body["grab_limit"] = json!(5);
+    body["limit_period"] = json!("hour");
+    body["search_pages"] = json!(1);
+    body["cache_minutes"] = json!(0);
+    body["download_client_id"] = qbit["id"].clone();
+    let (status, answer) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexers",
+        Some(body.clone()),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["error"]["details"]["field"], "download_client_id");
+    body["download_client_id"] = sab_client["id"].clone();
+    let (status, limited) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexers",
+        Some(body),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{limited}");
+    assert_eq!(limited["query_limit"], 100);
+    assert_eq!(limited["grab_limit"], 5);
+    assert_eq!(limited["limit_period"], "hour");
+    assert_eq!(limited["search_pages"], 1);
+    assert_eq!(limited["cache_minutes"], 0);
+    assert_eq!(limited["download_client_id"], sab_client["id"]);
+
+    // A failure shows in the status; resuming clears it.
+    let id = limited["id"].as_str().unwrap().to_string();
+    let health = crate::acquisition::health::Health::new(db.db().clone());
+    let now = Timestamp::now();
+    health
+        .record(&id, crate::acquisition::health::HitKind::Query, 4, now)
+        .await
+        .unwrap();
+    health
+        .failed(&id, &FetchError::Http(503), now)
+        .await
+        .unwrap();
+    let uri = format!("/api/v1/admin/indexers/{id}");
+    let (_, got) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(got["status"]["state"], "failing");
+    assert_eq!(got["status"]["failures"], 1);
+    assert_eq!(got["status"]["queries_used"], 4);
+    assert!(got["status"]["paused_until"].is_string());
+    assert_eq!(got["status"]["last_error"], "indexer: HTTP 503");
+    let (_, list) = call(&app, Method::GET, "/api/v1/admin/indexers", None, ADMIN).await;
+    let shown = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == id.as_str())
+        .unwrap();
+    assert_eq!(shown["status"]["state"], "failing");
+
+    let (status, resumed) = call(&app, Method::POST, &format!("{uri}/resume"), None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{resumed}");
+    assert_eq!(resumed["status"]["state"], "ok");
+    assert_eq!(resumed["status"]["failures"], 0);
+    assert_eq!(
+        resumed["status"]["queries_used"], 4,
+        "a resume keeps the count"
+    );
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexers/nope/resume",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A used-up limit shows as its own state.
+    let mut body = indexer("Tiny", "https://c.example");
+    body["query_limit"] = json!(4);
+    let (_, tiny) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexers",
+        Some(body),
+        ADMIN,
+    )
+    .await;
+    let tiny_id = tiny["id"].as_str().unwrap();
+    health
+        .record(tiny_id, crate::acquisition::health::HitKind::Query, 4, now)
+        .await
+        .unwrap();
+    let (_, got) = call(
+        &app,
+        Method::GET,
+        &format!("/api/v1/admin/indexers/{tiny_id}"),
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(got["status"]["state"], "query_limit");
+    assert!(got["status"]["paused_until"].is_string());
 }
 
 #[tokio::test]

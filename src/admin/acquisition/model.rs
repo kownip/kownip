@@ -21,6 +21,56 @@ pub const MAX_SECRET: usize = 500;
 pub const MAX_CATEGORIES: usize = 100;
 /// Priorities run from 1 (first) to this.
 pub const MAX_PRIORITY: i64 = 50;
+/// The highest request or grab limit.
+pub const MAX_LIMIT: i64 = 1_000_000;
+/// The most result pages read per search.
+pub const MAX_PAGES: i64 = 10;
+/// The longest a search result is kept, in minutes (a day).
+pub const MAX_CACHE_MINUTES: i64 = 1440;
+/// Result pages read per search when none is set.
+pub const DEFAULT_PAGES: u8 = 3;
+/// How long a search result is kept when no time is set, in minutes.
+pub const DEFAULT_CACHE_MINUTES: u32 = 60;
+
+/// The window an indexer's request and grab limits count over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LimitPeriod {
+    /// The last 24 hours.
+    #[default]
+    Day,
+    /// The last hour.
+    Hour,
+}
+
+impl LimitPeriod {
+    /// The keys, as the API takes them.
+    pub const KEYS: [&'static str; 2] = ["day", "hour"];
+
+    /// The length of the window.
+    pub fn duration(self) -> crate::timestamp::Duration {
+        match self {
+            LimitPeriod::Day => crate::timestamp::DAY,
+            LimitPeriod::Hour => crate::timestamp::HOUR,
+        }
+    }
+
+    fn from_key(key: &str) -> Option<LimitPeriod> {
+        match key {
+            "day" => Some(LimitPeriod::Day),
+            "hour" => Some(LimitPeriod::Hour),
+            _ => None,
+        }
+    }
+}
+
+fn default_pages() -> u8 {
+    DEFAULT_PAGES
+}
+
+fn default_cache_minutes() -> u32 {
+    DEFAULT_CACHE_MINUTES
+}
 
 /// An indexer's stored settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -45,6 +95,28 @@ pub struct IndexerSettings {
     pub enable_interactive_search: bool,
     /// Torznab: releases with fewer seeders are refused.
     pub minimum_seeders: u32,
+    /// At most this many requests to the indexer per `limit_period` (each
+    /// result page and caps call is one); `None` is no limit.
+    #[serde(default)]
+    pub query_limit: Option<u32>,
+    /// At most this many `.nzb` or `.torrent` files fetched from the
+    /// indexer per `limit_period`; `None` is no limit.
+    #[serde(default)]
+    pub grab_limit: Option<u32>,
+    /// The window both limits count over.
+    #[serde(default)]
+    pub limit_period: LimitPeriod,
+    /// How many result pages one search reads.
+    #[serde(default = "default_pages")]
+    pub search_pages: u8,
+    /// How long a search's results are reused before the indexer is asked
+    /// again, in minutes; 0 turns the cache off.
+    #[serde(default = "default_cache_minutes")]
+    pub cache_minutes: u32,
+    /// Grabs from this indexer go to this client instead of the first one
+    /// of the protocol.
+    #[serde(default)]
+    pub download_client_id: Option<String>,
 }
 
 impl IndexerSettings {
@@ -177,6 +249,18 @@ pub struct IndexerInput {
     enable_interactive_search: Option<bool>,
     #[serde(default)]
     minimum_seeders: Option<i64>,
+    #[serde(default)]
+    query_limit: Option<i64>,
+    #[serde(default)]
+    grab_limit: Option<i64>,
+    #[serde(default)]
+    limit_period: Option<String>,
+    #[serde(default)]
+    search_pages: Option<i64>,
+    #[serde(default)]
+    cache_minutes: Option<i64>,
+    #[serde(default)]
+    download_client_id: Option<String>,
 }
 
 /// The body of a client create, replace or test.
@@ -365,6 +449,57 @@ impl IndexerInput {
                     .error(CODE, "minimum_seeders is 0 or more")
             })?,
         };
+        let limit = |field: &'static str, value: Option<i64>| -> Result<Option<u32>, api::Error> {
+            match value {
+                None => Ok(None),
+                Some(n) if (1..=MAX_LIMIT).contains(&n) => Ok(Some(n as u32)),
+                Some(_) => Err(Invalid::new(field, Expected::Integer, Got::OutOfRange)
+                    .range(1, MAX_LIMIT)
+                    .error(
+                        CODE,
+                        format!("{field} runs from 1 to {MAX_LIMIT}; leave it out for no limit"),
+                    )),
+            }
+        };
+        let query_limit = limit("query_limit", self.query_limit)?;
+        let grab_limit = limit("grab_limit", self.grab_limit)?;
+        let limit_period = match self.limit_period.as_deref().map(str::trim) {
+            None | Some("") => LimitPeriod::Day,
+            Some(key) => LimitPeriod::from_key(key).ok_or_else(|| {
+                Invalid::new("limit_period", Expected::OneOf, Got::Unknown)
+                    .allowed(LimitPeriod::KEYS)
+                    .error(CODE, "limit_period must be one of day, hour")
+            })?,
+        };
+        let search_pages = match self.search_pages {
+            None => DEFAULT_PAGES,
+            Some(n) if (1..=MAX_PAGES).contains(&n) => n as u8,
+            Some(_) => {
+                return Err(
+                    Invalid::new("search_pages", Expected::Integer, Got::OutOfRange)
+                        .range(1, MAX_PAGES)
+                        .error(CODE, "search_pages runs from 1 to 10"),
+                )
+            }
+        };
+        let cache_minutes = match self.cache_minutes {
+            None => DEFAULT_CACHE_MINUTES,
+            Some(n) if (0..=MAX_CACHE_MINUTES).contains(&n) => n as u32,
+            Some(_) => {
+                return Err(
+                    Invalid::new("cache_minutes", Expected::Integer, Got::OutOfRange)
+                        .range(0, MAX_CACHE_MINUTES)
+                        .error(CODE, "cache_minutes runs from 0 to 1440"),
+                )
+            }
+        };
+        let download_client_id = text(
+            CODE,
+            "download_client_id",
+            self.download_client_id.as_deref().unwrap_or(""),
+            MAX_NAME,
+            false,
+        )?;
         let settings = IndexerSettings {
             name,
             kind: kind.key().to_string(),
@@ -376,6 +511,12 @@ impl IndexerInput {
             enable_automatic_search: self.enable_automatic_search.unwrap_or(true),
             enable_interactive_search: self.enable_interactive_search.unwrap_or(true),
             minimum_seeders,
+            query_limit,
+            grab_limit,
+            limit_period,
+            search_pages,
+            cache_minutes,
+            download_client_id: (!download_client_id.is_empty()).then_some(download_client_id),
         };
         Ok((settings, secret(CODE, "api_key", self.api_key.as_deref())?))
     }

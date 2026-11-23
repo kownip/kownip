@@ -44,6 +44,9 @@ pub(super) struct SearchBody {
     runtime_minutes: Option<f64>,
     #[serde(default)]
     anime: bool,
+    /// Ask every indexer even when it has cached results.
+    #[serde(default)]
+    refresh: bool,
 }
 
 /// One release as the route shows it.
@@ -77,6 +80,22 @@ struct ReleaseBody<'a> {
 struct RefusalBody<'a> {
     code: &'static str,
     text: &'a str,
+}
+
+#[derive(Serialize)]
+struct SkippedBody<'a> {
+    indexer_id: &'a str,
+    indexer_name: &'a str,
+    reason: &'static str,
+    message: &'static str,
+    until: Option<Timestamp>,
+}
+
+#[derive(Serialize)]
+struct CachedBody<'a> {
+    indexer_id: &'a str,
+    indexer_name: &'a str,
+    fetched_at: Timestamp,
 }
 
 #[derive(Serialize)]
@@ -249,6 +268,7 @@ impl SearchBody {
             anime: self.anime,
             interactive: true,
             blocklist: Vec::new(),
+            refresh: self.refresh,
         })
     }
 }
@@ -276,12 +296,34 @@ impl Handler {
                 problem: indexer_problem(&f.error),
             })
             .collect();
+        let skipped: Vec<SkippedBody> = outcome
+            .skipped
+            .iter()
+            .map(|s| SkippedBody {
+                indexer_id: &s.indexer_id,
+                indexer_name: &s.indexer_name,
+                reason: s.reason.key(),
+                message: s.reason.text(),
+                until: s.until,
+            })
+            .collect();
+        let cached: Vec<CachedBody> = outcome
+            .cached
+            .iter()
+            .map(|c| CachedBody {
+                indexer_id: &c.indexer_id,
+                indexer_name: &c.indexer_name,
+                fetched_at: c.fetched_at,
+            })
+            .collect();
         Ok(api::write_json(
             StatusCode::OK,
             &serde_json::json!({
                 "indexers_asked": outcome.asked,
                 "releases": releases,
                 "indexer_errors": failures,
+                "indexers_skipped": skipped,
+                "indexers_cached": cached,
             }),
         ))
     }

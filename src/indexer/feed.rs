@@ -33,6 +33,18 @@ impl ParseError {
     pub fn is_auth(&self) -> bool {
         matches!(self, ParseError::Indexer { code, .. } if (100..200).contains(code))
     }
+
+    /// Whether the indexer says a request or download limit is used up
+    /// (Newznab errors 500 and 501).
+    pub fn is_limit(&self) -> bool {
+        matches!(
+            self,
+            ParseError::Indexer {
+                code: 500 | 501,
+                ..
+            }
+        )
+    }
 }
 
 fn parse(text: &str) -> Result<Document<'_>, ParseError> {

@@ -748,6 +748,7 @@ impl Requests {
             anime: false,
             interactive: false,
             blocklist: Vec::new(),
+            refresh: false,
         };
         let outcome = self
             .searcher

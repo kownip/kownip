@@ -95,6 +95,14 @@ fn settings(name: &str, kind: &str, url: &str) -> IndexerSettings {
         enable_automatic_search: true,
         enable_interactive_search: true,
         minimum_seeders: 1,
+        query_limit: None,
+        grab_limit: None,
+        limit_period: Default::default(),
+        search_pages: 3,
+        // Off, so a test that changes the fake indexer between searches
+        // sees the change; the cache tests turn it on.
+        cache_minutes: 0,
+        download_client_id: None,
     }
 }
 
@@ -135,6 +143,7 @@ fn movie_input() -> SearchInput {
         runtime_minutes: Some(100.0),
         anime: false,
         interactive: true,
+        refresh: false,
         blocklist: vec![Blocked {
             title: "The.Movie.2021.1080p.WEB-DL.H.264-BAD".into(),
             info_hash: None,

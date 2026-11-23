@@ -62,17 +62,42 @@ struct IndexerBody<'a> {
     protocol: &'static str,
     api_key_set: bool,
     caps: Option<&'a Caps>,
+    status: StatusBody,
     created_at: Timestamp,
     updated_at: Timestamp,
 }
 
-fn indexer_body(s: &StoredIndexer) -> IndexerBody<'_> {
+/// How an indexer is doing, as the routes show it.
+#[derive(Serialize)]
+struct StatusBody {
+    /// `ok`, `failing` (paused after failures), `limited` (it said its
+    /// request limit is reached), `query_limit` or `grab_limit` (a limit set
+    /// on it is used up) or `grabs_limited` (it said its download limit is
+    /// reached).
+    state: &'static str,
+    /// Searches skip it until then (`failing`, `limited`, `query_limit`).
+    paused_until: Option<Timestamp>,
+    /// Grabs skip it until then.
+    grabs_paused_until: Option<Timestamp>,
+    failures: u32,
+    last_error: Option<String>,
+    last_failure_at: Option<Timestamp>,
+    /// Requests in the current window, and when the oldest leaves it.
+    queries_used: u32,
+    queries_free_at: Option<Timestamp>,
+    /// Files fetched in the current window, and when the oldest leaves it.
+    grabs_used: u32,
+    grabs_free_at: Option<Timestamp>,
+}
+
+fn indexer_body(s: &StoredIndexer, status: StatusBody) -> IndexerBody<'_> {
     IndexerBody {
         id: &s.row.id,
         settings: &s.row.settings,
         protocol: protocol_key(s.row.settings.indexer_kind().protocol()),
         api_key_set: s.row.secret.is_set(),
         caps: s.caps.as_ref(),
+        status,
         created_at: s.row.created_at,
         updated_at: s.row.updated_at,
     }
@@ -140,8 +165,8 @@ struct ItemBody<'a> {
 /// The failure of an outside call, as a test result shows it.
 #[derive(Serialize)]
 pub(super) struct Problem {
-    /// `connect`, `auth`, `http`, `bad_answer`, `refused`, `too_large` or
-    /// `unsupported`.
+    /// `connect`, `auth`, `http`, `limited`, `bad_answer`, `refused`,
+    /// `too_large` or `unsupported`.
     code: &'static str,
     message: String,
 }
@@ -166,6 +191,7 @@ pub(super) fn indexer_problem(e: &FetchError) -> Problem {
         FetchError::Connect(_) => "connect",
         FetchError::Auth => "auth",
         FetchError::Http(_) => "http",
+        FetchError::Limited { .. } => "limited",
         FetchError::TooLarge => "too_large",
         FetchError::Parse(_) => "bad_answer",
     };
@@ -214,6 +240,7 @@ fn lookup_error<'a>(
 /// Serves the acquisition routes.
 pub struct Handler {
     store: Store,
+    health: crate::acquisition::health::Health,
     searcher: crate::acquisition::search::Searcher,
     grabber: crate::acquisition::grab::Grabber,
     grab_store: crate::acquisition::grab::GrabStore,
@@ -229,6 +256,7 @@ impl Handler {
         let indexer_http = indexer::client::http_client();
         let grab_store = crate::acquisition::grab::GrabStore::new(store.db());
         Handler {
+            health: crate::acquisition::health::Health::new(store.db()),
             grabber: crate::acquisition::grab::Grabber::new(store.clone(), grab_store.clone()),
             grab_store,
             blocklist: crate::acquisition::blocklist::Blocklist::new(store.db()),
@@ -260,6 +288,7 @@ impl Handler {
         route!("GET /api/v1/admin/indexers/{id}", get_indexer);
         route!("PUT /api/v1/admin/indexers/{id}", put_indexer);
         route!("DELETE /api/v1/admin/indexers/{id}", delete_indexer);
+        route!("POST /api/v1/admin/indexers/{id}/resume", resume_indexer);
         route!("POST /api/v1/admin/indexer-tests", test_indexer);
         route!("GET /api/v1/admin/download-clients", list_clients);
         route!("POST /api/v1/admin/download-clients", create_client);
@@ -299,13 +328,125 @@ impl Handler {
 
     // --- indexers -----------------------------------------------------
 
+    /// The state shown with an indexer: its pauses and its use of the
+    /// current limit window.
+    async fn status_of(
+        &self,
+        s: &StoredIndexer,
+        status: Option<crate::acquisition::health::Status>,
+    ) -> Result<StatusBody, Failure> {
+        use crate::acquisition::health::{HitKind, PauseReason};
+        let id = s.row.id.as_str();
+        let settings = &s.row.settings;
+        let now = Timestamp::now();
+        let status = match status {
+            Some(status) => status,
+            None => self.health.status(id).await.map_err(Failure::internal)?,
+        };
+        let window = settings.limit_period.duration();
+        let queries = self
+            .health
+            .usage(id, HitKind::Query, window, now)
+            .await
+            .map_err(Failure::internal)?;
+        let grabs = self
+            .health
+            .usage(id, HitKind::Grab, window, now)
+            .await
+            .map_err(Failure::internal)?;
+        let query_full = queries.left(settings.query_limit) == Some(0);
+        let grab_full = grabs.left(settings.grab_limit) == Some(0);
+        let (state, paused_until) = match status.paused(now) {
+            Some((PauseReason::Failing, until)) => ("failing", Some(until)),
+            Some((PauseReason::Limit, until)) => ("limited", Some(until)),
+            None if query_full => ("query_limit", queries.frees_at),
+            None => (
+                if status.grabs_paused(now).is_some() {
+                    "grabs_limited"
+                } else if grab_full {
+                    "grab_limit"
+                } else {
+                    "ok"
+                },
+                None,
+            ),
+        };
+        let grabs_paused_until =
+            status
+                .grabs_paused(now)
+                .or(if grab_full { grabs.frees_at } else { None });
+        Ok(StatusBody {
+            state,
+            paused_until,
+            grabs_paused_until,
+            failures: status.failures,
+            last_error: status.last_error,
+            last_failure_at: status.last_failure_at,
+            queries_used: queries.used,
+            queries_free_at: queries.frees_at,
+            grabs_used: grabs.used,
+            grabs_free_at: grabs.frees_at,
+        })
+    }
+
+    async fn indexer_response(
+        &self,
+        code: StatusCode,
+        s: &StoredIndexer,
+    ) -> Result<Response, Failure> {
+        let status = self.status_of(s, None).await?;
+        Ok(api::write_json(code, &indexer_body(s, status)))
+    }
+
+    /// Refuses a `download_client_id` that names no client, or a client of
+    /// the other protocol.
+    async fn check_pinned_client(&self, settings: &IndexerSettings) -> Result<(), Failure> {
+        let Some(client_id) = settings.download_client_id.as_deref() else {
+            return Ok(());
+        };
+        let refuse = |message: String| -> Failure {
+            api::Invalid::new(
+                "download_client_id",
+                api::Expected::String,
+                api::Got::Invalid,
+            )
+            .error(ErrorCode::InvalidIndexer, message)
+            .into()
+        };
+        match self.store.get_client(client_id).await {
+            Ok(client) => {
+                let wanted = settings.indexer_kind().protocol();
+                if client.settings.client_kind().protocol() != wanted {
+                    return Err(refuse(format!(
+                        "{} does not take {} releases",
+                        client.settings.name,
+                        protocol_key(wanted)
+                    )));
+                }
+                Ok(())
+            }
+            Err(Error::NotFound) => Err(refuse("no download client has that id".into())),
+            Err(e) => Err(Failure::internal(e)),
+        }
+    }
+
     async fn list_indexers(&self, _request: Request) -> Result<Response, Failure> {
         let stored = self
             .store
             .list_indexers()
             .await
             .map_err(map_error(INDEXER_TAKEN))?;
-        let items: Vec<IndexerBody> = stored.iter().map(indexer_body).collect();
+        let mut statuses = self.health.statuses().await.map_err(Failure::internal)?;
+        let mut bodies = Vec::with_capacity(stored.len());
+        for s in &stored {
+            let status = statuses.remove(&s.row.id).unwrap_or_default();
+            bodies.push(self.status_of(s, Some(status)).await?);
+        }
+        let items: Vec<IndexerBody> = stored
+            .iter()
+            .zip(bodies)
+            .map(|(s, status)| indexer_body(s, status))
+            .collect();
         Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
     }
 
@@ -316,12 +457,13 @@ impl Handler {
             &id,
             INDEXER_TAKEN,
         ))?;
-        Ok(api::write_json(StatusCode::OK, &indexer_body(&stored)))
+        self.indexer_response(StatusCode::OK, &stored).await
     }
 
     async fn create_indexer(&self, request: Request) -> Result<Response, Failure> {
         let input: IndexerInput = api::decode_json(request).await?;
         let (settings, secret) = input.check()?;
+        self.check_pinned_client(&settings).await?;
         let stored = self
             .store
             .create_indexer(
@@ -332,19 +474,37 @@ impl Handler {
             )
             .await
             .map_err(map_error(INDEXER_TAKEN))?;
-        Ok(api::write_json(StatusCode::CREATED, &indexer_body(&stored)))
+        self.indexer_response(StatusCode::CREATED, &stored).await
     }
 
     async fn put_indexer(&self, request: Request) -> Result<Response, Failure> {
         let id = id_param(&request);
         let input: IndexerInput = api::decode_json(request).await?;
         let (settings, secret) = input.check()?;
+        self.check_pinned_client(&settings).await?;
         let stored = self
             .store
             .update_indexer(&id, &settings, secret.as_ref(), Timestamp::now())
             .await
             .map_err(lookup_error("indexer", &id, INDEXER_TAKEN))?;
-        Ok(api::write_json(StatusCode::OK, &indexer_body(&stored)))
+        self.indexer_response(StatusCode::OK, &stored).await
+    }
+
+    /// Clears the indexer's pauses and failure count, and its cached
+    /// results, so the next search asks it.
+    async fn resume_indexer(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        let stored = self.store.get_indexer(&id).await.map_err(lookup_error(
+            "indexer",
+            &id,
+            INDEXER_TAKEN,
+        ))?;
+        self.health.resume(&id).await.map_err(Failure::internal)?;
+        self.health
+            .clear_cache(&id)
+            .await
+            .map_err(Failure::internal)?;
+        self.indexer_response(StatusCode::OK, &stored).await
     }
 
     async fn delete_indexer(&self, request: Request) -> Result<Response, Failure> {
@@ -386,6 +546,11 @@ impl Handler {
                             .set_caps(&saved.row.id, &caps)
                             .await
                             .map_err(map_error(INDEXER_TAKEN))?;
+                        // It answered: it is not failing or limited now.
+                        self.health
+                            .resume(&saved.row.id)
+                            .await
+                            .map_err(Failure::internal)?;
                     }
                 }
                 Ok(api::write_json(

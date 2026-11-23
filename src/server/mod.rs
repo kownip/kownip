@@ -38,7 +38,7 @@ use crate::timestamp::Timestamp;
 
 /// `info.version` of `api/openapi.yaml`, the contract this binary serves. The
 /// spec test fails when the two drift apart.
-pub const SPEC_VERSION: &str = "0.44.0";
+pub const SPEC_VERSION: &str = "0.45.0";
 
 /// The metadata sources and whether each is configured, read on every
 /// dashboard request.

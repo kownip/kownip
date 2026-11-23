@@ -30,6 +30,14 @@ pub enum FetchError {
     /// An HTTP error status.
     #[error("indexer: HTTP {0}")]
     Http(u16),
+    /// The indexer says its request limit is used up (HTTP 429, or Newznab
+    /// error 500 or 501). `retry_after` is the wait it asked for, in
+    /// seconds, when it named one.
+    #[error("indexer: the request limit is reached")]
+    Limited {
+        /// Seconds until the indexer takes requests again, if it said.
+        retry_after: Option<u64>,
+    },
     /// The answer is too large.
     #[error("indexer: the answer is larger than 16 MiB")]
     TooLarge,
@@ -42,6 +50,8 @@ impl From<ParseError> for FetchError {
     fn from(e: ParseError) -> FetchError {
         if e.is_auth() {
             FetchError::Auth
+        } else if e.is_limit() {
+            FetchError::Limited { retry_after: None }
         } else {
             FetchError::Parse(e)
         }
@@ -54,6 +64,22 @@ pub fn http_client() -> reqwest::Client {
         .timeout(REQUEST_TIMEOUT)
         .build()
         .unwrap_or_default()
+}
+
+/// The `Retry-After` header in seconds: a number of seconds, or an HTTP
+/// date.
+pub fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    let value = headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim();
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(seconds);
+    }
+    let at = crate::timestamp::Timestamp::parse_rfc2822(value)?;
+    let ms = at.since_ms(crate::timestamp::Timestamp::now());
+    Some(u64::try_from(ms / 1000).unwrap_or(0))
 }
 
 async fn fetch(http: &reqwest::Client, url: &str) -> Result<String, FetchError> {
@@ -69,6 +95,11 @@ async fn fetch(http: &reqwest::Client, url: &str) -> Result<String, FetchError> 
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
         return Err(FetchError::Auth);
+    }
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return Err(FetchError::Limited {
+            retry_after: retry_after(response.headers()),
+        });
     }
     if !status.is_success() {
         return Err(FetchError::Http(status.as_u16()));
@@ -96,18 +127,21 @@ pub async fn fetch_caps(http: &reqwest::Client, feed: &Feed) -> Result<Caps, Fet
 }
 
 /// Runs `query` against `feed` and reads up to `pages` pages of results.
-/// Reading stops early at a page shorter than the page size.
+/// Reading stops early at a page shorter than the page size. `calls` counts
+/// every request sent, failed ones too.
 pub async fn fetch_results(
     http: &reqwest::Client,
     feed: &Feed,
     caps: &Caps,
     query: &Query,
     pages: u32,
+    calls: &mut u32,
 ) -> Result<Vec<IndexerRelease>, FetchError> {
     let page_size = caps.limit_max.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE);
     let mut out = Vec::new();
     for page in 0..pages.max(1) {
         let url = search_url(feed, caps, query, page * page_size)?;
+        *calls += 1;
         let items = parse_results(&fetch(http, &url).await?)?;
         let short = (items.len() as u32) < page_size;
         out.extend(items);

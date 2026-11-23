@@ -203,6 +203,19 @@ impl Handler {
             )
             .with_details(json!({ "protocol": protocol_key(p) }))
             .into()),
+            Err(e @ GrabError::Limited { until, .. }) => {
+                Err(api::conflict(ErrorCode::IndexerLimitReached, e.to_string())
+                    .with_details(json!({ "until": until }))
+                    .into())
+            }
+            Err(e @ GrabError::PinnedClient(_)) => Err(api::conflict(
+                ErrorCode::NoDownloadClient,
+                e.to_string(),
+            )
+            .with_details(
+                json!({ "protocol": protocol_key(req.protocol), "reason": "indexer_client" }),
+            )
+            .into()),
             Err(GrabError::BadRelease(m)) => Err(invalid("download_url", Got::Invalid, &m)),
             Err(e @ GrabError::Fetch(_)) => {
                 Err(api::Error::new(ErrorCode::IndexerError, e.to_string())

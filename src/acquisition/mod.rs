@@ -4,6 +4,7 @@
 //! `docs/downloaders.md`.
 //!
 //! - [`search`]: ask every enabled indexer, decide and rank what they list.
+//! - [`health`]: indexer back-off, limits and the search result cache.
 //! - [`grab`]: send a release to a download client and record it.
 //! - [`poll`]: follow open grabs, [`import`] what finished, put what failed on
 //!   the [`blocklist`].
@@ -12,6 +13,7 @@
 
 pub mod blocklist;
 pub mod grab;
+pub mod health;
 pub mod http;
 pub mod import;
 pub mod poll;
@@ -19,5 +21,7 @@ pub mod requests;
 pub mod search;
 pub mod streams;
 
+#[cfg(test)]
+mod health_tests;
 #[cfg(test)]
 mod tests;

@@ -4,6 +4,7 @@
 use futures_util::future::join_all;
 use thiserror::Error;
 
+use super::health::{cache_key, HitKind, PauseReason};
 use crate::admin::acquisition::store::{Store as IndexerStore, StoredIndexer};
 use crate::admin::quality::store::{Error as QualityError, Store as QualityStore};
 use crate::indexer::{self, Caps, FetchError, IndexerRelease, Query};
@@ -11,10 +12,7 @@ use crate::release::{
     decide, rank, Blocked, Context, Decided, Decision, FormatSet, Propers, Protocol, Quality,
     Release, SizeLimits, TermSet,
 };
-use crate::timestamp::Timestamp;
-
-/// How many result pages one indexer is read for.
-pub const PAGES: u32 = 3;
+use crate::timestamp::{Duration, Timestamp, MINUTE};
 
 /// The code of the refusal this module adds to the engine's.
 pub const NOT_ENOUGH_SEEDERS: &str = "not_enough_seeders";
@@ -36,6 +34,9 @@ pub struct SearchInput {
     /// Releases that failed before, beyond the stored blocklist (which is
     /// always applied).
     pub blocklist: Vec<Blocked>,
+    /// Ask every indexer even when it has cached results for the query (the
+    /// fresh answer is cached).
+    pub refresh: bool,
 }
 
 /// One refusal, from the engine or from this module.
@@ -86,6 +87,61 @@ pub struct IndexerFailure {
     pub error: FetchError,
 }
 
+/// Why an indexer was not asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipReason {
+    /// It failed recently and the back-off runs (automatic searches only).
+    Failing,
+    /// It said its request limit is used up.
+    IndexerLimit,
+    /// Its `query_limit` for the window is used up.
+    QueryLimit,
+}
+
+impl SkipReason {
+    /// The API key.
+    pub fn key(self) -> &'static str {
+        match self {
+            SkipReason::Failing => "failing",
+            SkipReason::IndexerLimit => "indexer_limit",
+            SkipReason::QueryLimit => "query_limit",
+        }
+    }
+
+    /// What happened, in a sentence.
+    pub fn text(self) -> &'static str {
+        match self {
+            SkipReason::Failing => "the indexer failed recently and is paused",
+            SkipReason::IndexerLimit => "the indexer said its request limit is reached",
+            SkipReason::QueryLimit => "the request limit set for the indexer is used up",
+        }
+    }
+}
+
+/// An indexer that was not asked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Skipped {
+    /// The indexer's id.
+    pub indexer_id: String,
+    /// The indexer's name.
+    pub indexer_name: String,
+    /// Why.
+    pub reason: SkipReason,
+    /// When it may be asked again, if known.
+    pub until: Option<Timestamp>,
+}
+
+/// An indexer whose results came from the cache.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CachedAnswer {
+    /// The indexer's id.
+    pub indexer_id: String,
+    /// The indexer's name.
+    pub indexer_name: String,
+    /// When the indexer gave the results.
+    pub fetched_at: Timestamp,
+}
+
 /// The result of a search.
 #[derive(Debug, Clone, Default)]
 pub struct Outcome {
@@ -94,7 +150,12 @@ pub struct Outcome {
     pub found: Vec<Found>,
     /// The indexers that failed.
     pub failures: Vec<IndexerFailure>,
-    /// How many indexers were asked.
+    /// The indexers that were not asked.
+    pub skipped: Vec<Skipped>,
+    /// The indexers whose results came from the cache.
+    pub cached: Vec<CachedAnswer>,
+    /// How many indexers were enabled for the search (asked, cached or
+    /// skipped).
     pub asked: usize,
 }
 
@@ -115,13 +176,23 @@ pub struct Searcher {
     indexers: IndexerStore,
     quality: QualityStore,
     blocklist: super::blocklist::Blocklist,
+    health: super::health::Health,
     http: reqwest::Client,
 }
 
-/// What one indexer answered.
+/// What came of one indexer.
+enum Reply {
+    /// It answered, or failed.
+    Fresh(Result<Vec<IndexerRelease>, FetchError>),
+    /// Its cached results were used.
+    Cached(Vec<IndexerRelease>, Timestamp),
+    /// It was not asked.
+    Skipped(SkipReason, Option<Timestamp>),
+}
+
 struct Answer {
     indexer: StoredIndexer,
-    result: Result<Vec<IndexerRelease>, FetchError>,
+    reply: Reply,
 }
 
 impl Searcher {
@@ -129,34 +200,99 @@ impl Searcher {
     pub fn new(indexers: IndexerStore, quality: QualityStore, http: reqwest::Client) -> Searcher {
         Searcher {
             blocklist: super::blocklist::Blocklist::new(indexers.db()),
+            health: super::health::Health::new(indexers.db()),
             indexers,
             quality,
             http,
         }
     }
 
-    /// Asks one indexer: its stored caps (fetched and kept when missing),
-    /// then the query.
-    async fn ask(&self, indexer: StoredIndexer, query: &Query) -> Answer {
-        let feed = indexer.row.settings.feed(&indexer.row.secret);
+    /// Asks one indexer, unless its cache answers or a pause or limit stops
+    /// it. Caps are fetched and kept when missing. Every request is counted;
+    /// a failure pauses the indexer and a good answer clears the pause.
+    async fn ask(&self, indexer: StoredIndexer, input: &SearchInput, now: Timestamp) -> Answer {
+        let reply = self.reply(&indexer, input, now).await;
+        Answer { indexer, reply }
+    }
+
+    async fn reply(&self, indexer: &StoredIndexer, input: &SearchInput, now: Timestamp) -> Reply {
+        let id = indexer.row.id.as_str();
+        let settings = &indexer.row.settings;
+        let pages = u32::from(settings.search_pages.max(1));
+        let key = cache_key(settings, &input.query, pages);
+        let max_age = Duration(i64::from(settings.cache_minutes) * MINUTE.0);
+        if !input.refresh && settings.cache_minutes > 0 {
+            if let Ok(Some((items, at))) = self.health.cached(id, &key, max_age, now).await {
+                return Reply::Cached(items, at);
+            }
+        }
+        // A store that cannot be read counts as a healthy indexer with no
+        // hits: searching goes on.
+        let status = self.health.status(id).await.unwrap_or_default();
+        match status.paused(now) {
+            Some((PauseReason::Limit, until)) => {
+                return Reply::Skipped(SkipReason::IndexerLimit, Some(until))
+            }
+            // An administrator's search asks a failing indexer anyway.
+            Some((PauseReason::Failing, until)) if !input.interactive => {
+                return Reply::Skipped(SkipReason::Failing, Some(until))
+            }
+            _ => {}
+        }
+        let window = settings.limit_period.duration();
+        let usage = match settings.query_limit {
+            Some(_) => self
+                .health
+                .usage(id, HitKind::Query, window, now)
+                .await
+                .unwrap_or_default(),
+            None => super::health::Usage::default(),
+        };
+        let mut left = usage.left(settings.query_limit);
+        let limited = Reply::Skipped(SkipReason::QueryLimit, usage.frees_at);
+        if left == Some(0) {
+            return limited;
+        }
+        let feed = settings.feed(&indexer.row.secret);
         let caps: Caps = match &indexer.caps {
             Some(caps) => caps.clone(),
-            None => match indexer::fetch_caps(&self.http, &feed).await {
-                Ok(caps) => {
-                    // A failed write only means the caps are fetched again.
-                    let _ = self.indexers.set_caps(&indexer.row.id, &caps).await;
-                    caps
-                }
-                Err(e) => {
-                    return Answer {
-                        indexer,
-                        result: Err(e),
+            None => {
+                let fetched = indexer::fetch_caps(&self.http, &feed).await;
+                let _ = self.health.record(id, HitKind::Query, 1, now).await;
+                left = left.map(|l| l - 1);
+                match fetched {
+                    Ok(caps) => {
+                        // A failed write only means the caps are fetched again.
+                        let _ = self.indexers.set_caps(id, &caps).await;
+                        caps
+                    }
+                    Err(e) => {
+                        let _ = self.health.failed(id, &e, now).await;
+                        return Reply::Fresh(Err(e));
                     }
                 }
-            },
+            }
         };
-        let result = indexer::fetch_results(&self.http, &feed, &caps, query, PAGES).await;
-        Answer { indexer, result }
+        let pages = left.map_or(pages, |l| pages.min(l));
+        if pages == 0 {
+            return limited;
+        }
+        let mut calls = 0;
+        let result =
+            indexer::fetch_results(&self.http, &feed, &caps, &input.query, pages, &mut calls).await;
+        let _ = self.health.record(id, HitKind::Query, calls, now).await;
+        match &result {
+            Ok(items) => {
+                let _ = self.health.succeeded(id).await;
+                if settings.cache_minutes > 0 {
+                    let _ = self.health.store(id, &key, items, now).await;
+                }
+            }
+            Err(e) => {
+                let _ = self.health.failed(id, e, now).await;
+            }
+        }
+        Reply::Fresh(result)
     }
 
     /// Runs `input` against every enabled indexer and judges what they list.
@@ -226,22 +362,39 @@ impl Searcher {
             })
             .collect();
         let asked = indexers.len();
-        let answers = join_all(indexers.into_iter().map(|i| self.ask(i, &input.query))).await;
-
         let now = Timestamp::now();
+        let answers = join_all(indexers.into_iter().map(|i| self.ask(i, input, now))).await;
+
         let mut outcome = Outcome {
             asked,
             ..Outcome::default()
         };
         for answer in answers {
             let settings = &answer.indexer.row.settings;
-            let items = match answer.result {
-                Ok(items) => items,
-                Err(error) => {
+            let items = match answer.reply {
+                Reply::Fresh(Ok(items)) => items,
+                Reply::Cached(items, fetched_at) => {
+                    outcome.cached.push(CachedAnswer {
+                        indexer_id: answer.indexer.row.id.clone(),
+                        indexer_name: settings.name.clone(),
+                        fetched_at,
+                    });
+                    items
+                }
+                Reply::Fresh(Err(error)) => {
                     outcome.failures.push(IndexerFailure {
                         indexer_id: answer.indexer.row.id.clone(),
                         indexer_name: settings.name.clone(),
                         error,
+                    });
+                    continue;
+                }
+                Reply::Skipped(reason, until) => {
+                    outcome.skipped.push(Skipped {
+                        indexer_id: answer.indexer.row.id.clone(),
+                        indexer_name: settings.name.clone(),
+                        reason,
+                        until,
                     });
                     continue;
                 }

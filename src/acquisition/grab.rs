@@ -11,6 +11,7 @@ use std::time::Duration;
 use serde_json::Value as Json;
 use thiserror::Error;
 
+use super::health::{Health, HitKind};
 use crate::admin::acquisition::model::ClientSettings;
 use crate::admin::acquisition::store::{Store as ClientStore, Stored};
 use crate::download::{self, Grab, GrabSource};
@@ -130,12 +131,56 @@ pub enum GrabError {
     /// The `.nzb` or `.torrent` could not be fetched.
     #[error("grab: the indexer link failed: {0}")]
     Fetch(String),
+    /// The indexer's grab limit is used up, or it said its download limit
+    /// is reached.
+    #[error("grab: {indexer} takes no more grabs for now: {text}")]
+    Limited {
+        /// The indexer's name.
+        indexer: String,
+        /// Why, in a sentence.
+        text: &'static str,
+        /// When it frees up, if known.
+        until: Option<Timestamp>,
+    },
+    /// The client the indexer sends its grabs to is gone, disabled, or of
+    /// the other protocol.
+    #[error("grab: {0}")]
+    PinnedClient(String),
     /// The client refused or failed.
     #[error(transparent)]
     Client(download::Error),
     /// The database failed.
     #[error("grab: {0}")]
     Store(String),
+}
+
+/// Why fetching a release's file failed.
+#[derive(Debug)]
+enum SourceError {
+    /// The indexer said its download limit is reached (HTTP 429 or Newznab
+    /// error 500 or 501), with the wait it asked for in seconds.
+    Limited(Option<u64>),
+    /// Anything else.
+    Other(GrabError),
+}
+
+impl From<GrabError> for SourceError {
+    fn from(e: GrabError) -> SourceError {
+        SourceError::Other(e)
+    }
+}
+
+/// The error an indexer sent instead of a file, if the body is a Newznab
+/// error document.
+fn indexer_refusal(bytes: &[u8]) -> Option<SourceError> {
+    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(64 * 1024)]);
+    match crate::indexer::parse_caps(&text) {
+        Err(e) if e.is_limit() => Some(SourceError::Limited(None)),
+        Err(e @ crate::indexer::ParseError::Indexer { .. }) => {
+            Some(GrabError::Fetch(e.to_string()).into())
+        }
+        _ => None,
+    }
 }
 
 /// Keeps grabs.
@@ -288,6 +333,7 @@ impl GrabStore {
 pub struct Grabber {
     clients: ClientStore,
     grabs: GrabStore,
+    health: Health,
     client_http: reqwest::Client,
     fetch_http: reqwest::Client,
 }
@@ -330,6 +376,7 @@ impl Grabber {
     /// A grabber over the client store and the grab store.
     pub fn new(clients: ClientStore, grabs: GrabStore) -> Grabber {
         Grabber {
+            health: Health::new(clients.db()),
             clients,
             grabs,
             client_http: download::http_client(),
@@ -366,22 +413,20 @@ impl Grabber {
     }
 
     /// Fetches the release's file, or its magnet link.
-    async fn source(&self, req: &GrabRequest) -> Result<GrabSource, GrabError> {
+    async fn source(&self, req: &GrabRequest) -> Result<GrabSource, SourceError> {
         let Some(url) = req.download_url.as_deref() else {
             return match (&req.magnet_url, req.protocol) {
                 (Some(m), Protocol::Torrent) => Ok(GrabSource::Magnet(m.clone())),
-                _ => Err(GrabError::BadRelease(
-                    "the release has no download link".into(),
-                )),
+                _ => Err(GrabError::BadRelease("the release has no download link".into()).into()),
             };
         };
         if url.starts_with("magnet:") {
             return Ok(GrabSource::Magnet(url.to_string()));
         }
         if !(url.starts_with("http://") || url.starts_with("https://")) {
-            return Err(GrabError::BadRelease(
-                "the download link is not http or https".into(),
-            ));
+            return Err(
+                GrabError::BadRelease("the download link is not http or https".into()).into(),
+            );
         }
         let response = self
             .fetch_http
@@ -390,6 +435,11 @@ impl Grabber {
             .await
             .map_err(|e| GrabError::Fetch(e.without_url().to_string()))?;
         let status = response.status();
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return Err(SourceError::Limited(crate::indexer::client::retry_after(
+                response.headers(),
+            )));
+        }
         if status.is_redirection() {
             let location = response
                 .headers()
@@ -399,29 +449,31 @@ impl Grabber {
             if location.starts_with("magnet:") && req.protocol == Protocol::Torrent {
                 return Ok(GrabSource::Magnet(location.to_string()));
             }
-            return Err(GrabError::Fetch(format!("redirected with HTTP {status}")));
+            return Err(GrabError::Fetch(format!("redirected with HTTP {status}")).into());
         }
         if !status.is_success() {
-            return Err(GrabError::Fetch(format!("HTTP {}", status.as_u16())));
+            return Err(GrabError::Fetch(format!("HTTP {}", status.as_u16())).into());
         }
         if response
             .content_length()
             .is_some_and(|l| l > MAX_FILE as u64)
         {
-            return Err(GrabError::Fetch("the file is larger than 20 MiB".into()));
+            return Err(GrabError::Fetch("the file is larger than 20 MiB".into()).into());
         }
         let bytes = response
             .bytes()
             .await
             .map_err(|e| GrabError::Fetch(e.without_url().to_string()))?;
         if bytes.len() > MAX_FILE {
-            return Err(GrabError::Fetch("the file is larger than 20 MiB".into()));
+            return Err(GrabError::Fetch("the file is larger than 20 MiB".into()).into());
         }
         match req.protocol {
             Protocol::Usenet => {
                 let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).to_lowercase();
                 if !head.contains("<nzb") {
-                    return Err(GrabError::Fetch("the indexer did not send an NZB".into()));
+                    return Err(indexer_refusal(&bytes).unwrap_or_else(|| {
+                        GrabError::Fetch("the indexer did not send an NZB".into()).into()
+                    }));
                 }
                 Ok(GrabSource::File {
                     file_name: file_name(&req.title, "nzb"),
@@ -430,9 +482,9 @@ impl Grabber {
             }
             Protocol::Torrent => {
                 if bytes.first() != Some(&b'd') {
-                    return Err(GrabError::Fetch(
-                        "the indexer did not send a torrent file".into(),
-                    ));
+                    return Err(indexer_refusal(&bytes).unwrap_or_else(|| {
+                        GrabError::Fetch("the indexer did not send a torrent file".into()).into()
+                    }));
                 }
                 Ok(GrabSource::File {
                     file_name: file_name(&req.title, "torrent"),
@@ -442,11 +494,120 @@ impl Grabber {
         }
     }
 
-    /// Sends `req` to the first enabled client of its protocol and records
-    /// the grab.
+    /// The client a grab from `indexer` goes to: the one the indexer names,
+    /// else the first enabled one of the protocol.
+    async fn client_of(
+        &self,
+        indexer: Option<&crate::admin::acquisition::store::StoredIndexer>,
+        protocol: Protocol,
+    ) -> Result<Stored<ClientSettings>, GrabError> {
+        let Some((name, pinned)) = indexer.and_then(|i| {
+            let s = &i.row.settings;
+            s.download_client_id
+                .as_deref()
+                .map(|c| (s.name.as_str(), c))
+        }) else {
+            return self.client_for(protocol).await;
+        };
+        let client = match self.clients.get_client(pinned).await {
+            Ok(c) => c,
+            Err(crate::admin::acquisition::store::Error::NotFound) => {
+                return Err(GrabError::PinnedClient(format!(
+                    "the download client set for {name} no longer exists"
+                )))
+            }
+            Err(e) => return Err(GrabError::Store(e.to_string())),
+        };
+        if !client.settings.enabled {
+            return Err(GrabError::PinnedClient(format!(
+                "{}, the download client set for {name}, is disabled",
+                client.settings.name
+            )));
+        }
+        if client.settings.client_kind().protocol() != protocol {
+            return Err(GrabError::PinnedClient(format!(
+                "{}, the download client set for {name}, does not take {} releases",
+                client.settings.name,
+                protocol_key(protocol)
+            )));
+        }
+        Ok(client)
+    }
+
+    /// Sends `req` to a client and records the grab: the indexer's client
+    /// when it names one, else the first enabled client of the protocol. A
+    /// grab from an indexer whose grab limit is used up, or that said its
+    /// download limit is reached, is refused before anything is fetched.
     pub async fn grab(&self, req: &GrabRequest) -> Result<GrabRecord, GrabError> {
-        let client = self.client_for(req.protocol).await?;
-        let source = self.source(req).await?;
+        let now = Timestamp::now();
+        // An indexer that is gone (or a grab with none) has no limits.
+        let indexer = match req.indexer_id.as_deref() {
+            Some(id) => self.clients.get_indexer(id).await.ok(),
+            None => None,
+        };
+        if let Some(indexer) = &indexer {
+            let id = indexer.row.id.as_str();
+            let settings = &indexer.row.settings;
+            let status = self.health.status(id).await.unwrap_or_default();
+            if let Some(until) = status.grabs_paused(now) {
+                return Err(GrabError::Limited {
+                    indexer: settings.name.clone(),
+                    text: "it said its download limit is reached",
+                    until: Some(until),
+                });
+            }
+            if settings.grab_limit.is_some() {
+                let usage = self
+                    .health
+                    .usage(id, HitKind::Grab, settings.limit_period.duration(), now)
+                    .await
+                    .unwrap_or_default();
+                if usage.left(settings.grab_limit) == Some(0) {
+                    return Err(GrabError::Limited {
+                        indexer: settings.name.clone(),
+                        text: "the grab limit set for it is used up",
+                        until: usage.frees_at,
+                    });
+                }
+            }
+        }
+        let client = self.client_of(indexer.as_ref(), req.protocol).await?;
+        let fetches = req
+            .download_url
+            .as_deref()
+            .is_some_and(|u| u.starts_with("http://") || u.starts_with("https://"));
+        let source = self.source(req).await;
+        if let (Some(indexer), true) = (&indexer, fetches) {
+            let _ = self
+                .health
+                .record(&indexer.row.id, HitKind::Grab, 1, now)
+                .await;
+        }
+        let source = match source {
+            Ok(source) => source,
+            Err(SourceError::Other(e)) => return Err(e),
+            Err(SourceError::Limited(retry_after)) => {
+                let name = match &indexer {
+                    Some(indexer) => {
+                        let _ = self
+                            .health
+                            .grabs_limited(&indexer.row.id, retry_after, now)
+                            .await;
+                        indexer.row.settings.name.clone()
+                    }
+                    None => "the indexer".into(),
+                };
+                let status = match &indexer {
+                    Some(i) => self.health.status(&i.row.id).await.unwrap_or_default(),
+                    None => Default::default(),
+                };
+                return Err(GrabError::Limited {
+                    indexer: name,
+                    text: "it said its download limit is reached",
+                    until: status.grabs_paused_until,
+                });
+            }
+        };
         let adapter = download::build(
             client.settings.client_kind(),
             client.settings.connection(&client.secret),
@@ -458,7 +619,6 @@ impl Grabber {
             info_hash: req.info_hash.clone(),
         };
         let item_id = adapter.add(&grab).await.map_err(GrabError::Client)?;
-        let now = Timestamp::now();
         let info_hash = match req.protocol {
             Protocol::Torrent => Some(item_id.clone()),
             Protocol::Usenet => None,

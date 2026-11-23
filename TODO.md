@@ -39,8 +39,9 @@ engines (Usenet on InfiniDysk crates, torrent on librqbit), each with a download
 mode and an on-demand mode served through vod's `Source`. SABnzbd, NZBGet and the
 torrent clients are GPL: learn from their docs and API, copy no code.
 
-All of D1 to D8 is built and committed, not merged: moss branch `feat/downloaders` (D1 to D6, D8)
-and kow branch `feat/acquisition-screens` (D7: the Acquisition tabs Indexers, Download clients,
-Search, Activity and Requests, and Request on the Discover page). As built: `docs/downloaders.md`
-sections 9 and 10. To merge: look at the kow screens in a browser at 390px and desktop width (not
+All of D1 to D9 is built and committed, not merged: moss branch `feat/downloaders` (D1 to D6, D8,
+D9) and kow branch `feat/acquisition-screens` (D7: the Acquisition tabs Indexers, Download clients,
+Search, Activity and Requests, and Request on the Discover page; D9 screens). D9 is per-indexer
+limits, back-off, result cache, pages and download client. As built: `docs/downloaders.md`
+sections 9 to 11. To merge: look at the kow screens in a browser at 390px and desktop width (not
 done by the agent), merge both branches, then delete this section.
