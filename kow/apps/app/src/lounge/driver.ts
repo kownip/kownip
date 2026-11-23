@@ -1,7 +1,7 @@
 // Binds the sync controller to one video element and one lounge socket.
 // The driver is the only code that changes play state or position inside a room.
 import type { Clock } from './clock'
-import { START_TOL, initialState, step, type Effect, type LocalPlayer, type State } from './controller'
+import { expectedPosition, initialState, step, type Effect, type LocalPlayer, type State } from './controller'
 import type { ClientMsg, GateState, Id, Member, Room, ServerMsg } from './protocol'
 import { mediaFailure } from '../player/mediaError'
 import { seekTo } from '../player/time'
@@ -142,6 +142,7 @@ export class Driver implements EventListenerObject {
     leadMs: number // how early play() was called, in ms before serverMs
     frameDelay: number | null
     frameAt: number | null
+    timed: boolean // a scheduled start: its delay is learned. A tap start is only checked.
   } | null = null
   private startResidual: number | undefined
   private startTol: number | undefined
@@ -373,9 +374,13 @@ export class Driver implements EventListenerObject {
       // The callback does not run when the frame is shown: Chrome and Firefox call it up to a frame
       // before the display time, Safari about a frame after it (measured: -24 ms). Pair the frame with
       // the time it is shown, not with the time of the callback.
-      const lead = (meta.expectedDisplayTime ?? now) - now
-      this.sample(meta.mediaTime * 1000, this.clock.now() + (Math.abs(lead) <= MAX_DISPLAY_LEAD ? lead : 0))
-      this.firstFrame()
+      // A frame shown while paused is a seek preview (Firefox calls back for it): it carries no clock, and a
+      // sample of it put the element 3 s ahead of the room for the first moments after a landing.
+      if (!el.paused) {
+        const lead = (meta.expectedDisplayTime ?? now) - now
+        this.sample(meta.mediaTime * 1000, this.clock.now() + (Math.abs(lead) <= MAX_DISPLAY_LEAD ? lead : 0))
+        this.firstFrame()
+      }
       this.rvfc = el.requestVideoFrameCallback!(onFrame)
     }
     this.rvfc = el.requestVideoFrameCallback(onFrame)
@@ -501,13 +506,14 @@ export class Driver implements EventListenerObject {
     const expected = c.positionMs + (this.clock.serverNow() - c.serverMs)
     const residual = expected - this.position(el)
     this.startCheck = null
-    // The first start on an element is cold (decoder set-up, not repeated after a pause or seek), so a
-    // large error there says little about the next start: the re-land's own start is the one to learn from.
-    if (this.warm || Math.abs(residual) <= START_TOL) {
+    // The first start on an element is cold (decoder set-up, not repeated after a pause or seek), so an
+    // error above the first-start tolerance says little about the next start: the controller re-lands
+    // and that start is the one to learn from. (Learning it gave a delay 60 ms too long: the re-land came early.)
+    if (c.timed && (this.warm || Math.abs(residual) <= FIRST_START_TOL)) {
       this.playDelay.add(Math.min(MAX_PLAY_DELAY, Math.max(MIN_PLAY_DELAY, c.leadMs + residual)))
       this.delayLearned = true
     }
-    this.startTol = this.warm ? undefined : FIRST_START_TOL
+    this.startTol = c.timed && !this.warm ? FIRST_START_TOL : undefined
     this.warm = true
     this.startResidual = residual
   }
@@ -712,7 +718,7 @@ export class Driver implements EventListenerObject {
     this.cancelPlay()
     // The engine registers its offset after the element exists, so the seed is chosen here, not when it binds.
     if (!this.delayLearned) this.playDelay = new Average(hasTimelineOffset(this.el) ? HLSJS_PLAY_DELAY : NATIVE_PLAY_DELAY, 5, true)
-    this.startCheck = { serverMs, positionMs, leadMs: 0, frameDelay: null, frameAt: null }
+    this.startCheck = { serverMs, positionMs, leadMs: 0, frameDelay: null, frameAt: null, timed: true }
     const tick = (): void => {
       this.playTimer = null
       this.playFrame = null
@@ -774,6 +780,7 @@ export class Driver implements EventListenerObject {
       this.mutedFallback = false
       el.muted = false
     }
+    this.checkTapStart(el)
     await this.startPlay()
     const r = this.room
     if (r && !this.cannotSync && (r.phase !== 'playing' || this.clock.serverNow() < r.anchor)) {
@@ -781,6 +788,27 @@ export class Driver implements EventListenerObject {
       el.pause()
     }
     this.run()
+  }
+
+  // A tap starts or unmutes playback outside the scheduled start (iOS: unmuting restarts the audio output
+  // and moved the picture 270 to 480 ms). Read the offset once it is steady, as for a scheduled start, and
+  // let the controller land again: the earlier re-land, if any, does not count.
+  private checkTapStart(el: HTMLVideoElement): void {
+    const r = this.room
+    if (!r || r.phase !== 'playing' || this.clock.serverNow() < r.anchor) return
+    const now = this.clock.now()
+    const sn = this.clock.serverNow()
+    this.startCheck = {
+      serverMs: sn,
+      positionMs: expectedPosition(r, sn),
+      leadMs: 0,
+      // A playing element has shown its first frame already. A paused one shows it after play().
+      frameDelay: el.paused ? null : 0,
+      frameAt: el.paused ? null : now,
+      timed: false,
+    }
+    if (el.paused) this.playStart = now
+    this.state = { ...this.state, relanded: false }
   }
 
   // User commands (called by the lounge transport)
