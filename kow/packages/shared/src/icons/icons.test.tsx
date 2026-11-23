@@ -21,7 +21,7 @@ const modules = import.meta.glob('./*.tsx', { eager: true }) as Record<string, R
 /** The two frames are not glyphs themselves; the exception list is deliberately short and explicit. */
 const FRAMES = new Set(['Icon', 'Shape'])
 const SHAPES = new Set(['StateCanceledIcon', 'StateDotIcon', 'StateRingIcon', 'StateRunningIcon', 'StateTriangleIcon'])
-const SPECIAL = new Set(['NavIcon', 'KowMark', 'ErrorIcon', 'CheckboxMarkIcon'])
+const SPECIAL = new Set(['NavIcon', 'KownipLogo', 'KownipWordmark', 'ErrorIcon', 'CheckboxMarkIcon'])
 
 const STROKE_ICONS = Object.entries(exported)
   .filter(([name, value]) => typeof value === 'function' && !FRAMES.has(name) && !SHAPES.has(name) && !SPECIAL.has(name))
@@ -144,15 +144,5 @@ describe('the glyphs', () => {
     expect(svg).toHaveAttribute('stroke-width', '1.5')
     expect(svg).not.toHaveAttribute('stroke-linecap')
     expect(svg.children.length).toBe(2)
-  })
-
-  test('the mark keeps its own 24px drawing', () => {
-    const svg = draw(<icons.KowMark />)
-    expect(svg).toHaveAttribute('viewBox', '0 0 24 24')
-    expect(svg).toHaveAttribute('width', '22')
-    expect(svg).toHaveAttribute('height', '22')
-    expect(svg).toHaveAttribute('stroke-width', '2')
-    expect(svg).toHaveAttribute('stroke-linecap', 'square')
-    expect(svg.children.length).toBe(1)
   })
 })
