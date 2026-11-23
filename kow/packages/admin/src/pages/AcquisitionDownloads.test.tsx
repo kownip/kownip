@@ -14,7 +14,12 @@ function fakeServer() {
   let indexers = [{
     id: 'i1', name: 'Feed', kind: 'newznab', protocol: 'usenet', base_url: 'https://feed.example', api_path: '/api', api_key_set: true,
     categories: [2000], extra_query: '', priority: 25, enable_automatic_search: true, enable_interactive_search: true,
-    minimum_seeders: 1, caps: null, created_at: T, updated_at: T,
+    minimum_seeders: 1, limit_period: 'day', search_pages: 3, cache_minutes: 60, query_limit: 100 as number | undefined, caps: null,
+    status: {
+      state: 'failing', paused_until: '2026-01-01T01:00:00Z' as string | null, grabs_paused_until: null, failures: 2, last_error: 'indexer: HTTP 503',
+      last_failure_at: T, queries_used: 40, queries_free_at: T, grabs_used: 0, grabs_free_at: null,
+    },
+    created_at: T, updated_at: T,
   }]
   const clients = [{
     id: 'c1', name: 'SAB', kind: 'sabnzbd', protocol: 'usenet', host: 'sab.lan', port: 8080, use_tls: false, url_base: '', username: '',
@@ -45,9 +50,13 @@ function fakeServer() {
     if (path === '/api/v1/admin/custom-formats') return json(200, { items: [] })
     if (path === '/api/v1/admin/indexers' && method === 'GET') return json(200, { items: indexers })
     if (path === '/api/v1/admin/indexers' && method === 'POST') {
-      const made = { ...indexers[0]!, ...body, id: 'i2', api_key_set: !!body.api_key }
+      const made = { ...indexers[0]!, ...body, id: 'i2', api_key_set: !!body.api_key, status: { ...indexers[0]!.status, state: 'ok', failures: 0 } }
       indexers = [...indexers, made]
       return json(201, made)
+    }
+    if (path === '/api/v1/admin/indexers/i1/resume') {
+      indexers = indexers.map((i) => (i.id === 'i1' ? { ...i, status: { ...i.status, state: 'ok', failures: 0, paused_until: null } } : i))
+      return json(200, indexers[0])
     }
     if (path === '/api/v1/admin/indexer-tests') return json(200, { ok: true, caps: { server_title: 'Example', limit_max: 100, limit_default: 50, search: { available: true, params: ['q'] }, tv_search: { available: false, params: [] }, movie_search: { available: false, params: [] }, categories: [] } })
     if (path === '/api/v1/admin/download-clients') return json(200, { items: clients })
@@ -58,7 +67,13 @@ function fakeServer() {
       mappings = [...mappings, made]
       return json(201, made)
     }
-    if (path === '/api/v1/admin/release-searches') return json(200, { indexers_asked: 1, indexer_errors: [], releases: [release('The.Movie.2021.1080p.WEB-DL-GRP', true, 1), release('The.Movie.2021.CAM', false, null)] })
+    if (path === '/api/v1/admin/release-searches') {
+      return json(200, {
+        indexers_asked: 2, indexer_errors: [], releases: [release('The.Movie.2021.1080p.WEB-DL-GRP', true, 1), release('The.Movie.2021.CAM', false, null)],
+        indexers_skipped: [{ indexer_id: 'i9', indexer_name: 'Other', reason: 'query_limit', message: 'the request limit set for the indexer is used up', until: null }],
+        indexers_cached: body.refresh ? [] : [{ indexer_id: 'i1', indexer_name: 'Feed', fetched_at: T }],
+      })
+    }
     if (path === '/api/v1/admin/grabs' && method === 'POST') return json(201, { id: 'g1', client_id: 'c1', client_name: 'SAB', client_item_id: 'n2', protocol: 'usenet', indexer_id: 'i1', release_title: body.title, guid: body.guid, info_hash: null, size: body.size, quality: body.quality, target: null, state: 'grabbed', message: null, created_at: T, updated_at: T })
     if (path === '/api/v1/admin/grabs') return json(200, { items: [] })
     if (path === '/api/v1/admin/blocklist') return json(200, { items: blocked })
@@ -117,6 +132,34 @@ test('lists the indexers, tests a new one and adds it', async () => {
   expect(await screen.findByRole('button', { name: 'Edit Second' })).toBeTruthy()
 })
 
+test('shows a paused indexer, resumes it, and saves its limits', async () => {
+  renderPage('indexers')
+  const list = await screen.findByRole('list', { name: 'Indexers' })
+  expect(within(list).getByText(/Paused until .* after 2 failures/)).toBeTruthy()
+  expect(within(list).getByText('indexer: HTTP 503')).toBeTruthy()
+  expect(within(list).getByText('40 of 100 requests this day')).toBeTruthy()
+  fireEvent.click(within(list).getByRole('button', { name: 'Resume Feed' }))
+  await waitFor(() => expect(sent('POST', '/api/v1/admin/indexers/i1/resume')).toHaveLength(1))
+  await waitFor(() => expect(within(list).queryByRole('button', { name: 'Resume Feed' })).toBeNull())
+
+  fireEvent.click(within(list).getByRole('button', { name: /Add indexer/ }))
+  const form = await screen.findByRole('form', { name: 'Add indexer' })
+  fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Slug' } })
+  fireEvent.change(within(form).getByLabelText('URL'), { target: { value: 'https://slug.example' } })
+  fireEvent.change(within(form).getByLabelText('Requests'), { target: { value: '50' } })
+  fireEvent.change(within(form).getByLabelText('Grabs'), { target: { value: '5' } })
+  fireEvent.change(within(form).getByLabelText('Per'), { target: { value: 'hour' } })
+  fireEvent.change(within(form).getByLabelText('Result pages'), { target: { value: '1' } })
+  fireEvent.change(within(form).getByLabelText('Keep results for'), { target: { value: '120' } })
+  await waitFor(() => expect(within(form).getByRole('option', { name: 'SAB' })).toBeTruthy())
+  fireEvent.change(within(form).getByLabelText('Download client'), { target: { value: 'c1' } })
+  fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(sent('POST', '/api/v1/admin/indexers')).toHaveLength(1))
+  expect(sent('POST', '/api/v1/admin/indexers')[0]!.body).toMatchObject({
+    query_limit: 50, grab_limit: 5, limit_period: 'hour', search_pages: 1, cache_minutes: 120, download_client_id: 'c1',
+  })
+})
+
 test('shows a client, its queue, and adds a path mapping', async () => {
   renderPage('clients')
   const list = await screen.findByRole('list', { name: 'Download clients' })
@@ -141,7 +184,9 @@ test('searches, shows each verdict and grabs a release', async () => {
   fireEvent.change(within(form).getByLabelText('Year'), { target: { value: '2021' } })
   await waitFor(() => expect((within(form).getByRole('button', { name: 'Search' }) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(within(form).getByRole('button', { name: 'Search' }))
-  expect(await screen.findByText('1 accepted of 2 releases from 1 indexers.')).toBeTruthy()
+  expect(await screen.findByText('1 accepted of 2 releases from 2 indexers.')).toBeTruthy()
+  expect(screen.getByText(/Other was not asked: the request limit set for the indexer is used up\./)).toBeTruthy()
+  expect(screen.getByText(/Saved results from Feed/)).toBeTruthy()
   expect(sent('POST', '/api/v1/admin/release-searches')[0]!.body).toMatchObject({ kind: 'movie', title: 'The Movie', year: 2021, profile_id: 'p1' })
   expect(screen.getByText('Rank 1')).toBeTruthy()
   expect(screen.getByText('CAM is not allowed in the profile.')).toBeTruthy()
@@ -150,6 +195,12 @@ test('searches, shows each verdict and grabs a release', async () => {
   expect(sent('POST', '/api/v1/admin/grabs')[0]!.body).toMatchObject({
     title: 'The.Movie.2021.1080p.WEB-DL-GRP', protocol: 'usenet', download_url: 'https://feed.example/get/The.Movie.2021.1080p.WEB-DL-GRP', quality: 'webdl-1080p',
   })
+
+  // Saved results can be skipped.
+  fireEvent.click(screen.getByRole('button', { name: 'Ask again' }))
+  await waitFor(() => expect(sent('POST', '/api/v1/admin/release-searches')).toHaveLength(2))
+  expect(sent('POST', '/api/v1/admin/release-searches')[1]!.body).toMatchObject({ refresh: true })
+  await waitFor(() => expect(screen.queryByText(/Saved results from Feed/)).toBeNull())
 })
 
 test('removes a blocked release', async () => {

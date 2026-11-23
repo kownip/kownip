@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "kownip API",
-    "version": "0.44.0",
+    "version": "0.45.0",
     "summary": "HTTP API of the kownip media server.",
     "description": "Hand-written contract for kownip. It documents what the code does today,\nplus operations marked `x-status: proposed` that are specified but not\nbuilt. A test (`internal/server/openapi_test.go`) fails when the registered\nroutes and this file disagree. See `docs/api.md`.\n\n**Surfaces.** Every operation carries the tag `admin`, `user`, or both.\n`admin` is for the admin portal. `user` is for the `nip-*`\nplayback clients. An operation tagged only `user` must never be needed by\nan admin tool, and a user token must never be accepted by an operation\ntagged only `admin`.\n\n**Auth.** Every operation needs a signed-in user (`bearerAuth` or\n`cookieAuth`) and answers 401 `unauthenticated` without one, except those\nmarked `security: []`: the health check, the server information\n(`/api/v1/server`), `login`, `logout`, the setup operations and the signed\n`/video/` link. `/metrics` keeps its own\n`adminToken`, which is not enforced yet. Operations tagged only `admin`\nalso need an administrator and answer 403 `forbidden` otherwise.\n\n**Conventions.** Everything under `/api/v1/` is JSON. Errors use the\n`Error` body; clients branch on `error.code`, never on `message`. The\ncodes are the `ErrorCode` enum. Every response except `/video/` media\ncarries an `X-Request-Id` header (`components.headers.XRequestId`), and\nan error body repeats it as `error.request_id`. A wrong method under\n`/api/` is a JSON 404 `not_found`, not a 405. Lists\nare `{\"items\": [...]}` and are `[]`, never `null`. Pagination is cursor\nbased. Ids are opaque UUID strings. Within v1 only additive changes are\nmade, except the ones the changelog below lists.\n\n**Changelog.**\n\n- 0.34.0: the job routes are served by the persistent task scheduler\n  (breaking inside v1; the admin portal is the only consumer of them). Jobs and their\n  logs now survive a restart, so the \"held in memory only\" rule and the\n  client rule to drop cached jobs when `server.started_at` changes are\n  gone. `Job` gains `priority`, `tasks` counters, `created_by` and\n  `warnings`. The start routes (`startScan`, `startMetadataRefresh`,\n  `reindexSearch`) answer 202 with the job plus `promoted`, and no longer\n  answer 409 `already_running`: a start while a job of the same kind and\n  key is active joins it and raises it. Scan `progress` is now the walk\n  (`phase`, `found`, `dir`); probing progress is the job's `tasks`\n  counters. Stored job log entries are kept by count and age (see the\n  jobs settings). New operations: `promoteJob`, `listJobTasks`, `getTask`,\n  `retryTask`, `getQueue`, `streamQueueLogs`, `refreshTitleMetadata` and\n  `listLibraryFiles`. `Library` gains `auto_metadata`. New settings:\n  the four task lane sizes, task aging, job and log retention, and the\n  TMDB rate, burst and share. `KOWNIP_JOBS_CONCURRENCY` and\n  `KOWNIP_JOBS_LOG_ENTRIES` are gone.\n\n**Root documents.** `/openapi.yaml` and `/openapi.json` serve this spec\nitself, the same content in two formats, at the root and not under\n`/api/v1/`. They are admin-only (`admin` tag): a signed-in administrator\nneeds one, and a non-administrator gets 403 `forbidden`. `info.version`\nin the served copy is the version of the running build.\n\n**Web app.** When `KOWNIP_SERVER_WEB_DIR` is set, `/app/` serves that directory\n(the web app bundle), `/` redirects to `/app/`, and `/admin` and `/admin/`\nredirect to `/app/#/admin/`. Those are browser pages, not operations, so\nthey are not listed here. Without `KOWNIP_SERVER_WEB_DIR` none of them exist.\n",
     "license": {
@@ -1831,6 +1831,50 @@
         }
       }
     },
+    "/api/v1/admin/indexers/{id}/resume": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "resumeIndexer",
+        "summary": "Resume a paused indexer",
+        "description": "Clears the indexer's pauses (after failures, or a limit it reported)\nand its failure count, and drops its cached results, so the next\nsearch asks it. Limits set on the indexer still count.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The indexer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Indexer"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/api/v1/admin/indexer-tests": {
       "post": {
         "operationId": "testIndexer",
@@ -2503,7 +2547,7 @@
       "post": {
         "operationId": "createGrab",
         "summary": "Send a release to a download client",
-        "description": "Sends a release (as `searchReleases` listed it) to the enabled client\nof its protocol with the lowest priority number. moss fetches the\n`.nzb` or `.torrent` itself and uploads it; a link that redirects to a\nmagnet link is sent as that link. A bad body is `invalid_grab`; no\nenabled client for the protocol is `no_download_client` (409); a link\nthat fails is `indexer_error` (502); a client that refuses or fails is\n`download_client_error` (502).\n",
+        "description": "Sends a release (as `searchReleases` listed it) to the client its\nindexer names in `download_client_id`, else to the enabled client of\nits protocol with the lowest priority number. moss fetches the\n`.nzb` or `.torrent` itself and uploads it; a link that redirects to a\nmagnet link is sent as that link. A bad body is `invalid_grab`; no\nenabled client for the protocol, or an indexer client that is gone,\ndisabled or of the other protocol, is `no_download_client` (409); an\nindexer whose `grab_limit` is used up, or that said its download limit\nis reached, is `indexer_limit_reached` (409, `details.until`); a link\nthat fails is `indexer_error` (502); a client that refuses or fails is\n`download_client_error` (502).\n",
         "tags": [
           "admin"
         ],
@@ -2546,7 +2590,7 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "409": {
-            "$ref": "#/components/responses/NoDownloadClient"
+            "$ref": "#/components/responses/GrabRefused"
           },
           "502": {
             "$ref": "#/components/responses/GrabFailed"
@@ -11882,6 +11926,16 @@
           }
         }
       },
+      "GrabRefused": {
+        "description": "No enabled download client takes the release (`no_download_client`),\nor the indexer takes no more grabs for now (`indexer_limit_reached`,\n`error.details.until` says when it frees up, if known).\n",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "NoDownloadClient": {
         "description": "No enabled download client takes the release's protocol (`no_download_client`).",
         "content": {
@@ -13063,7 +13117,7 @@
       },
       "ErrorCode": {
         "type": "string",
-        "description": "Every `error.code` the server sends, with the status it comes with.\nGenerated from `src/platform/api/codes.rs`.\n\n- `empty_patch` (400): The patch sets no field.\n- `invalid_access` (400): A replace request left out a required list.\n- `invalid_after` (400): The `after` value is not a non-negative integer.\n- `invalid_client` (400): A field of the client info is too long.\n- `invalid_client_name` (400): The client name is too long.\n- `invalid_client_field` (400): A client field is invalid; the message names it.\n- `invalid_collection_id` (400): The collection filter is too long.\n- `invalid_cursor` (400): The pagination cursor is malformed.\n- `invalid_download_client` (400): The download client settings are invalid.\n- `invalid_email` (400): The email address is not valid.\n- `invalid_format` (400): The custom format is invalid.\n- `invalid_genre` (400): The genre filter is too long.\n- `invalid_grab` (400): The release to grab is invalid.\n- `invalid_id` (400): The id in the body does not match the path.\n- `invalid_indexer` (400): The indexer settings are invalid.\n- `invalid_items` (400): The import holds too few or too many folders.\n- `invalid_json` (400): The JSON body is malformed or has unknown fields.\n- `invalid_kind` (400): The kind is not one of the allowed values.\n- `invalid_last_event_id` (400): Last-Event-ID is not a non-negative integer.\n- `invalid_level` (400): The log level is not one of the allowed values.\n- `invalid_library_id` (400): The library filter is invalid.\n- `invalid_limit` (400): The page size is out of range.\n- `invalid_min_items` (400): min_items is out of range.\n- `invalid_name` (400): The name is empty or too long.\n- `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.\n- `invalid_note` (400): The note is too long.\n- `invalid_passkey_name` (400): The passkey name must be 1 to 64 characters.\n- `invalid_password` (400): The new password does not meet the rules.\n- `invalid_path` (400): The path is missing or invalid.\n- `invalid_path_mapping` (400): The remote path mapping is invalid.\n- `invalid_position` (400): The position is out of range.\n- `invalid_preference` (400): The preference value is invalid.\n- `invalid_preferences` (400): The preferences document is invalid.\n- `invalid_priority` (400): The priority is not one of the allowed values.\n- `invalid_profile` (400): The quality profile is invalid.\n- `invalid_quality` (400): The quality definition is invalid.\n- `invalid_query` (400): The search query is invalid.\n- `invalid_query_string` (400): The query string is malformed.\n- `invalid_release_name` (400): The release name is empty or too long.\n- `invalid_report` (400): The report names neither a request nor a job.\n- `invalid_request` (400): The request for a title is invalid; `details.field` names the field.\n- `invalid_role` (400): The role is invalid.\n- `invalid_root_path` (400): The library root path is invalid.\n- `invalid_scan_interval` (400): The scan interval is out of range.\n- `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.\n- `invalid_schedule` (400): The schedule is not a valid interval or cron pattern.\n- `invalid_season` (400): The season is not a number.\n- `invalid_setting` (400): The settings request is invalid.\n- `invalid_size_limits` (400): The size limits are invalid.\n- `invalid_sort` (400): The sort order is not one of the allowed values.\n- `invalid_state` (400): The state filter is not one of the allowed values.\n- `invalid_step` (400): The step is not one of the allowed values.\n- `invalid_subtitle` (400): The subtitle track is invalid.\n- `invalid_tag` (400): The tag filter is too long.\n- `invalid_time` (400): A time is not an RFC 3339 time, or a needed time window is missing.\n- `invalid_title` (400): The title is too long.\n- `invalid_ttl` (400): ttl_minutes must be 1 to 10080.\n- `invalid_user` (400): A user field is invalid.\n- `invalid_username` (400): The username does not meet the rules.\n- `invalid_value` (400): A setting value is invalid.\n- `invalid_window` (400): The time window is not a positive duration.\n- `invalid_year` (400): The year is not a four-digit year.\n- `not_a_directory` (400): The path is not a directory.\n- `passkey_rejected` (400): The authenticator response was not accepted.\n- `too_many_shortcuts` (400): The user keeps the most shortcuts allowed.\n- `unknown_format` (400): A score names a custom format that does not exist.\n- `unsafe_root` (400): Files are not deleted from the top of a disk.\n- `invalid_credentials` (401): The username or password is wrong.\n- `invalid_login_code` (401): The login code is invalid, used or expired.\n- `unauthenticated` (401): No valid session was sent.\n- `files_not_writable` (403): The server cannot write to the library folder.\n- `forbidden` (403): The operation needs an administrator.\n- `forbidden_origin` (403): The page origin may not open a Lounge Room socket.\n- `loopback_only` (403): The operation is open only from a loopback address.\n- `online_search_disabled` (403): Online search is turned off for users.\n- `permission_denied` (403): The server may not read the path.\n- `file_not_found` (404): The file does not belong to the item.\n- `no_preference` (404): Nothing is stored for the preference.\n- `no_progress` (404): No progress is stored for the item.\n- `not_found` (404): The resource does not exist; `details` names it.\n- `path_not_found` (404): The directory does not exist.\n- `unknown_preference` (404): No preference has that name.\n- `already_running` (409): The same job is already running.\n- `already_set_up` (409): An administrator already exists.\n- `client_is_public` (409): A public client has no secrets.\n- `download_client_name_taken` (409): Another download client has that name.\n- `email_taken` (409): Another user has this email address.\n- `format_name_taken` (409): Another custom format has that name.\n- `indexer_name_taken` (409): Another indexer has that name.\n- `job_inactive` (409): The task's job was canceled or failed.\n- `last_admin` (409): The change would leave no enabled administrator.\n- `last_sign_in_method` (409): The change would leave the account with no way to sign in.\n- `library_busy` (409): A scan or metadata refresh holds the library.\n- `library_exists` (409): Another library uses this root path.\n- `no_download_client` (409): No enabled download client takes the release's protocol.\n- `no_playable_file` (409): The item has no file to play.\n- `not_failed` (409): The task is not failed.\n- `not_in_library` (409): No library holds the title.\n- `not_paused` (409): The job is not paused.\n- `not_probed` (409): The file has not been probed.\n- `not_running` (409): The job is no longer active.\n- `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.\n- `passkey_exists` (409): The passkey is already registered.\n- `passkeys_unavailable` (409): Passkeys need KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.\n- `path_mapping_taken` (409): Another mapping has that host and remote folder.\n- `profile_name_taken` (409): Another profile has that name.\n- `request_state` (409): The request is not in a state that allows this.\n- `role_name_taken` (409): Another role has that name.\n- `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.\n- `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.\n- `too_many_secrets` (409): The client keeps the most secrets allowed.\n- `username_taken` (409): Another user has that username.\n- `user_in_room` (409): The user is already in a Lounge Room.\n- `body_too_large` (413): The request body is too large.\n- `bad_name` (422): The Lounge Room name is invalid.\n- `cannot_play` (422): No playback plan fits the file and client.\n- `no_file` (422): The item has no playable file for a Lounge Room.\n- `probe_failed` (422): The file could not be probed.\n- `issues_full` (429): The issue list is full until an admin resolves or deletes issues.\n- `rate_limited` (429): Too many requests; wait for Retry-After.\n- `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.\n- `internal` (500): An internal error; the cause is in the server log.\n- `not_implemented` (501): The feature is not configured on this server.\n- `download_client_error` (502): The download client failed or could not be reached.\n- `indexer_error` (502): The indexer failed or could not be reached.\n- `provider_error` (502): No metadata provider answered.\n- `no_providers` (503): No metadata provider is configured.\n- `probe_timeout` (503): Probing the file took too long.\n- `transcode_busy` (503): Transcoding is at capacity.\n- `unhealthy` (503): The database is unreachable.\n",
+        "description": "Every `error.code` the server sends, with the status it comes with.\nGenerated from `src/platform/api/codes.rs`.\n\n- `empty_patch` (400): The patch sets no field.\n- `invalid_access` (400): A replace request left out a required list.\n- `invalid_after` (400): The `after` value is not a non-negative integer.\n- `invalid_client` (400): A field of the client info is too long.\n- `invalid_client_name` (400): The client name is too long.\n- `invalid_client_field` (400): A client field is invalid; the message names it.\n- `invalid_collection_id` (400): The collection filter is too long.\n- `invalid_cursor` (400): The pagination cursor is malformed.\n- `invalid_download_client` (400): The download client settings are invalid.\n- `invalid_email` (400): The email address is not valid.\n- `invalid_format` (400): The custom format is invalid.\n- `invalid_genre` (400): The genre filter is too long.\n- `invalid_grab` (400): The release to grab is invalid.\n- `invalid_id` (400): The id in the body does not match the path.\n- `invalid_indexer` (400): The indexer settings are invalid.\n- `invalid_items` (400): The import holds too few or too many folders.\n- `invalid_json` (400): The JSON body is malformed or has unknown fields.\n- `invalid_kind` (400): The kind is not one of the allowed values.\n- `invalid_last_event_id` (400): Last-Event-ID is not a non-negative integer.\n- `invalid_level` (400): The log level is not one of the allowed values.\n- `invalid_library_id` (400): The library filter is invalid.\n- `invalid_limit` (400): The page size is out of range.\n- `invalid_min_items` (400): min_items is out of range.\n- `invalid_name` (400): The name is empty or too long.\n- `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.\n- `invalid_note` (400): The note is too long.\n- `invalid_passkey_name` (400): The passkey name must be 1 to 64 characters.\n- `invalid_password` (400): The new password does not meet the rules.\n- `invalid_path` (400): The path is missing or invalid.\n- `invalid_path_mapping` (400): The remote path mapping is invalid.\n- `invalid_position` (400): The position is out of range.\n- `invalid_preference` (400): The preference value is invalid.\n- `invalid_preferences` (400): The preferences document is invalid.\n- `invalid_priority` (400): The priority is not one of the allowed values.\n- `invalid_profile` (400): The quality profile is invalid.\n- `invalid_quality` (400): The quality definition is invalid.\n- `invalid_query` (400): The search query is invalid.\n- `invalid_query_string` (400): The query string is malformed.\n- `invalid_release_name` (400): The release name is empty or too long.\n- `invalid_report` (400): The report names neither a request nor a job.\n- `invalid_request` (400): The request for a title is invalid; `details.field` names the field.\n- `invalid_role` (400): The role is invalid.\n- `invalid_root_path` (400): The library root path is invalid.\n- `invalid_scan_interval` (400): The scan interval is out of range.\n- `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.\n- `invalid_schedule` (400): The schedule is not a valid interval or cron pattern.\n- `invalid_season` (400): The season is not a number.\n- `invalid_setting` (400): The settings request is invalid.\n- `invalid_size_limits` (400): The size limits are invalid.\n- `invalid_sort` (400): The sort order is not one of the allowed values.\n- `invalid_state` (400): The state filter is not one of the allowed values.\n- `invalid_step` (400): The step is not one of the allowed values.\n- `invalid_subtitle` (400): The subtitle track is invalid.\n- `invalid_tag` (400): The tag filter is too long.\n- `invalid_time` (400): A time is not an RFC 3339 time, or a needed time window is missing.\n- `invalid_title` (400): The title is too long.\n- `invalid_ttl` (400): ttl_minutes must be 1 to 10080.\n- `invalid_user` (400): A user field is invalid.\n- `invalid_username` (400): The username does not meet the rules.\n- `invalid_value` (400): A setting value is invalid.\n- `invalid_window` (400): The time window is not a positive duration.\n- `invalid_year` (400): The year is not a four-digit year.\n- `not_a_directory` (400): The path is not a directory.\n- `passkey_rejected` (400): The authenticator response was not accepted.\n- `too_many_shortcuts` (400): The user keeps the most shortcuts allowed.\n- `unknown_format` (400): A score names a custom format that does not exist.\n- `unsafe_root` (400): Files are not deleted from the top of a disk.\n- `invalid_credentials` (401): The username or password is wrong.\n- `invalid_login_code` (401): The login code is invalid, used or expired.\n- `unauthenticated` (401): No valid session was sent.\n- `files_not_writable` (403): The server cannot write to the library folder.\n- `forbidden` (403): The operation needs an administrator.\n- `forbidden_origin` (403): The page origin may not open a Lounge Room socket.\n- `loopback_only` (403): The operation is open only from a loopback address.\n- `online_search_disabled` (403): Online search is turned off for users.\n- `permission_denied` (403): The server may not read the path.\n- `file_not_found` (404): The file does not belong to the item.\n- `no_preference` (404): Nothing is stored for the preference.\n- `no_progress` (404): No progress is stored for the item.\n- `not_found` (404): The resource does not exist; `details` names it.\n- `path_not_found` (404): The directory does not exist.\n- `unknown_preference` (404): No preference has that name.\n- `already_running` (409): The same job is already running.\n- `already_set_up` (409): An administrator already exists.\n- `client_is_public` (409): A public client has no secrets.\n- `download_client_name_taken` (409): Another download client has that name.\n- `email_taken` (409): Another user has this email address.\n- `format_name_taken` (409): Another custom format has that name.\n- `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.\n- `indexer_name_taken` (409): Another indexer has that name.\n- `job_inactive` (409): The task's job was canceled or failed.\n- `last_admin` (409): The change would leave no enabled administrator.\n- `last_sign_in_method` (409): The change would leave the account with no way to sign in.\n- `library_busy` (409): A scan or metadata refresh holds the library.\n- `library_exists` (409): Another library uses this root path.\n- `no_download_client` (409): No enabled download client takes the release's protocol.\n- `no_playable_file` (409): The item has no file to play.\n- `not_failed` (409): The task is not failed.\n- `not_in_library` (409): No library holds the title.\n- `not_paused` (409): The job is not paused.\n- `not_probed` (409): The file has not been probed.\n- `not_running` (409): The job is no longer active.\n- `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.\n- `passkey_exists` (409): The passkey is already registered.\n- `passkeys_unavailable` (409): Passkeys need KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.\n- `path_mapping_taken` (409): Another mapping has that host and remote folder.\n- `profile_name_taken` (409): Another profile has that name.\n- `request_state` (409): The request is not in a state that allows this.\n- `role_name_taken` (409): Another role has that name.\n- `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.\n- `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.\n- `too_many_secrets` (409): The client keeps the most secrets allowed.\n- `username_taken` (409): Another user has that username.\n- `user_in_room` (409): The user is already in a Lounge Room.\n- `body_too_large` (413): The request body is too large.\n- `bad_name` (422): The Lounge Room name is invalid.\n- `cannot_play` (422): No playback plan fits the file and client.\n- `no_file` (422): The item has no playable file for a Lounge Room.\n- `probe_failed` (422): The file could not be probed.\n- `issues_full` (429): The issue list is full until an admin resolves or deletes issues.\n- `rate_limited` (429): Too many requests; wait for Retry-After.\n- `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.\n- `internal` (500): An internal error; the cause is in the server log.\n- `not_implemented` (501): The feature is not configured on this server.\n- `download_client_error` (502): The download client failed or could not be reached.\n- `indexer_error` (502): The indexer failed or could not be reached.\n- `provider_error` (502): No metadata provider answered.\n- `no_providers` (503): No metadata provider is configured.\n- `probe_timeout` (503): Probing the file took too long.\n- `transcode_busy` (503): Transcoding is at capacity.\n- `unhealthy` (503): The database is unreachable.\n",
         "enum": [
           "empty_patch",
           "invalid_access",
@@ -13153,6 +13207,7 @@
           "download_client_name_taken",
           "email_taken",
           "format_name_taken",
+          "indexer_limit_reached",
           "indexer_name_taken",
           "job_inactive",
           "last_admin",
@@ -18202,6 +18257,46 @@
             "minimum": 0,
             "default": 1,
             "description": "Torznab only."
+          },
+          "query_limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000,
+            "description": "At most this many requests to the indexer per `limit_period`; each\nresult page and caps call is one. Left out: no limit. A search that\nwould pass it skips the indexer, or reads fewer pages.\n"
+          },
+          "grab_limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000,
+            "description": "At most this many `.nzb` or `.torrent` files fetched per `limit_period`. Left out, no limit."
+          },
+          "limit_period": {
+            "type": "string",
+            "enum": [
+              "day",
+              "hour"
+            ],
+            "default": "day",
+            "description": "The rolling window both limits count over (the last 24 hours, or the last hour)."
+          },
+          "search_pages": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "default": 3,
+            "description": "Result pages one search reads (each is one request)."
+          },
+          "cache_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1440,
+            "default": 60,
+            "description": "How long a search's results are reused before the indexer is asked\nagain (a failed download trying the next release reuses them). 0\nturns the cache off.\n"
+          },
+          "download_client_id": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Grabs from this indexer go to this client instead of the first one\nof the protocol. Must name a client of the indexer's protocol\n(`invalid_indexer`). Empty or left out: none.\n"
           }
         }
       },
@@ -18221,7 +18316,11 @@
           "enable_automatic_search",
           "enable_interactive_search",
           "minimum_seeders",
+          "limit_period",
+          "search_pages",
+          "cache_minutes",
           "caps",
+          "status",
           "created_at",
           "updated_at"
         ],
@@ -18276,6 +18375,34 @@
           "minimum_seeders": {
             "type": "integer"
           },
+          "query_limit": {
+            "type": "integer",
+            "description": "Left out when there is no limit."
+          },
+          "grab_limit": {
+            "type": "integer",
+            "description": "Left out when there is no limit."
+          },
+          "limit_period": {
+            "type": "string",
+            "enum": [
+              "day",
+              "hour"
+            ]
+          },
+          "search_pages": {
+            "type": "integer"
+          },
+          "cache_minutes": {
+            "type": "integer"
+          },
+          "download_client_id": {
+            "type": "string",
+            "description": "Left out when grabs go to the first client of the protocol."
+          },
+          "status": {
+            "$ref": "#/components/schemas/IndexerStatus"
+          },
           "caps": {
             "nullable": true,
             "allOf": [
@@ -18292,6 +18419,80 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "IndexerStatus": {
+        "type": "object",
+        "description": "How the indexer is doing. A failed call pauses it for longer each time\nit fails in a row (5 minutes, then 15, 30, 60 minutes, 3, 6, 12 and 24\nhours); a good answer clears that. HTTP 429 or Newznab error 500 or 501\npauses it for the `Retry-After` it sent, else an hour. Automatic\nsearches skip a paused indexer; an administrator's search still asks a\nfailing one, not a limited one.\n",
+        "required": [
+          "state",
+          "paused_until",
+          "grabs_paused_until",
+          "failures",
+          "last_error",
+          "last_failure_at",
+          "queries_used",
+          "queries_free_at",
+          "grabs_used",
+          "grabs_free_at"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "failing",
+              "limited",
+              "query_limit",
+              "grab_limit",
+              "grabs_limited"
+            ],
+            "description": "`failing`: paused after failures. `limited`: it said its request\nlimit is reached. `query_limit` and `grab_limit`: a limit set on it\nis used up. `grabs_limited`: it said its download limit is reached.\n"
+          },
+          "paused_until": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Searches skip it until then."
+          },
+          "grabs_paused_until": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Grabs skip it until then."
+          },
+          "failures": {
+            "type": "integer",
+            "description": "Failed calls in a row."
+          },
+          "last_error": {
+            "type": "string",
+            "nullable": true
+          },
+          "last_failure_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "queries_used": {
+            "type": "integer",
+            "description": "Requests in the current `limit_period` window."
+          },
+          "queries_free_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When the oldest counted request leaves the window."
+          },
+          "grabs_used": {
+            "type": "integer",
+            "description": "Files fetched in the current window."
+          },
+          "grabs_free_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
           }
         }
       },
@@ -18389,6 +18590,7 @@
               "connect",
               "auth",
               "http",
+              "limited",
               "bad_answer",
               "refused",
               "too_large",
@@ -18872,6 +19074,11 @@
           "anime": {
             "type": "boolean",
             "default": false
+          },
+          "refresh": {
+            "type": "boolean",
+            "default": false,
+            "description": "Ask every indexer even when it has cached results for the search."
           }
         }
       },
@@ -18880,11 +19087,14 @@
         "required": [
           "indexers_asked",
           "releases",
-          "indexer_errors"
+          "indexer_errors",
+          "indexers_skipped",
+          "indexers_cached"
         ],
         "properties": {
           "indexers_asked": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Indexers enabled for the search, whether asked, answered from the cache or skipped."
           },
           "releases": {
             "type": "array",
@@ -18915,6 +19125,7 @@
                     "connect",
                     "auth",
                     "http",
+                    "limited",
                     "bad_answer",
                     "too_large",
                     "unsupported"
@@ -18922,6 +19133,71 @@
                 },
                 "message": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "indexers_skipped": {
+            "type": "array",
+            "description": "Indexers not asked.",
+            "items": {
+              "type": "object",
+              "required": [
+                "indexer_id",
+                "indexer_name",
+                "reason",
+                "message",
+                "until"
+              ],
+              "properties": {
+                "indexer_id": {
+                  "type": "string"
+                },
+                "indexer_name": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "failing",
+                    "indexer_limit",
+                    "query_limit"
+                  ],
+                  "description": "`failing`: paused after failures (automatic searches only).\n`indexer_limit`: it said its request limit is reached.\n`query_limit`: its `query_limit` is used up.\n"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "until": {
+                  "type": "string",
+                  "format": "date-time",
+                  "nullable": true,
+                  "description": "When it may be asked again",
+                  "if known.": null
+                }
+              }
+            }
+          },
+          "indexers_cached": {
+            "type": "array",
+            "description": "Indexers whose results came from the cache.",
+            "items": {
+              "type": "object",
+              "required": [
+                "indexer_id",
+                "indexer_name",
+                "fetched_at"
+              ],
+              "properties": {
+                "indexer_id": {
+                  "type": "string"
+                },
+                "indexer_name": {
+                  "type": "string"
+                },
+                "fetched_at": {
+                  "type": "string",
+                  "format": "date-time"
                 }
               }
             }

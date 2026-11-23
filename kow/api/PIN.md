@@ -4,8 +4,8 @@
 (`../moss`, local checkout). Never edit it here; change it in moss and run
 `api/sync.sh`.
 
-- `info.version`: 0.44.0
-- moss commit: `0b1cb9c70a11e86cab2b2d0a8f0ad7220dd1a9ad` (`chore: merge main (passkeys and OIDC) into feat/downloaders`)
+- `info.version`: 0.45.0
+- moss commit: `4208fbc30f314206858f2dc6a16ffb2ba160d8c1` (`feat(indexer): limits, back-off, result cache and per-indexer client`)
 - Copied: 2026-11-23, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

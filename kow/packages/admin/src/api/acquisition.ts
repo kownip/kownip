@@ -7,6 +7,7 @@ type S = components['schemas']
 export type Indexer = S['Indexer']
 export type IndexerInput = S['IndexerInput']
 export type IndexerTestResult = S['IndexerTestResult']
+export type IndexerStatus = S['IndexerStatus']
 export type DownloadClient = S['DownloadClient']
 export type DownloadClientInput = S['DownloadClientInput']
 export type DownloadClientTestResult = S['DownloadClientTestResult']
@@ -34,6 +35,8 @@ export const saveIndexer = (indexer: IndexerInput, existing?: string) =>
     ? request<Indexer>(`${INDEXERS}/${id(existing)}`, { method: 'PUT', body: indexer })
     : request<Indexer>(INDEXERS, { method: 'POST', body: indexer })
 export const deleteIndexer = (indexer: string) => request<undefined>(`${INDEXERS}/${id(indexer)}`, { method: 'DELETE' })
+export const resumeIndexer = (indexer: string) =>
+  request<Indexer>(`${INDEXERS}/${id(indexer)}/resume`, { method: 'POST' })
 export const testIndexer = (indexer: IndexerInput) =>
   request<IndexerTestResult>('/api/v1/admin/indexer-tests', { method: 'POST', body: indexer })
 
@@ -102,6 +105,7 @@ export const useSaveIndexer = () =>
   useSaving(({ indexer, existing }: { indexer: IndexerInput; existing?: string }) => saveIndexer(indexer, existing), [keys.indexers])
 export const useDeleteIndexer = () => useSaving(deleteIndexer, [keys.indexers])
 export const useTestIndexer = () => useSaving(testIndexer, [keys.indexers])
+export const useResumeIndexer = () => useSaving(resumeIndexer, [keys.indexers])
 export const useSaveClient = () =>
   useSaving(({ client, existing }: { client: DownloadClientInput; existing?: string }) => saveClient(client, existing), [keys.clients])
 export const useDeleteClient = () => useSaving(deleteClient, [keys.clients])
@@ -130,3 +134,25 @@ export const CLIENT_KINDS: { value: ClientKind; label: string; protocol: 'usenet
 ]
 
 export const kindInfo = (kind: string) => CLIENT_KINDS.find((k) => k.value === kind) ?? CLIENT_KINDS[0]!
+
+const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+const at = (iso: string) => {
+  const date = new Date(iso)
+  return date.toDateString() === new Date().toDateString() ? time(iso) : date.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+}
+
+/** The indexer's state in a few words, `undefined` when it is fine. */
+export function indexerPause(status: IndexerStatus): string | undefined {
+  const until = (iso: string | null) => (iso ? ` until ${at(iso)}` : '')
+  switch (status.state) {
+    case 'failing': return `Paused${until(status.paused_until)} after ${status.failures} ${status.failures === 1 ? 'failure' : 'failures'}`
+    case 'limited': return `Request limit reached${until(status.paused_until)}`
+    case 'query_limit': return `Request limit used up${until(status.paused_until)}`
+    case 'grab_limit': return `Grab limit used up${until(status.grabs_paused_until)}`
+    case 'grabs_limited': return `Download limit reached${until(status.grabs_paused_until)}`
+    default: return undefined
+  }
+}
+
+/** Whether Resume clears the state: pauses can be cleared, used-up limits set on the indexer cannot. */
+export const canResume = (status: IndexerStatus) => ['failing', 'limited', 'grabs_limited'].includes(status.state)

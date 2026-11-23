@@ -7,4 +7,7 @@
   .acq-form .acq-test.failed { color: var(--pill-negative-ink); }
   .acq-form .acq-test-dirs { margin: 0; padding-left: 18px; color: var(--faint); font-size: var(--fs-sm); }
   .acq-form .edit-actions { flex-wrap: wrap; }
+  .acq-form .acq-form-group { display: grid; gap: var(--gap); margin: 0; padding: 0; border: 0; min-width: 0; }
+  .acq-form .acq-form-group legend { padding: 0; font-weight: 600; }
+  .acq-form .acq-form-group > .field-hint { margin: 0; }
 }

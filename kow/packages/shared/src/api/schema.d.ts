@@ -751,6 +751,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/indexers/{id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume a paused indexer
+         * @description Clears the indexer's pauses (after failures, or a limit it reported)
+         *     and its failure count, and drops its cached results, so the next
+         *     search asks it. Limits set on the indexer still count.
+         */
+        post: operations["resumeIndexer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/indexer-tests": {
         parameters: {
             query?: never;
@@ -972,11 +996,15 @@ export interface paths {
         put?: never;
         /**
          * Send a release to a download client
-         * @description Sends a release (as `searchReleases` listed it) to the enabled client
-         *     of its protocol with the lowest priority number. moss fetches the
+         * @description Sends a release (as `searchReleases` listed it) to the client its
+         *     indexer names in `download_client_id`, else to the enabled client of
+         *     its protocol with the lowest priority number. moss fetches the
          *     `.nzb` or `.torrent` itself and uploads it; a link that redirects to a
          *     magnet link is sent as that link. A bad body is `invalid_grab`; no
-         *     enabled client for the protocol is `no_download_client` (409); a link
+         *     enabled client for the protocol, or an indexer client that is gone,
+         *     disabled or of the other protocol, is `no_download_client` (409); an
+         *     indexer whose `grab_limit` is used up, or that said its download limit
+         *     is reached, is `indexer_limit_reached` (409, `details.until`); a link
          *     that fails is `indexer_error` (502); a client that refuses or fails is
          *     `download_client_error` (502).
          */
@@ -4801,6 +4829,7 @@ export interface components {
          *     - `download_client_name_taken` (409): Another download client has that name.
          *     - `email_taken` (409): Another user has this email address.
          *     - `format_name_taken` (409): Another custom format has that name.
+         *     - `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.
          *     - `indexer_name_taken` (409): Another indexer has that name.
          *     - `job_inactive` (409): The task's job was canceled or failed.
          *     - `last_admin` (409): The change would leave no enabled administrator.
@@ -4845,7 +4874,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -6759,6 +6788,38 @@ export interface components {
              * @default 1
              */
             minimum_seeders: number;
+            /**
+             * @description At most this many requests to the indexer per `limit_period`; each
+             *     result page and caps call is one. Left out: no limit. A search that
+             *     would pass it skips the indexer, or reads fewer pages.
+             */
+            query_limit?: number;
+            /** @description At most this many `.nzb` or `.torrent` files fetched per `limit_period`. Left out, no limit. */
+            grab_limit?: number;
+            /**
+             * @description The rolling window both limits count over (the last 24 hours, or the last hour).
+             * @default day
+             * @enum {string}
+             */
+            limit_period: "day" | "hour";
+            /**
+             * @description Result pages one search reads (each is one request).
+             * @default 3
+             */
+            search_pages: number;
+            /**
+             * @description How long a search's results are reused before the indexer is asked
+             *     again (a failed download trying the next release reuses them). 0
+             *     turns the cache off.
+             * @default 60
+             */
+            cache_minutes: number;
+            /**
+             * @description Grabs from this indexer go to this client instead of the first one
+             *     of the protocol. Must name a client of the indexer's protocol
+             *     (`invalid_indexer`). Empty or left out: none.
+             */
+            download_client_id?: string;
         };
         Indexer: {
             id: string;
@@ -6776,12 +6837,66 @@ export interface components {
             enable_automatic_search: boolean;
             enable_interactive_search: boolean;
             minimum_seeders: number;
+            /** @description Left out when there is no limit. */
+            query_limit?: number;
+            /** @description Left out when there is no limit. */
+            grab_limit?: number;
+            /** @enum {string} */
+            limit_period: "day" | "hour";
+            search_pages: number;
+            cache_minutes: number;
+            /** @description Left out when grabs go to the first client of the protocol. */
+            download_client_id?: string;
+            status: components["schemas"]["IndexerStatus"];
             /** @description The last caps a test read for this indexer; null before one. */
             caps: components["schemas"]["IndexerCaps"] | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /**
+         * @description How the indexer is doing. A failed call pauses it for longer each time
+         *     it fails in a row (5 minutes, then 15, 30, 60 minutes, 3, 6, 12 and 24
+         *     hours); a good answer clears that. HTTP 429 or Newznab error 500 or 501
+         *     pauses it for the `Retry-After` it sent, else an hour. Automatic
+         *     searches skip a paused indexer; an administrator's search still asks a
+         *     failing one, not a limited one.
+         */
+        IndexerStatus: {
+            /**
+             * @description `failing`: paused after failures. `limited`: it said its request
+             *     limit is reached. `query_limit` and `grab_limit`: a limit set on it
+             *     is used up. `grabs_limited`: it said its download limit is reached.
+             * @enum {string}
+             */
+            state: "ok" | "failing" | "limited" | "query_limit" | "grab_limit" | "grabs_limited";
+            /**
+             * Format: date-time
+             * @description Searches skip it until then.
+             */
+            paused_until: string | null;
+            /**
+             * Format: date-time
+             * @description Grabs skip it until then.
+             */
+            grabs_paused_until: string | null;
+            /** @description Failed calls in a row. */
+            failures: number;
+            last_error: string | null;
+            /** Format: date-time */
+            last_failure_at: string | null;
+            /** @description Requests in the current `limit_period` window. */
+            queries_used: number;
+            /**
+             * Format: date-time
+             * @description When the oldest counted request leaves the window.
+             */
+            queries_free_at: string | null;
+            /** @description Files fetched in the current window. */
+            grabs_used: number;
+            /** Format: date-time */
+            grabs_free_at: string | null;
         };
         IndexerCaps: {
             server_title: string | null;
@@ -6804,7 +6919,7 @@ export interface components {
         };
         TestProblem: {
             /** @enum {string} */
-            code: "connect" | "auth" | "http" | "bad_answer" | "refused" | "too_large" | "unsupported";
+            code: "connect" | "auth" | "http" | "limited" | "bad_answer" | "refused" | "too_large" | "unsupported";
             message: string;
         };
         IndexerTestResult: {
@@ -6968,16 +7083,47 @@ export interface components {
             runtime_minutes?: number;
             /** @default false */
             anime: boolean;
+            /**
+             * @description Ask every indexer even when it has cached results for the search.
+             * @default false
+             */
+            refresh: boolean;
         };
         ReleaseSearchResult: {
+            /** @description Indexers enabled for the search, whether asked, answered from the cache or skipped. */
             indexers_asked: number;
             releases: components["schemas"]["FoundRelease"][];
             indexer_errors: {
                 indexer_id: string;
                 indexer_name: string;
                 /** @enum {string} */
-                code: "connect" | "auth" | "http" | "bad_answer" | "too_large" | "unsupported";
+                code: "connect" | "auth" | "http" | "limited" | "bad_answer" | "too_large" | "unsupported";
                 message: string;
+            }[];
+            /** @description Indexers not asked. */
+            indexers_skipped: {
+                indexer_id: string;
+                indexer_name: string;
+                /**
+                 * @description `failing`: paused after failures (automatic searches only).
+                 *     `indexer_limit`: it said its request limit is reached.
+                 *     `query_limit`: its `query_limit` is used up.
+                 * @enum {string}
+                 */
+                reason: "failing" | "indexer_limit" | "query_limit";
+                message: string;
+                /**
+                 * Format: date-time
+                 * @description When it may be asked again
+                 */
+                until: string | null;
+            }[];
+            /** @description Indexers whose results came from the cache. */
+            indexers_cached: {
+                indexer_id: string;
+                indexer_name: string;
+                /** Format: date-time */
+                fetched_at: string;
             }[];
         };
         FoundRelease: {
@@ -7785,6 +7931,19 @@ export interface components {
         };
         /** @description The request is not in a state that allows this (`request_state`); `error.details.state` is its state. */
         RequestState: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description No enabled download client takes the release (`no_download_client`),
+         *     or the indexer takes no more grabs for now (`indexer_limit_reached`,
+         *     `error.details.until` says when it frees up, if known).
+         */
+        GrabRefused: {
             headers: {
                 [name: string]: unknown;
             };
@@ -8960,6 +9119,31 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    resumeIndexer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The indexer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Indexer"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     testIndexer: {
         parameters: {
             query?: never;
@@ -9358,7 +9542,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
-            409: components["responses"]["NoDownloadClient"];
+            409: components["responses"]["GrabRefused"];
             502: components["responses"]["GrabFailed"];
         };
     };

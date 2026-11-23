@@ -15,8 +15,9 @@ interface SettingsCardProps {
   onOpen: () => void
   /** Small buttons at the top right of the card, such as Clone. */
   actions?: CardAction[]
-  /** The line under the name: a dot (green when active, grey when muted), then the segments. */
-  status?: { dot: 'active' | 'muted'; segments: ReactNode[] }
+  /** The line under the name: a dot (green when active, amber when it needs a look, grey when muted), then the
+      segments. */
+  status?: { dot: 'active' | 'warning' | 'muted'; segments: ReactNode[] }
   children?: ReactNode
 }
 

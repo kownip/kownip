@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kownip API
-  version: 0.44.0
+  version: 0.45.0
   summary: HTTP API of the kownip media server.
   description: |
     Hand-written contract for kownip. It documents what the code does today,
@@ -1259,6 +1259,32 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/admin/indexers/{id}/resume:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: resumeIndexer
+      summary: Resume a paused indexer
+      description: |
+        Clears the indexer's pauses (after failures, or a limit it reported)
+        and its failure count, and drops its cached results, so the next
+        search asks it. Limits set on the indexer still count.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The indexer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Indexer" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/admin/indexer-tests:
     post:
       operationId: testIndexer
@@ -1656,11 +1682,15 @@ paths:
       operationId: createGrab
       summary: Send a release to a download client
       description: |
-        Sends a release (as `searchReleases` listed it) to the enabled client
-        of its protocol with the lowest priority number. moss fetches the
+        Sends a release (as `searchReleases` listed it) to the client its
+        indexer names in `download_client_id`, else to the enabled client of
+        its protocol with the lowest priority number. moss fetches the
         `.nzb` or `.torrent` itself and uploads it; a link that redirects to a
         magnet link is sent as that link. A bad body is `invalid_grab`; no
-        enabled client for the protocol is `no_download_client` (409); a link
+        enabled client for the protocol, or an indexer client that is gone,
+        disabled or of the other protocol, is `no_download_client` (409); an
+        indexer whose `grab_limit` is used up, or that said its download limit
+        is reached, is `indexer_limit_reached` (409, `details.until`); a link
         that fails is `indexer_error` (502); a client that refuses or fails is
         `download_client_error` (502).
       tags: [admin]
@@ -1685,7 +1715,7 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
         "409":
-          $ref: "#/components/responses/NoDownloadClient"
+          $ref: "#/components/responses/GrabRefused"
         "502":
           $ref: "#/components/responses/GrabFailed"
   /api/v1/admin/blocklist:
@@ -7201,6 +7231,14 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    GrabRefused:
+      description: |
+        No enabled download client takes the release (`no_download_client`),
+        or the indexer takes no more grabs for now (`indexer_limit_reached`,
+        `error.details.until` says when it frees up, if known).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     NoDownloadClient:
       description: No enabled download client takes the release's protocol (`no_download_client`).
       content:
@@ -7807,6 +7845,7 @@ components:
         - `download_client_name_taken` (409): Another download client has that name.
         - `email_taken` (409): Another user has this email address.
         - `format_name_taken` (409): Another custom format has that name.
+        - `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.
         - `indexer_name_taken` (409): Another indexer has that name.
         - `job_inactive` (409): The task's job was canceled or failed.
         - `last_admin` (409): The change would leave no enabled administrator.
@@ -7938,6 +7977,7 @@ components:
         - download_client_name_taken
         - email_taken
         - format_name_taken
+        - indexer_limit_reached
         - indexer_name_taken
         - job_inactive
         - last_admin
@@ -10165,11 +10205,51 @@ components:
         enable_automatic_search: { type: boolean, default: true }
         enable_interactive_search: { type: boolean, default: true }
         minimum_seeders: { type: integer, minimum: 0, default: 1, description: Torznab only. }
+        query_limit:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+          description: |
+            At most this many requests to the indexer per `limit_period`; each
+            result page and caps call is one. Left out: no limit. A search that
+            would pass it skips the indexer, or reads fewer pages.
+        grab_limit:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+          description: At most this many `.nzb` or `.torrent` files fetched per `limit_period`. Left out, no limit.
+        limit_period:
+          type: string
+          enum: [day, hour]
+          default: day
+          description: The rolling window both limits count over (the last 24 hours, or the last hour).
+        search_pages:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 3
+          description: Result pages one search reads (each is one request).
+        cache_minutes:
+          type: integer
+          minimum: 0
+          maximum: 1440
+          default: 60
+          description: |
+            How long a search's results are reused before the indexer is asked
+            again (a failed download trying the next release reuses them). 0
+            turns the cache off.
+        download_client_id:
+          type: string
+          maxLength: 100
+          description: |
+            Grabs from this indexer go to this client instead of the first one
+            of the protocol. Must name a client of the indexer's protocol
+            (`invalid_indexer`). Empty or left out: none.
     Indexer:
       type: object
       required: [id, name, kind, protocol, base_url, api_path, api_key_set, categories, extra_query,
                  priority, enable_automatic_search, enable_interactive_search, minimum_seeders,
-                 caps, created_at, updated_at]
+                 limit_period, search_pages, cache_minutes, caps, status, created_at, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
@@ -10184,6 +10264,13 @@ components:
         enable_automatic_search: { type: boolean }
         enable_interactive_search: { type: boolean }
         minimum_seeders: { type: integer }
+        query_limit: { type: integer, description: Left out when there is no limit. }
+        grab_limit: { type: integer, description: Left out when there is no limit. }
+        limit_period: { type: string, enum: [day, hour] }
+        search_pages: { type: integer }
+        cache_minutes: { type: integer }
+        download_client_id: { type: string, description: Left out when grabs go to the first client of the protocol. }
+        status: { $ref: "#/components/schemas/IndexerStatus" }
         caps:
           nullable: true
           allOf:
@@ -10191,6 +10278,34 @@ components:
           description: The last caps a test read for this indexer; null before one.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    IndexerStatus:
+      type: object
+      description: |
+        How the indexer is doing. A failed call pauses it for longer each time
+        it fails in a row (5 minutes, then 15, 30, 60 minutes, 3, 6, 12 and 24
+        hours); a good answer clears that. HTTP 429 or Newznab error 500 or 501
+        pauses it for the `Retry-After` it sent, else an hour. Automatic
+        searches skip a paused indexer; an administrator's search still asks a
+        failing one, not a limited one.
+      required: [state, paused_until, grabs_paused_until, failures, last_error, last_failure_at,
+                 queries_used, queries_free_at, grabs_used, grabs_free_at]
+      properties:
+        state:
+          type: string
+          enum: [ok, failing, limited, query_limit, grab_limit, grabs_limited]
+          description: |
+            `failing`: paused after failures. `limited`: it said its request
+            limit is reached. `query_limit` and `grab_limit`: a limit set on it
+            is used up. `grabs_limited`: it said its download limit is reached.
+        paused_until: { type: string, format: date-time, nullable: true, description: Searches skip it until then. }
+        grabs_paused_until: { type: string, format: date-time, nullable: true, description: Grabs skip it until then. }
+        failures: { type: integer, description: Failed calls in a row. }
+        last_error: { type: string, nullable: true }
+        last_failure_at: { type: string, format: date-time, nullable: true }
+        queries_used: { type: integer, description: Requests in the current `limit_period` window. }
+        queries_free_at: { type: string, format: date-time, nullable: true, description: When the oldest counted request leaves the window. }
+        grabs_used: { type: integer, description: Files fetched in the current window. }
+        grabs_free_at: { type: string, format: date-time, nullable: true }
     IndexerCaps:
       type: object
       required: [server_title, limit_max, limit_default, search, tv_search, movie_search, categories]
@@ -10228,7 +10343,7 @@ components:
       properties:
         code:
           type: string
-          enum: [connect, auth, http, bad_answer, refused, too_large, unsupported]
+          enum: [connect, auth, http, limited, bad_answer, refused, too_large, unsupported]
         message: { type: string }
     IndexerTestResult:
       type: object
@@ -10403,11 +10518,17 @@ components:
           maximum: 1440
           description: The runtime of the film or of one episode, for the size limits.
         anime: { type: boolean, default: false }
+        refresh:
+          type: boolean
+          default: false
+          description: Ask every indexer even when it has cached results for the search.
     ReleaseSearchResult:
       type: object
-      required: [indexers_asked, releases, indexer_errors]
+      required: [indexers_asked, releases, indexer_errors, indexers_skipped, indexers_cached]
       properties:
-        indexers_asked: { type: integer }
+        indexers_asked:
+          type: integer
+          description: Indexers enabled for the search, whether asked, answered from the cache or skipped.
         releases:
           type: array
           items: { $ref: "#/components/schemas/FoundRelease" }
@@ -10421,8 +10542,36 @@ components:
               indexer_name: { type: string }
               code:
                 type: string
-                enum: [connect, auth, http, bad_answer, too_large, unsupported]
+                enum: [connect, auth, http, limited, bad_answer, too_large, unsupported]
               message: { type: string }
+        indexers_skipped:
+          type: array
+          description: Indexers not asked.
+          items:
+            type: object
+            required: [indexer_id, indexer_name, reason, message, until]
+            properties:
+              indexer_id: { type: string }
+              indexer_name: { type: string }
+              reason:
+                type: string
+                enum: [failing, indexer_limit, query_limit]
+                description: |
+                  `failing`: paused after failures (automatic searches only).
+                  `indexer_limit`: it said its request limit is reached.
+                  `query_limit`: its `query_limit` is used up.
+              message: { type: string }
+              until: { type: string, format: date-time, nullable: true, description: When it may be asked again, if known. }
+        indexers_cached:
+          type: array
+          description: Indexers whose results came from the cache.
+          items:
+            type: object
+            required: [indexer_id, indexer_name, fetched_at]
+            properties:
+              indexer_id: { type: string }
+              indexer_name: { type: string }
+              fetched_at: { type: string, format: date-time }
     FoundRelease:
       type: object
       required: [indexer_id, indexer_name, protocol, title, guid, download_url, magnet_url,

@@ -2,10 +2,10 @@
    mappings and each client's queue), interactive release search, activity (grabs and the blocklist) and
    requests. The rules that judge a release (profiles, formats, sizes, naming) are the other tabs. */
 import { useState, type FormEvent } from 'react'
-import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, SkeletonBar, Surface, useErrorToast, useToast } from '@kow/shared'
+import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, PlayIcon, SkeletonBar, Surface, useErrorToast, useToast } from '@kow/shared'
 import {
-  kindInfo, useActOnRequest, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useDeleteMapping,
-  useGrab, useGrabs, useIndexers, useMappings, useRequests, useSaveMapping, useSearchReleases,
+  canResume, indexerPause, kindInfo, useActOnRequest, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useDeleteMapping,
+  useGrab, useGrabs, useIndexers, useMappings, useRequests, useResumeIndexer, useSaveMapping, useSearchReleases,
   type DownloadClient, type FoundRelease, type Indexer, type ReleaseSearchInput, type RequestAction, type TitleRequest,
 } from '../api/acquisition'
 import { useQualityProfiles } from '../api/quality'
@@ -49,10 +49,12 @@ function Loading() {
 
 // --- indexers --------------------------------------------------------------------
 
-/** The indexers as cards. A card opens the editor. */
+/** The indexers as cards. A card opens the editor; a paused one has a Resume action. */
 export function IndexersPanel() {
   const toast = useToast()
+  const showError = useErrorToast()
   const indexersQ = useIndexers()
+  const resume = useResumeIndexer()
   const [open, setOpen] = useState<{ indexer?: Indexer } | null>(null)
   if (indexersQ.isPending) return <Loading />
   if (indexersQ.isError && !indexersQ.data) return <ErrorPanel error={indexersQ.error} title="Couldn't load the indexers" onRetry={() => void indexersQ.refetch()} />
@@ -62,22 +64,36 @@ export function IndexersPanel() {
       <ul className="acq-cards" aria-label="Indexers">
         {indexers.map((indexer) => {
           const on = indexer.enable_automatic_search || indexer.enable_interactive_search
+          const pause = indexerPause(indexer.status)
+          const per = indexer.limit_period === 'hour' ? 'hour' : 'day'
           return (
             <SettingsCard
               key={indexer.id}
               name={indexer.name}
               openLabel={`Edit ${indexer.name}`}
               onOpen={() => setOpen({ indexer })}
+              actions={canResume(indexer.status) ? [{
+                label: `Resume ${indexer.name}`,
+                icon: <PlayIcon />,
+                onPress: () => resume.mutate(indexer.id, { onSuccess: () => toast(`Resumed ${indexer.name}.`), onError: (e) => showError(e, "Couldn't resume the indexer") }),
+              }] : []}
               status={{
-                dot: on ? 'active' : 'muted',
-                segments: [indexer.kind === 'newznab' ? 'Newznab' : 'Torznab', `Priority ${indexer.priority}`, on ? null : 'Off'],
+                dot: !on ? 'muted' : pause ? 'warning' : 'active',
+                segments: [indexer.kind === 'newznab' ? 'Newznab' : 'Torznab', `Priority ${indexer.priority}`, on ? pause ?? null : 'Off'],
               }}
             >
               <span className="card-chips">
                 {indexer.enable_automatic_search && <span className="card-chip"><span className="card-chip-text">Automatic</span></span>}
                 {indexer.enable_interactive_search && <span className="card-chip"><span className="card-chip-text">Interactive</span></span>}
                 {!indexer.api_key_set && <span className="card-chip"><span className="card-chip-text">No API key</span></span>}
+                {indexer.query_limit != null && (
+                  <span className="card-chip"><span className="card-chip-text">{indexer.status.queries_used} of {indexer.query_limit} requests this {per}</span></span>
+                )}
+                {indexer.grab_limit != null && (
+                  <span className="card-chip"><span className="card-chip-text">{indexer.status.grabs_used} of {indexer.grab_limit} grabs this {per}</span></span>
+                )}
               </span>
+              {indexer.status.state === 'failing' && indexer.status.last_error && <span className="acq-card-error">{indexer.status.last_error}</span>}
             </SettingsCard>
           )
         })}
@@ -260,11 +276,12 @@ export function SearchPanel() {
   const profileId = profile || profiles[0]?.id || ''
   const result = search.data
 
-  const run = (event: FormEvent) => {
-    event.preventDefault()
+  const run = (event?: FormEvent, refresh = false) => {
+    event?.preventDefault()
     setError(undefined)
     const input: ReleaseSearchInput = {
       kind,
+      refresh,
       profile_id: profileId,
       anime: false,
       title: title.trim(),
@@ -356,6 +373,19 @@ export function SearchPanel() {
           {result.indexer_errors.map((e) => (
             <p key={e.indexer_id} className="form-error" role="alert">{e.indexer_name}: {e.message}</p>
           ))}
+          {result.indexers_skipped.map((s) => (
+            <p key={s.indexer_id} className="acq-help">
+              {s.indexer_name} was not asked: {s.message}{s.until ? `, until ${when(s.until)}` : ''}.
+            </p>
+          ))}
+          {result.indexers_cached.length > 0 && (
+            <p className="acq-help acq-cached">
+              <span>
+                Saved results from {result.indexers_cached.map((c) => `${c.indexer_name} (${when(c.fetched_at)})`).join(', ')}.
+              </span>
+              <button type="button" className="btn text" disabled={search.isPending} onClick={() => run(undefined, true)}>Ask again</button>
+            </p>
+          )}
           {result.releases.length > 0 && (
             <DataTable
               rows={result.releases}
