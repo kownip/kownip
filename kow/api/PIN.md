@@ -4,8 +4,8 @@
 (`../moss`, local checkout). Never edit it here; change it in moss and run
 `api/sync.sh`.
 
-- `info.version`: 0.45.0
-- moss commit: `4f527ba4d31957f550dc8cd0dc06acb83361c98b` (`feat(signin): apply the public URL at once and add a passkeys switch`)
+- `info.version`: 0.46.0
+- moss commit: `43d6a28f85a13d3f85226cd582f607b181466e97` (`merge: main into feat/signin-page`)
 - Copied: 2026-11-23, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router'
 import {
   ApiError, AuthCard, AuthPending, defaultPasskeyName, describeError, passkeyRegisterError, passkeysSupported, redeemLoginCode, registerPasskey,
-  useAuth, useServerInfo,
+  passkeysOn, useAuth, useServerInfo,
 } from '@kow/shared'
 
 type Phase = { name: 'redeeming' } | { name: 'signedIn' } | { name: 'invalid' } | { name: 'failed'; message: string }
@@ -40,7 +40,7 @@ export function LoginCodePage() {
   if (phase.name === 'failed') return <AuthCard title="Could not sign in" lead={phase.message}>{toSignIn}</AuthCard>
 
   if (info.isPending) return <AuthPending />
-  if (info.data?.passkeys !== true || !passkeysSupported()) return <Navigate to="/" replace />
+  if (!passkeysOn(info.data) || !passkeysSupported()) return <Navigate to="/" replace />
 
   const add = async () => {
     setAdding(true)

@@ -17,7 +17,7 @@ function mock(passkeys: boolean) {
   calls = []
   routes = {
     'GET /api/v1/auth/me': () => err(401, 'unauthenticated'),
-    'GET /api/v1/server': () => json(200, { name: '', version: 'dev', spec_version: '1', passkeys, oidc_provider: false }),
+    'GET /api/v1/server': () => json(200, { name: '', version: 'dev', spec_version: '1', signin: { methods: passkeys ? ['passkey', 'password'] : ['password'], artwork: 'forest' }, oidc_provider: false }),
     'POST /api/v1/auth/login-code': () => json(200, { token: 't', expires_at: '2030-01-01T00:00:00Z', user }),
   }
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {

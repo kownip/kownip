@@ -6,6 +6,15 @@
   src: url('../assets/fonts/inter-latin-wght-normal.woff2') format('woff2-variations');
 }
 
+/* Open Sauce Sans Bold, the logo's face, for display titles only (--font-display). Latin subset; OFL. */
+@font-face {
+  font-family: 'Open Sauce Sans';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../assets/fonts/open-sauce-sans-bold-latin.woff2') format('woff2');
+}
+
 *, *::before, *::after { box-sizing: border-box; }
 
 html { color-scheme: dark; }

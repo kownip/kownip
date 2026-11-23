@@ -39,10 +39,11 @@ export interface paths {
          *     then shows `kownip`. `version` is the kownip build and `spec_version` the
          *     version of this spec the server serves. Read-only: it says nothing
          *     about libraries, users or the admin dashboard. It needs no credentials,
-         *     signed in or not. `passkeys` and `oidc_provider` say which sign-in features
-         *     are on now, so a client can hide what it cannot use. They follow the
-         *     public URL (`KOWNIP_SERVER_PUBLIC_URL`) and the passkeys switch
-         *     (`KOWNIP_ACCOUNTS_PASSKEYS`); a change to either shows at once.
+         *     signed in or not. `signin` and `oidc_provider` say which sign-in features
+         *     are on now and what the sign-in page shows, so a client can hide what it
+         *     cannot use. They follow the public URL (`KOWNIP_SERVER_PUBLIC_URL`),
+         *     `KOWNIP_ACCOUNTS_SIGNIN_METHODS` and `KOWNIP_SIGNIN_ARTWORK`; a change
+         *     shows at once.
          */
         get: operations["getServerInfo"];
         put?: never;
@@ -991,7 +992,9 @@ export interface paths {
         };
         /**
          * Grabs
-         * @description The newest 200 releases sent to a download client, newest first.
+         * @description Releases sent to a download client, newest first, a page at a time.
+         *     `state` filters (comma-separated or repeated); the history is
+         *     `imported,failed,lost,removed`. An unknown state is `invalid_state`.
          */
         get: operations["listGrabs"];
         put?: never;
@@ -1010,6 +1013,73 @@ export interface paths {
          *     `download_client_error` (502).
          */
         post: operations["createGrab"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/grabs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a download
+         * @description Removes an open download from its client and marks the grab
+         *     `removed`. With `blocklist` the release goes on the blocklist and a
+         *     request that followed it searches for the next release; without it the
+         *     request is cancelled. A download that is over is `grab_closed` (409).
+         */
+        delete: operations["deleteGrab"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/download-queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The download queue
+         * @description The open grabs (grabbed, downloading, completed), newest first, each
+         *     with what its client says about it now. Each client is asked once; a
+         *     client that fails gives `client_error` on its grabs.
+         */
+        get: operations["getDownloadQueue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/library-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every library's default quality profile
+         * @description Libraries with no default set are left out.
+         */
+        get: operations["listLibraryQualityProfiles"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2632,6 +2702,15 @@ export interface paths {
          *     allowed (`admin.settings.search.online_for_users`, on by default) and
          *     are limited to `admin.settings.search.online_per_minute` provider
          *     requests a minute; answers from memory do not count.
+         *
+         *     A provider answers only when every word of `q` is in a title, so one
+         *     wrong word ("was" for "got") hides the title. When every provider
+         *     answered and none found anything, shorter queries are tried in turn
+         *     (`q` without filler words such as "the" or "was", then, for 3 to 8
+         *     words, `q` without one other word at a time), at most 4 of them. The
+         *     first that finds something is the answer, and `retried_query` names it.
+         *     Each retry counts against the per-user limit; a retry over the limit
+         *     ends the retries with the empty answer.
          */
         get: operations["searchOnline"];
         put?: never;
@@ -3087,6 +3166,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/images/signin/{slot}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The position in `ServerInfo.signin.backdrops`, 0 to 4. */
+                slot: number;
+            };
+            cookie?: never;
+        };
+        /**
+         * A sign-in page backdrop
+         * @description One of the backdrops that `getServerInfo` lists in `signin.backdrops`.
+         *     It needs no credentials. moss picks up to 5 movies and series with a
+         *     backdrop at random and keeps the pick for an hour. The `v` query
+         *     parameter in the listed paths changes with each pick; the server
+         *     ignores it. 404 when `KOWNIP_SIGNIN_ARTWORK` is not `backdrops`, when
+         *     the pick has fewer than 3 backdrops, or for an empty slot, so no other
+         *     artwork is public.
+         */
+        get: operations["getSigninBackdrop"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{id}/playback": {
         parameters: {
             query?: never;
@@ -3244,7 +3352,11 @@ export interface paths {
          * @description Returns a session token and sets the `moss_session` cookie. Every
          *     failure, including an unknown user and a disabled account, answers the
          *     same 401 body. After ten consecutive failures a username answers 429
-         *     for a while, even with the right password.
+         *     for a while, even with the right password. When
+         *     `KOWNIP_ACCOUNTS_SIGNIN_METHODS` is `passkey` and passkeys work, every
+         *     request answers `403 password_signin_off`; one-time login codes still
+         *     work. `getServerInfo` lists `password` in `signin.methods` exactly when
+         *     this endpoint takes a password.
          */
         post: operations["login"];
         delete?: never;
@@ -4819,6 +4931,7 @@ export interface components {
          *     - `forbidden_origin` (403): The page origin may not open a Lounge Room socket.
          *     - `loopback_only` (403): The operation is open only from a loopback address.
          *     - `online_search_disabled` (403): Online search is turned off for users.
+         *     - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
          *     - `permission_denied` (403): The server may not read the path.
          *     - `file_not_found` (404): The file does not belong to the item.
          *     - `no_preference` (404): Nothing is stored for the preference.
@@ -4832,6 +4945,7 @@ export interface components {
          *     - `download_client_name_taken` (409): Another download client has that name.
          *     - `email_taken` (409): Another user has this email address.
          *     - `format_name_taken` (409): Another custom format has that name.
+         *     - `grab_closed` (409): The download is over; only an open download can be removed.
          *     - `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.
          *     - `indexer_name_taken` (409): Another indexer has that name.
          *     - `job_inactive` (409): The task's job was canceled or failed.
@@ -4848,7 +4962,7 @@ export interface components {
          *     - `not_running` (409): The job is no longer active.
          *     - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
          *     - `passkey_exists` (409): The passkey is already registered.
-         *     - `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_PASSKEYS true and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
+         *     - `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
          *     - `path_mapping_taken` (409): Another mapping has that host and remote folder.
          *     - `profile_name_taken` (409): Another profile has that name.
          *     - `request_state` (409): The request is not in a state that allows this.
@@ -4877,7 +4991,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "grab_closed" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -6526,10 +6640,34 @@ export interface components {
             version: string;
             /** @description info.version of the spec this server serves. */
             spec_version: string;
-            /** @description Whether passkey sign-in can be offered. True when `KOWNIP_ACCOUNTS_PASSKEYS` is true (the default) and `KOWNIP_SERVER_PUBLIC_URL` is an https address (or localhost) whose host is a name, not an IP address. */
-            passkeys: boolean;
+            signin: components["schemas"]["SigninInfo"];
             /** @description Whether other apps can sign in through this server (OpenID Connect). True when `KOWNIP_SERVER_PUBLIC_URL` is an https address (or a loopback address) and the signing keys could be opened. */
             oidc_provider: boolean;
+        };
+        /** @description What the sign-in page offers and shows. */
+        SigninInfo: {
+            /**
+             * @description The ways to sign in that work now, in display order. `passkey` is
+             *     listed when `KOWNIP_ACCOUNTS_SIGNIN_METHODS` is `both` or `passkey`
+             *     and `KOWNIP_SERVER_PUBLIC_URL` is an https address (or localhost)
+             *     whose host is a name, not an IP address. `password` is listed unless
+             *     the setting is `passkey` and passkeys work, so the list is never
+             *     empty. One-time login codes work in every case and are not listed.
+             */
+            methods: ("passkey" | "password")[];
+            /**
+             * @description The picture beside the sign-in form: `forest`, the photo that ships
+             *     with the web app, or `backdrops`, the images in `backdrops`. It is
+             *     `forest` when `KOWNIP_SIGNIN_ARTWORK` is `backdrops` but the
+             *     libraries hold fewer than 3 backdrops.
+             * @enum {string}
+             */
+            artwork: "forest" | "backdrops";
+            /**
+             * @description With `artwork: backdrops`, 3 to 5 image paths under
+             *     `/images/signin/{slot}`, relative to the server. Absent otherwise.
+             */
+            backdrops?: string[];
         };
         Preference: {
             key: string;
@@ -7210,16 +7348,30 @@ export interface components {
             /**
              * @description `grabbed` sent; `downloading` in the client; `completed` finished
              *     but not imported (`message` says why); `imported` in the library;
-             *     `failed` blocklisted; `lost` the client no longer has it. moss polls
-             *     the clients every minute.
+             *     `failed` blocklisted; `lost` the client no longer has it; `removed`
+             *     an administrator removed it. moss polls the clients every minute.
              * @enum {string}
              */
-            state: "grabbed" | "downloading" | "completed" | "imported" | "failed" | "lost";
+            state: "grabbed" | "downloading" | "completed" | "imported" | "failed" | "lost" | "removed";
             message: string | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        QueueEntry: components["schemas"]["Grab"] & {
+            /** @description What the client says now; null when it could not be asked or does not list the download. */
+            live: {
+                /** @enum {string} */
+                status: "queued" | "downloading" | "paused" | "completed" | "failed" | "warning";
+                total_bytes: number | null;
+                remaining_bytes: number | null;
+                eta_seconds: number | null;
+                message: string | null;
+                seeding: boolean;
+            } | null;
+            /** @description Why the client could not be asked. */
+            client_error: string | null;
         };
         BlocklistEntry: {
             id: string;
@@ -7273,7 +7425,12 @@ export interface components {
         TitleRequest: {
             id: string;
             user_id: string;
+            /** @description The requester's display name; null when the user is gone. */
+            requested_by: string | null;
             metadata_id: string;
+            /** @description The title's name; null when the title is gone. */
+            title: string | null;
+            year: number | null;
             /** @enum {string} */
             kind: "movie" | "episode";
             library_id: string;
@@ -9511,7 +9668,13 @@ export interface operations {
     };
     listGrabs: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description States to list, comma-separated: grabbed, downloading, completed, imported, failed, lost, removed. */
+                state?: string;
+                limit?: number;
+                /** @description The opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -9526,9 +9689,12 @@ export interface operations {
                 content: {
                     "application/json": {
                         items: components["schemas"]["Grab"][];
+                        /** @description Null on the last page. */
+                        next_cursor: string | null;
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
         };
@@ -9560,6 +9726,94 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["GrabRefused"];
             502: components["responses"]["GrabFailed"];
+        };
+    };
+    deleteGrab: {
+        parameters: {
+            query?: {
+                blocklist?: boolean;
+                /** @description Delete what the client downloaded so far. */
+                delete_data?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The download is over (`grab_closed`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            502: components["responses"]["GrabFailed"];
+        };
+    };
+    getDownloadQueue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The queue. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["QueueEntry"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listLibraryQualityProfiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The defaults. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: {
+                            library_id: string;
+                            profile_id: string;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     listBlocklist: {
@@ -11909,6 +12163,12 @@ export interface operations {
                     "application/json": {
                         items: components["schemas"]["SearchHit"][];
                         providers: components["schemas"]["ProviderStatus"][];
+                        /**
+                         * @description Present only when `q` found nothing and a shorter query
+                         *     found `items`: that query, as sent to the providers.
+                         *     Clients show it ("Showing results for ...").
+                         */
+                        retried_query?: string;
                     };
                 };
             };
@@ -12441,6 +12701,22 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    getSigninBackdrop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The position in `ServerInfo.signin.backdrops`, 0 to 4. */
+                slot: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Image"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     startPlayback: {
         parameters: {
             query?: never;
@@ -12885,6 +13161,15 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["InvalidCredentials"];
+            /** @description Password sign-in is off (`password_signin_off`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["TooManyAttempts"];
         };
     };
@@ -13076,7 +13361,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
-            /** @description Passkeys are off: `KOWNIP_ACCOUNTS_PASSKEYS` is false, or the server has no https public URL with a host name (`passkeys_unavailable`). */
+            /** @description Passkeys are off: `KOWNIP_ACCOUNTS_SIGNIN_METHODS` is `password`, or the server has no https public URL with a host name (`passkeys_unavailable`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13146,7 +13431,7 @@ export interface operations {
                     "application/json": components["schemas"]["PasskeyCeremony"];
                 };
             };
-            /** @description Passkeys are off: `KOWNIP_ACCOUNTS_PASSKEYS` is false, or the server has no https public URL with a host name (`passkeys_unavailable`). */
+            /** @description Passkeys are off: `KOWNIP_ACCOUNTS_SIGNIN_METHODS` is `password`, or the server has no https public URL with a host name (`passkeys_unavailable`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13186,7 +13471,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["InvalidCredentials"];
-            /** @description Passkeys are off: `KOWNIP_ACCOUNTS_PASSKEYS` is false, or the server has no https public URL with a host name (`passkeys_unavailable`). */
+            /** @description Passkeys are off: `KOWNIP_ACCOUNTS_SIGNIN_METHODS` is `password`, or the server has no https public URL with a host name (`passkeys_unavailable`). */
             409: {
                 headers: {
                     [name: string]: unknown;
