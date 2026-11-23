@@ -2924,6 +2924,28 @@ fn a_room_with_no_title_is_listed_by_its_access_mode_alone() {
 }
 
 #[test]
+fn members_of_an_idle_room_are_normal_and_all_wait_in_the_first_gate() {
+    let mut sim = Sim::idle_with(&["a", "b"]);
+    assert!(sim
+        .room
+        .member_views()
+        .iter()
+        .all(|m| m.gate == Gate::Normal));
+    sim.set_item("a", next_item(&[], true));
+    assert_eq!(
+        sim.snap().waiting_on,
+        vec!["a".to_string(), "b".to_string()]
+    );
+    sim.ready("a");
+    assert_eq!(sim.snap().waiting_on, vec!["b".to_string()]);
+    sim.ready("b");
+    assert_eq!(sim.snap().phase, Phase::Paused);
+    // With a title, a new joiner is Joining again.
+    sim.join("c");
+    assert_eq!(sim.room.member("c").unwrap().gate, Gate::Joining);
+}
+
+#[test]
 fn set_item_from_idle_waits_then_pauses_at_zero() {
     let mut sim = Sim::idle_with(&["a", "b"]);
     let rev = sim.rev();

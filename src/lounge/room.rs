@@ -1549,12 +1549,19 @@ impl Room {
         if via_code {
             self.invited.insert(user_id.clone());
         }
+        // An idle room has nothing to catch up with: late-join rules start
+        // with the first title.
+        let entry_gate = if self.phase == Phase::Idle {
+            Gate::Normal
+        } else {
+            Gate::Joining
+        };
         let prompt = match self.members.get_mut(&id) {
             Some(m) => {
                 let long_away =
                     matches!(m.conn, Conn::Away { since } if now.0 - since.0 >= AWAY_GRACE);
                 m.conn = Conn::Connected;
-                m.gate = Gate::Joining;
+                m.gate = entry_gate;
                 m.ready_rev = None;
                 m.name = name;
                 m.caps = caps;
@@ -1572,7 +1579,7 @@ impl Room {
                         caps,
                         conn: Conn::Connected,
                         rtt: Duration::ZERO,
-                        gate: Gate::Joining,
+                        gate: entry_gate,
                         ready_rev: None,
                         joined_at: placeholder.unwrap_or(now),
                         own_access,
