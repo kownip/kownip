@@ -2701,6 +2701,15 @@ export interface paths {
          *     allowed (`admin.settings.search.online_for_users`, on by default) and
          *     are limited to `admin.settings.search.online_per_minute` provider
          *     requests a minute; answers from memory do not count.
+         *
+         *     A provider answers only when every word of `q` is in a title, so one
+         *     wrong word ("was" for "got") hides the title. When every provider
+         *     answered and none found anything, shorter queries are tried in turn
+         *     (`q` without filler words such as "the" or "was", then, for 3 to 8
+         *     words, `q` without one other word at a time), at most 4 of them. The
+         *     first that finds something is the answer, and `retried_query` names it.
+         *     Each retry counts against the per-user limit; a retry over the limit
+         *     ends the retries with the empty answer.
          */
         get: operations["searchOnline"];
         put?: never;
@@ -12095,6 +12104,12 @@ export interface operations {
                     "application/json": {
                         items: components["schemas"]["SearchHit"][];
                         providers: components["schemas"]["ProviderStatus"][];
+                        /**
+                         * @description Present only when `q` found nothing and a shorter query
+                         *     found `items`: that query, as sent to the providers.
+                         *     Clients show it ("Showing results for ...").
+                         */
+                        retried_query?: string;
                     };
                 };
             };

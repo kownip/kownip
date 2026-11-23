@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `26ab4f9d6d002ba7ea1a19db09609ec333856d11` (`Merge branch 'main' into feat/request-pages`)
+- moss commit: `024034169336b1b61be79b415ea08c30e1fa209d` (`feat(search): retry an online search that finds nothing`)
 - Copied: 2026-11-23, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

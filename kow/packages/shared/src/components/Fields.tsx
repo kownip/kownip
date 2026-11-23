@@ -15,14 +15,18 @@ export function TextInput({ className, ...rest }: ComponentProps<'input'>) {
 /** A short set of exclusive choices drawn as one glass capsule, with the chosen one under a sliding lens. It is a
     radio group, so arrows move and select. Press and drag across it to scrub the lens (see useMagnifier); the
     option under the lens is chosen on release, and `onPreview` hears about each option the lens passes over
-    (and `null` when the drag ends), for a live preview. More than four options belong in a menu, not here. */
+    (and `null` when the drag ends), for a live preview. More than four options belong in a menu, not here.
+    With `icons`, each option shows its icon in a square segment, and its text (from `labels`, else the value)
+    becomes the option's accessible name and tooltip. */
 export function Segmented({
-  label, options, labels, value, disabled = false, disabledOptions, onChange, onPreview,
+  label, options, labels, icons, value, disabled = false, disabledOptions, onChange, onPreview,
 }: {
   label: string
   options: string[]
   /** Text to show for an option whose value reads badly (`tmdb` shown as "TMDB"); the value is still what is chosen. */
   labels?: Record<string, string>
+  /** An icon for each option; the control then shows icons only. */
+  icons?: Record<string, ReactNode>
   value: string
   disabled?: boolean
   /** Options that show but cannot be chosen; the rest of the control still works. */
@@ -68,21 +72,25 @@ export function Segmented({
     }
   }, [value, options])
   return (
-    <div className="kow-segmented" role="radiogroup" aria-label={label} ref={track} data-material="control" data-disabled={disabled || undefined} {...magnifier}>
+    <div className={icons ? 'kow-segmented kow-segmented-icons' : 'kow-segmented'} role="radiogroup" aria-label={label} ref={track} data-material="control" data-disabled={disabled || undefined} {...magnifier}>
       <i className="kow-segmented-pill" aria-hidden="true" />
-      {options.map((option) => (
-        <label key={option} data-option={option}>
-          <input
-            type="radio"
-            name={name}
-            value={option}
-            checked={option === value}
-            disabled={disabled || disabledOptions?.includes(option)}
-            onChange={() => onChange(option)}
-          />
-          <span>{labels?.[option] ?? option}</span>
-        </label>
-      ))}
+      {options.map((option) => {
+        const text = labels?.[option] ?? option
+        return (
+          <label key={option} data-option={option} title={icons ? text : undefined}>
+            <input
+              type="radio"
+              name={name}
+              value={option}
+              checked={option === value}
+              disabled={disabled || disabledOptions?.includes(option)}
+              aria-label={icons ? text : undefined}
+              onChange={() => onChange(option)}
+            />
+            <span>{icons ? icons[option] : text}</span>
+          </label>
+        )
+      })}
     </div>
   )
 }
