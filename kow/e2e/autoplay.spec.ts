@@ -2,7 +2,7 @@
 import { expect, test } from './fixtures'
 import { diffs, median } from './support/measure'
 import { reveal, roomOfTwo } from './support/lounge'
-import { MAX_MEDIAN_MS, playAndMeasure } from './support/sync'
+import { maxMedianMs, playAndMeasure } from './support/sync'
 
 test.use({ autoplay: 'blocked' })
 
@@ -20,6 +20,6 @@ test('blocked autoplay: the guest plays in sync, after one tap if the browser as
     await guest.page.waitForTimeout(1000)
     result = await playAndMeasure(host, guest, info)
   }
-  expect(median(diffs(result.samples)), 'median |host - guest| in ms, after the tap if there was one').toBeLessThanOrEqual(MAX_MEDIAN_MS)
+  expect(median(diffs(result.samples)), 'median |host - guest| in ms, after the tap if there was one').toBeLessThanOrEqual(maxMedianMs(guest.page))
   await expect(tap).toHaveCount(0)
 })
