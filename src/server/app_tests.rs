@@ -435,6 +435,7 @@ async fn routes() {
         "GET /images/movies/{id}/backdrop",
         "GET /images/movies/{id}/logo",
         "GET /images/series/{id}/poster",
+        "GET /images/signin/{slot}",
         "GET /images/series/{id}/backdrop",
         "GET /images/series/{id}/logo",
         "GET /images/seasons/{id}/poster",
