@@ -21,6 +21,8 @@
 
   /* data colour: moss is the one data hue; colour appears only on data and on failure */
   --accent: #9fd35c;
+  /* logo accent: the gradient on the chevron, the k and the dot on the i (design/branding/build.py COLOURS) */
+  --logo-1: #d6f58a; --logo-2: #9fd35c; --logo-3: #1e9a96;
   --positive: #9fd35c;
   --negative: #e5484d;
   --warning: #e5a93b;

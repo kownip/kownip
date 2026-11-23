@@ -23,6 +23,8 @@ test.each([
   ['KOWNIP_SERVER_HTTP_ADDR', 'general'],
   ['KOWNIP_SERVER_NAME', 'general'],
   ['KOWNIP_ACCOUNTS_COOKIE_SECURE', 'general'],
+  ['KOWNIP_SERVER_PUBLIC_URL', 'signin'],
+  ['KOWNIP_ACCOUNTS_PASSKEYS', 'signin'],
 ])('%s is shown under %s', (key, area) => {
   expect(areaOf({ key })).toBe(area)
 })

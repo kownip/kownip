@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import { ChoiceList, Segmented, Surface, TextInput } from '@kow/shared'
+import { ChoiceList, Segmented, Surface } from '@kow/shared'
 import { usePrefs, type ReduceTransparency, type RefreshSeconds } from '../prefs'
 
 const THEMES = [
@@ -27,7 +27,6 @@ export function SettingsGeneral() {
   const themeId = useId()
   const transparencyId = useId()
   const refreshId = useId()
-  const urlId = useId()
 
   const transparencyLabel = TRANSPARENCY.find((option) => option.value === prefs.reduceTransparency)?.label ?? 'Follow system'
   const refreshLabel = REFRESH.find((option) => option.value === prefs.refreshSeconds)?.label ?? '5 s'
@@ -66,22 +65,6 @@ export function SettingsGeneral() {
                   if (next) setPrefs({ reduceTransparency: next.value })
                 }}
               />
-            </div>
-          </li>
-        </ul>
-      </Surface>
-
-      <h3 className="set-group">Address</h3>
-      <Surface variant="panel" className="set-panel">
-        <ul className="set-rows">
-          <li className="set-row">
-            <div className="set-text">
-              <span className="set-name" id={urlId}>External URL</span>
-              <span className="set-desc">The address people use to reach this server from outside, such as https://kownip.example.com. Links kownip shows or copies will use it.</span>
-              <span className="set-meta">Waiting on a server setting for it.</span>
-            </div>
-            <div className="set-control">
-              <TextInput aria-labelledby={urlId} placeholder="https://kownip.example.com" spellCheck={false} autoComplete="off" value="" disabled onChange={() => undefined} />
             </div>
           </li>
         </ul>

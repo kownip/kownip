@@ -2,7 +2,7 @@ import type { ServerSetting, SettingValue } from '../api/client'
 
 /** moss lists its settings and grows the list, so KOW reads the list and only decides where a key is
     shown. A server key (name, address, data) is shown under General. A key it does not know lands in `maintenance`, with a label made from its name. */
-export type SettingArea = 'general' | 'defaults' | 'playback' | 'metadata' | 'naming' | 'requests' | 'tasks' | 'transcoding' | 'logs' | 'maintenance'
+export type SettingArea = 'general' | 'signin' | 'defaults' | 'playback' | 'metadata' | 'naming' | 'requests' | 'tasks' | 'transcoding' | 'logs' | 'maintenance'
 
 /** The areas shown on the Playback page rather than under Settings. */
 export const PLAYBACK_AREAS: SettingArea[] = ['playback', 'transcoding']
@@ -12,6 +12,7 @@ export const OTHER_PAGE_AREAS: readonly SettingArea[] = ['requests']
 
 export const AREAS: { id: SettingArea; title: string; about: string }[] = [
   { id: 'general', title: 'General', about: 'How kownip looks and behaves in this browser, then the server\'s own name and where it keeps things.' },
+  { id: 'signin', title: 'Sign-in', about: 'How people sign in. Passkeys and signing in to other apps need a public URL with a host name: https, or localhost. A change applies at once.' },
   { id: 'defaults', title: 'General', about: 'How kownip reads and organises your libraries.' },
   { id: 'playback', title: 'Playback', about: 'Limits on streams and viewers, and how long a playback link stays valid.' },
   { id: 'requests', title: 'Requests', about: 'Whether a request waits for an administrator.' },
@@ -55,7 +56,8 @@ export function dotKeyOf(key: string): string {
 /** Which tab a moss key is shown in. `KOWNIP_` is stripped first; the first word left is moss's settings page. An unknown key goes to `maintenance`. */
 export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
   const name = settingsKey(setting.key).replace(/^KOWNIP_/, '')
-  if (name.startsWith('LIBRARIES_')) return 'defaults'
+  if (name === 'SERVER_PUBLIC_URL' || name === 'ACCOUNTS_PASSKEYS') return 'signin'
+  if (name.startsWith('LIBRARIES_') || name === 'MEDIA_DIR') return 'defaults'
   if (name.startsWith('ACQUISITION_')) return 'requests'
   if (/^(PLAYBACK_SIGNING_|ACCOUNTS_COOKIE_|ACCOUNTS_SETUP_)/.test(name)) return 'general'
   if (/^(TRANSCODE_MAX_STREAMS|TRANSCODE_WORK_DIR)$/.test(name) || /^(PLAYBACK_|ACCOUNTS_SESSION_)/.test(name)) return 'playback'
@@ -86,6 +88,7 @@ const PAGE_WORD = /^(SERVER_(?!NAME$)|ACCOUNTS_|METADATA_(?=T[MV]DB_)|PLAYBACK_(
 /** Settings whose key does not read well as a sentence. Everything else is made from its key. */
 const LABELS: Record<string, string> = {
   KOWNIP_METADATA_PROVIDER: 'Metadata Server',
+  KOWNIP_SERVER_PUBLIC_URL: 'Public URL',
   KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE: 'Library Scan Schedule',
   KOWNIP_SERVER_TIMEZONE: 'Time Zone',
   KOWNIP_JOBS_WORKERS: 'Background Workers',
@@ -150,6 +153,7 @@ export function parseDraft(setting: ServerSetting, draft: string): Parsed {
 /** Text shown for an enum value that reads badly as it is stored. */
 export const OPTION_LABELS: Record<string, Record<string, string>> = {
   KOWNIP_METADATA_PROVIDER: { tmdb: 'TMDB', tvdb: 'TVDB', hybrid: 'Hybrid' },
+  KOWNIP_ACCOUNTS_PASSKEYS: { true: 'On', false: 'Off' },
 }
 
 /** Where a person gets their own key for a provider. */

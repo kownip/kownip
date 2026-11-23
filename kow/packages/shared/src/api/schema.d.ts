@@ -40,8 +40,9 @@ export interface paths {
          *     version of this spec the server serves. Read-only: it says nothing
          *     about libraries, users or the admin dashboard. It needs no credentials,
          *     signed in or not. `passkeys` and `oidc_provider` say which sign-in features
-         *     the public URL (`KOWNIP_SERVER_PUBLIC_URL`) allows, so a client can hide
-         *     what it cannot use.
+         *     are on now, so a client can hide what it cannot use. They follow the
+         *     public URL (`KOWNIP_SERVER_PUBLIC_URL`) and the passkeys switch
+         *     (`KOWNIP_ACCOUNTS_PASSKEYS`); a change to either shows at once.
          */
         get: operations["getServerInfo"];
         put?: never;
@@ -1320,7 +1321,9 @@ export interface paths {
         /**
          * List the subdirectories of a host directory
          * @description One directory of the host's filesystem, for the admin surface's
-         *     directory picker (the Add library drawer of the admin portal). The answer is `path` (cleaned,
+         *     directory picker (the Add library drawer of the admin portal). The picker
+         *     opens at `KOWNIP_MEDIA_DIR` (see `getConfig`) when that is set, and at `/`
+         *     otherwise. The answer is `path` (cleaned,
          *     with symlinks and `..` resolved), `parent` (null at `/`) and `entries`,
          *     the directories inside it sorted by name, each as `{name, path}` where
          *     `path` is absolute and resolved: the value to send back as a library's
@@ -4915,7 +4918,7 @@ export interface components {
          *     - `not_running` (409): The job is no longer active.
          *     - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
          *     - `passkey_exists` (409): The passkey is already registered.
-         *     - `passkeys_unavailable` (409): Passkeys need KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
+         *     - `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_PASSKEYS true and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
          *     - `path_mapping_taken` (409): Another mapping has that host and remote folder.
          *     - `profile_name_taken` (409): Another profile has that name.
          *     - `request_state` (409): The request is not in a state that allows this.
@@ -5800,6 +5803,19 @@ export interface components {
             KOWNIP_SERVER_NAME?: string | null;
             /** @description The scan schedule a new library gets when its create request leaves `scan_schedule` and `scan_interval_s` out, as an interval, a cron schedule or `manual`. Existing libraries keep theirs. */
             KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE?: string | null;
+            /**
+             * @description The folder the admin portal's folder browser opens at when an admin
+             *     adds a library, for example `/media` in a container. Empty (the
+             *     default) opens at `/`. It is only a start point: the browser can
+             *     still go above it. A new value must be an absolute path to a
+             *     directory that kownip can read, or it is `400 invalid_value`.
+             *     kownip stores it with symlinks and `..` resolved and never creates
+             *     the folder. It applies at once. A value from the environment is not
+             *     checked, so a folder that is missing at start (a volume that is not
+             *     mounted) does not stop kownip; the browser then reports the folder
+             *     as not found.
+             */
+            KOWNIP_MEDIA_DIR?: string | null;
             /** @description The time zone cron schedules run in, as an IANA name such as `Europe/London`. Empty uses the host's zone. */
             KOWNIP_SERVER_TIMEZONE?: string | null;
             /**
@@ -6580,9 +6596,9 @@ export interface components {
             version: string;
             /** @description info.version of the spec this server serves. */
             spec_version: string;
-            /** @description Whether passkey sign-in can be offered. True when `KOWNIP_SERVER_PUBLIC_URL` is an https address (or localhost) whose host is a name, not an IP address. */
+            /** @description Whether passkey sign-in can be offered. True when `KOWNIP_ACCOUNTS_PASSKEYS` is true (the default) and `KOWNIP_SERVER_PUBLIC_URL` is an https address (or localhost) whose host is a name, not an IP address. */
             passkeys: boolean;
-            /** @description Whether other apps can sign in through this server (OpenID Connect). True when `KOWNIP_SERVER_PUBLIC_URL` is an https address (or a loopback address). */
+            /** @description Whether other apps can sign in through this server (OpenID Connect). True when `KOWNIP_SERVER_PUBLIC_URL` is an https address (or a loopback address) and the signing keys could be opened. */
             oidc_provider: boolean;
         };
         Preference: {
@@ -13246,7 +13262,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
-            /** @description Passkeys are off, because the server has no https public URL with a host name (`passkeys_unavailable`). */
+            /** @description Passkeys are off: `KOWNIP_ACCOUNTS_PASSKEYS` is false, or the server has no https public URL with a host name (`passkeys_unavailable`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13316,7 +13332,7 @@ export interface operations {
                     "application/json": components["schemas"]["PasskeyCeremony"];
                 };
             };
-            /** @description Passkeys are off, because the server has no https public URL with a host name (`passkeys_unavailable`). */
+            /** @description Passkeys are off: `KOWNIP_ACCOUNTS_PASSKEYS` is false, or the server has no https public URL with a host name (`passkeys_unavailable`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13356,7 +13372,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["InvalidCredentials"];
-            /** @description Passkeys are off, because the server has no https public URL with a host name (`passkeys_unavailable`). */
+            /** @description Passkeys are off: `KOWNIP_ACCOUNTS_PASSKEYS` is false, or the server has no https public URL with a host name (`passkeys_unavailable`). */
             409: {
                 headers: {
                     [name: string]: unknown;

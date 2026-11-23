@@ -6,7 +6,7 @@ import { Keycap, shortcutModifier } from '../components/KeyboardShortcut'
 import { BackIcon } from '../icons/BackIcon'
 import { CollapseIcon } from '../icons/CollapseIcon'
 import { MoreIcon } from '../icons/MoreIcon'
-import { KowMark } from '../icons/KowMark'
+import { KownipWordmark } from '../icons/KownipLogo'
 import { slideTo } from './slide'
 import { useHideOnScroll } from './useHideOnScroll'
 import { useSidebar } from './useSidebar'
@@ -605,8 +605,7 @@ export function Shell(props: ShellProps & { children?: ReactNode }) {
     <div ref={shell} className={`app${sidebar.animate ? ' anim' : ''}`} data-side-rail={sidebar.open ? 'open' : 'closed'} data-header={headerHidden ? 'hidden' : 'shown'}>
       <header className={`topbar${props.barClassName ? ` ${props.barClassName}` : ''}`} data-material="bar">
         <a className="brand" href={props.brandHref} aria-label={props.brandLabel}>
-          <KowMark />
-          <span className="wm">kownip</span>
+          <KownipWordmark />
         </a>
         {props.middle}
         <div className="h-actions">

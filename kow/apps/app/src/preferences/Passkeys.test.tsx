@@ -64,12 +64,12 @@ test('lists each passkey with its dates', async () => {
   expect(screen.getByText(/Added .*2026 · Never used/)).toBeInTheDocument()
 })
 
-test('is hidden when the server has passkeys off', async () => {
+test('says passkeys are off when the server has them off', async () => {
   mock(false)
   view()
-  await waitFor(() => expect(calls.map((c) => c.key)).toContain('GET /api/v1/server'))
-  await new Promise((r) => setTimeout(r))
-  expect(screen.queryByText('Passkeys')).toBeNull()
+  expect(await screen.findByText(/Passkeys are off on this server/)).toBeInTheDocument()
+  expect(screen.getByText(/Ask an admin to turn them on/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Add/ })).toBeNull()
   expect(calls.map((c) => c.key)).not.toContain('GET /api/v1/me/passkeys')
 })
 

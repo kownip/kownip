@@ -25,6 +25,7 @@ import { LIBRARY_SETTINGS } from '../components/navItems'
 import { durationSeconds } from './durationModel'
 import { AREAS, areaOf, LIBRARY_AREAS, OTHER_PAGE_AREAS, KEY_HELP, keyShownFor, OPTION_LABELS, PLAYBACK_AREAS, PROVIDED_KEYS, type SettingArea, draftOf, dotKeyOf, isAdvanced, parseDraft, settingLabel, SOURCE_LABEL, secretState, settingsKey } from './settingsModel'
 import { SettingsGeneral } from './SettingsGeneral'
+import { SignInStatus } from './SignInStatus'
 import { HardwareAdvice } from './HardwareAdvice'
 import { MetadataServerRow } from './MetadataServerRow'
 import { HardwareReport } from './HardwareReport'
@@ -592,6 +593,11 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
                 </div>
                 {open.id === 'general' ? (
                   <SettingsGeneral />
+                ) : open.id === 'signin' ? (
+                  <div className="set-stack">
+                    <SignInStatus />
+                    {rowsPanel(open.rows)}
+                  </div>
                 ) : open.id === 'transcoding' ? (
                   <>
                     {open.rows.some((r) => !isHardware(r)) && rowsPanel(open.rows.filter((r) => !isHardware(r)))}
