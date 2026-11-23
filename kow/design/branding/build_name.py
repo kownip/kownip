@@ -10,11 +10,11 @@ The name is Open Sauce Sans Bold with three letters redrawn:
   i  a bar with a moss dot (the dot glows on dark grounds)
 
 Versions:
-  Where each is used: nav = the kow nav bar, app = the kow sign-in page (with the solid-bar mark),
+  Where each is used: nav = the kow nav bar, app = the kow sign-in page (with the mark),
   a / b / light = large marketing files.
   a      dark grounds. Glass o with a moss edge and a moss triangle.
   b      dark grounds. Solid white o, triangle cut out.
-  app    the app (small sizes). Plain letters, solid white o with the triangle cut out, moss dot.
+  app    the kow sign-in page. Plain letters, a moss dot on a white i.
   nav    the nav bar. As b, but the i stem is plain white.
   light  light grounds. Charcoal letters and bars, white triangle. Only the mark's bar has the lit edge.
 """
@@ -125,7 +125,7 @@ def _rest(version, ids, out, x, light, ink, moss):
     """The letters after the k."""
     for ch in "ownip":
         cs = contours(ch, x)
-        if ch == "o":
+        if ch == "o" and version != "app":
             outer = max(cs, key=lambda c: (c[1][2] - c[1][0]) * (c[1][3] - c[1][1]))
             ob = outer[1]
             ox, oy, r = (ob[0] + ob[2]) / 2, (ob[1] + ob[3]) / 2, (ob[2] - ob[0]) / 2
@@ -137,7 +137,7 @@ def _rest(version, ids, out, x, light, ink, moss):
                         'stroke="url(#medge)" stroke-width="1.4"/>' + tri.format(ids.gradient(ob, moss)))
             elif light:   # black disc, white triangle on any ground
                 out += f'<path d="{outer[0]}" fill="{ink}"/>' + tri.format(WHITE)
-            else:   # b, app, nav: a real hole, so the ground shows through the triangle
+            else:   # b, nav: a real hole, so the ground shows through the triangle
                 ids.n += 1
                 mid = f"m{ids.n}"
                 ids.defs += (f'<mask id="{mid}" maskUnits="userSpaceOnUse" x="{ob[0] - 1:.2f}" y="{ob[1] - 1:.2f}" '
@@ -168,10 +168,10 @@ def light_bar(ids):
     return '<rect x="80" y="18" width="16" height="84" rx="8" fill="#292929" stroke="url(#edge)" stroke-width="1.5"/>'
 
 
-def the_mark(light, ids, solid=False):
-    """The mark in its own 120 box. `solid`: the solid bar, for small sizes."""
+def the_mark(light, ids):
+    """The mark in its own 120 box."""
     if not light:
-        defs, shapes = kit.mark("solid" if solid else "glass")
+        defs, shapes = kit.mark("glass")
         ids.need(defs)
         return shapes
     return (f'<path d="{kit.CHEVRON}" fill="none" stroke="{ids.gradient((24, 18, 78, 102), MOSS_DEEP)}" stroke-width="18" '
@@ -212,7 +212,7 @@ def kit_lockup(version, stacked=False, ground=None, k=1.0, canvas=None):
     """A lockup for kit/: mark plus name. `k` scales everything; `canvas` (w, h) centres it on that size."""
     light = version == "light"
     ids = Ids()
-    m = the_mark(light, ids, solid=version == "app")
+    m = the_mark(light, ids)
     shapes, tw = name(version, ids)
     if stacked:
         w, h = max(kit.MARK_W, tw) + 2 * PAD, PAD + kit.MARK_H + 22 + ASC + XH * .42 + PAD
@@ -274,7 +274,7 @@ def main():
              f'<g transform="translate({PAD} {top:.2f})">{shapes}</g>', ground)
 
         ids = Ids()
-        m = the_mark(light, ids, solid=version == "app")
+        m = the_mark(light, ids)
         shapes, tw = name(version, ids)
         w, h = PAD + kit.MARK_W + GAP + tw + PAD, kit.MARK_H + 2 * PAD
         body = (f'<g transform="translate({PAD - 27.75} {PAD - 17.25})">{m}</g>'

@@ -1,6 +1,6 @@
 # kownip branding
 
-The kownip mark and the files made from it. Nothing in the app uses these files yet.
+The kownip mark and the files made from it. The kow app uses the `nav` and `app` versions (see below).
 
 ## The mark
 
@@ -33,14 +33,14 @@ uses `moss-gradient` until one is chosen.
 | Folder | Contents |
 |---|---|
 | `kit/mark/` | The mark alone, no ground, one SVG for each version. |
-| `kit/lockup/` | Mark plus the name: horizontal and stacked, dark and light. The name is Open Sauce Sans Bold with the k, o and i redrawn, as outlines (`build_name.py`). The font and its licence are in `fonts/`. `kownip-horizontal-app` is the sign-in logo (solid bar, plain k). |
-| `kit/wordmark/` | The name alone, one file per version: `a` (glass o), `b` (white o), `nav` (the kow nav bar: white o, white i), `app` (plain k, play o, moss dot), `light`. |
-
-The kow app does not load these files. `export_react.py` writes the sign-in logo and the nav-bar name into `packages/shared/src/icons/KownipLogo.tsx` as inline SVG, so they load with the app code and need no extra request. Re-run it after a change to `build_name.py`.
+| `kit/lockup/` | Mark plus the name: horizontal and stacked, dark and light. The name is Open Sauce Sans Bold with the k, o and i redrawn, as outlines (`build_name.py`). The font and its licence are in `fonts/`. `kownip-horizontal-app` is the sign-in logo (plain letters, moss dot). |
+| `kit/wordmark/` | The name alone, one file per version: `a` (glass o), `b` (white o), `nav` (the kow nav bar: white o, white i), `app` (the sign-in name: plain letters, moss dot), `light`. |
 | `kit/web/` | Tab icon (`favicon.svg`, `.ico`, 16/32/48), `apple-touch-icon.png`, 192 and 512 icons, a maskable 512, `mask-icon.svg`, and a 1200x630 link preview. |
 | `kit/apple/` | 1024px icons for the three appearances of `AppIcon.appiconset` (default, dark, tinted), and a light option. |
 | `kit/android/` | Adaptive icon layers at 432px (foreground, background, monochrome) and the 512px store icon. |
 | `kit/social/`, `kit/tv/` | Profile picture, and a 16:9 banner for a TV home row. |
+
+The kow app does not load these files. `export_react.py` writes the sign-in logo and the nav-bar name into `packages/shared/src/icons/KownipLogo.tsx` as inline SVG, so they load with the app code and need no extra request. Re-run it after a change to `build_name.py`.
 
 Mark scale in a square icon: 70% for Apple and web icons, 62% where a circle can
 crop it (maskable, profile picture), 56% of the 108dp box for the Android layers.
