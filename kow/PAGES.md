@@ -375,10 +375,24 @@ table page: title row, toolbar (filter Open, Resolved, All; table settings), `Da
 ## Pre-app screens (Login, Setup, Admins only)
 
 Screens shown before there is a signed-in person are not pages in the recipe above: no header, side rail, toolbar
-or title row. `AuthCard` (`components/AuthCard.tsx`) draws them: the `Backdrop`, the KOW mark and one
-`Surface` card (max 380px, centred, 16px side gutter). Fields are `AuthField` (a `TextInput` under a visible label, with an optional hint line); the one
-error is a single `role="alert"` line; the action is a full-width `.btn.primary`. The behaviour contract
-(gate, `next`, 401 handling) is in `AUTH.md`.
+or title row. `AuthCard` (`components/AuthCard.tsx`) draws them as a split screen over the `Backdrop`:
+
+- Left column: the kownip tile (`KownipMark` in a 76px `--radius-card` surface tile), a display title
+  (`--font-display`, `--fs-display`), one lead line, then the form (max 400px, centred text, fields aligned to the
+  start). An optional `footer` sits at the bottom of the column: one quiet `.auth-link` button or a hint line.
+- Right, from 960px: `SigninArt`, a picture panel inset `--inset-art` from the window, `--radius-art`, sticky at full
+  height. It shows the forest photo (`assets/signin/forest.webp`, CC0, credit in that folder's README) or, with the
+  Sign-in artwork setting on backdrops, 3 to 5 library backdrops in strips slanted 10 degrees off vertical, fading in
+  one after another as they load. A backdrop that fails puts the forest back. Below 960px there is no panel.
+
+Fields are `AuthField` (a `TextInput` under a visible label, with an optional hint line); the one error is a single
+`role="alert"` line; the action is a full-width `.btn.primary`.
+
+Login follows moss's `signin.methods` (`GET /api/v1/server`): with passkeys and passwords it shows a chooser (passkey
+button, password button), and the password form has "Other ways to sign in" in the footer to go back. Passwords only:
+the form at once. Passkeys only: the passkey button and "No passkey? Ask your admin for a sign-in link." Passkeys only
+in a browser with no passkeys: a message and no button. The title is "Sign in to <server name>"; with no name it ends in the logo's "kownip." (`KownipName`). Passkey
+autofill runs on the password form only. The behaviour contract (gate, `next`, 401 handling) is in `AUTH.md`.
 
 ## Dashboard
 

@@ -43,7 +43,7 @@ beforeEach(() => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined
     calls.push({ key: `${method} ${path}`, body })
     if (path === '/api/v1/auth/me') return json(200, { id: 'u-ada', username: 'ada', display_name: 'Ada', is_admin: true, disabled: false, created_at: '', updated_at: '' })
-    if (path === '/api/v1/server') return json(200, { name: '', version: 'dev', spec_version: '1', passkeys: true, oidc_provider: providerOn })
+    if (path === '/api/v1/server') return json(200, { name: '', version: 'dev', spec_version: '1', signin: { methods: ['passkey', 'password'], artwork: 'forest' }, oidc_provider: providerOn })
     if (path === '/api/v1/admin/roles') return json(200, { items: [{ id: 'r-family', name: 'family', created_at: '', member_count: 1, library_ids: [] }, { id: 'r-kids', name: 'kids', created_at: '', member_count: 0, library_ids: [] }] })
     if (path === '/api/v1/admin/users') return json(200, { items: [{ id: 'u-linus', username: 'linus', display_name: 'Linus', is_admin: false, disabled: false, created_at: '', updated_at: '' }], next_cursor: null })
     if (path === '/.well-known/openid-configuration') return json(200, { issuer: 'https://kownip.example.com' })

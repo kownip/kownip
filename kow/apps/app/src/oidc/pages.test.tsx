@@ -143,7 +143,7 @@ test('authorize-error shows the description as plain text and the code', () => {
   renderAt('/authorize-error?error=invalid_client&error_description=' + encodeURIComponent('Bad <b>client</b>'))
   expect(screen.getByRole('heading', { name: "This sign-in request can't be used" })).toBeInTheDocument()
   expect(screen.getByText('Bad <b>client</b>')).toBeInTheDocument()
-  expect(document.querySelector('.auth-card b')).toBeNull()
+  expect(document.querySelector('.auth-main b')).toBeNull()
   expect(screen.getByText('invalid_client')).toBeInTheDocument()
   expect(screen.queryByRole('link')).toBeNull()
 })

@@ -14,12 +14,14 @@ let calls: string[]
 let routes: Record<string, () => Response>
 let credentials: { get: ReturnType<typeof vi.fn> }
 
-function mock(passkeys: boolean) {
+type Method = 'passkey' | 'password'
+
+function mock(methods: Method[] = ['passkey', 'password'], name = '') {
   calls = []
   routes = {
     'GET /api/v1/auth/me': () => err(401, 'unauthenticated'),
     'GET /api/v1/auth/setup': () => json(200, { needs_setup: false }),
-    'GET /api/v1/server': () => json(200, { name: '', version: 'dev', spec_version: '1', passkeys, oidc_provider: false }),
+    'GET /api/v1/server': () => json(200, { name, version: 'dev', spec_version: '1', signin: { methods, artwork: 'forest' }, oidc_provider: false }),
     'POST /api/v1/auth/passkey/start': () => json(200, { ceremony_id: 'c1', options: { challenge: 'AQI' } }),
     'POST /api/v1/auth/passkey/finish': () => json(200, { token: 't', expires_at: '2030-01-01T00:00:00Z', user }),
   }
@@ -53,13 +55,14 @@ const view = (strict = false) => {
   return render(strict ? <StrictMode>{tree}</StrictMode> : tree)
 }
 
-beforeEach(() => mock(true))
+beforeEach(() => mock())
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const button = () => screen.queryByRole('button', { name: 'Sign in with a passkey' })
+const usePassword = async () => fireEvent.click(await screen.findByRole('button', { name: 'Sign in with a password' }))
 
 test('the passkey button is hidden when the server has passkeys off', async () => {
-  mock(false)
+  mock(['password'])
   browser(false)
   view()
   await screen.findByRole('button', { name: 'Sign in' })
@@ -110,6 +113,7 @@ test('autofill starts one conditional ceremony per mount and stops it on unmount
   const signals: AbortSignal[] = []
   credentials.get.mockImplementation(((opts: { signal: AbortSignal }) => { signals.push(opts.signal); return new Promise(() => {}) }) as never)
   const { unmount } = view(true)
+  await usePassword()
   expect(await screen.findByLabelText('Username')).toHaveAttribute('autocomplete', 'username webauthn')
   await waitFor(() => expect(credentials.get).toHaveBeenCalled())
   await new Promise((r) => setTimeout(r, 20))
@@ -123,6 +127,7 @@ test('autofill starts one conditional ceremony per mount and stops it on unmount
 test('an autofill pick signs in like the button', async () => {
   browser(true)
   view()
+  await usePassword()
   expect(await screen.findByText('title page')).toBeInTheDocument()
   expect(credentials.get.mock.calls[0]![0]).toMatchObject({ mediation: 'conditional' })
 })
@@ -145,8 +150,67 @@ test('the button stops the pending autofill ceremony first', async () => {
     return { toJSON: () => ({ id: 'cred' }) }
   }) as never)
   view()
+  await usePassword()
   await waitFor(() => expect(signals).toHaveLength(1))
+  fireEvent.click(screen.getByRole('button', { name: 'Other ways to sign in' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Sign in with a passkey' }))
   expect(signals[0]!.aborted).toBe(true)
   expect(await screen.findByText('title page')).toBeInTheDocument()
+})
+
+test('with both methods, the page offers a choice and the password option opens the form', async () => {
+  browser(false)
+  mock(['passkey', 'password'], 'Home Media')
+  view()
+  expect(await screen.findByRole('heading', { name: 'Sign in to Home Media' })).toBeInTheDocument()
+  expect(button()).toBeInTheDocument()
+  expect(screen.queryByLabelText('Username')).toBeNull()
+  await usePassword()
+  expect(await screen.findByLabelText('Username')).toHaveFocus()
+  expect(button()).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Other ways to sign in' }))
+  expect(await screen.findByRole('button', { name: 'Sign in with a password' })).toBeInTheDocument()
+})
+
+test('with no server name, the title says kownip', async () => {
+  mock(['password'])
+  view()
+  expect(await screen.findByRole('heading', { name: 'Sign in to kownip' })).toBeInTheDocument()
+})
+
+test('passkey only shows the passkey button, no password form, and how to get a link', async () => {
+  browser(false)
+  mock(['passkey'])
+  view()
+  expect(await screen.findByRole('button', { name: 'Sign in with a passkey' })).toBeInTheDocument()
+  expect(screen.queryByLabelText('Password')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Sign in with a password' })).toBeNull()
+  expect(screen.getByText('No passkey? Ask your admin for a sign-in link.')).toBeInTheDocument()
+})
+
+test('passkey only, a rejected passkey does not point at a password', async () => {
+  browser(false)
+  mock(['passkey'])
+  routes['POST /api/v1/auth/passkey/finish'] = () => err(400, 'passkey_rejected')
+  view()
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign in with a passkey' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(/^That passkey did not work. Try again.$/)
+})
+
+test('passkey only in a browser with no passkeys says what to do', async () => {
+  mock(['passkey'])
+  view()
+  expect(await screen.findByText('This server signs in with passkeys only, and this browser cannot use passkeys.')).toBeInTheDocument()
+  expect(screen.queryByRole('button')).toBeNull()
+})
+
+test('a password refused because passwords are off says so and asks the server again', async () => {
+  mock(['password'])
+  routes['POST /api/v1/auth/login'] = () => err(403, 'password_signin_off')
+  view()
+  fireEvent.change(await screen.findByLabelText('Username'), { target: { value: 'ann' } })
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Password sign-in is off. Sign in with a passkey.')
+  await waitFor(() => expect(calls.filter((c) => c === 'GET /api/v1/server').length).toBeGreaterThan(1))
 })

@@ -1,15 +1,49 @@
-/* The pre-app screens (login, no access): one centred card over the backdrop. */
-.auth { position: relative; z-index: 1; min-height: 100dvh; display: grid; align-content: center; justify-items: center; gap: 24px; padding: 24px 16px; }
-.auth-brand { display: flex; align-items: center; gap: 10px; color: var(--text); }
-.auth-brand svg { height: 44px; width: auto; }
-.auth-card { width: 100%; max-width: 380px; padding: 28px 24px; display: grid; gap: 16px; }
-.auth-card h1 { font-size: var(--fs-title); line-height: 1.2; font-weight: 600; letter-spacing: -0.01em; }
-.auth-lead { color: var(--muted); font-size: var(--fs-sm); }
-.auth-form { display: grid; gap: 14px; }
+/* The pre-app screens (login, setup, no access): a column with the form over the backdrop and, from 960px, a
+   rounded picture panel inset from the window edge (SigninArt). On phones the column is the whole screen. */
+.auth { position: relative; z-index: 1; min-height: 100dvh; display: grid; padding: var(--inset-art); }
+.auth-side { display: grid; grid-template-rows: 1fr auto; justify-items: center; gap: 24px; padding: 32px 16px 16px; min-height: calc(100dvh - 2 * var(--inset-art)); }
+.auth-main { align-self: center; width: 100%; max-width: 400px; display: grid; justify-items: center; gap: 16px; text-align: center; }
+.auth-tile {
+  display: grid; place-items: center; width: 76px; height: 76px; margin-bottom: 8px;
+  border-radius: var(--radius-card); color: var(--text);
+  background: linear-gradient(var(--surface-fill), var(--surface-fill)), var(--surface-base);
+  border: 1px solid var(--surface-line); box-shadow: inset 0 1px 0 var(--surface-edge);
+}
+.auth-tile svg { height: 38px; width: auto; }
+.auth-main h1 { font-family: var(--font-display); font-size: var(--fs-display); font-weight: 700; line-height: 1.05; letter-spacing: -0.02em; text-wrap: balance; }
+.auth-name { display: inline-block; height: 1em; width: auto; vertical-align: -0.2em; color: var(--text); }
+.auth-lead { color: var(--muted); font-size: var(--fs-base); text-wrap: pretty; }
+.auth-form { width: 100%; display: grid; gap: 14px; margin-top: 8px; text-align: start; }
 .auth-field { display: grid; gap: 6px; font-size: var(--fs-sm); font-weight: 500; color: var(--muted); }
 .auth-field .kow-input { width: 100%; }
 .auth-error { color: var(--negative); font-size: var(--fs-sm); }
 .auth-form .btn { width: 100%; }
+.auth-form .btn svg { width: 18px; height: 18px; flex: none; }
 .auth-form .btn[disabled] { opacity: 0.6; cursor: progress; }
 .auth-hint { color: var(--faint); font-size: var(--fs-xs); font-weight: 400; }
-.auth-alt { margin-top: 14px; }
+.auth-foot { color: var(--muted); font-size: var(--fs-sm); text-align: center; }
+.auth-link { padding: 4px; border: 0; background: none; color: var(--muted); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; transition: color var(--dur-fast) var(--ease-soft); }
+.auth-link:hover { color: var(--text); }
+
+/* The picture panel. The strips are slanted about 10 degrees off vertical; the strip row is wider than the panel so
+   the slant never shows an empty corner, and each picture is skewed back so it stays upright. */
+.auth-art { display: none; position: sticky; top: var(--inset-art); height: calc(100dvh - 2 * var(--inset-art)); overflow: hidden; border-radius: var(--radius-art); background: var(--ground); isolation: isolate; }
+.auth-art img { width: 100%; height: 100%; object-fit: cover; opacity: 0; transform: scale(1.04); transition: opacity var(--dur-morph) var(--ease-out), transform var(--dur-wash) var(--ease-out); }
+.auth-art img[data-loaded] { opacity: 1; transform: none; }
+.auth-strips { position: absolute; inset: 0 -14%; display: flex; gap: 8px; }
+.auth-strip { position: relative; flex: 1; overflow: hidden; transform: skewX(-10deg); }
+.auth-strip img { position: absolute; top: -6%; left: -40%; width: 180%; height: 112%; transform: skewX(10deg) scale(1.04); transition-delay: calc(var(--i) * var(--dur-fast) * 0.6); }
+.auth-strip img[data-loaded] { transform: skewX(10deg); animation: auth-drift var(--dur-drift) var(--ease-drift) infinite alternate; }
+.auth-strip:nth-child(even) img[data-loaded] { animation-direction: alternate-reverse; }
+/* The drift: `translate` is in the strip's own (skewed) space, so a vertical move runs along the slant. Odd strips
+   start low and rise, even strips start high and sink. 3% of the picture stays inside its 6% overhang. */
+@keyframes auth-drift { from { translate: 0 3%; } to { translate: 0 -3%; } }
+
+@media (min-width: 960px) {
+  .auth { grid-template-columns: minmax(420px, 1fr) minmax(0, 1.25fr); gap: var(--inset-art); }
+  .auth-art { display: block; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-art img { transition-property: opacity; transition-delay: 0s; }
+  .auth-strip img[data-loaded] { animation: none; }
+}
