@@ -41,7 +41,7 @@ pub enum ServerEvent {
     JoinPrompt(Vec<MemberId>),
     /// The host is asked to share an item (host devices only).
     SharePrompt {
-        /// `"next"` or `"join"`.
+        /// `"next"`, `"join"` or `"item"`.
         kind: &'static str,
         /// The users without access.
         users: Vec<NamedUser>,
@@ -127,10 +127,10 @@ enum Msg {
 /// What a room says about one user's room pass.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PassInfo {
-    /// The room's current item.
-    pub item_id: String,
-    /// The room's current file.
-    pub file_id: String,
+    /// The room's current item; `None` while the room has no title.
+    pub item_id: Option<String>,
+    /// The room's current file; `None` while the room has no title.
+    pub file_id: Option<String>,
     /// The user is a member and holds a pass for the current item.
     pub holds_pass: bool,
 }
@@ -494,6 +494,10 @@ impl Actor {
                 member,
                 command: Command::Report { position_ms, at },
             }) => self.record_drift(&member, position_ms, at),
+            Msg::Event(Event::Command {
+                member,
+                command: Command::SetItem { item_id, file_id },
+            }) => self.set_item(member, item_id, file_id).await,
             Msg::Event(event) => {
                 if let Some((member, code)) = self.refuse_share(&event).await {
                     if let Some(c) = self.conns.get(&member) {
@@ -515,8 +519,11 @@ impl Actor {
                 name,
                 reply,
             } => {
-                let item = self.room.snapshot().item_id;
-                if !self.deps.shareable(&item).await {
+                let shareable = match self.room.snapshot().item_id {
+                    Some(item) => self.deps.shareable(&item).await,
+                    None => false,
+                };
+                if !shareable {
                     let _ = reply.send(JoinOutcome::Denied);
                     return;
                 }
@@ -554,7 +561,9 @@ impl Actor {
     /// Tells the room each member's current own access and whether the item
     /// may still be shared.
     async fn recheck(&mut self) {
-        let item = self.room.snapshot().item_id;
+        let Some(item) = self.room.snapshot().item_id else {
+            return;
+        };
         let users: BTreeSet<UserId> = self
             .room
             .member_views()
@@ -588,17 +597,17 @@ impl Actor {
         };
         let item = match command {
             Command::Share { .. } | Command::ShareDecision { allow: true, .. } => {
-                self.room.snapshot().item_id
+                self.room.snapshot().item_id?
             }
             Command::NextDecision {
                 choice: NextChoice::Share,
-            } => {
-                let current = self.room.snapshot().item_id;
-                match self.deps.next_item(&current).await {
-                    Some(next) => next.item_id,
-                    None => return None,
+            } => match self.room.pending_item_id() {
+                Some(pending) => pending.to_string(),
+                None => {
+                    let current = self.room.snapshot().item_id?;
+                    self.deps.next_item(&current).await?.item_id
                 }
-            }
+            },
             _ => return None,
         };
         if self.deps.shareable(&item).await {
@@ -609,8 +618,11 @@ impl Actor {
     }
 
     async fn connect(&mut self, req: ConnectRequest) -> Result<Parts, JoinError> {
-        let item_id = self.room.snapshot().item_id;
-        let own_access = self.deps.own_access(&req.user_id, &item_id).await;
+        // A room with no title has nothing to watch: no access check.
+        let own_access = match self.room.snapshot().item_id {
+            Some(item_id) => self.deps.own_access(&req.user_id, &item_id).await,
+            None => true,
+        };
         match self
             .room
             .join_decision(&req.user_id, own_access, req.has_code)
@@ -680,15 +692,9 @@ impl Actor {
     /// Looks up the next item and who cannot watch it.
     async fn next_candidate(&self) -> Option<Event> {
         let snap = self.room.snapshot();
-        let next = self.deps.next_item(&snap.item_id).await?;
-        let users: BTreeSet<UserId> = self
-            .room
-            .member_views()
-            .into_iter()
-            .map(|m| m.user_id)
-            .collect();
+        let next = self.deps.next_item(snap.item_id.as_deref()?).await?;
         let mut no_access = Vec::new();
-        for user in users {
+        for user in self.member_users() {
             if !self.deps.own_access(&user, &next.item_id).await && !self.room.has_pass(&user) {
                 no_access.push(user);
             }
@@ -707,6 +713,50 @@ impl Actor {
             no_access,
             host_has_access,
         })))
+    }
+
+    fn member_users(&self) -> BTreeSet<UserId> {
+        self.room
+            .member_views()
+            .into_iter()
+            .map(|m| m.user_id)
+            .collect()
+    }
+
+    /// Resolves a `set_item` request and feeds the room the result. The
+    /// sender must be a host device; the file must exist; the sender must
+    /// have their own access (a room pass does not count).
+    async fn set_item(&mut self, member: MemberId, item_id: String, file_id: Option<String>) {
+        let deny = |actor: &Self, code: &'static str| {
+            if let Some(c) = actor.conns.get(&member) {
+                let _ = c.tx.try_send(ServerEvent::Error(code));
+            }
+        };
+        let Some(sender) = self.room.member(&member).map(|m| m.user_id.clone()) else {
+            return;
+        };
+        if !self.room.is_host_like(&member) {
+            return deny(self, "not_allowed");
+        }
+        let Some(file) = self.deps.item_file(&item_id, file_id.as_deref()).await else {
+            return deny(self, "no_file");
+        };
+        let mut no_access = Vec::new();
+        for user in self.member_users() {
+            if !self.deps.own_access(&user, &file.item_id).await {
+                no_access.push(user);
+            }
+        }
+        let host_has_access = !no_access.contains(&sender);
+        let item = NextItem {
+            item_id: file.item_id,
+            file_id: file.file_id,
+            duration_ms: file.duration_ms,
+            no_access,
+            host_has_access,
+        };
+        self.process(Work::Event(Event::SetItem { member, item }))
+            .await;
     }
 
     /// Delivers the room's outputs. A device whose queue is full is dropped

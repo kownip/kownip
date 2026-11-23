@@ -19,8 +19,8 @@ impl Sim {
                 id: "r1".into(),
                 code: "ABC".into(),
                 host: "u-host".into(),
-                item_id: "item".into(),
-                file_id: "file".into(),
+                item_id: Some("item".into()),
+                file_id: Some("file".into()),
                 duration_ms: DURATION,
                 start_ms,
                 settings,
@@ -1634,8 +1634,8 @@ fn a_candidate_with_full_access_starts_the_countdown_and_the_switch() {
     sim.advance(UP_NEXT);
     sim.event(Event::Tick);
     let snap = sim.snap();
-    assert_eq!(snap.item_id, "item2");
-    assert_eq!(snap.file_id, "file2");
+    assert_eq!(snap.item_id.as_deref(), Some("item2"));
+    assert_eq!(snap.file_id.as_deref(), Some("file2"));
     assert_eq!(snap.position_ms, 0);
     assert_eq!(snap.up_next, None);
     assert!(matches!(snap.phase, Phase::Waiting { resume: true, .. }));
@@ -1659,7 +1659,7 @@ fn next_now_switches_at_once() {
     let mut sim = Sim::ended_with(&["a", "b"]);
     sim.candidate(next_item(&[], true));
     sim.cmd("b", Command::NextNow);
-    assert_eq!(sim.snap().item_id, "item2");
+    assert_eq!(sim.snap().item_id.as_deref(), Some("item2"));
     assert!(matches!(
         sim.snap().phase,
         Phase::Waiting { resume: true, .. }
@@ -1677,7 +1677,7 @@ fn members_without_access_hold_the_countdown_until_the_host_decides() {
     assert_eq!(sim.snap().up_next.unwrap().at, None);
     assert_eq!(sim.room.next_wake(), None);
     sim.cmd("a", Command::NextNow);
-    assert_eq!(sim.snap().item_id, "item");
+    assert_eq!(sim.snap().item_id.as_deref(), Some("item"));
 
     // Only a host may decide.
     let outs = sim.cmd(
@@ -2222,7 +2222,7 @@ fn switching_items_clears_cant_play() {
     assert!(sim.room.member("b").unwrap().cant_play.is_some());
     sim.candidate(next_item(&[], true));
     sim.cmd("a", Command::NextNow);
-    assert_eq!(sim.snap().item_id, "item2");
+    assert_eq!(sim.snap().item_id.as_deref(), Some("item2"));
     assert!(sim.room.member("b").unwrap().cant_play.is_none());
 }
 
@@ -2569,7 +2569,7 @@ fn up_next_runs_under_the_acting_host() {
     );
     assert!(!has_error(&outs, "not_allowed"));
     sim.cmd("b", Command::NextNow);
-    assert_eq!(sim.snap().item_id, "item2");
+    assert_eq!(sim.snap().item_id.as_deref(), Some("item2"));
 }
 
 #[test]
@@ -2767,4 +2767,412 @@ fn a_deleted_host_account_passes_the_role_on_as_leave_does() {
         user_id: "b".into(),
     });
     assert!(outs.contains(&Out::Ended { reason: "no_host" }));
+}
+
+// ---- rooms without a title and set_item (L13) ----
+
+impl Sim {
+    /// A room with no title; the members have joined.
+    fn idle_with(members: &[&str]) -> Sim {
+        let mut sim = Sim::new();
+        sim.room = Room::new(
+            sim.now,
+            RoomInit {
+                id: "r1".into(),
+                code: "ABC".into(),
+                host: "u-host".into(),
+                item_id: None,
+                file_id: None,
+                duration_ms: 0,
+                start_ms: 0,
+                settings: Settings::default(),
+            },
+        );
+        for m in members {
+            sim.join(m);
+        }
+        sim
+    }
+
+    fn set_item(&mut self, member: &str, item: NextItem) -> Vec<Out> {
+        self.event(Event::SetItem {
+            member: member.into(),
+            item,
+        })
+    }
+
+    fn decide(&mut self, member: &str, choice: NextChoice) -> Vec<Out> {
+        self.cmd(member, Command::NextDecision { choice })
+    }
+}
+
+fn item_prompt(outs: &[Out]) -> Option<(Vec<String>, String)> {
+    outs.iter().find_map(|o| match o {
+        Out::SharePrompt {
+            kind: "item",
+            users,
+            item_id,
+        } => Some((
+            users.iter().map(|u| u.user_id.clone()).collect(),
+            item_id.clone(),
+        )),
+        _ => None,
+    })
+}
+
+#[test]
+fn create_without_an_item_is_idle() {
+    let sim = Sim::idle_with(&[]);
+    let snap = sim.snap();
+    assert_eq!(snap.phase, Phase::Idle);
+    assert_eq!(snap.item_id, None);
+    assert_eq!(snap.file_id, None);
+    assert_eq!(snap.position_ms, 0);
+    assert_eq!(sim.room.next_wake(), None);
+    let saved = sim.room.save(sim.now);
+    assert_eq!(saved.phase, SavedPhase::Idle);
+    assert_eq!(saved.item_id, None);
+}
+
+#[test]
+fn an_idle_room_refuses_play_pause_seek_and_next_with_no_title() {
+    let mut sim = Sim::idle_with(&["a", "b"]);
+    let before = sim.snap();
+    for (member, command) in [
+        (
+            "b",
+            Command::Play {
+                seen_rev: before.rev,
+            },
+        ),
+        (
+            "b",
+            Command::Pause {
+                seen_rev: before.rev,
+                position_ms: None,
+            },
+        ),
+        ("a", Command::Seek { position_ms: 5000 }),
+        ("a", Command::NextNow),
+        ("a", Command::CancelNext),
+    ] {
+        let outs = sim.cmd(member, command);
+        assert!(has_error(&outs, "no_title"), "{outs:?}");
+    }
+    assert_eq!(sim.snap(), before);
+}
+
+#[test]
+fn an_idle_room_still_takes_members_settings_invites_kicks_and_end() {
+    let mut sim = Sim::idle_with(&["a", "b"]);
+    assert_eq!(
+        sim.room.join_decision("stranger", false, false),
+        JoinDecision::Allow
+    );
+    sim.cmd(
+        "a",
+        Command::Invite {
+            user_ids: vec!["x".into()],
+        },
+    );
+    let outs = sim.set(
+        "a",
+        SettingsPatch {
+            name: Some("Late show".into()),
+            ..patch()
+        },
+    );
+    assert!(!has_error(&outs, "invalid"));
+    assert_eq!(sim.snap().settings.name, "Late show");
+    sim.cmd("a", Command::Kick { member: "b".into() });
+    assert!(sim.room.member("b").is_none());
+    let outs = sim.cmd("a", Command::End);
+    assert!(has_out(&outs, |o| matches!(o, Out::Ended { .. })));
+}
+
+#[test]
+fn a_room_with_no_title_is_listed_by_its_access_mode_alone() {
+    let mut sim = Sim::idle_with(&["a", "b"]);
+    // Without own access, and without a title: still listed.
+    let open = sim.room.list_entry("stranger", false).expect("open");
+    assert_eq!(open.join, ListJoin::Open);
+    assert!(!open.show_title);
+    sim.set(
+        "a",
+        SettingsPatch {
+            access: Some(Access::Closed),
+            ..patch()
+        },
+    );
+    assert_eq!(
+        sim.room.list_entry("stranger", false).unwrap().join,
+        ListJoin::Locked
+    );
+    assert_eq!(
+        sim.room.list_entry("b", false).unwrap().join,
+        ListJoin::Invited
+    );
+    sim.set(
+        "a",
+        SettingsPatch {
+            access: Some(Access::Hidden),
+            ..patch()
+        },
+    );
+    assert_eq!(sim.room.list_entry("stranger", false), None);
+    assert!(sim.room.list_entry("b", false).is_some());
+}
+
+#[test]
+fn members_of_an_idle_room_are_normal_and_all_wait_in_the_first_gate() {
+    let mut sim = Sim::idle_with(&["a", "b"]);
+    assert!(sim
+        .room
+        .member_views()
+        .iter()
+        .all(|m| m.gate == Gate::Normal));
+    sim.set_item("a", next_item(&[], true));
+    assert_eq!(
+        sim.snap().waiting_on,
+        vec!["a".to_string(), "b".to_string()]
+    );
+    sim.ready("a");
+    assert_eq!(sim.snap().waiting_on, vec!["b".to_string()]);
+    sim.ready("b");
+    assert_eq!(sim.snap().phase, Phase::Paused);
+    // With a title, a new joiner is Joining again.
+    sim.join("c");
+    assert_eq!(sim.room.member("c").unwrap().gate, Gate::Joining);
+}
+
+#[test]
+fn set_item_from_idle_waits_then_pauses_at_zero() {
+    let mut sim = Sim::idle_with(&["a", "b"]);
+    let rev = sim.rev();
+    let outs = sim.set_item("a", next_item(&[], true));
+    assert!(!has_error(&outs, "not_allowed"));
+    let snap = sim.snap();
+    assert_eq!(snap.item_id.as_deref(), Some("item2"));
+    assert_eq!(snap.file_id.as_deref(), Some("file2"));
+    assert_eq!(snap.position_ms, 0);
+    assert!(matches!(snap.phase, Phase::Waiting { resume: false, .. }));
+    assert_eq!(snap.changed_by.as_deref(), Some("a"));
+    assert!(snap.rev > rev);
+    // Joiners of the idle room take part in the gate.
+    assert_eq!(snap.waiting_on, vec!["a".to_string(), "b".to_string()]);
+    sim.ready("a");
+    assert!(matches!(sim.snap().phase, Phase::Waiting { .. }));
+    sim.ready("b");
+    let snap = sim.snap();
+    assert_eq!(snap.phase, Phase::Paused);
+    assert_eq!(snap.position_ms, 0);
+}
+
+#[test]
+fn set_item_mid_play_restarts_the_room_on_the_new_title() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    let rev = sim.rev();
+    sim.set_item("b-never", next_item(&[], true));
+    assert_eq!(sim.rev(), rev, "an unknown sender changes nothing");
+    sim.set_item("a", next_item(&[], true));
+    let snap = sim.snap();
+    assert_eq!(snap.item_id.as_deref(), Some("item2"));
+    assert_eq!(snap.position_ms, 0);
+    assert!(matches!(snap.phase, Phase::Waiting { resume: false, .. }));
+    assert_eq!(snap.rev, rev + 1);
+    assert_eq!(snap.changed_by.as_deref(), Some("a"));
+    sim.ready("a");
+    sim.ready("b");
+    assert_eq!(sim.snap().phase, Phase::Paused);
+}
+
+#[test]
+fn set_item_from_a_non_host_is_not_allowed() {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    let before = sim.snap();
+    let outs = sim.set_item("b", next_item(&[], true));
+    assert!(has_error(&outs, "not_allowed"));
+    assert_eq!(sim.snap(), before);
+}
+
+#[test]
+fn the_acting_host_may_set_the_item_while_the_host_is_away() {
+    let mut sim = host_room(Control::Host);
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    let outs = sim.set_item("b", next_item(&[], true));
+    assert!(!has_error(&outs, "not_allowed"));
+    assert_eq!(sim.snap().item_id.as_deref(), Some("item2"));
+    assert_eq!(sim.snap().changed_by.as_deref(), Some("b"));
+    let outs = sim.set_item("c", next_item(&[], true));
+    assert!(has_error(&outs, "not_allowed"));
+}
+
+#[test]
+fn a_sender_without_own_access_to_the_new_item_is_not_allowed() {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    let before = sim.snap();
+    let outs = sim.set_item("a", next_item(&[], false));
+    assert!(has_error(&outs, "not_allowed"));
+    assert_eq!(sim.snap(), before);
+}
+
+#[test]
+fn setting_the_same_item_and_file_changes_nothing() {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    let before = sim.snap();
+    let same = NextItem {
+        item_id: "item".into(),
+        file_id: "file".into(),
+        duration_ms: DURATION,
+        no_access: vec![],
+        host_has_access: true,
+    };
+    let outs = sim.set_item("a", same.clone());
+    assert!(outs.is_empty(), "{outs:?}");
+    assert_eq!(sim.snap(), before);
+    // The same item with another file is a change.
+    sim.set_item(
+        "a",
+        NextItem {
+            file_id: "other".into(),
+            ..same
+        },
+    );
+    assert_eq!(sim.snap().file_id.as_deref(), Some("other"));
+}
+
+#[test]
+fn members_without_access_to_the_new_item_open_a_share_prompt_and_the_room_plays_on() {
+    let mut sim = Sim::playing_with(&["a", "b", "c"]);
+    let before = sim.snap();
+    let outs = sim.set_item("a", next_item(&["c"], true));
+    assert_eq!(
+        item_prompt(&outs),
+        Some((vec!["c".to_string()], "item2".to_string()))
+    );
+    assert_eq!(sim.snap(), before, "title and phase stay while it is open");
+    assert_eq!(states(&outs), 0);
+    assert_eq!(
+        sim.room.next_wake(),
+        Some(Timestamp(sim.now.0 + ITEM_PROMPT))
+    );
+}
+
+#[test]
+fn sharing_the_new_item_gives_room_passes_and_changes_the_title() {
+    let mut sim = Sim::playing_with(&["a", "b", "c"]);
+    sim.set_item("a", next_item(&["c"], true));
+    // Only a host may answer.
+    let outs = sim.decide("b", NextChoice::Share);
+    assert!(has_error(&outs, "not_allowed"));
+    sim.decide("a", NextChoice::Share);
+    let snap = sim.snap();
+    assert_eq!(snap.item_id.as_deref(), Some("item2"));
+    assert!(matches!(snap.phase, Phase::Waiting { resume: false, .. }));
+    assert_eq!(snap.changed_by.as_deref(), Some("a"));
+    assert!(sim.room.has_pass("c"));
+    assert!(sim.room.member("c").is_some());
+    assert!(!sim.room.member("c").unwrap().own_access);
+}
+
+#[test]
+fn changing_the_title_without_them_removes_those_users() {
+    let mut sim = Sim::playing_with(&["a", "b", "c"]);
+    sim.set_item("a", next_item(&["c"], true));
+    let outs = sim.decide("a", NextChoice::Without);
+    assert!(has_out(&outs, |o| matches!(
+        o,
+        Out::Removed { user_id, reason: "no_access" } if user_id == "c"
+    )));
+    assert!(sim.room.member("c").is_none());
+    assert!(!sim.room.has_pass("c"));
+    assert_eq!(sim.snap().item_id.as_deref(), Some("item2"));
+    assert_eq!(sim.snap().changed_by.as_deref(), Some("a"));
+}
+
+#[test]
+fn stopping_cancels_the_title_change() {
+    let mut sim = Sim::playing_with(&["a", "b", "c"]);
+    let before = sim.snap();
+    sim.set_item("a", next_item(&["c"], true));
+    let outs = sim.decide("a", NextChoice::Stop);
+    assert!(outs.is_empty());
+    assert_eq!(sim.snap(), before);
+    assert!(sim.room.member("c").is_some());
+    assert_eq!(sim.room.pending_item_id(), None);
+    // A late answer does nothing.
+    sim.decide("a", NextChoice::Share);
+    assert_eq!(sim.snap(), before);
+}
+
+#[test]
+fn no_answer_to_the_item_prompt_in_sixty_seconds_counts_as_stop() {
+    let mut sim = Sim::paused_with(&["a", "b", "c"]);
+    let before = sim.snap();
+    sim.set_item("a", next_item(&["c"], true));
+    assert_eq!(sim.room.pending_item_id(), Some("item2"));
+    sim.advance(ITEM_PROMPT - 1);
+    sim.event(Event::Tick);
+    assert_eq!(sim.room.pending_item_id(), Some("item2"));
+    sim.advance(1);
+    sim.event(Event::Tick);
+    assert_eq!(sim.room.pending_item_id(), None);
+    assert_eq!(sim.snap(), before);
+    sim.decide("a", NextChoice::Share);
+    assert_eq!(sim.snap(), before);
+}
+
+#[test]
+fn set_item_from_ended_cancels_up_next() {
+    let mut sim = Sim::ended_with(&["a", "b"]);
+    sim.candidate(next_item(&[], true));
+    assert!(sim.snap().up_next.is_some());
+    sim.set_item(
+        "a",
+        NextItem {
+            item_id: "item3".into(),
+            file_id: "file3".into(),
+            ..next_item(&[], true)
+        },
+    );
+    let snap = sim.snap();
+    assert_eq!(snap.up_next, None);
+    assert_eq!(snap.item_id.as_deref(), Some("item3"));
+    assert_eq!(snap.position_ms, 0);
+    assert!(matches!(snap.phase, Phase::Waiting { resume: false, .. }));
+    // The old countdown does not fire.
+    sim.advance(UP_NEXT * 2);
+    sim.event(Event::Tick);
+    assert_eq!(sim.snap().item_id.as_deref(), Some("item3"));
+}
+
+#[test]
+fn changing_the_title_ends_the_old_room_passes() {
+    let mut sim = Sim::paused_with(&["a", "b", "c"]);
+    sim.cmd(
+        "a",
+        Command::Share {
+            user_ids: vec!["c".into()],
+        },
+    );
+    assert!(sim.room.has_pass("c"));
+    sim.set_item("a", next_item(&[], true));
+    assert!(!sim.room.has_pass("c"));
+}
+
+#[test]
+fn a_saved_idle_room_comes_back_idle_and_a_titled_room_as_before() {
+    let sim = Sim::idle_with(&["a"]);
+    let saved = sim.room.save(sim.now);
+    let (room, ended) = Room::restore(saved, sim.now);
+    assert!(!ended);
+    assert_eq!(room.snapshot().phase, Phase::Idle);
+    assert_eq!(room.snapshot().item_id, None);
+    let sim = Sim::paused_with(&["a"]);
+    let (room, _) = Room::restore(sim.room.save(sim.now), sim.now);
+    assert_eq!(room.snapshot().phase, Phase::Paused);
+    assert_eq!(room.snapshot().item_id.as_deref(), Some("item"));
 }

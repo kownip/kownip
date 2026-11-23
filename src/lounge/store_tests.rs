@@ -27,8 +27,8 @@ fn saved(id: &str, code: &str, users: &[&str]) -> SavedRoom {
         id: id.into(),
         code: code.into(),
         host: users.first().copied().unwrap_or("u1").into(),
-        item_id: "item".into(),
-        file_id: "file".into(),
+        item_id: Some("item".into()),
+        file_id: Some("file".into()),
         duration_ms: 600_000,
         settings: Settings {
             name: "Movie night".into(),
@@ -153,4 +153,17 @@ async fn a_user_in_two_rooms_is_refused() {
     );
     // The failed save left nothing behind.
     assert_eq!(store.load_all().await.expect("load").len(), 1);
+}
+
+#[tokio::test]
+async fn a_room_with_no_title_is_stored_with_null_item_and_file() {
+    let (store, _db) = fixture().await;
+    let mut room = saved("idle", "IDLE", &["u1"]);
+    room.item_id = None;
+    room.file_id = None;
+    room.phase = SavedPhase::Idle;
+    room.duration_ms = 0;
+    store.save(&room).await.expect("save");
+    let loaded = store.load_all().await.expect("load");
+    assert_eq!(loaded, vec![room]);
 }

@@ -87,7 +87,13 @@ async fn fixture(env: &mut Env) -> (Fx, String, String, String) {
     let handle = env
         .app
         .lounges
-        .create(host.clone(), "admin".into(), movie_id.clone(), None, None)
+        .create(
+            host.clone(),
+            "admin".into(),
+            Some(movie_id.clone()),
+            None,
+            None,
+        )
         .await
         .expect("room");
     let host_conn = handle.connect(connect("h", &host)).await.expect("host");
@@ -236,7 +242,7 @@ async fn revoking_a_members_grant_removes_them_from_the_room() {
     let handle = env
         .app
         .lounges
-        .create(host.clone(), "admin".into(), movie_id, None, None)
+        .create(host.clone(), "admin".into(), Some(movie_id), None, None)
         .await
         .expect("room");
     let _host_conn = handle.connect(connect("h", &host)).await.expect("host");
@@ -265,7 +271,13 @@ async fn a_removed_file_ends_the_room() {
     let handle = env
         .app
         .lounges
-        .create(host.clone(), "admin".into(), movie_id.clone(), None, None)
+        .create(
+            host.clone(),
+            "admin".into(),
+            Some(movie_id.clone()),
+            None,
+            None,
+        )
         .await
         .expect("room");
     let mut conn = handle.connect(connect("h", &host)).await.expect("host");

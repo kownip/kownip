@@ -38,7 +38,9 @@ pub struct Handler {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateBody {
-    item_id: String,
+    /// Absent: the room starts without a title.
+    #[serde(default)]
+    item_id: Option<String>,
     #[serde(default)]
     file_id: Option<String>,
     #[serde(default)]
@@ -83,7 +85,8 @@ struct Preview {
     name: String,
     host: UserRef,
     member_count: usize,
-    item: ItemRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item: Option<ItemRef>,
 }
 
 #[derive(Serialize)]
@@ -91,7 +94,8 @@ struct Current {
     id: String,
     code: String,
     name: String,
-    item: ItemRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item: Option<ItemRef>,
 }
 
 #[derive(Serialize)]
@@ -107,7 +111,7 @@ struct AdminEntry {
     name: String,
     code: String,
     host: UserRef,
-    item_id: String,
+    item_id: Option<String>,
     access: &'static str,
     phase: &'static str,
     members: Vec<AdminMember>,
@@ -281,15 +285,14 @@ impl Handler {
     async fn create(&self, request: Request) -> Result<Response, Failure> {
         let user = user_of(&request)?;
         let body: CreateBody = api::decode_json(request).await?;
-        if !self
-            .item_visible(&user.id, user.is_admin, &body.item_id)
-            .await?
-        {
-            return Err(Failure::Api(api::not_found(
-                "item",
-                &body.item_id,
-                "no such item",
-            )));
+        if let Some(item_id) = &body.item_id {
+            if !self.item_visible(&user.id, user.is_admin, item_id).await? {
+                return Err(Failure::Api(api::not_found(
+                    "item",
+                    item_id,
+                    "no such item",
+                )));
+            }
         }
         let host_name = if user.display_name.is_empty() {
             user.username.clone()
@@ -337,10 +340,9 @@ impl Handler {
                 ListJoin::Open => (1, "open"),
                 ListJoin::Locked => (2, "locked"),
             };
-            let item = if entry.show_title {
-                Some(self.item_ref(&snap.item_id).await)
-            } else {
-                None
+            let item = match &snap.item_id {
+                Some(id) if entry.show_title => Some(self.item_ref(id).await),
+                _ => None,
             };
             out.push((
                 rank,
@@ -390,7 +392,10 @@ impl Handler {
             if u.disabled || u.id == user.id || members.iter().any(|m| m.user_id == u.id) {
                 continue;
             }
-            let own_access = self.item_visible(&u.id, u.is_admin, &snap.item_id).await?;
+            let own_access = match &snap.item_id {
+                Some(item_id) => self.item_visible(&u.id, u.is_admin, item_id).await?,
+                None => true,
+            };
             let name = if u.display_name.is_empty() {
                 u.username.clone()
             } else {
@@ -420,7 +425,10 @@ impl Handler {
                 id: handle.id().to_string(),
                 code: handle.code().to_string(),
                 name: snap.name,
-                item: self.item_ref(&snap.item_id).await,
+                item: match &snap.item_id {
+                    Some(id) => Some(self.item_ref(id).await),
+                    None => None,
+                },
             },
         ))
     }
@@ -478,7 +486,10 @@ impl Handler {
                 name: snap.name,
                 host: self.user_ref(&mut names, &snap.host).await,
                 member_count: member_count(&members),
-                item: self.item_ref(&snap.item_id).await,
+                item: match &snap.item_id {
+                    Some(id) => Some(self.item_ref(id).await),
+                    None => None,
+                },
             },
         ))
     }

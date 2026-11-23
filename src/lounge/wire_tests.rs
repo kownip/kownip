@@ -76,6 +76,20 @@ fn every_client_message_maps_to_its_command() {
                 at: Timestamp(8),
             },
         ),
+        (
+            json!({"t":"set_item","item_id":"i2","file_id":"f2"}),
+            Command::SetItem {
+                item_id: "i2".into(),
+                file_id: Some("f2".into()),
+            },
+        ),
+        (
+            json!({"t":"set_item","item_id":"i2"}),
+            Command::SetItem {
+                item_id: "i2".into(),
+                file_id: None,
+            },
+        ),
         (json!({"t":"restarting"}), Command::Restarting),
         (
             json!({"t":"cant_play","reason":"codec"}),
@@ -197,8 +211,8 @@ fn snapshot() -> Snapshot {
     Snapshot {
         rev: 7,
         name: "Velvet Otter".into(),
-        item_id: "i1".into(),
-        file_id: "f1".into(),
+        item_id: Some("i1".into()),
+        file_id: Some("f1".into()),
         phase: Phase::Paused,
         position_ms: 1500,
         anchor: Timestamp(1_000_000),
@@ -263,7 +277,11 @@ fn room_snapshots_match_the_wire_format() {
     assert_eq!(v["waiting_on"], json!(["u3:d"]));
     assert_eq!(v["up_next"], json!({"item_id": "i2", "at": 9}));
 
-    for (phase, name) in [(Phase::Playing, "playing"), (Phase::Ended, "ended")] {
+    for (phase, name) in [
+        (Phase::Playing, "playing"),
+        (Phase::Ended, "ended"),
+        (Phase::Idle, "idle"),
+    ] {
         let mut s = snapshot();
         s.phase = phase;
         let v = serde_json::to_value(RoomOut::from(&s)).unwrap();
@@ -279,6 +297,18 @@ fn room_snapshots_match_the_wire_format() {
         serde_json::to_value(RoomOut::from(&s)).unwrap()["up_next"],
         json!({"item_id": "i2"})
     );
+}
+
+#[test]
+fn an_idle_room_has_null_item_and_file() {
+    let mut s = snapshot();
+    s.phase = Phase::Idle;
+    s.item_id = None;
+    s.file_id = None;
+    s.position_ms = 0;
+    let v = serde_json::to_value(RoomOut::from(&s)).unwrap();
+    assert_eq!(v["phase"], "idle");
+    assert!(v["item_id"].is_null() && v["file_id"].is_null(), "{v}");
 }
 
 #[test]
@@ -410,7 +440,7 @@ fn room_events_become_frames() {
 // `wire_examples.json` holds one frame per message type. kow keeps a copy and
 // checks its own types and builders against it, so both sides test one format.
 
-const CLIENT_TYPES: [&str; 28] = [
+const CLIENT_TYPES: [&str; 29] = [
     "hello",
     "ping",
     "play",
@@ -427,6 +457,7 @@ const CLIENT_TYPES: [&str; 28] = [
     "wait_for",
     "resume_now",
     "next_now",
+    "set_item",
     "cancel_next",
     "next_decision",
     "share",
@@ -546,8 +577,8 @@ fn every_server_example_is_what_moss_sends() {
 
     let mut welcome_room = snapshot();
     welcome_room.name = "Velvet Otter".into();
-    welcome_room.item_id = "item-1".into();
-    welcome_room.file_id = "file-1".into();
+    welcome_room.item_id = Some("item-1".into());
+    welcome_room.file_id = Some("file-1".into());
     welcome_room.anchor = Timestamp(1_793_275_199_000);
     let welcome = ServerMsg::Welcome {
         member_id: "u1:dev-4242".into(),
@@ -557,8 +588,8 @@ fn every_server_example_is_what_moss_sends() {
 
     let mut state_room = snapshot();
     state_room.rev = 9;
-    state_room.item_id = "item-2".into();
-    state_room.file_id = "file-2".into();
+    state_room.item_id = Some("item-2".into());
+    state_room.file_id = Some("file-2".into());
     state_room.phase = Phase::Waiting {
         resume: true,
         deadline: Timestamp(1_793_275_205_000),
@@ -659,5 +690,45 @@ fn every_server_example_is_what_moss_sends() {
     assert_eq!(built.len(), SERVER_TYPES.len());
     for (name, msg) in built {
         assert_eq!(to_value(&msg), server[name], "{name}");
+    }
+
+    // The variants: an idle room, a share prompt about a new title, and the
+    // error an idle room gives.
+    let variants = &ex["server_variants"];
+    let mut idle_room = snapshot();
+    idle_room.rev = 1;
+    idle_room.phase = Phase::Idle;
+    idle_room.item_id = None;
+    idle_room.file_id = None;
+    idle_room.position_ms = 0;
+    idle_room.anchor = Timestamp(1_793_275_199_000);
+    let idle = ServerMsg::Welcome {
+        member_id: "u1:dev-4242".into(),
+        server_now: 1_793_275_200_000,
+        room: RoomOut::from(&idle_room),
+    };
+    let item_prompt = ServerMsg::from_event(&ServerEvent::SharePrompt {
+        kind: "item",
+        users: vec![NamedUser {
+            user_id: "u3".into(),
+            name: "Ben".into(),
+        }],
+        item_id: "item-4242".into(),
+        shareable: false,
+    });
+    let built = [
+        ("welcome_idle", idle),
+        ("share_prompt_item", item_prompt),
+        (
+            "error_no_title",
+            ServerMsg::from_event(&ServerEvent::Error("no_title")),
+        ),
+    ];
+    let names: Vec<&str> = built.iter().map(|(n, _)| *n).collect();
+    let mut keys: Vec<String> = example_keys(variants);
+    keys.retain(|k| k != "_note");
+    assert_eq!(keys, sorted(&names));
+    for (name, msg) in built {
+        assert_eq!(to_value(&msg), variants[name], "{name}");
     }
 }
