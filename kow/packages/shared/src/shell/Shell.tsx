@@ -126,14 +126,15 @@ const HOLD_MS = 200
 const SLOP = 8
 
 function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pick<ShellProps, 'groups' | 'exit' | 'primary' | 'morePath'> & { open: boolean; onToggle: () => void }) {
-  const { pathname, search } = useLocation()
+  const { pathname, search, key: visit } = useLocation()
   const navigate = useNavigate()
   const phone = usePhone()
   const place = useRef<() => void>(() => undefined)
   const first = useRef(true)
-  // Pressing the destination you are on (or a page inside it) folds its list, and pressing it again unfolds it. Going to another page resets it.
-  const [fold, setFold] = useState<{ path: string; set: ReadonlySet<string> }>({ path: pathname, set: new Set() })
-  const collapsed = fold.path === pathname ? fold.set : new Set<string>()
+  // Pressing the destination you are on (or a page inside it) folds its list, and pressing it again unfolds it. The fold
+  // lasts for this visit only: any navigation resets it, so coming back to the page (even to the same path) unfolds it.
+  const [fold, setFold] = useState<{ visit: string; set: ReadonlySet<string> }>({ visit, set: new Set() })
+  const collapsed = fold.visit === visit ? fold.set : new Set<string>()
 
   // Picking a tab under the pointer: its hover box clears first (CSS fades it), then the capsule moves to it.
   // The link stays "picked" until the pointer leaves, so the hover box does not come back under the capsule.
@@ -481,7 +482,7 @@ function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pick<Shel
                     if (item.to === pathname || (item.sub && !item.leaveSub && pathname.startsWith(`${item.to}/`))) {
                       if (event.metaKey || event.ctrlKey || event.shiftKey) return
                       event.preventDefault()
-                      if (item.sub) { const next = new Set(collapsed); if (!next.delete(item.to)) next.add(item.to); setFold({ path: pathname, set: next }) }
+                      if (item.sub) { const next = new Set(collapsed); if (!next.delete(item.to)) next.add(item.to); setFold({ visit, set: next }) }
                       return
                     }
                     picked(event.currentTarget, true)

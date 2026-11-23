@@ -67,3 +67,18 @@ test('the capsule goes back to the destination when its list folds', async () =>
   await waitFor(() => expect(rail.querySelector('.side-rail-sub')).toHaveAttribute('data-folded'))
   await waitFor(() => expect(pillY(rail)).toBe('40px'))
 })
+
+test('a list folded by hand unfolds again when you come back to its page', async () => {
+  const rail = renderAt('/download')
+  const sub = () => rail.querySelector('.side-rail-sub') as HTMLElement
+  await waitFor(() => expect(sub()).not.toHaveAttribute('data-folded'))
+  // Fold it by pressing the destination you are on.
+  fireEvent.click(screen.getByRole('link', { name: 'Download' }))
+  await waitFor(() => expect(sub()).toHaveAttribute('data-folded'))
+  // Leave, then come back to the same path: the first press unfolds it.
+  fireEvent.click(screen.getByRole('link', { name: 'Library' }))
+  await waitFor(() => expect(screen.getByRole('link', { name: 'Library' })).toHaveAttribute('aria-current', 'page'))
+  fireEvent.click(screen.getByRole('link', { name: 'Download' }))
+  await waitFor(() => expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute('aria-current', 'page'))
+  await waitFor(() => expect(sub()).not.toHaveAttribute('data-folded'))
+})
