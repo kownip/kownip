@@ -99,6 +99,9 @@ pub struct ClientSettings {
     /// Blackholes: where finished downloads appear (absolute).
     #[serde(default)]
     pub completed_folder: String,
+    /// The built-in engine: stream on demand instead of downloading.
+    #[serde(default)]
+    pub on_demand: bool,
 }
 
 impl ClientSettings {
@@ -119,6 +122,7 @@ impl ClientSettings {
             category: self.category.clone(),
             watch_folder: self.watch_folder.clone(),
             completed_folder: self.completed_folder.clone(),
+            on_demand: self.on_demand,
         }
     }
 }
@@ -205,6 +209,8 @@ pub struct ClientInput {
     watch_folder: String,
     #[serde(default)]
     completed_folder: String,
+    #[serde(default)]
+    on_demand: bool,
 }
 
 fn text_error(code: ErrorCode, field: &'static str, got: Got, max: usize) -> api::Error {
@@ -371,7 +377,7 @@ impl ClientInput {
         let kind = ClientKind::from_key(self.kind.trim())
             .ok_or_else(|| kind_error(ClientKind::ALL.map(ClientKind::key), &self.kind))?;
         let blackhole = kind.is_blackhole();
-        let host = text(CODE, "host", &self.host, 253, !blackhole)?;
+        let host = text(CODE, "host", &self.host, 253, kind.needs_host())?;
         let host = host
             .trim_start_matches('[')
             .trim_end_matches(']')
@@ -434,6 +440,7 @@ impl ClientInput {
             remove_failed: self.remove_failed.unwrap_or(true),
             watch_folder,
             completed_folder,
+            on_demand: self.on_demand && kind.is_builtin(),
         };
         Ok((settings, secret(CODE, "secret", self.secret.as_deref())?))
     }

@@ -374,7 +374,16 @@ fn first_non_empty(a: &str, b: &str) -> String {
 
 fn video_exts() -> &'static [&'static str] {
     &[
-        ".mkv", ".mp4", ".m4v", ".webm", ".mov", ".avi", ".ts", ".m2ts",
+        ".mkv",
+        ".mp4",
+        ".m4v",
+        ".webm",
+        ".mov",
+        ".avi",
+        ".ts",
+        ".m2ts",
+        // An on-demand file's marker (storage::stream).
+        ".kownip-stream",
     ]
 }
 

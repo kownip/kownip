@@ -22,8 +22,7 @@ fn connection(port: u16, username: &str, secret: &str) -> Connection {
         username: username.into(),
         secret: secret.into(),
         category: String::new(),
-        watch_folder: String::new(),
-        completed_folder: String::new(),
+        ..Connection::default()
     }
 }
 

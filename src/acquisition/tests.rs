@@ -346,6 +346,7 @@ mod grabs {
             remove_failed: true,
             watch_folder: String::new(),
             completed_folder: String::new(),
+            on_demand: false,
         }
     }
 
@@ -838,6 +839,7 @@ mod imports {
             remove_failed: true,
             watch_folder: String::new(),
             completed_folder: String::new(),
+            on_demand: false,
         }
     }
 
@@ -1177,6 +1179,7 @@ mod request_flow {
                     remove_failed: true,
                     watch_folder: String::new(),
                     completed_folder: String::new(),
+                    on_demand: false,
                 },
                 &Secret::new("k"),
                 Timestamp::now(),
@@ -1404,5 +1407,109 @@ mod request_flow {
             "upgrade_allowed": true,
             "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
         })
+    }
+}
+
+// --- on-demand imports -----------------------------------------------------
+
+mod on_demand {
+    use super::*;
+    use crate::acquisition::import::{
+        Importer, Libraries, LibraryRoot, StreamFile, StreamFiles, Target,
+    };
+    use crate::admin::naming::store::Store as NamingStore;
+    use crate::storage::stream::Marker;
+    use async_trait::async_trait;
+
+    struct Libs(String);
+
+    #[async_trait]
+    impl Libraries for Libs {
+        async fn library_root(&self, _: &str) -> Result<Option<LibraryRoot>, String> {
+            Ok(Some(LibraryRoot {
+                root_path: self.0.clone(),
+                kind: "movies".into(),
+            }))
+        }
+    }
+
+    struct Files;
+
+    #[async_trait]
+    impl StreamFiles for Files {
+        async fn files(&self, output: &str) -> Result<Vec<StreamFile>, String> {
+            assert_eq!(output, "kownip-stream:torrent:abc");
+            let file = |index: usize, path: &str, size: u64| StreamFile {
+                path: path.into(),
+                size,
+                marker: Marker::Torrent {
+                    hash: "abc".into(),
+                    file: index,
+                    size,
+                    name: path.into(),
+                },
+            };
+            Ok(vec![
+                file(0, "Release/sample.mkv", 1000),
+                file(1, "Release/release.mkv", 5_000_000_000),
+                file(2, "Release/release.nfo", 10),
+            ])
+        }
+    }
+
+    #[tokio::test]
+    async fn an_on_demand_download_imports_as_a_marker() {
+        let db = dbtest::open_test_db().await;
+        let library = tempfile::tempdir().unwrap();
+        let importer = Importer::new(
+            Arc::new(Libs(library.path().to_str().unwrap().into())),
+            NamingStore::new(db.db().clone()),
+            QualityStore::new(db.db().clone()),
+            None,
+        )
+        .with_streams(Arc::new(Files));
+        let target = Target::Movie {
+            library_id: "lm".into(),
+            title: "The Movie".into(),
+            year: Some(2021),
+            imdb_id: None,
+            tmdb_id: None,
+        };
+        let imported = importer
+            .import(
+                Some(&target),
+                "kownip-stream:torrent:abc",
+                "The.Movie.2021.1080p.WEB-DL-GRP",
+                Protocol::Torrent,
+            )
+            .await
+            .unwrap();
+        assert_eq!(imported.files.len(), 1);
+        let path = &imported.files[0];
+        assert!(
+            path.to_str().unwrap().ends_with(".kownip-stream"),
+            "{path:?}"
+        );
+        assert!(path.starts_with(library.path().join("The Movie (2021)")));
+        let marker: Marker = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(
+            marker,
+            Marker::Torrent {
+                hash: "abc".into(),
+                file: 1,
+                size: 5_000_000_000,
+                name: "Release/release.mkv".into()
+            }
+        );
+        // Again: the same marker counts as done.
+        importer
+            .import(
+                Some(&target),
+                "kownip-stream:torrent:abc",
+                "The.Movie.2021.1080p.WEB-DL-GRP",
+                Protocol::Torrent,
+            )
+            .await
+            .unwrap();
     }
 }

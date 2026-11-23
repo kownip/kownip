@@ -115,6 +115,25 @@ impl Libraries for crate::catalog::Store {
     }
 }
 
+/// One file of an on-demand download.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StreamFile {
+    /// Its path inside the download, `/`-separated.
+    pub path: String,
+    /// Its size in bytes.
+    pub size: u64,
+    /// The marker that stands for it in the library.
+    pub marker: crate::storage::stream::Marker,
+}
+
+/// Lists the files of on-demand downloads (outputs starting with
+/// [`crate::download::STREAM_PREFIX`]).
+#[async_trait]
+pub trait StreamFiles: Send + Sync {
+    /// The files of `output`.
+    async fn files(&self, output: &str) -> Result<Vec<StreamFile>, String>;
+}
+
 /// Starts a scan after an import.
 #[async_trait]
 pub trait ScanTrigger: Send + Sync {
@@ -176,6 +195,7 @@ pub struct Importer {
     naming: NamingStore,
     quality: QualityStore,
     scans: Option<Arc<dyn ScanTrigger>>,
+    streams: Option<Arc<dyn StreamFiles>>,
 }
 
 /// A video file found in a download.
@@ -183,6 +203,8 @@ pub struct Importer {
 struct Video {
     path: PathBuf,
     size: u64,
+    /// Set for an on-demand file: the marker to write instead of moving it.
+    marker: Option<crate::storage::stream::Marker>,
 }
 
 fn is_video(path: &Path) -> bool {
@@ -214,6 +236,7 @@ fn videos(path: &Path) -> Result<Vec<Video>, ImportError> {
             out.push(Video {
                 path: path.to_path_buf(),
                 size: meta.len(),
+                marker: None,
             });
         }
     } else {
@@ -230,6 +253,7 @@ fn videos(path: &Path) -> Result<Vec<Video>, ImportError> {
                     out.push(Video {
                         path: p,
                         size: m.len(),
+                        marker: None,
                     });
                 }
             }
@@ -275,6 +299,24 @@ fn transfer(from: &Path, to: &Path, protocol: Protocol) -> Result<(), ImportErro
     Ok(())
 }
 
+/// Writes `marker` at `to`. The same marker already there counts as done.
+fn write_marker(marker: &crate::storage::stream::Marker, to: &Path) -> Result<(), ImportError> {
+    let io = |e: std::io::Error| ImportError::Io(format!("{}: {e}", to.display()));
+    let text = serde_json::to_string(marker).expect("a marker is JSON");
+    if let Ok(existing) = std::fs::read_to_string(to) {
+        if existing == text {
+            return Ok(());
+        }
+        return Err(ImportError::Exists(to.display().to_string()));
+    }
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent).map_err(io)?;
+    }
+    let tmp = to.with_extension("kownip-partial");
+    std::fs::write(&tmp, text).map_err(io)?;
+    std::fs::rename(&tmp, to).map_err(io)
+}
+
 /// Copies through a temporary name, so a half-copied file never sits at
 /// the target path.
 fn copy_whole(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -313,7 +355,14 @@ impl Importer {
             naming,
             quality,
             scans,
+            streams: None,
         }
+    }
+
+    /// Lists on-demand downloads' files with `streams`.
+    pub fn with_streams(mut self, streams: Arc<dyn StreamFiles>) -> Importer {
+        self.streams = Some(streams);
+        self
     }
 
     /// The facts of a file, as the naming engine needs them.
@@ -373,12 +422,42 @@ impl Importer {
             .get()
             .await
             .map_err(|e| ImportError::Store(e.to_string()))?;
-        let source = PathBuf::from(local_path);
-        let found = tokio::task::spawn_blocking(move || videos(&source))
-            .await
-            .map_err(|e| ImportError::Io(e.to_string()))??;
+        let streamed = local_path.starts_with(crate::download::STREAM_PREFIX);
+        let found = if streamed {
+            let streams = self
+                .streams
+                .as_ref()
+                .ok_or_else(|| ImportError::Io("on-demand files cannot be listed here".into()))?;
+            let mut list: Vec<Video> = streams
+                .files(local_path)
+                .await
+                .map_err(ImportError::Io)?
+                .into_iter()
+                .map(|f| Video {
+                    path: PathBuf::from(&f.path),
+                    size: f.size,
+                    marker: Some(f.marker),
+                })
+                .filter(|v| is_video(&v.path) && !is_sample(v))
+                .collect();
+            list.sort_by(|a, b| a.path.cmp(&b.path));
+            list
+        } else {
+            let source = PathBuf::from(local_path);
+            tokio::task::spawn_blocking(move || videos(&source))
+                .await
+                .map_err(|e| ImportError::Io(e.to_string()))??
+        };
+        // On-demand files land as markers, under the same names.
+        let ext_of = |v: &Video, file: &FileInfo| -> String {
+            if v.marker.is_some() {
+                crate::storage::stream::MARKER_EXTENSION.to_string()
+            } else {
+                file.extension.clone()
+            }
+        };
 
-        let mut plan: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut plan: Vec<(Video, PathBuf)> = Vec::new();
         match target {
             Target::Movie {
                 title,
@@ -409,9 +488,9 @@ impl Importer {
                 let rel = format!(
                     "{}/{name}{}",
                     config.movie_folder_name(&info),
-                    file.extension
+                    ext_of(video, &file)
                 );
-                plan.push((video.path.clone(), join(&library.root_path, &rel)));
+                plan.push((video.clone(), join(&library.root_path, &rel)));
             }
             Target::Episode {
                 title,
@@ -480,9 +559,9 @@ impl Importer {
                         "{}/{}/{name}{}",
                         config.series_folder_name(&series),
                         config.season_folder_name(&series, *season, None),
-                        file.extension
+                        ext_of(video, &file)
                     );
-                    plan.push((video.path.clone(), join(&library.root_path, &rel)));
+                    plan.push((video.clone(), join(&library.root_path, &rel)));
                 }
                 if plan.is_empty() {
                     return Err(ImportError::NoVideo(local_path.to_string()));
@@ -492,8 +571,11 @@ impl Importer {
 
         let moves = plan.clone();
         tokio::task::spawn_blocking(move || {
-            for (from, to) in &moves {
-                transfer(from, to, protocol)?;
+            for (video, to) in &moves {
+                match &video.marker {
+                    Some(marker) => write_marker(marker, to)?,
+                    None => transfer(&video.path, to, protocol)?,
+                }
             }
             Ok::<(), ImportError>(())
         })

@@ -17,6 +17,7 @@ pub mod import;
 pub mod poll;
 pub mod requests;
 pub mod search;
+pub mod streams;
 
 #[cfg(test)]
 mod tests;

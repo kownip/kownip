@@ -12,6 +12,7 @@
 
 pub mod blackhole;
 pub mod deluge;
+pub mod engine_torrent;
 pub mod nzbget;
 pub mod paths;
 pub mod qbittorrent;
@@ -21,6 +22,8 @@ pub mod transmission;
 
 #[cfg(test)]
 mod adapter_tests;
+#[cfg(test)]
+mod engine_torrent_tests;
 #[cfg(test)]
 mod tests;
 
@@ -58,11 +61,13 @@ pub enum ClientKind {
     UsenetBlackhole,
     /// A watch folder and a completed folder, for any torrent client.
     TorrentBlackhole,
+    /// moss's own torrent engine.
+    BuiltinTorrent,
 }
 
 impl ClientKind {
     /// Every kind, in the order the admin portal lists them.
-    pub const ALL: [ClientKind; 7] = [
+    pub const ALL: [ClientKind; 8] = [
         ClientKind::Sabnzbd,
         ClientKind::Nzbget,
         ClientKind::Qbittorrent,
@@ -70,6 +75,7 @@ impl ClientKind {
         ClientKind::Deluge,
         ClientKind::UsenetBlackhole,
         ClientKind::TorrentBlackhole,
+        ClientKind::BuiltinTorrent,
     ];
 
     /// The stored and API name.
@@ -82,6 +88,7 @@ impl ClientKind {
             ClientKind::Deluge => "deluge",
             ClientKind::UsenetBlackhole => "usenet_blackhole",
             ClientKind::TorrentBlackhole => "torrent_blackhole",
+            ClientKind::BuiltinTorrent => "torrent",
         }
     }
 
@@ -99,7 +106,8 @@ impl ClientKind {
             ClientKind::Qbittorrent
             | ClientKind::Transmission
             | ClientKind::Deluge
-            | ClientKind::TorrentBlackhole => Protocol::Torrent,
+            | ClientKind::TorrentBlackhole
+            | ClientKind::BuiltinTorrent => Protocol::Torrent,
         }
     }
 
@@ -110,8 +118,20 @@ impl ClientKind {
             ClientKind::Nzbget => 6789,
             ClientKind::Transmission => 9091,
             ClientKind::Deluge => 8112,
-            ClientKind::UsenetBlackhole | ClientKind::TorrentBlackhole => 0,
+            ClientKind::UsenetBlackhole
+            | ClientKind::TorrentBlackhole
+            | ClientKind::BuiltinTorrent => 0,
         }
+    }
+
+    /// Whether it runs inside moss.
+    pub fn is_builtin(self) -> bool {
+        matches!(self, ClientKind::BuiltinTorrent)
+    }
+
+    /// Whether it needs a host to reach.
+    pub fn needs_host(self) -> bool {
+        !self.is_blackhole() && !self.is_builtin()
     }
 
     /// Whether it is a pair of folders rather than a program on the network.
@@ -144,7 +164,14 @@ pub struct Connection {
     pub watch_folder: String,
     /// Blackholes: where finished downloads appear.
     pub completed_folder: String,
+    /// Built-in engines: stream on demand instead of downloading.
+    pub on_demand: bool,
 }
+
+/// The output path of an on-demand download: what follows names the item in
+/// its engine (`kownip-stream:torrent:<info hash>`). The importer writes
+/// stream markers for it instead of moving files.
+pub const STREAM_PREFIX: &str = "kownip-stream:torrent:";
 
 impl Connection {
     /// `http(s)://host:port/url_base`, with no trailing slash.
@@ -348,5 +375,6 @@ pub fn build(
         ClientKind::TorrentBlackhole => {
             Box::new(blackhole::Blackhole::new(connection, Protocol::Torrent))
         }
+        ClientKind::BuiltinTorrent => Box::new(engine_torrent::BuiltinTorrent::new(connection)),
     }
 }

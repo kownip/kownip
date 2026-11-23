@@ -1,0 +1,363 @@
+//! The built-in torrent engine, on `librqbit` (Apache-2.0).
+//!
+//! One engine per process, started by the app with its folder under the
+//! data directory. The `torrent` download client kind talks to it. Two modes
+//! per torrent:
+//! - **download**: every file is fetched into `<folder>/<category>`; the
+//!   poller imports it like any client's download;
+//! - **on-demand**: nothing is fetched up front; the importer writes stream
+//!   markers into the library and pieces are fetched as vod reads them
+//!   ([`TorrentEngine::open_file`]).
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+use std::time::Duration;
+
+use async_trait::async_trait;
+use librqbit::{
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, ManagedTorrent, Session, SessionOptions,
+    SessionPersistenceConfig, TorrentStatsState,
+};
+
+use super::{
+    info_hash_of_magnet, ClientKind, ClientStatus, Connection, DownloadClient, DownloadItem, Error,
+    Grab, GrabSource, ItemStatus,
+};
+
+/// How the engine runs.
+#[derive(Debug, Clone, Default)]
+pub struct EngineOptions {
+    /// Where torrents are written and the session is remembered.
+    pub folder: PathBuf,
+    /// The TCP port peers connect to; `None` picks one.
+    pub listen_port: Option<u16>,
+    /// Use the DHT to find peers.
+    pub dht: bool,
+    /// Ask trackers for peers.
+    pub trackers: bool,
+    /// Remember torrents across restarts.
+    pub persistence: bool,
+    /// Peers to connect to at once (tests use this to join two engines).
+    pub initial_peers: Vec<SocketAddr>,
+}
+
+/// One file of a torrent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TorrentFile {
+    /// The index in the torrent.
+    pub index: usize,
+    /// The path inside the torrent, `/`-separated.
+    pub path: String,
+    /// The size in bytes.
+    pub size: u64,
+}
+
+/// The running engine.
+pub struct TorrentEngine {
+    session: Arc<Session>,
+    options: EngineOptions,
+}
+
+static OPTIONS: OnceLock<EngineOptions> = OnceLock::new();
+static ENGINE: tokio::sync::OnceCell<Arc<TorrentEngine>> = tokio::sync::OnceCell::const_new();
+
+/// Sets how the process's engine runs; the app calls it at start. The
+/// engine itself starts the first time it is used.
+pub fn configure(options: EngineOptions) {
+    let _ = OPTIONS.set(options);
+}
+
+/// The process's engine, started on first use; `None` when the app did not
+/// configure one.
+pub async fn engine() -> Result<Arc<TorrentEngine>, Error> {
+    let options = OPTIONS
+        .get()
+        .cloned()
+        .ok_or_else(|| Error::Refused("the built-in torrent engine is not configured".into()))?;
+    ENGINE
+        .get_or_try_init(|| TorrentEngine::start(options))
+        .await
+        .cloned()
+}
+
+/// The engine if it already runs (it is not started).
+pub fn running() -> Option<Arc<TorrentEngine>> {
+    ENGINE.get().cloned()
+}
+
+fn err(e: impl std::fmt::Display) -> Error {
+    Error::Refused(format!("torrent engine: {e}"))
+}
+
+/// The files of a torrent, once its metadata is known.
+fn files_of(handle: &ManagedTorrent) -> Option<Vec<TorrentFile>> {
+    handle
+        .with_metadata(|m| {
+            m.file_infos
+                .iter()
+                .enumerate()
+                .map(|(index, f)| TorrentFile {
+                    index,
+                    path: f
+                        .relative_filename
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                        .join("/"),
+                    size: f.len,
+                })
+                .collect()
+        })
+        .ok()
+}
+
+fn hex(handle: &ManagedTorrent) -> String {
+    handle.info_hash().as_string()
+}
+
+impl TorrentEngine {
+    /// Starts an engine.
+    pub async fn start(options: EngineOptions) -> Result<Arc<TorrentEngine>, Error> {
+        std::fs::create_dir_all(&options.folder).map_err(err)?;
+        let mut opts = SessionOptions {
+            disable_trackers: !options.trackers,
+            fastresume: options.persistence,
+            ..SessionOptions::default()
+        };
+        if !options.dht {
+            opts.dht = None;
+        }
+        opts.disable_local_service_discovery = true;
+        if options.persistence {
+            opts.persistence = Some(SessionPersistenceConfig::Json {
+                folder: Some(options.folder.join(".session")),
+            });
+        }
+        if let Some(port) = options.listen_port {
+            opts.listen = Some(librqbit::ListenerOptions {
+                listen_addr: SocketAddr::from(([0, 0, 0, 0], port)),
+                ..Default::default()
+            });
+        }
+        let session = Session::new_with_opts(options.folder.clone(), opts)
+            .await
+            .map_err(err)?;
+        Ok(Arc::new(TorrentEngine { session, options }))
+    }
+
+    /// The folder torrents of `category` are written to.
+    pub fn category_folder(&self, category: &str) -> PathBuf {
+        self.options.folder.join(category)
+    }
+
+    /// The port the engine listens on, if any.
+    pub fn listen_addr(&self) -> Option<SocketAddr> {
+        self.session.listen_addr()
+    }
+
+    fn handle(&self, hash: &str) -> Option<Arc<ManagedTorrent>> {
+        let id = librqbit::api::TorrentIdOrHash::parse(hash).ok()?;
+        self.session.get(id)
+    }
+
+    /// Adds a torrent and returns its info hash. In on-demand mode nothing
+    /// is fetched until a file is read.
+    pub async fn add(
+        &self,
+        source: &GrabSource,
+        category: &str,
+        on_demand: bool,
+    ) -> Result<String, Error> {
+        let add = match source {
+            GrabSource::Magnet(m) | GrabSource::Url(m) => AddTorrent::from_url(m.clone()),
+            GrabSource::File { bytes, .. } => AddTorrent::from_bytes(bytes.clone()),
+        };
+        let options = AddTorrentOptions {
+            output_folder: Some(self.category_folder(category).display().to_string()),
+            only_files: on_demand.then(Vec::new),
+            overwrite: true,
+            initial_peers: (!self.options.initial_peers.is_empty())
+                .then(|| self.options.initial_peers.clone()),
+            disable_trackers: !self.options.trackers,
+            ..AddTorrentOptions::default()
+        };
+        let response = self
+            .session
+            .add_torrent(add, Some(options))
+            .await
+            .map_err(err)?;
+        let handle = match response {
+            AddTorrentResponse::Added(_, h) | AddTorrentResponse::AlreadyManaged(_, h) => h,
+            AddTorrentResponse::ListOnly(_) => return Err(err("the torrent was only listed")),
+        };
+        Ok(hex(&handle))
+    }
+
+    /// The files of a torrent whose metadata is known.
+    pub fn files(&self, hash: &str) -> Option<Vec<TorrentFile>> {
+        files_of(&*self.handle(hash)?)
+    }
+
+    /// Waits until the torrent's metadata is known (a magnet link has to
+    /// ask peers first).
+    pub async fn wait_metadata(
+        &self,
+        hash: &str,
+        timeout: Duration,
+    ) -> Result<Vec<TorrentFile>, Error> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            if let Some(files) = self.files(hash) {
+                return Ok(files);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(err("no metadata yet"));
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    /// Every torrent, as client items.
+    pub fn items(&self, category: &str) -> Vec<DownloadItem> {
+        let out = std::cell::RefCell::new(Vec::new());
+        self.session.with_torrents(|torrents| {
+            for (_, handle) in torrents {
+                let stats = handle.stats();
+                let output = handle.output_folder().to_path_buf();
+                let in_category = output.file_name().and_then(|n| n.to_str()) == Some(category);
+                if !in_category {
+                    continue;
+                }
+                let name = handle.name().unwrap_or_default();
+                let on_demand = handle.only_files().is_some_and(|f| f.is_empty());
+                let (status, message) = match &stats.state {
+                    TorrentStatsState::Error => (
+                        ItemStatus::Warning,
+                        stats.error.clone().or(Some("the torrent failed".into())),
+                    ),
+                    // An on-demand torrent is ready as soon as its files are
+                    // known: the importer writes stream markers for it.
+                    _ if on_demand && files_of(handle).is_some() => (ItemStatus::Completed, None),
+                    TorrentStatsState::Initializing { .. } => (ItemStatus::Queued, None),
+                    _ if stats.finished => (ItemStatus::Completed, None),
+                    TorrentStatsState::Paused => (ItemStatus::Paused, None),
+                    TorrentStatsState::Live => (ItemStatus::Downloading, None),
+                };
+                let output_path = if on_demand {
+                    Some(format!("{}{}", super::STREAM_PREFIX, hex(handle)))
+                } else {
+                    (!name.is_empty()).then(|| output.join(&name).display().to_string())
+                };
+                out.borrow_mut().push(DownloadItem {
+                    id: hex(handle),
+                    title: name,
+                    category: category.to_string(),
+                    status,
+                    total_bytes: Some(stats.total_bytes),
+                    remaining_bytes: Some(stats.total_bytes.saturating_sub(stats.progress_bytes)),
+                    eta: None,
+                    output_path,
+                    message,
+                    seeding: !on_demand
+                        && stats.finished
+                        && matches!(stats.state, TorrentStatsState::Live),
+                });
+            }
+        });
+        out.into_inner()
+    }
+
+    /// Removes a torrent, and its files when `delete_files`.
+    pub async fn remove(&self, hash: &str, delete_files: bool) -> Result<(), Error> {
+        let Some(handle) = self.handle(hash) else {
+            return Ok(());
+        };
+        self.session
+            .delete(handle.id().into(), delete_files)
+            .await
+            .map_err(err)
+    }
+
+    /// A seekable reader over one file, fetching pieces as it is read.
+    pub async fn open_file(
+        &self,
+        hash: &str,
+        index: usize,
+    ) -> Result<std::pin::Pin<Box<dyn crate::storage::stream::Stream>>, Error> {
+        let handle = self
+            .handle(hash)
+            .ok_or_else(|| err(format!("no torrent {hash}")))?;
+        let stream = handle.stream(index).await.map_err(err)?;
+        Ok(Box::pin(stream))
+    }
+
+    /// The engine's folder.
+    pub fn folder(&self) -> &Path {
+        &self.options.folder
+    }
+}
+
+/// The `torrent` download client: the built-in engine. With
+/// [`Connection::on_demand`] it streams instead of downloading.
+pub struct BuiltinTorrent {
+    connection: Connection,
+}
+
+impl BuiltinTorrent {
+    /// An adapter over the process's engine.
+    pub fn new(connection: Connection) -> BuiltinTorrent {
+        BuiltinTorrent { connection }
+    }
+
+    async fn engine(&self) -> Result<Arc<TorrentEngine>, Error> {
+        engine().await
+    }
+
+    fn on_demand(&self) -> bool {
+        self.connection.on_demand
+    }
+}
+
+#[async_trait]
+impl DownloadClient for BuiltinTorrent {
+    fn kind(&self) -> ClientKind {
+        ClientKind::BuiltinTorrent
+    }
+
+    async fn test(&self) -> Result<ClientStatus, Error> {
+        let engine = self.engine().await?;
+        Ok(ClientStatus {
+            version: "librqbit 9".into(),
+            output_dirs: vec![engine
+                .category_folder(self.connection.category())
+                .display()
+                .to_string()],
+        })
+    }
+
+    async fn add(&self, grab: &Grab) -> Result<String, Error> {
+        let engine = self.engine().await?;
+        let hash = engine
+            .add(&grab.source, self.connection.category(), self.on_demand())
+            .await?;
+        // A magnet link names its hash; trust the engine's otherwise.
+        Ok(match &grab.source {
+            GrabSource::Magnet(m) => info_hash_of_magnet(m).unwrap_or(hash),
+            _ => hash,
+        })
+    }
+
+    async fn items(&self) -> Result<Vec<DownloadItem>, Error> {
+        Ok(self.engine().await?.items(self.connection.category()))
+    }
+
+    async fn remove(&self, id: &str, delete_data: bool) -> Result<(), Error> {
+        // An on-demand torrent backs library files: it stays.
+        if self.on_demand() {
+            return Ok(());
+        }
+        self.engine().await?.remove(id, delete_data).await
+    }
+}

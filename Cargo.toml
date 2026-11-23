@@ -66,6 +66,7 @@ chrono = "0.4.45"
 iana-time-zone = "0.1.65"
 roxmltree = "0.21.2"
 sha1 = "0.10"
+librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }

@@ -758,6 +758,21 @@ impl App {
             database.clone(),
             Arc::clone(&store),
         ));
+        // The built-in torrent engine starts on first use; on-demand files
+        // read through it.
+        crate::download::engine_torrent::configure(
+            crate::download::engine_torrent::EngineOptions {
+                folder: std::path::Path::new(&cfg.data_dir).join("torrents"),
+                listen_port: Some(0),
+                dht: true,
+                trackers: true,
+                persistence: true,
+                initial_peers: Vec::new(),
+            },
+        );
+        crate::storage::stream::install(Arc::new(crate::acquisition::streams::EngineOpener::new(
+            tokio::runtime::Handle::current(),
+        )));
         let poll_token = CancellationToken::new();
         let poll_handle = {
             use crate::acquisition::{blocklist, grab, import, poll};
@@ -767,7 +782,8 @@ impl App {
                 crate::admin::naming::store::Store::new(database.clone()),
                 crate::admin::quality::store::Store::new(database.clone()),
                 Some(Arc::clone(&scans) as Arc<dyn import::ScanTrigger>),
-            );
+            )
+            .with_streams(Arc::new(crate::acquisition::streams::EngineStreams));
             Arc::new(
                 poll::Poller::new(
                     grab::GrabStore::new(database.clone()),

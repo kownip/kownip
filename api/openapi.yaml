@@ -8539,8 +8539,10 @@ components:
       type: object
       description: |
         A download client to add, replace or test. Unknown fields are refused.
-        A blackhole needs `watch_folder` and `completed_folder` and no host;
-        every other kind needs `host`.
+        A blackhole needs `watch_folder` and `completed_folder` and no host.
+        `torrent` is moss's own torrent engine: no host; with `on_demand`
+        it streams files into the library instead of downloading them.
+        Every other kind needs `host`.
       required: [name, kind]
       additionalProperties: false
       properties:
@@ -8550,7 +8552,7 @@ components:
         name: { type: string, maxLength: 100, description: Unique, ignoring case. }
         kind:
           type: string
-          enum: [sabnzbd, nzbget, qbittorrent, transmission, deluge, usenet_blackhole, torrent_blackhole]
+          enum: [sabnzbd, nzbget, qbittorrent, transmission, deluge, usenet_blackhole, torrent_blackhole, torrent]
         host: { type: string, maxLength: 253, description: A host name or address; no scheme or path. }
         port:
           type: integer
@@ -8574,17 +8576,24 @@ components:
         remove_failed: { type: boolean, default: true }
         watch_folder: { type: string, maxLength: 1000, description: Blackholes; absolute. moss writes the .nzb or .torrent here. }
         completed_folder: { type: string, maxLength: 1000, description: Blackholes; absolute. Finished downloads appear here. }
+        on_demand:
+          type: boolean
+          default: false
+          description: |
+            `torrent` only. Grabs are not downloaded: once a torrent's files are
+            known, a marker file per video goes into the library and its bytes
+            are fetched as they are played.
     DownloadClient:
       type: object
       required: [id, name, kind, protocol, host, port, use_tls, url_base, username, secret_set,
                  category, priority, enabled, remove_completed, remove_failed, watch_folder,
-                 completed_folder, created_at, updated_at]
+                 completed_folder, on_demand, created_at, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
         kind:
           type: string
-          enum: [sabnzbd, nzbget, qbittorrent, transmission, deluge, usenet_blackhole, torrent_blackhole]
+          enum: [sabnzbd, nzbget, qbittorrent, transmission, deluge, usenet_blackhole, torrent_blackhole, torrent]
         protocol: { type: string, enum: [usenet, torrent] }
         host: { type: string }
         port: { type: integer }
@@ -8599,6 +8608,7 @@ components:
         remove_failed: { type: boolean }
         watch_folder: { type: string }
         completed_folder: { type: string }
+        on_demand: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     DownloadClientTestResult:

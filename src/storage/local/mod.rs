@@ -11,6 +11,8 @@ mod version;
 pub use locator::{DbLocator, LocatorError, POOL_SIZE};
 
 #[cfg(test)]
+mod stream_tests;
+#[cfg(test)]
 mod tests;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,6 +67,8 @@ impl Locator for Fixed {
 #[derive(Clone)]
 pub struct Source {
     locator: Arc<dyn Locator>,
+    /// Opens on-demand files; `None` uses the process's opener.
+    opener: Option<Arc<dyn super::stream::Opener>>,
 }
 
 impl std::fmt::Debug for Source {
@@ -75,7 +79,18 @@ impl std::fmt::Debug for Source {
 
 /// A source over `locator`, as Go's `local.New`.
 pub fn new(locator: Arc<dyn Locator>) -> Source {
-    Source { locator }
+    Source {
+        locator,
+        opener: None,
+    }
+}
+
+impl Source {
+    /// Opens on-demand files with `opener` instead of the process's one.
+    pub fn with_opener(mut self, opener: Arc<dyn super::stream::Opener>) -> Source {
+        self.opener = Some(opener);
+        self
+    }
 }
 
 impl vod::source::Source for Source {
@@ -114,6 +129,9 @@ impl vod::source::Source for Source {
         if !meta.is_file() {
             return Err(not_found(format!("local: {id:?} is not a regular file")));
         }
+        if super::stream::is_marker(&rel) {
+            return open_marker(&path, &meta, id, self.opener.clone());
+        }
         let version = version::version(&meta);
         Ok(Box::new(File {
             file,
@@ -132,6 +150,105 @@ fn not_found(message: String) -> Error {
         format!("{message}: {}", ERR_NOT_FOUND.message()),
         &ERR_NOT_FOUND,
     )
+}
+
+/// Opens an on-demand file: reads the marker and asks the engine for a
+/// reader (see [`super::stream`]).
+fn open_marker(
+    path: &std::path::Path,
+    meta: &std::fs::Metadata,
+    id: String,
+    opener: Option<Arc<dyn super::stream::Opener>>,
+) -> Result<Box<dyn vod::source::File>> {
+    let fail = |message: String| Error::new_bytes(format!("stream {id:?}: {message}"));
+    let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
+    let marker: super::stream::Marker =
+        serde_json::from_str(&text).map_err(|e| fail(format!("bad marker: {e}")))?;
+    let opener = opener
+        .or_else(super::stream::opener)
+        .ok_or_else(|| fail("no engine is running".into()))?;
+    let (stream, runtime) = opener.open(&marker).map_err(fail)?;
+    let size = marker.size();
+    Ok(Box::new(StreamedFile {
+        reader: super::stream::BlockingReader::new(stream, runtime, size),
+        mod_time: mtime(meta),
+        version: marker.version(),
+        closed: AtomicBool::new(false),
+        id,
+    }))
+}
+
+/// An on-demand file: bytes come from a download engine as they are read.
+pub struct StreamedFile {
+    reader: super::stream::BlockingReader,
+    mod_time: Time,
+    version: String,
+    closed: AtomicBool,
+    id: String,
+}
+
+impl vod::source::File for StreamedFile {
+    /// As [`File::read_at`]: a short read reports EOF; a stalled download
+    /// reports an error after the read timeout.
+    fn read_at(&self, buf: &mut [u8], off: i64) -> (usize, Option<Error>) {
+        if self.closed.load(Ordering::SeqCst) {
+            return (
+                0,
+                Some(Error::wrap(
+                    format!("read {}: file already closed", self.id),
+                    &vod::error::ERR_CLOSED,
+                )),
+            );
+        }
+        if off < 0 {
+            return (
+                0,
+                Some(Error::new_bytes(format!(
+                    "read {}: invalid offset",
+                    self.id
+                ))),
+            );
+        }
+        match self.reader.read_at(buf, off as u64) {
+            Ok(n) if n == buf.len() => (n, None),
+            Ok(n) => (
+                n,
+                Some(Error::wrap(
+                    format!("read {}: unexpected EOF", self.id),
+                    &vod::error::EOF,
+                )),
+            ),
+            Err(e) => (
+                0,
+                Some(Error::wrap(
+                    format!("read {}: {}", self.id, e),
+                    &Error::from_io(&e),
+                )),
+            ),
+        }
+    }
+
+    fn close(&self) -> Result<()> {
+        if self.closed.swap(true, Ordering::SeqCst) {
+            return Err(Error::wrap(
+                format!("close {}: file already closed", self.id),
+                &vod::error::ERR_CLOSED,
+            ));
+        }
+        Ok(())
+    }
+
+    fn size(&self) -> i64 {
+        self.reader.size() as i64
+    }
+
+    fn mod_time(&self) -> Time {
+        self.mod_time
+    }
+
+    fn version(&self) -> String {
+        self.version.clone()
+    }
 }
 
 /// One opened media item.
