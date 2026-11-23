@@ -99,7 +99,7 @@ test('the open tab is kept in the address, so a refresh stays on it', () => {
 
 test('the side rail names are in Title Case', () => {
   renderAt('/preferences/appearance')
-  for (const name of ['Appearance', 'General', 'Player', 'Shortcuts and Pins', 'Security']) {
+  for (const name of ['Appearance', 'General', 'Player', 'Shortcuts and Pins', 'Sign-in & security']) {
     expect(screen.getAllByRole('link', { name }).length).toBeGreaterThan(0)
   }
 })

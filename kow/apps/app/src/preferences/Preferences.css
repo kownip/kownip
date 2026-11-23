@@ -114,3 +114,11 @@
 .pf-tip-preview:active { scale: .94; }
 @media (prefers-reduced-motion: reduce) { .pf-tip-preview { transition: none; } .pf-tip-preview:active { scale: 1; } }
 .pf-tip-preview svg { width: var(--icon); height: var(--icon); }
+.pf-app { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pf-app > div:not(.pf-row-actions) { display: grid; gap: 2px; min-width: 0; }
+.pf-app .pf-hint { margin: 0; }
+.pf-row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pf-rename { display: grid; gap: 8px; flex: 1; min-width: 0; }
+.pf-password-off { margin-top: 12px; justify-items: start; }
+.pf-apps + .pf-form, .pf-error + .pf-form, .pf-list + .pf-error { margin-top: 12px; }
+@media (max-width: 480px) { .pf-app { flex-wrap: wrap; } }

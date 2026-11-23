@@ -125,3 +125,13 @@ export function useUpdateUser() {
     onSettled: () => invalidate(client),
   })
 }
+
+export type LoginCode = components['schemas']['LoginCode']
+
+/** A one-time sign-in code for `id`. It is shown once; creating one cancels the user's earlier unused codes. */
+export const createLoginCode = (id: string, ttl_minutes: number) =>
+  request<LoginCode>(`${ADMIN}/users/${id}/login-codes`, { method: 'POST', body: { ttl_minutes } })
+
+/** The link to hand over. The portal and the app share one page and one hash router, so the link keeps this page's
+    address, whatever folder it is served from, and changes only the route. */
+export const loginLink = (code: string) => `${window.location.origin}${window.location.pathname}#/login/code/${encodeURIComponent(code)}`

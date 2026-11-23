@@ -39,7 +39,9 @@ export interface paths {
          *     then shows `kownip`. `version` is the kownip build and `spec_version` the
          *     version of this spec the server serves. Read-only: it says nothing
          *     about libraries, users or the admin dashboard. It needs no credentials,
-         *     signed in or not.
+         *     signed in or not. `passkeys` and `oidc_provider` say which sign-in features
+         *     the public URL (`KOWNIP_SERVER_PUBLIC_URL`) allows, so a client can hide
+         *     what it cannot use.
          */
         get: operations["getServerInfo"];
         put?: never;
@@ -3300,10 +3302,175 @@ export interface paths {
          *     counts toward the same limiter as `login` (429 `too_many_attempts`).
          */
         post: operations["changePassword"];
+        /**
+         * Remove your own password
+         * @description Leaves passkeys as the only way to sign in. Answers 409
+         *     `last_sign_in_method` when the account has no passkey, because it
+         *     would have no way to sign in.
+         */
+        delete: operations["removeMyPassword"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/passkeys/register/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start registering a passkey
+         * @description Returns the WebAuthn creation options for the caller. Pass them to
+         *     `navigator.credentials.create()` and send the result to
+         *     `finishPasskeyRegistration`.
+         */
+        post: operations["startPasskeyRegistration"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/passkeys/register/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish registering a passkey
+         * @description Verifies the authenticator response of a ceremony the caller started
+         *     and stores the passkey under `name`. A ceremony is single use. A bad
+         *     or expired ceremony, or a rejected response, answers 400
+         *     `passkey_rejected`. A name of 0 or over 64 characters answers 400
+         *     `invalid_passkey_name`.
+         */
+        post: operations["finishPasskeyRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/passkey/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a passkey sign-in
+         * @description Sign-in uses discoverable credentials only: there is no username, the
+         *     authenticator picks the account. Pass `options` to
+         *     `navigator.credentials.get()` and send the result to
+         *     `finishPasskeySignIn`. Answers 429 `too_many_attempts` while too many
+         *     sign-ins are in progress.
+         */
+        post: operations["startPasskeySignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/passkey/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish a passkey sign-in
+         * @description Returns a session token and sets the `moss_session` cookie, exactly
+         *     as `login` does. Every failure, including an unknown or expired
+         *     ceremony, an unknown passkey and a disabled account, answers the same
+         *     401 `invalid_credentials`.
+         */
+        post: operations["finishPasskeySignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/login-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign in with a one-time login code
+         * @description Returns a session token and sets the `moss_session` cookie, exactly
+         *     as `login` does. A code works once. Every failure, including an
+         *     unknown, used or expired code and a disabled account, answers the
+         *     same 401 `invalid_login_code`.
+         */
+        post: operations["redeemLoginCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/passkeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your passkeys
+         * @description Oldest first. `has_password` says whether you can still sign in with a password.
+         */
+        get: operations["listMyPasskeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/passkeys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete one of your passkeys
+         * @description Answers 409 `last_sign_in_method` when it is the only passkey and the
+         *     account has no password, because the account would have no way to
+         *     sign in.
+         */
+        delete: operations["deleteMyPasskey"];
+        options?: never;
+        head?: never;
+        /** Rename one of your passkeys */
+        patch: operations["renameMyPasskey"];
         trace?: never;
     };
     "/api/v1/admin/users": {
@@ -3361,7 +3528,11 @@ export interface paths {
         post?: never;
         /**
          * Delete a role
-         * @description Also removes its memberships and library grants.
+         * @description Also removes its memberships and library grants. Answers 409
+         *     `role_restricts_client` when the role is the only role an OpenID
+         *     Connect app lets sign in: deleting it would open the app to every user,
+         *     so remove the role from the app first. Members who only used an app
+         *     through this role lose that app's refresh tokens.
          */
         delete: operations["deleteRole"];
         options?: never;
@@ -3440,6 +3611,709 @@ export interface paths {
          *     included) answers 409 `last_admin`.
          */
         patch: operations["updateUser"];
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/passkeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a user's passkeys
+         * @description Oldest first. An unknown user answers 404 `not_found`.
+         */
+        get: operations["listUserPasskeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/passkeys/{passkey_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a user's passkey
+         * @description Has no last-sign-in-method check: an administrator can still set a
+         *     password for the user afterwards. An unknown user or passkey answers
+         *     404 `not_found`.
+         */
+        delete: operations["deleteUserPasskey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/login-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a one-time login code for a user
+         * @description For example so a new user can sign in once and add a passkey. The
+         *     body is optional; without it the code lives 60 minutes. Creating a
+         *     code cancels the user's earlier unused codes. An unknown user answers
+         *     404 `not_found`; a `ttl_minutes` outside 1 to 10080 answers 400
+         *     `invalid_ttl`.
+         */
+        post: operations["createLoginCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/.well-known/openid-configuration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * OpenID Connect discovery document
+         * @description The provider metadata of OpenID Connect Discovery 1.0. Main fields:
+         *     `issuer`, `authorization_endpoint`, `token_endpoint`,
+         *     `userinfo_endpoint`, `jwks_uri`, `end_session_endpoint`,
+         *     `revocation_endpoint`, `introspection_endpoint`, and the supported
+         *     response types, grant types, scopes, claims, signing algorithms and
+         *     PKCE methods. Answers 404 `not_found` when the server is not an
+         *     OpenID Connect provider.
+         */
+        get: operations["getOpenIDConfiguration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/.well-known/oauth-authorization-server": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * OAuth 2.0 authorization server metadata
+         * @description The same document as `getOpenIDConfiguration`, at the RFC 8414 path.
+         */
+        get: operations["getOAuthAuthorizationServer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/.well-known/jwks.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The public keys that verify tokens
+         * @description The active signing key and every retired key that can still have unexpired tokens. Answers 404 `not_found` when the server is not an OpenID Connect provider.
+         */
+        get: operations["getJWKS"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oidc/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Start an OpenID Connect sign-in
+         * @description The authorization endpoint of the authorization code flow. An app sends
+         *     the user's browser here. Not a JSON endpoint: every answer is a redirect
+         *     (or, for `response_mode=form_post`, a small HTML page that POSTs the
+         *     answer to the app) and carries `Cache-Control: no-store`.
+         *
+         *     Parameters: `client_id` and `redirect_uri` (required), `response_type`
+         *     (must be `code`), `scope` (must include `openid`; the known scopes are
+         *     `openid`, `profile`, `email` and `groups`, others are dropped), `state`
+         *     and `nonce` (at most 512 bytes each), `code_challenge` with
+         *     `code_challenge_method=S256` (43 to 128 characters of `A-Z a-z 0-9 - . _ ~`;
+         *     required when the client requires PKCE; `plain` is refused),
+         *     `response_mode` (`query` or `form_post`, default `query`), `prompt`
+         *     (`none`, `login`, `consent`, `select_account`; `none` cannot be combined,
+         *     `select_account` acts like `login`) and `max_age` (seconds). `request`
+         *     and `request_uri` are not supported. A parameter given more than once is
+         *     refused.
+         *
+         *     Errors that are NOT redirected to the app, because its redirect URI is
+         *     not trusted: a missing `client_id` or `redirect_uri`, an unknown client,
+         *     a `redirect_uri` that is not one of the client's, byte for byte, and a
+         *     repeated parameter. The browser goes to
+         *     `<issuer>/app/#/authorize-error?error=invalid_request&error_description=...`.
+         *
+         *     Every other error goes to the app as `error`, `error_description`,
+         *     `state` and `iss` (RFC 9207): `request_not_supported`,
+         *     `request_uri_not_supported`, `unsupported_response_type`,
+         *     `invalid_request`, `invalid_scope`, `access_denied` (the user is not
+         *     allowed to use the client), `login_required` and `consent_required`
+         *     (only with `prompt=none`).
+         *
+         *     When the request is valid and the browser carries a session (cookie or
+         *     bearer token) of an allowed user who has consented (or the client skips
+         *     consent), and no fresh sign-in is asked for, the browser goes straight
+         *     to the app with `code`, `state` and `iss`. Otherwise the server stores an
+         *     interaction and redirects to `<issuer>/app/#/authorize/<interaction id>`.
+         *     The web app signs the user in if needed, shows the consent, and calls
+         *     `getOIDCInteraction` and `completeOIDCInteraction`. An interaction lives
+         *     10 minutes and works once. A code lives 5 minutes. Answers 404
+         *     `not_found` when the server is not an OpenID Connect provider.
+         */
+        get: operations["authorizeGet"];
+        put?: never;
+        /**
+         * Start an OpenID Connect sign-in (form body)
+         * @description The same as `authorizeGet`, with the parameters in an `application/x-www-form-urlencoded` body.
+         */
+        post: operations["authorizePost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oidc/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exchange an authorization code or a refresh token for tokens
+         * @description The token endpoint (RFC 6749 4.1.3 and 6). The body is
+         *     `application/x-www-form-urlencoded`; a parameter given more than once is
+         *     refused (`invalid_request`). `grant_type` is `authorization_code` or
+         *     `refresh_token`; any other value is `unsupported_grant_type`.
+         *
+         *     `security` is empty because the client authenticates itself here, not
+         *     with a user token. A confidential client sends its secret either as
+         *     `Authorization: Basic base64(client_id:client_secret)` (each half
+         *     form-urlencoded first) or as `client_id` and `client_secret` in the
+         *     body, never both (`invalid_request`). A public client sends `client_id`
+         *     only and must NOT send a secret. A Basic `client_id` must equal a body
+         *     `client_id`. An unknown client, a wrong or missing secret, or a secret
+         *     sent by a public client is `invalid_client` (401, with
+         *     `WWW-Authenticate: Basic realm="kownip"` when Basic was used).
+         *
+         *     `code` and `redirect_uri` (the same as in the authorize request) are
+         *     required. `code_verifier` is required when the authorize request had a
+         *     `code_challenge`, and refused when it had none. A code works once and for
+         *     5 minutes; a wrong, used, expired or other client's code, a wrong
+         *     redirect URI or verifier, and a user who is disabled or no longer
+         *     allowed are all `invalid_grant`. Errors are JSON `error` and
+         *     `error_description` with status 400, except `invalid_client` (401). Every
+         *     answer carries `Cache-Control: no-store` and `Pragma: no-cache`. Answers
+         *     404 `not_found` when the server is not an OpenID Connect provider.
+         *
+         *     The access token is a JWT (RFC 9068, header `typ` `at+jwt`) that works
+         *     for the client's `access_token_ttl_s`. The ID token works for 1 hour and
+         *     carries `nonce` (when the request had one), `auth_time` and `at_hash`.
+         *     The code grant also returns a `refresh_token`.
+         *
+         *     The `refresh_token` grant needs `refresh_token` and may send `scope`,
+         *     which must be within the scope the user granted (else `invalid_scope`;
+         *     the stored grant keeps its full scope). Every use rotates the token: the
+         *     answer holds a new `refresh_token` and the lifetime restarts
+         *     (`refresh_token_ttl_s`). The old token still works for 30 seconds, so a
+         *     retried request does not fail. Presenting it later is reuse, and revokes
+         *     every token that descends from the same sign-in. A used authorization
+         *     code revokes the tokens it issued in the same way. An unknown, expired,
+         *     revoked or other client's token, and a user who is disabled or no longer
+         *     allowed (which also revokes the family), are `invalid_grant`. The ID
+         *     token of a refresh carries no `nonce`; `auth_time` is the original sign-in.
+         */
+        post: operations["oidcToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oidc/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a token
+         * @description Token revocation (RFC 7009). The body and client authentication are as
+         *     for `oidcToken` (a public client sends `client_id` only). `token`
+         *     (required) is a refresh token or an access token issued to the calling
+         *     client; revoking either revokes every token of the same sign-in, so the
+         *     access tokens stop working at userinfo and introspection too.
+         *     `token_type_hint` (`refresh_token` or `access_token`) only changes which
+         *     kind is tried first; other values are ignored. A token that is unknown,
+         *     expired, garbage or another client's is not an error: the answer is 200
+         *     with an empty body whatever the token was. Every answer carries
+         *     `Cache-Control: no-store`. Answers 404 `not_found` when the server is not
+         *     an OpenID Connect provider.
+         */
+        post: operations["oidcRevoke"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oidc/introspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Introspect a token
+         * @description Token introspection (RFC 7662), for confidential clients only: a public
+         *     client gets 401 `invalid_client`. The body and client authentication are
+         *     as for `oidcToken`; `token` is required and `token_type_hint` as for
+         *     `oidcRevoke`. Only tokens issued to the calling client are reported;
+         *     every other token, and every token that is expired, revoked, rotated
+         *     away, or of a user who is gone, disabled or no longer allowed, is
+         *     `{"active": false}`. An active token carries `token_type`
+         *     (`refresh_token` or `Bearer`), `client_id`, `sub`, `scope`, `exp`, `iat`
+         *     (seconds), `iss` and, for an access token, `aud`. Every answer carries
+         *     `Cache-Control: no-store`. Answers 404 `not_found` when the server is not
+         *     an OpenID Connect provider.
+         */
+        post: operations["oidcIntrospect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oidc/end-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sign the user out of kownip (RP-Initiated Logout)
+         * @description RP-Initiated Logout 1.0. An app sends the user's browser here. Not a
+         *     JSON endpoint: every answer is a 303 redirect with `Cache-Control:
+         *     no-store`. Parameters (query on GET, form body on POST): `id_token_hint`,
+         *     `client_id`, `post_logout_redirect_uri` and `state`; `logout_hint` and
+         *     `ui_locales` are ignored.
+         *
+         *     An `id_token_hint` that kownip signed counts even when it has expired;
+         *     an invalid one counts as absent. The client is the hint's audience or
+         *     `client_id`; when both are given they must agree. A
+         *     `post_logout_redirect_uri` is honoured only when the client is known and
+         *     the URI is one of its registered post-logout redirect URIs, byte for
+         *     byte. Otherwise the browser goes to the web app's
+         *     `/app/#/authorize-error` page (with `during=logout`), never to the URI. The destination is the
+         *     URI with `state` added, or the web app's `/app/#/signed-out` page.
+         *
+         *     With no session the browser goes to the destination. With a session and
+         *     an `id_token_hint` for that same user the session ends (and its cookie
+         *     is cleared) and the browser goes to the destination. With a session and
+         *     no valid hint, or a hint for another user, the browser goes to the web
+         *     app's `/app/#/logout/{id}` page, which asks the user (see
+         *     `getOIDCLogout` and `completeOIDCLogout`). Answers 404 `not_found` when
+         *     the server is not an OpenID Connect provider.
+         */
+        get: operations["oidcEndSessionGet"];
+        put?: never;
+        /**
+         * Sign the user out of kownip (RP-Initiated Logout, POST)
+         * @description RP-Initiated Logout 1.0. An app sends the user's browser here. Not a
+         *     JSON endpoint: every answer is a 303 redirect with `Cache-Control:
+         *     no-store`. Parameters (query on GET, form body on POST): `id_token_hint`,
+         *     `client_id`, `post_logout_redirect_uri` and `state`; `logout_hint` and
+         *     `ui_locales` are ignored.
+         *
+         *     An `id_token_hint` that kownip signed counts even when it has expired;
+         *     an invalid one counts as absent. The client is the hint's audience or
+         *     `client_id`; when both are given they must agree. A
+         *     `post_logout_redirect_uri` is honoured only when the client is known and
+         *     the URI is one of its registered post-logout redirect URIs, byte for
+         *     byte. Otherwise the browser goes to the web app's
+         *     `/app/#/authorize-error` page (with `during=logout`), never to the URI. The destination is the
+         *     URI with `state` added, or the web app's `/app/#/signed-out` page.
+         *
+         *     With no session the browser goes to the destination. With a session and
+         *     an `id_token_hint` for that same user the session ends (and its cookie
+         *     is cleared) and the browser goes to the destination. With a session and
+         *     no valid hint, or a hint for another user, the browser goes to the web
+         *     app's `/app/#/logout/{id}` page, which asks the user (see
+         *     `getOIDCLogout` and `completeOIDCLogout`). Answers 404 `not_found` when
+         *     the server is not an OpenID Connect provider.
+         */
+        post: operations["oidcEndSessionPost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/oidc/userinfo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The signed-in user's claims
+         * @description The claims the access token's scopes release (`sub` always; `profile`,
+         *     `email` and `groups` as granted). Send the access token from `oidcToken`
+         *     as `Authorization: Bearer <token>`, which is not a moss session token,
+         *     so `security` is empty. The token must be a current access token of this
+         *     issuer; the client must still exist and the user must still exist, be
+         *     enabled and be allowed to use the client. Every failure is 401 with
+         *     `WWW-Authenticate: Bearer error="invalid_token"` (just `Bearer` when no
+         *     token was sent) and `{"error":"invalid_token"}`. Answers 404 `not_found`
+         *     when the server is not an OpenID Connect provider.
+         */
+        get: operations["oidcUserinfoGet"];
+        put?: never;
+        /**
+         * The signed-in user's claims (POST)
+         * @description The same as `oidcUserinfoGet`. The token may also be sent as
+         *     `access_token` in an `application/x-www-form-urlencoded` body (RFC 6750
+         *     2.2); sending it in both places is `invalid_request`.
+         */
+        post: operations["oidcUserinfoPost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oidc/interactions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a pending OpenID Connect sign-in
+         * @description What the web app shows for an interaction made by `authorizeGet`. No sign-in
+         *     is needed. When the request carries a valid session, `consent_required`
+         *     is computed for that user; otherwise it is true unless the client skips
+         *     consent. Answers 404 `not_found` (resource `oidc_interaction`) when the
+         *     interaction is unknown, used or expired, and 404 `not_found` (resource
+         *     `oidc`) when the server is not an OpenID Connect provider.
+         */
+        get: operations["getOIDCInteraction"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oidc/interactions/{id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or decline a pending OpenID Connect sign-in
+         * @description Finishes the interaction for the signed-in user. The interaction works
+         *     once. With `approve` true the server stores the consent (unless the
+         *     client skips it) and issues an authorization code; with `approve` false,
+         *     or when the user may not use the client, the answer carries
+         *     `access_denied`. The web app then sends the browser to `redirect_to`
+         *     (`response_mode` `query`) or POSTs `params` to it (`form_post`).
+         *     Answers 409 `reauthentication_required` when the app asked for a fresh
+         *     sign-in and the session is older than the request; the interaction is
+         *     kept, so sign in again and retry. Answers 404 `not_found` when the
+         *     interaction is unknown, used or expired.
+         */
+        post: operations["completeOIDCInteraction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oidc/logouts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a pending sign-out request
+         * @description What the web app shows when an app asked to sign the user out without
+         *     proving who it means (see `oidcEndSessionGet`). Answers 404 `not_found`
+         *     (resource `oidc_logout`) when the request is unknown, expired (10
+         *     minutes), used, or started by another user, and 404 `not_found`
+         *     (resource `oidc`) when the server is not an OpenID Connect provider.
+         */
+        get: operations["getOIDCLogout"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oidc/logouts/{id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm or cancel a pending sign-out request
+         * @description Answers a request read with `getOIDCLogout`. The request works once and
+         *     the same 404 rules apply. With `confirm` true the caller's session ends
+         *     and its cookie is cleared, and `redirect_to` is the app's destination.
+         *     With `confirm` false the session stays and `redirect_to` is the web app.
+         */
+        post: operations["completeOIDCLogout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/oidc/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the apps you signed in to
+         * @description Apps the caller has agreed to share data with, or holds a live refresh
+         *     token for, ordered by name. For an app that skips the consent screen the
+         *     times come from the caller's live tokens. Answers 404 `not_found`
+         *     (resource `oidc`) when the server is not an OpenID Connect provider.
+         */
+        get: operations["listMyOIDCApps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/oidc/apps/{client_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect an app
+         * @description Deletes the caller's consent for the app, revokes their refresh tokens
+         *     for it and deletes their unused authorization codes for it. Answers 404
+         *     `not_found` (resource `oidc_app`) when there was neither a consent nor a
+         *     live token.
+         */
+        delete: operations["deleteMyOIDCApp"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/oidc/keys/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate the OIDC signing key
+         * @description Creates a new signing key and retires the current one. The retired key
+         *     stays in the JWKS for 25 hours. Answers 409 `oidc_unavailable` when
+         *     the server is not an OpenID Connect provider.
+         */
+        post: operations["rotateOIDCSigningKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/oidc/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List OIDC clients
+         * @description Apps that sign in through this server, ordered by name.
+         */
+        get: operations["listOIDCClients"];
+        put?: never;
+        /**
+         * Register an OIDC client
+         * @description Registers an app that signs in through this server. A confidential client
+         *     (`is_public` false) gets its first secret, returned once in `secret` and never
+         *     again; a public client gets none (`secret` is null). Redirect URIs must be
+         *     https, http on localhost or a loopback address, a reverse-domain scheme for a
+         *     native app (such as `com.example.app:/callback`), or any http only when
+         *     `allow_http_redirects` is on. They are compared exactly. A public client
+         *     always requires PKCE. Empty `role_ids` means every user may sign in.
+         */
+        post: operations["createOIDCClient"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/oidc/clients/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An OIDC client */
+        get: operations["getOIDCClient"];
+        /**
+         * Replace an OIDC client
+         * @description Replaces every field. Changing a client to public deletes its secrets.
+         */
+        put: operations["replaceOIDCClient"];
+        post?: never;
+        /**
+         * Delete an OIDC client
+         * @description Deletes the client and its secrets.
+         */
+        delete: operations["deleteOIDCClient"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/oidc/clients/{id}/secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the secrets of a client
+         * @description Never returns a secret itself, only its first characters (`prefix`).
+         */
+        get: operations["listOIDCClientSecrets"];
+        put?: never;
+        /**
+         * Add a secret to a client
+         * @description The secret is shown once in this response and cannot be read again. A client keeps at most 20 secrets (409 `too_many_secrets`); a public client has none (409 `client_is_public`).
+         */
+        post: operations["createOIDCClientSecret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/oidc/clients/{id}/secrets/{secret_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a client secret */
+        delete: operations["deleteOIDCClientSecret"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/oidc/clients/{id}/preview/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview the claims a user would release to a client
+         * @description Shows what the client would receive if the user signed in with the scopes
+         *     `openid profile email groups`. `allowed` is false when the user is disabled or
+         *     the client lists roles and the user holds none of them. The tokens are a
+         *     preview: they carry no `exp` or `iat`, and `iss` is null when this server is not
+         *     an OpenID Connect provider.
+         */
+        get: operations["previewOIDCClaims"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/video/{token}/{path}": {
@@ -3844,9 +4718,11 @@ export interface components {
          *     - `invalid_after` (400): The `after` value is not a non-negative integer.
          *     - `invalid_client` (400): A field of the client info is too long.
          *     - `invalid_client_name` (400): The client name is too long.
+         *     - `invalid_client_field` (400): A client field is invalid; the message names it.
          *     - `invalid_collection_id` (400): The collection filter is too long.
          *     - `invalid_cursor` (400): The pagination cursor is malformed.
          *     - `invalid_download_client` (400): The download client settings are invalid.
+         *     - `invalid_email` (400): The email address is not valid.
          *     - `invalid_format` (400): The custom format is invalid.
          *     - `invalid_genre` (400): The genre filter is too long.
          *     - `invalid_grab` (400): The release to grab is invalid.
@@ -3863,6 +4739,7 @@ export interface components {
          *     - `invalid_name` (400): The name is empty or too long.
          *     - `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.
          *     - `invalid_note` (400): The note is too long.
+         *     - `invalid_passkey_name` (400): The passkey name must be 1 to 64 characters.
          *     - `invalid_password` (400): The new password does not meet the rules.
          *     - `invalid_path` (400): The path is missing or invalid.
          *     - `invalid_path_mapping` (400): The remote path mapping is invalid.
@@ -3892,16 +4769,19 @@ export interface components {
          *     - `invalid_tag` (400): The tag filter is too long.
          *     - `invalid_time` (400): A time is not an RFC 3339 time, or a needed time window is missing.
          *     - `invalid_title` (400): The title is too long.
+         *     - `invalid_ttl` (400): ttl_minutes must be 1 to 10080.
          *     - `invalid_user` (400): A user field is invalid.
          *     - `invalid_username` (400): The username does not meet the rules.
          *     - `invalid_value` (400): A setting value is invalid.
          *     - `invalid_window` (400): The time window is not a positive duration.
          *     - `invalid_year` (400): The year is not a four-digit year.
          *     - `not_a_directory` (400): The path is not a directory.
+         *     - `passkey_rejected` (400): The authenticator response was not accepted.
          *     - `too_many_shortcuts` (400): The user keeps the most shortcuts allowed.
          *     - `unknown_format` (400): A score names a custom format that does not exist.
          *     - `unsafe_root` (400): Files are not deleted from the top of a disk.
          *     - `invalid_credentials` (401): The username or password is wrong.
+         *     - `invalid_login_code` (401): The login code is invalid, used or expired.
          *     - `unauthenticated` (401): No valid session was sent.
          *     - `files_not_writable` (403): The server cannot write to the library folder.
          *     - `forbidden` (403): The operation needs an administrator.
@@ -3917,11 +4797,14 @@ export interface components {
          *     - `unknown_preference` (404): No preference has that name.
          *     - `already_running` (409): The same job is already running.
          *     - `already_set_up` (409): An administrator already exists.
+         *     - `client_is_public` (409): A public client has no secrets.
          *     - `download_client_name_taken` (409): Another download client has that name.
+         *     - `email_taken` (409): Another user has this email address.
          *     - `format_name_taken` (409): Another custom format has that name.
          *     - `indexer_name_taken` (409): Another indexer has that name.
          *     - `job_inactive` (409): The task's job was canceled or failed.
          *     - `last_admin` (409): The change would leave no enabled administrator.
+         *     - `last_sign_in_method` (409): The change would leave the account with no way to sign in.
          *     - `library_busy` (409): A scan or metadata refresh holds the library.
          *     - `library_exists` (409): Another library uses this root path.
          *     - `no_download_client` (409): No enabled download client takes the release's protocol.
@@ -3931,10 +4814,16 @@ export interface components {
          *     - `not_paused` (409): The job is not paused.
          *     - `not_probed` (409): The file has not been probed.
          *     - `not_running` (409): The job is no longer active.
+         *     - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
+         *     - `passkey_exists` (409): The passkey is already registered.
+         *     - `passkeys_unavailable` (409): Passkeys need KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
          *     - `path_mapping_taken` (409): Another mapping has that host and remote folder.
          *     - `profile_name_taken` (409): Another profile has that name.
          *     - `request_state` (409): The request is not in a state that allows this.
          *     - `role_name_taken` (409): Another role has that name.
+         *     - `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.
+         *     - `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.
+         *     - `too_many_secrets` (409): The client keeps the most secrets allowed.
          *     - `username_taken` (409): Another user has that username.
          *     - `user_in_room` (409): The user is already in a Lounge Room.
          *     - `body_too_large` (413): The request body is too large.
@@ -3956,7 +4845,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "download_client_name_taken" | "format_name_taken" | "indexer_name_taken" | "job_inactive" | "last_admin" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -3981,10 +4870,162 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            /** @description The email address, or null. It goes into the `email` claim of OpenID Connect. */
+            email: string | null;
+            /** @description Whether an administrator marked the email verified. */
+            email_verified: boolean;
             /** Format: date-time */
             last_seen_at: string | null;
             role_ids: string[];
             library_ids: string[];
+        };
+        /**
+         * @description An app that signs in through this server. Redirect URIs are compared
+         *     exactly. A public client always requires PKCE and has no secrets. Empty
+         *     `role_ids` means every user may use the client.
+         */
+        OIDCClient: {
+            id: string;
+            name: string;
+            redirect_uris: string[];
+            post_logout_redirect_uris: string[];
+            is_public: boolean;
+            require_pkce: boolean;
+            skip_consent: boolean;
+            allow_http_redirects: boolean;
+            access_token_ttl_s: number;
+            refresh_token_ttl_s: number;
+            role_ids: string[];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /**
+         * @description The tokens of a successful token request. `id_token` is present when the
+         *     granted scope includes `openid`.
+         */
+        OIDCTokenResponse: {
+            /** @description A JWT access token (RFC 9068). */
+            access_token: string;
+            /** @enum {string} */
+            token_type: "Bearer";
+            /** @description The access token's lifetime in seconds. */
+            expires_in: number;
+            id_token?: string;
+            /** @description The granted scopes */
+            scope: string;
+            /** @description A refresh token. Every use returns a new one. */
+            refresh_token?: string;
+        };
+        /** @description The state of a token (RFC 7662). Only `active` is set for an inactive token. */
+        OIDCIntrospection: {
+            active: boolean;
+            /** @enum {string} */
+            token_type?: "refresh_token" | "Bearer";
+            client_id?: string;
+            sub?: string;
+            scope?: string;
+            /** @description Unix seconds. */
+            exp?: number;
+            /** @description Unix seconds. */
+            iat?: number;
+            iss?: string;
+            /** @description Only for an access token. */
+            aud?: string;
+        };
+        /** @description A sign-out an app asked for, waiting for the user's answer. */
+        OIDCLogout: {
+            /** @description The app that asked */
+            client_name: string | null;
+        };
+        OIDCLogoutResult: {
+            /** @description Where to send the browser. */
+            redirect_to: string;
+        };
+        /** @description An app the user has signed in to. */
+        OIDCApp: {
+            client_id: string;
+            name: string;
+            /** @description The scopes the app holds */
+            scope: string;
+            /** Format: date-time */
+            granted_at: string;
+            /** Format: date-time */
+            last_used_at: string;
+        };
+        /** @description An OAuth 2.0 error (RFC 6749 5.2). */
+        OIDCError: {
+            /** @enum {string} */
+            error: "invalid_request" | "invalid_client" | "invalid_grant" | "invalid_scope" | "unsupported_grant_type";
+            error_description: string;
+        };
+        /** @description A bearer token error (RFC 6750 3). */
+        OIDCUserinfoError: {
+            /** @enum {string} */
+            error: "invalid_token" | "invalid_request";
+        };
+        /** @description A pending sign-in an app asked for, waiting for the web app. */
+        OIDCInteraction: {
+            client_id: string;
+            client_name: string;
+            scopes: string[];
+            /** @description The app asked the user to sign in again. */
+            force_login: boolean;
+            /** @description The user must agree before the app gets a code. */
+            consent_required: boolean;
+        };
+        /** @description Where to send the browser after an interaction. */
+        OIDCInteractionResult: {
+            redirect_to: string;
+            /** @enum {string} */
+            response_mode: "query" | "form_post";
+            /** @description The answer's parameters. With `query` they are already in `redirect_to`; with `form_post` POST them to it. */
+            params: {
+                name: string;
+                value: string;
+            }[];
+        };
+        /**
+         * @description Every field of a client. Redirect URIs (and post-logout redirect URIs)
+         *     must each be at most 2048 bytes, with no fragment and no user info, and
+         *     one of: https; http on `localhost`, `*.localhost` or a loopback
+         *     address; a reverse-domain scheme for a native app such as
+         *     `com.example.app:/callback`; or http on any host when
+         *     `allow_http_redirects` is true. Up to 20 each, no duplicates, and at
+         *     least one redirect URI. They are matched exactly. `is_public` true
+         *     forces `require_pkce` true. Each role in `role_ids` must exist; empty
+         *     means every user.
+         */
+        OIDCClientInput: {
+            name: string;
+            redirect_uris: string[];
+            /** @default [] */
+            post_logout_redirect_uris: string[];
+            /** @default false */
+            is_public: boolean;
+            /** @default false */
+            require_pkce: boolean;
+            /** @default false */
+            skip_consent: boolean;
+            /** @default false */
+            allow_http_redirects: boolean;
+            /** @default 3600 */
+            access_token_ttl_s: number;
+            /** @default 2592000 */
+            refresh_token_ttl_s: number;
+            /** @default [] */
+            role_ids: string[];
+        };
+        /** @description A client secret as listed. The secret text is shown once, when it is created, and is never returned again. */
+        OIDCClientSecret: {
+            id: string;
+            /** @description The first four characters of the secret, to tell secrets apart. */
+            prefix: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            last_used_at: string | null;
         };
         /**
          * @description A named group of users. `member_count` is the users holding the role;
@@ -4004,6 +5045,57 @@ export interface components {
         LibraryAccess: {
             role_ids: string[];
             user_ids: string[];
+        };
+        JWKS: {
+            keys: components["schemas"]["JWK"][];
+        };
+        /** @description The public half of an RSA signing key (RFC 7517). */
+        JWK: {
+            /** @enum {string} */
+            kty: "RSA";
+            /** @enum {string} */
+            use: "sig";
+            /** @enum {string} */
+            alg: "RS256";
+            kid: string;
+            /** @description Modulus, base64url without padding. */
+            n: string;
+            /** @description Exponent, base64url without padding. */
+            e: string;
+        };
+        /** @description Shown once. `url` opens the web app's sign-in with the code; it is null when `KOWNIP_SERVER_PUBLIC_URL` is unset. Creating a code cancels the user's earlier unused codes. */
+        LoginCode: {
+            code: string;
+            url: string | null;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        Passkey: {
+            id: string;
+            name: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description Null when the passkey never signed in.
+             */
+            last_used_at: string | null;
+            /** @description The credential may be synced between devices. */
+            backup_eligible: boolean;
+            /** @description The credential is currently backed up. */
+            backup_state: boolean;
+        };
+        /**
+         * @description `options` is the WebAuthn options object to pass to
+         *     `navigator.credentials.create()` (registration, under `publicKey`) or
+         *     `navigator.credentials.get()` (sign-in). Binary fields are base64url
+         *     strings. Sign-in options carry `mediation: conditional` for browser
+         *     autofill; a client that shows a button may drop it. A ceremony is
+         *     single use and expires after 5 minutes.
+         */
+        PasskeyCeremony: {
+            ceremony_id: string;
+            options: Record<string, never>;
         };
         LoginResponse: {
             token: string;
@@ -5389,6 +6481,10 @@ export interface components {
             version: string;
             /** @description info.version of the spec this server serves. */
             spec_version: string;
+            /** @description Whether passkey sign-in can be offered. True when `KOWNIP_SERVER_PUBLIC_URL` is an https address (or localhost) whose host is a name, not an IP address. */
+            passkeys: boolean;
+            /** @description Whether other apps can sign in through this server (OpenID Connect). True when `KOWNIP_SERVER_PUBLIC_URL` is an https address (or a loopback address). */
+            oidc_provider: boolean;
         };
         Preference: {
             key: string;
@@ -6741,7 +7837,8 @@ export interface components {
         };
         /**
          * @description A field is invalid (`invalid_user`); `error.details.field` names it:
-         *     `username`, `password` or `display_name`. Malformed JSON is
+         *     `username`, `password` or `display_name`. An invalid email is
+         *     `invalid_email` with the field `email`. Malformed JSON is
          *     `invalid_json`.
          */
         InvalidUser: {
@@ -11732,6 +12829,305 @@ export interface operations {
             429: components["responses"]["TooManyAttempts"];
         };
     };
+    removeMyPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description The account has no passkey (`last_sign_in_method`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    startPasskeyRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ceremony. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyCeremony"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description Passkeys are off, because the server has no https public URL with a host name (`passkeys_unavailable`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyAttempts"];
+        };
+    };
+    finishPasskeyRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ceremony_id: string;
+                    name: string;
+                    /** @description The `PublicKeyCredential` from `navigator.credentials.create()`, as JSON. */
+                    credential: Record<string, never>;
+                };
+            };
+        };
+        responses: {
+            /** @description Registered. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Passkey"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            /** @description Passkeys are off (`passkeys_unavailable`), or the credential is already registered (`passkey_exists`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    startPasskeySignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ceremony. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyCeremony"];
+                };
+            };
+            /** @description Passkeys are off, because the server has no https public URL with a host name (`passkeys_unavailable`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyAttempts"];
+        };
+    };
+    finishPasskeySignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ceremony_id: string;
+                    /** @description The `PublicKeyCredential` from `navigator.credentials.get()`, as JSON. */
+                    credential: Record<string, never>;
+                };
+            };
+        };
+        responses: {
+            /** @description Signed in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["InvalidCredentials"];
+            /** @description Passkeys are off, because the server has no https public URL with a host name (`passkeys_unavailable`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyAttempts"];
+        };
+    };
+    redeemLoginCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Signed in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description The code is invalid, used or expired (`invalid_login_code`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listMyPasskeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The passkeys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Passkey"][];
+                        has_password: boolean;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    deleteMyPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            /** @description It is the last way to sign in (`last_sign_in_method`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    renameMyPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The renamed passkey. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Passkey"];
+                };
+            };
+            /** @description The body is malformed (`invalid_json`), or the name is not 1 to 64 characters (`invalid_passkey_name`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     listUsers: {
         parameters: {
             query?: {
@@ -11783,6 +13179,8 @@ export interface operations {
                     password: string;
                     /** @default false */
                     is_admin?: boolean;
+                    /** @description Optional email address; trimmed, lowercased, at most 254 bytes. Starts unverified. Answers 409 `email_taken` when another user has it. */
+                    email?: string;
                 };
             };
         };
@@ -11885,6 +13283,15 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description The role is the last role of an app (`role_restricts_client`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     renameRole: {
@@ -12070,6 +13477,10 @@ export interface operations {
                     display_name?: string;
                     is_admin?: boolean;
                     disabled?: boolean;
+                    /** @description A new email address, or null to clear it. A changed email becomes unverified unless the same request sets `email_verified`. Answers 400 `invalid_email` for a malformed address and 409 `email_taken` when another user has it. */
+                    email?: string | null;
+                    /** @description Marks the email verified. Answers 400 `invalid_email` when the user has no email. */
+                    email_verified?: boolean;
                     /**
                      * Format: password
                      * @description Resets the password.
@@ -12101,6 +13512,1026 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    listUserPasskeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The passkeys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Passkey"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteUserPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                passkey_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createLoginCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Minutes the code stays valid. Default 60. */
+                    ttl_minutes?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The code, shown once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginCode"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getOpenIDConfiguration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The discovery document. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getOAuthAuthorizationServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The discovery document. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getJWKS: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The JWKS. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JWKS"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    authorizeGet: {
+        parameters: {
+            query: {
+                client_id: string;
+                redirect_uri: string;
+                response_type?: "code";
+                scope?: string;
+                state?: string;
+                nonce?: string;
+                code_challenge?: string;
+                code_challenge_method?: "S256";
+                response_mode?: "query" | "form_post";
+                prompt?: string;
+                max_age?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description With `response_mode=form_post`, an HTML page that POSTs the answer to the app. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description A redirect to the app (code or error), to the web app (interaction) or to the web app's error page. */
+            302: {
+                headers: {
+                    Location?: string;
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    authorizePost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    client_id: string;
+                    redirect_uri: string;
+                    /** @enum {string} */
+                    response_type?: "code";
+                    scope?: string;
+                    state?: string;
+                    nonce?: string;
+                    code_challenge?: string;
+                    /** @enum {string} */
+                    code_challenge_method?: "S256";
+                    /** @enum {string} */
+                    response_mode?: "query" | "form_post";
+                    prompt?: string;
+                    max_age?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description With `response_mode=form_post`, an HTML page that POSTs the answer to the app. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description A redirect to the app (code or error), to the web app (interaction) or to the web app's error page. */
+            302: {
+                headers: {
+                    Location?: string;
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    oidcToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    /** @enum {string} */
+                    grant_type: "authorization_code" | "refresh_token";
+                    code?: string;
+                    redirect_uri?: string;
+                    code_verifier?: string;
+                    refresh_token?: string;
+                    scope?: string;
+                    client_id?: string;
+                    client_secret?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The tokens. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    Pragma?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCTokenResponse"];
+                };
+            };
+            /** @description `invalid_request`, `invalid_grant`, `invalid_scope` or `unsupported_grant_type`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCError"];
+                };
+            };
+            /** @description `invalid_client`. */
+            401: {
+                headers: {
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCError"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    oidcRevoke: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    token: string;
+                    token_type_hint?: string;
+                    client_id?: string;
+                    client_secret?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Revoked, or nothing to revoke. The body is empty. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `invalid_request`: no `token`, or a malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCError"];
+                };
+            };
+            /** @description `invalid_client`. */
+            401: {
+                headers: {
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCError"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    oidcIntrospect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    token: string;
+                    token_type_hint?: string;
+                    client_id?: string;
+                    client_secret?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The token's state. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCIntrospection"];
+                };
+            };
+            /** @description `invalid_request`: no `token`, or a malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCError"];
+                };
+            };
+            /** @description `invalid_client`, also for a public client. */
+            401: {
+                headers: {
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCError"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    oidcEndSessionGet: {
+        parameters: {
+            query?: {
+                id_token_hint?: string;
+                client_id?: string;
+                post_logout_redirect_uri?: string;
+                state?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the destination, the confirmation page or the error page. */
+            303: {
+                headers: {
+                    Location?: string;
+                    "Cache-Control"?: string;
+                    /** @description Clears the session cookie when the session ended. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    oidcEndSessionPost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    id_token_hint?: string;
+                    client_id?: string;
+                    post_logout_redirect_uri?: string;
+                    state?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Redirect to the destination, the confirmation page or the error page. */
+            303: {
+                headers: {
+                    Location?: string;
+                    "Cache-Control"?: string;
+                    /** @description Clears the session cookie when the session ended. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    oidcUserinfoGet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The claims. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description `invalid_request`: the token was sent in two places. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCUserinfoError"];
+                };
+            };
+            /** @description The token is missing or not accepted. */
+            401: {
+                headers: {
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCUserinfoError"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    oidcUserinfoPost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    access_token?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The claims. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description `invalid_request`: the token was sent in two places. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCUserinfoError"];
+                };
+            };
+            /** @description The token is missing or not accepted. */
+            401: {
+                headers: {
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCUserinfoError"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getOIDCInteraction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The interaction. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCInteraction"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    completeOIDCInteraction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    approve: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Where to send the browser. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCInteractionResult"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            /** @description The user must sign in again (`reauthentication_required`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getOIDCLogout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCLogout"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    completeOIDCLogout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    confirm: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Where to send the browser. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCLogoutResult"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listMyOIDCApps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The apps. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        apps: components["schemas"]["OIDCApp"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteMyOIDCApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    rotateOIDCSigningKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new key. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        kid: string;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description The server is not an OpenID Connect provider (`oidc_unavailable`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listOIDCClients: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The clients. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["OIDCClient"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createOIDCClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OIDCClientInput"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        client: components["schemas"]["OIDCClient"];
+                        /** @description The first secret, shown once. */
+                        secret: string | null;
+                    };
+                };
+            };
+            /** @description A client field is invalid (`invalid_client_field`); `error.details.field` names it and the message says why. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getOIDCClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The client. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCClient"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    replaceOIDCClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OIDCClientInput"];
+            };
+        };
+        responses: {
+            /** @description The client now stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCClient"];
+                };
+            };
+            /** @description A client field is invalid (`invalid_client_field`); `error.details.field` names it and the message says why. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteOIDCClient: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listOIDCClientSecrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The secrets, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["OIDCClientSecret"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createOIDCClientSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCClientSecret"] & {
+                        /** @description The secret, shown once. */
+                        secret: string;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The client is public (`client_is_public`) or has the most secrets (`too_many_secrets`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteOIDCClientSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                secret_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    previewOIDCClaims: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The preview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        allowed: boolean;
+                        id_token: {
+                            [key: string]: unknown;
+                        };
+                        userinfo: {
+                            [key: string]: unknown;
+                        };
+                        access_token: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getMedia: {

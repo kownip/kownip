@@ -1,0 +1,169 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import {
+  ApiError, ConfirmDialog, Panel, TextInput, deletePasskey, describeError, listMyPasskeys, passkeyRegisterError, passkeysSupported,
+  registerPasskey, removeMyPassword, renamePasskey, useServerInfo, useToast, type Passkey,
+} from '@kow/shared'
+import { day } from './day'
+
+const focusOnce = (el: HTMLInputElement | null) => el?.focus()
+const LAST_METHOD = "You can't remove your last way to sign in. Add another passkey or keep your password."
+
+/** Passkeys for this account: add, rename and remove them, and stop using a password. Absent when the server cannot
+    offer passkeys. moss says in the list whether the account has a password (`has_password`); the page above
+    keeps that value, so "Stop using a password" shows only when there is a password and a passkey. */
+export function Passkeys({ hasPassword, onHasPassword }: { hasPassword: boolean; onHasPassword: (has: boolean) => void }) {
+  const toast = useToast()
+  const info = useServerInfo()
+  const [items, setItems] = useState<Passkey[] | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+  const [name, setName] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [addError, setAddError] = useState<string | null>(null)
+  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null)
+  const [renameError, setRenameError] = useState<string | null>(null)
+  const [asking, setAsking] = useState<Passkey | null>(null)
+  const [askingPassword, setAskingPassword] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [removeError, setRemoveError] = useState<string | null>(null)
+  const on = info.data?.passkeys === true
+  const report = useRef(onHasPassword)
+  useEffect(() => { report.current = onHasPassword })
+
+  useEffect(() => {
+    if (!on) return
+    listMyPasskeys().then((res) => { setItems(res.items); report.current(res.has_password) }, (err) => setFailed(describeError(err, '').message))
+  }, [on])
+
+  if (!on) return null
+
+  const add = async (event: FormEvent) => {
+    event.preventDefault()
+    if (adding) return
+    setAdding(true)
+    setAddError(null)
+    try {
+      const made = await registerPasskey(name)
+      if (made) {
+        setItems((list) => [...(list ?? []), made])
+        setName('')
+        toast('Passkey added')
+      }
+    } catch (err) {
+      setAddError(passkeyRegisterError(err))
+    }
+    setAdding(false)
+  }
+
+  const saveName = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!renaming) return
+    setRenameError(null)
+    try {
+      const saved = await renamePasskey(renaming.id, renaming.value.trim())
+      setItems((list) => list?.map((p) => (p.id === saved.id ? saved : p)) ?? null)
+      setRenaming(null)
+    } catch (err) {
+      setRenameError(describeError(err, '').message)
+    }
+  }
+
+  const remove = async (passkey: Passkey) => {
+    setPending(true)
+    setRemoveError(null)
+    try {
+      await deletePasskey(passkey.id)
+      setItems((list) => list?.filter((p) => p.id !== passkey.id) ?? null)
+      toast('Passkey removed')
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'last_sign_in_method') setRemoveError(LAST_METHOD)
+      else if (err instanceof ApiError && err.status === 404) setItems((list) => list?.filter((p) => p.id !== passkey.id) ?? null)
+      else setRemoveError(describeError(err, '').message)
+    }
+    setPending(false)
+    setAsking(null)
+  }
+
+  const dropPassword = async () => {
+    setPending(true)
+    setRemoveError(null)
+    try {
+      await removeMyPassword()
+      onHasPassword(false)
+      toast('Password removed. You sign in with a passkey.')
+    } catch (err) {
+      setRemoveError(err instanceof ApiError && err.code === 'last_sign_in_method' ? 'Add a passkey first. Without one you could not sign in.' : describeError(err, '').message)
+    }
+    setPending(false)
+    setAskingPassword(false)
+  }
+
+  return (
+    <Panel title="Passkeys">
+      <p className="pf-hint">A passkey lets you sign in with your fingerprint, face or screen lock. No password needed.</p>
+      {failed && <p className="pf-error" role="alert">{failed}</p>}
+      {items && items.length === 0 && <p className="pf-hint">You have no passkeys.</p>}
+      {items && items.length > 0 && (
+        <ul className="pf-list pf-apps">
+          {items.map((p) => (
+            <li key={p.id} className="pf-app">
+              {renaming?.id === p.id ? (
+                <form className="pf-rename" onSubmit={(e) => void saveName(e)} aria-label={`Rename ${p.name}`}>
+                  <TextInput aria-label="Passkey name" value={renaming.value} maxLength={64} ref={focusOnce}
+                    onChange={(e) => { setRenaming({ id: p.id, value: e.target.value }); setRenameError(null) }} />
+                  {renameError && <p className="pf-error" role="alert">{renameError}</p>}
+                  <div className="pf-row-actions">
+                    <button type="submit" className="btn primary" disabled={!renaming.value.trim()}>Save</button>
+                    <button type="button" className="btn" onClick={() => { setRenaming(null); setRenameError(null) }}>Cancel</button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <div>
+                    <strong>{p.name}</strong>
+                    <span className="pf-hint">Added {day(p.created_at)} · {p.last_used_at ? `Last used ${day(p.last_used_at)}` : 'Never used'}</span>
+                  </div>
+                  <div className="pf-row-actions">
+                    <button type="button" className="btn" aria-label={`Rename ${p.name}`} onClick={() => { setRenaming({ id: p.id, value: p.name }); setRenameError(null) }}>Rename</button>
+                    <button type="button" className="btn" aria-label={`Remove ${p.name}`} onClick={() => setAsking(p)}>Remove</button>
+                  </div>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {removeError && <p className="pf-error" role="alert">{removeError}</p>}
+      {passkeysSupported() ? (
+        <form className="pf-form" onSubmit={(e) => void add(e)} aria-label="Add a passkey">
+          <div className="pf-field">
+            <label htmlFor="pf-passkey-name">Name (optional)</label>
+            <TextInput id="pf-passkey-name" value={name} maxLength={64} placeholder="For example, Work laptop" autoComplete="off" onChange={(e) => setName(e.target.value)} />
+          </div>
+          {addError && <p className="pf-error" role="alert">{addError}</p>}
+          <button type="submit" className="btn primary" disabled={adding}>{adding ? 'Adding…' : 'Add a passkey'}</button>
+        </form>
+      ) : (
+        <p className="pf-hint">This browser cannot make passkeys.</p>
+      )}
+      {items && items.length > 0 && hasPassword && (
+        <div className="pf-field pf-password-off">
+          <span className="pf-hint">Want to sign in only with passkeys? Remove your password.</span>
+          <button type="button" className="btn" onClick={() => setAskingPassword(true)}>Stop using a password</button>
+        </div>
+      )}
+      {!hasPassword && <p className="pf-hint">You have no password. You sign in with a passkey.</p>}
+      {asking && (
+        <ConfirmDialog layer="page" title={`Remove ${asking.name}?`} confirmLabel="Remove" tone="danger" pending={pending}
+          onConfirm={() => void remove(asking)} onCancel={() => setAsking(null)}>
+          You can no longer sign in with this passkey. Also delete it from your device or password manager.
+        </ConfirmDialog>
+      )}
+      {askingPassword && (
+        <ConfirmDialog layer="page" title="Stop using a password?" confirmLabel="Remove password" tone="danger" pending={pending}
+          onConfirm={() => void dropPassword()} onCancel={() => setAskingPassword(false)}>
+          Your password is deleted. You will sign in only with passkeys. If you lose all of them, an admin must give you a sign-in link.
+        </ConfirmDialog>
+      )}
+    </Panel>
+  )
+}

@@ -16,6 +16,11 @@ import { AdminRoutes, loadAdmin } from './adminChunk'
 import { LoungeRoot } from './lounge/session'
 import { LoungeBridge, ResumeCard } from './lounge/LoungeBridge'
 import { JoinPage } from './lounge/JoinPage'
+import { LoginCodePage } from './login/LoginCodePage'
+import { AuthorizePage } from './oidc/AuthorizePage'
+import { AuthorizeErrorPage } from './oidc/AuthorizeErrorPage'
+import { LogoutPage } from './oidc/LogoutPage'
+import { SignedOutPage } from './oidc/SignedOutPage'
 import { KeyboardTip } from './help/KeyboardTip'
 
 /** The admin portal is its own chunk: a viewer who never opens /admin never downloads it. Once it is loaded (a
@@ -115,6 +120,11 @@ export function AppRoutes() {
     <ErrorBoundary resetKey={pathname}>
     <Routes>
       <Route path="login" element={<Login home="/" setupPath="/admin/setup" />} />
+      <Route path="login/code/:code?" element={<LoginCodePage />} />
+      <Route path="authorize/:id" element={<AuthorizePage />} />
+      <Route path="authorize-error" element={<AuthorizeErrorPage />} />
+      <Route path="signed-out" element={<SignedOutPage />} />
+      <Route path="logout/:id" element={<RequireAuth><LogoutPage /></RequireAuth>} />
       <Route path="admin/*" element={<AdminEntry />} />
       <Route path="preferences/:section?" element={<RequireAuth><ToastProvider><PreferencesPage /></ToastProvider></RequireAuth>} />
       <Route element={<RequireAuth><ToastProvider><AppLayout /></ToastProvider></RequireAuth>}>

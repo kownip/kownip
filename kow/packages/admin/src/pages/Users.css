@@ -25,4 +25,9 @@
   .users-table td.status { grid-column: 2; grid-row: 4; justify-self: end; }
   .users-table td.created { display: none; }
 }
+
+/* The one-time sign-in link in the drawer. */
+.signin-link { display: grid; gap: 10px; }
+.signin-link .link-row { display: flex; gap: 8px; }
+.signin-link .link-row input { flex: 1; min-width: 0; }
 }

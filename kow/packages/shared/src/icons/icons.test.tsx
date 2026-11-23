@@ -127,6 +127,7 @@ describe('the glyphs', () => {
       'more',
       'settings',
       'users',
+      'apps',
     ]
     for (const name of names) {
       const svg = draw(<icons.NavIcon name={name} />)
