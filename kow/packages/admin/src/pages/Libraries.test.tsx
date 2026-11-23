@@ -1712,3 +1712,42 @@ test('the Lounge sharing switch saves lounge_sharing, and a rename alone leaves 
   const patch = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PATCH')
   expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ name: 'Films', scan_schedule: '6h', auto_metadata: true, lounge_sharing: true })
 })
+
+/** moss with a media folder set, whose folder browser answers per path; a path in `missing` is not found. */
+function stubMediaDir(mediaDir: string, missing: string[] = []) {
+  const asked: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const [path, query = ''] = String(url).split('?')
+    if (path === '/api/v1/admin/config') {
+      return json({ items: [{ key: 'KOWNIP_MEDIA_DIR', type: 'path', value: mediaDir, source: 'env', writable: true, restart_required: false, description: '' }] })
+    }
+    if (path === '/api/v1/admin/fs') {
+      const at = new URLSearchParams(query).get('path') ?? '/'
+      asked.push(at)
+      if (missing.includes(at)) return json({ error: { code: 'path_not_found', message: 'not found' } }, 404)
+      return json({ path: at, parent: at === '/' ? null : '/', entries: [], truncated: false })
+    }
+    if (path === '/api/v1/libraries') return json({ items: [lib('a', 'Films')] })
+    if (path === '/api/v1/jobs') return json({ items: [] })
+    return notFound()
+  }))
+  return asked
+}
+
+test('the wizard folder step opens at the media folder', async () => {
+  const asked = stubMediaDir('/media')
+  renderLibraries()
+  const dialog = await openAddForm()
+  await within(dialog).findByRole('button', { name: 'Parent folder' })
+  expect(within(dialog).getByLabelText('Folder')).toHaveValue('/media')
+  expect(asked).toEqual(['/media'])
+})
+
+test('the wizard folder step opens / and says why when the media folder is missing', async () => {
+  stubMediaDir('/media', ['/media'])
+  renderLibraries()
+  const dialog = await openAddForm()
+  expect(await within(dialog).findByText('Kownip cannot open the media folder /media. Showing / instead.')).toBeInTheDocument()
+  expect(within(dialog).getByLabelText('Folder')).toHaveValue('/')
+  expect(within(dialog).queryByRole('alert')).toBeNull()
+})

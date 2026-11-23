@@ -25,6 +25,9 @@ interface FolderPickerProps {
   /** Import wants an explicit pick, because choosing starts a scan of the folder's contents. */
   onPick?: (path: string) => void
   pickLabel?: string
+  /** The folder to open first, such as the server's media folder. Omitted means `/`. When moss cannot open it,
+      the picker opens `/` and says why. */
+  start?: string
 }
 
 const clean = (p: string) => p.trim().replace(/\/+$/, '') || '/'
@@ -32,11 +35,22 @@ const clean = (p: string) => p.trim().replace(/\/+$/, '') || '/'
 /** Browse the moss server's folders one level at a time. The box at the top is the path itself: click through
     folders and it follows, or type a path and the list follows. `..` goes to the parent folder; Back returns to
     the folder viewed before, for people who do not think in parent folders. */
-export function FolderPicker({ onChange, onPick, pickLabel }: FolderPickerProps) {
-  const [path, setPath] = useState('/')
+export function FolderPicker({ onChange, onPick, pickLabel, start }: FolderPickerProps) {
+  const first = start ? clean(start) : '/'
+  const [path, setPath] = useState(first)
   const [history, setHistory] = useState<string[]>([])
-  const [typed, setTyped] = useState('/')
+  const [typed, setTyped] = useState(first)
+  const [startFailed, setStartFailed] = useState(false)
   const listing = useDirectories(path)
+
+  // The start folder can be gone (a volume that is not mounted). Open `/` instead, but only while the person has
+  // not moved yet, so a folder they open later keeps its own error. Set during render, as React advises, so the
+  // error never shows.
+  if (!startFailed && first !== '/' && path === first && history.length === 0 && listing.isError) {
+    setStartFailed(true)
+    setPath('/')
+    setTyped('/')
+  }
 
   const open = (to: string) => {
     if (to === path) return
@@ -83,6 +97,9 @@ export function FolderPicker({ onChange, onPick, pickLabel }: FolderPickerProps)
           spellCheck={false}
         />
       </div>
+      {startFailed && path === '/' && (
+        <p className="drawer-note">Kownip cannot open the media folder {first}. Showing / instead.</p>
+      )}
       {listing.isError && <p className="form-error" role="alert">{messageFor(listing.error)}</p>}
       {listing.data && (
         <ul className="folder-list" aria-label="Folders">

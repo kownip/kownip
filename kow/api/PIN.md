@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.45.0
-- moss commit: `4208fbc30f314206858f2dc6a16ffb2ba160d8c1` (`feat(indexer): limits, back-off, result cache and per-indexer client`)
+- moss commit: `23bf71b7f13b2f448c75ff0b62f223aa70a01890` (`chore: merge main (media folder setting) into feat/downloaders`)
 - Copied: 2026-11-23, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 
