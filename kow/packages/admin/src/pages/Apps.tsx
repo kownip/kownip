@@ -30,8 +30,8 @@ function ProviderOff() {
     <Panel title="Signing in to other apps is off" className="apps-off">
       <p>kownip can sign people in to other apps only when the public URL of this server uses https, or is localhost.</p>
       <p>
-        Set <Link to="/settings">Public URL in Settings</Link> (Server), then restart kownip. This page then lists your
-        apps.
+        Set the public URL in <Link to="/settings?area=signin">Settings → Sign-in</Link>. The change applies at once, and
+        this page then lists your apps.
       </p>
     </Panel>
   )

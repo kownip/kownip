@@ -469,6 +469,8 @@ export function usePatchSettings() {
       queryClient.setQueryData(['settings'], settings)
       // A hardware setting changes which encoder new streams get, and a new device is probed again.
       if (Object.keys(patch).some((k) => /^(KOWNIP_TRANSCODE_|MOSS_)HWACCEL/.test(k))) void queryClient.invalidateQueries({ queryKey: ['transcode-hardware'] })
+      // The public URL and the passkeys switch change which sign-in features moss offers.
+      if ('KOWNIP_SERVER_PUBLIC_URL' in patch || 'KOWNIP_ACCOUNTS_PASSKEYS' in patch) void queryClient.invalidateQueries({ queryKey: ['server-info'] })
     },
   })
 }

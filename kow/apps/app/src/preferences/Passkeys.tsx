@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ApiError, ConfirmDialog, Panel, TextInput, deletePasskey, describeError, listMyPasskeys, passkeyRegisterError, passkeysSupported,
-  registerPasskey, removeMyPassword, renamePasskey, useServerInfo, useToast, type Passkey,
+  registerPasskey, removeMyPassword, renamePasskey, useAuth, useServerInfo, useToast, type Passkey,
 } from '@kow/shared'
+import { Link } from 'react-router'
 import { day } from './day'
 
 const focusOnce = (el: HTMLInputElement | null) => el?.focus()
@@ -14,6 +15,8 @@ const LAST_METHOD = "You can't remove your last way to sign in. Add another pass
 export function Passkeys({ hasPassword, onHasPassword }: { hasPassword: boolean; onHasPassword: (has: boolean) => void }) {
   const toast = useToast()
   const info = useServerInfo()
+  const { state } = useAuth()
+  const admin = state.status === 'signedIn' && state.user.is_admin
   const [items, setItems] = useState<Passkey[] | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [name, setName] = useState('')
@@ -34,7 +37,20 @@ export function Passkeys({ hasPassword, onHasPassword }: { hasPassword: boolean;
     listMyPasskeys().then((res) => { setItems(res.items); report.current(res.has_password) }, (err) => setFailed(describeError(err, '').message))
   }, [on])
 
-  if (!on) return null
+  // Passkeys are off on this server: say why instead of hiding the section. Nothing shows while moss has not answered.
+  if (!on) {
+    if (!info.data) return null
+    return (
+      <Panel title="Passkeys">
+        <p className="pf-hint">
+          Passkeys are off on this server.{' '}
+          {admin
+            ? <>Turn them on in <Link to="/admin/settings?area=signin">Settings → Sign-in</Link>.</>
+            : 'Ask an admin to turn them on.'}
+        </p>
+      </Panel>
+    )
+  }
 
   const add = async (event: FormEvent) => {
     event.preventDefault()

@@ -30,6 +30,9 @@ export default defineConfig({
           '/healthz': target,
           '/images': target,
           '/video': target,
+          // The OIDC provider: discovery, keys, authorize, token and the rest.
+          '/.well-known': target,
+          '/oidc': target,
         }
       : undefined,
   },
