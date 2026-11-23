@@ -179,8 +179,8 @@ pub trait RequestLog: Send + Sync {
         true
     }
     /// Whether every request is logged. When not, only failed (4xx, 5xx)
-    /// and slow requests are, so a `warn` level keeps the fast path for
-    /// normal traffic.
+    /// and slow requests are, so the `info` and `warn` levels keep the fast
+    /// path for normal traffic.
     fn wants_every_request(&self) -> bool {
         true
     }
@@ -199,8 +199,10 @@ impl RequestLog for TracingRequestLog {
         code: Option<&str>,
         duration_ms: i64,
     ) {
-        // Failed and slow requests are warnings, so a `warn` level stores
-        // them; every request line keeps the normal priority.
+        // Failed and slow requests are warnings, so the `info` and `warn`
+        // levels store them. A normal request is a debug line: at `info` the
+        // log holds what happened, not every request. Every request line
+        // keeps the normal priority.
         if status >= 400 || duration_ms >= crate::platform::logs::SLOW_REQUEST_MS {
             tracing::warn!(
                 request_id = %ids.id,
@@ -214,7 +216,7 @@ impl RequestLog for TracingRequestLog {
                 "api request"
             );
         } else {
-            tracing::info!(
+            tracing::debug!(
                 request_id = %ids.id,
                 client_request_id = ids.client.as_deref(),
                 method = %method,
@@ -256,7 +258,7 @@ impl RequestLog for TracingRequestLog {
     }
 
     fn wants_every_request(&self) -> bool {
-        tracing::enabled!(target: "moss::server", tracing::Level::INFO)
+        tracing::enabled!(target: "moss::server", tracing::Level::DEBUG)
     }
 }
 
@@ -725,7 +727,7 @@ async fn access_log(
         .map(|cause| cause.to_string());
     let quiet =
         cause.is_none() && status < 400 && duration_ms < crate::platform::logs::SLOW_REQUEST_MS;
-    if quiet && (!every || reads_the_log(&method, uri.path())) {
+    if quiet && !every {
         return response;
     }
     let ids = current_ids();
@@ -738,13 +740,6 @@ async fn access_log(
         .map(|code| code.as_str());
     log.api_request(&ids, method.as_str(), uri.path(), status, code, duration_ms);
     response
-}
-
-/// Whether the request reads the stored log. The Logs page polls these, so a
-/// line per successful read would fill the log with the page's own requests.
-fn reads_the_log(method: &http::Method, path: &str) -> bool {
-    method == http::Method::GET
-        && matches!(path, "/api/v1/admin/logs" | "/api/v1/admin/logs/status")
 }
 
 /// The ids of the request this task serves. Empty outside the request id
