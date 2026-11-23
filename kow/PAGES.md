@@ -83,7 +83,7 @@ While you are on one of these pages (or Library), a list unfolds under its side 
 (`components/SettingsNav.tsx`): first the page's other pages (All; History and Blocklist), then Settings. The side rail
 item itself opens the page (Waiting; the queue). Every item has an icon, sized from the label's text (0.95em; the chevron 0.85em): the other pages
 (`HistoryIcon`, `BlocklistIcon`, `CardsIcon`), Settings (`SlidersIcon`, its chevron at the end) and each settings tab
-(General `SettingsIcon`, Metadata `InfoIcon`, Naming `PencilIcon`, Profiles `LayersIcon`, Formats `TagIcon`, Sizes
+(General `SettingsIcon`, Metadata `MetadataIcon`, Naming `PencilIcon`, Profiles `LayersIcon`, Formats `TagIcon`, Sizes
 `RulerIcon`, Indexers `SearchIcon`, Download clients `ServerIcon`). No two icons in the side rail are the same or look alike. The settings tabs line up under Settings' label. While its tabs are unfolded, Settings takes the current page's colour (`--accent`). Settings
 opens the settings view, and its tabs unfold under it (a chevron turns down, `Collapse`) while the view is open; a page
 tab folds them again. Requests' Settings is a plain link, as its settings view has no tabs.
