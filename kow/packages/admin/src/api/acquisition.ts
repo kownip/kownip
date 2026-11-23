@@ -1,6 +1,6 @@
 /* Indexers, download clients, remote path mappings, release search, grabs, the blocklist and requests
    (moss `docs/downloaders.md`). Types come from the pinned spec. */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { request, type components } from '@kow/shared'
 
 type S = components['schemas']
@@ -21,6 +21,7 @@ export type Grab = S['Grab']
 export type GrabInput = S['GrabInput']
 export type BlocklistEntry = S['BlocklistEntry']
 export type TitleRequest = S['TitleRequest']
+export type QueueEntry = S['QueueEntry']
 export type ClientKind = DownloadClient['kind']
 export type IndexerKind = Indexer['kind']
 
@@ -65,6 +66,25 @@ export const listBlocklist = () => request<{ items: BlocklistEntry[] }>('/api/v1
 export const deleteBlocked = (entry: string) =>
   request<undefined>(`/api/v1/admin/blocklist/${id(entry)}`, { method: 'DELETE' })
 
+/** The open downloads, each with what its client says now. */
+export const listQueue = () => request<{ items: QueueEntry[] }>('/api/v1/admin/download-queue')
+/** The finished downloads, newest first, a page at a time. */
+export const HISTORY_STATES = ['imported', 'failed', 'lost', 'removed'] as const
+export const listHistory = (cursor?: string) =>
+  request<{ items: Grab[]; next_cursor: string | null }>(
+    `/api/v1/admin/grabs?state=${HISTORY_STATES.join(',')}&limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+  )
+export const removeGrab = (grab: string, blocklist: boolean) =>
+  request<undefined>(`/api/v1/admin/grabs/${id(grab)}?blocklist=${blocklist}`, { method: 'DELETE' })
+
+/** Every library's default quality profile (libraries with none are left out). */
+export const listLibraryProfiles = () =>
+  request<{ items: { library_id: string; profile_id: string }[] }>('/api/v1/admin/library-profiles')
+export const setLibraryProfile = (library: string, profile: string | null) =>
+  profile
+    ? request<{ profile_id: string | null }>(`/api/v1/admin/libraries/${id(library)}/quality-profile`, { method: 'PUT', body: { profile_id: profile } })
+    : request<undefined>(`/api/v1/admin/libraries/${id(library)}/quality-profile`, { method: 'DELETE' })
+
 export const listRequests = () => request<{ items: TitleRequest[] }>('/api/v1/requests?all=true')
 export type RequestAction = 'approve' | 'decline' | 'search'
 export const actOnRequest = (request_id: string, action: RequestAction) =>
@@ -79,6 +99,9 @@ const keys = {
   grabs: ['grabs'],
   blocklist: ['blocklist'],
   requests: ['title-requests'],
+  queue: ['download-queue'],
+  history: ['download-history'],
+  libraryProfiles: ['library-profiles'],
 }
 
 export const useIndexers = () => useQuery({ queryKey: keys.indexers, queryFn: listIndexers })
@@ -90,6 +113,16 @@ export const useClientItems = (client: string | undefined) =>
 /** The newest grabs; moss polls the clients every minute, so this follows at the same pace. */
 export const useGrabs = () => useQuery({ queryKey: keys.grabs, queryFn: listGrabs, refetchInterval: 30_000 })
 export const useBlocklist = () => useQuery({ queryKey: keys.blocklist, queryFn: listBlocklist })
+/** The queue, read live from the clients; polled while shown. */
+export const useQueue = () => useQuery({ queryKey: keys.queue, queryFn: listQueue, refetchInterval: 10_000 })
+export const useHistory = () =>
+  useInfiniteQuery({
+    queryKey: keys.history,
+    queryFn: ({ pageParam }) => listHistory(pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+  })
+export const useLibraryProfiles = () => useQuery({ queryKey: keys.libraryProfiles, queryFn: listLibraryProfiles })
 export const useRequests = () => useQuery({ queryKey: keys.requests, queryFn: listRequests, refetchInterval: 30_000 })
 
 /** A mutation that refreshes the lists named by `refresh` when it succeeds. */
@@ -118,6 +151,10 @@ export const useGrab = () => useSaving(createGrab, [keys.grabs])
 export const useDeleteBlocked = () => useSaving(deleteBlocked, [keys.blocklist])
 export const useActOnRequest = () =>
   useSaving(({ requestId, action }: { requestId: string; action: RequestAction }) => actOnRequest(requestId, action), [keys.requests, keys.grabs])
+export const useRemoveGrab = () =>
+  useSaving(({ grab, blocklist }: { grab: string; blocklist: boolean }) => removeGrab(grab, blocklist), [keys.queue, keys.history, keys.blocklist, keys.requests])
+export const useSetLibraryProfile = () =>
+  useSaving(({ library, profile }: { library: string; profile: string | null }) => setLibraryProfile(library, profile), [keys.libraryProfiles])
 export const useCancelRequest = () => useSaving(cancelRequest, [keys.requests])
 
 /** The client kinds, in the order the form lists them, with what each needs. */

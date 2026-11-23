@@ -1,5 +1,5 @@
 :where(html[data-app="admin"]) {
-/* The sliders of the Library settings button (SlidersIcon). The button belongs to two different pages, so pressing it
+/* The sliders of a page's Settings button (SlidersIcon). The button belongs to two different pages, so pressing it
    remounts it; the knobs therefore play an animation on mount, from where the other state had them, rather than a
    transition. They slide across one after another, top down: each starts a little after the one above and runs at its
    own speed, so they never move as a block. --on is 1 while the settings view is open. */

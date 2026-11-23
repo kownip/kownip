@@ -49,9 +49,10 @@ key and where the value comes from on the left, and the control on the right (un
   and secret rows show the value or "Configured" and have no control.
 - **Settings** has **General**, **Tasks**, and **Maintenance**. General includes browser preferences
   and server settings. **Playback** has **Playback** and **Transcoding**. **Library settings** has
-  **General** and **Metadata**, with routes under `/library/settings/`. Library keeps both tabs
-  visible. Settings and Playback hide tabs with no visible rows. `settingsModel.ts` assigns keys
-  to tabs. Unknown keys go to Maintenance and count as advanced.
+  **General**, **Metadata** and **Naming** (the naming form, not setting rows), with routes under
+  `/library/settings/`. Library keeps all three tabs visible. Settings and Playback hide tabs with no visible rows. `settingsModel.ts` assigns keys
+  to tabs. Unknown keys go to Maintenance and count as advanced. `ACQUISITION_` keys are shown on the Requests
+  settings view, not under Settings.
 - **Advanced switch:** at the far right of the tab row (under the tabs on a phone), saved per browser.
   Off, only basic rows show. On, all rows show, and each advanced row is marked: its label in the small size, italic, in `--faint`, with a
   small "Advanced" tag so the signal is not colour alone. moss's own `advanced` flag decides (built in
@@ -74,10 +75,27 @@ key and where the value comes from on the left, and the control on the right (un
   message under the field and is not saved; a good cron text shows the next runs in the server time
   zone. Pass `allowManual` where `manual` (no automatic run) is an answer.
 
-## Acquisition
+## Requests, Releases and Download
 
-`packages/admin/src/pages/Acquisition.tsx` (route `/acquisition`) sets the rules moss uses to pick a release.
-The layout follows Sonarr and Radarr. It has a title, one lead line, then `Tabs` (`?area=profiles|formats|sizes|naming`).
+Three pages that find and fetch releases. Each is a useful page, and keeps its settings behind a **Settings** button on
+the title row, as Library does (`components/SettingsToggle.tsx`; the button is lit on the settings view and goes back).
+The panels are in `pages/AcquisitionDownloads.tsx`. The old `/acquisition?area=…` links open the page that has the tab now.
+
+- **Requests** (`pages/Requests.tsx`, `/requests`): `Tabs` Waiting (requests that wait for approval, with Approve and
+  Decline; the tab says how many) and All (every request, its state, the last search result, Search now and Cancel),
+  in `?tab=`. A row shows the title and year, who asked and the library. The side rail shows the waiting count as a
+  badge. Settings (`/requests/settings`, no tabs): the "Requests need approval" switch (the server setting
+  `KOWNIP_ACQUISITION_REQUIRE_APPROVAL`, kept off the Settings page) and a default quality profile for each library.
+- **Releases** (`pages/Releases.tsx`, `/releases`): the release search. Every release shows its rank or why it was
+  refused, and Grab sends it to a client. Settings (`pages/ReleaseSettings.tsx`, `/releases/settings/<tab>`): the
+  rules moss uses to pick a release, as tabs Profiles, Formats and Sizes (below).
+- **Download** (`pages/Download.tsx`, `/download`): `Tabs` Queue (the open downloads with the client's status,
+  progress and time left, polled every 10 seconds; Remove asks first and can add the release to the blocklist),
+  History (imported, failed, lost and removed downloads, newest first; "Show older downloads" loads the next page) and
+  Blocklist, in `?tab=`. Settings (`/download/settings/<tab>`): Indexers and Download clients (with remote path
+  mappings). The built-in engines' settings will join it.
+
+The rules on the Releases settings view follow Sonarr and Radarr:
 
 - **Profiles**: a grid of `SettingsCard`s (`components/SettingsCard.tsx`), A to Z by name, then a dashed "Add profile"
   card (`AddCard`). A card shows the name, a Clone button (`CloneIcon`), a status line (a dot, "Upgrades on" or "Upgrades
@@ -137,7 +155,7 @@ The layout follows Sonarr and Radarr. It has a title, one lead line, then `Tabs`
   leaves the row. A quiet "Saved" shows; the reset icon is on when the row differs from its default. A wrong value stays
   in its field with the reason, and nothing is sent. Under 1180px the slider moves to its own line under the name and
   fields, and the slider column leaves the header. Under 860px the header goes and each field shows its own label.
-- **Naming** (Sonarr and Radarr keep it under Settings → Media Management): the moss file naming settings (`GET` and `PUT /admin/naming`) as one form with Save and "Discard changes" (both off until something changes). `components/NamingPanel.tsx`. Four `FormSection`s, each a `Surface` panel of
+- **Naming** is a tab of the Library settings view (`/library/settings/naming`; Sonarr and Radarr keep it under Settings → Media Management): the moss file naming settings (`GET` and `PUT /admin/naming`) as one form with Save and "Discard changes" (both off until something changes). `components/NamingPanel.tsx`. Four `FormSection`s, each a `Surface` panel of
   `FormRow`s: Characters (Replace illegal characters; Colon replacement, a `Select` with Sonarr's six choices, Custom adds
   a text field), Movies (Standard movie format, Movie folder format), Episodes (standard, daily and anime episode formats,
   Multi-episode style with an example, series, season and specials folder formats) and Release group (the text a bare

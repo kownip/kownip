@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { useNavigate as useAppNavigate } from 'react-router'
 import { AccountMenu, NavIcon, Shell, ToastProvider, originLabel, originPath, originTarget, goToOrigin, slideTo, type ShellItem } from '@kow/shared'
+import { useRequests } from '../api/acquisition'
 import { useIssueSummary } from '../api/diagnostics'
 import { GlobalSearchProvider } from '../hooks/useGlobalSearch'
 import { useNavPrimary } from '../hooks/useNavPrimary'
@@ -10,7 +11,7 @@ import { LibrarySettingsNav } from './LibrarySettingsNav'
 import { LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS } from './navItems'
 
 /** The destinations. Library unfolds its settings tabs while you are on it, and folds them when you leave. */
-const groupsFor = (inLibrary: boolean, openIssues: number): ShellItem[][] =>
+const groupsFor = (inLibrary: boolean, openIssues: number, waitingRequests: number): ShellItem[][] =>
   NAV_GROUPS.map((group) =>
     group.map((item) => ({
       to: adminPath(item.to),
@@ -19,6 +20,10 @@ const groupsFor = (inLibrary: boolean, openIssues: number): ShellItem[][] =>
       ...(item.badge === 'issues' && openIssues > 0 && {
         badge: openIssues,
         badgeLabel: `${openIssues} open`,
+      }),
+      ...(item.badge === 'requests' && waitingRequests > 0 && {
+        badge: waitingRequests,
+        badgeLabel: `${waitingRequests} waiting`,
       }),
       ...(item.to === LIBRARY_PATH && {
         sub: <LibrarySettingsNav />,
@@ -44,7 +49,9 @@ function Frame() {
   const { refetch: refetchIssues } = issues
   useEffect(() => { void refetchIssues() }, [pathname, refetchIssues])
   const openIssues = issues.data?.open ?? 0
-  const groups = useMemo(() => groupsFor(inLibrary, openIssues), [inLibrary, openIssues])
+  // Requests that wait for approval; the list is asked for every 30 seconds.
+  const waitingRequests = (useRequests().data?.items ?? []).filter((r) => r.state === 'pending').length
+  const groups = useMemo(() => groupsFor(inLibrary, openIssues, waitingRequests), [inLibrary, openIssues, waitingRequests])
   const adminPrimary = useMemo(() => new Set([...primary].map(adminPath)), [primary])
   return (
     <Shell

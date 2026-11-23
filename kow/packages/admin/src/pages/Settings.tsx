@@ -20,9 +20,10 @@ import { Navigate, useNavigate } from '../router'
 import { ScheduleInput } from '../components/ScheduleInput'
 import { DurationInput } from '../components/DurationInput'
 import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
+import { NamingPanel } from '../components/NamingPanel'
 import { LIBRARY_SETTINGS } from '../components/navItems'
 import { durationSeconds } from './durationModel'
-import { AREAS, areaOf, LIBRARY_AREAS, KEY_HELP, keyShownFor, OPTION_LABELS, PLAYBACK_AREAS, PROVIDED_KEYS, type SettingArea, draftOf, dotKeyOf, isAdvanced, parseDraft, settingLabel, SOURCE_LABEL, secretState, settingsKey } from './settingsModel'
+import { AREAS, areaOf, LIBRARY_AREAS, OTHER_PAGE_AREAS, KEY_HELP, keyShownFor, OPTION_LABELS, PLAYBACK_AREAS, PROVIDED_KEYS, type SettingArea, draftOf, dotKeyOf, isAdvanced, parseDraft, settingLabel, SOURCE_LABEL, secretState, settingsKey } from './settingsModel'
 import { SettingsGeneral } from './SettingsGeneral'
 import { HardwareAdvice } from './HardwareAdvice'
 import { MetadataServerRow } from './MetadataServerRow'
@@ -280,7 +281,7 @@ function SettingRow({ setting, advanced, showKey, saving, saved, error, onSave, 
   )
 }
 
-const SETTINGS_AREAS = AREAS.map((a) => a.id).filter((id) => !PLAYBACK_AREAS.includes(id) && !LIBRARY_AREAS.includes(id))
+const SETTINGS_AREAS = AREAS.map((a) => a.id).filter((id) => !PLAYBACK_AREAS.includes(id) && !LIBRARY_AREAS.includes(id) && !OTHER_PAGE_AREAS.includes(id))
 
 function areaPath(area: SettingArea, params: URLSearchParams) {
   const next = new URLSearchParams(params)
@@ -571,7 +572,8 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
             >
               {/* Each intro sits beside its own content in a block, so a sticky intro can only travel
                   within its block and two intros never overlap. */}
-              {library && open.rows.length === 0 && (
+              {open.id === 'naming' && <NamingPanel />}
+              {library && open.id !== 'naming' && open.rows.length === 0 && (
                 <div className="set-block">
                   <div className="set-intro">
                     <h2>{open.title}</h2>
@@ -580,7 +582,7 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
                   <p className="set-empty">{advanced ? 'No settings here.' : 'Turn on Advanced to see more settings.'}</p>
                 </div>
               )}
-              {!(library && open.rows.length === 0) && (open.id !== 'metadata' && open.id !== 'playback' || open.rows.some((r) =>
+              {open.id !== 'naming' && !(library && open.rows.length === 0) && (open.id !== 'metadata' && open.id !== 'playback' || open.rows.some((r) =>
                 open.id === 'metadata' ? isProvider(r) : !isTracks(r) && !isResume(r)
               )) && <div className="set-block" ref={open.id === 'transcoding' && !open.rows.some((r) => !isHardware(r)) ? setHardwareEl : undefined} onMouseEnter={open.id === 'transcoding' && !open.rows.some((r) => !isHardware(r)) ? enterHardware : undefined}>
                 <div className="set-intro">

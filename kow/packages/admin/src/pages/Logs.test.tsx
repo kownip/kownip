@@ -68,5 +68,6 @@ test('the Files tab lists the files and shows the end of one', async () => {
   expect(await screen.findByText('moss.log')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'View' }))
   expect(await screen.findByText(/line two/)).toBeInTheDocument()
-  expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute('href', '/api/v1/admin/logs/files/moss.log?download=1')
+  // The side rail has a Download page too; the file's link is the one with a file address.
+  expect(screen.getAllByRole('link', { name: 'Download' }).map((l) => l.getAttribute('href'))).toContain('/api/v1/admin/logs/files/moss.log?download=1')
 })

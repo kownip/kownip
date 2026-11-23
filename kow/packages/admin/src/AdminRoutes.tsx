@@ -1,4 +1,4 @@
-import { Navigate as AppNavigate, Route, Routes, useParams } from 'react-router'
+import { Navigate as AppNavigate, Route, Routes, useParams, useSearchParams } from 'react-router'
 import { RequireAuth } from '@kow/shared'
 import { useAdminRoot } from './adminRoot'
 import { SystemShell } from './components/SystemShell'
@@ -16,12 +16,34 @@ import { Apps } from './pages/Apps'
 import { Developer } from './pages/Developer'
 import { Issues } from './pages/Issues'
 import { Logs } from './pages/Logs'
-import { Acquisition } from './pages/Acquisition'
+import { Download, DownloadSettings } from './pages/Download'
+import { ReleaseSettings } from './pages/ReleaseSettings'
+import { Releases } from './pages/Releases'
+import { RequestSettings, Requests } from './pages/Requests'
 import { Placeholder } from './pages/Placeholder'
 import { Navigate, libraryPath } from './router'
 
 function ToLibrary() {
   return <AppNavigate to={libraryPath(useParams().id ?? '')} replace />
+}
+
+/** Where each tab of the old Acquisition page lives now. */
+const ACQUISITION_MOVES: Record<string, string> = {
+  profiles: '/releases/settings/profiles',
+  formats: '/releases/settings/formats',
+  sizes: '/releases/settings/sizes',
+  naming: '/library/settings/naming',
+  indexers: '/download/settings/indexers',
+  clients: '/download/settings/clients',
+  search: '/releases',
+  activity: '/download?tab=history',
+  requests: '/requests',
+}
+
+/** The old Acquisition page (`/acquisition?area=…`): a link to it opens the page that has the tab now. */
+function FromAcquisition() {
+  const area = useSearchParams()[0].get('area') ?? 'profiles'
+  return <Navigate to={ACQUISITION_MOVES[area] ?? '/releases/settings/profiles'} replace />
 }
 
 /** The pages behind the shell, once the gate has let an admin in. */
@@ -45,7 +67,15 @@ export function AdminPages() {
         <Route path="playback" element={<PlaybackSettings />} />
         <Route path="users" element={<Users />} />
         <Route path="apps" element={<Apps />} />
-        <Route path="acquisition" element={<Acquisition />} />
+        <Route path="requests" element={<Requests />} />
+        <Route path="requests/settings" element={<RequestSettings />} />
+        <Route path="releases" element={<Releases />} />
+        <Route path="releases/settings" element={<Navigate to="/releases/settings/profiles" replace />} />
+        <Route path="releases/settings/:area" element={<ReleaseSettings />} />
+        <Route path="download" element={<Download />} />
+        <Route path="download/settings" element={<Navigate to="/download/settings/indexers" replace />} />
+        <Route path="download/settings/:area" element={<DownloadSettings />} />
+        <Route path="acquisition" element={<FromAcquisition />} />
         <Route path="issues" element={<Issues />} />
         <Route path="logs" element={<Logs />} />
         <Route path="developer" element={<Developer />} />

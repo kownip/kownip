@@ -138,7 +138,7 @@ test('the More screen lists every destination and More is current there', () => 
   renderAt('/more')
   expect(screen.getByRole('heading', { name: 'More' })).toBeInTheDocument()
   const all = within(screen.getByRole('navigation', { name: 'All pages' }))
-  for (const name of ['Dashboard', 'Library', 'Jobs', 'Acquisition', 'Users', 'Developer']) {
+  for (const name of ['Dashboard', 'Library', 'Requests', 'Releases', 'Download', 'Jobs', 'Users', 'Developer']) {
     expect(all.getByRole('link', { name })).toBeInTheDocument()
   }
   const nav = screen.getByRole('navigation', { name: 'Main' })
@@ -150,7 +150,7 @@ test('a page reached through More keeps More current in the tab bar, a tab page 
   const nav = screen.getByRole('navigation', { name: 'Main' })
   expect(within(nav).getByRole('link', { name: 'More' })).toHaveAttribute('aria-current', 'page')
   cleanup()
-  renderAt('/acquisition')
+  renderAt('/requests')
   expect(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'More' })).not.toHaveAttribute('aria-current')
 })
 
@@ -178,7 +178,7 @@ test('the rail has no gear, and the Library item unfolds its tabs while you are 
   expect(document.querySelector('.side-rail-trailing')).toBeNull()
   expect(settingsButton()).toHaveAttribute('aria-pressed', 'false')
   await waitFor(() => expect(sub()).not.toHaveAttribute('data-folded'))
-  expect(within(sub()).getAllByRole('link').map((l) => l.textContent)).toEqual(['General', 'Metadata'])
+  expect(within(sub()).getAllByRole('link').map((l) => l.textContent)).toEqual(['General', 'Metadata', 'Naming'])
   cleanup()
   renderAt('/dashboard')
   expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull()
@@ -189,7 +189,7 @@ test('the settings button opens the Library settings view and closes it again', 
   renderAt('/library')
   fireEvent.click(settingsButton())
   const tabs = await screen.findAllByRole('tab')
-  expect(tabs.map((t) => t.textContent)).toEqual(['General', 'Metadata'])
+  expect(tabs.map((t) => t.textContent)).toEqual(['General', 'Metadata', 'Naming'])
   expect(settingsButton()).toHaveAttribute('aria-pressed', 'true')
   await waitFor(() => expect(sub()).not.toHaveAttribute('data-folded'))
   fireEvent.click(settingsButton())

@@ -1,13 +1,14 @@
-/* The Acquisition tabs for finding and fetching releases: indexers, download clients (with remote path
-   mappings and each client's queue), interactive release search, activity (grabs and the blocklist) and
-   requests. The rules that judge a release (profiles, formats, sizes, naming) are the other tabs. */
+/* The panels of the Requests, Releases and Download pages: indexers, download clients (with remote path mappings
+   and each client's queue), release search, the download queue, history and blocklist, the requests and the
+   request settings. The rules that judge a release (profiles, formats, sizes) are in ReleaseSettings. */
 import { useState, type FormEvent } from 'react'
-import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, PlayIcon, SkeletonBar, Surface, useErrorToast, useToast } from '@kow/shared'
+import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, PlayIcon, SkeletonBar, Surface, Switch, useErrorToast, useToast } from '@kow/shared'
 import {
-  canResume, indexerPause, kindInfo, useActOnRequest, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useDeleteMapping,
-  useGrab, useGrabs, useIndexers, useMappings, useRequests, useResumeIndexer, useSaveMapping, useSearchReleases,
-  type DownloadClient, type FoundRelease, type Indexer, type ReleaseSearchInput, type RequestAction, type TitleRequest,
+  canResume, indexerPause, kindInfo, useActOnRequest, useHistory, useLibraryProfiles, useQueue, useRemoveGrab, useSetLibraryProfile, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useDeleteMapping,
+  useGrab, useIndexers, useMappings, useRequests, useResumeIndexer, useSaveMapping, useSearchReleases,
+  type DownloadClient, type FoundRelease, type Grab, type Indexer, type QueueEntry, type ReleaseSearchInput, type RequestAction, type TitleRequest,
 } from '../api/acquisition'
+import { useLibraries, usePatchSettings, useSettings } from '../api/hooks'
 import { useQualityProfiles } from '../api/quality'
 import { ClientDrawer } from '../components/ClientDrawer'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
@@ -15,12 +16,15 @@ import { IndexerDrawer } from '../components/IndexerDrawer'
 import { AddCard, SettingsCard } from '../components/SettingsCard'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { byName } from './acquisitionModel'
+import { settingsKey } from './settingsModel'
 import './AcquisitionDownloads.css'
 
 const SEARCH_TABLE = localStorageTablePrefs('kow.admin.acquisition.search.table')
-const GRABS_TABLE = localStorageTablePrefs('kow.admin.acquisition.grabs.table')
+const QUEUE_TABLE = localStorageTablePrefs('kow.admin.download.queue.table')
+const HISTORY_TABLE = localStorageTablePrefs('kow.admin.download.history.table')
 const BLOCKED_TABLE = localStorageTablePrefs('kow.admin.acquisition.blocklist.table')
-const REQUESTS_TABLE = localStorageTablePrefs('kow.admin.acquisition.requests.table')
+const WAITING_TABLE = localStorageTablePrefs('kow.admin.requests.waiting.table')
+const REQUESTS_TABLE = localStorageTablePrefs('kow.admin.requests.all.table')
 
 /** `1.4 GB`, `700 MB`; empty when unknown. */
 export function bytes(n?: number | null): string {
@@ -403,30 +407,178 @@ export function SearchPanel() {
   )
 }
 
-// --- activity ----------------------------------------------------------------------
+// --- download: queue, history, blocklist -------------------------------------------------
 
-type GrabColumn = 'title' | 'client' | 'state' | 'size' | 'when'
-type BlockColumn = 'title' | 'reason' | 'when' | 'remove'
+/** `1 h 5 min`, `4 min`, `30 s`; empty when unknown. */
+export function duration(seconds?: number | null): string {
+  if (seconds == null) return ''
+  if (seconds < 60) return `${Math.round(seconds)} s`
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return `${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`
+}
 
-/** What was sent to clients, and the releases that failed and are not grabbed again. */
-export function ActivityPanel() {
+const LIVE_LABEL: Record<NonNullable<QueueEntry['live']>['status'], string> = {
+  queued: 'Queued',
+  downloading: 'Downloading',
+  paused: 'Paused',
+  completed: 'Done',
+  failed: 'Failed',
+  warning: 'Warning',
+}
+
+/** What a queue row says about its download: the client's word, else why the client could not say. */
+export function queueStatus(entry: QueueEntry): string {
+  if (entry.live) return entry.live.seeding ? 'Seeding' : LIVE_LABEL[entry.live.status]
+  if (entry.client_error) return 'Client not reached'
+  return entry.state === 'completed' ? 'Waiting to import' : 'Not in the client'
+}
+
+/** `50% of 2.0 GB`; empty when the client gives no size. */
+export function progress(entry: QueueEntry): string {
+  const live = entry.live
+  if (!live?.total_bytes) return ''
+  const done = live.total_bytes - (live.remaining_bytes ?? 0)
+  return `${Math.floor((done / live.total_bytes) * 100)}% of ${bytes(live.total_bytes)}`
+}
+
+type QueueColumn = 'title' | 'client' | 'status' | 'progress' | 'eta' | 'remove'
+
+/** The open downloads, with what each client says now. Remove takes a download out of its client. */
+export function QueuePanel() {
   const toast = useToast()
-  const showError = useErrorToast()
-  const grabsQ = useGrabs()
-  const blockedQ = useBlocklist()
-  const unblock = useDeleteBlocked()
-  const grabPrefs = useTablePrefs(GRABS_TABLE, [])
-  const blockPrefs = useTablePrefs(BLOCKED_TABLE, [])
-  const grabs = grabsQ.data?.items ?? []
-  const blocked = blockedQ.data?.items ?? []
+  const queueQ = useQueue()
+  const remove = useRemoveGrab()
+  const prefs = useTablePrefs(QUEUE_TABLE, [])
+  const [removing, setRemoving] = useState<QueueEntry>()
+  const [block, setBlock] = useState(true)
+  const [error, setError] = useState<string>()
+  const items = queueQ.data?.items ?? []
 
-  const grabColumns: DataTableColumn<(typeof grabs)[number], GrabColumn>[] = [
+  const columns: DataTableColumn<QueueEntry, QueueColumn>[] = [
+    { id: 'title', header: 'Release', render: (e) => e.release_title, sortValue: (e) => e.release_title, defaultWidth: 420 },
+    { id: 'client', header: 'Client', render: (e) => e.client_name, sortValue: (e) => e.client_name },
+    {
+      id: 'status',
+      header: 'Status',
+      render: (e) => queueStatus(e),
+      cellTitle: (e) => e.client_error ?? e.live?.message ?? e.message ?? undefined,
+      sortValue: (e) => queueStatus(e),
+    },
+    {
+      id: 'progress',
+      header: 'Progress',
+      render: (e) => progress(e),
+      sortValue: (e) => (e.live?.total_bytes ? 1 - (e.live.remaining_bytes ?? 0) / e.live.total_bytes : -1),
+    },
+    { id: 'eta', header: 'Time left', numeric: true, render: (e) => duration(e.live?.eta_seconds), sortValue: (e) => e.live?.eta_seconds ?? Number.MAX_SAFE_INTEGER },
+    {
+      id: 'remove',
+      header: 'Remove',
+      headerHidden: true,
+      render: (e) => (
+        <button type="button" className="btn text" aria-label={`Remove ${e.release_title}`} onClick={() => { setBlock(true); setError(undefined); setRemoving(e) }}>
+          Remove
+        </button>
+      ),
+    },
+  ]
+
+  const confirm = () => {
+    if (!removing) return
+    remove.mutate(
+      { grab: removing.id, blocklist: block },
+      {
+        onSuccess: () => {
+          toast(block ? `Removed and blocked ${removing.release_title}.` : `Removed ${removing.release_title}.`)
+          setRemoving(undefined)
+        },
+        onError: (e) => setError(e instanceof ApiError ? e.message : "Couldn't remove the download."),
+      },
+    )
+  }
+
+  return (
+    <>
+      {queueQ.isError && !queueQ.data ? (
+        <ErrorPanel error={queueQ.error} title="Couldn't load the queue" onRetry={() => void queueQ.refetch()} />
+      ) : items.length === 0 && !queueQ.isPending ? (
+        <p className="acq-empty">Nothing is downloading.</p>
+      ) : (
+        <DataTable rows={items} columns={columns} rowKey={(e) => e.id} label="Queue" prefs={prefs} pageSize={50} loading={queueQ.isPending} />
+      )}
+      {removing && (
+        <ConfirmDialog
+          tone="danger"
+          layer="page"
+          title={`Remove ${removing.release_title}?`}
+          confirmLabel="Remove"
+          pendingLabel="Removing…"
+          pending={remove.isPending}
+          onConfirm={confirm}
+          onCancel={() => setRemoving(undefined)}
+        >
+          <p>kownip removes the download from {removing.client_name}.</p>
+          <Switch label="Add the release to the blocklist" checked={block} onChange={setBlock} />
+          <p>{block ? 'A request for this title then gets the next release.' : 'A request for this title is cancelled.'}</p>
+          {error && <p className="form-error" role="alert">{error}</p>}
+        </ConfirmDialog>
+      )}
+    </>
+  )
+}
+
+const RESULT_LABEL: Record<string, string> = {
+  imported: 'Imported',
+  failed: 'Failed',
+  lost: 'Lost',
+  removed: 'Removed',
+}
+
+type HistoryColumn = 'title' | 'quality' | 'client' | 'result' | 'message' | 'when'
+
+/** The finished downloads, newest first. A button loads the older ones. */
+export function HistoryPanel() {
+  const historyQ = useHistory()
+  const prefs = useTablePrefs(HISTORY_TABLE, [])
+  const items: Grab[] = historyQ.data?.pages.flatMap((p) => p.items) ?? []
+  const columns: DataTableColumn<Grab, HistoryColumn>[] = [
     { id: 'title', header: 'Release', render: (g) => g.release_title, sortValue: (g) => g.release_title, defaultWidth: 420 },
+    { id: 'quality', header: 'Quality', render: (g) => g.quality ?? '', sortValue: (g) => g.quality ?? '' },
     { id: 'client', header: 'Client', render: (g) => g.client_name, sortValue: (g) => g.client_name },
-    { id: 'state', header: 'State', render: (g) => g.state, cellTitle: (g) => g.message ?? undefined, sortValue: (g) => g.state },
-    { id: 'size', header: 'Size', numeric: true, render: (g) => bytes(g.size), sortValue: (g) => g.size ?? 0 },
+    { id: 'result', header: 'Result', render: (g) => RESULT_LABEL[g.state] ?? g.state, sortValue: (g) => g.state },
+    { id: 'message', header: 'Reason', render: (g) => g.message ?? '', defaultWidth: 280 },
     { id: 'when', header: 'Grabbed', render: (g) => when(g.created_at), sortValue: (g) => g.created_at },
   ]
+  return (
+    <>
+      {historyQ.isError && !historyQ.data ? (
+        <ErrorPanel error={historyQ.error} title="Couldn't load the history" onRetry={() => void historyQ.refetch()} />
+      ) : items.length === 0 && !historyQ.isPending ? (
+        <p className="acq-empty">No download has finished yet.</p>
+      ) : (
+        <DataTable rows={items} columns={columns} rowKey={(g) => g.id} label="History" prefs={prefs} pageSize={50} loading={historyQ.isPending} initialSort={{ id: 'when', dir: 'desc' }} />
+      )}
+      {historyQ.hasNextPage && (
+        <button type="button" className="btn acq-more" disabled={historyQ.isFetchingNextPage} onClick={() => void historyQ.fetchNextPage()}>
+          {historyQ.isFetchingNextPage ? 'Loading…' : 'Show older downloads'}
+        </button>
+      )}
+    </>
+  )
+}
+
+type BlockColumn = 'title' | 'reason' | 'when' | 'remove'
+
+/** The releases kownip does not grab again. */
+export function BlocklistPanel() {
+  const toast = useToast()
+  const showError = useErrorToast()
+  const blockedQ = useBlocklist()
+  const unblock = useDeleteBlocked()
+  const blockPrefs = useTablePrefs(BLOCKED_TABLE, [])
+  const blocked = blockedQ.data?.items ?? []
   const blockColumns: DataTableColumn<(typeof blocked)[number], BlockColumn>[] = [
     { id: 'title', header: 'Release', render: (b) => b.release_title, sortValue: (b) => b.release_title, defaultWidth: 420 },
     { id: 'reason', header: 'Reason', render: (b) => b.reason, sortValue: (b) => b.reason },
@@ -447,34 +599,18 @@ export function ActivityPanel() {
       ),
     },
   ]
-
-  return (
-    <div className="acq-activity">
-      <h2>Grabs</h2>
-      {grabsQ.isError && !grabsQ.data ? (
-        <ErrorPanel error={grabsQ.error} title="Couldn't load the grabs" onRetry={() => void grabsQ.refetch()} />
-      ) : grabs.length === 0 && !grabsQ.isPending ? (
-        <p className="acq-empty">Nothing was sent to a download client yet.</p>
-      ) : (
-        <DataTable rows={grabs} columns={grabColumns} rowKey={(g) => g.id} label="Grabs" prefs={grabPrefs} pageSize={25} loading={grabsQ.isPending} initialSort={{ id: 'when', dir: 'desc' }} />
-      )}
-      <h2>Blocklist</h2>
-      {blockedQ.isError && !blockedQ.data ? (
-        <ErrorPanel error={blockedQ.error} title="Couldn't load the blocklist" onRetry={() => void blockedQ.refetch()} />
-      ) : blocked.length === 0 && !blockedQ.isPending ? (
-        <p className="acq-empty">No release is blocked.</p>
-      ) : (
-        <DataTable rows={blocked} columns={blockColumns} rowKey={(b) => b.id} label="Blocklist" prefs={blockPrefs} pageSize={25} loading={blockedQ.isPending} />
-      )}
-    </div>
-  )
+  if (blockedQ.isError && !blockedQ.data) {
+    return <ErrorPanel error={blockedQ.error} title="Couldn't load the blocklist" onRetry={() => void blockedQ.refetch()} />
+  }
+  if (blocked.length === 0 && !blockedQ.isPending) return <p className="acq-empty">No release is blocked.</p>
+  return <DataTable rows={blocked} columns={blockColumns} rowKey={(b) => b.id} label="Blocklist" prefs={blockPrefs} pageSize={25} loading={blockedQ.isPending} />
 }
 
 // --- requests ----------------------------------------------------------------------
 
-type RequestColumn = 'what' | 'state' | 'reason' | 'when' | 'actions'
+type RequestColumn = 'what' | 'by' | 'library' | 'state' | 'reason' | 'when' | 'actions'
 
-const STATE_LABEL: Record<TitleRequest['state'], string> = {
+export const STATE_LABEL: Record<TitleRequest['state'], string> = {
   pending: 'Waits for approval',
   wanted: 'Searching',
   grabbed: 'Downloading',
@@ -483,16 +619,26 @@ const STATE_LABEL: Record<TitleRequest['state'], string> = {
   cancelled: 'Cancelled',
 }
 
-/** Every request: approve or decline the ones that wait, search a wanted one now, or cancel. */
-export function RequestsPanel() {
+/** `The Movie (2021) · season 2 · episodes 1, 2`; the id when the title is gone. */
+export function requestTitle(r: TitleRequest): string {
+  const name = r.title ? `${r.title}${r.year ? ` (${r.year})` : ''}` : r.metadata_id
+  return `${name}${r.season != null ? ` · season ${r.season}` : ''}${r.episodes.length ? ` · episodes ${r.episodes.join(', ')}` : ''}`
+}
+
+/** The requests. `waiting` lists those that wait for approval, with Approve and Decline; `all` lists every request,
+    with its state, Search now and Cancel. */
+export function RequestsPanel({ view }: { view: 'waiting' | 'all' }) {
   const toast = useToast()
   const showError = useErrorToast()
   const requestsQ = useRequests()
+  const librariesQ = useLibraries()
   const act = useActOnRequest()
   const cancel = useCancelRequest()
-  const prefs = useTablePrefs(REQUESTS_TABLE, [])
+  const prefs = useTablePrefs(view === 'waiting' ? WAITING_TABLE : REQUESTS_TABLE, [])
   const [cancelling, setCancelling] = useState<TitleRequest>()
-  const items = requestsQ.data?.items ?? []
+  const all = requestsQ.data?.items ?? []
+  const items = view === 'waiting' ? all.filter((r) => r.state === 'pending') : all
+  const libraryName = (id: string) => librariesQ.data?.items.find((l) => l.id === id)?.name ?? ''
 
   const run = (r: TitleRequest, action: RequestAction) =>
     act.mutate(
@@ -504,15 +650,15 @@ export function RequestsPanel() {
     )
 
   const columns: DataTableColumn<TitleRequest, RequestColumn>[] = [
-    {
-      id: 'what',
-      header: 'Title',
-      render: (r) => `${r.metadata_id}${r.season != null ? ` · season ${r.season}` : ''}${r.episodes.length ? ` · episodes ${r.episodes.join(', ')}` : ''}`,
-      sortValue: (r) => r.metadata_id,
-      defaultWidth: 320,
-    },
-    { id: 'state', header: 'State', render: (r) => STATE_LABEL[r.state], sortValue: (r) => r.state },
-    { id: 'reason', header: 'Last result', render: (r) => r.reason ?? '', defaultWidth: 280 },
+    { id: 'what', header: 'Title', render: requestTitle, sortValue: requestTitle, defaultWidth: 320 },
+    { id: 'by', header: 'Requested by', render: (r) => r.requested_by ?? '', sortValue: (r) => r.requested_by ?? '' },
+    { id: 'library', header: 'Library', render: (r) => libraryName(r.library_id), sortValue: (r) => libraryName(r.library_id) },
+    ...(view === 'all'
+      ? [
+          { id: 'state', header: 'State', render: (r: TitleRequest) => STATE_LABEL[r.state], sortValue: (r: TitleRequest) => r.state },
+          { id: 'reason', header: 'Last result', render: (r: TitleRequest) => r.reason ?? '', defaultWidth: 280 },
+        ] satisfies DataTableColumn<TitleRequest, RequestColumn>[]
+      : []),
     { id: 'when', header: 'Asked', render: (r) => when(r.created_at), sortValue: (r) => r.created_at },
     {
       id: 'actions',
@@ -522,8 +668,8 @@ export function RequestsPanel() {
         <span className="acq-row-actions">
           {r.state === 'pending' && <button type="button" className="btn text" onClick={() => run(r, 'approve')}>Approve</button>}
           {r.state === 'pending' && <button type="button" className="btn text" onClick={() => run(r, 'decline')}>Decline</button>}
-          {r.state === 'wanted' && <button type="button" className="btn text" onClick={() => run(r, 'search')}>Search now</button>}
-          {(r.state === 'pending' || r.state === 'wanted' || r.state === 'grabbed') && (
+          {view === 'all' && r.state === 'wanted' && <button type="button" className="btn text" onClick={() => run(r, 'search')}>Search now</button>}
+          {view === 'all' && (r.state === 'pending' || r.state === 'wanted' || r.state === 'grabbed') && (
             <button type="button" className="btn text" onClick={() => setCancelling(r)}>Cancel</button>
           )}
         </span>
@@ -535,9 +681,18 @@ export function RequestsPanel() {
   return (
     <div className="acq-requests">
       {items.length === 0 && !requestsQ.isPending ? (
-        <p className="acq-empty">Nobody asked for a title yet.</p>
+        <p className="acq-empty">{view === 'waiting' ? 'No request waits for approval.' : 'Nobody asked for a title yet.'}</p>
       ) : (
-        <DataTable rows={items} columns={columns} rowKey={(r) => r.id} label="Requests" prefs={prefs} pageSize={25} loading={requestsQ.isPending} initialSort={{ id: 'when', dir: 'desc' }} />
+        <DataTable
+          rows={items}
+          columns={columns}
+          rowKey={(r) => r.id}
+          label={view === 'waiting' ? 'Waiting requests' : 'Requests'}
+          prefs={prefs}
+          pageSize={25}
+          loading={requestsQ.isPending}
+          initialSort={{ id: 'when', dir: view === 'waiting' ? 'asc' : 'desc' }}
+        />
       )}
       {cancelling && (
         <ConfirmDialog
@@ -556,6 +711,80 @@ export function RequestsPanel() {
           <p>kownip stops looking for it. A download in progress stays in its client.</p>
         </ConfirmDialog>
       )}
+    </div>
+  )
+}
+
+/** The server setting that makes a user's request wait for an administrator. */
+const APPROVAL_KEY = 'KOWNIP_ACQUISITION_REQUIRE_APPROVAL'
+
+/** The request settings: approval, and the quality profile each library's requests use when they name none. */
+export function RequestSettingsPanel() {
+  const toast = useToast()
+  const showError = useErrorToast()
+  const settingsQ = useSettings()
+  const patch = usePatchSettings()
+  const librariesQ = useLibraries()
+  const profilesQ = useQualityProfiles()
+  const defaultsQ = useLibraryProfiles()
+  const setDefault = useSetLibraryProfile()
+  const approval = settingsQ.data?.items.find((s) => settingsKey(s.key) === APPROVAL_KEY)
+  const libraries = byName(librariesQ.data?.items ?? [])
+  const profiles = byName(profilesQ.data?.items ?? [])
+  const defaultOf = (library: string) => defaultsQ.data?.items.find((d) => d.library_id === library)?.profile_id ?? ''
+
+  const failed = (settingsQ.isError && !settingsQ.data) || (librariesQ.isError && !librariesQ.data)
+  if (failed) {
+    return <ErrorPanel error={settingsQ.error ?? librariesQ.error} title="Couldn't load the request settings" onRetry={() => { void settingsQ.refetch(); void librariesQ.refetch() }} />
+  }
+  return (
+    <div className="acq-request-settings">
+      <Surface variant="panel" className="acq-settings-panel">
+        <h2>Approval</h2>
+        {approval ? (
+          <>
+            <Switch
+              label="Requests need approval"
+              checked={String(approval.value ?? approval.default ?? 'true') === 'true'}
+              disabled={patch.isPending || approval.writable === false}
+              onChange={(on) => patch.mutate({ [approval.key]: on ? 'true' : 'false' }, {
+                onSuccess: () => toast(on ? 'Requests now wait for approval.' : 'Requests are now searched at once.'),
+                onError: (e) => showError(e, "Couldn't change the setting"),
+              })}
+            />
+            <p className="acq-help">When this is off, a request is searched as soon as it is made. An administrator's request never waits.</p>
+          </>
+        ) : (
+          <p className="acq-help">{settingsQ.isPending ? 'Loading…' : 'This version of kownip has no approval setting.'}</p>
+        )}
+      </Surface>
+      <Surface variant="panel" className="acq-settings-panel">
+        <h2>Default profile</h2>
+        <p className="acq-help">The quality profile a request for each library uses. With none set, kownip uses the first profile by name.</p>
+        {libraries.length === 0 && !librariesQ.isPending ? (
+          <p className="acq-empty">Add a library first.</p>
+        ) : (
+          <ul className="acq-default-list" aria-label="Default profiles">
+            {libraries.map((library) => (
+              <li key={library.id}>
+                <label htmlFor={`default-${library.id}`}>{library.name}</label>
+                <select
+                  id={`default-${library.id}`}
+                  value={defaultOf(library.id)}
+                  disabled={setDefault.isPending}
+                  onChange={(e) => setDefault.mutate(
+                    { library: library.id, profile: e.target.value || null },
+                    { onSuccess: () => toast(`Saved the default profile of ${library.name}.`), onError: (err) => showError(err, "Couldn't save the default profile") },
+                  )}
+                >
+                  <option value="">The first profile by name</option>
+                  {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Surface>
     </div>
   )
 }
