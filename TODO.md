@@ -45,3 +45,39 @@ Search, Activity and Requests, and Request on the Discover page; D9 screens). D9
 limits, back-off, result cache, pages and download client. As built: `docs/downloaders.md`
 sections 9 to 11. To merge: look at the kow screens in a browser at 390px and desktop width (not
 done by the agent), merge both branches, then delete this section.
+
+## Sign in with an outside provider (Google, Apple, any OIDC)
+
+moss as an OIDC client: a person signs in to kownip with an account from a provider
+the server admin sets up. Each admin brings their own credentials (their own Google
+Cloud or Apple developer app). There is no shared kownip.com relay. This is the
+reverse of the OIDC provider that is already built. Needs `KOWNIP_SERVER_PUBLIC_URL`,
+because each provider must know the callback address before sign-in.
+
+- [ ] **E1. Design note.** Write `docs/external-sign-in.md` before code. Cover: the
+  provider record (preset, issuer, client ID, secret or Apple key, button label, on
+  or off); the callback path; state, PKCE and nonce; the ID-token checks; the table
+  that links an outside account (issuer + `sub`) to a user; the rules per provider
+  (create unknown users or refuse them, link by verified email or not, the role for
+  a new user); how a signed-in user links and unlinks an account; how secrets are
+  stored and never returned by the API; what happens when the public URL is unset.
+  Use the `openidconnect` crate unless the note gives a reason not to. Gate: the
+  owner reads the note; it lists a test for each rule.
+- [ ] **E2. Generic OIDC client.** Provider storage, admin CRUD under
+  `/api/v1/admin/sign-in-providers`, the public list of on providers for the
+  sign-in page, the start and callback routes, account links, and spec entries.
+  Gate: an end-to-end test that signs in through moss's own OIDC provider (or a
+  second moss); tests against a mock provider for a wrong nonce, a wrong issuer,
+  an expired token, an unverified email, a refused unknown user and a replayed
+  state; API tests for every admin refusal; `make check`.
+- [ ] **E3. Google preset.** Fills in the issuer `https://accounts.google.com` and
+  shows the redirect URI to copy. Gate: preset tests; a sign-in with a real Google
+  Cloud app on `http://localhost` (free; the owner does it when ready).
+- [ ] **E4. Apple preset (experimental).** Apple is not standard OIDC: the callback
+  is a POST (`response_mode=form_post`); the client secret is a JWT that moss signs
+  from the `.p8` key, Team ID and Key ID and renews by itself (6 months at most);
+  the name comes only on the first sign-in, as a form field; there is no userinfo
+  endpoint; the email can be a relay address, so link by `sub` only. Gate: tests
+  against a mock that acts like Apple for each of these points. Mark it
+  experimental in the UI until someone with an Apple developer account signs in
+  with it.
