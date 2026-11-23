@@ -1,0 +1,56 @@
+# kownip branding
+
+The kownip mark and the files made from it. Nothing in the app uses these files yet.
+
+## The mark
+
+A chevron that points right and meets a vertical glass bar. It is meant to look like
+the "skip to next" button. Drawn on a `0 0 120 120` box.
+
+- Chevron: path `M36.75 28.25L68.5 60L36.75 91.75`, stroke 18, round caps and joins.
+  It is 80 units tall. The bar is 84. The 2 units at each end are an optical
+  correction: at equal height the chevron looks taller.
+- Bar: `x=80 y=18 w=16 h=84 rx=8`, white at 16% with a 1.5 lit edge
+  (white .75 to .1 to .2, top to bottom).
+- The ink covers x 27.75 to 96.75 and y 17.25 to 102.75. Its centre is (62.25, 60).
+
+## Mark versions
+
+| Version | Use |
+|---|---|
+| glass | Dark grounds, 32px and larger. |
+| solid (bar is white at 60%) | Dark grounds, smaller than 32px. The glass bar does not show at that size. |
+| light (darker chevron, grey bar) | Light grounds. |
+| white, black | One colour: print, masks, system-tinted icons. |
+
+## The kit
+
+`python3 design/branding/build.py` writes `kit/`. Open `kit/index.html` to see it.
+`build.py` needs fontTools, brotli, Pillow and Google Chrome. Set `COLOUR` in
+`build.py` to rebuild in another chevron colour. The colour is not final: the kit
+uses `moss-gradient` until one is chosen.
+
+| Folder | Contents |
+|---|---|
+| `kit/mark/` | The mark alone, no ground, one SVG for each version. |
+| `kit/lockup/` | Mark plus the name: horizontal and stacked, dark and light. The name is Open Sauce Sans Bold with the k, o and i redrawn, as outlines (`build_name.py`). The font and its licence are in `fonts/`. |
+| `kit/web/` | Tab icon (`favicon.svg`, `.ico`, 16/32/48), `apple-touch-icon.png`, 192 and 512 icons, a maskable 512, `mask-icon.svg`, and a 1200x630 link preview. |
+| `kit/apple/` | 1024px icons for the three appearances of `AppIcon.appiconset` (default, dark, tinted), and a light option. |
+| `kit/android/` | Adaptive icon layers at 432px (foreground, background, monochrome) and the 512px store icon. |
+| `kit/social/`, `kit/tv/` | Profile picture, and a 16:9 banner for a TV home row. |
+
+Mark scale in a square icon: 70% for Apple and web icons, 62% where a circle can
+crop it (maskable, profile picture), 56% of the 108dp box for the Android layers.
+
+## Not checked yet
+
+- The Apple dark icon has a transparent ground and the tinted icon is white on
+  black. Check both in Xcode before they ship.
+- The Android layers are PNG. A vector drawable is not made.
+- tvOS layered icons are not made.
+
+## Other files
+
+- `logo/`, `index.html`: the eight chevron colour candidates.
+- `remixes.html`, `skip-remixes.html`: exploration sketches, not assets.
+- Earlier rounds are in `kownip-site/docs/logo-*.html`.
