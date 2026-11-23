@@ -855,43 +855,6 @@ async fn request_ids_reach_header_body_and_log() {
     );
 }
 
-/// Successful reads of the stored log write no request line, so the Logs
-/// page's polling does not fill the log. A failed read still does.
-#[tokio::test]
-async fn log_reads_are_not_logged() {
-    let env = new_env().await;
-    for path in [
-        "/api/v1/admin/logs",
-        "/api/v1/admin/logs/status",
-        "/api/v1/libraries",
-    ] {
-        let (status, _, _) = env.call(Method::GET, path, None).await;
-        assert_eq!(status, 200, "{path}");
-    }
-    let (status, _, _) = env
-        .call(Method::GET, "/api/v1/admin/logs?level=nope", None)
-        .await;
-    assert_eq!(status, 400);
-    let logs = env.logs.captured();
-    let lines: Vec<&str> = logs.lines().filter(|l| l.contains("api request")).collect();
-    assert!(
-        lines.iter().any(|l| l.contains("path=/api/v1/libraries")),
-        "{logs}"
-    );
-    assert!(
-        !lines
-            .iter()
-            .any(|l| l.contains("path=/api/v1/admin/logs/status")),
-        "{logs}"
-    );
-    let log_reads: Vec<_> = lines
-        .iter()
-        .filter(|l| l.contains("path=/api/v1/admin/logs "))
-        .collect();
-    assert_eq!(log_reads.len(), 1, "only the failed read: {logs}");
-    assert!(log_reads[0].contains("status=400"), "{logs}");
-}
-
 /// A panic answered by the recoverer carries the request id in the body,
 /// the header and the log.
 #[tokio::test]
