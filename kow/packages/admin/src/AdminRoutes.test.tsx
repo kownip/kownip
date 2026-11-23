@@ -199,11 +199,13 @@ test.each([
 })
 
 test('Settings in the Download list is folded on the page and unfolds on the settings view', async () => {
-  renderAt('/download?tab=history')
+  renderAt('/download/history')
   const subOf = () => screen.getByRole('link', { name: 'Download' }).closest('li')!.querySelector('.side-rail-sub') as HTMLElement
   await waitFor(() => expect(subOf()).not.toHaveAttribute('data-folded'))
   expect(within(subOf()).getByRole('link', { name: 'History' })).toHaveAttribute('aria-current', 'page')
   expect(within(subOf()).queryByRole('link', { name: 'Queue' })).toBeNull()
+  // The destination opens the queue from here.
+  expect(screen.getByRole('link', { name: 'Download' }).getAttribute('href')).toMatch(/\/admin\/download$/)
   const settings = within(subOf()).getByRole('link', { name: 'Settings' })
   expect(settings).toHaveAttribute('aria-expanded', 'false')
   expect(settings.getAttribute('href')).toMatch(/\/admin\/download\/settings\/indexers$/)
@@ -213,6 +215,13 @@ test('Settings in the Download list is folded on the page and unfolds on the set
   expect(within(subOf()).getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-expanded', 'true')
   expect(within(subOf()).getByRole('link', { name: 'Download clients' })).toHaveAttribute('aria-current', 'page')
   expect(within(subOf()).getByRole('link', { name: 'History' })).not.toHaveAttribute('aria-current')
+})
+
+test('Download in the side rail opens the queue from History or Blocklist', async () => {
+  renderAt('/download/blocklist')
+  expect(await screen.findByText('Releases that failed. kownip does not grab them again.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('link', { name: 'Download' }))
+  expect(await screen.findByText(/^What the download clients are fetching now/)).toBeTruthy()
 })
 
 test('the settings button opens the Library settings view and closes it again', async () => {

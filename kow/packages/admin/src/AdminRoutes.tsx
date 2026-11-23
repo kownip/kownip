@@ -36,7 +36,7 @@ const ACQUISITION_MOVES: Record<string, string> = {
   indexers: '/download/settings/indexers',
   clients: '/download/settings/clients',
   search: '/releases',
-  activity: '/download?tab=history',
+  activity: '/download/history',
   requests: '/requests',
 }
 
@@ -68,11 +68,14 @@ export function AdminPages() {
         <Route path="users" element={<Users />} />
         <Route path="apps" element={<Apps />} />
         <Route path="requests" element={<Requests />} />
+        <Route path="requests/all" element={<Requests view="all" />} />
         <Route path="requests/settings" element={<RequestSettings />} />
         <Route path="releases" element={<Releases />} />
         <Route path="releases/settings" element={<Navigate to="/releases/settings/profiles" replace />} />
         <Route path="releases/settings/:area" element={<ReleaseSettings />} />
         <Route path="download" element={<Download />} />
+        <Route path="download/history" element={<Download view="history" />} />
+        <Route path="download/blocklist" element={<Download view="blocklist" />} />
         <Route path="download/settings" element={<Navigate to="/download/settings/indexers" replace />} />
         <Route path="download/settings/:area" element={<DownloadSettings />} />
         <Route path="acquisition" element={<FromAcquisition />} />

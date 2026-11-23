@@ -68,15 +68,13 @@ export const RELEASE_TABS: SettingsTab[] = [
   { id: 'sizes', label: 'Sizes' },
 ]
 
-/** The Requests page's tabs (`/requests?tab=<id>`). */
+/** The Requests page's other pages (`/requests/<id>`); the page itself lists the requests that wait. */
 export const REQUEST_VIEWS: SettingsTab[] = [
-  { id: 'waiting', label: 'Waiting' },
   { id: 'all', label: 'All' },
 ]
 
-/** The Download page's tabs (`/download?tab=<id>`). */
+/** The Download page's other pages (`/download/<id>`); the page itself is the queue. */
 export const DOWNLOAD_VIEWS: SettingsTab[] = [
-  { id: 'queue', label: 'Queue' },
   { id: 'history', label: 'History' },
   { id: 'blocklist', label: 'Blocklist' },
 ]

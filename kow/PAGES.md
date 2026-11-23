@@ -80,25 +80,29 @@ key and where the value comes from on the left, and the control on the right (un
 Three pages that find and fetch releases. Each is a useful page, and keeps its settings behind a **Settings** button on
 the title row, as Library does (`components/SettingsToggle.tsx`; the button is lit on the settings view and goes back).
 While you are on one of these pages (or Library), a list unfolds under its side rail item
-(`components/SettingsNav.tsx`): first the page's other tabs (the first tab, Queue or Waiting, is the page the side rail
-item opens), then Settings. Settings
+(`components/SettingsNav.tsx`): first the page's other pages (All; History and Blocklist), then Settings. The side rail
+item itself opens the page (Waiting; the queue). Settings
 opens the settings view, and its tabs unfold under it (a chevron turns down, `Collapse`) while the view is open; a page
 tab folds them again. Requests' Settings is a plain link, as its settings view has no tabs.
 The panels are in `pages/AcquisitionDownloads.tsx`. The old `/acquisition?area=…` links open the page that has the tab now.
 
-- **Requests** (`pages/Requests.tsx`, `/requests`): `Tabs` Waiting (requests that wait for approval, with Approve and
-  Decline; the tab says how many) and All (every request, its state, the last search result, Search now and Cancel),
-  in `?tab=`. A row shows the title and year, who asked and the library. The side rail shows the waiting count as a
+- **Requests** (`pages/Requests.tsx`, `/requests`): the requests that wait for approval, with Approve and Decline;
+  the lead says how many. **All** (`/requests/all`) lists every request, its state, the last search result, Search now
+  and Cancel. A row shows the title and year, who asked and the library. The side rail shows the waiting count as a
   badge. Settings (`/requests/settings`, no tabs): the "Requests need approval" switch (the server setting
   `KOWNIP_ACQUISITION_REQUIRE_APPROVAL`, kept off the Settings page) and a default quality profile for each library.
 - **Releases** (`pages/Releases.tsx`, `/releases`): the release search. Every release shows its rank or why it was
   refused, and Grab sends it to a client. Settings (`pages/ReleaseSettings.tsx`, `/releases/settings/<tab>`): the
   rules moss uses to pick a release, as tabs Profiles, Formats and Sizes (below).
-- **Download** (`pages/Download.tsx`, `/download`): `Tabs` Queue (the open downloads with the client's status,
-  progress and time left, polled every 10 seconds; Remove asks first and can add the release to the blocklist),
-  History (imported, failed, lost and removed downloads, newest first; "Show older downloads" loads the next page) and
-  Blocklist, in `?tab=`. Settings (`/download/settings/<tab>`): Indexers and Download clients (with remote path
-  mappings). The built-in engines' settings will join it.
+- **Download** (`pages/Download.tsx`, `/download`): the queue, with no tabs: the open downloads with the client's
+  status, progress and time left, polled every 10 seconds; Remove asks first and can add the release to the
+  blocklist. **History** (`/download/history`: imported, failed, lost and removed downloads, newest first; "Show
+  older downloads" loads the next page) and **Blocklist** (`/download/blocklist`) are pages of their own. Settings
+  (`/download/settings/<tab>`): Indexers and Download clients (with remote path mappings). The built-in engines'
+  settings will join it.
+- A page's other pages (All; History, Blocklist) are buttons on its title row beside Settings (`PageToggle` in
+  `components/SettingsToggle.tsx`): pressed, a button opens its page; pressed again, it goes back. Old `?tab=` links
+  open the page.
 
 The rules on the Releases settings view follow Sonarr and Radarr:
 

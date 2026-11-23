@@ -236,9 +236,27 @@ test('searches, shows each verdict and grabs a release', async () => {
 })
 
 test('removes a blocked release', async () => {
-  renderPage('/download?tab=blocklist')
+  renderPage('/download/blocklist')
   fireEvent.click(await screen.findByRole('button', { name: 'Remove Bad.Release from the blocklist' }))
   expect(await screen.findByText('No release is blocked.')).toBeTruthy()
+})
+
+test('the Download page is the queue, with no tabs; History and Blocklist are buttons beside Settings', async () => {
+  renderPage('/download')
+  expect(await screen.findByRole('table', { name: 'Queue' })).toBeTruthy()
+  expect(screen.queryByRole('tab')).toBeNull()
+  expect(screen.getByRole('button', { name: 'History' })).toHaveAttribute('aria-pressed', 'false')
+  fireEvent.click(screen.getByRole('button', { name: 'History' }))
+  expect(await screen.findByText('Done.Release')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'History' })).toHaveAttribute('aria-pressed', 'true')
+  // Pressed again, it goes back to the queue.
+  fireEvent.click(screen.getByRole('button', { name: 'History' }))
+  expect(await screen.findByRole('table', { name: 'Queue' })).toBeTruthy()
+})
+
+test('an old link to a Download tab opens its page', async () => {
+  renderPage('/download?tab=blocklist')
+  expect(await screen.findByRole('button', { name: 'Remove Bad.Release from the blocklist' })).toBeTruthy()
 })
 
 test('the queue shows live progress, and a download can be removed and blocked', async () => {
@@ -257,7 +275,7 @@ test('the queue shows live progress, and a download can be removed and blocked',
 })
 
 test('the history loads older downloads on request', async () => {
-  renderPage('/download?tab=history')
+  renderPage('/download/history')
   expect(await screen.findByText('Done.Release')).toBeTruthy()
   expect(screen.getByText('Imported')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Show older downloads' }))
@@ -272,12 +290,14 @@ test('approves a waiting request, which then leaves the Waiting tab', async () =
   expect(await within(table).findByText('The Movie (2021)')).toBeTruthy()
   expect(within(table).getByText('Alice')).toBeTruthy()
   expect(await within(table).findByText('Films')).toBeTruthy()
-  expect(screen.getByRole('tab', { name: 'Waiting (1)' })).toBeTruthy()
+  expect(screen.getByText(/^1 request waits for approval\./)).toBeTruthy()
+  expect(screen.queryByRole('tab')).toBeNull()
   fireEvent.click(within(table).getByRole('button', { name: 'Approve' }))
   expect(await screen.findByText('No request waits for approval.')).toBeTruthy()
   expect(sent('POST', '/api/v1/admin/requests/r1/approve')).toHaveLength(1)
-  fireEvent.click(screen.getByRole('tab', { name: 'All' }))
+  fireEvent.click(screen.getByRole('button', { name: 'All' }))
   expect(await screen.findByText('Downloading')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('the request settings change approval and a library default profile', async () => {

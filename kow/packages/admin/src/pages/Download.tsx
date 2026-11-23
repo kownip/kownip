@@ -3,41 +3,50 @@
 import { useParams, useSearchParams } from 'react-router'
 import { Tabs, tabPanelId } from '@kow/shared'
 import { DOWNLOAD_PATH, DOWNLOAD_SETTINGS, DOWNLOAD_TABS as DOWNLOAD_AREAS, DOWNLOAD_VIEWS } from '../components/navItems'
-import { SettingsToggle } from '../components/SettingsToggle'
-import { useNavigate } from '../router'
+import { PageToggle, SettingsToggle } from '../components/SettingsToggle'
+import { Navigate, useNavigate } from '../router'
 import { BlocklistPanel, ClientsPanel, HistoryPanel, IndexersPanel, QueuePanel } from './AcquisitionDownloads'
 import './pages.css'
 import './Acquisition.css'
 
-const VIEWS = DOWNLOAD_VIEWS
+type View = 'queue' | 'history' | 'blocklist'
 
-const VIEW_LEADS: Record<string, string> = {
+const VIEW_LEADS: Record<View, string> = {
   queue: 'What the download clients are fetching now. kownip adds a download to the library when it is done.',
   history: 'Downloads that were imported, failed or removed.',
   blocklist: 'Releases that failed. kownip does not grab them again.',
 }
 
-/** The queue, the history and the blocklist. */
-export function Download() {
-  const [params, setParams] = useSearchParams()
-  const view = VIEWS.some((v) => v.id === params.get('tab')) ? params.get('tab')! : 'queue'
+/** The title row of the Download page and its other pages: History, Blocklist and Settings open them and go back. */
+function DownloadTitle({ view, settings = false }: { view?: View; settings?: boolean }) {
   return (
-    <div className="list-page page-head acquisition-page">
-      <div className="title-row">
-        <h1>Download</h1>
-        <SettingsToggle open={false} page={DOWNLOAD_PATH} settings={DOWNLOAD_SETTINGS} title="Download settings" />
-      </div>
-      <p className="acq-lead">{VIEW_LEADS[view]}</p>
-      <div className="acq-tabbar">
-        <Tabs label="Download" tabs={VIEWS} value={view} onChange={(id) => setParams({ tab: id }, { replace: true })} />
-      </div>
-      <div role="tabpanel" id={tabPanelId(view)} aria-labelledby={`tab-${view}`} className="acq-view">
-        {view === 'queue' ? <QueuePanel /> : view === 'history' ? <HistoryPanel /> : <BlocklistPanel />}
-      </div>
+    <div className="title-row">
+      <h1>Download</h1>
+      <span className="acq-title-tools">
+        {DOWNLOAD_VIEWS.map((v) => (
+          <PageToggle key={v.id} open={view === v.id} page={DOWNLOAD_PATH} target={`${DOWNLOAD_PATH}/${v.id}`} label={v.label} />
+        ))}
+        <SettingsToggle open={settings} page={DOWNLOAD_PATH} settings={DOWNLOAD_SETTINGS} title="Download settings" />
+      </span>
     </div>
   )
 }
 
+/** The Download page (the queue) and its other pages, History and Blocklist, one route each. */
+export function Download({ view = 'queue' }: { view?: View }) {
+  // An old link names the page in the query (`/download?tab=history`).
+  const old = useSearchParams()[0].get('tab')
+  if (view === 'queue' && (old === 'history' || old === 'blocklist')) return <Navigate to={`${DOWNLOAD_PATH}/${old}`} replace />
+  return (
+    <div className="list-page page-head acquisition-page">
+      <DownloadTitle view={view} />
+      <p className="acq-lead">{VIEW_LEADS[view]}</p>
+      <section className="acq-view" aria-label={view === 'queue' ? 'Queue' : view === 'history' ? 'History' : 'Blocklist'}>
+        {view === 'queue' ? <QueuePanel /> : view === 'history' ? <HistoryPanel /> : <BlocklistPanel />}
+      </section>
+    </div>
+  )
+}
 
 const AREA_LEADS: Record<string, string> = {
   indexers: 'An indexer lists releases. kownip asks every enabled indexer when it searches.',
@@ -51,10 +60,7 @@ export function DownloadSettings() {
   const area = DOWNLOAD_AREAS.some((a) => a.id === routeArea) ? routeArea! : 'indexers'
   return (
     <div className="list-page page-head acquisition-page">
-      <div className="title-row">
-        <h1>Download</h1>
-        <SettingsToggle open page={DOWNLOAD_PATH} settings={DOWNLOAD_SETTINGS} title="Download settings" />
-      </div>
+      <DownloadTitle settings />
       <p className="acq-lead">{AREA_LEADS[area]}</p>
       <div className="acq-tabbar">
         <Tabs label="Download settings" tabs={DOWNLOAD_AREAS} value={area} onChange={(id) => navigate(`${DOWNLOAD_SETTINGS}/${id}`, { replace: true })} />

@@ -7,8 +7,7 @@ interface SubTab { id: string; label: string }
 interface SettingsNavProps {
   /** The page (`/download`). */
   page: string
-  /** The page's own tabs, kept in `?tab=`. The first is the page itself (the side rail item opens it), so only the
-      others are listed. */
+  /** The page's other pages, one route each (`<page>/<id>`). The page itself is what the side rail item opens. */
   views?: SubTab[]
   /** The settings view (`/download/settings`). */
   settings: string
@@ -16,22 +15,16 @@ interface SettingsNavProps {
   tabs: SubTab[]
 }
 
-/** What a page lists under its side rail item while you are on it: its other tabs (the first tab is the page itself),
-    then Settings. Settings opens the settings view, and its tabs unfold under it while the view is open. Library,
+/** What a page lists under its side rail item while you are on it: its other pages, then Settings. Settings opens the settings view, and its tabs unfold under it while the view is open. Library,
     Requests, Releases and Download use it. */
 export function SettingsNav({ page, views = [], settings, tabs }: SettingsNavProps) {
-  const { pathname, search } = useLocation()
-  const current = new URLSearchParams(search).get('tab')
-  const onPage = pathname === page
+  const { pathname } = useLocation()
   const inSettings = pathname === settings || pathname.startsWith(`${settings}/`)
-  const viewOn = (id: string) => onPage && current === id
   return (
     <ul className="lib-sub">
-      {views.slice(1).map((view) => (
+      {views.map((view) => (
         <li key={view.id}>
-          <Link className="lib-sub-link" to={`${page}?tab=${view.id}`} aria-current={viewOn(view.id) ? 'page' : undefined}>
-            {view.label}
-          </Link>
+          <NavLink className="lib-sub-link" to={`${page}/${view.id}`}>{view.label}</NavLink>
         </li>
       ))}
       {tabs.length > 0 ? (

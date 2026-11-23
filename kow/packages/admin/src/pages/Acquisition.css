@@ -3,6 +3,8 @@
    (one card for each, then an Add card); sizes are a table. The editors are ProfileModal and FormatModal; a size row is SizeRow. */
 .acquisition-page .acq-lead { margin: 0 0 16px; color: var(--faint); font-size: var(--fs-md); max-width: 62ch; }
 .acquisition-page .acq-tabbar { display: flex; margin-bottom: 16px; }
+/* The page and Settings buttons on the title row of Requests, Releases and Download. */
+.acquisition-page .acq-title-tools { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .acquisition-page .acq-tabbar { align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .acquisition-page .acq-tabbar .kow-tabs { margin: 0; min-width: 0; }
 .acquisition-page .acq-reset-all { display: inline-flex; align-items: center; gap: 8px; }

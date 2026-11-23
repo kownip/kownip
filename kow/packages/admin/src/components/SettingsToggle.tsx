@@ -34,3 +34,20 @@ export function SettingsToggle({ open, page, settings, title }: SettingsTogglePr
     </button>
   )
 }
+
+/** A button on a page's title row that opens one of the page's other pages (`/download/history`) and, while that page
+    is open, goes back to the page. It looks like the Settings button, without the icon. */
+export function PageToggle({ open, page, target, label }: { open: boolean; page: string; target: string; label: string }) {
+  const navigate = useNavigate()
+  return (
+    <button
+      type="button"
+      className="btn settings-toggle"
+      data-material={open ? 'control' : undefined}
+      aria-pressed={open}
+      onClick={() => void slideTo(navigate, adminPath(open ? page : target), 'cross')}
+    >
+      {label}
+    </button>
+  )
+}
