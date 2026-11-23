@@ -33,7 +33,10 @@ uses `moss-gradient` until one is chosen.
 | Folder | Contents |
 |---|---|
 | `kit/mark/` | The mark alone, no ground, one SVG for each version. |
-| `kit/lockup/` | Mark plus the name: horizontal and stacked, dark and light. The name is Open Sauce Sans Bold with the k, o and i redrawn, as outlines (`build_name.py`). The font and its licence are in `fonts/`. |
+| `kit/lockup/` | Mark plus the name: horizontal and stacked, dark and light. The name is Open Sauce Sans Bold with the k, o and i redrawn, as outlines (`build_name.py`). The font and its licence are in `fonts/`. `kownip-horizontal-app` is the sign-in logo (solid bar, plain k). |
+| `kit/wordmark/` | The name alone, one file per version: `a` (glass o), `b` (white o), `nav` (the kow nav bar: white o, white i), `app` (plain k, play o, moss dot), `light`. |
+
+The kow app does not load these files. `export_react.py` writes the sign-in logo and the nav-bar name into `packages/shared/src/icons/KownipLogo.tsx` as inline SVG, so they load with the app code and need no extra request. Re-run it after a change to `build_name.py`.
 | `kit/web/` | Tab icon (`favicon.svg`, `.ico`, 16/32/48), `apple-touch-icon.png`, 192 and 512 icons, a maskable 512, `mask-icon.svg`, and a 1200x630 link preview. |
 | `kit/apple/` | 1024px icons for the three appearances of `AppIcon.appiconset` (default, dark, tinted), and a light option. |
 | `kit/android/` | Adaptive icon layers at 432px (foreground, background, monochrome) and the 512px store icon. |

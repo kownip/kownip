@@ -8,6 +8,7 @@ Output goes to design/branding/kit/. Change COLOUR to rebuild in another colour.
 import os
 import subprocess
 import tempfile
+import time
 
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
@@ -189,10 +190,15 @@ def raster(svg_text, w, h):
         body = svg_text.replace("<svg ", f'<svg width="{w}" height="{h}" style="display:block" ', 1)
         with open(page, "w") as f:
             f.write(f'<!doctype html><html><body style="margin:0;background:transparent">{body}</body></html>')
-        subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars",
-                        "--default-background-color=00000000", "--force-device-scale-factor=1",
-                        f"--window-size={w},{h}", f"--screenshot={out}", f"file://{page}"],
-                       check=True, capture_output=True)
+        cmd = [CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars",
+               "--default-background-color=00000000", "--force-device-scale-factor=1",
+               f"--window-size={w},{h}", f"--screenshot={out}", f"file://{page}"]
+        for attempt in range(4):   # headless Chrome sometimes exits with an error. Try again.
+            if subprocess.run(cmd, capture_output=True).returncode == 0:
+                break
+            time.sleep(2)
+        else:
+            subprocess.run(cmd, check=True, capture_output=True)
         im = Image.open(out).convert("RGBA")
         im.load()
     if im.size != (w, h):

@@ -10,8 +10,12 @@ The name is Open Sauce Sans Bold with three letters redrawn:
   i  a bar with a moss dot (the dot glows on dark grounds)
 
 Versions:
+  Where each is used: nav = the kow nav bar, app = the kow sign-in page (with the solid-bar mark),
+  a / b / light = large marketing files.
   a      dark grounds. Glass o with a moss edge and a moss triangle.
   b      dark grounds. Solid white o, triangle cut out.
+  app    the app (small sizes). Plain letters, solid white o with the triangle cut out, moss dot.
+  nav    the nav bar. As b, but the i stem is plain white.
   light  light grounds. Charcoal letters and bars, white triangle. Only the mark's bar has the lit edge.
 """
 import os
@@ -100,6 +104,11 @@ def name(version, ids):
     ink = INK if light else WHITE
     moss = MOSS_DEEP if light else MOSS
 
+    if version == "app":   # k: the plain letter
+        out = f'<path d="{"".join(c[0] for c in contours("k", 0))}" fill="{ink}"/>'
+        x = glyphs[cmap[ord("k")]].width * S + TRACK
+        return _rest(version, ids, out, x, light, ink, moss)
+
     # k: bar, then a chevron as tall as the small letters
     st = SW * 1.12
     half = (XH - st) / 2
@@ -109,7 +118,11 @@ def name(version, ids):
             f'stroke="{ids.gradient((vx, cy - half - st / 2, vx + half + st / 2, cy + half + st / 2), moss)}" '
             f'stroke-width="{st:.2f}" stroke-linecap="round" stroke-linejoin="round"/>')
     x = vx + half + st / 2 + 1.5
+    return _rest(version, ids, out, x, light, ink, moss)
 
+
+def _rest(version, ids, out, x, light, ink, moss):
+    """The letters after the k."""
     for ch in "ownip":
         cs = contours(ch, x)
         if ch == "o":
@@ -124,7 +137,7 @@ def name(version, ids):
                         'stroke="url(#medge)" stroke-width="1.4"/>' + tri.format(ids.gradient(ob, moss)))
             elif light:   # black disc, white triangle on any ground
                 out += f'<path d="{outer[0]}" fill="{ink}"/>' + tri.format(WHITE)
-            else:   # a real hole, so the ground shows through the triangle
+            else:   # b, app, nav: a real hole, so the ground shows through the triangle
                 ids.n += 1
                 mid = f"m{ids.n}"
                 ids.defs += (f'<mask id="{mid}" maskUnits="userSpaceOnUse" x="{ob[0] - 1:.2f}" y="{ob[1] - 1:.2f}" '
@@ -135,8 +148,11 @@ def name(version, ids):
             dot = min(cs, key=lambda c: c[1][1])
             stem = [c for c in cs if c is not dot][0][1]
             db = dot[1]
-            out += bar(ids, stem[0], stem[1], stem[2] - stem[0], stem[3] - stem[1], light)
-            if not light:
+            if version in ("app", "nav"):   # plain white stem
+                out += f'<path d="{[c for c in cs if c is not dot][0][0]}" fill="{ink}"/>'
+            else:
+                out += bar(ids, stem[0], stem[1], stem[2] - stem[0], stem[3] - stem[1], light)
+            if not light and version != "app":
                 ids.need(HALO)
                 out += f'<circle cx="{(db[0] + db[2]) / 2:.2f}" cy="{(db[1] + db[3]) / 2:.2f}" r="{(db[2] - db[0]) * 1.5:.2f}" fill="url(#halo)"/>'
             out += f'<path d="{dot[0]}" fill="{ids.gradient(db, moss)}"/>'
@@ -152,10 +168,10 @@ def light_bar(ids):
     return '<rect x="80" y="18" width="16" height="84" rx="8" fill="#292929" stroke="url(#edge)" stroke-width="1.5"/>'
 
 
-def the_mark(light, ids):
-    """The mark in its own 120 box."""
+def the_mark(light, ids, solid=False):
+    """The mark in its own 120 box. `solid`: the solid bar, for small sizes."""
     if not light:
-        defs, shapes = kit.mark("glass")
+        defs, shapes = kit.mark("solid" if solid else "glass")
         ids.need(defs)
         return shapes
     return (f'<path d="{kit.CHEVRON}" fill="none" stroke="{ids.gradient((24, 18, 78, 102), MOSS_DEEP)}" stroke-width="18" '
@@ -175,11 +191,28 @@ def save(rel, w, h, ids, body, ground):
     kit.raster(flat, px, round(px * h / w)).convert("RGB").save(os.path.join(OUT, rel + "-preview.png"))
 
 
+VERSIONS = ("a", "b", "nav", "app", "light")
+# Optical fix for the app lockup: centred on its x-height, the name looks high next to the mark,
+# so it sits DROP mark units lower (about 2px at 44px tall).
+DROP = 4
+
+
+def kit_wordmark(version, ground=None):
+    """The name alone, with clear space."""
+    ids = Ids()
+    shapes, tw = name(version, ids)
+    top, bottom = ASC + PAD, XH * .42 + PAD
+    w, h = tw + 2 * PAD, top + bottom
+    body = (f'<rect width="{w:.2f}" height="{h:.2f}" fill="{ground}"/>' if ground else "")
+    body += f'<g transform="translate({PAD} {top:.2f})">{shapes}</g>'
+    return kit.svg(round(w, 2), round(h, 2), ids.defs, body), w, h
+
+
 def kit_lockup(version, stacked=False, ground=None, k=1.0, canvas=None):
     """A lockup for kit/: mark plus name. `k` scales everything; `canvas` (w, h) centres it on that size."""
     light = version == "light"
     ids = Ids()
-    m = the_mark(light, ids)
+    m = the_mark(light, ids, solid=version == "app")
     shapes, tw = name(version, ids)
     if stacked:
         w, h = max(kit.MARK_W, tw) + 2 * PAD, PAD + kit.MARK_H + 22 + ASC + XH * .42 + PAD
@@ -188,7 +221,7 @@ def kit_lockup(version, stacked=False, ground=None, k=1.0, canvas=None):
     else:
         w, h = PAD + kit.MARK_W + GAP + tw + PAD, kit.MARK_H + 2 * PAD
         parts = (f'<g transform="translate({PAD - 27.75} {PAD - 17.25})">{m}</g>'
-                 f'<g transform="translate({PAD + kit.MARK_W + GAP:.2f} {h / 2 + XH / 2:.2f})">{shapes}</g>')
+                 f'<g transform="translate({PAD + kit.MARK_W + GAP:.2f} {h / 2 + XH / 2 + (DROP if version == "app" else 0):.2f})">{shapes}</g>')
     if canvas:
         cw, ch = canvas
         parts = f'<g transform="translate({(cw - w * k) / 2:.2f} {(ch - h * k) / 2:.2f}) scale({k})">{parts}</g>'
@@ -200,16 +233,22 @@ def kit_lockup(version, stacked=False, ground=None, k=1.0, canvas=None):
 
 def build_kit():
     """Lockups, link preview and TV banner in kit/, with the custom name."""
-    for sub in ("lockup",):
+    for sub in ("lockup", "wordmark"):
         d = os.path.join(kit.KIT, sub)
         for f in os.listdir(d) if os.path.isdir(d) else []:
             os.remove(os.path.join(d, f))
     for fname, version, stacked in [("kownip-horizontal", "a", False), ("kownip-horizontal-light", "light", False),
-                                    ("kownip-stacked", "a", True), ("kownip-stacked-light", "light", True)]:
+                                    ("kownip-stacked", "a", True), ("kownip-stacked-light", "light", True),
+                                    ("kownip-horizontal-app", "app", False)]:
         text, w, h = kit_lockup(version, stacked)
         kit.write(f"lockup/{fname}.svg", text)
         flat, _, _ = kit_lockup(version, stacked, PAPER if version == "light" else kit.BLACK)
         kit.png("lockup", flat, [(f"{fname}.png", 1200)], base=1200, opaque=True, aspect=w / h)
+    for version in VERSIONS:
+        text, w, h = kit_wordmark(version)
+        kit.write(f"wordmark/kownip-wordmark-{version}.svg", text)
+        flat, _, _ = kit_wordmark(version, PAPER if version == "light" else kit.BLACK)
+        kit.png("wordmark", flat, [(f"kownip-wordmark-{version}.png", 1200)], base=1200, opaque=True, aspect=w / h)
     for rel, (cw, ch), mark_h, files in [("web", (1200, 630), 150, [("og-image.png", 1200)]),
                                          ("tv", (1280, 720), 190, [("banner-1280x720.png", 1280), ("banner-320x180.png", 320)])]:
         text, _, _ = kit_lockup("a", False, kit.BLACK, k=mark_h / kit.MARK_H, canvas=(cw, ch))
@@ -224,7 +263,7 @@ def main():
         save(f"mark/kownip-mark-{label}", w, h, ids, f'<g transform="translate({PAD - 27.75} {PAD - 17.25})">{shapes}</g>',
              PAPER if light else kit.BLACK)
 
-    for version in ("a", "b", "light"):
+    for version in VERSIONS:
         light = version == "light"
         ground = PAPER if light else kit.BLACK
 
@@ -235,7 +274,7 @@ def main():
              f'<g transform="translate({PAD} {top:.2f})">{shapes}</g>', ground)
 
         ids = Ids()
-        m = the_mark(light, ids)
+        m = the_mark(light, ids, solid=version == "app")
         shapes, tw = name(version, ids)
         w, h = PAD + kit.MARK_W + GAP + tw + PAD, kit.MARK_H + 2 * PAD
         body = (f'<g transform="translate({PAD - 27.75} {PAD - 17.25})">{m}</g>'
