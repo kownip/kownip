@@ -1,0 +1,69 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Link, MemoryRouter, useLocation } from 'react-router'
+import { Shell } from './Shell'
+
+/* jsdom has no layout: every element gets a width, and its top is its `data-y`. */
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100)
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(36)
+  vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+    return Number(this.dataset.y ?? 0)
+  })
+})
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+/** A destination's own list whose links live in the query, as the Download page's tabs do. */
+function Tabs() {
+  const { search } = useLocation()
+  const on = (tab: string) => (new URLSearchParams(search).get('tab') === tab ? 'page' : undefined)
+  return (
+    <ul>
+      <li><Link to="/download?tab=history" data-y="80" aria-current={on('history')}>History</Link></li>
+      <li><Link to="/download?tab=blocklist" data-y="120" aria-current={on('blocklist')}>Blocklist</Link></li>
+    </ul>
+  )
+}
+
+function renderAt(path: string) {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <Shell
+        groups={[[
+          { to: '/download', label: 'Download', icon: null, sub: <Tabs />, leaveSub: true },
+          { to: '/library', label: 'Library', icon: null },
+        ]]}
+        brandHref="#/"
+        brandLabel="Home"
+        account={null}
+      />
+    </MemoryRouter>,
+  )
+  const rail = screen.getByRole('navigation', { name: 'Main' })
+  // The destinations sit at 40 and 200.
+  screen.getByRole('link', { name: 'Download' }).dataset.y = '40'
+  screen.getByRole('link', { name: 'Library' }).dataset.y = '200'
+  return rail
+}
+
+const pillY = (rail: HTMLElement) => rail.style.getPropertyValue('--pill-y')
+
+test('the capsule follows a link that changes only the query', async () => {
+  const rail = renderAt('/download')
+  act(() => { window.dispatchEvent(new Event('resize')) })
+  expect(pillY(rail)).toBe('40px')
+  fireEvent.click(screen.getByRole('link', { name: 'History' }))
+  await waitFor(() => expect(pillY(rail)).toBe('80px'))
+  fireEvent.click(screen.getByRole('link', { name: 'Blocklist' }))
+  await waitFor(() => expect(pillY(rail)).toBe('120px'))
+})
+
+test('the capsule goes back to the destination when its list folds', async () => {
+  const rail = renderAt('/download?tab=history')
+  act(() => { window.dispatchEvent(new Event('resize')) })
+  await waitFor(() => expect(pillY(rail)).toBe('80px'))
+  // Pressing the destination while on it folds its list.
+  fireEvent.click(screen.getByRole('link', { name: 'Download' }))
+  await waitFor(() => expect(rail.querySelector('.side-rail-sub')).toHaveAttribute('data-folded'))
+  await waitFor(() => expect(pillY(rail)).toBe('40px'))
+})

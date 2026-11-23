@@ -7,7 +7,8 @@ interface SubTab { id: string; label: string }
 interface SettingsNavProps {
   /** The page (`/download`). */
   page: string
-  /** The page's own tabs, kept in `?tab=`; the first is the default. Fewer than two are not listed: one view is the page. */
+  /** The page's own tabs, kept in `?tab=`. The first is the page itself (the side rail item opens it), so only the
+      others are listed. */
   views?: SubTab[]
   /** The settings view (`/download/settings`). */
   settings: string
@@ -15,20 +16,20 @@ interface SettingsNavProps {
   tabs: SubTab[]
 }
 
-/** What a page lists under its side rail item while you are on it: its own tabs, then Settings. Settings opens the
-    settings view, and its tabs unfold under it while the view is open. Library, Requests, Releases and Download use
-    it. */
+/** What a page lists under its side rail item while you are on it: its other tabs (the first tab is the page itself),
+    then Settings. Settings opens the settings view, and its tabs unfold under it while the view is open. Library,
+    Requests, Releases and Download use it. */
 export function SettingsNav({ page, views = [], settings, tabs }: SettingsNavProps) {
   const { pathname, search } = useLocation()
   const current = new URLSearchParams(search).get('tab')
   const onPage = pathname === page
   const inSettings = pathname === settings || pathname.startsWith(`${settings}/`)
-  const viewOn = (id: string, index: number) => onPage && (current === id || (index === 0 && !views.some((v) => v.id === current)))
+  const viewOn = (id: string) => onPage && current === id
   return (
     <ul className="lib-sub">
-      {views.length > 1 && views.map((view, index) => (
+      {views.slice(1).map((view) => (
         <li key={view.id}>
-          <Link className="lib-sub-link" to={`${page}?tab=${view.id}`} aria-current={viewOn(view.id, index) ? 'page' : undefined}>
+          <Link className="lib-sub-link" to={`${page}?tab=${view.id}`} aria-current={viewOn(view.id) ? 'page' : undefined}>
             {view.label}
           </Link>
         </li>

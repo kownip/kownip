@@ -126,7 +126,7 @@ const HOLD_MS = 200
 const SLOP = 8
 
 function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pick<ShellProps, 'groups' | 'exit' | 'primary' | 'morePath'> & { open: boolean; onToggle: () => void }) {
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   const navigate = useNavigate()
   const phone = usePhone()
   const place = useRef<() => void>(() => undefined)
@@ -343,7 +343,10 @@ function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pick<Shel
       // A tab hidden on the phone keeps its aria-current but has no box, so take the first visible one.
       // The capsule rests on the innermost current link: a page in a destination's own list, not the destination itself,
       // which keeps only its colour. Links in a list come after their destination, so the last one wins.
-      const visible = Array.from(bar.querySelectorAll<HTMLElement>('a[aria-current="page"]')).filter((el) => el.offsetWidth > 0)
+      // A link in a folded list (the side rail's own, or a fold inside it) is hidden even while it keeps a box, so the
+      // capsule goes back to its destination.
+      const visible = Array.from(bar.querySelectorAll<HTMLElement>('a[aria-current="page"]'))
+        .filter((el) => el.offsetWidth > 0 && !el.closest('.side-rail-sub[data-folded], .kow-collapse:not([data-open])'))
       const current = visible.find((el) => el.closest('.side-rail-sub')) ?? visible[0]
       if (current) bar.toggleAttribute('data-sub', !!current.closest('.side-rail-sub'))
       if (!current) {
@@ -387,10 +390,25 @@ function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pick<Shel
     // shown or hidden, the browser's own toolbar. Watch the bar and its tabs so the capsule follows.
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(placeCapsule)
     observer?.observe(bar)
-    bar.querySelectorAll('a, .side-rail-sub').forEach((element) => observer?.observe(element))
+    const watched = new WeakSet<Element>()
+    const watchAll = () => bar.querySelectorAll('a, .side-rail-sub, .kow-collapse').forEach((element) => {
+      if (watched.has(element)) return
+      watched.add(element)
+      observer?.observe(element)
+    })
+    watchAll()
+    // The current link can change without a route change (a page's own tabs live in the query) and a list can fold
+    // without a resize event: follow the current-page and fold marks, and watch links that are added later.
+    const marks = typeof MutationObserver === 'undefined' ? undefined : new MutationObserver((records) => {
+      if (records.some((r) => r.type === 'childList')) watchAll()
+      placeCapsule()
+    })
+    marks?.observe(bar, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-current', 'data-folded', 'data-open'] })
     // Follow a moving row directly while its sublist folds; otherwise each resize restarts the capsule's slide.
     const folding = (event: TransitionEvent) => {
-      if (!(event.target instanceof HTMLElement) || !event.target.classList.contains('side-rail-sub') || event.propertyName !== 'grid-template-rows') return
+      const target = event.target
+      if (!(target instanceof HTMLElement) || event.propertyName !== 'grid-template-rows') return
+      if (!target.classList.contains('side-rail-sub') && !target.classList.contains('kow-collapse')) return
       if (event.type === 'transitionrun') bar.setAttribute('data-folding', '')
       else bar.removeAttribute('data-folding')
       placeCapsule()
@@ -405,12 +423,13 @@ function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pick<Shel
       window.clearTimeout(scrollTimer)
       bar.removeAttribute('data-scrolling')
       observer?.disconnect()
+      marks?.disconnect()
       bar.removeEventListener('transitionrun', folding)
       bar.removeEventListener('transitionend', folding)
       bar.removeEventListener('transitioncancel', folding)
       bar.removeAttribute('data-folding')
     }
-  }, [pathname, primary])
+  }, [pathname, search, primary])
 
   const isMore = (pathname: string) =>
     !!primary && !!morePath && (pathname === morePath || groups.flat().some((item) => !primary.has(item.to) && (pathname === item.to || pathname.startsWith(`${item.to}/`))))

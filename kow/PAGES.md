@@ -80,7 +80,8 @@ key and where the value comes from on the left, and the control on the right (un
 Three pages that find and fetch releases. Each is a useful page, and keeps its settings behind a **Settings** button on
 the title row, as Library does (`components/SettingsToggle.tsx`; the button is lit on the settings view and goes back).
 While you are on one of these pages (or Library), a list unfolds under its side rail item
-(`components/SettingsNav.tsx`): first the page's own tabs (only when it has two or more), then Settings. Settings
+(`components/SettingsNav.tsx`): first the page's other tabs (the first tab, Queue or Waiting, is the page the side rail
+item opens), then Settings. Settings
 opens the settings view, and its tabs unfold under it (a chevron turns down, `Collapse`) while the view is open; a page
 tab folds them again. Requests' Settings is a plain link, as its settings view has no tabs.
 The panels are in `pages/AcquisitionDownloads.tsx`. The old `/acquisition?area=…` links open the page that has the tab now.

@@ -185,9 +185,9 @@ test('the rail has no gear, and the Library item unfolds its tabs while you are 
 })
 
 test.each([
-  ['/requests', 'Requests', ['Waiting', 'All', 'Settings']],
+  ['/requests', 'Requests', ['All', 'Settings']],
   ['/releases', 'Releases', ['Settings', 'Profiles', 'Formats', 'Sizes']],
-  ['/download', 'Download', ['Queue', 'History', 'Blocklist', 'Settings', 'Indexers', 'Download clients']],
+  ['/download', 'Download', ['History', 'Blocklist', 'Settings', 'Indexers', 'Download clients']],
 ])('the %s item unfolds its tabs and Settings while you are on it', async (path, name, tabs) => {
   renderAt(path)
   const subOf = () => screen.getByRole('link', { name }).closest('li')!.querySelector('.side-rail-sub') as HTMLElement
@@ -203,7 +203,7 @@ test('Settings in the Download list is folded on the page and unfolds on the set
   const subOf = () => screen.getByRole('link', { name: 'Download' }).closest('li')!.querySelector('.side-rail-sub') as HTMLElement
   await waitFor(() => expect(subOf()).not.toHaveAttribute('data-folded'))
   expect(within(subOf()).getByRole('link', { name: 'History' })).toHaveAttribute('aria-current', 'page')
-  expect(within(subOf()).getByRole('link', { name: 'Queue' })).not.toHaveAttribute('aria-current')
+  expect(within(subOf()).queryByRole('link', { name: 'Queue' })).toBeNull()
   const settings = within(subOf()).getByRole('link', { name: 'Settings' })
   expect(settings).toHaveAttribute('aria-expanded', 'false')
   expect(settings.getAttribute('href')).toMatch(/\/admin\/download\/settings\/indexers$/)
