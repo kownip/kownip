@@ -212,7 +212,10 @@ test('Settings in the Download list is folded on the page and unfolds on the set
   cleanup()
   renderAt('/download/settings/clients')
   await waitFor(() => expect(subOf()).not.toHaveAttribute('data-folded'))
-  expect(within(subOf()).getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-expanded', 'true')
+  const open = within(subOf()).getByRole('link', { name: 'Settings' })
+  expect(open).toHaveAttribute('aria-expanded', 'true')
+  // In the settings view, Settings goes back to the page, as the settings button in the title row does.
+  expect(open.getAttribute('href')).toMatch(/\/admin\/download$/)
   expect(within(subOf()).getByRole('link', { name: 'Download clients' })).toHaveAttribute('aria-current', 'page')
   expect(within(subOf()).getByRole('link', { name: 'History' })).not.toHaveAttribute('aria-current')
 })
