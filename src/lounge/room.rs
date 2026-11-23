@@ -44,6 +44,8 @@ pub const JOIN_WAIT_TIMEOUT: i64 = 30_000;
 pub const END_EPSILON_MS: i64 = 1_000;
 /// The up-next countdown, in ms.
 pub const UP_NEXT: i64 = 10_000;
+/// How long the host has to answer the share question about a new title, in ms.
+pub const ITEM_PROMPT: i64 = 60_000;
 /// A room nobody touched for this long (ms) is ended and deleted: 7 days.
 pub const ROOM_IDLE_END: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Stands for "never seen" when a host has no device in the room.
@@ -135,6 +137,8 @@ impl Default for Settings {
 /// The room's playback phase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
+    /// The room has no title yet: no file, no position, no gate.
+    Idle,
     /// Stopped at `position_ms`.
     Paused,
     /// Playing from `position_ms` at `anchor`.
@@ -312,10 +316,10 @@ pub struct RoomInit {
     pub code: String,
     /// The host's account id.
     pub host: UserId,
-    /// The item being watched.
-    pub item_id: String,
-    /// The file being played.
-    pub file_id: String,
+    /// The item being watched; `None` starts the room Idle.
+    pub item_id: Option<String>,
+    /// The file being played; `None` exactly when `item_id` is.
+    pub file_id: Option<String>,
     /// The item length in ms.
     pub duration_ms: i64,
     /// Where to start in ms.
@@ -335,8 +339,9 @@ pub struct NextItem {
     pub duration_ms: i64,
     /// Member users without their own access to it.
     pub no_access: Vec<UserId>,
-    /// Whether the user who decides (the acting host's user if set, else the
-    /// host) has their own access to it.
+    /// Whether the user who decides has their own access to it: the acting
+    /// host's user if set, else the host, for the next item; the sender, for
+    /// `set_item`.
     pub host_has_access: bool,
 }
 
@@ -349,6 +354,16 @@ pub enum NextChoice {
     Without,
     /// Do not continue.
     Stop,
+}
+
+/// A title the host picked while members lack access, until the host answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingItem {
+    item: NextItem,
+    /// The member who asked for the change.
+    by: MemberId,
+    /// When the question counts as `Stop`.
+    expires: Timestamp,
 }
 
 /// The next item and when the room switches to it.
@@ -454,6 +469,14 @@ pub enum Command {
         /// The answer.
         choice: NextChoice,
     },
+    /// Change the title. The actor resolves the file and the members' access
+    /// and feeds the room [`Event::SetItem`]; the room ignores this form.
+    SetItem {
+        /// The item.
+        item_id: String,
+        /// A file of the item; the default file when `None`.
+        file_id: Option<String>,
+    },
     /// Switch to the next item now.
     NextNow,
     /// Drop the next item.
@@ -551,6 +574,13 @@ pub enum Event {
     },
     /// The next item, as the actor found it after `Out::NeedNext`.
     NextCandidate(Option<NextItem>),
+    /// A member asks to change the title; the actor resolved the item.
+    SetItem {
+        /// The sender.
+        member: MemberId,
+        /// The item, its file, and who lacks access to it.
+        item: NextItem,
+    },
     /// Time passed; see [`Room::next_wake`].
     Tick,
     /// The room sat idle too long; it ends with reason `"idle"`.
@@ -564,10 +594,10 @@ pub struct Snapshot {
     pub rev: u64,
     /// Room name.
     pub name: String,
-    /// The item.
-    pub item_id: String,
-    /// The file.
-    pub file_id: String,
+    /// The item; `None` while the room is Idle.
+    pub item_id: Option<String>,
+    /// The file; `None` while the room is Idle.
+    pub file_id: Option<String>,
     /// The phase.
     pub phase: Phase,
     /// Position in ms at `anchor` (or the held position).
@@ -624,7 +654,7 @@ pub enum Out {
     NeedNext,
     /// Ask the host to share an item with users who cannot access it.
     SharePrompt {
-        /// What the question is about: `"next"` or `"join"`.
+        /// What the question is about: `"next"`, `"join"` or `"item"`.
         kind: &'static str,
         /// The users without access.
         users: Vec<NamedUser>,
@@ -672,8 +702,8 @@ pub struct Room {
     id: String,
     code: String,
     host: UserId,
-    item_id: String,
-    file_id: String,
+    item_id: Option<String>,
+    file_id: Option<String>,
     duration_ms: i64,
     settings: Settings,
     phase: Phase,
@@ -694,6 +724,8 @@ pub struct Room {
     up_next: Option<UpNext>,
     /// Users who get a room pass for the next item.
     next_passes: BTreeSet<UserId>,
+    /// A title change waiting for the host's answer.
+    pending_item: Option<PendingItem>,
     /// Users who may stream the current item without their own access.
     passes: BTreeSet<UserId>,
     /// Set once the room has emitted `Out::Ended`.
@@ -725,6 +757,8 @@ fn restored_id(user: &str) -> MemberId {
 /// A room's phase as saved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SavedPhase {
+    /// No title.
+    Idle,
     /// Stopped.
     Paused,
     /// Playing.
@@ -739,6 +773,7 @@ impl SavedPhase {
     /// The stored text.
     pub fn as_str(self) -> &'static str {
         match self {
+            SavedPhase::Idle => "idle",
             SavedPhase::Paused => "paused",
             SavedPhase::Playing => "playing",
             SavedPhase::Waiting => "waiting",
@@ -749,6 +784,7 @@ impl SavedPhase {
     /// Parses the stored text.
     pub fn parse(text: &str) -> Option<SavedPhase> {
         Some(match text {
+            "idle" => SavedPhase::Idle,
             "paused" => SavedPhase::Paused,
             "playing" => SavedPhase::Playing,
             "waiting" => SavedPhase::Waiting,
@@ -778,10 +814,10 @@ pub struct SavedRoom {
     pub code: String,
     /// The host's account id.
     pub host: UserId,
-    /// The item.
-    pub item_id: String,
-    /// The file.
-    pub file_id: String,
+    /// The item; `None` for a room with no title.
+    pub item_id: Option<String>,
+    /// The file; `None` for a room with no title.
+    pub file_id: Option<String>,
     /// The item length in ms.
     pub duration_ms: i64,
     /// Settings.
@@ -810,6 +846,14 @@ impl Room {
     /// A new room, waiting for its first member.
     pub fn new(now: Timestamp, init: RoomInit) -> Room {
         let deadline = Timestamp(now.0 + ms(init.settings.gate_timeout));
+        let phase = if init.item_id.is_some() {
+            Phase::Waiting {
+                resume: false,
+                deadline,
+            }
+        } else {
+            Phase::Idle
+        };
         Room {
             id: init.id,
             code: init.code,
@@ -819,10 +863,7 @@ impl Room {
             duration_ms: init.duration_ms,
             position_ms: init.start_ms.clamp(0, init.duration_ms.max(0)),
             settings: init.settings,
-            phase: Phase::Waiting {
-                resume: false,
-                deadline,
-            },
+            phase,
             anchor: now,
             rev: 1,
             created_at: now,
@@ -835,6 +876,7 @@ impl Room {
             waited_for: Vec::new(),
             up_next: None,
             next_passes: BTreeSet::new(),
+            pending_item: None,
             passes: BTreeSet::new(),
             over: false,
             invited: BTreeSet::new(),
@@ -892,6 +934,7 @@ impl Room {
             } => self.access_changed(now, &user_id, own_access),
             Event::UserDeleted { user_id } => self.user_leaves(now, &user_id),
             Event::SharingDisabled => self.sharing_disabled(now),
+            Event::FileGone if self.item_id.is_none() => Vec::new(),
             Event::FileGone => self.end_room("file_gone"),
             Event::Disconnect { member } => self.disconnect(now, &member),
             Event::Rtt { member, rtt } => {
@@ -903,6 +946,18 @@ impl Room {
             Event::Command { member, command } => {
                 if !self.members.contains_key(&member) {
                     return Vec::new();
+                }
+                if self.phase == Phase::Idle
+                    && matches!(
+                        command,
+                        Command::Play { .. }
+                            | Command::Pause { .. }
+                            | Command::Seek { .. }
+                            | Command::NextNow
+                            | Command::CancelNext
+                    )
+                {
+                    return Self::error(&member, "no_title");
                 }
                 let author = matches!(
                     command,
@@ -956,6 +1011,8 @@ impl Room {
                     Command::WaitFor { member: target } => self.wait_for(now, &member, &target),
                     Command::ResumeNow => self.resume_now(now, &member),
                     Command::NextDecision { choice } => self.next_decision(now, &member, choice),
+                    // The actor turns it into `Event::SetItem`.
+                    Command::SetItem { .. } => Vec::new(),
                     Command::NextNow => self.controlled(&member, |r| r.next_now(now)),
                     Command::CancelNext => self.controlled(&member, |r| r.cancel_next()),
                     Command::SetSettings(patch) => self.set_settings(&member, patch),
@@ -974,6 +1031,7 @@ impl Room {
                 outs
             }
             Event::NextCandidate(candidate) => self.next_candidate(now, candidate),
+            Event::SetItem { member, item } => self.set_item(now, &member, item),
             Event::Tick => self.tick(now),
             Event::Expire => self.end_room("idle"),
         }
@@ -1007,6 +1065,7 @@ impl Room {
             duration_ms: self.duration_ms,
             settings: self.settings.clone(),
             phase: match self.phase {
+                Phase::Idle => SavedPhase::Idle,
                 Phase::Paused => SavedPhase::Paused,
                 Phase::Playing => SavedPhase::Playing,
                 Phase::Waiting { .. } => SavedPhase::Waiting,
@@ -1030,6 +1089,7 @@ impl Room {
     pub fn restore(saved: SavedRoom, now: Timestamp) -> (Room, bool) {
         let duration = saved.duration_ms.max(0);
         let (phase, position_ms) = match saved.phase {
+            _ if saved.item_id.is_none() => (Phase::Idle, 0),
             SavedPhase::Playing => {
                 let at = saved.last_active_at;
                 let position = if at < saved.anchor {
@@ -1039,7 +1099,9 @@ impl Room {
                 };
                 (Phase::Paused, position)
             }
-            SavedPhase::Waiting | SavedPhase::Paused => (Phase::Paused, saved.position_ms),
+            SavedPhase::Idle | SavedPhase::Waiting | SavedPhase::Paused => {
+                (Phase::Paused, saved.position_ms)
+            }
             SavedPhase::Ended => (Phase::Ended, saved.position_ms),
         };
         let members = saved
@@ -1091,6 +1153,7 @@ impl Room {
             waited_for: Vec::new(),
             up_next: None,
             next_passes: BTreeSet::new(),
+            pending_item: None,
             passes: saved.passes.into_iter().collect(),
             over: false,
             invited: saved.invited.into_iter().collect(),
@@ -1172,10 +1235,20 @@ impl Room {
             .iter()
             .map(|r| r.expires)
             .min_by_key(|t| t.0);
-        [gate, stall, prompt, end, next, request, self.handoff_wake()]
-            .into_iter()
-            .flatten()
-            .min_by_key(|t| t.0)
+        let item = self.pending_item.as_ref().map(|p| p.expires);
+        [
+            gate,
+            stall,
+            prompt,
+            end,
+            next,
+            request,
+            item,
+            self.handoff_wake(),
+        ]
+        .into_iter()
+        .flatten()
+        .min_by_key(|t| t.0)
     }
 
     /// The members, by join order.
@@ -1535,7 +1608,7 @@ impl Room {
     fn ready(&mut self, now: Timestamp, id: &str, rev: u64, position_ms: i64) -> Vec<Out> {
         if rev != self.rev
             || (position_ms - self.position_ms).abs() > READY_TOLERANCE_MS
-            || matches!(self.phase, Phase::Playing | Phase::Ended)
+            || matches!(self.phase, Phase::Idle | Phase::Playing | Phase::Ended)
         {
             return Vec::new();
         }
@@ -1686,7 +1759,7 @@ impl Room {
             JoinDecision::Refuse
         } else if !member && self.member_users() >= usize::from(self.settings.max_members) {
             JoinDecision::Full
-        } else if !own_access && !self.has_pass(user_id) {
+        } else if self.item_id.is_some() && !own_access && !self.has_pass(user_id) {
             JoinDecision::NeedShare
         } else if self.settings.access != Access::Open
             && !self.invited.contains(user_id)
@@ -1701,7 +1774,8 @@ impl Room {
 
     /// How the room appears in `user_id`'s list, if it does. Pure.
     pub fn list_entry(&self, user_id: &str, own_access: bool) -> Option<ListEntry> {
-        if !own_access || self.over {
+        // A room with no title has nothing to watch: no access check.
+        if self.over || (self.item_id.is_some() && !own_access) {
             return None;
         }
         let known = self.invited.contains(user_id) || self.is_member_user(user_id);
@@ -1714,7 +1788,7 @@ impl Room {
         Some(ListEntry {
             join,
             full: self.member_users() >= usize::from(self.settings.max_members),
-            show_title: join != ListJoin::Locked,
+            show_title: join != ListJoin::Locked && self.item_id.is_some(),
         })
     }
 
@@ -1816,7 +1890,7 @@ impl Room {
         vec![Out::SharePrompt {
             kind: "join",
             users: vec![NamedUser { user_id, name }],
-            item_id: self.item_id.clone(),
+            item_id: self.item_id.clone().unwrap_or_default(),
         }]
     }
 
@@ -1858,6 +1932,9 @@ impl Room {
     }
 
     fn access_changed(&mut self, now: Timestamp, user: &str, own_access: bool) -> Vec<Out> {
+        if self.item_id.is_none() {
+            return Vec::new();
+        }
         let mut present = false;
         for m in self.members.values_mut().filter(|m| m.user_id == user) {
             m.own_access = own_access;
@@ -1972,6 +2049,10 @@ impl Room {
 
     fn tick(&mut self, now: Timestamp) -> Vec<Out> {
         self.pending_prompt.retain(|(_, at)| now < *at);
+        // No answer in time counts as Stop.
+        if self.pending_item.as_ref().is_some_and(|p| now >= p.expires) {
+            self.pending_item = None;
+        }
         let mut outs = Vec::new();
         for r in self.join_requests.iter().filter(|r| now >= r.expires) {
             outs.push(Out::JoinDenied {
@@ -2053,6 +2134,9 @@ impl Room {
         if !self.is_host(sender) {
             return Self::error(sender, "not_allowed");
         }
+        if let Some(pending) = self.pending_item.take() {
+            return self.item_decision(now, pending, choice);
+        }
         let users = match &self.up_next {
             Some(UpNext { item, at: None }) if self.phase == Phase::Ended => item.no_access.clone(),
             _ => return Vec::new(),
@@ -2085,6 +2169,112 @@ impl Room {
         outs
     }
 
+    /// The host's answer about a title the room has not switched to yet.
+    fn item_decision(
+        &mut self,
+        now: Timestamp,
+        pending: PendingItem,
+        choice: NextChoice,
+    ) -> Vec<Out> {
+        let PendingItem { item, by, .. } = pending;
+        let mut outs = Vec::new();
+        let mut passes = BTreeSet::new();
+        match choice {
+            NextChoice::Stop => return outs,
+            NextChoice::Share => {
+                self.invited.extend(item.no_access.iter().cloned());
+                passes.extend(item.no_access.iter().cloned());
+            }
+            NextChoice::Without => {
+                // The host stays: the room cannot lose it this way.
+                let host = self.host.clone();
+                for user in item.no_access.iter().filter(|u| **u != host) {
+                    self.remove_user(now, user);
+                    outs.push(Out::Removed {
+                        user_id: user.clone(),
+                        reason: "no_access",
+                    });
+                }
+            }
+        }
+        self.apply_item(now, &by, item, passes);
+        outs
+    }
+
+    /// A member asks to change the title.
+    fn set_item(&mut self, now: Timestamp, sender: &str, item: NextItem) -> Vec<Out> {
+        if !self.is_host(sender) || !item.host_has_access {
+            return Self::error(sender, "not_allowed");
+        }
+        if self.phase != Phase::Idle
+            && self.item_id.as_deref() == Some(item.item_id.as_str())
+            && self.file_id.as_deref() == Some(item.file_id.as_str())
+        {
+            return Vec::new();
+        }
+        if item.no_access.is_empty() {
+            self.apply_item(now, sender, item, BTreeSet::new());
+            return Vec::new();
+        }
+        let out = Out::SharePrompt {
+            kind: "item",
+            users: item
+                .no_access
+                .iter()
+                .map(|u| NamedUser {
+                    user_id: u.clone(),
+                    name: self.name_of(u),
+                })
+                .collect(),
+            item_id: item.item_id.clone(),
+        };
+        // The room keeps its current state while the host decides.
+        self.pending_item = Some(PendingItem {
+            item,
+            by: sender.to_string(),
+            expires: Timestamp(now.0 + ITEM_PROMPT),
+        });
+        vec![out]
+    }
+
+    /// The id of the title waiting for the host's answer.
+    pub fn pending_item_id(&self) -> Option<&str> {
+        self.pending_item.as_ref().map(|p| p.item.item_id.as_str())
+    }
+
+    /// Moves the room to `item` at 0, in a gate that holds. The room's old
+    /// passes end; `passes` are the users who get one for the new item.
+    fn apply_item(&mut self, now: Timestamp, by: &str, item: NextItem, passes: BTreeSet<UserId>) {
+        let was_idle = self.phase == Phase::Idle;
+        for m in self.members.values_mut() {
+            m.own_access = !item.no_access.contains(&m.user_id);
+            m.cant_play = None;
+            // Joiners of an Idle room have nothing to load yet: they take
+            // part in the first gate.
+            if was_idle && m.gate == Gate::Joining {
+                m.gate = Gate::Normal;
+            }
+        }
+        self.pending_item = None;
+        self.up_next = None;
+        self.next_passes.clear();
+        self.item_id = Some(item.item_id);
+        self.file_id = Some(item.file_id);
+        self.duration_ms = item.duration_ms;
+        self.passes = passes;
+        self.position_ms = 0;
+        self.anchor = now;
+        self.phase = Phase::Waiting {
+            resume: false,
+            deadline: Timestamp(now.0 + self.gate_timeout_ms()),
+        };
+        self.last_seek = None;
+        self.last_toggle = None;
+        self.waited_for.clear();
+        self.bump(false);
+        self.changed_by = Some(by.to_string());
+    }
+
     fn next_now(&mut self, now: Timestamp) -> Vec<Out> {
         if self.phase == Phase::Ended && self.up_next.as_ref().is_some_and(|u| u.at.is_some()) {
             self.switch_item(now);
@@ -2109,8 +2299,8 @@ impl Room {
             m.own_access = !item.no_access.contains(&m.user_id);
             m.cant_play = None;
         }
-        self.item_id = item.item_id;
-        self.file_id = item.file_id;
+        self.item_id = Some(item.item_id);
+        self.file_id = Some(item.file_id);
         self.duration_ms = item.duration_ms;
         self.passes = std::mem::take(&mut self.next_passes);
         self.position_ms = 0;

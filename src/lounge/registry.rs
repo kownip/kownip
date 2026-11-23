@@ -206,12 +206,13 @@ impl Registry {
     ///
     /// The host is saved as a member (a placeholder device that their first
     /// connection takes over), so the store's one-room-per-user rule holds
-    /// from the moment the room exists. The room starts Paused at 0.
+    /// from the moment the room exists. The room starts Paused at 0, or Idle
+    /// when `item_id` is `None`.
     pub async fn create(
         &self,
         host: UserId,
         host_name: String,
-        item_id: String,
+        item_id: Option<String>,
         file_id: Option<String>,
         name: Option<String>,
     ) -> Result<RoomHandle, CreateError> {
@@ -225,12 +226,16 @@ impl Registry {
         {
             return Err(CreateError::UserInRoom);
         }
-        let file = self
-            .shared
-            .deps
-            .item_file(&item_id, file_id.as_deref())
-            .await
-            .ok_or(CreateError::NoFile)?;
+        let file = match &item_id {
+            Some(item_id) => Some(
+                self.shared
+                    .deps
+                    .item_file(item_id, file_id.as_deref())
+                    .await
+                    .ok_or(CreateError::NoFile)?,
+            ),
+            None => None,
+        };
         let name = match name {
             Some(n) => names::validate(&n).map_err(CreateError::BadName)?,
             None => {
@@ -260,9 +265,9 @@ impl Registry {
                 id: new_id(),
                 code,
                 host: host.clone(),
-                item_id: file.item_id,
-                file_id: file.file_id,
-                duration_ms: file.duration_ms,
+                item_id: file.as_ref().map(|f| f.item_id.clone()),
+                file_id: file.as_ref().map(|f| f.file_id.clone()),
+                duration_ms: file.as_ref().map_or(0, |f| f.duration_ms),
                 start_ms: 0,
                 settings: Settings {
                     name,
@@ -319,8 +324,11 @@ impl Registry {
     pub async fn list(&self, user_id: &str) -> Vec<(RoomHandle, ListEntry)> {
         let mut out = Vec::new();
         for handle in self.handles() {
-            let item = handle.snapshot_now().item_id;
-            let own = self.shared.deps.own_access(user_id, &item).await;
+            // A room with no title has nothing to watch: no access check.
+            let own = match handle.snapshot_now().item_id {
+                Some(item) => self.shared.deps.own_access(user_id, &item).await,
+                None => true,
+            };
             if let Some(entry) = handle.list_entry(user_id, own).await {
                 out.push((handle, entry));
             }
@@ -339,13 +347,13 @@ impl Registry {
         item_id: &str,
     ) -> Option<String> {
         let info = self.by_id(lounge_id)?.pass_info(user_id).await?;
-        if info.item_id != item_id || !info.holds_pass {
+        if info.item_id.as_deref() != Some(item_id) || !info.holds_pass {
             return None;
         }
         if !self.shared.deps.shareable(item_id).await {
             return None;
         }
-        Some(info.file_id)
+        info.file_id
     }
 
     /// The room `user_id` is a member of.
@@ -388,7 +396,11 @@ impl Registry {
     /// Ends the rooms whose current file is one of `file_ids`.
     pub async fn file_gone(&self, file_ids: &[String]) {
         for handle in self.handles() {
-            if file_ids.contains(&handle.snapshot_now().file_id) {
+            if handle
+                .snapshot_now()
+                .file_id
+                .is_some_and(|f| file_ids.contains(&f))
+            {
                 handle.send_event(Event::FileGone).await;
             }
         }

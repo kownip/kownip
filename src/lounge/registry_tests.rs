@@ -51,7 +51,7 @@ async fn settle() {
 
 async fn make(fx: &Fx, user: &str) -> RoomHandle {
     fx.reg
-        .create(user.into(), user.into(), "item".into(), None, None)
+        .create(user.into(), user.into(), Some("item".into()), None, None)
         .await
         .expect("create")
 }
@@ -88,12 +88,12 @@ async fn create_makes_one_room_per_host() {
     assert!(room.code().bytes().all(|b| CODE_ALPHABET.contains(&b)));
     let again = fx
         .reg
-        .create("u1".into(), "u1".into(), "item".into(), None, None)
+        .create("u1".into(), "u1".into(), Some("item".into()), None, None)
         .await;
     assert!(matches!(again, Err(CreateError::UserInRoom)));
     let missing = fx
         .reg
-        .create("u2".into(), "u2".into(), "missing".into(), None, None)
+        .create("u2".into(), "u2".into(), Some("missing".into()), None, None)
         .await;
     assert!(matches!(missing, Err(CreateError::NoFile)));
     let bad = fx
@@ -101,7 +101,7 @@ async fn create_makes_one_room_per_host() {
         .create(
             "u2".into(),
             "u2".into(),
-            "item".into(),
+            Some("item".into()),
             None,
             Some("  ".into()),
         )
@@ -228,7 +228,7 @@ async fn the_end_of_an_item_moves_to_the_next() {
     );
     let room = fx
         .reg
-        .create("u1".into(), "u1".into(), "e1".into(), None, None)
+        .create("u1".into(), "u1".into(), Some("e1".into()), None, None)
         .await
         .expect("create");
     let a = room.connect(req("a", "u1")).await.expect("a");
@@ -243,8 +243,8 @@ async fn the_end_of_an_item_moves_to_the_next() {
     assert!(up.at.is_some());
     tokio::time::sleep(Duration::from_secs(11)).await;
     let snap = room.snapshot().await;
-    assert_eq!(snap.item_id, "e2");
-    assert_eq!(snap.file_id, "f2");
+    assert_eq!(snap.item_id.as_deref(), Some("e2"));
+    assert_eq!(snap.file_id.as_deref(), Some("f2"));
     assert!(matches!(snap.phase, Phase::Waiting { resume: true, .. }));
 }
 
@@ -419,7 +419,7 @@ async fn the_real_store_keeps_the_rev_after_a_play() {
         CancellationToken::new(),
     );
     let room = reg
-        .create("u1".into(), "u1".into(), "item".into(), None, None)
+        .create("u1".into(), "u1".into(), Some("item".into()), None, None)
         .await
         .expect("create");
     let mut a = room.connect(req("a", "u1")).await.expect("a");
@@ -483,7 +483,7 @@ async fn the_minute_sweep_catches_an_access_change_that_sent_no_notice() {
     .await
     .expect("boot");
     let room = reg
-        .create("u1".into(), "u1".into(), "item".into(), None, None)
+        .create("u1".into(), "u1".into(), Some("item".into()), None, None)
         .await
         .expect("create");
     let _a = room.connect(req("a", "u1")).await.expect("host");
@@ -522,4 +522,173 @@ async fn end_tells_every_member_and_deletes_the_room() {
     settle().await;
     assert!(fx.store.load_all().await.expect("load").is_empty());
     assert!(fx.reg.by_id(room.id()).is_none());
+}
+
+// ---- rooms without a title and set_item (L13) ----
+
+async fn make_idle(fx: &Fx, user: &str) -> RoomHandle {
+    fx.reg
+        .create(user.into(), user.into(), None, None, None)
+        .await
+        .expect("create idle")
+}
+
+fn set_item(item: &str) -> Command {
+    Command::SetItem {
+        item_id: item.into(),
+        file_id: None,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_idle_room_survives_a_restart_idle() {
+    let fx = fixture();
+    let room = make_idle(&fx, "u1").await;
+    let snap = room.snapshot().await;
+    assert_eq!(
+        (snap.phase, snap.item_id, snap.file_id),
+        (Phase::Idle, None, None)
+    );
+    let a = room.connect(req("a", "u1")).await.expect("a");
+    settle().await;
+    let (id, code) = (room.id().to_string(), room.code().to_string());
+    let saved = fx.store.load_all().await.expect("load");
+    assert_eq!(saved[0].item_id, None);
+    drop(a);
+    fx.reg.shutdown().await;
+    let booted = Registry::boot(
+        fx.store.clone(),
+        fx.deps.clone(),
+        fx.clock.clone(),
+        CancellationToken::new(),
+    )
+    .await
+    .expect("boot");
+    let restored = booted.by_code(&code).expect("restored");
+    assert_eq!(restored.id(), id);
+    let snap = restored.snapshot().await;
+    assert_eq!((snap.phase, snap.item_id), (Phase::Idle, None));
+    booted.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn set_item_gives_an_idle_room_its_title() {
+    let fx = fixture();
+    let room = make_idle(&fx, "u1").await;
+    let a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(set_item("e1")).await;
+    settle().await;
+    let snap = room.snapshot().await;
+    assert_eq!(snap.item_id.as_deref(), Some("e1"));
+    assert_eq!(snap.file_id.as_deref(), Some("file"));
+    assert!(matches!(snap.phase, Phase::Waiting { resume: false, .. }));
+    assert_eq!(snap.changed_by.as_deref(), Some("a"));
+    let saved = fx.store.load_all().await.expect("load");
+    assert_eq!(saved[0].item_id.as_deref(), Some("e1"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn set_item_reports_unknown_items_non_hosts_and_missing_access() {
+    let fx = fixture();
+    let room = make_idle(&fx, "u1").await;
+    let mut a = room.connect(req("a", "u1")).await.expect("a");
+    let mut b = room.connect(req("b", "u2")).await.expect("b");
+    a.send(set_item("missing-item")).await;
+    expect(&mut a, |e| {
+        matches!(e, ServerEvent::Error("no_file")).then_some(())
+    })
+    .await;
+    b.send(set_item("e1")).await;
+    expect(&mut b, |e| {
+        matches!(e, ServerEvent::Error("not_allowed")).then_some(())
+    })
+    .await;
+    fx.deps.deny("u1", "e2");
+    a.send(set_item("e2")).await;
+    expect(&mut a, |e| {
+        matches!(e, ServerEvent::Error("not_allowed")).then_some(())
+    })
+    .await;
+    assert_eq!(room.snapshot().await.item_id, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn set_item_asks_the_host_about_members_without_access() {
+    let fx = fixture();
+    fx.deps.deny("u2", "e1");
+    let room = make_idle(&fx, "u1").await;
+    let mut a = room.connect(req("a", "u1")).await.expect("a");
+    let _b = room.connect(req("b", "u2")).await.expect("b");
+    a.send(set_item("e1")).await;
+    let (users, item, shareable) = expect(&mut a, |e| match e {
+        ServerEvent::SharePrompt {
+            kind: "item",
+            users,
+            item_id,
+            shareable,
+        } => Some((users.clone(), item_id.clone(), *shareable)),
+        _ => None,
+    })
+    .await;
+    assert_eq!(users.len(), 1);
+    assert_eq!(users[0].user_id, "u2");
+    assert_eq!((item.as_str(), shareable), ("e1", true));
+    assert_eq!(room.snapshot().await.item_id, None, "nothing changes yet");
+    a.send(Command::NextDecision {
+        choice: crate::lounge::room::NextChoice::Share,
+    })
+    .await;
+    settle().await;
+    assert_eq!(room.snapshot().await.item_id.as_deref(), Some("e1"));
+    let info = room.pass_info("u2").await.expect("info");
+    assert!(info.holds_pass);
+}
+
+#[tokio::test(start_paused = true)]
+async fn sharing_a_new_title_the_library_does_not_share_is_refused() {
+    let fx = fixture();
+    fx.deps.deny("u2", "e1");
+    fx.deps.forbid_sharing("e1");
+    let room = make_idle(&fx, "u1").await;
+    let mut a = room.connect(req("a", "u1")).await.expect("a");
+    let _b = room.connect(req("b", "u2")).await.expect("b");
+    a.send(set_item("e1")).await;
+    expect(&mut a, |e| match e {
+        ServerEvent::SharePrompt {
+            kind: "item",
+            shareable: false,
+            ..
+        } => Some(()),
+        _ => None,
+    })
+    .await;
+    a.send(Command::NextDecision {
+        choice: crate::lounge::room::NextChoice::Share,
+    })
+    .await;
+    expect(&mut a, |e| {
+        matches!(e, ServerEvent::Error("not_shareable")).then_some(())
+    })
+    .await;
+    assert_eq!(room.snapshot().await.item_id, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_item_prompt_times_out_in_a_running_room() {
+    let fx = fixture();
+    fx.deps.deny("u2", "e1");
+    let room = make(&fx, "u1").await;
+    let a = room.connect(req("a", "u1")).await.expect("a");
+    let _b = room.connect(req("b", "u2")).await.expect("b");
+    a.send(set_item("e1")).await;
+    settle().await;
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    a.send(Command::NextDecision {
+        choice: crate::lounge::room::NextChoice::Without,
+    })
+    .await;
+    settle().await;
+    let snap = room.snapshot().await;
+    assert_eq!(snap.item_id.as_deref(), Some("item"));
+    assert_eq!(room.members().await.len(), 2);
 }

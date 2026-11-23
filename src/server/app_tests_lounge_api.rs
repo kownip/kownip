@@ -337,3 +337,70 @@ async fn invitable_lists_other_enabled_users_for_a_host() {
     let (status, _) = get(&env, &admin, &format!("{ROOMS}/nope/invitable")).await;
     assert_eq!(status, 404);
 }
+
+#[tokio::test]
+async fn a_room_created_without_an_item_has_no_title_and_needs_no_access_to_join() {
+    let mut env = new_env().await;
+    let lib = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let _heat = movie(&env, &lib, "Heat").await;
+    let admin = env.token.clone();
+    // The outsider has no library access at all.
+    let outsider = env.sign_in("outsider", false).await;
+    let outsider_id = env.user_id("outsider").await;
+
+    let (status, made) = create(&env, &admin, json!({"name": "Anything goes"})).await;
+    assert_eq!(status, 201, "{made}");
+    assert_eq!(made["name"], "Anything goes");
+    assert_eq!(made["code"].as_str().map(str::len), Some(10));
+    let room = made["id"].as_str().expect("id").to_string();
+    let handle = env.app.lounges.by_id(&room).expect("room");
+    let snap = handle.snapshot_now();
+    assert_eq!(snap.item_id, None);
+    assert_eq!(snap.file_id, None);
+    assert_eq!(snap.phase, crate::lounge::room::Phase::Idle);
+
+    // Listed to a user without access, with no title.
+    let (status, body) = get(&env, &outsider, ROOMS).await;
+    assert_eq!(status, 200, "{body}");
+    let items = body["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "{body}");
+    assert_eq!(items[0]["join"], "open");
+    assert!(items[0].get("item").is_none(), "{body}");
+
+    // The preview has no title either.
+    let code = made["code"].as_str().unwrap();
+    let (status, preview) = get(&env, &outsider, &format!("{ROOMS}/by-code/{code}")).await;
+    assert_eq!(status, 200, "{preview}");
+    assert_eq!(preview["id"], made["id"]);
+    assert!(preview.get("item").is_none(), "{preview}");
+
+    // So does the current room, and the admin list shows a null item.
+    let (status, current) = get(&env, &admin, &format!("{ROOMS}/current")).await;
+    assert_eq!(status, 200, "{current}");
+    assert!(current.get("item").is_none(), "{current}");
+    let (_, admin_list) = get(&env, &admin, "/api/v1/admin/lounges").await;
+    assert!(admin_list["items"][0]["item_id"].is_null(), "{admin_list}");
+    assert_eq!(admin_list["items"][0]["phase"], "idle");
+
+    // Joining needs no access check: nothing to watch yet.
+    let joined = handle.connect(connect("o", &outsider_id)).await;
+    assert!(joined.is_ok(), "{:?}", joined.err());
+}
+
+#[tokio::test]
+async fn a_closed_room_without_a_title_is_listed_as_locked_to_other_users() {
+    let mut env = new_env().await;
+    let lib = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let _heat = movie(&env, &lib, "Heat").await;
+    let [(t_host, id_host)] = viewers(&mut env, &["hosty"], &lib)
+        .await
+        .try_into()
+        .unwrap();
+    let outsider = env.sign_in("outsider", false).await;
+    let (_, made) = create(&env, &t_host, json!({})).await;
+    let room = made["id"].as_str().expect("id").to_string();
+    let _conn = set_access(&env, &room, &id_host, Access::Closed).await;
+    let (_, body) = get(&env, &outsider, ROOMS).await;
+    assert_eq!(body["items"][0]["join"], "locked", "{body}");
+    assert!(body["items"][0].get("item").is_none());
+}

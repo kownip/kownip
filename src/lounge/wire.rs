@@ -15,6 +15,7 @@ use crate::timestamp::{Duration, Timestamp, MILLISECOND};
 /// The phase as the wire names it.
 pub fn phase_name(phase: &Phase) -> &'static str {
     match phase {
+        Phase::Idle => "idle",
         Phase::Paused => "paused",
         Phase::Playing => "playing",
         Phase::Waiting { .. } => "waiting",
@@ -66,11 +67,11 @@ pub struct RoomOut {
     pub rev: u64,
     /// Room name.
     pub name: String,
-    /// The item.
-    pub item_id: String,
-    /// The file.
-    pub file_id: String,
-    /// `paused`, `playing`, `waiting` or `ended`.
+    /// The item; null while the room has no title.
+    pub item_id: Option<String>,
+    /// The file; null while the room has no title.
+    pub file_id: Option<String>,
+    /// `idle`, `paused`, `playing`, `waiting` or `ended`.
     pub phase: &'static str,
     /// While waiting: whether play follows the gate.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -229,7 +230,7 @@ pub enum ServerMsg {
     },
     /// The host is asked to share the item.
     SharePrompt {
-        /// `join` or `next`.
+        /// `join`, `next` or `item`.
         kind: String,
         /// The users without access.
         users: Vec<UserOut>,
@@ -407,6 +408,14 @@ pub enum ClientMsg {
     },
     /// Stop waiting.
     ResumeNow {},
+    /// Change the title (host, or the acting host).
+    SetItem {
+        /// The item.
+        item_id: String,
+        /// A file of the item; the default file when absent.
+        #[serde(default)]
+        file_id: Option<String>,
+    },
     /// Start the next item now.
     NextNow {},
     /// Cancel the up-next countdown.
@@ -516,6 +525,7 @@ impl ClientMsg {
             ClientMsg::RejoinGate {} => Command::RejoinGate,
             ClientMsg::WaitFor { member } => Command::WaitFor { member },
             ClientMsg::ResumeNow {} => Command::ResumeNow,
+            ClientMsg::SetItem { item_id, file_id } => Command::SetItem { item_id, file_id },
             ClientMsg::NextNow {} => Command::NextNow,
             ClientMsg::CancelNext {} => Command::CancelNext,
             ClientMsg::NextDecision { choice } => Command::NextDecision {

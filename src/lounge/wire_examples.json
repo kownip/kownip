@@ -17,6 +17,7 @@
     "wait_for": { "t": "wait_for", "member": "u7:dev-a" },
     "resume_now": { "t": "resume_now" },
     "next_now": { "t": "next_now" },
+    "set_item": { "t": "set_item", "item_id": "item-4242", "file_id": "file-4242" },
     "cancel_next": { "t": "cancel_next" },
     "next_decision": { "t": "next_decision", "choice": "without" },
     "share": { "t": "share", "user_ids": ["u8", "u9"] },
@@ -131,5 +132,41 @@
     "removed": { "t": "removed", "reason": "kicked" },
     "ended": { "t": "ended", "reason": "host_ended" },
     "pending": { "t": "pending", "reason": "approval" }
+  },
+  "server_variants": {
+    "_note": "More frames of the types above, for the cases a plain example does not show. Keys are names for the case; each frame's t is its type.",
+    "welcome_idle": {
+      "t": "welcome",
+      "member_id": "u1:dev-4242",
+      "server_now": 1793275200000,
+      "room": {
+        "rev": 1,
+        "name": "Velvet Otter",
+        "item_id": null,
+        "file_id": null,
+        "phase": "idle",
+        "position_ms": 0,
+        "anchor": 1793275199000,
+        "settings": {
+          "name": "Velvet Otter",
+          "control": "everyone",
+          "stall_policy": "pause_once",
+          "auto_next": true,
+          "access": "open",
+          "max_members": 8,
+          "gate_timeout_ms": 5000
+        },
+        "host": "u1",
+        "waiting_on": []
+      }
+    },
+    "share_prompt_item": {
+      "t": "share_prompt",
+      "kind": "item",
+      "users": [{ "user_id": "u3", "name": "Ben" }],
+      "item_id": "item-4242",
+      "shareable": false
+    },
+    "error_no_title": { "t": "error", "code": "no_title" }
   }
 }
