@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
 import {
-  BlocklistIcon, CardsIcon, HistoryIcon, LayersIcon, RulerIcon, SearchIcon, ServerIcon, TagIcon, type IconProps, type NavIconName,
+  BlocklistIcon, CardsIcon, HistoryIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, ServerIcon, type IconProps, type NavIconName,
 } from '@kow/shared'
 
 export interface NavItem {
@@ -68,7 +68,7 @@ export interface SettingsTab { id: string; label: string; icon?: ComponentType<I
 /** The Releases settings tabs (`/releases/settings/<id>`). */
 export const RELEASE_TABS: SettingsTab[] = [
   { id: 'profiles', label: 'Profiles', icon: LayersIcon },
-  { id: 'formats', label: 'Formats', icon: TagIcon },
+  { id: 'formats', label: 'Formats', icon: RosetteIcon },
   { id: 'sizes', label: 'Sizes', icon: RulerIcon },
 ]
 
@@ -85,6 +85,6 @@ export const DOWNLOAD_VIEWS: SettingsTab[] = [
 
 /** The Download settings tabs (`/download/settings/<id>`). */
 export const DOWNLOAD_TABS: SettingsTab[] = [
-  { id: 'indexers', label: 'Indexers', icon: SearchIcon },
+  { id: 'indexers', label: 'Indexers', icon: RadarIcon },
   { id: 'clients', label: 'Download clients', icon: ServerIcon },
 ]
