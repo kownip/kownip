@@ -3468,7 +3468,7 @@ export interface paths {
          *     `post_logout_redirect_uri` is honoured only when the client is known and
          *     the URI is one of its registered post-logout redirect URIs, byte for
          *     byte. Otherwise the browser goes to the web app's
-         *     `/app/#/authorize-error` page, never to the URI. The destination is the
+         *     `/app/#/authorize-error` page (with `during=logout`), never to the URI. The destination is the
          *     URI with `state` added, or the web app's `/app/#/signed-out` page.
          *
          *     With no session the browser goes to the destination. With a session and
@@ -3495,7 +3495,7 @@ export interface paths {
          *     `post_logout_redirect_uri` is honoured only when the client is known and
          *     the URI is one of its registered post-logout redirect URIs, byte for
          *     byte. Otherwise the browser goes to the web app's
-         *     `/app/#/authorize-error` page, never to the URI. The destination is the
+         *     `/app/#/authorize-error` page (with `during=logout`), never to the URI. The destination is the
          *     URI with `state` added, or the web app's `/app/#/signed-out` page.
          *
          *     With no session the browser goes to the destination. With a session and

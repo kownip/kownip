@@ -134,6 +134,11 @@ test('authorize: an unsafe address is refused with a message', async () => {
   expect(await screen.findByText(/not safe/)).toBeInTheDocument()
 })
 
+test('authorize-error names a sign-out request as one', () => {
+  renderAt('/authorize-error?error=invalid_request&error_description=x&during=logout')
+  expect(screen.getByRole('heading', { name: "This sign-out request can't be used" })).toBeInTheDocument()
+})
+
 test('authorize-error shows the description as plain text and the code', () => {
   renderAt('/authorize-error?error=invalid_client&error_description=' + encodeURIComponent('Bad <b>client</b>'))
   expect(screen.getByRole('heading', { name: "This sign-in request can't be used" })).toBeInTheDocument()
