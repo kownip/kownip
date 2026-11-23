@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.41.0
-- moss commit: `1555fa111dd6d2ba0be074d10ff1116cb95f7891` (`fix(oidc): answer a refused request object the way it asked, and mark sign-out errors`)
+- moss commit: `5744bf8be90d1daaa28165483ee948960a02a9c2` (`feat(settings): add KOWNIP_MEDIA_DIR, the folder the folder browser opens at`)
 - Copied: 2026-11-23, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

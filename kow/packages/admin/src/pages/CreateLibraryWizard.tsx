@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { ApiError, Preview, Checkbox, Segmented, describeError } from '@kow/shared'
 import { scanLibrary, type Library, type LibraryImportPreview, type LibraryImportResults } from '../api/client'
-import { useCreateLibrary, useDetectFolder, useImportLibraries } from '../api/hooks'
+import { useCreateLibrary, useDetectFolder, useImportLibraries, useSettings } from '../api/hooks'
+import { settingsKey } from './settingsModel'
 import { FolderPicker } from './FolderPicker'
 import { describeSchedule } from './scheduleModel'
 import { ScheduleInput } from '../components/ScheduleInput'
@@ -99,6 +100,9 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
   const [idx, setIdx] = useState(0)
   const [reached, setReached] = useState(0)
   const [folder, setFolder] = useState('')
+  const settings = useSettings()
+  const mediaValue = settings.data?.items.find((s) => settingsKey(s.key) === 'KOWNIP_MEDIA_DIR')?.value
+  const mediaDir = typeof mediaValue === 'string' && mediaValue.startsWith('/') ? mediaValue : undefined
   const [detected, setDetected] = useState<LibraryImportPreview>()
   const [detectedFor, setDetectedFor] = useState('')
   const [looking, setLooking] = useState(false)
@@ -320,7 +324,8 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
                       ? <>A folder of {peeked.count} libraries detected. You can add them all at once by hitting <em>Next</em>.</>
                       : null}
                 </p>
-                <FolderPicker onChange={pickFolder} />
+                {/* Wait for the settings, so the picker opens at the media folder and does not jump there later. */}
+                {settings.isPending ? null : <FolderPicker onChange={pickFolder} start={mediaDir} />}
               </>
             )}
 

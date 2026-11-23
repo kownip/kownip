@@ -51,7 +51,7 @@ export function dotKeyOf(key: string): string {
 /** Which tab a moss key is shown in. `KOWNIP_` is stripped first; the first word left is moss's settings page. An unknown key goes to `maintenance`. */
 export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
   const name = settingsKey(setting.key).replace(/^KOWNIP_/, '')
-  if (name.startsWith('LIBRARIES_')) return 'defaults'
+  if (name.startsWith('LIBRARIES_') || name === 'MEDIA_DIR') return 'defaults'
   if (/^(PLAYBACK_SIGNING_|ACCOUNTS_COOKIE_|ACCOUNTS_SETUP_)/.test(name)) return 'general'
   if (/^(TRANSCODE_MAX_STREAMS|TRANSCODE_WORK_DIR)$/.test(name) || /^(PLAYBACK_|ACCOUNTS_SESSION_)/.test(name)) return 'playback'
   if (/^METADATA_TMDB_(RATE|BURST|TASK_SHARE)$/.test(name) || name.startsWith('JOBS_')) return 'tasks'

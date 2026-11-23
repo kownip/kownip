@@ -1174,7 +1174,9 @@ paths:
       summary: List the subdirectories of a host directory
       description: |
         One directory of the host's filesystem, for the admin surface's
-        directory picker (the Add library drawer of the admin portal). The answer is `path` (cleaned,
+        directory picker (the Add library drawer of the admin portal). The picker
+        opens at `KOWNIP_MEDIA_DIR` (see `getConfig`) when that is set, and at `/`
+        otherwise. The answer is `path` (cleaned,
         with symlinks and `..` resolved), `parent` (null at `/`) and `entries`,
         the directories inside it sorted by name, each as `{name, path}` where
         `path` is absolute and resolved: the value to send back as a library's
@@ -7987,6 +7989,19 @@ components:
         KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE:
           type: [string, "null"]
           description: The scan schedule a new library gets when its create request leaves `scan_schedule` and `scan_interval_s` out, as an interval, a cron schedule or `manual`. Existing libraries keep theirs.
+        KOWNIP_MEDIA_DIR:
+          type: [string, "null"]
+          description: |
+            The folder the admin portal's folder browser opens at when an admin
+            adds a library, for example `/media` in a container. Empty (the
+            default) opens at `/`. It is only a start point: the browser can
+            still go above it. A new value must be an absolute path to a
+            directory that kownip can read, or it is `400 invalid_value`.
+            kownip stores it with symlinks and `..` resolved and never creates
+            the folder. It applies at once. A value from the environment is not
+            checked, so a folder that is missing at start (a volume that is not
+            mounted) does not stop kownip; the browser then reports the folder
+            as not found.
         KOWNIP_SERVER_TIMEZONE:
           type: [string, "null"]
           description: The time zone cron schedules run in, as an IANA name such as `Europe/London`. Empty uses the host's zone.
