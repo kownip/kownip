@@ -10,16 +10,16 @@ import { useHeaderSearch } from './Header'
 import { LibrarySettingsNav } from './LibrarySettingsNav'
 import { SettingsNav } from './SettingsNav'
 import {
-  DOWNLOAD_PATH, DOWNLOAD_SETTINGS, DOWNLOAD_TABS, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS, RELEASE_TABS, RELEASES_PATH,
+  DOWNLOAD_PATH, DOWNLOAD_SETTINGS, DOWNLOAD_TABS, DOWNLOAD_VIEWS, REQUEST_VIEWS, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS, RELEASE_TABS, RELEASES_PATH,
   RELEASES_SETTINGS, REQUESTS_PATH, REQUESTS_SETTINGS,
 } from './navItems'
 
 /** The pages that list their settings tabs under them in the side rail, and those tabs. */
 const SUB_NAVS: { page: string; sub: () => ReactNode }[] = [
   { page: LIBRARY_PATH, sub: () => <LibrarySettingsNav /> },
-  { page: REQUESTS_PATH, sub: () => <SettingsNav settings={REQUESTS_SETTINGS} tabs={[]} /> },
-  { page: RELEASES_PATH, sub: () => <SettingsNav settings={RELEASES_SETTINGS} tabs={RELEASE_TABS} /> },
-  { page: DOWNLOAD_PATH, sub: () => <SettingsNav settings={DOWNLOAD_SETTINGS} tabs={DOWNLOAD_TABS} /> },
+  { page: REQUESTS_PATH, sub: () => <SettingsNav page={REQUESTS_PATH} views={REQUEST_VIEWS} settings={REQUESTS_SETTINGS} tabs={[]} /> },
+  { page: RELEASES_PATH, sub: () => <SettingsNav page={RELEASES_PATH} settings={RELEASES_SETTINGS} tabs={RELEASE_TABS} /> },
+  { page: DOWNLOAD_PATH, sub: () => <SettingsNav page={DOWNLOAD_PATH} views={DOWNLOAD_VIEWS} settings={DOWNLOAD_SETTINGS} tabs={DOWNLOAD_TABS} /> },
 ]
 
 const isIn = (pathname: string, page: string) => pathname === page || pathname.startsWith(`${page}/`)

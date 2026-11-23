@@ -2,18 +2,14 @@
    and the download clients (with remote path mappings); the built-in engines' settings join it later. */
 import { useParams, useSearchParams } from 'react-router'
 import { Tabs, tabPanelId } from '@kow/shared'
-import { DOWNLOAD_PATH, DOWNLOAD_SETTINGS, DOWNLOAD_TABS as DOWNLOAD_AREAS } from '../components/navItems'
+import { DOWNLOAD_PATH, DOWNLOAD_SETTINGS, DOWNLOAD_TABS as DOWNLOAD_AREAS, DOWNLOAD_VIEWS } from '../components/navItems'
 import { SettingsToggle } from '../components/SettingsToggle'
 import { useNavigate } from '../router'
 import { BlocklistPanel, ClientsPanel, HistoryPanel, IndexersPanel, QueuePanel } from './AcquisitionDownloads'
 import './pages.css'
 import './Acquisition.css'
 
-const VIEWS = [
-  { id: 'queue', label: 'Queue' },
-  { id: 'history', label: 'History' },
-  { id: 'blocklist', label: 'Blocklist' },
-]
+const VIEWS = DOWNLOAD_VIEWS
 
 const VIEW_LEADS: Record<string, string> = {
   queue: 'What the download clients are fetching now. kownip adds a download to the library when it is done.',

@@ -185,10 +185,10 @@ test('the rail has no gear, and the Library item unfolds its tabs while you are 
 })
 
 test.each([
-  ['/requests', 'Requests', ['Settings']],
+  ['/requests', 'Requests', ['Waiting', 'All', 'Settings']],
   ['/releases', 'Releases', ['Profiles', 'Formats', 'Sizes']],
-  ['/download', 'Download', ['Indexers', 'Download clients']],
-])('the %s item unfolds its settings tabs while you are on it', async (path, name, tabs) => {
+  ['/download', 'Download', ['Queue', 'History', 'Blocklist', 'Indexers', 'Download clients']],
+])('the %s item unfolds its tabs and settings tabs while you are on it', async (path, name, tabs) => {
   renderAt(path)
   const subOf = () => screen.getByRole('link', { name }).closest('li')!.querySelector('.side-rail-sub') as HTMLElement
   await waitFor(() => expect(subOf()).not.toHaveAttribute('data-folded'))
@@ -196,6 +196,16 @@ test.each([
   // Library's tabs stay folded away.
   const library = screen.getByRole('link', { name: 'Library' }).closest('li')!.querySelector('.side-rail-sub') as HTMLElement
   expect(library).toHaveAttribute('data-folded')
+})
+
+test('the Download item lists its tabs, then its settings tabs under a Settings heading, and marks the open one', async () => {
+  renderAt('/download?tab=history')
+  const subOf = () => screen.getByRole('link', { name: 'Download' }).closest('li')!.querySelector('.side-rail-sub') as HTMLElement
+  await waitFor(() => expect(subOf()).not.toHaveAttribute('data-folded'))
+  expect(within(subOf()).getByText('Settings')).toBeTruthy()
+  expect(within(within(subOf()).getByRole('list', { name: 'Settings' })).getAllByRole('link').map((l) => l.textContent)).toEqual(['Indexers', 'Download clients'])
+  expect(within(subOf()).getByRole('link', { name: 'History' })).toHaveAttribute('aria-current', 'page')
+  expect(within(subOf()).getByRole('link', { name: 'Queue' })).not.toHaveAttribute('aria-current')
 })
 
 test('the settings button opens the Library settings view and closes it again', async () => {
