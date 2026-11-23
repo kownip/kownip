@@ -1,5 +1,5 @@
 :where(html[data-app="admin"]) {
-  /* The Acquisition tabs for indexers, download clients, search, activity and requests. */
+  /* The Requests, Releases and Download pages and their settings views. */
   .acquisition-page {
     .acq-help, .acq-empty { margin: 0; color: var(--faint); font-size: var(--fs-md); }
     .acq-mappings { display: grid; gap: var(--gap); margin-top: var(--gap); padding: var(--gap); }
@@ -16,6 +16,18 @@
     .acq-row-actions { display: flex; flex-wrap: wrap; gap: 4px; }
     .acq-card-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); overflow-wrap: anywhere; }
     .acq-cached { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+    .acq-view { display: grid; gap: var(--gap); }
+    .acq-more { justify-self: center; }
+    .acq-request-settings { display: grid; gap: var(--gap); max-width: 720px; }
+    .acq-settings-panel { display: grid; gap: 12px; padding: var(--gap); }
+    .acq-settings-panel h2 { margin: 0; font-size: var(--fs-lg); }
+    .acq-default-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+    .acq-default-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px var(--gap); }
+    .acq-default-list label { overflow-wrap: anywhere; }
+    .acq-default-list select {
+      flex: 0 1 260px; min-width: 0; height: var(--control-height); padding: 0 12px;
+      border-radius: 10px; border: 1px solid var(--control); background: var(--surface); color: var(--text);
+    }
   }
   .acq-queue { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
   .acq-queue li { display: grid; gap: 2px; overflow-wrap: anywhere; }

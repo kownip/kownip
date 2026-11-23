@@ -85,6 +85,20 @@ test('shows the job details with the library link and job id', async () => {
   expect(within(details).getByText('j-run')).toBeInTheDocument()
 })
 
+test.each([
+  { creator: undefined, serverName: 'Dingles', expected: 'Dingles' },
+  { creator: undefined, serverName: '', expected: 'kownip' },
+  { creator: 'user-1', serverName: 'Dingles', expected: 'user-1' },
+])('shows $expected as the job creator', async ({ creator, serverName, expected }) => {
+  serve('j-scan', { ...scanJob, created_by: creator }, undefined, {
+    'GET /api/v1/server': () => json({ name: serverName, version: 'dev', spec_version: '1', passkeys: false, oidc_provider: false }),
+  })
+  renderJob('/jobs/j-scan')
+
+  const details = await screen.findByRole('region', { name: 'Details' })
+  expect(await within(details).findByText(expected, { selector: 'dd' })).toBeInTheDocument()
+})
+
 test('a running job shows its progress and its log', async () => {
   serve('j-run', runningJob, { items: [{ seq: 1, time: ago(2), level: 'info', message: 'probe started' }], next: 1, dropped: 0 })
   renderJob('/jobs/j-run')

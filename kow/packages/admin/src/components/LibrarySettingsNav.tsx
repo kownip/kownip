@@ -1,17 +1,14 @@
-import { NavLink } from '../router'
+import type { ComponentType } from 'react'
+import { MetadataIcon, PencilIcon, SettingsIcon, type IconProps } from '@kow/shared'
 import { AREAS, LIBRARY_AREAS } from '../pages/settingsModel'
-import { LIBRARY_SETTINGS } from './navItems'
-import './LibrarySettingsNav.css'
+import { LIBRARY_PATH, LIBRARY_SETTINGS } from './navItems'
+import { SettingsNav } from './SettingsNav'
 
-/** The tabs of the Library settings view, listed under Library in the side rail while the view is open. */
+/** The side rail icon of each Library settings tab. */
+const ICONS: Record<string, ComponentType<IconProps>> = { defaults: SettingsIcon, metadata: MetadataIcon, naming: PencilIcon }
+
+/** The tabs of the Library settings view, listed under Library in the side rail while you are on Library. */
 export function LibrarySettingsNav() {
-  return (
-    <ul className="lib-sub">
-      {AREAS.filter((area) => LIBRARY_AREAS.includes(area.id)).map((area) => (
-        <li key={area.id}>
-          <NavLink className="lib-sub-link" to={`${LIBRARY_SETTINGS}/${area.id}`}>{area.title}</NavLink>
-        </li>
-      ))}
-    </ul>
-  )
+  const tabs = AREAS.filter((area) => LIBRARY_AREAS.includes(area.id)).map((a) => ({ id: a.id, label: a.title, icon: ICONS[a.id] }))
+  return <SettingsNav page={LIBRARY_PATH} settings={LIBRARY_SETTINGS} tabs={tabs} />
 }

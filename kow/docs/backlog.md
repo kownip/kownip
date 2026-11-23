@@ -57,6 +57,12 @@ Relates to "Adding multiple themes". Same blockers.
   Gate: a Firefox guest with `media.autoplay.default = 5` is within 100 ms of the host 5 s after the tap, and plays
   no frames from the old position.
 
+- **Lounge Rooms: the host re-lands at the start** (found 2026-11-23). The host's first start is cold and often
+  30 to 40 ms off, above `FIRST_START_TOL` (30 ms), so the host pauses and re-lands about 1.5 s after Play. Guests
+  are then up to 3 s off until about 4.6 s. Seen in every room of the Safari L8 run (Chrome host), and in some
+  Chrome-only rooms. The 20 s median still passes (Safari guest 35, 7 and 15 ms). Gate: in 10 rooms (Chrome host,
+  Safari and Chrome guests), no host pause in the first 5 s and the max offset after 1 s stays under 100 ms.
+
 ## Client
 
 - **Home header overflows on narrow screens.** In Safari at 390px, header controls extend past the viewport.

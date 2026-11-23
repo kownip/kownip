@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 import { AppLink, Link, libraryPath } from '../router'
-import { ApiError, BackIcon, ErrorPanel, useNow } from '@kow/shared'
+import { ApiError, BackIcon, ErrorPanel, useNow, useServerInfo } from '@kow/shared'
 import { JobReportActions } from '../components/JobReportActions'
 import { isActiveState, useCancelJob, useJob, useJobLogs, useJobTasks, useLibraries, usePromoteJob, useQueue, useRetryTask } from '../api/hooks'
 import { PageSection } from '../components/PageSection'
@@ -156,6 +156,11 @@ function Log({ jobId, running }: { jobId: string; running: boolean }) {
   )
 }
 
+function ServerName() {
+  const { data } = useServerInfo()
+  return data?.name || 'kownip'
+}
+
 /** One job, on its own page: the details, its progress or result, and its log. */
 export function JobPage() {
   const { id } = useParams()
@@ -206,7 +211,10 @@ export function JobPage() {
               <div><dt>State</dt><dd><JobPill job={job} /></dd></div>
               <div><dt>Kind</dt><dd>{KIND_WORD[job.kind]}</dd></div>
               <div><dt>Priority</dt><dd>{PRIORITY_LABEL[job.priority] ?? job.priority}</dd></div>
-              <div><dt>Created by</dt><dd className={job.created_by ? 'mono' : undefined}>{job.created_by ?? 'kownip'}</dd></div>
+              <div>
+                <dt>Created by</dt>
+                <dd className={job.created_by ? 'mono' : undefined}>{job.created_by ?? <ServerName />}</dd>
+              </div>
               <div><dt>Created</dt><dd>{when(job.created_at, now)}</dd></div>
               <div>
                 <dt>Library</dt>

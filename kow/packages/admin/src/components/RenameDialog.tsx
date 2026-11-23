@@ -106,7 +106,7 @@ export function RenameDialog({ library, onClose, onDone }: RenameDialogProps) {
           />
           <p className="rename-hint">
             Off: each file keeps its folder, as in Sonarr and Radarr. Subtitle and .nfo files with the same name move with their video.
-            The names come from the <Link to="/acquisition?area=naming">naming settings</Link>.
+            The names come from the <Link to="/library/settings/naming">naming settings</Link>.
           </p>
           {problem && <p className="form-error" role="alert">{problem}</p>}
           {!plan ? (

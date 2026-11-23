@@ -12,6 +12,8 @@ import { LogsIcon } from './LogsIcon'
 import { MoreIcon } from './MoreIcon'
 import { PlayIcon } from './PlayIcon'
 import { PolicyIcon } from './PolicyIcon'
+import { ReleasesIcon } from './ReleasesIcon'
+import { RequestsIcon } from './RequestsIcon'
 import { SettingsIcon } from './SettingsIcon'
 import { UsersIcon } from './UsersIcon'
 
@@ -23,6 +25,9 @@ const NAV_ICONS = {
   policy: PolicyIcon,
   playback: PlayIcon,
   acquisition: AcquisitionIcon,
+  requests: RequestsIcon,
+  releases: ReleasesIcon,
+  download: AcquisitionIcon,
   logs: LogsIcon,
   issues: IssuesIcon,
   apidocs: ApiDocsIcon,

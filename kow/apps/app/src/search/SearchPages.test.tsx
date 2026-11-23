@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
@@ -7,6 +7,7 @@ import { SearchPage } from './SearchPages'
 
 afterEach(() => {
   cleanup()
+  localStorage.clear()
   vi.unstubAllGlobals()
 })
 
@@ -66,4 +67,83 @@ test('full search includes catalog and online results without duplicates', async
   page('dune')
   expect(await screen.findByText('Dune: Part Two')).toBeTruthy()
   expect(screen.getAllByText('Dune')).toHaveLength(1)
+})
+
+const json = (body: object) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+
+/** The panel whose heading is `title`. */
+function section(title: string): HTMLElement {
+  const heading = screen.getByRole('heading', { name: title })
+  const panel = heading.closest('section') ?? heading.parentElement?.parentElement
+  if (!panel) throw new Error(`no panel for ${title}`)
+  return panel as HTMLElement
+}
+
+test('results from the catalog and online are split by whether a library holds the title', async () => {
+  const owned = { kind: 'movie', id: 'm1', title: 'Dune', subtitle: '2021 · Films', library_id: 'l', library_name: 'Films' }
+  const stored = { kind: 'movie', id: 'd1', title: 'Dune (1984)', subtitle: '1984', discovery: true }
+  serve(() => json({
+    items: [{ kind: 'movie', id: 'd2', title: 'Dune: Part Two', subtitle: '2024', discovery: true }, owned, stored],
+    providers: [{ name: 'tmdb', ok: true, cached: false, results: 3 }],
+  }), [owned, stored])
+  page('dune')
+  expect(await screen.findByText('Dune: Part Two')).toBeTruthy()
+  const mine = section('In your library')
+  const other = section('Not in your library')
+  expect(mine.textContent).toContain('Dune')
+  expect(mine.textContent).not.toContain('Part Two')
+  expect(other.textContent).toContain('Dune: Part Two')
+  expect(other.textContent).toContain('Dune (1984)')
+  expect(other.textContent).not.toContain('In Films')
+  expect(screen.queryByRole('heading', { name: /Online results|Catalog results/ })).toBeNull()
+})
+
+test('a retried online search says which query found the results', async () => {
+  serve(() => json({
+    items: [{ kind: 'series', id: 's1', title: 'That Time I Got Reincarnated as a Slime', subtitle: '2018', discovery: true }],
+    providers: [{ name: 'tmdb', ok: true, cached: false, results: 1 }],
+    retried_query: 'Time Reincarnated as Slime',
+  }))
+  page('That%20Time%20I%20Was%20Reincarnated%20as%20a%20Slime')
+  expect(await screen.findByText('No title matched “That Time I Was Reincarnated as a Slime” online. Showing results for “Time Reincarnated as Slime”.')).toBeTruthy()
+})
+
+test('a search that was not retried shows no "showing results for" label', async () => {
+  serve(() => json({ items: [{ kind: 'movie', id: 'd1', title: 'Dune', subtitle: '2021', discovery: true }], providers: [] }))
+  page('dune')
+  expect(await screen.findByText('Dune')).toBeTruthy()
+  expect(screen.queryByText(/Showing results for/)).toBeNull()
+})
+
+test('the view toggle shows results as cards and remembers the choice', async () => {
+  serve(() => json({
+    items: [{ kind: 'movie', id: 'd2', title: 'Dune: Part Two', subtitle: '2024', discovery: true, poster_url: 'https://img.example/p.jpg' }],
+    providers: [],
+  }))
+  page('dune')
+  expect(await screen.findByText('Dune: Part Two')).toBeTruthy()
+  const list = screen.getByRole<HTMLInputElement>('radio', { name: 'List' })
+  const cards = screen.getByRole<HTMLInputElement>('radio', { name: 'Cards' })
+  expect(list.checked).toBe(true)
+  fireEvent.click(cards)
+  expect(cards.checked).toBe(true)
+  const grid = screen.getByRole('list', { name: 'Not in your library' })
+  const link = grid.querySelector('a.poster-link')
+  expect(link?.getAttribute('href')).toBe('/discover/d2')
+  expect(grid.querySelector('img')?.getAttribute('src')).toBe('https://img.example/p.jpg')
+  expect(localStorage.getItem('kow.search.view')).toContain('cards')
+})
+
+test('a hit that matched outside its title shows the excerpt that matched', async () => {
+  const episode = {
+    kind: 'episode', id: 'e1', title: 'Hidden Inventory', subtitle: 'JUJUTSU KAISEN · S02E01', library_id: 'l', library_name: 'Anime',
+    parent: { id: 's1', title: 'JUJUTSU KAISEN' }, matched: 'overview',
+    snippet: [{ text: '…The ', match: false }, { text: 'jujutsu', match: true }, { text: ' sorcerers…', match: false }],
+  }
+  serve(() => json({ items: [], providers: [] }), [episode])
+  page('jujutsu')
+  expect(await screen.findByText('Hidden Inventory')).toBeTruthy()
+  const mark = document.querySelector('.sr-snippet mark')
+  expect(mark?.textContent).toBe('jujutsu')
+  expect(mark?.parentElement?.textContent).toBe('…The jujutsu sorcerers…')
 })

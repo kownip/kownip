@@ -575,11 +575,11 @@ test('a link to a playback setting moves to the Playback page', async () => {
   expect(document.querySelector('[data-key="KOWNIP_PLAYBACK_LINK_TTL"]')).toBeTruthy()
 })
 
-test('the Library settings view has the General and Metadata tabs only, under the Library title', async () => {
+test('the Library settings view has the General, Metadata and Naming tabs, under the Library title', async () => {
   localStorage.setItem('kow.settings.advanced', '1')
   mount(() => json({ items }), '/library/settings')
   const tabs = await screen.findAllByRole('tab')
-  expect(tabs.map((t) => t.textContent)).toEqual(['General', 'Metadata'])
+  expect(tabs.map((t) => t.textContent)).toEqual(['General', 'Metadata', 'Naming'])
   expect(screen.getByRole('heading', { name: 'Library' })).toBeTruthy()
   // the title row's Settings button is pressed here, and is the way back
   expect(screen.getByRole('button', { name: 'Settings' }).getAttribute('aria-pressed')).toBe('true')

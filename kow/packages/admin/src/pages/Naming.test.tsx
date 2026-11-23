@@ -42,6 +42,7 @@ function fakeServer() {
     const path = url.split('?')[0]!
     const method = init?.method ?? 'GET'
     const body = init?.body ? JSON.parse(String(init.body)) : {}
+    if (path === '/api/v1/admin/config') return json(200, { items: [] })
     if (path === '/api/v1/admin/qualities') return json(200, { items: [] })
     if (path === '/api/v1/admin/quality-profiles') return json(200, { items: [] })
     if (path === '/api/v1/admin/custom-formats') return json(200, { items: [] })
@@ -80,7 +81,7 @@ function renderNaming() {
   return render(
     <QueryClientProvider client={client}>
       <AuthProvider>
-        <MemoryRouter initialEntries={[adminPath('/acquisition?area=naming')]}>
+        <MemoryRouter initialEntries={[adminPath('/library/settings/naming')]}>
           <PagesMount />
         </MemoryRouter>
       </AuthProvider>
@@ -90,7 +91,7 @@ function renderNaming() {
 
 const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement
 
-test('Acquisition has a Naming tab with the saved formats and the names they make', async () => {
+test('Library settings has a Naming tab with the saved formats and the names they make', async () => {
   renderNaming()
   await screen.findByRole('form', { name: 'File naming' })
   expect(screen.getByRole('tab', { name: 'Naming' })).toHaveAttribute('aria-selected', 'true')

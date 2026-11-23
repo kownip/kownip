@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { useParams } from 'react-router'
 import { AddIcon, CloneIcon, ConfirmDialog, DownloadIcon, ErrorIcon, ResetIcon, SkeletonBar, Surface, Tabs, tabPanelId, useToast, useErrorToast, ErrorPanel } from '@kow/shared'
 import { useQualities, useQualityProfiles, useResetQualityLimits } from '../api/quality'
 import { useCustomFormats } from '../api/formats'
@@ -10,33 +10,12 @@ import { ExportDialog } from '../components/FormatTransfer'
 import { ProfileModal } from '../components/ProfileModal'
 import { AddCard, SettingsCard, TipChip } from '../components/SettingsCard'
 import { SizeRow } from '../components/SizeRow'
-import { NamingPanel } from '../components/NamingPanel'
-import { ActivityPanel, ClientsPanel, IndexersPanel, RequestsPanel, SearchPanel } from './AcquisitionDownloads'
+import { RELEASE_TABS as RELEASE_AREAS, RELEASES_PATH, RELEASES_SETTINGS } from '../components/navItems'
+import { SettingsToggle } from '../components/SettingsToggle'
+import { useNavigate } from '../router'
 import './pages.css'
 import './Acquisition.css'
 
-const AREAS = [
-  { id: 'profiles', label: 'Profiles' },
-  { id: 'formats', label: 'Formats' },
-  { id: 'sizes', label: 'Sizes' },
-  { id: 'naming', label: 'Naming' },
-  { id: 'indexers', label: 'Indexers' },
-  { id: 'clients', label: 'Download clients' },
-  { id: 'search', label: 'Search' },
-  { id: 'activity', label: 'Activity' },
-  { id: 'requests', label: 'Requests' },
-]
-
-/** The tabs that find and fetch releases; they do not wait for the quality lists. */
-const DOWNLOAD_AREAS = new Set(['indexers', 'clients', 'search', 'activity', 'requests'])
-
-const LEADS: Record<string, string> = {
-  indexers: 'An indexer lists releases. kownip asks every enabled indexer when it searches.',
-  clients: 'A download client gets the release that kownip picks. kownip follows the download and adds the files to the library when it is done.',
-  search: 'Search the indexers yourself. Every release shows if it is accepted and why not.',
-  activity: 'The releases sent to a download client, and the releases that failed. kownip does not grab a blocked release again.',
-  requests: 'Titles that people asked for. kownip searches for a request when it is approved, and again later while nothing is found.',
-}
 
 const CUTOFF_TIP = 'Upgrade until this quality is met or exceeded.'
 
@@ -45,12 +24,15 @@ type Open = { id?: string; cloneId?: string } | null
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-/** Quality profiles, custom formats, file-size limits and file naming: the rules moss uses to pick and name a release. */
-export function Acquisition() {
+/** The Releases settings view: quality profiles, custom formats and file-size limits, the rules moss uses to pick a
+    release. */
+export function ReleaseSettings() {
   const toast = useToast()
   const showError = useErrorToast()
-  const [params, setParams] = useSearchParams()
-  const area = AREAS.some((a) => a.id === params.get('area')) ? params.get('area')! : 'profiles'
+  const navigate = useNavigate()
+  const routeArea = useParams().area
+  const area = RELEASE_AREAS.some((a) => a.id === routeArea) ? routeArea! : 'profiles'
+  const chooseArea = (id: string) => navigate(`${RELEASES_SETTINGS}/${id}`, { replace: true })
   const qualitiesQ = useQualities()
   const profilesQ = useQualityProfiles()
   const formatsQ = useCustomFormats()
@@ -86,31 +68,21 @@ export function Acquisition() {
   const failed = (qualitiesQ.isError && !qualitiesQ.data) || (profilesQ.isError && !profilesQ.data)
   const retry = () => { void qualitiesQ.refetch(); void profilesQ.refetch() }
 
-  const lead = LEADS[area] ?? (area === 'profiles'
+  const lead = area === 'profiles'
     ? 'A profile says which qualities kownip accepts and when a better file replaces the one you have.'
     : area === 'formats'
       ? 'A custom format tests a release name, its size and its other facts. A profile gives each format a score.'
-      : area === 'sizes'
-        ? 'Size limits reject a release that is too small or too large for its quality.'
-        : 'The formats that name movie and episode files and their folders. A library is renamed from its menu on the Library page.')
+      : 'Size limits reject a release that is too small or too large for its quality.'
 
   return (
     <div className="list-page page-head acquisition-page">
       <div className="title-row">
-        <h1>Acquisition</h1>
+        <h1>Releases</h1>
+        <SettingsToggle open page={RELEASES_PATH} settings={RELEASES_SETTINGS} title="Releases settings" />
       </div>
       <p className="acq-lead">{lead}</p>
 
-      {DOWNLOAD_AREAS.has(area) ? (
-        <>
-          <div className="acq-tabbar">
-            <Tabs label="Acquisition areas" tabs={AREAS} value={area} onChange={(id) => setParams({ area: id }, { replace: true })} />
-          </div>
-          <div role="tabpanel" id={tabPanelId(area)} aria-labelledby={`tab-${area}`}>
-            {area === 'indexers' ? <IndexersPanel /> : area === 'clients' ? <ClientsPanel /> : area === 'search' ? <SearchPanel /> : area === 'activity' ? <ActivityPanel /> : <RequestsPanel />}
-          </div>
-        </>
-      ) : loading ? (
+      {loading ? (
         <ul className="acq-cards" aria-label="Loading">
           {[0, 1, 2].map((card) => (
             <li key={card} className="settings-card">
@@ -120,13 +92,13 @@ export function Acquisition() {
           ))}
         </ul>
       ) : failed ? (
-        <section aria-label="Acquisition">
+        <section aria-label="Releases settings">
           <ErrorPanel error={qualitiesQ.error ?? profilesQ.error} title="Couldn't load the quality profiles" onRetry={retry} />
         </section>
       ) : (
         <>
           <div className="acq-tabbar">
-            <Tabs label="Acquisition areas" tabs={AREAS} value={area} onChange={(id) => setParams({ area: id }, { replace: true })} />
+            <Tabs label="Releases settings" tabs={RELEASE_AREAS} value={area} onChange={chooseArea} />
             {area === 'sizes' && (
               <button type="button" className="btn acq-reset-all" disabled={customized.length === 0} onClick={() => setResettingAll(true)}>
                 <ResetIcon /> Reset all
@@ -215,8 +187,6 @@ export function Acquisition() {
                   <AddCard label="Add format" icon={<AddIcon />} onPress={() => setOpenFormat({})} />
                 </ul>
               )
-            ) : area === 'naming' ? (
-              <NamingPanel />
             ) : (
               <>
               <Surface variant="panel" className="acq-sizes-panel">
