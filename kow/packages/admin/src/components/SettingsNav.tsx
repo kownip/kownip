@@ -42,7 +42,10 @@ export function SettingsNav({ page, views = [], settings, tabs }: SettingsNavPro
             <ul className="lib-sub-tabs" aria-label="Settings">
               {tabs.map((tab) => (
                 <li key={tab.id}>
-                  <NavLink className="lib-sub-link" to={`${settings}/${tab.id}`}>{tab.label}</NavLink>
+                  <NavLink className="lib-sub-link" to={`${settings}/${tab.id}`}>
+                    {tab.icon && <tab.icon className="lib-sub-icon" />}
+                    {tab.label}
+                  </NavLink>
                 </li>
               ))}
             </ul>

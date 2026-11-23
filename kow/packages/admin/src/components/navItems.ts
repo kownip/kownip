@@ -1,5 +1,7 @@
 import type { ComponentType } from 'react'
-import { BlocklistIcon, HistoryIcon, ListIcon, type IconProps, type NavIconName } from '@kow/shared'
+import {
+  BlocklistIcon, FilterIcon, HistoryIcon, ListIcon, QualityIcon, RulerIcon, SearchIcon, ServerIcon, type IconProps, type NavIconName,
+} from '@kow/shared'
 
 export interface NavItem {
   icon: NavIconName
@@ -59,15 +61,15 @@ export const RELEASES_SETTINGS = '/releases/settings'
 export const DOWNLOAD_PATH = '/download'
 export const DOWNLOAD_SETTINGS = '/download/settings'
 
-/** A tab of a page's settings view, or one of a page's other pages: a route under the page. A page's other pages
-    carry an icon in the side rail. */
+/** A tab of a page's settings view, or one of a page's other pages: a route under the page, with its icon in the side
+    rail. */
 export interface SettingsTab { id: string; label: string; icon?: ComponentType<IconProps> }
 
 /** The Releases settings tabs (`/releases/settings/<id>`). */
 export const RELEASE_TABS: SettingsTab[] = [
-  { id: 'profiles', label: 'Profiles' },
-  { id: 'formats', label: 'Formats' },
-  { id: 'sizes', label: 'Sizes' },
+  { id: 'profiles', label: 'Profiles', icon: QualityIcon },
+  { id: 'formats', label: 'Formats', icon: FilterIcon },
+  { id: 'sizes', label: 'Sizes', icon: RulerIcon },
 ]
 
 /** The Requests page's other pages (`/requests/<id>`); the page itself lists the requests that wait. */
@@ -83,6 +85,6 @@ export const DOWNLOAD_VIEWS: SettingsTab[] = [
 
 /** The Download settings tabs (`/download/settings/<id>`). */
 export const DOWNLOAD_TABS: SettingsTab[] = [
-  { id: 'indexers', label: 'Indexers' },
-  { id: 'clients', label: 'Download clients' },
+  { id: 'indexers', label: 'Indexers', icon: SearchIcon },
+  { id: 'clients', label: 'Download clients', icon: ServerIcon },
 ]

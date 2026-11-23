@@ -1,16 +1,16 @@
 :where(html[data-app="admin"]) {
 /* The list under a page in the side rail (Library, Requests, Releases, Download): its tabs, then Settings. */
 .lib-sub, .lib-sub-tabs { list-style: none; margin: 0; padding: 0; }
-/* The settings tabs sit indented under Settings. */
-.lib-sub-tabs { padding-left: 24px; }
+/* The settings tabs sit indented under Settings, their icons under its label (icon width plus gap). */
+.lib-sub-tabs { padding-left: 1.45em; font-size: var(--fs-sm); }
 .app .side-rail-list .side-rail-sub a.lib-sub-link { display: flex; align-items: center; width: 100%; height: 36px; margin: 0; padding: 0 8px; border: 0; border-radius: var(--radius-item); background: none; box-shadow: none; font-size: var(--fs-sm); color: var(--muted); }
 .app .side-rail-list .side-rail-sub a.lib-sub-link:hover { background: var(--glass-row-hover); color: var(--text); }
 .app .side-rail-list .side-rail-sub a.lib-sub-link[aria-current="page"] { color: var(--accent); }
-/* A page's other pages and Settings carry an icon before the label. */
-.app .side-rail-list .side-rail-sub a.lib-sub-link { gap: 8px; }
-.lib-sub-icon { width: 16px; height: 16px; flex: none; }
+/* Every item carries an icon before its label, sized from the label's text (--fs-sm) so the two stay in proportion. */
+.app .side-rail-list .side-rail-sub a.lib-sub-link { gap: 0.5em; }
+.lib-sub-icon { width: 0.95em; height: 0.95em; flex: none; }
 /* Settings: a chevron at the end that turns down while its tabs are unfolded. */
-.lib-sub-chevron { width: 14px; height: 14px; flex: none; margin-left: auto; color: var(--faint); transition: rotate var(--dur-fast) var(--ease-soft); }
+.lib-sub-chevron { width: 0.85em; height: 0.85em; flex: none; margin-left: auto; color: var(--faint); transition: rotate var(--dur-fast) var(--ease-soft); }
 .lib-sub-fold[aria-expanded="true"] .lib-sub-chevron { rotate: 90deg; }
 @media (prefers-reduced-motion: reduce) { .lib-sub-chevron { transition: none; } }
 }
