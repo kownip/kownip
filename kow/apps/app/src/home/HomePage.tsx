@@ -109,12 +109,13 @@ function Card({ t, wide, preview, reveal, shelf, fade, heroCurrent }: { t: Title
 }
 
 function BrowseAll({ name, to }: { name: string; to: string }) {
-  const navigate = useNavigate()
   return (
-    <button type="button" className="hm-card hm-card--all" onClick={() => navigate(to)}>
-      <span className="hm-art"><ChevronIcon /><b>Browse all<br />from {name}</b></span>
-      <span className="hm-cap"><span className="hm-t">&nbsp;</span><span className="hm-d">&nbsp;</span></span>
-    </button>
+    <Link to={to} className="hm-card hm-card--all" aria-label={`Browse all from ${name}`}>
+      <PosterArt className="hm-art">
+        <ChevronIcon />
+        <span>Browse all</span>
+      </PosterArt>
+    </Link>
   )
 }
 

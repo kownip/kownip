@@ -230,7 +230,7 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 /* When the hero has keyboard focus, keep its title prominent in its source row. */
 :root[data-input-mode="keyboard"] .hm:has(.hero:focus-visible, .hero-actions :focus-visible) .hm-row[data-hero-row] > .hm-card:not([data-hero-current]) { opacity: 0.4; }
 .hm-open { display: grid; gap: 8px; align-content: start; width: 100%; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.hm-card--all { display: grid; gap: 8px; align-content: start; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.hm-card--all { align-self: start; }
 .hm-disc-box { position: absolute; left: 0; right: 0; top: 0; display: grid; place-items: center; aspect-ratio: 2 / 3; pointer-events: none; }
 .hm-card--wide .hm-disc-box { aspect-ratio: 16 / 9; }
 .hm-disc { position: relative; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; color: var(--text); cursor: pointer; pointer-events: auto; opacity: 0; transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-fast) var(--ease-soft); }
@@ -280,10 +280,19 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 .hm-bar-progress { display: block; height: 3px; border-radius: 2px; background: var(--rule); overflow: hidden; }
 .hm-bar-progress i { display: block; height: 100%; background: var(--accent); }
 .hm-art .hm-bar-progress { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 0; }
-.hm-card--all .hm-art { display: grid; place-items: center; align-content: center; gap: 8px; border-style: dashed; border-color: var(--control); background: none; color: var(--muted); }
-.hm-card--all .hm-art b { position: static; text-align: center; font-weight: 500; text-shadow: none; }
+.hm-card--all .hm-art {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding-inline: 12px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  text-align: center;
+}
 .hm-card--all .hm-art svg { width: 24px; height: 24px; }
-.hm-card--all:hover .hm-art { color: var(--text); }
+.hm-card--all:is(:hover, :focus-visible) .hm-art { color: var(--text); }
 
 /* Loading: the shelf's cards as flat blocks at the real card size (see HomeLoading); the row does not scroll. */
 .hm-loading .hero-scrim { background: linear-gradient(90deg, color-mix(in srgb, var(--ground) 72%, transparent), transparent 65%), linear-gradient(180deg, transparent calc(100% - var(--foot)), color-mix(in srgb, var(--ground) 80%, transparent)); } /* the hero's scrim is tinted by a hue; a loading hero has none, so it stays neutral grey */
