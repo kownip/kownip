@@ -1,7 +1,8 @@
 // What the room adds to the full player: who is here, what changed, the questions moss asks, and the waiting screen.
 import { useEffect, useRef, useState } from 'react'
 import { Avatar } from '@kow/shared'
-import { canControl, diffNotices, type Snapshot, findMe, isHostLike, upNextSeconds, markOf, MARK_LABEL, namesOf, promptQueue, joinNames, sameId, type PromptKind } from './roster'
+import { useItemTitle } from './api'
+import { canControl, diffNotices, roomErrorText, type Snapshot, findMe, isHostLike, upNextSeconds, markOf, MARK_LABEL, namesOf, promptQueue, joinNames, sameId, type PromptKind } from './roster'
 import type { Member } from './protocol'
 import { useLounge, type Lounge } from './useLounge'
 import './PlayerLounge.css'
@@ -39,6 +40,15 @@ function Notices() {
   const members = lounge?.members
   const room = lounge?.room ?? null
   const memberId = lounge?.memberId ?? null
+  const problem = lounge?.problem
+  // `not_shareable` answers the host's "Share with them" here; the title page shows the other answers to its own choice.
+  useEffect(() => {
+    const text = problem && problem.code === 'not_shareable' ? roomErrorText(problem.code) : null
+    if (!text) return
+    setLine(text) // eslint-disable-line react-hooks/set-state-in-effect -- a reaction to the room's answer
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setLine(null), NOTICE_MS)
+  }, [problem])
   useEffect(() => {
     if (!members) return
     const lines = diffNotices(last.current, { members, room }, memberId)
@@ -124,11 +134,30 @@ function CatchUpPrompt({ lounge }: { lounge: Lounge }) {
   )
 }
 
+/** The host's question after choosing a title that some members cannot open. */
+function ItemSharePrompt({ lounge }: { lounge: Lounge }) {
+  const p = lounge.sharePrompt!
+  const title = useItemTitle(p.item_id).data
+  const names = joinNames(p.users.map((u) => u.name))
+  const answer = (choice: 'share' | 'without' | 'stop') => { lounge.send({ t: 'next_decision', choice }); lounge.dismissSharePrompt() }
+  return (
+    <div className="kow-glass kow-glass--sheet pl-prompt" data-material="sheet" role="alertdialog" aria-label="Share this title">
+      <p>{names || 'Some members'} can't access {title ? <i>{title}</i> : 'this title'}.</p>
+      <div className="pl-prompt-row">
+        {p.shareable && <button type="button" className="btn primary" onClick={() => answer('share')}>Share with them</button>}
+        <button type="button" className="btn" onClick={() => answer('without')}>Continue without them</button>
+        <button type="button" className="btn" onClick={() => answer('stop')}>Cancel</button>
+      </div>
+    </div>
+  )
+}
+
 function SharePrompt({ lounge }: { lounge: Lounge }) {
   const p = lounge.sharePrompt!
   const ids = p.users.map((u) => u.user_id)
   const names = joinNames(p.users.map((u) => u.name))
   const done = () => lounge.dismissSharePrompt()
+  if (p.kind === 'item') return <ItemSharePrompt lounge={lounge} />
   if (p.kind === 'next') {
     return (
       <div className="kow-glass kow-glass--sheet pl-prompt" data-material="sheet" role="alertdialog" aria-label="Next episode">

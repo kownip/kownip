@@ -128,7 +128,7 @@ export function step(
     s.driftSince = null
     s.syncSince = null
     holdAtRoomPosition()
-    if (room.phase !== 'ended' && settled() && s.readyRev !== room.rev) {
+    if (room.phase !== 'ended' && room.phase !== 'idle' && settled() && s.readyRev !== room.rev) {
       effects.push({ kind: 'send', msg: { t: 'ready', rev: room.rev, position_ms: room.position_ms } })
       s.readyRev = room.rev
     }

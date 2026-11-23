@@ -11,7 +11,7 @@ import { expectWire } from './testing'
 const CLIENT: Record<ClientMsg['t'], true> = {
   hello: true, ping: true, play: true, pause: true, seek: true, ready: true, buffering: true, buffered: true,
   in_sync: true, restarting: true, cant_play: true, rejoin_gate: true, report: true, wait_for: true,
-  resume_now: true, next_now: true, cancel_next: true, next_decision: true, share: true, share_decision: true,
+  resume_now: true, next_now: true, set_item: true, cancel_next: true, next_decision: true, share: true, share_decision: true,
   invite: true, uninvite: true, kick: true, transfer: true, transfer_acting: true, leave: true, end: true, set_settings: true,
 }
 const SERVER: Record<ServerMsg['t'], true> = {
@@ -69,6 +69,40 @@ describe('wire examples', () => {
     expect(t).toBe('set_settings')
     expect(Object.keys(rest).sort()).toEqual([...fields].sort())
     expect(rest).not.toHaveProperty('settings')
+  })
+
+  it('hold the set_item frame as kow sends it: an item and an optional file', () => {
+    expect(client.set_item).toEqual({ t: 'set_item', item_id: 'item-4242', file_id: 'file-4242' })
+    const own: Extract<ClientMsg, { t: 'set_item' }> = { t: 'set_item', item_id: 'item-4242' }
+    expectWire({ ...own, file_id: 'file-4242' } as ClientMsg)
+  })
+
+  describe('server variants', () => {
+    const variants = (examples as unknown as { server_variants: Record<string, { t: string }> }).server_variants
+    const frames = Object.entries(variants).filter(([name]) => !name.startsWith('_'))
+
+    it('are parsed by parseServer unchanged', () => {
+      expect(frames.length).toBeGreaterThan(0)
+      for (const [name, frame] of frames) expect(parseServer(JSON.stringify(frame)), name).toEqual(frame)
+    })
+
+    it('give an idle room: no item, no file, phase idle', () => {
+      const msg = parseServer(JSON.stringify(variants.welcome_idle)) as Extract<ServerMsg, { t: 'welcome' }>
+      expect(msg.room.item_id).toBeNull()
+      expect(msg.room.file_id).toBeNull()
+      expect(msg.room.phase).toBe('idle')
+    })
+
+    it('give a share question for an item', () => {
+      const msg = parseServer(JSON.stringify(variants.share_prompt_item)) as Extract<ServerMsg, { t: 'share_prompt' }>
+      expect(msg.kind).toBe('item')
+      expect(msg.item_id).toBe('item-4242')
+      expect(msg.shareable).toBe(false)
+    })
+
+    it('give the no_title error', () => {
+      expect(parseServer(JSON.stringify(variants.error_no_title))).toEqual({ t: 'error', code: 'no_title' })
+    })
   })
 
   it('are accepted by expectWire, which the sending tests use', () => {

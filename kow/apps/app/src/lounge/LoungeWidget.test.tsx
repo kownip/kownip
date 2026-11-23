@@ -42,14 +42,72 @@ const inRoom = (room = {}, me = {}, extra: Partial<Lounge> = {}) => makeLounge({
   room: makeRoom(room), memberId: 'u1:d1', members: [makeMember(me), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })], ...extra,
 })
 
-test('not in a room: lists rooms with marks and the hint to start one', async () => {
+test('not in a room: lists rooms with marks, and a room with no title says so', async () => {
   api({ '/lounges': { items: [entry(), entry({ id: 'r2', name: 'Locked', join: 'locked', item: undefined }), entry({ id: 'r3', name: 'Packed', full: true })] }, '/lounges/current': null })
   mount(<LoungeWidget />)
   open()
   expect(await screen.findByRole('button', { name: /^Movie night/ })).toBeTruthy()
   expect(screen.getByRole('button', { name: /^Locked/ })).toBeTruthy()
   expect((screen.getByRole('button', { name: /^Packed/ }) as HTMLButtonElement).disabled).toBe(true)
-  expect(screen.getByText("Start a room from a title's page.")).toBeTruthy()
+  expect(screen.getByRole('button', { name: /^Locked/ }).textContent).toContain('No title yet')
+  expect(screen.queryByText("Start a room from a title's page.")).toBeNull()
+})
+
+test('not in a room: Start a Lounge Room creates a room with no title and enters it', async () => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).replace(/^.*\/api\/v1/, '')
+    if (path === '/lounges' && init?.method === 'POST') return json({ id: 'r9', code: 'C', name: 'Velvet Otter' }, 201)
+    if (path === '/lounges') return json({ items: [] })
+    return json({ error: { code: 'not_found', message: 'no' } }, 404)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const session = mount(<LoungeWidget />)
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'Start a Lounge Room' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Start room' }))
+  await waitFor(() => expect(session.enter).toHaveBeenCalledWith({ id: 'r9' }))
+  const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
+  expect(JSON.parse(String(post[1]!.body))).toEqual({})
+})
+
+test('not in a room: the name is sent when typed, and still no title', async () => {
+  const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => init?.method === 'POST' ? json({ id: 'r9', code: 'C', name: 'Fun' }, 201) : json({ items: [] }))
+  vi.stubGlobal('fetch', fetchMock)
+  mount(<LoungeWidget />)
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'Start a Lounge Room' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Name (optional)' }), { target: { value: ' Fun ' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Start room' }))
+  await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true))
+  const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
+  expect(JSON.parse(String(post[1]!.body))).toEqual({ name: 'Fun' })
+})
+
+const idle = { item_id: null, file_id: null, phase: 'idle' } as const
+
+test('a room with no title: the host is told how to choose one, and there is no Open player', async () => {
+  api({ '/lounges/current': { id: 'r1', code: 'ABCD-1234', name: 'Movie night' } })
+  mount(<LoungeWidget />, { lounge: inRoom(idle), session: { entered: { id: 'r1' } } })
+  open()
+  expect(await screen.findByText('ABCD-1234')).toBeTruthy()
+  expect(screen.getByText('No title yet')).toBeTruthy()
+  expect(screen.getByRole('status').textContent).toBe('Waiting for a title')
+  expect(screen.getByText('Open a title and choose Play in Lounge Room.')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Open player' })).toBeNull()
+})
+
+test('a room with no title: the acting host is told too, a member is not', async () => {
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night' } })
+  mount(<LoungeWidget />, { lounge: inRoom({ ...idle, host: 'u9', acting_host: 'u1:d1' }), session: { entered: { id: 'r1' } } })
+  open()
+  expect(await screen.findByText('Open a title and choose Play in Lounge Room.')).toBeTruthy()
+  cleanup()
+  mount(<LoungeWidget />, { lounge: inRoom({ ...idle, host: 'u9' }), session: { entered: { id: 'r1' } } })
+  open()
+  expect(await screen.findByText('No title yet')).toBeTruthy()
+  expect(screen.queryByText('Open a title and choose Play in Lounge Room.')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Open player' })).toBeNull()
+  expect(screen.getByRole('status').textContent).toBe('Waiting for a title')
 })
 
 test('an open room joins at once', async () => {

@@ -39,7 +39,7 @@ export function JoinPage() {
         {preview.data && (
           <section className="lg-view" aria-label={preview.data.name}>
             <h2>{preview.data.name}</h2>
-            <p className="lg-title">{preview.data.item.title}</p>
+            <p className="lg-title">{preview.data.item?.title ?? 'No title yet'}</p>
             <p className="lg-note">{preview.data.host.name} · {preview.data.member_count} {preview.data.member_count === 1 ? 'member' : 'members'}</p>
             {lounge?.pending
               ? <p className="lg-note" role="status">Waiting for the host to share this title with you.</p>

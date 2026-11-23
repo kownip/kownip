@@ -75,6 +75,63 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('Driver with no title', () => {
+  const idle = () => room({ item_id: null, file_id: null, phase: 'idle', position_ms: 0 })
+
+  it('sends no ready and no command while the room has no title', async () => {
+    setup()
+    welcome(idle())
+    vi.advanceTimersByTime(3000)
+    await driver.userPlay()
+    driver.userPause()
+    driver.userSeek(5)
+    expect(driver.userSkip(10)).toBe(0)
+    expect(sock.sent.filter((m) => m.t !== 'ping' && m.t !== 'hello')).toEqual([])
+  })
+
+  it('a new title: the old element answers nothing, the new one sends ready on its own', () => {
+    setup()
+    vid.currentTime = 10
+    welcome(room({ rev: 2, item_id: 1 }))
+    vi.advanceTimersByTime(300)
+    expect(sock.of('ready')).toHaveLength(1)
+    const old = vid
+    state(room({ rev: 3, item_id: 2, file_id: 2, phase: 'waiting', position_ms: 0 }))
+    vi.advanceTimersByTime(600)
+    expect(sock.of('ready')).toHaveLength(1) // the element of the old title says nothing for the new one
+    const fresh = new FakeVideo()
+    fresh.currentTime = 0
+    driver.attach(() => fresh as unknown as HTMLVideoElement)
+    vi.advanceTimersByTime(300)
+    expect(sock.of('ready')).toHaveLength(2)
+    expect(sock.of('ready')[1]).toMatchObject({ rev: 3, position_ms: 0 })
+    expect(old).not.toBe(fresh)
+  })
+})
+
+describe('Driver on a reused element', () => {
+  it('a new title on the same element: silent until the new source loads, then ready for the new rev', () => {
+    setup()
+    vid.currentTime = 10
+    welcome(room({ rev: 2, item_id: 1 }))
+    vi.advanceTimersByTime(300)
+    expect(sock.of('ready')).toHaveLength(1)
+    state(room({ rev: 3, item_id: 2, file_id: 2, phase: 'waiting', position_ms: 0 }))
+    vi.advanceTimersByTime(600)
+    expect(sock.of('ready')).toHaveLength(1) // still the old title's picture
+    // The player loads the new source on the same element.
+    vid.currentTime = 0
+    vid.dispatchEvent(new Event('emptied'))
+    vid.dispatchEvent(new Event('loadstart'))
+    vid.dispatchEvent(new Event('loadeddata'))
+    vid.dispatchEvent(new Event('canplay'))
+    vi.advanceTimersByTime(300)
+    expect(sock.of('ready')).toHaveLength(2)
+    expect(sock.of('ready')[1]).toMatchObject({ rev: 3, position_ms: 0 })
+    expect(sock.of('restarting')).toHaveLength(0)
+  })
+})
+
 describe('Driver effects', () => {
   it('pauses and seeks to the room position, and does not send the pause as a command', () => {
     setup()

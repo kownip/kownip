@@ -4497,6 +4497,9 @@ paths:
         user is in at most one room at a time. Without `name` the server picks
         one. `file_id` picks a file the way `startPlayback` does.
         The caller needs access to the item, the same rule as `startPlayback`.
+        Without `item_id` the room has no title: its `item_id` and `file_id`
+        are null and its phase is `idle` until the host sends `set_item` on
+        the socket. The response is the same.
       tags: [user]
       security:
         - bearerAuth: []
@@ -4538,7 +4541,10 @@ paths:
       operationId: listLounges
       summary: List the rooms the caller may join
       description: |
-        A room is listed only to a user who can see its item. `join` says how
+        A room with a title is listed only to a user who can see its item. A
+        room with no title is listed by its access mode alone (open: every
+        user; closed: `locked`, or `invited`; hidden: invited users and
+        members only) and has no `item`. `join` says how
         the entry appears to the caller: `open`, `invited` (a closed or hidden
         room the caller is invited to or is a member of) or `locked` (closed,
         needs the code). `item` is present only for `open` and `invited`
@@ -4688,7 +4694,8 @@ paths:
         `buffering {position_ms}`, `buffered {position_ms}`,
         `in_sync {position_ms, at}`, `restarting {}`, `cant_play {reason}`,
         `rejoin_gate {}`, `report {position_ms, at}`, `wait_for {member}`,
-        `resume_now {}`, `next_now {}`, `cancel_next {}`,
+        `resume_now {}`, `set_item {item_id, file_id?}`, `next_now {}`,
+        `cancel_next {}`,
         `next_decision {choice: share|without|stop}`, `share {user_ids}`,
         `share_decision {user_id, allow}`, `invite {user_ids}`,
         `uninvite {user_id}`, `kick {member}`, `transfer {member}`,
@@ -4700,10 +4707,27 @@ paths:
         of a joined socket), `pong {c0, s1, s2}` (`s1` when the ping arrived,
         `s2` when the pong left), `state {room}` after every revision,
         `members {members}`, `resync {}`, `error {code}`,
-        `join_prompt {members}`, `share_prompt {kind: join|next, users:
+        `join_prompt {members}`, `share_prompt {kind: join|next|item, users:
         [{user_id, name}], item_id, shareable}`, `pending {reason: "approval"}`,
         `removed {reason}`, `ended {reason}`. `room` is `LoungeRoom` and each
         member is `LoungeMember`.
+
+        A room with no title has phase `idle` and null `item_id` and
+        `file_id`. In `idle`, `play`, `pause`, `seek`, `next_now` and
+        `cancel_next` get `error {code: "no_title"}`; joining needs no access
+        check, and settings, invites, kick, transfer and end work as usual.
+        `set_item` (the host, or the acting host while the host is away) works
+        in every phase of a room that has not ended: the sender needs their own
+        access to the item (else `error {code: "not_allowed"}`), an unknown
+        item or an item with no playable file is `error {code: "no_file"}`,
+        and the same item and file again changes nothing. When members lack
+        access to the new item the host gets `share_prompt {kind: "item"}` and
+        answers with `next_decision` (`share` gives room passes, `without`
+        removes them with `removed {reason: "no_access"}`, `stop` cancels); no
+        answer in 60 s counts as `stop`, and the room keeps its state while
+        the question is open. Applying the change ends the room's old passes,
+        cancels up next, and sets position 0 with phase `waiting` (`resume`
+        false), then `paused`; `changed_by` is the sender.
 
         A user without access who joins with a valid code gets `pending` and
         waits for the host (`share_decision`); then `welcome`, or
@@ -7624,13 +7648,14 @@ components:
           description: The episode to watch next. Absent when there is none (see the operation).
     LoungeCreate:
       type: object
-      required: [item_id]
       additionalProperties: false
       properties:
-        item_id: { type: string }
+        item_id:
+          type: string
+          description: The title to play; the room starts with no title (phase `idle`) when omitted.
         file_id:
           type: string
-          description: A file of the item; the default file when omitted.
+          description: A file of the item; the default file when omitted. Ignored without `item_id`.
         name:
           type: string
           description: 1 to 40 characters after trimming; generated when omitted.
@@ -7672,24 +7697,28 @@ components:
           description: The room has reached `max_members`.
         item:
           $ref: "#/components/schemas/LoungeItemRef"
-          description: Present for `open` and `invited` entries only.
+          description: Present for `open` and `invited` entries of a room with a title.
     LoungePreview:
       type: object
-      required: [id, name, host, member_count, item]
+      required: [id, name, host, member_count]
       properties:
         id: { type: string }
         name: { type: string }
         host: { $ref: "#/components/schemas/LoungeUserRef" }
         member_count: { type: integer }
-        item: { $ref: "#/components/schemas/LoungeItemRef" }
+        item:
+          $ref: "#/components/schemas/LoungeItemRef"
+          description: Absent while the room has no title.
     LoungeCurrent:
       type: object
-      required: [id, code, name, item]
+      required: [id, code, name]
       properties:
         id: { type: string }
         code: { type: string }
         name: { type: string }
-        item: { $ref: "#/components/schemas/LoungeItemRef" }
+        item:
+          $ref: "#/components/schemas/LoungeItemRef"
+          description: Absent while the room has no title.
     LoungeInvitable:
       type: object
       required: [id, name, own_access]
@@ -7698,7 +7727,7 @@ components:
         name: { type: string }
         own_access:
           type: boolean
-          description: The user can see the room's current item through their own grants.
+          description: The user can see the room's current item through their own grants. Always true while the room has no title.
     LoungeAdminEntry:
       type: object
       required: [id, name, code, host, item_id, access, phase, members]
@@ -7707,9 +7736,9 @@ components:
         name: { type: string }
         code: { type: string }
         host: { $ref: "#/components/schemas/LoungeUserRef" }
-        item_id: { type: string }
+        item_id: { type: string, nullable: true, description: Null while the room has no title. }
         access: { type: string, enum: [open, closed, hidden] }
-        phase: { type: string, enum: [paused, playing, waiting, ended] }
+        phase: { type: string, enum: [idle, paused, playing, waiting, ended] }
         members:
           type: array
           description: One entry per user; `connected` when any device is.
@@ -7738,9 +7767,9 @@ components:
       properties:
         rev: { type: integer }
         name: { type: string }
-        item_id: { type: string }
-        file_id: { type: string }
-        phase: { type: string, enum: [paused, playing, waiting, ended] }
+        item_id: { type: string, nullable: true, description: Null while the room has no title. }
+        file_id: { type: string, nullable: true, description: Null while the room has no title. }
+        phase: { type: string, enum: [idle, paused, playing, waiting, ended] }
         resume:
           type: boolean
           description: While `waiting`, whether play follows the gate.

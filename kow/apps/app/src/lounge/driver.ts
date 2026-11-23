@@ -30,6 +30,10 @@ const MIN_PLAY_DELAY = -100
 // The first start on an element has no learned play delay: engines differ by 80 ms or more (hls.js late, native
 // early), and one tolerance for all starts would leave guests apart by that much. Later starts use START_TOL.
 export const FIRST_START_TOL = 30
+// A new element on a device that has measured a play delay already (the next title of a room): the delay is known, so
+// what is left of the error is the element's own cold start, and a smaller one is worth a re-land. Without this a
+// second title kept up to 30 ms of error on each device, and two devices could end 40 ms apart.
+export const LEARNED_START_TOL = 15
 // Where the play delay starts, before this device has measured one. Measured first-start errors with a
 // zero delay: hls.js 63 to 95 ms late (its media clock starts after play()); native HLS 11 to 29 ms early.
 // The first measured start replaces the seed.
@@ -157,6 +161,8 @@ export class Driver implements EventListenerObject {
   private stallSince: number | null = null
   private stallSent = false
   private disposed = false
+  private lastItem: Id | null | undefined // the room's title at the last message; undefined before the first
+  private staleEl: HTMLVideoElement | null = null // the element of the title the room has left: it answers nothing
 
   constructor(private readonly socket: DriverSocket, private readonly clock: Clock) {
     this.stepTimer = setInterval(() => this.run(), STEP_MS)
@@ -195,7 +201,7 @@ export class Driver implements EventListenerObject {
   /** True when this member may send play, pause and seek. */
   canControl(): boolean {
     const r = this.room
-    if (!r) return false
+    if (!r || r.item_id === null) return false // no title: moss refuses play, pause and seek
     if (r.settings.control !== 'host') return true
     const me = this.members.find((m) => m.id === this.memberId)
     return !!me && (me.user_id === r.host || me.id === r.acting_host)
@@ -222,6 +228,13 @@ export class Driver implements EventListenerObject {
       this.state = initialState
       this.holdUntil = 0
     }
+    if (this.room && String(this.room.item_id) !== String(this.lastItem)) {
+      // A title set or changed. The element that plays the old one must not answer for the new one: the page opens a
+      // new element, and the controller starts fresh on it (see element()).
+      if (this.lastItem !== undefined && this.room.item_id !== null) this.staleEl = this.el
+      this.lastItem = this.room.item_id
+      this.state = initialState
+    }
     if (this.room && this.room.phase !== 'playing') {
       this.cancelPlay()
       this.dropStart()
@@ -247,7 +260,7 @@ export class Driver implements EventListenerObject {
   private run(): void {
     const el = this.element()
     const room = this.room
-    if (this.disposed || !el || !room || !this.clock.ready) return
+    if (this.disposed || !el || !room || !this.clock.ready || el === this.staleEl) return
     this.measure()
     this.readStart(el)
     this.checkStall()
@@ -398,6 +411,8 @@ export class Driver implements EventListenerObject {
     }
     if (this.probing && this.probing.el !== el) this.endProbe(this.probing, 'abort')
     this.el = el
+    if (el !== this.staleEl) this.staleEl = null
+    this.state = initialState // the controller is per element
     this.loadedOnce = false
     this.restartSent = false
     this.warm = false
@@ -415,6 +430,14 @@ export class Driver implements EventListenerObject {
     const el = this.el
     if (!el || this.disposed) return
     const now = this.clock.now()
+    // A player that keeps the element for the next title loads the new source on it: from then on the element is the
+    // new title's, and the driver steps again.
+    if (el === this.staleEl && (ev.type === 'loadstart' || ev.type === 'emptied')) {
+      this.staleEl = null
+      this.state = initialState
+      this.loadedOnce = false // the old title's data is gone, and this load is not a restart of it
+      this.restartSent = false
+    }
     switch (ev.type) {
       case 'pause':
       case 'play':
@@ -501,6 +524,7 @@ export class Driver implements EventListenerObject {
   private readStart(el: HTMLVideoElement): void {
     const c = this.startCheck
     if (!c || c.frameAt === null) return
+    const learnedBefore = this.delayLearned
     const now = this.clock.now()
     if (now - c.frameAt < RESIDUAL_WAIT || this.samples.length < MEDIAN || el.paused || el.seeking) return
     const expected = c.positionMs + (this.clock.serverNow() - c.serverMs)
@@ -513,7 +537,7 @@ export class Driver implements EventListenerObject {
       this.playDelay.add(Math.min(MAX_PLAY_DELAY, Math.max(MIN_PLAY_DELAY, c.leadMs + residual)))
       this.delayLearned = true
     }
-    this.startTol = c.timed && !this.warm ? FIRST_START_TOL : undefined
+    this.startTol = c.timed && !this.warm ? (learnedBefore ? LEARNED_START_TOL : FIRST_START_TOL) : undefined
     this.warm = true
     this.startResidual = residual
   }

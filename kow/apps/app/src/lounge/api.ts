@@ -46,6 +46,20 @@ export const useInvitable = (roomId: string | undefined) =>
     enabled: !!roomId, staleTime: 5_000, retry: false,
   })
 
+/** The title of an item by id (a movie, else an episode), for the question about sharing it. Undefined until loaded. */
+async function itemTitle(id: string): Promise<string> {
+  const path = encodeURIComponent(id)
+  try {
+    return (await request<{ title: string }>(`/api/v1/movies/${path}`)).title
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return (await request<{ title: string }>(`/api/v1/episodes/${path}`)).title
+    throw err
+  }
+}
+
+export const useItemTitle = (id: string | number | undefined) =>
+  useQuery({ queryKey: ['lounge-item-title', String(id)], queryFn: () => itemTitle(String(id)), enabled: id !== undefined, staleTime: 60_000, retry: false })
+
 export function useCreateLounge() {
   const client = useQueryClient()
   return useMutation({

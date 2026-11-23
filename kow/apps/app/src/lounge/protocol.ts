@@ -6,7 +6,8 @@ import type { PlaybackEngine } from '../player/engine'
 /** moss sends ids as strings (the pinned spec). Numbers stay allowed so a fixture can use them. */
 export type Id = string | number
 
-export type Phase = 'paused' | 'playing' | 'waiting' | 'ended'
+/** `idle`: the room has no title yet. */
+export type Phase = 'idle' | 'paused' | 'playing' | 'waiting' | 'ended'
 export type GateState = 'normal' | 'joining' | 'catch_up'
 
 export interface Settings {
@@ -22,8 +23,9 @@ export interface Settings {
 export interface Room {
   rev: number
   name: string
-  item_id: Id
-  file_id: Id
+  /** Null while the room has no title. */
+  item_id: Id | null
+  file_id: Id | null
   phase: Phase
   resume?: boolean
   deadline?: number
@@ -76,6 +78,7 @@ export type ClientMsg =
   | { t: 'resume_now' }
   | { t: 'next_now' }
   | { t: 'cancel_next' }
+  | { t: 'set_item'; item_id: Id; file_id?: Id }
   | { t: 'next_decision'; choice: 'share' | 'without' | 'stop' }
   | { t: 'share'; user_ids: Id[] }
   | { t: 'share_decision'; user_id: Id; allow: boolean }
@@ -97,7 +100,7 @@ export type ServerMsg =
   | { t: 'join_prompt'; members: Id[] } // member ids; an empty list withdraws the prompt
   | {
       t: 'share_prompt'
-      kind: 'join' | 'next'
+      kind: 'join' | 'next' | 'item'
       users: { user_id: Id; name: string }[]
       item_id: Id
       shareable: boolean
@@ -112,7 +115,7 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const isStr = (v: unknown): v is string => typeof v === 'string'
 const isId = (v: unknown): v is Id => isStr(v) || isNum(v)
-const PHASES = ['paused', 'playing', 'waiting', 'ended']
+const PHASES = ['idle', 'paused', 'playing', 'waiting', 'ended']
 const GATES = ['normal', 'joining', 'catch_up']
 
 function isRoom(v: unknown): v is Room {
@@ -164,7 +167,7 @@ export function parseServer(text: string): ServerMsg | null {
         ? (m as unknown as ServerMsg)
         : null
     case 'share_prompt':
-      return (m.kind === 'join' || m.kind === 'next') &&
+      return (m.kind === 'join' || m.kind === 'next' || m.kind === 'item') &&
         Array.isArray(m.users) &&
         m.users.every((u) => isObj(u) && isId(u.user_id) && isStr(u.name)) &&
         isId(m.item_id) &&

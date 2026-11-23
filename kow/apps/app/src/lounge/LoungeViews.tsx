@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError, Avatar, BackIcon, ConfirmDialog, CrownIcon, GearIcon, Segmented, Slider, Switch, TextInput, isCommitEnter } from '@kow/shared'
 import { usePlay } from '../player/context'
 import { useCurrentLounge, useInvitable, useLoungeList, previewLounge, type LoungeInvitable, type LoungeListEntry } from './api'
-import { isActing, isHost, isHostLike, findMe, joinErrorText, markOf, MARK_LABEL, sameId, stateLine, successor, type MarkKind } from './roster'
+import { isActing, isHost, isHostLike, findMe, joinErrorText, markOf, MARK_LABEL, noTitle, sameId, stateLine, successor, type MarkKind } from './roster'
+import { StartLoungeDialog } from './StartLounge'
 import type { Member, Settings } from './protocol'
 import { useLoungeSession } from './session'
 import { useLounge } from './useLounge'
@@ -61,6 +62,7 @@ function Browse() {
   const [typed, setTyped] = useState('')
   const [problem, setProblem] = useState<string>()
   const [busy, setBusy] = useState(false)
+  const [starting, setStarting] = useState(false)
 
   const join = (e: LoungeListEntry) => {
     if (e.join === 'locked') { setAsking(asking === e.id ? null : e.id); setCode(''); return }
@@ -89,7 +91,7 @@ function Browse() {
       )}
       {resume && (
         <div className="lg-row" data-material="well">
-          <div className="lg-main"><b>{resume.name}</b><span>{resume.item.title}</span></div>
+          <div className="lg-main"><b>{resume.name}</b><span>{resume.item?.title ?? 'No title yet'}</span></div>
           <button type="button" className="btn primary" onClick={() => session.enter({ id: resume.id })}>Resume</button>
         </div>
       )}
@@ -100,7 +102,7 @@ function Browse() {
               <span className="lg-main">
                 <b>{e.name}</b>
                 <span>{e.host.name} · {e.member_count} {e.member_count === 1 ? 'member' : 'members'}</span>
-                {e.item && <span className="lg-title">{e.item.title}</span>}
+                <span className="lg-title">{e.item?.title ?? 'No title yet'}</span>
               </span>
               <span className="lg-mark">{mark(e)}</span>
             </button>
@@ -120,7 +122,8 @@ function Browse() {
         <button type="submit" className="btn" disabled={busy || !typed.trim()}>Join</button>
       </form>
       {problem && <p className="lg-note" role="alert">{problem}</p>}
-      <p className="lg-hint">Start a room from a title's page.</p>
+      <div className="lg-actions"><button type="button" className="btn primary" aria-haspopup="dialog" onClick={() => setStarting(true)}>Start a Lounge Room</button></div>
+      {starting && <StartLoungeDialog onClose={() => setStarting(false)} />}
     </section>
   )
 }
@@ -173,6 +176,7 @@ function RoomView({ onView, onClose, variant }: { onView: (v: View) => void; onC
   const room = lounge.room!
   const me = findMe(lounge.members, lounge.memberId)
   const like = isHostLike(room, me)
+  const empty = noTitle(room)
   const now = useServerNow()
   const [copied, setCopied] = useState(false)
   const [confirm, setConfirm] = useState(false)
@@ -196,7 +200,7 @@ function RoomView({ onView, onClose, variant }: { onView: (v: View) => void; onC
     onClose()
   }
   const openPlayer = () => {
-    play({ id: String(room.item_id), title: current.data?.item.title ?? '' })
+    play({ id: String(room.item_id), title: current.data?.item?.title ?? '' })
     onClose()
   }
 
@@ -205,7 +209,8 @@ function RoomView({ onView, onClose, variant }: { onView: (v: View) => void; onC
       <Head title={room.name}>
         <button type="button" className="icon-btn lg-gear" aria-label="Settings" onClick={() => onView('settings')}><GearIcon /></button>
       </Head>
-      {current.data && <p className="lg-title">{current.data.item.title}</p>}
+      {empty ? <p className="lg-title">No title yet</p> : current.data?.item && <p className="lg-title">{current.data.item.title}</p>}
+      {empty && like && <p className="lg-hint">Open a title and choose Play in Lounge Room.</p>}
       <p className="lg-state" role="status">{lounge.connected ? stateLine(room, lounge.members, now) : 'Reconnecting…'}</p>
       <ul className="lg-members" aria-label="Members">
         {lounge.members.map((m) => <MemberRow key={String(m.id)} m={m} />)}
@@ -218,7 +223,7 @@ function RoomView({ onView, onClose, variant }: { onView: (v: View) => void; onC
       )}
       <div className="lg-actions">
         {like && <button type="button" className="btn" onClick={() => onView('invite')}>Invite</button>}
-        {variant === 'header' && <button type="button" className="btn" onClick={openPlayer}>Open player</button>}
+        {variant === 'header' && !empty && <button type="button" className="btn" onClick={openPlayer}>Open player</button>}
         <button ref={returnTo} type="button" className="btn danger" onClick={() => (heir ? setConfirm(true) : leave())}>Leave room</button>
         {me && isHost(room, me) && <button ref={endTo} type="button" className="btn danger" onClick={() => setConfirmEnd(true)}>End room</button>}
       </div>

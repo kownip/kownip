@@ -22,6 +22,8 @@ interface Fixtures {
   /** Chromium: the page may start media without a click. `blocked` is the browser default. Firefox: the matching prefs. */
   autoplay: Autoplay
   movie: Movie
+  /** Another playable movie of the same library. */
+  otherMovie: Movie
   peer: (options?: PeerOptions) => Promise<Peer>
 }
 
@@ -37,6 +39,7 @@ export const test = base.extend<Fixtures, Workers>({
   autoplay: ['allowed', { option: true }],
 
   movie: async ({ admin }, use) => { await use(await admin.movie()) },
+  otherMovie: async ({ admin, movie }, use) => { await use(await admin.otherMovie(movie)) },
 
   peer: async ({ playwright, browserName, launchOptions, admin, autoplay }, use) => {
     const browserType = playwright[browserName]

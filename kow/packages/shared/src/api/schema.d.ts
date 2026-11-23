@@ -2768,7 +2768,10 @@ export interface paths {
         };
         /**
          * List the rooms the caller may join
-         * @description A room is listed only to a user who can see its item. `join` says how
+         * @description A room with a title is listed only to a user who can see its item. A
+         *     room with no title is listed by its access mode alone (open: every
+         *     user; closed: `locked`, or `invited`; hidden: invited users and
+         *     members only) and has no `item`. `join` says how
          *     the entry appears to the caller: `open`, `invited` (a closed or hidden
          *     room the caller is invited to or is a member of) or `locked` (closed,
          *     needs the code). `item` is present only for `open` and `invited`
@@ -2783,6 +2786,9 @@ export interface paths {
          *     user is in at most one room at a time. Without `name` the server picks
          *     one. `file_id` picks a file the way `startPlayback` does.
          *     The caller needs access to the item, the same rule as `startPlayback`.
+         *     Without `item_id` the room has no title: its `item_id` and `file_id`
+         *     are null and its phase is `idle` until the host sends `set_item` on
+         *     the socket. The response is the same.
          */
         post: operations["createLounge"];
         delete?: never;
@@ -2892,7 +2898,8 @@ export interface paths {
          *     `buffering {position_ms}`, `buffered {position_ms}`,
          *     `in_sync {position_ms, at}`, `restarting {}`, `cant_play {reason}`,
          *     `rejoin_gate {}`, `report {position_ms, at}`, `wait_for {member}`,
-         *     `resume_now {}`, `next_now {}`, `cancel_next {}`,
+         *     `resume_now {}`, `set_item {item_id, file_id?}`, `next_now {}`,
+         *     `cancel_next {}`,
          *     `next_decision {choice: share|without|stop}`, `share {user_ids}`,
          *     `share_decision {user_id, allow}`, `invite {user_ids}`,
          *     `uninvite {user_id}`, `kick {member}`, `transfer {member}`,
@@ -2904,10 +2911,27 @@ export interface paths {
          *     of a joined socket), `pong {c0, s1, s2}` (`s1` when the ping arrived,
          *     `s2` when the pong left), `state {room}` after every revision,
          *     `members {members}`, `resync {}`, `error {code}`,
-         *     `join_prompt {members}`, `share_prompt {kind: join|next, users:
+         *     `join_prompt {members}`, `share_prompt {kind: join|next|item, users:
          *     [{user_id, name}], item_id, shareable}`, `pending {reason: "approval"}`,
          *     `removed {reason}`, `ended {reason}`. `room` is `LoungeRoom` and each
          *     member is `LoungeMember`.
+         *
+         *     A room with no title has phase `idle` and null `item_id` and
+         *     `file_id`. In `idle`, `play`, `pause`, `seek`, `next_now` and
+         *     `cancel_next` get `error {code: "no_title"}`; joining needs no access
+         *     check, and settings, invites, kick, transfer and end work as usual.
+         *     `set_item` (the host, or the acting host while the host is away) works
+         *     in every phase of a room that has not ended: the sender needs their own
+         *     access to the item (else `error {code: "not_allowed"}`), an unknown
+         *     item or an item with no playable file is `error {code: "no_file"}`,
+         *     and the same item and file again changes nothing. When members lack
+         *     access to the new item the host gets `share_prompt {kind: "item"}` and
+         *     answers with `next_decision` (`share` gives room passes, `without`
+         *     removes them with `removed {reason: "no_access"}`, `stop` cancels); no
+         *     answer in 60 s counts as `stop`, and the room keeps its state while
+         *     the question is open. Applying the change ends the room's old passes,
+         *     cancels up next, and sets position 0 with phase `waiting` (`resume`
+         *     false), then `paused`; `changed_by` is the sender.
          *
          *     A user without access who joins with a valid code gets `pending` and
          *     waits for the host (`share_decision`); then `welcome`, or
@@ -4613,8 +4637,9 @@ export interface components {
             next_episode_id?: string;
         };
         LoungeCreate: {
-            item_id: string;
-            /** @description A file of the item; the default file when omitted. */
+            /** @description The title to play; the room starts with no title (phase `idle`) when omitted. */
+            item_id?: string;
+            /** @description A file of the item; the default file when omitted. Ignored without `item_id`. */
             file_id?: string;
             /** @description 1 to 40 characters after trimming; generated when omitted. */
             name?: string;
@@ -4645,7 +4670,7 @@ export interface components {
             join: "open" | "invited" | "locked";
             /** @description The room has reached `max_members`. */
             full: boolean;
-            /** @description Present for `open` and `invited` entries only. */
+            /** @description Present for `open` and `invited` entries of a room with a title. */
             item?: components["schemas"]["LoungeItemRef"];
         };
         LoungePreview: {
@@ -4653,18 +4678,20 @@ export interface components {
             name: string;
             host: components["schemas"]["LoungeUserRef"];
             member_count: number;
-            item: components["schemas"]["LoungeItemRef"];
+            /** @description Absent while the room has no title. */
+            item?: components["schemas"]["LoungeItemRef"];
         };
         LoungeCurrent: {
             id: string;
             code: string;
             name: string;
-            item: components["schemas"]["LoungeItemRef"];
+            /** @description Absent while the room has no title. */
+            item?: components["schemas"]["LoungeItemRef"];
         };
         LoungeInvitable: {
             id: string;
             name: string;
-            /** @description The user can see the room's current item through their own grants. */
+            /** @description The user can see the room's current item through their own grants. Always true while the room has no title. */
             own_access: boolean;
         };
         LoungeAdminEntry: {
@@ -4672,11 +4699,12 @@ export interface components {
             name: string;
             code: string;
             host: components["schemas"]["LoungeUserRef"];
-            item_id: string;
+            /** @description Null while the room has no title. */
+            item_id: string | null;
             /** @enum {string} */
             access: "open" | "closed" | "hidden";
             /** @enum {string} */
-            phase: "paused" | "playing" | "waiting" | "ended";
+            phase: "idle" | "paused" | "playing" | "waiting" | "ended";
             /** @description One entry per user; `connected` when any device is. */
             members: {
                 user_id: string;
@@ -4700,10 +4728,12 @@ export interface components {
         LoungeRoom: {
             rev: number;
             name: string;
-            item_id: string;
-            file_id: string;
+            /** @description Null while the room has no title. */
+            item_id: string | null;
+            /** @description Null while the room has no title. */
+            file_id: string | null;
             /** @enum {string} */
-            phase: "paused" | "playing" | "waiting" | "ended";
+            phase: "idle" | "paused" | "playing" | "waiting" | "ended";
             /** @description While `waiting`, whether play follows the gate. */
             resume?: boolean;
             /** @description While `waiting`, when the gate gives up (epoch ms). */

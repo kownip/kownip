@@ -7,12 +7,13 @@ import { LOUNGE_KEYS, currentLounge, useCurrentLounge } from './api'
 import { useLoungeSession } from './session'
 import { useLounge } from './useLounge'
 
-/** Opens the player whenever the room's title changes: a join, a start, a resume, or the next episode. */
+/** Opens the player whenever the room gets a title or a new one: a join, a resume, the host's choice, or the next episode.
+    A room with no title opens nothing. A new title replaces the player that shows the old one (`play` swaps it). */
 export function LoungeBridge() {
   const lounge = useLounge()
   const play = usePlay()
   const client = useQueryClient()
-  const item = lounge?.room ? String(lounge.room.item_id) : null
+  const item = lounge?.room?.item_id != null ? String(lounge.room.item_id) : null
   const opened = useRef<string | null>(null)
   // `play` is a new function on every render of the player host (a join page that goes home re-renders it), so it is read
   // from a ref: an effect that depended on it would cancel the open in flight and then skip it as already opened.
@@ -24,7 +25,7 @@ export function LoungeBridge() {
     opened.current = item
     void client.fetchQuery({ queryKey: LOUNGE_KEYS.current, queryFn: currentLounge, staleTime: 0 })
       .catch(() => null)
-      .then((cur) => { if (opened.current === item) playRef.current({ id: item, title: cur?.item.title ?? '' }) })
+      .then((cur) => { if (opened.current === item) playRef.current({ id: item, title: cur?.item?.title ?? '' }) })
   }, [item, client])
   return null
 }
@@ -38,7 +39,7 @@ export function ResumeCard() {
   if (session.entered || !room || hidden === room.id) return null
   return (
     <div className="kow-glass kow-glass--toast lg-resume" data-material="toast" role="region" aria-label="Resume Lounge Room">
-      <div className="lg-main"><b>Lounge Room</b><span>{room.name} · {room.item.title}</span></div>
+      <div className="lg-main"><b>Lounge Room</b><span>{room.name} · {room.item?.title ?? 'No title yet'}</span></div>
       <button type="button" className="btn primary" onClick={() => session.enter({ id: room.id })}>Resume</button>
       <button type="button" className="btn" onClick={() => setHidden(room.id)}>Not now</button>
     </div>

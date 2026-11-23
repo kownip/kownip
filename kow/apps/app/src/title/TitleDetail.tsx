@@ -15,7 +15,7 @@ import { usePlay } from '../player/context'
 import { TITLE_ART, arrivedByCard, closeTitle, toggleTitleHero } from './transition'
 import { loadContinue, loadEpisode, loadLibrary, loadMore, loadSeriesEpisodes, loadSeriesProgress } from './api'
 import { DemoError, isDemo } from './demo'
-import { StartLoungeButton } from '../lounge/StartLounge'
+import { TitleLoungeAction } from '../lounge/TitleLounge'
 import { clock, isPartial, loadProgress, loadSubtitle, saveSubtitle, resumeAt, setWatched, type Progress, type SubtitlePick } from './playback'
 import { audioChoices, needsTranscode, specLine, subtitleChoices, videoLabel, type SubtitleChoice } from './specs'
 import { SeriesLanguages } from './SeriesLanguages'
@@ -741,7 +741,9 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
       </HeroButton>
     )}
     <HeroButton aria-label="My list" title={title.kind === 'series' ? 'My list' : undefined} onClick={() => toast(mockMessage('My list'))}><AddIcon /><span className="td-lbl">My list</span></HeroButton>
-    {playable && itemId && !isDemo(itemId) && <StartLoungeButton itemId={itemId} />}
+    {playable && itemId && !isDemo(itemId) && (
+      <TitleLoungeAction itemId={itemId} label={hero ? hero.ep.title || `Episode ${hero.ep.number}` : info.title} sub={hero ? episodeEyebrow(info.title, hero.season, hero.ep) : info.year ? String(info.year) : undefined} />
+    )}
     {itemId && <HeroIconButton label={watchedLabel} tip aria-pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs, title.kind === 'series' ? title.series.id : undefined)}><CheckIcon /></HeroIconButton>}
   </>
   const moreAction = <HeroMenu label="More actions" items={more}><DotsIcon /></HeroMenu>

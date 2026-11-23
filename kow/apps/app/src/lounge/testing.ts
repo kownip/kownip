@@ -17,7 +17,7 @@ export const makeMember = (o: Partial<Member> = {}): Member => ({
 
 export const makeLounge = (o: Partial<Lounge> = {}): Lounge => ({
   room: null, members: [], memberId: null, drift: null, joinPrompt: null, sharePrompt: null, closed: null,
-  mutedFallback: false, cannotSync: false, passOnly: false, connected: true, error: null, pending: false,
+  mutedFallback: false, cannotSync: false, passOnly: false, connected: true, error: null, problem: null, pending: false,
   send: () => {}, answerPrompt: () => {}, dismissJoinPrompt: () => {}, dismissSharePrompt: () => {},
   userGesture: () => {}, reportFailure: () => {}, serverNow: () => 0, ...o,
 })
@@ -25,7 +25,7 @@ export const makeLounge = (o: Partial<Lounge> = {}): Lounge => ({
 /**
  * Checks a frame kow sends against the shared example of its type (`wire-examples.json`, a copy of
  * moss `src/lounge/wire_examples.json`): same type, no key the example lacks, the same kind of value
- * for each key. Every key of the example must be there, except for `set_settings`, a partial patch.
+ * for each key. Every key of the example must be there, except for `set_settings`, a partial patch, and the optional `file_id` of `set_item`.
  */
 export function expectWire(frame: { t: string }): boolean {
   const client = examples.client as Record<string, Record<string, unknown> | undefined>
@@ -38,7 +38,7 @@ export function expectWire(frame: { t: string }): boolean {
     expect(kind(sent[key]), `${frame.t}.${key}`).toBe(kind(example![key]))
   }
   if (frame.t !== 'set_settings') {
-    for (const key of Object.keys(example!)) expect(Object.keys(sent), `"${frame.t}" lacks "${key}"`).toContain(key)
+    for (const key of Object.keys(example!)) if (!(frame.t === 'set_item' && key === 'file_id')) expect(Object.keys(sent), `"${frame.t}" lacks "${key}"`).toContain(key)
   }
   return true
 }

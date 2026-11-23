@@ -41,6 +41,19 @@ export class Admin {
     return this.movieCache
   }
 
+  /** Another playable movie from the same library as `first`, for a room that changes its title. */
+  async otherMovie(first: Movie): Promise<Movie> {
+    const res = await this.api.get(`/api/v1/libraries/${first.libraryId}/titles`, { params: { limit: 50 } })
+    if (!res.ok()) throw new Error(`title list failed: ${res.status()}`)
+    const body = (await res.json()) as { items: { kind: string; id: string; title: string }[] }
+    for (const hit of body.items) {
+      if (hit.kind !== 'movie' || hit.id === first.id) continue
+      const detail = (await (await this.api.get(`/api/v1/movies/${hit.id}`)).json()) as { files?: { playable?: boolean }[]; duration_s?: number }
+      if (detail.files?.some((f) => f.playable)) return { id: hit.id, title: hit.title, libraryId: first.libraryId, durationS: Number(detail.duration_s ?? 0) }
+    }
+    throw new Error('The library has no second playable movie.')
+  }
+
   /** New users with a fresh name each, allowed to see the movie's library. */
   async createUsers(count: number, tag: string): Promise<TestUser[]> {
     const movie = await this.movie()

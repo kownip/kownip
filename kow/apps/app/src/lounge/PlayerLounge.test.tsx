@@ -1,11 +1,15 @@
 import { afterEach, expect, test, vi } from 'vitest'
+import type { ReactNode } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { LoungeContext, type Lounge } from './useLounge'
 import { MemberStrip, PlayerLounge, PromptQueue } from './PlayerLounge'
 import { diffNotices, promptQueue, resolveJoinPrompt, upNextSeconds } from './roster'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { expectWire, makeLounge, makeMember, makeRoom } from './testing'
 
-afterEach(() => { cleanup(); vi.useRealTimers() })
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
+
+const withQuery = (ui: ReactNode) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>
 
 const me = makeMember()
 const sam = makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })
@@ -151,7 +155,9 @@ test('notices name the member who paused, resumed or skipped', () => {
   expect(diffNotices(snap(), next({ phase: 'paused', changed_by: 'u2:d2' }), 'u1:d1')).toEqual(['Sam paused'])
   expect(diffNotices(snap([me, sam], { phase: 'paused' }), next({ changed_by: 'u2:d2' }), 'u1:d1')).toEqual(['Sam resumed'])
   expect(diffNotices(snap([me, sam], { phase: 'paused' }), next({ phase: 'paused', position_ms: 724_000, changed_by: 'u2:d2' }), 'u1:d1')).toEqual(['Sam skipped to 12:04'])
-  expect(diffNotices(snap(), next({ item_id: 'm2', changed_by: 'u2:d2' }), 'u1:d1')).toEqual(['Sam started the next episode'])
+  expect(diffNotices(snap([me, sam], { up_next: { item_id: 'm2' } }), next({ item_id: 'm2', changed_by: 'u2:d2' }), 'u1:d1')).toEqual(['Sam started the next episode'])
+  expect(diffNotices(snap(), next({ item_id: 'm2', changed_by: 'u2:d2' }), 'u1:d1')).toEqual(['Sam changed the title'])
+  expect(diffNotices(snap([me, sam], { item_id: null, file_id: null, phase: 'idle' }), next({ item_id: 'm2', changed_by: 'u2:d2' }), 'u1:d1')).toEqual(['Sam chose a title'])
 })
 
 test('no notice for your own change', () => {
@@ -238,4 +244,41 @@ test('a member on their own is told so and can rejoin', () => {
 test('catching up on your own is not shown to a member who is in sync', () => {
   render(<PromptQueue lounge={room()} />)
   expect(screen.queryByText('Catching up on your own.')).toBeNull()
+})
+
+test('share prompt for an item: share with them, continue without them, or cancel', () => {
+  const l = room({ sharePrompt: { t: 'share_prompt', kind: 'item', users: [{ user_id: 'u2', name: 'Sam' }], item_id: 'm2', shareable: true } })
+  l.send = vi.fn(expectWire)
+  l.dismissSharePrompt = vi.fn()
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500 })))
+  render(withQuery(<PromptQueue lounge={l} />))
+  expect(screen.getByRole('alertdialog', { name: 'Share this title' }).textContent).toContain("Sam can't access this title.")
+  fireEvent.click(screen.getByRole('button', { name: 'Share with them' }))
+  expect(l.send).toHaveBeenLastCalledWith({ t: 'next_decision', choice: 'share' })
+  fireEvent.click(screen.getByRole('button', { name: 'Continue without them' }))
+  expect(l.send).toHaveBeenLastCalledWith({ t: 'next_decision', choice: 'without' })
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(l.send).toHaveBeenLastCalledWith({ t: 'next_decision', choice: 'stop' })
+  expect(l.dismissSharePrompt).toHaveBeenCalledTimes(3)
+})
+
+test('share prompt for an item names the title, looked up by item id; Share is hidden when the library cannot be shared', async () => {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 'm2', title: 'Arrival' }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(withQuery(<PromptQueue lounge={room({ sharePrompt: { t: 'share_prompt', kind: 'item', users: [{ user_id: 'u2', name: 'Sam' }], item_id: 'm2', shareable: false } })} />))
+  await screen.findByText('Arrival')
+  expect(screen.getByRole('alertdialog', { name: 'Share this title' }).textContent).toBe("Sam can't access Arrival.Continue without themCancel")
+  expect(screen.queryByRole('button', { name: 'Share with them' })).toBeNull()
+  expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toContain('/api/v1/movies/m2')
+})
+
+test('not_shareable shows as a short notice in the player', () => {
+  const l = room({ problem: { code: 'not_shareable', n: 1 } })
+  show(l)
+  expect(screen.getByRole('status').textContent).toBe('This library cannot be shared.')
+})
+
+test('a room with no title has no waiting screen and no question about the next episode', () => {
+  show(room({}, { item_id: null, file_id: null, phase: 'idle' }))
+  expect(screen.queryByRole('alertdialog')).toBeNull()
 })

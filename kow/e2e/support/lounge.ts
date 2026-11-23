@@ -95,7 +95,8 @@ export async function setControl(page: Page, who: 'Everyone' | 'Host only'): Pro
 export async function pressAt(page: Page, name: string): Promise<number> {
   await reveal(page)
   const at = Date.now()
-  await page.getByRole('button', { name, exact: true }).click()
+  // Inside the player: a title page behind a corner player has a Play button of its own.
+  await page.locator('.pl').getByRole('button', { name, exact: true }).click()
   return at
 }
 

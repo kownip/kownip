@@ -41,6 +41,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, children
   const [connected, setConnected] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
+  const [problem, setProblem] = useState<Lounge['problem']>(null)
   const joined = useRef(false)
 
   useEffect(() => {
@@ -72,6 +73,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, children
         else if (msg.t === 'error') {
           // An error before the welcome is a refused join: moss closes the socket, so stop the retries too.
           if (!joined.current) { setPending(false); setError(msg.code); socket.close() }
+          else setProblem((p) => ({ code: msg.code, n: (p?.n ?? 0) + 1 }))
         } else if (msg.t === 'removed' || msg.t === 'ended') {
           setClosed({ kind: msg.t, reason: msg.reason })
           socket.close()
@@ -97,6 +99,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, children
       setConnected(false)
       setError(null)
       setPending(false)
+      setProblem(null)
     }
   }, [url, deviceId])
 
@@ -105,7 +108,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, children
   const joinPrompt = useMemo(() => resolveJoinPrompt(joinIds, members), [joinIds, members])
   const passOnly = passOnlyProp ?? members.find((m) => m.id === memberId)?.own_access === false
   const value = useMemo<Lounge | null>(() => (!url ? null : {
-    room, members, memberId, drift, joinPrompt, sharePrompt, closed, mutedFallback, cannotSync, passOnly, connected, error, pending, send,
+    room, members, memberId, drift, joinPrompt, sharePrompt, closed, mutedFallback, cannotSync, passOnly, connected, error, problem, pending, send,
     answerPrompt: (a) => driver?.answerPrompt(a),
     dismissJoinPrompt: () => setJoinIds([]),
     dismissSharePrompt: () => setSharePrompt(null),
@@ -116,7 +119,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, children
     },
     reportFailure: (reason) => driver?.reportFailure(reason),
     serverNow: () => driver?.serverNow() ?? now(),
-  }), [url, room, members, memberId, drift, joinPrompt, sharePrompt, closed, mutedFallback, cannotSync, passOnly, connected, error, pending, send, driver])
+  }), [url, room, members, memberId, drift, joinPrompt, sharePrompt, closed, mutedFallback, cannotSync, passOnly, connected, error, problem, pending, send, driver])
 
   return (
     <LoungeContext.Provider value={value}>

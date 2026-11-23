@@ -36,6 +36,9 @@ export function markOf(m: Member, room: Room): MarkKind {
   return 'sync'
 }
 
+/** The room has no title yet. */
+export const noTitle = (room: Room): boolean => room.item_id === null
+
 export const MARK_LABEL: Record<MarkKind, string> = {
   offline: 'Offline',
   cant_play: "Can't play",
@@ -69,6 +72,7 @@ export function stateLine(room: Room, members: Member[], serverNow: number): str
     return who.length ? `Waiting for ${joinNames(who)}…` : 'Waiting…'
   }
   if (room.phase === 'ended') return 'Ended'
+  if (room.phase === 'idle') return 'Waiting for a title'
   return 'Paused'
 }
 
@@ -92,6 +96,17 @@ export function joinErrorText(code: string): string {
   }
 }
 
+/** What an error that moss sends inside a room means for the person. Null for a code the UI does not show. */
+export function roomErrorText(code: string): string | null {
+  switch (code) {
+    case 'no_title': return 'Choose a title first.'
+    case 'no_file': return 'This title has no file to play.'
+    case 'not_shareable': return 'This library cannot be shared.'
+    case 'not_allowed': return 'Only the host can do this.'
+    default: return null
+  }
+}
+
 export interface Snapshot { members: Member[]; room: Room | null }
 
 const nameOf = (members: Member[], id: Id | undefined): string | undefined => (id === undefined ? undefined : members.find((m) => sameId(m.id, id))?.name)
@@ -103,7 +118,11 @@ function changeLine(prev: Room, next: Room, members: Member[], meId: Id | null):
   if (by !== undefined && sameId(by, meId)) return null
   const who = nameOf(members, by)
   if (!who && by !== undefined) return null
-  if (String(prev.item_id) !== String(next.item_id)) return who ? `${who} started the next episode` : null
+  if (String(prev.item_id) !== String(next.item_id)) {
+    if (!who) return null
+    if (prev.item_id === null) return `${who} chose a title`
+    return prev.up_next ? `${who} started the next episode` : `${who} changed the title`
+  }
   if (prev.phase !== next.phase) {
     if (next.phase === 'paused') return who ? `${who} paused` : 'Paused'
     if (next.phase === 'waiting') return who ? `${who} made the room wait` : 'Waiting for the room'

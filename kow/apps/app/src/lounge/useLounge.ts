@@ -18,6 +18,8 @@ export interface Lounge {
   connected: boolean
   /** A join error before the welcome: `need_code`, `need_share`, `full`, `refused`, `rate_limited`... The socket stays closed. */
   error: string | null
+  /** The last error moss sent inside the room (`no_title`, `no_file`, `not_shareable`...). `n` counts them. */
+  problem: { code: string; n: number } | null
   /** A user without access waits for the host to share the title. */
   pending: boolean
   cannotSync: boolean
