@@ -311,6 +311,9 @@ pub struct Config {
     pub public_url: String,
     /// KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE, writable, default manual.
     pub library_scan_schedule: String,
+    /// KOWNIP_MEDIA_DIR, writable; where the admin folder browser opens.
+    /// Empty for none.
+    pub media_dir: String,
     /// KOWNIP_METADATA_LANGUAGE (BCP 47), default en-US.
     pub metadata_language: String,
     /// KOWNIP_METADATA_COUNTRY, default US.
@@ -388,6 +391,7 @@ impl Default for Config {
             server_name: String::new(),
             public_url: String::new(),
             library_scan_schedule: String::new(),
+            media_dir: String::new(),
             metadata_language: String::new(),
             metadata_country: String::new(),
             metadata_provider: String::new(),
@@ -446,6 +450,7 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
             .trim()
             .to_string(),
         library_scan_schedule: env_str(env, "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE", "manual"),
+        media_dir: env_str(env, "KOWNIP_MEDIA_DIR", "").trim().to_string(),
         metadata_changes_schedule: env_str(env, "KOWNIP_METADATA_CHANGES_SCHEDULE", ""),
         metadata_sweep_schedule: env_str(env, "KOWNIP_METADATA_SWEEP_SCHEDULE", ""),
         jobs_prune_schedule: env_str(env, "KOWNIP_JOBS_PRUNE_SCHEDULE", ""),
@@ -1276,6 +1281,7 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
         "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => {
             SettingValue::Text(cfg.library_scan_schedule.clone())
         }
+        "KOWNIP_MEDIA_DIR" => SettingValue::Text(cfg.media_dir.clone()),
         "KOWNIP_METADATA_LANGUAGE" => SettingValue::Text(cfg.metadata_language.clone()),
         "KOWNIP_METADATA_COUNTRY" => SettingValue::Text(cfg.metadata_country.clone()),
         "KOWNIP_METADATA_PROVIDER" => SettingValue::Text(cfg.metadata_provider.clone()),

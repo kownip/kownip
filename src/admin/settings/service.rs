@@ -15,6 +15,7 @@ use crate::platform::logging::Level;
 use crate::platform::secrets::Secret;
 use crate::timestamp::Duration;
 
+use super::mediadir::{check_media_dir, MEDIA_DIR_KEY};
 use super::workdir::{prepare_work_dir, same_path, LibraryRoots, WORK_DIR_KEY};
 use super::Error;
 
@@ -265,6 +266,16 @@ impl Service {
                     .map(|value| value.text().to_string())
                     .unwrap_or_default();
                 let resolved = self.check_work_dir(&raw_value).await?;
+                change.value = Some(SettingValue::Text(resolved));
+            }
+            if setting.key == MEDIA_DIR_KEY && !change.remove {
+                let raw_value = change
+                    .value
+                    .as_ref()
+                    .map(|value| value.text().to_string())
+                    .unwrap_or_default();
+                let resolved = check_media_dir(&raw_value)
+                    .map_err(|reason| Failure::Api(invalid_value(MEDIA_DIR_KEY, &reason)))?;
                 change.value = Some(SettingValue::Text(resolved));
             }
             changes.push(change);

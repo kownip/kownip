@@ -511,6 +511,15 @@ fn registry() -> Vec<Setting> {
         .allow_manual()
         .writable(),
         setting(
+            "admin.settings.media.dir",
+            "Media folder",
+            "libraries",
+            SettingType::Path,
+            "The folder the folder browser opens at when you add a library, such as /media in a container. Empty opens at /. Set it to an absolute path to a folder that exists.",
+        )
+        .default_value("")
+        .writable(),
+        setting(
             "admin.settings.metadata.language",
             "Metadata language",
             "metadata",
@@ -1244,6 +1253,7 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
         "KOWNIP_SERVER_NAME" => cfg.server_name = text.to_string(),
         "KOWNIP_SERVER_PUBLIC_URL" => cfg.public_url = text.to_string(),
         "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => cfg.library_scan_schedule = text.to_string(),
+        "KOWNIP_MEDIA_DIR" => cfg.media_dir = text.to_string(),
         "KOWNIP_METADATA_CHANGES_SCHEDULE" => cfg.metadata_changes_schedule = text.to_string(),
         "KOWNIP_METADATA_SWEEP_SCHEDULE" => cfg.metadata_sweep_schedule = text.to_string(),
         "KOWNIP_JOBS_PRUNE_SCHEDULE" => cfg.jobs_prune_schedule = text.to_string(),
@@ -1402,6 +1412,7 @@ mod tests {
             "KOWNIP_SERVER_PUBLIC_URL",
             "KOWNIP_SERVER_TIMEZONE",
             "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE",
+            "KOWNIP_MEDIA_DIR",
             "KOWNIP_METADATA_LANGUAGE",
             "KOWNIP_METADATA_COUNTRY",
             "KOWNIP_TRANSCODE_FFMPEG_PATH",
