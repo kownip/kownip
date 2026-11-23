@@ -7,6 +7,7 @@ import {
 } from '@kow/shared'
 import { useLibraries } from '../home/useHomeRows'
 import { AppShell } from '../AppShell'
+import { RequestBox } from './RequestBox'
 import './SearchPages.css'
 
 /** The pages search opens: online results and a discovery title, in the client's browse frame (the left side rail). */
@@ -190,6 +191,7 @@ export function DiscoverPage() {
               {t.overview && <p>{t.overview}</p>}
               <p className="sr-hint">{t.library_items.length > 0 ? 'In one of your libraries.' : 'Not in your libraries.'} From {t.provider}.</p>
               {t.library_items.filter((i) => i.kind !== 'episode').slice(0, 1).map((i) => <Link key={i.id} className="btn" to={`/title/${i.id}`}>Open in your library</Link>)}
+              {t.library_items.length === 0 && (t.kind === 'movie' || t.kind === 'series') && <RequestBox metadataId={t.id} kind={t.kind} />}
               {t.aliases.length > 0 && <p className="sr-hint">Also known as {t.aliases.map((a) => a.text).join(', ')}.</p>}
             </div>
           </div>

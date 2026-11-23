@@ -11,6 +11,7 @@ import { ProfileModal } from '../components/ProfileModal'
 import { AddCard, SettingsCard, TipChip } from '../components/SettingsCard'
 import { SizeRow } from '../components/SizeRow'
 import { NamingPanel } from '../components/NamingPanel'
+import { ActivityPanel, ClientsPanel, IndexersPanel, RequestsPanel, SearchPanel } from './AcquisitionDownloads'
 import './pages.css'
 import './Acquisition.css'
 
@@ -19,7 +20,23 @@ const AREAS = [
   { id: 'formats', label: 'Formats' },
   { id: 'sizes', label: 'Sizes' },
   { id: 'naming', label: 'Naming' },
+  { id: 'indexers', label: 'Indexers' },
+  { id: 'clients', label: 'Download clients' },
+  { id: 'search', label: 'Search' },
+  { id: 'activity', label: 'Activity' },
+  { id: 'requests', label: 'Requests' },
 ]
+
+/** The tabs that find and fetch releases; they do not wait for the quality lists. */
+const DOWNLOAD_AREAS = new Set(['indexers', 'clients', 'search', 'activity', 'requests'])
+
+const LEADS: Record<string, string> = {
+  indexers: 'An indexer lists releases. kownip asks every enabled indexer when it searches.',
+  clients: 'A download client gets the release that kownip picks. kownip follows the download and adds the files to the library when it is done.',
+  search: 'Search the indexers yourself. Every release shows if it is accepted and why not.',
+  activity: 'The releases sent to a download client, and the releases that failed. kownip does not grab a blocked release again.',
+  requests: 'Titles that people asked for. kownip searches for a request when it is approved, and again later while nothing is found.',
+}
 
 const CUTOFF_TIP = 'Upgrade until this quality is met or exceeded.'
 
@@ -69,13 +86,13 @@ export function Acquisition() {
   const failed = (qualitiesQ.isError && !qualitiesQ.data) || (profilesQ.isError && !profilesQ.data)
   const retry = () => { void qualitiesQ.refetch(); void profilesQ.refetch() }
 
-  const lead = area === 'profiles'
+  const lead = LEADS[area] ?? (area === 'profiles'
     ? 'A profile says which qualities kownip accepts and when a better file replaces the one you have.'
     : area === 'formats'
       ? 'A custom format tests a release name, its size and its other facts. A profile gives each format a score.'
       : area === 'sizes'
         ? 'Size limits reject a release that is too small or too large for its quality.'
-        : 'The formats that name movie and episode files and their folders. A library is renamed from its menu on the Library page.'
+        : 'The formats that name movie and episode files and their folders. A library is renamed from its menu on the Library page.')
 
   return (
     <div className="list-page page-head acquisition-page">
@@ -84,7 +101,16 @@ export function Acquisition() {
       </div>
       <p className="acq-lead">{lead}</p>
 
-      {loading ? (
+      {DOWNLOAD_AREAS.has(area) ? (
+        <>
+          <div className="acq-tabbar">
+            <Tabs label="Acquisition areas" tabs={AREAS} value={area} onChange={(id) => setParams({ area: id }, { replace: true })} />
+          </div>
+          <div role="tabpanel" id={tabPanelId(area)} aria-labelledby={`tab-${area}`}>
+            {area === 'indexers' ? <IndexersPanel /> : area === 'clients' ? <ClientsPanel /> : area === 'search' ? <SearchPanel /> : area === 'activity' ? <ActivityPanel /> : <RequestsPanel />}
+          </div>
+        </>
+      ) : loading ? (
         <ul className="acq-cards" aria-label="Loading">
           {[0, 1, 2].map((card) => (
             <li key={card} className="settings-card">

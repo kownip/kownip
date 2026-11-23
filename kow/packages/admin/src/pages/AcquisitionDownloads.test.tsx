@@ -1,0 +1,168 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router'
+import { AuthProvider } from '@kow/shared'
+import { PagesMount } from '../testMount'
+import { adminPath } from '../router'
+
+const T = '2026-01-01T00:00:00Z'
+
+/** moss's indexer, client, mapping, search, grab, blocklist and request routes, in memory. */
+function fakeServer() {
+  const calls: { method: string; path: string; body: Record<string, unknown> }[] = []
+  let indexers = [{
+    id: 'i1', name: 'Feed', kind: 'newznab', protocol: 'usenet', base_url: 'https://feed.example', api_path: '/api', api_key_set: true,
+    categories: [2000], extra_query: '', priority: 25, enable_automatic_search: true, enable_interactive_search: true,
+    minimum_seeders: 1, caps: null, created_at: T, updated_at: T,
+  }]
+  const clients = [{
+    id: 'c1', name: 'SAB', kind: 'sabnzbd', protocol: 'usenet', host: 'sab.lan', port: 8080, use_tls: false, url_base: '', username: '',
+    secret_set: true, category: 'kownip', priority: 1, enabled: true, remove_completed: true, remove_failed: true,
+    watch_folder: '', completed_folder: '', on_demand: false, seed_ratio: null, seed_minutes: null, created_at: T, updated_at: T,
+  }]
+  let mappings: { id: string; host: string; remote_path: string; local_path: string; created_at: string; updated_at: string }[] = []
+  let requests = [{
+    id: 'r1', user_id: 'u2', metadata_id: 'm1', kind: 'movie', library_id: 'l1', profile_id: 'p1', season: null, episodes: [],
+    state: 'pending', reason: null, grab_id: null as string | null, approved_by: null, searched_at: null, created_at: T, updated_at: T,
+  }]
+  let blocked = [{ id: 'b1', release_title: 'Bad.Release', info_hash: null, protocol: 'usenet', indexer_id: 'i1', grab_id: 'g0', reason: 'CRC failed', created_at: T }]
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
+  const release = (title: string, accepted: boolean, rank: number | null) => ({
+    indexer_id: 'i1', indexer_name: 'Feed', protocol: 'usenet', title, guid: title, download_url: `https://feed.example/get/${title}`,
+    magnet_url: null, info_url: null, published: T, age_minutes: 2880, size: 4_000_000_000, grabs: 3, seeders: null, peers: null,
+    info_hash: null, categories: [2000], flags: [], quality: accepted ? 'webdl-1080p' : 'cam', score: 0, accepted, rank,
+    rejections: accepted ? [] : [{ code: 'quality_not_allowed', text: 'CAM is not allowed in the profile.' }],
+  })
+
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = url.split('?')[0]!
+    const method = init?.method ?? 'GET'
+    const body = init?.body ? JSON.parse(String(init.body)) : {}
+    calls.push({ method, path, body })
+    if (path === '/api/v1/admin/qualities') return json(200, { items: [] })
+    if (path === '/api/v1/admin/quality-profiles') return json(200, { items: [{ id: 'p1', name: 'HD', items: [], cutoff: 0, upgrade_allowed: false, formats: { min: 0, cutoff: 0, min_upgrade: 1 }, scores: [], created_at: T, updated_at: T }] })
+    if (path === '/api/v1/admin/custom-formats') return json(200, { items: [] })
+    if (path === '/api/v1/admin/indexers' && method === 'GET') return json(200, { items: indexers })
+    if (path === '/api/v1/admin/indexers' && method === 'POST') {
+      const made = { ...indexers[0]!, ...body, id: 'i2', api_key_set: !!body.api_key }
+      indexers = [...indexers, made]
+      return json(201, made)
+    }
+    if (path === '/api/v1/admin/indexer-tests') return json(200, { ok: true, caps: { server_title: 'Example', limit_max: 100, limit_default: 50, search: { available: true, params: ['q'] }, tv_search: { available: false, params: [] }, movie_search: { available: false, params: [] }, categories: [] } })
+    if (path === '/api/v1/admin/download-clients') return json(200, { items: clients })
+    if (path === '/api/v1/admin/download-clients/c1/items') return json(200, { items: [{ id: 'n1', title: 'Some.Download', category: 'kownip', status: 'downloading', total_bytes: 2_000_000_000, remaining_bytes: 1_000_000_000, eta_seconds: 60, output_path: null, local_path: null, message: null, seeding: false }] })
+    if (path === '/api/v1/admin/remote-path-mappings' && method === 'GET') return json(200, { items: mappings })
+    if (path === '/api/v1/admin/remote-path-mappings' && method === 'POST') {
+      const made = { ...body, id: 'm1', created_at: T, updated_at: T }
+      mappings = [...mappings, made]
+      return json(201, made)
+    }
+    if (path === '/api/v1/admin/release-searches') return json(200, { indexers_asked: 1, indexer_errors: [], releases: [release('The.Movie.2021.1080p.WEB-DL-GRP', true, 1), release('The.Movie.2021.CAM', false, null)] })
+    if (path === '/api/v1/admin/grabs' && method === 'POST') return json(201, { id: 'g1', client_id: 'c1', client_name: 'SAB', client_item_id: 'n2', protocol: 'usenet', indexer_id: 'i1', release_title: body.title, guid: body.guid, info_hash: null, size: body.size, quality: body.quality, target: null, state: 'grabbed', message: null, created_at: T, updated_at: T })
+    if (path === '/api/v1/admin/grabs') return json(200, { items: [] })
+    if (path === '/api/v1/admin/blocklist') return json(200, { items: blocked })
+    if (path === '/api/v1/admin/blocklist/b1') { blocked = []; return new Response(null, { status: 204 }) }
+    if (path === '/api/v1/requests') return json(200, { items: requests })
+    if (path === '/api/v1/admin/requests/r1/approve') {
+      requests = requests.map((r) => ({ ...r, state: 'grabbed', grab_id: 'g9' }))
+      return json(200, requests[0])
+    }
+    return json(404, { error: { code: 'not_found', message: `no route ${method} ${path}` } })
+  })
+  return { fetcher, calls }
+}
+
+let server: ReturnType<typeof fakeServer>
+beforeEach(() => {
+  localStorage.clear()
+  server = fakeServer()
+  vi.stubGlobal('fetch', server.fetcher)
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+function renderPage(area: string) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <AuthProvider>
+        <MemoryRouter initialEntries={[adminPath(`/acquisition?area=${area}`)]}>
+          <PagesMount />
+        </MemoryRouter>
+      </AuthProvider>
+    </QueryClientProvider>,
+  )
+}
+
+const sent = (method: string, path: string) => server.calls.filter((c) => c.method === method && c.path === path)
+
+test('lists the indexers, tests a new one and adds it', async () => {
+  renderPage('indexers')
+  const list = await screen.findByRole('list', { name: 'Indexers' })
+  expect(within(list).getByRole('button', { name: 'Edit Feed' })).toBeTruthy()
+  fireEvent.click(within(list).getByRole('button', { name: /Add indexer/ }))
+  const form = await screen.findByRole('form', { name: 'Add indexer' })
+  fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Second' } })
+  fireEvent.change(within(form).getByLabelText('URL'), { target: { value: 'https://second.example' } })
+  fireEvent.change(within(form).getByLabelText('API key'), { target: { value: 'k3y' } })
+  fireEvent.click(within(form).getByRole('button', { name: 'Test' }))
+  expect(await within(form).findByText(/The indexer answered\. Example\./)).toBeTruthy()
+  expect(sent('POST', '/api/v1/admin/indexer-tests')[0]!.body).toMatchObject({ name: 'Second', base_url: 'https://second.example', api_key: 'k3y' })
+  fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(sent('POST', '/api/v1/admin/indexers')).toHaveLength(1))
+  expect(sent('POST', '/api/v1/admin/indexers')[0]!.body).toMatchObject({ name: 'Second', kind: 'newznab', categories: [], priority: 25 })
+  expect(await screen.findByRole('button', { name: 'Edit Second' })).toBeTruthy()
+})
+
+test('shows a client, its queue, and adds a path mapping', async () => {
+  renderPage('clients')
+  const list = await screen.findByRole('list', { name: 'Download clients' })
+  expect(within(list).getByText('sab.lan:8080')).toBeTruthy()
+  fireEvent.click(within(list).getByRole('button', { name: 'Queue of SAB' }))
+  expect(await screen.findByText('Some.Download')).toBeTruthy()
+  expect(screen.getByText(/downloading · 2.0 GB · 1.0 GB left/)).toBeTruthy()
+
+  const form = screen.getByRole('form', { name: 'Add a mapping' })
+  fireEvent.change(within(form).getByLabelText('Host'), { target: { value: 'sab.lan' } })
+  fireEvent.change(within(form).getByLabelText('Remote path'), { target: { value: '/downloads' } })
+  fireEvent.change(within(form).getByLabelText('Local path'), { target: { value: '/mnt/dl' } })
+  fireEvent.click(within(form).getByRole('button', { name: 'Add' }))
+  expect(await screen.findByText(/\/downloads → \/mnt\/dl/)).toBeTruthy()
+  expect(sent('POST', '/api/v1/admin/remote-path-mappings')[0]!.body).toEqual({ host: 'sab.lan', remote_path: '/downloads', local_path: '/mnt/dl' })
+})
+
+test('searches, shows each verdict and grabs a release', async () => {
+  renderPage('search')
+  const form = await screen.findByRole('form', { name: 'Search for releases' })
+  fireEvent.change(within(form).getByLabelText('Title'), { target: { value: 'The Movie' } })
+  fireEvent.change(within(form).getByLabelText('Year'), { target: { value: '2021' } })
+  await waitFor(() => expect((within(form).getByRole('button', { name: 'Search' }) as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(within(form).getByRole('button', { name: 'Search' }))
+  expect(await screen.findByText('1 accepted of 2 releases from 1 indexers.')).toBeTruthy()
+  expect(sent('POST', '/api/v1/admin/release-searches')[0]!.body).toMatchObject({ kind: 'movie', title: 'The Movie', year: 2021, profile_id: 'p1' })
+  expect(screen.getByText('Rank 1')).toBeTruthy()
+  expect(screen.getByText('CAM is not allowed in the profile.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Grab The.Movie.2021.1080p.WEB-DL-GRP' }))
+  await waitFor(() => expect(sent('POST', '/api/v1/admin/grabs')).toHaveLength(1))
+  expect(sent('POST', '/api/v1/admin/grabs')[0]!.body).toMatchObject({
+    title: 'The.Movie.2021.1080p.WEB-DL-GRP', protocol: 'usenet', download_url: 'https://feed.example/get/The.Movie.2021.1080p.WEB-DL-GRP', quality: 'webdl-1080p',
+  })
+})
+
+test('removes a blocked release', async () => {
+  renderPage('activity')
+  expect(await screen.findByText('Nothing was sent to a download client yet.')).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove Bad.Release from the blocklist' }))
+  expect(await screen.findByText('No release is blocked.')).toBeTruthy()
+})
+
+test('approves a pending request', async () => {
+  renderPage('requests')
+  expect(await screen.findByText('Waits for approval')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+  expect(await screen.findByText('Downloading')).toBeTruthy()
+  expect(sent('POST', '/api/v1/admin/requests/r1/approve')).toHaveLength(1)
+})
