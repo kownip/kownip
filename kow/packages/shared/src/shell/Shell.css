@@ -205,8 +205,7 @@
    the menus inside it get their own backdrop blur. */
 .topbar { grid-column: 1 / -1; position: sticky; top: var(--gap); z-index: 10; margin: var(--gap) calc(var(--pad) + var(--sb, 0px)) 0 var(--pad); height: var(--header-h); display: flex; align-items: center; gap: 8px; padding: 0 18px 0 var(--pad); }
 .brand { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0; border-radius: 10px; color: var(--text); flex: none; }
-.brand svg { width: 26px; height: 26px; }
-.wm { font-weight: 600; font-size: var(--fs-base); letter-spacing: 0.06em; }
+.brand svg { height: 34px; width: auto; }
 .h-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
 
 /* phone: the header floats over the body (which carries matching top padding), so tucking it away moves

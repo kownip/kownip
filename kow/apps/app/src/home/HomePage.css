@@ -11,7 +11,7 @@
 .hm-bar { position: sticky; top: var(--gap); z-index: 20; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--gap); min-height: var(--header-h); padding: 0 var(--gap) 0 var(--pad); margin-bottom: var(--gap); }
 .hm-bar--bare { padding-left: 0; }
 .hm-brand { justify-self: start; display: inline-flex; align-items: center; gap: 10px; color: var(--text); font-weight: 600; letter-spacing: 0.06em; }
-.hm-brand svg { width: 26px; height: 26px; }
+.hm-brand svg { height: 34px; width: auto; }
 .hm-nav-wrap { display: contents; }
 /* The page fades to the ground as it scrolls up under the bar, so content never meets the bar's edge hard. */
 .hm::before { content: ''; position: fixed; inset: 0 0 auto 0; z-index: 10; height: calc(var(--header-h) + var(--gap) * 2); background: linear-gradient(180deg, var(--ground) 45%, transparent); pointer-events: none; }
@@ -307,7 +307,6 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 
 @media (max-width: 760px) {
   .hm { padding: 0 var(--gap) 96px; }
-  .hm-brand .wm { display: none; }
   .hm-bar { display: flex; gap: 8px; padding-right: 0; }
   .hm-tools { margin-left: auto; gap: 8px; }
   .hm-round { width: 40px; height: 40px; }
