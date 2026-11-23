@@ -24,16 +24,16 @@ ids.need(mdefs)
 shapes, stw = bn.name("app", ids)
 sw, sh = kit.MARK_W + bn.GAP + stw, kit.MARK_H
 small = ided(f'<title>kownip</title><defs>{ids.defs}</defs>'
-             f'<g transform="translate(-27.75 -17.25)">{mshapes}</g>'
+             f'<g transform="translate({-kit.MARK_X} {-kit.MARK_Y})">{mshapes}</g>'
              f'<g transform="translate({kit.MARK_W + bn.GAP:.2f} {sh / 2 + bn.XH / 2 + bn.DROP:.2f})">{shapes}</g>')
 
 
-# The custom name on its own (version nav: k drawn as the mark with a glass bar, solid white o with the triangle cut out,
-# white i with a glowing moss dot).
-# The box runs from the top of the dot's glow to the bottom of the p.
+# The nav-bar name on its own (version nav: k drawn as the mark with a grey bar, solid white o,
+# white i with a plain moss dot, a period).
+# The box runs from just above the dot to the bottom of the p.
 wids = bn.Ids()
 wshapes, wtw = bn.name("nav", wids)
-TOP, BOTTOM = 53, 12
+TOP, BOTTOM = 45, 12
 wordmark = ided(f'<title>kownip</title><defs>{wids.defs}</defs><g transform="translate(1 {TOP})">{wshapes}</g>')
 
 

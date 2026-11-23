@@ -14,8 +14,8 @@ Versions:
   a / b / light = large marketing files.
   a      dark grounds. Glass o with a moss edge and a moss triangle.
   b      dark grounds. Solid white o, triangle cut out.
-  app    the kow sign-in page. Plain letters, a moss dot on a white i.
-  nav    the nav bar. As b, but the i stem is plain white.
+  app    the kow sign-in page. Plain letters, a solid white o, a moss dot on a white i, a period at the end.
+  nav    the nav bar. k drawn as the mark with a grey bar, solid white o, white i with a plain moss dot, a period.
   light  light grounds. Charcoal letters and bars, white triangle. Only the mark's bar has the lit edge.
 """
 import os
@@ -113,7 +113,10 @@ def name(version, ids):
     st = SW * 1.12
     half = (XH - st) / 2
     vx, cy = SW + st * .28 + st / 2, -XH / 2
-    out = bar(ids, 0, -ASC, SW, ASC, light)
+    if version == "nav":   # grey bar: the solid mark's bar (white at 60%), it shows better than glass at nav size
+        out = f'<rect x="0" y="{-ASC:.2f}" width="{SW:.2f}" height="{ASC:.2f}" rx="{SW / 2:.2f}" fill="#fff" fill-opacity=".6"/>'
+    else:
+        out = bar(ids, 0, -ASC, SW, ASC, light)
     out += (f'<path d="M{vx + half:.2f} {cy - half:.2f}L{vx:.2f} {cy:.2f}L{vx + half:.2f} {cy + half:.2f}" fill="none" '
             f'stroke="{ids.gradient((vx, cy - half - st / 2, vx + half + st / 2, cy + half + st / 2), moss)}" '
             f'stroke-width="{st:.2f}" stroke-linecap="round" stroke-linejoin="round"/>')
@@ -123,9 +126,12 @@ def name(version, ids):
 
 def _rest(version, ids, out, x, light, ink, moss):
     """The letters after the k."""
-    for ch in "ownip":
+    for ch in "ownip." if version in ("app", "nav") else "ownip":
         cs = contours(ch, x)
-        if ch == "o" and version != "app":
+        if ch == "o" and version in ("app", "nav"):   # filled in: the outer contour only, no counter
+            outer = max(cs, key=lambda c: (c[1][2] - c[1][0]) * (c[1][3] - c[1][1]))
+            out += f'<path d="{outer[0]}" fill="{ink}"/>'
+        elif ch == "o":
             outer = max(cs, key=lambda c: (c[1][2] - c[1][0]) * (c[1][3] - c[1][1]))
             ob = outer[1]
             ox, oy, r = (ob[0] + ob[2]) / 2, (ob[1] + ob[3]) / 2, (ob[2] - ob[0]) / 2
@@ -137,7 +143,7 @@ def _rest(version, ids, out, x, light, ink, moss):
                         'stroke="url(#medge)" stroke-width="1.4"/>' + tri.format(ids.gradient(ob, moss)))
             elif light:   # black disc, white triangle on any ground
                 out += f'<path d="{outer[0]}" fill="{ink}"/>' + tri.format(WHITE)
-            else:   # b, nav: a real hole, so the ground shows through the triangle
+            else:   # b: a real hole, so the ground shows through the triangle
                 ids.n += 1
                 mid = f"m{ids.n}"
                 ids.defs += (f'<mask id="{mid}" maskUnits="userSpaceOnUse" x="{ob[0] - 1:.2f}" y="{ob[1] - 1:.2f}" '
@@ -152,7 +158,7 @@ def _rest(version, ids, out, x, light, ink, moss):
                 out += f'<path d="{[c for c in cs if c is not dot][0][0]}" fill="{ink}"/>'
             else:
                 out += bar(ids, stem[0], stem[1], stem[2] - stem[0], stem[3] - stem[1], light)
-            if not light and version != "app":
+            if not light and version not in ("app", "nav"):   # the glow
                 ids.need(HALO)
                 out += f'<circle cx="{(db[0] + db[2]) / 2:.2f}" cy="{(db[1] + db[3]) / 2:.2f}" r="{(db[2] - db[0]) * 1.5:.2f}" fill="url(#halo)"/>'
             out += f'<path d="{dot[0]}" fill="{ids.gradient(db, moss)}"/>'
@@ -174,7 +180,7 @@ def the_mark(light, ids):
         defs, shapes = kit.mark("glass")
         ids.need(defs)
         return shapes
-    return (f'<path d="{kit.CHEVRON}" fill="none" stroke="{ids.gradient((24, 18, 78, 102), MOSS_DEEP)}" stroke-width="18" '
+    return (f'<path d="{kit.CHEVRON}" fill="none" stroke="{ids.gradient(kit.CHEV_BOX, MOSS_DEEP)}" stroke-width="18" '
             f'stroke-linecap="round" stroke-linejoin="round"/>' + light_bar(ids))
 
 
@@ -216,11 +222,11 @@ def kit_lockup(version, stacked=False, ground=None, k=1.0, canvas=None):
     shapes, tw = name(version, ids)
     if stacked:
         w, h = max(kit.MARK_W, tw) + 2 * PAD, PAD + kit.MARK_H + 22 + ASC + XH * .42 + PAD
-        parts = (f'<g transform="translate({w / 2 - kit.MARK_CX:.2f} {PAD - 17.25:.2f})">{m}</g>'
+        parts = (f'<g transform="translate({w / 2 - kit.MARK_CX:.2f} {PAD - kit.MARK_Y:.2f})">{m}</g>'
                  f'<g transform="translate({(w - tw) / 2:.2f} {PAD + kit.MARK_H + 22 + ASC:.2f})">{shapes}</g>')
     else:
         w, h = PAD + kit.MARK_W + GAP + tw + PAD, kit.MARK_H + 2 * PAD
-        parts = (f'<g transform="translate({PAD - 27.75} {PAD - 17.25})">{m}</g>'
+        parts = (f'<g transform="translate({PAD - kit.MARK_X} {PAD - kit.MARK_Y})">{m}</g>'
                  f'<g transform="translate({PAD + kit.MARK_W + GAP:.2f} {h / 2 + XH / 2 + (DROP if version == "app" else 0):.2f})">{shapes}</g>')
     if canvas:
         cw, ch = canvas
@@ -260,7 +266,7 @@ def main():
         ids = Ids()
         shapes = the_mark(light, ids)
         w, h = kit.MARK_W + 2 * PAD, kit.MARK_H + 2 * PAD
-        save(f"mark/kownip-mark-{label}", w, h, ids, f'<g transform="translate({PAD - 27.75} {PAD - 17.25})">{shapes}</g>',
+        save(f"mark/kownip-mark-{label}", w, h, ids, f'<g transform="translate({PAD - kit.MARK_X} {PAD - kit.MARK_Y})">{shapes}</g>',
              PAPER if light else kit.BLACK)
 
     for version in VERSIONS:
@@ -277,7 +283,7 @@ def main():
         m = the_mark(light, ids)
         shapes, tw = name(version, ids)
         w, h = PAD + kit.MARK_W + GAP + tw + PAD, kit.MARK_H + 2 * PAD
-        body = (f'<g transform="translate({PAD - 27.75} {PAD - 17.25})">{m}</g>'
+        body = (f'<g transform="translate({PAD - kit.MARK_X} {PAD - kit.MARK_Y})">{m}</g>'
                 f'<g transform="translate({PAD + kit.MARK_W + GAP:.2f} {h / 2 + XH / 2:.2f})">{shapes}</g>')
         save(f"lockup/kownip-lockup-{version}", w, h, ids, body, ground)
     build_kit()

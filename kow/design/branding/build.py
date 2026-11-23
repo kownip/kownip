@@ -44,10 +44,14 @@ COLOUR = "moss-gradient"
 BLACK = "#000000"
 PAPER = "#f3f5ef"
 
-# The mark, on a 0 0 120 120 box. Its ink covers x 27.75..96.75, y 17.25..102.75.
-CHEVRON = "M36.75 28.25L68.5 60L36.75 91.75"
-MARK_CX, MARK_CY = 62.25, 60.0
-MARK_W, MARK_H = 69.0, 85.5
+# The mark, on a 0 0 120 120 box. The bar is fixed at x 80..96. The chevron sits CHEV_SHIFT units
+# left of where it was first drawn, so there is a clear gap between them.
+CHEV_SHIFT = 5
+CHEVRON = f"M{36.75 - CHEV_SHIFT} 28.25L{68.5 - CHEV_SHIFT} 60L{36.75 - CHEV_SHIFT} 91.75"
+MARK_X, MARK_Y = 27.75 - CHEV_SHIFT, 17.25          # top left of the ink (x runs to 96.75, y to 102.75)
+MARK_W, MARK_H = 96.75 - MARK_X, 85.5
+MARK_CX, MARK_CY = MARK_X + MARK_W / 2, 60.0
+CHEV_BOX = (24 - CHEV_SHIFT, 18, 78 - CHEV_SHIFT, 102)   # the chevron gradient runs corner to corner
 
 EDGE = ('<linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".75"/>'
         '<stop offset=".5" stop-color="#fff" stop-opacity=".1"/><stop offset="1" stop-color="#fff" stop-opacity=".2"/></linearGradient>')
@@ -56,7 +60,7 @@ EDGE = ('<linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" 
 def gradient(gid, stops):
     if len(stops) == 1:
         return "", stops[0]
-    g = (f'<linearGradient id="{gid}" gradientUnits="userSpaceOnUse" x1="24" y1="18" x2="78" y2="102">'
+    g = (f'<linearGradient id="{gid}" gradientUnits="userSpaceOnUse" x1="{CHEV_BOX[0]}" y1="18" x2="{CHEV_BOX[2]}" y2="102">'
          f'<stop offset="0" stop-color="{stops[0]}"/><stop offset=".5" stop-color="{stops[1]}"/>'
          f'<stop offset="1" stop-color="{stops[2]}"/></linearGradient>')
     return g, f"url(#{gid})"
@@ -142,7 +146,7 @@ def lockup(variant, text_fill, stacked=False, ground=None, pad=20):
         gap = 22
         w = pad + MARK_W + gap + tw + pad
         h = MARK_H + 2 * pad
-        mx, my = pad - 27.75, pad - 17.25
+        mx, my = pad - MARK_X, pad - MARK_Y
         tx = pad + MARK_W + gap
         base = h / 2 + xh / 2
     body = ""

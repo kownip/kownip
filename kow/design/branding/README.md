@@ -7,12 +7,12 @@ The kownip mark and the files made from it. The kow app uses the `nav` and `app`
 A chevron that points right and meets a vertical glass bar. It is meant to look like
 the "skip to next" button. Drawn on a `0 0 120 120` box.
 
-- Chevron: path `M36.75 28.25L68.5 60L36.75 91.75`, stroke 18, round caps and joins.
+- Chevron: path `M31.75 28.25L63.5 60L31.75 91.75` (`CHEV_SHIFT` = 5 units left of the first drawing, for a clear gap to the bar), stroke 18, round caps and joins.
   It is 80 units tall. The bar is 84. The 2 units at each end are an optical
   correction: at equal height the chevron looks taller.
 - Bar: `x=80 y=18 w=16 h=84 rx=8`, white at 16% with a 1.5 lit edge
   (white .75 to .1 to .2, top to bottom).
-- The ink covers x 27.75 to 96.75 and y 17.25 to 102.75. Its centre is (62.25, 60).
+- The ink covers x 22.75 to 96.75 and y 17.25 to 102.75. Its centre is (59.75, 60).
 
 ## Mark versions
 
@@ -34,7 +34,7 @@ uses `moss-gradient` until one is chosen.
 |---|---|
 | `kit/mark/` | The mark alone, no ground, one SVG for each version. |
 | `kit/lockup/` | Mark plus the name: horizontal and stacked, dark and light. The name is Open Sauce Sans Bold with the k, o and i redrawn, as outlines (`build_name.py`). The font and its licence are in `fonts/`. `kownip-horizontal-app` is the sign-in logo (plain letters, moss dot). |
-| `kit/wordmark/` | The name alone, one file per version: `a` (glass o), `b` (white o), `nav` (the kow nav bar: white o, white i), `app` (the sign-in name: plain letters, moss dot), `light`. |
+| `kit/wordmark/` | The name alone, one file per version: `a` (glass o), `b` (white o), `nav` (the kow nav bar: mark-style k with a grey bar, solid o, moss dot, period), `app` (the sign-in name: plain letters, solid o, moss dot, period), `light`. |
 | `kit/web/` | Tab icon (`favicon.svg`, `.ico`, 16/32/48), `apple-touch-icon.png`, 192 and 512 icons, a maskable 512, `mask-icon.svg`, and a 1200x630 link preview. |
 | `kit/apple/` | 1024px icons for the three appearances of `AppIcon.appiconset` (default, dark, tinted), and a light option. |
 | `kit/android/` | Adaptive icon layers at 432px (foreground, background, monochrome) and the 512px store icon. |
