@@ -414,6 +414,18 @@ impl Store {
         })
     }
 
+    /// Every library's default profile, as `(library_id, profile_id)`.
+    pub async fn library_profiles(&self) -> Result<Vec<(String, String)>, Error> {
+        let rows = self
+            .db
+            .query("SELECT library_id, profile_id FROM library_profiles ORDER BY library_id")
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter()
+            .map(|row| Ok((row.get("library_id")?, row.get("profile_id")?)))
+            .collect()
+    }
+
     /// Sets a library's default profile. `NotFound` when the library or the
     /// profile does not exist.
     pub async fn set_library_profile(

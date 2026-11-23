@@ -166,6 +166,14 @@ pub struct RequestStore {
     db: Db,
 }
 
+impl RequestStore {
+    /// The database, for tests that set up rows beside it.
+    #[cfg(test)]
+    pub fn db(&self) -> Db {
+        self.db.clone()
+    }
+}
+
 const COLUMNS: &str = "id, user_id, metadata_id, kind, library_id, profile_id, season, episodes, \
      state, reason, grab_id, approved_by, searched_at, created_at, updated_at";
 
@@ -257,6 +265,30 @@ impl RequestStore {
             }
         };
         rows.iter().map(scan).collect()
+    }
+
+    /// The name shown for each user who made a request: the display name,
+    /// else the user name.
+    pub async fn user_names(&self) -> Result<std::collections::HashMap<String, String>, db::Error> {
+        let rows = self
+            .db
+            .query(
+                "SELECT id, username, display_name FROM users \
+                 WHERE id IN (SELECT DISTINCT user_id FROM requests)",
+            )
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter()
+            .map(|row| {
+                let display: String = row.get("display_name")?;
+                let name = if display.trim().is_empty() {
+                    row.get("username")?
+                } else {
+                    display
+                };
+                Ok((row.get("id")?, name))
+            })
+            .collect()
     }
 
     /// The open request that follows `grab_id`, if any.
@@ -464,6 +496,24 @@ impl Requests {
     /// The store, for the routes.
     pub fn store(&self) -> &RequestStore {
         &self.store
+    }
+
+    /// The title and year of each of `metadata_ids` that still exists. A
+    /// title that cannot be read is left out.
+    pub async fn title_names(
+        &self,
+        metadata_ids: &[&str],
+    ) -> std::collections::HashMap<String, (String, Option<u16>)> {
+        let mut out = std::collections::HashMap::new();
+        for id in metadata_ids {
+            if out.contains_key(*id) {
+                continue;
+            }
+            if let Ok(Some(t)) = self.titles.title(id).await {
+                out.insert(id.to_string(), (t.title, t.year));
+            }
+        }
+        out
     }
 
     /// Makes a request. An administrator's starts `wanted` and is searched
@@ -842,5 +892,22 @@ impl GrabEvents for Requests {
             return;
         }
         self.run_search(r).await;
+    }
+
+    /// A removed and blocked release counts as a failure: the next release is
+    /// searched for. A release removed without blocking cancels the request.
+    async fn removed(&self, grab_id: &str, blocked: bool) {
+        if blocked {
+            return self.failed(grab_id, "removed by an administrator").await;
+        }
+        let Ok(Some(mut r)) = self.store.by_grab(grab_id).await else {
+            return;
+        };
+        r.state = state::CANCELLED.into();
+        r.reason = Some("an administrator removed the download".into());
+        r.updated_at = Timestamp::now();
+        if let Err(e) = self.store.save(&r).await {
+            tracing::error!(request = %r.id, error = %e, "requests: cannot save the request");
+        }
     }
 }

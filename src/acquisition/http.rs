@@ -53,7 +53,12 @@ struct DeclineBody {
 struct RequestView<'a> {
     id: &'a str,
     user_id: &'a str,
+    /// The requester's display name; `None` when the user is gone.
+    requested_by: Option<String>,
     metadata_id: &'a str,
+    /// The title's name and year; `None` when the title is gone.
+    title: Option<String>,
+    year: Option<u16>,
     kind: &'a str,
     library_id: &'a str,
     profile_id: &'a str,
@@ -68,11 +73,22 @@ struct RequestView<'a> {
     updated_at: Timestamp,
 }
 
-fn view(r: &RequestRecord) -> RequestView<'_> {
+/// Names to show with requests: titles by metadata id, users by id.
+#[derive(Default)]
+struct Names {
+    titles: std::collections::HashMap<String, (String, Option<u16>)>,
+    users: std::collections::HashMap<String, String>,
+}
+
+fn view<'a>(r: &'a RequestRecord, names: &Names) -> RequestView<'a> {
+    let title = names.titles.get(&r.metadata_id);
     RequestView {
         id: &r.id,
         user_id: &r.user_id,
+        requested_by: names.users.get(&r.user_id).cloned(),
         metadata_id: &r.metadata_id,
+        title: title.map(|t| t.0.clone()),
+        year: title.and_then(|t| t.1),
         kind: &r.kind,
         library_id: &r.library_id,
         profile_id: &r.profile_id,
@@ -138,6 +154,26 @@ impl Handler {
     /// A handler over `requests`.
     pub fn new(requests: Arc<Requests>) -> Handler {
         Handler { requests }
+    }
+
+    /// The names shown with `records`.
+    async fn names(&self, records: &[RequestRecord]) -> Result<Names, Failure> {
+        let ids: Vec<&str> = records.iter().map(|r| r.metadata_id.as_str()).collect();
+        Ok(Names {
+            titles: self.requests.title_names(&ids).await,
+            users: self
+                .requests
+                .store()
+                .user_names()
+                .await
+                .map_err(Failure::internal)?,
+        })
+    }
+
+    /// One request as the routes show it.
+    async fn one(&self, status: StatusCode, r: &RequestRecord) -> Result<Response, Failure> {
+        let names = self.names(std::slice::from_ref(r)).await?;
+        Ok(api::write_json(status, &view(r, &names)))
     }
 
     /// Registers the routes on `mux`.
@@ -217,7 +253,7 @@ impl Handler {
             .create(&actor, new)
             .await
             .map_err(map_error(""))?;
-        Ok(api::write_json(StatusCode::CREATED, &view(&record)))
+        self.one(StatusCode::CREATED, &record).await
     }
 
     async fn list(&self, request: Request) -> Result<Response, Failure> {
@@ -237,7 +273,8 @@ impl Handler {
             .list(user)
             .await
             .map_err(Failure::internal)?;
-        let items: Vec<RequestView> = records.iter().map(view).collect();
+        let names = self.names(&records).await?;
+        let items: Vec<RequestView> = records.iter().map(|r| view(r, &names)).collect();
         Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
     }
 
@@ -249,7 +286,7 @@ impl Handler {
             .get_for(&actor, &id)
             .await
             .map_err(map_error(&id))?;
-        Ok(api::write_json(StatusCode::OK, &view(&r)))
+        self.one(StatusCode::OK, &r).await
     }
 
     async fn cancel(&self, request: Request) -> Result<Response, Failure> {
@@ -260,7 +297,7 @@ impl Handler {
             .cancel(&actor, &id)
             .await
             .map_err(map_error(&id))?;
-        Ok(api::write_json(StatusCode::OK, &view(&r)))
+        self.one(StatusCode::OK, &r).await
     }
 
     async fn approve(&self, request: Request) -> Result<Response, Failure> {
@@ -271,7 +308,7 @@ impl Handler {
             .approve(&actor, &id)
             .await
             .map_err(map_error(&id))?;
-        Ok(api::write_json(StatusCode::OK, &view(&r)))
+        self.one(StatusCode::OK, &r).await
     }
 
     async fn decline(&self, request: Request) -> Result<Response, Failure> {
@@ -301,7 +338,7 @@ impl Handler {
             .decline(&id, reason)
             .await
             .map_err(map_error(&id))?;
-        Ok(api::write_json(StatusCode::OK, &view(&r)))
+        self.one(StatusCode::OK, &r).await
     }
 
     async fn search(&self, request: Request) -> Result<Response, Failure> {
@@ -311,6 +348,6 @@ impl Handler {
             .search_now(&id)
             .await
             .map_err(map_error(&id))?;
-        Ok(api::write_json(StatusCode::OK, &view(&r)))
+        self.one(StatusCode::OK, &r).await
     }
 }

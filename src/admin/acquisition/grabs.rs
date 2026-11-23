@@ -1,5 +1,5 @@
-//! `POST /api/v1/admin/grabs` (send a release to a client) and `GET
-//! /api/v1/admin/grabs` (the newest grabs).
+//! `POST /api/v1/admin/grabs`: send a release to a client. The grab list
+//! and removal are in `queue.rs`.
 
 use axum::extract::Request;
 use axum::response::Response;
@@ -13,9 +13,6 @@ use crate::acquisition::import::Target;
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
 use crate::release::Protocol;
 use crate::timestamp::Timestamp;
-
-/// The most grabs the list shows.
-const LIST_LIMIT: i64 = 200;
 
 /// The body of a grab: a release as `searchReleases` listed it.
 #[derive(Debug, Deserialize)]
@@ -232,15 +229,5 @@ impl Handler {
             }
             Err(e @ GrabError::Store(_)) => Err(Failure::internal(e)),
         }
-    }
-
-    pub(super) async fn list_grabs(&self, _request: Request) -> Result<Response, Failure> {
-        let grabs = self
-            .grab_store
-            .list(LIST_LIMIT)
-            .await
-            .map_err(Failure::internal)?;
-        let items: Vec<GrabView> = grabs.iter().map(grab_view).collect();
-        Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
     }
 }

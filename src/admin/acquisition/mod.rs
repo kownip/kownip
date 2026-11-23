@@ -25,6 +25,7 @@
 mod blocked;
 mod grabs;
 pub mod model;
+mod queue;
 mod searches;
 pub mod store;
 
@@ -240,6 +241,7 @@ fn lookup_error<'a>(
 /// Serves the acquisition routes.
 pub struct Handler {
     store: Store,
+    events: Option<Arc<dyn crate::acquisition::poll::GrabEvents>>,
     health: crate::acquisition::health::Health,
     searcher: crate::acquisition::search::Searcher,
     grabber: crate::acquisition::grab::Grabber,
@@ -256,6 +258,7 @@ impl Handler {
         let indexer_http = indexer::client::http_client();
         let grab_store = crate::acquisition::grab::GrabStore::new(store.db());
         Handler {
+            events: None,
             health: crate::acquisition::health::Health::new(store.db()),
             grabber: crate::acquisition::grab::Grabber::new(store.clone(), grab_store.clone()),
             grab_store,
@@ -269,6 +272,13 @@ impl Handler {
             indexer_http,
             client_http: download::http_client(),
         }
+    }
+
+    /// Tells `events` when an administrator removes a grab (requests follow
+    /// their grab).
+    pub fn with_events(mut self, events: Arc<dyn crate::acquisition::poll::GrabEvents>) -> Handler {
+        self.events = Some(events);
+        self
     }
 
     /// Registers the routes on `mux`.
@@ -310,6 +320,9 @@ impl Handler {
         route!("POST /api/v1/admin/release-searches", release_search);
         route!("GET /api/v1/admin/grabs", list_grabs);
         route!("POST /api/v1/admin/grabs", create_grab);
+        route!("DELETE /api/v1/admin/grabs/{id}", delete_grab);
+        route!("GET /api/v1/admin/download-queue", queue);
+        route!("GET /api/v1/admin/library-profiles", list_library_profiles);
         route!(
             "GET /api/v1/admin/libraries/{id}/quality-profile",
             get_library_profile
@@ -725,6 +738,18 @@ impl Handler {
     }
 
     // --- library default profiles -------------------------------------
+
+    async fn list_library_profiles(&self, _request: Request) -> Result<Response, Failure> {
+        let items: Vec<serde_json::Value> = self
+            .store
+            .library_profiles()
+            .await
+            .map_err(map_error(MAPPING_TAKEN))?
+            .into_iter()
+            .map(|(library_id, profile_id)| json!({ "library_id": library_id, "profile_id": profile_id }))
+            .collect();
+        Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
+    }
 
     async fn get_library_profile(&self, request: Request) -> Result<Response, Failure> {
         let id = id_param(&request);

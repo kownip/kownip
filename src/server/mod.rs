@@ -38,7 +38,7 @@ use crate::timestamp::Timestamp;
 
 /// `info.version` of `api/openapi.yaml`, the contract this binary serves. The
 /// spec test fails when the two drift apart.
-pub const SPEC_VERSION: &str = "0.45.0";
+pub const SPEC_VERSION: &str = "0.46.0";
 
 /// The metadata sources and whether each is configured, read on every
 /// dashboard request.
@@ -548,11 +548,14 @@ impl Server {
             deps.db.clone(),
         ))
         .routes(&mut mux);
-        crate::admin::acquisition::Handler::new(
+        let acquisition = crate::admin::acquisition::Handler::new(
             crate::admin::acquisition::store::Store::new(deps.db.clone()),
             crate::admin::quality::store::Store::new(deps.db.clone()),
-        )
-        .routes(&mut mux);
+        );
+        match deps.requests.clone() {
+            Some(requests) => acquisition.with_events(requests).routes(&mut mux),
+            None => acquisition.routes(&mut mux),
+        }
         if let Some(requests) = deps.requests.clone() {
             crate::acquisition::http::Handler::new(requests).routes(&mut mux);
         }

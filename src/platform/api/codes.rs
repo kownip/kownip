@@ -137,6 +137,7 @@ codes! {
     DownloadClientNameTaken = "download_client_name_taken", CONFLICT, "Another download client has that name.";
     EmailTaken = "email_taken", CONFLICT, "Another user has this email address.";
     FormatNameTaken = "format_name_taken", CONFLICT, "Another custom format has that name.";
+    GrabClosed = "grab_closed", CONFLICT, "The download is over; only an open download can be removed.";
     IndexerLimitReached = "indexer_limit_reached", CONFLICT, "The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.";
     IndexerNameTaken = "indexer_name_taken", CONFLICT, "Another indexer has that name.";
     JobInactive = "job_inactive", CONFLICT, "The task's job was canceled or failed.";
