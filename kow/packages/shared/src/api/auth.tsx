@@ -35,6 +35,8 @@ export interface Auth {
   /** First run only: creates the first administrator and signs them in. */
   createAdmin: (body: SetupBody) => Promise<AuthUser>
   signOut: () => Promise<void>
+  /** Forgets the signed-in user here without calling moss: for when the server already ended the session. */
+  clearSession: () => void
 }
 
 /* Outside a provider (a component test) nobody is signed in and nothing can be done. */
@@ -43,6 +45,7 @@ const AuthContext = createContext<Auth>({
   signIn: () => Promise.reject(new Error('useAuth needs an AuthProvider')),
   createAdmin: () => Promise.reject(new Error('useAuth needs an AuthProvider')),
   signOut: () => Promise.resolve(),
+  clearSession: () => {},
 })
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -89,7 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [drop])
 
-  const value = useMemo(() => ({ state, signIn, createAdmin, signOut }), [state, signIn, createAdmin, signOut])
+  const value = useMemo(() => ({ state, signIn, createAdmin, signOut, clearSession: drop }), [state, signIn, createAdmin, signOut, drop])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 

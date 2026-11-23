@@ -114,3 +114,6 @@
 .pf-tip-preview:active { scale: .94; }
 @media (prefers-reduced-motion: reduce) { .pf-tip-preview { transition: none; } .pf-tip-preview:active { scale: 1; } }
 .pf-tip-preview svg { width: var(--icon); height: var(--icon); }
+.pf-app { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pf-app > div { display: grid; gap: 2px; min-width: 0; }
+.pf-app .pf-hint { margin: 0; }

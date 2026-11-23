@@ -8,6 +8,7 @@ import {
 import { APPEARANCE, PLAYBACK } from './plan'
 import { PreferencesShell } from './PreferencesShell'
 import { SettingsSection, SettingsTabs } from './SettingsTabs'
+import { ConnectedApps } from './ConnectedApps'
 import { SettingPreview } from './SettingPreview'
 import { useHelpButton } from '../help/helpButton'
 import { MAX_PINNED_SHORTCUTS, shortcuts as mockShortcuts } from '../home/mock'
@@ -20,7 +21,7 @@ const SECTIONS: Section[] = [
   { key: 'appearance', label: 'Appearance', icon: <AppearanceIcon />, wide: true, body: () => <Appearance /> },
   { key: 'player', label: 'Player', icon: <PlayIcon />, wide: true, body: () => <Player /> },
   { key: 'shortcuts', label: 'Shortcuts and Pins', short: 'Pins', icon: <LibrariesIcon />, body: () => <Shortcuts /> },
-  { key: 'security', label: 'Security', icon: <LockIcon />, body: () => <Security /> },
+  { key: 'security', label: 'Sign-in & security', short: 'Security', icon: <LockIcon />, body: () => <Security /> },
 ]
 
 function Appearance() {
@@ -74,7 +75,7 @@ function Shortcuts() {
   )
 }
 
-function Security() {
+function ChangePassword() {
   const toast = useToast()
   const [form, setForm] = useState({ current: '', next: '', confirm: '' })
   const [refusal, setRefusal] = useState<PasswordRefusal>()
@@ -113,6 +114,15 @@ function Security() {
         <button className="btn primary" type="submit" disabled={pending}>{pending ? 'Saving…' : 'Change password'}</button>
       </form>
     </Panel>
+  )
+}
+
+function Security() {
+  return (
+    <>
+      <ChangePassword />
+      <ConnectedApps />
+    </>
   )
 }
 
