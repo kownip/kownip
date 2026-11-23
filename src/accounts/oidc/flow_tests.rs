@@ -174,6 +174,58 @@ fn parse_reads_parameters() {
 }
 
 #[test]
+fn a_refused_request_object_still_says_how_to_answer() {
+    let object = |claims: &str| format!("eyJhbGciOiJub25lIn0.{}.", URL_SAFE_NO_PAD.encode(claims));
+    let inner = object(r#"{"response_mode":"form_post","state":"in","scope":"openid"}"#);
+    let req = parse_request(&pairs(&[
+        ("client_id", "c"),
+        ("redirect_uri", CB),
+        ("request", &inner),
+    ]))
+    .unwrap();
+    assert_eq!(req.error_mode(), "form_post");
+    assert_eq!(req.error_state(), Some("in"));
+    assert_eq!(
+        req.scope, None,
+        "only response_mode and state are read from the object"
+    );
+
+    // Parameters outside the object win.
+    let req = parse_request(&pairs(&[
+        ("client_id", "c"),
+        ("redirect_uri", CB),
+        ("response_mode", "query"),
+        ("state", "out"),
+        ("request", &inner),
+    ]))
+    .unwrap();
+    assert_eq!(
+        (req.error_mode(), req.error_state()),
+        ("query", Some("out"))
+    );
+
+    // A malformed object changes nothing.
+    for bad in [
+        "jwt",
+        "a.!!!.b",
+        &object("[1]"),
+        &object(r#"{"response_mode":7}"#),
+    ] {
+        let req = parse_request(&pairs(&[
+            ("client_id", "c"),
+            ("redirect_uri", CB),
+            ("request", bad),
+        ]))
+        .unwrap();
+        assert_eq!(
+            (req.error_mode(), req.error_state()),
+            ("query", None),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn parse_refuses_duplicates_and_missing() {
     assert_eq!(
         parse_request(&pairs(&[

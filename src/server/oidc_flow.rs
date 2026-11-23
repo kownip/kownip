@@ -110,10 +110,22 @@ fn encode(text: &str) -> String {
 
 /// The page that tells the user the request cannot go back to the app.
 pub(super) fn error_page(issuer: &str, description: &str) -> Response {
+    found(&error_location(issuer, description))
+}
+
+/// The same page for a sign-out request: `during=logout` makes kow title it as one.
+pub(super) fn logout_error_page(issuer: &str, description: &str) -> Response {
     found(&format!(
+        "{}&during=logout",
+        error_location(issuer, description)
+    ))
+}
+
+fn error_location(issuer: &str, description: &str) -> String {
+    format!(
         "{issuer}/app/#/authorize-error?error=invalid_request&error_description={}",
         encode(description)
-    ))
+    )
 }
 
 async fn authorize(ctx: &Ctx, request: Request) -> Response {

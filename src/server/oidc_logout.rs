@@ -11,7 +11,7 @@ use axum::response::Response;
 use http::{header, HeaderValue, StatusCode};
 use serde::{Deserialize, Serialize};
 
-use super::oidc_flow::{error_page, no_store, read_pairs};
+use super::oidc_flow::{logout_error_page, no_store, read_pairs};
 use super::{add, path_param, Deps, Level};
 use crate::accounts::oidc::clients::{ClientError, Clients};
 use crate::accounts::oidc::logout::{LogoutError, Pending};
@@ -106,7 +106,7 @@ fn see_other(location: &str) -> Response {
 
 /// The error page of kow, as a 303.
 fn failed(issuer: &str, description: &str) -> Response {
-    let mut response = error_page(issuer, description);
+    let mut response = logout_error_page(issuer, description);
     *response.status_mut() = StatusCode::SEE_OTHER;
     response
 }

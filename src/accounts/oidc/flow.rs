@@ -110,21 +110,45 @@ pub fn parse_request(pairs: &[(String, String)]) -> Result<AuthRequest, ParseErr
     let (Some(client_id), Some(redirect_uri)) = (get("client_id"), get("redirect_uri")) else {
         return Err(ParseError::MissingClientOrRedirect);
     };
+    // Request objects are refused (`check`), but the refusal must reach the app the way the object asked for.
+    // OIDC Core 6.1 lets `response_mode` and `state` live only inside the object, so read those two from it
+    // when they are not given outside. Nothing else in the object is used, and it is not verified.
+    let request = get("request");
+    let inner = |name: &str| {
+        request
+            .as_deref()
+            .and_then(|r| request_object_string(r, name))
+    };
+    let response_mode = get("response_mode").or_else(|| inner("response_mode"));
+    let state = get("state").or_else(|| inner("state"));
     Ok(AuthRequest {
         client_id,
         redirect_uri,
         response_type: get("response_type"),
         scope: get("scope"),
-        state: get("state"),
+        state,
         nonce: get("nonce"),
         code_challenge: get("code_challenge"),
         code_challenge_method: get("code_challenge_method"),
-        response_mode: get("response_mode"),
+        response_mode,
         prompt: get("prompt"),
         max_age: get("max_age"),
-        request: get("request"),
+        request,
         request_uri: get("request_uri"),
     })
+}
+
+/// A non-empty string claim from the payload of a compact JWT, read without
+/// checking the signature. `None` when the token or the claim is malformed.
+fn request_object_string(token: &str, name: &str) -> Option<String> {
+    let payload = token.split('.').nth(1)?;
+    let bytes = URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
+    let claims: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    claims
+        .get(name)?
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
 }
 
 /// Why the client or redirect URI is not trusted. The browser must not be

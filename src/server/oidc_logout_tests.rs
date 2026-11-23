@@ -129,7 +129,7 @@ async fn bad_redirects_go_to_the_error_page_not_the_uri() {
         assert!(
             location(&response).starts_with(&format!(
                 "{ISSUER}/app/#/authorize-error?error=invalid_request"
-            )),
+            )) && location(&response).ends_with("&during=logout"),
             "{}",
             location(&response)
         );
