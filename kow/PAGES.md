@@ -81,7 +81,8 @@ Three pages that find and fetch releases. Each is a useful page, and keeps its s
 the title row, as Library does (`components/SettingsToggle.tsx`; the button is lit on the settings view and goes back).
 While you are on one of these pages (or Library), a list unfolds under its side rail item
 (`components/SettingsNav.tsx`): first the page's other pages (All; History and Blocklist), then Settings. The side rail
-item itself opens the page (Waiting; the queue). Settings
+item itself opens the page (Waiting; the queue). Each other page and Settings has an icon (`HistoryIcon`, `BlocklistIcon`, `ListIcon`,
+`SlidersIcon`); Settings' chevron sits at the end, and the settings tabs line up with the labels above them. Settings
 opens the settings view, and its tabs unfold under it (a chevron turns down, `Collapse`) while the view is open; a page
 tab folds them again. Requests' Settings is a plain link, as its settings view has no tabs.
 The panels are in `pages/AcquisitionDownloads.tsx`. The old `/acquisition?area=…` links open the page that has the tab now.

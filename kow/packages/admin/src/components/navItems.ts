@@ -1,4 +1,5 @@
-import { type NavIconName } from '@kow/shared'
+import type { ComponentType } from 'react'
+import { BlocklistIcon, HistoryIcon, ListIcon, type IconProps, type NavIconName } from '@kow/shared'
 
 export interface NavItem {
   icon: NavIconName
@@ -58,8 +59,9 @@ export const RELEASES_SETTINGS = '/releases/settings'
 export const DOWNLOAD_PATH = '/download'
 export const DOWNLOAD_SETTINGS = '/download/settings'
 
-/** A tab of a page's settings view: a route under the page's settings path. */
-export interface SettingsTab { id: string; label: string }
+/** A tab of a page's settings view, or one of a page's other pages: a route under the page. A page's other pages
+    carry an icon in the side rail. */
+export interface SettingsTab { id: string; label: string; icon?: ComponentType<IconProps> }
 
 /** The Releases settings tabs (`/releases/settings/<id>`). */
 export const RELEASE_TABS: SettingsTab[] = [
@@ -70,13 +72,13 @@ export const RELEASE_TABS: SettingsTab[] = [
 
 /** The Requests page's other pages (`/requests/<id>`); the page itself lists the requests that wait. */
 export const REQUEST_VIEWS: SettingsTab[] = [
-  { id: 'all', label: 'All' },
+  { id: 'all', label: 'All', icon: ListIcon },
 ]
 
 /** The Download page's other pages (`/download/<id>`); the page itself is the queue. */
 export const DOWNLOAD_VIEWS: SettingsTab[] = [
-  { id: 'history', label: 'History' },
-  { id: 'blocklist', label: 'Blocklist' },
+  { id: 'history', label: 'History', icon: HistoryIcon },
+  { id: 'blocklist', label: 'Blocklist', icon: BlocklistIcon },
 ]
 
 /** The Download settings tabs (`/download/settings/<id>`). */

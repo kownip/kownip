@@ -1,8 +1,9 @@
-import { ChevronIcon, Collapse } from '@kow/shared'
+import type { ComponentType } from 'react'
+import { ChevronIcon, Collapse, SlidersIcon, type IconProps } from '@kow/shared'
 import { Link, NavLink, useLocation } from '../router'
 import './LibrarySettingsNav.css'
 
-interface SubTab { id: string; label: string }
+interface SubTab { id: string; label: string; icon?: ComponentType<IconProps> }
 
 interface SettingsNavProps {
   /** The page (`/download`). */
@@ -24,14 +25,18 @@ export function SettingsNav({ page, views = [], settings, tabs }: SettingsNavPro
     <ul className="lib-sub">
       {views.map((view) => (
         <li key={view.id}>
-          <NavLink className="lib-sub-link" to={`${page}/${view.id}`}>{view.label}</NavLink>
+          <NavLink className="lib-sub-link" to={`${page}/${view.id}`}>
+            {view.icon && <view.icon className="lib-sub-icon" />}
+            {view.label}
+          </NavLink>
         </li>
       ))}
       {tabs.length > 0 ? (
         <li>
           <Link className="lib-sub-link lib-sub-fold" to={`${settings}/${tabs[0]!.id}`} aria-expanded={inSettings}>
-            <ChevronIcon />
+            <SlidersIcon className="lib-sub-icon" />
             Settings
+            <ChevronIcon className="lib-sub-chevron" />
           </Link>
           <Collapse open={inSettings}>
             <ul className="lib-sub-tabs" aria-label="Settings">
@@ -44,7 +49,12 @@ export function SettingsNav({ page, views = [], settings, tabs }: SettingsNavPro
           </Collapse>
         </li>
       ) : (
-        <li><NavLink className="lib-sub-link" to={settings}>Settings</NavLink></li>
+        <li>
+          <NavLink className="lib-sub-link" to={settings}>
+            <SlidersIcon className="lib-sub-icon" />
+            Settings
+          </NavLink>
+        </li>
       )}
     </ul>
   )
