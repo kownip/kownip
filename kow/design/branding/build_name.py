@@ -29,7 +29,13 @@ from fontTools.ttLib import TTFont
 import build as kit
 
 OUT = os.path.join(kit.HERE, "drafts/design-list-4")
-MOSS, MOSS_DEEP = kit.COLOURS[kit.COLOUR]
+
+
+def accent():
+    """(stops on dark, stops on light) for kit.COLOUR, always three stops. Read at call time, so
+    build_colours.py can change kit.COLOUR between builds."""
+    dark, light = kit.COLOURS[kit.COLOUR]
+    return (dark if len(dark) == 3 else dark * 3), (light if len(light) == 3 else light * 3)
 INK, WHITE, PAPER = "#292929", "#ffffff", kit.PAPER   # INK matches the bar colour
 
 XH = 31.0          # x-height of the name, in mark units (the mark is 85.5 tall)
@@ -42,10 +48,16 @@ S = XH / font["OS/2"].sxHeight
 TRACK = kit.TRACKING * S * font["head"].unitsPerEm
 
 EDGE = kit.EDGE
-MOSS_EDGE = ('<linearGradient id="medge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d6f58a" stop-opacity=".95"/>'
-             '<stop offset=".5" stop-color="#9fd35c" stop-opacity=".25"/><stop offset="1" stop-color="#1e9a96" stop-opacity=".5"/></linearGradient>')
-HALO = ('<radialGradient id="halo"><stop offset="0" stop-color="#9fd35c" stop-opacity=".55"/>'
-        '<stop offset="1" stop-color="#9fd35c" stop-opacity="0"/></radialGradient>')
+def moss_edge():
+    a, b, c = accent()[0]
+    return (f'<linearGradient id="medge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{a}" stop-opacity=".95"/>'
+            f'<stop offset=".5" stop-color="{b}" stop-opacity=".25"/><stop offset="1" stop-color="{c}" stop-opacity=".5"/></linearGradient>')
+
+
+def halo():
+    b = accent()[0][1]
+    return (f'<radialGradient id="halo"><stop offset="0" stop-color="{b}" stop-opacity=".55"/>'
+            f'<stop offset="1" stop-color="{b}" stop-opacity="0"/></radialGradient>')
 
 
 def contours(ch, x):
@@ -102,7 +114,7 @@ def name(version, ids):
     """Return (svg shapes, width). The baseline is y=0, letters go up (negative y)."""
     light = version == "light"
     ink = INK if light else WHITE
-    moss = MOSS_DEEP if light else MOSS
+    moss = accent()[1] if light else accent()[0]
 
     if version == "app":   # k: the plain letter
         out = f'<path d="{"".join(c[0] for c in contours("k", 0))}" fill="{ink}"/>'
@@ -138,7 +150,7 @@ def _rest(version, ids, out, x, light, ink, moss):
             tri = (f'<path d="M{ox - .22 * r:.2f} {oy - .36 * r:.2f}L{ox + .38 * r:.2f} {oy:.2f}L{ox - .22 * r:.2f} {oy + .36 * r:.2f}Z" '
                    'fill="{0}" stroke="{0}" ' f'stroke-width="{.2 * r:.2f}" stroke-linejoin="round"/>')
             if version == "a":
-                ids.need(MOSS_EDGE)
+                ids.need(moss_edge())
                 out += (f'<circle cx="{ox:.2f}" cy="{oy:.2f}" r="{r - .7:.2f}" fill="#fff" fill-opacity=".14" '
                         'stroke="url(#medge)" stroke-width="1.4"/>' + tri.format(ids.gradient(ob, moss)))
             elif light:   # black disc, white triangle on any ground
@@ -159,7 +171,7 @@ def _rest(version, ids, out, x, light, ink, moss):
             else:
                 out += bar(ids, stem[0], stem[1], stem[2] - stem[0], stem[3] - stem[1], light)
             if not light and version not in ("app", "nav"):   # the glow
-                ids.need(HALO)
+                ids.need(halo())
                 out += f'<circle cx="{(db[0] + db[2]) / 2:.2f}" cy="{(db[1] + db[3]) / 2:.2f}" r="{(db[2] - db[0]) * 1.5:.2f}" fill="url(#halo)"/>'
             out += f'<path d="{dot[0]}" fill="{ids.gradient(db, moss)}"/>'
         else:
@@ -180,7 +192,7 @@ def the_mark(light, ids):
         defs, shapes = kit.mark("glass")
         ids.need(defs)
         return shapes
-    return (f'<path d="{kit.CHEVRON}" fill="none" stroke="{ids.gradient(kit.CHEV_BOX, MOSS_DEEP)}" stroke-width="18" '
+    return (f'<path d="{kit.CHEVRON}" fill="none" stroke="{ids.gradient(kit.CHEV_BOX, accent()[1])}" stroke-width="18" '
             f'stroke-linecap="round" stroke-linejoin="round"/>' + light_bar(ids))
 
 

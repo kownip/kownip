@@ -40,6 +40,11 @@ uses `moss-gradient` until one is chosen.
 | `kit/android/` | Adaptive icon layers at 432px (foreground, background, monochrome) and the 512px store icon. |
 | `kit/social/`, `kit/tv/` | Profile picture, and a 16:9 banner for a TV home row. |
 
+`python3 design/branding/build_colours.py` writes every version above in every colour in `COLOURS` to
+`colours/<colour>/` (SVG only). Open `colours/index.html` to compare them.
+
+In the kow app the logo follows the colour scheme the person picks: see "Logo colours" in `TOKENS.md`.
+
 The kow app does not load these files. `export_react.py` writes the sign-in logo and the nav-bar name into `packages/shared/src/icons/KownipLogo.tsx` as inline SVG, so they load with the app code and need no extra request. Re-run it after a change to `build_name.py`.
 
 Mark scale in a square icon: 70% for Apple and web icons, 62% where a circle can

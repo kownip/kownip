@@ -10,7 +10,7 @@
 /* ---- header ---- */
 .hm-bar { position: sticky; top: var(--gap); z-index: 20; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--gap); min-height: var(--header-h); padding: 0 var(--gap) 0 var(--pad); margin-bottom: var(--gap); }
 .hm-bar--bare { padding-left: 0; }
-.hm-brand { justify-self: start; display: inline-flex; align-items: center; gap: 10px; color: var(--text); font-weight: 600; letter-spacing: 0.06em; }
+.hm-brand { justify-self: start; display: inline-flex; align-items: center; gap: 10px; color: var(--muted); }
 .hm-brand svg { height: 28px; width: auto; }
 .hm-nav-wrap { display: contents; }
 /* The page fades to the ground as it scrolls up under the bar, so content never meets the bar's edge hard. */
