@@ -42,3 +42,28 @@
   .lp-find input { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) { .lp-art { transition: none; } }
+
+/* Phone (760px and below): Back is in the top bar, so no crumb; the pin is in the … menu; one Sort and filter chip opens
+   a bottom sheet; three posters a row, the title on one line under each. */
+@media (max-width: 760px) {
+  .lp-crumb { display: none; }
+  .lp-top h1 { font-size: var(--fs-title); line-height: 1.15; }
+  .lp-top .lb-actions > .icon-btn[aria-pressed] { display: none; }
+  .lp-tools--phone { flex-wrap: nowrap; margin-bottom: 2px; }
+  .lp-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; }
+  .lp-year { display: none; }
+  .lp-name { font-size: var(--fs-xs); }
+}
+.lp-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 32px; padding: 0 14px; border: 1px solid var(--glass-line); border-radius: var(--radius-control); background: var(--active); color: var(--text); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.lp-chip svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.lp-chip span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lp-chip:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+/* The sort and filter sheet: a list of choices per group, the chosen one checked. */
+.lp-sheet-title { margin: 4px 0 8px; font-size: var(--fs-lg); font-weight: 600; }
+.lp-sheet-group { display: grid; gap: 4px; margin-top: 12px; }
+.lp-sheet-group h3 { margin: 0 4px; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+.lp-sheet-group ul { list-style: none; margin: 0; padding: 0; }
+.lp-sheet-row { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; padding: 0 4px; border: 0; border-bottom: 1px solid var(--surface-line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.lp-sheet-row[aria-pressed="true"] { color: var(--accent); }
+.lp-sheet-row svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

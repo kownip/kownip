@@ -445,8 +445,12 @@ export class Driver implements EventListenerObject {
         // Changes the driver did not make (browser, lock screen) are never room commands.
         // The next step compares the player with the room and corrects it.
         if (ev.type !== 'play' && !((this.marks[ev.type] ?? 0) > now)) this.samples = []
+        if (ev.type === 'seeking') this.samples = [] // our own seek too: a frame shown before the jump is from the old position
         break
       case 'seeked':
+        this.samples = [] // frames of the old position can arrive until the seek is done
+        this.measure()
+        break
       case 'canplay':
         this.measure()
         break

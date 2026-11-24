@@ -4,11 +4,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import type { ReactNode } from 'react'
 import { JoinPage } from './JoinPage'
-import { LoungeBridge, ResumeCard } from './LoungeBridge'
+import { LoungeBridge } from './LoungeBridge'
 import { LoungeContext, type Lounge } from './useLounge'
 import { SessionContext, type LoungeSession } from './session'
 import { makeLounge, makeRoom } from './testing'
 
+vi.mock('@kow/shared', async (orig) => ({ ...(await orig<object>()), useAuth: () => ({ state: { status: 'signedIn', user: { id: 1 } } }) }))
 vi.mock('../search/SearchPages', () => ({ Frame: ({ title, children }: { title: string; children: ReactNode }) => <main><h1>{title}</h1>{children}</main> }))
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -18,7 +19,7 @@ const ref = { id: 'm1', title: 'Dune', kind: 'movie' }
 const preview = { id: 'r1', name: 'Movie night', host: { id: 'u1', name: 'Alex' }, member_count: 2, item: ref }
 
 function mount(opts: { lounge?: Lounge | null; session?: Partial<LoungeSession>; code?: string } = {}) {
-  const session: LoungeSession = { entered: null, enter: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn(), ...opts.session }
+  const session: LoungeSession = { entered: null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn(), ...opts.session }
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
@@ -69,22 +70,11 @@ test('once the room welcomes the user the page goes home', async () => {
   await waitFor(() => expect(screen.getByText('Home')).toBeTruthy())
 })
 
-test('the resume card offers a room the page has not entered', async () => {
+test('no floating resume card: a room the page has not entered shows no toast', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => json({ id: 'r1', code: 'C', name: 'Movie night', item: ref })))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const session: LoungeSession = { entered: null, enter: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
-  render(<QueryClientProvider client={client}><SessionContext.Provider value={session}><ResumeCard /><LoungeBridge /></SessionContext.Provider></QueryClientProvider>)
-  expect(await screen.findByRole('region', { name: 'Resume Lounge Room' })).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
-  expect(session.enter).toHaveBeenCalledWith({ id: 'r1' })
-  fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
-  await waitFor(() => expect(screen.queryByRole('region', { name: 'Resume Lounge Room' })).toBeNull())
-})
-
-test('no resume card when the user is in no room', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => json({ error: { code: 'not_found', message: 'no' } }, 404)))
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={client}><ResumeCard /></QueryClientProvider>)
+  const session: LoungeSession = { entered: null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
+  render(<QueryClientProvider client={client}><SessionContext.Provider value={session}><LoungeBridge /></SessionContext.Provider></QueryClientProvider>)
   await new Promise((r) => setTimeout(r, 20))
   expect(screen.queryByRole('region', { name: 'Resume Lounge Room' })).toBeNull()
 })

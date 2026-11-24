@@ -7,6 +7,7 @@ import { BackIcon } from '../icons/BackIcon'
 import { CollapseIcon } from '../icons/CollapseIcon'
 import { MoreIcon } from '../icons/MoreIcon'
 import { KownipWordmark } from '../icons/KownipLogo'
+import { KownipMark } from '../icons/KownipMark'
 import { slideTo } from './slide'
 import { useHideOnScroll } from './useHideOnScroll'
 import { useSidebar } from './useSidebar'
@@ -57,6 +58,12 @@ export interface ShellProps {
       to give every destination a tab. */
   primary?: ReadonlySet<string>
   morePath?: string
+  /** The client's phone chrome (a top bar and a bottom tab strip). At 760px and below it replaces the header and the
+      side rail. `hidden` is true while the page scrolls down. Admin leaves it out and keeps its own frame. */
+  phone?: (hidden: boolean) => ReactNode
+  /** The phone top bar alone (the admin portal): at 760px and below it replaces the header, and the side rail stays.
+      `hidden` is true while the page scrolls down. */
+  phoneBar?: (hidden: boolean) => ReactNode
 }
 
 /** The destinations numbered by both rail shortcut modes, in visible order. */
@@ -602,10 +609,11 @@ export function Shell(props: ShellProps & { children?: ReactNode }) {
   }, [pathname])
 
   return (
-    <div ref={shell} className={`app${sidebar.animate ? ' anim' : ''}`} data-side-rail={sidebar.open ? 'open' : 'closed'} data-header={headerHidden ? 'hidden' : 'shown'}>
+    <div ref={shell} className={`app${sidebar.animate ? ' anim' : ''}`} data-side-rail={sidebar.open ? 'open' : 'closed'} data-header={headerHidden ? 'hidden' : 'shown'} data-phone-chrome={props.phone ? '' : undefined} data-phone-bar={props.phoneBar ? '' : undefined}>
       <header className={`topbar${props.barClassName ? ` ${props.barClassName}` : ''}`} data-material="bar">
         <a className="brand" href={props.brandHref} aria-label={props.brandLabel}>
-          <KownipWordmark />
+          <KownipWordmark className="brand-name" aria-hidden="true" />
+          <KownipMark className="brand-mark" aria-hidden="true" />
         </a>
         {props.middle}
         <div className="h-actions">
@@ -614,6 +622,8 @@ export function Shell(props: ShellProps & { children?: ReactNode }) {
         </div>
       </header>
       <SideRail groups={props.groups} exit={props.exit} primary={props.primary} morePath={props.morePath} open={sidebar.open} onToggle={sidebar.toggle} />
+      {props.phone?.(headerHidden)}
+      {props.phoneBar?.(headerHidden)}
       <main className="canvas" ref={canvas} tabIndex={-1}>
         {/* keyed by route so each page fades in instead of switching abruptly */}
         <div className="page" key={props.pageKey ? props.pageKey(pathname) : pathname}>

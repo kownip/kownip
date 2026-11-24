@@ -186,10 +186,35 @@ describe('drift prompt', () => {
     r.step(input({ room: room({ rev: 2 }), local: withDrift(2000) }), 3200)
     expect(r.step(input({ room: room({ rev: 2 }), local: withDrift(2000) }), 9000)).toEqual([])
   })
+  it('closes the prompt when the players are back together, and Sync then does nothing', () => {
+    const r = prompted()
+    // The guest was behind for a moment (a slow seek) and has caught up: the 2 s question is stale.
+    expect(r.step(input({ local: withDrift(300) }), 3500)).toEqual([{ kind: 'closePrompt' }])
+    expect(r.step(input({ local: withDrift(300), answer: 'sync' }), 3600)).toEqual([])
+    // It never lands on its own after the timeout either.
+    expect(r.step(input({ local: withDrift(300) }), 3000 + DRIFT_PROMPT + 1000)).toEqual([])
+  })
+  it('a Sync answered while in sync does not land', () => {
+    const r = prompted()
+    expect(kinds(r.step(input({ local: withDrift(0), answer: 'sync' }), 3100))).toEqual(['closePrompt'])
+  })
   it('closes an open prompt when the room changes', () => {
     const r = prompted()
     const e = r.step(input({ room: room({ rev: 2, phase: 'paused' }), local: withDrift(2000) }), 3200)
     expect(e[0]).toEqual({ kind: 'closePrompt' })
+  })
+})
+
+describe('landing near the end', () => {
+  it('keeps the target inside the media and plays with less than LAND_BUFFER left to buffer', () => {
+    const r = new Run()
+    // expected 30000; duration 32000: a 3 s lead would be past the end.
+    const i = (o: Over = {}) => input({ gate: 'catch_up', durationMs: 32_000, local: withDrift(HARD_SEEK), ...o })
+    const e = r.step(i(), 0)
+    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 31_750 }])
+    // Everything that can be buffered (1.5 s) is buffered: the landing must go on.
+    const e2 = r.step(i({ local: { positionMs: 31_750, paused: true, bufferedAheadMs: 250 } }), 100)
+    expect(kinds(e2)).toEqual(['playAt'])
   })
 })
 

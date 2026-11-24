@@ -1,6 +1,6 @@
 // The lounge calls to moss and this device's id. The socket itself is in socket.ts.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, getConfig, request, type components } from '@kow/shared'
+import { ApiError, getConfig, posterSrc, request, type components } from '@kow/shared'
 
 export type LoungeListEntry = components['schemas']['LoungeListEntry']
 export type LoungePreview = components['schemas']['LoungePreview']
@@ -60,6 +60,44 @@ async function itemTitle(id: string): Promise<string> {
 export const useItemTitle = (id: string | number | undefined) =>
   useQuery({ queryKey: ['lounge-item-title', String(id)], queryFn: () => itemTitle(String(id)), enabled: id !== undefined, staleTime: 60_000, retry: false })
 
+/** What the room's widgets show of its title: pictures to try in order (the episode still, then the show's backdrop and
+    poster), and the length of the room's file. */
+export interface RoomItem { stills: string[]; durationMs?: number }
+
+type Files = { files: { id: string; duration_ms?: number }[] }
+type MovieInfo = Files & { runtime_s: number; backdrop_url?: string; poster_url?: string }
+type EpisodeInfo = Files & { runtime_s: number; series_id: string; thumb_url?: string }
+
+async function roomItem(id: string, kind: string | undefined, fileId: string | null): Promise<RoomItem> {
+  const path = encodeURIComponent(id)
+  const base = getConfig().apiBase
+  const length = (info: Files & { runtime_s: number }) => {
+    const file = info.files.find((f) => f.id === fileId) ?? info.files[0]
+    return file?.duration_ms ?? (info.runtime_s ? info.runtime_s * 1000 : undefined)
+  }
+  const pics = (urls: (string | undefined)[]) => urls.map((u) => posterSrc(u, base)).filter((u): u is string => !!u)
+  const episode = async () => {
+    const e = await request<EpisodeInfo>(`/api/v1/episodes/${path}`)
+    const series = `/images/series/${encodeURIComponent(e.series_id)}`
+    return { stills: pics([e.thumb_url, `${series}/backdrop`, `${series}/poster`]), durationMs: length(e) }
+  }
+  if (kind === 'episode') return episode()
+  try {
+    const m = await request<MovieInfo>(`/api/v1/movies/${path}`)
+    return { stills: pics([m.backdrop_url, m.poster_url]), durationMs: length(m) }
+  } catch (err) {
+    if (kind !== 'movie' && err instanceof ApiError && err.status === 404) return episode()
+    throw err
+  }
+}
+
+export const useRoomItem = (id: string | number | null | undefined, kind: string | undefined, fileId: string | number | null | undefined) =>
+  useQuery({
+    queryKey: ['lounge-item', String(id), kind, fileId == null ? null : String(fileId)],
+    queryFn: () => roomItem(String(id), kind, fileId == null ? null : String(fileId)),
+    enabled: id != null, staleTime: 5 * 60_000, retry: false,
+  })
+
 export function useCreateLounge() {
   const client = useQueryClient()
   return useMutation({
@@ -76,6 +114,16 @@ export function useRefreshLounges() {
 
 const DEVICE_KEY = 'kow.lounge.device'
 
+/** A random UUID. `crypto.randomUUID` exists only in a secure context (HTTPS or localhost), and kownip is often opened
+    over plain HTTP on a LAN address, so build one from `getRandomValues`, which works everywhere. */
+function randomId(): string {
+  const b = crypto.getRandomValues(new Uint8Array(16))
+  b[6] = (b[6]! & 0x0f) | 0x40 // version 4
+  b[8] = (b[8]! & 0x3f) | 0x80 // RFC 4122 variant
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
+}
+
 /** A random id for this browser, made once and kept. Moss keys a member on the user and this id. */
 export function deviceId(): string {
   try {
@@ -84,7 +132,7 @@ export function deviceId(): string {
   } catch {
     // storage blocked: a new id for this page load
   }
-  const id = crypto.randomUUID()
+  const id = randomId()
   try {
     localStorage.setItem(DEVICE_KEY, id)
   } catch {

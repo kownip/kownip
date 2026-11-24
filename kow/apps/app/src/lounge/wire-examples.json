@@ -18,6 +18,9 @@
     "resume_now": { "t": "resume_now" },
     "next_now": { "t": "next_now" },
     "set_item": { "t": "set_item", "item_id": "item-4242", "file_id": "file-4242" },
+    "clear_item": { "t": "clear_item" },
+    "here": { "t": "here" },
+    "away": { "t": "away" },
     "cancel_next": { "t": "cancel_next" },
     "next_decision": { "t": "next_decision", "choice": "without" },
     "share": { "t": "share", "user_ids": ["u8", "u9"] },
@@ -103,6 +106,7 @@
           "user_id": "u1",
           "name": "Ann",
           "connected": true,
+          "watching": true,
           "gate": "catch_up",
           "stalled": false,
           "own_access": true,
@@ -113,6 +117,7 @@
           "user_id": "u3",
           "name": "Ben",
           "connected": false,
+          "watching": false,
           "gate": "joining",
           "stalled": true,
           "own_access": false
@@ -167,6 +172,7 @@
       "item_id": "item-4242",
       "shareable": false
     },
-    "error_no_title": { "t": "error", "code": "no_title" }
+    "error_no_title": { "t": "error", "code": "no_title" },
+    "error_unauthenticated": { "t": "error", "code": "unauthenticated" }
   }
 }

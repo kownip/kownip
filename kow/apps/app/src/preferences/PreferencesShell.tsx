@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { loadAdmin } from '../adminChunk'
+import { PhoneChrome } from '../phone/PhoneChrome'
 import { AccountMenu, Shell, originLabel, originPath, originTarget, goToOrigin, slideTo, useAuth, type ShellItem } from '@kow/shared'
 
 /** The preferences shell: Back to app (the page you came from), then the preference sections. The way into the system pages is the account
@@ -21,6 +22,7 @@ export function PreferencesShell({ sections, children }: { sections: ShellItem[]
         exitOnEscape
         brandHref="#/"
         brandLabel={originLabel()}
+        phone={(hidden) => <PhoneChrome hidden={hidden} />}
         account={<AccountMenu navigate={(to) => void slideTo(navigate, to, 'fade')} onSettings={admin ? () => void slideTo(navigate, '/admin/dashboard', 'fade', loadAdmin) : undefined} />}
       >
         {children}

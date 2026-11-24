@@ -7,10 +7,18 @@ export type PlayFn = (item: { id: string; title: string; sub?: string; startMs?:
 
 export const PlayContext = createContext<PlayFn>(() => {})
 
-export const usePlay = () => useContext(PlayContext)
+/** The plain play function: opens the player for the item. Only the room's own player (LoungeBridge, "Open player")
+    uses it directly; pages use `usePlay` from `lounge/roomPlay`, which sends a host's choice to the room. */
+export const useRawPlay = () => useContext(PlayContext)
 
 /** The id of the stream the corner player is still loading (before its first picture), else null. Lets the button
     that started it show the same ring the player shows. */
 export const PlayLoadingContext = createContext<string | null>(null)
 
 export const useLoadingId = () => useContext(PlayLoadingContext)
+
+/** The id of the stream that is open (on the player page or in the corner), else null. The room's bridge reads it to
+    know if this device already shows the room's player. */
+export const OpenItemContext = createContext<string | null>(null)
+
+export const useOpenItem = () => useContext(OpenItemContext)

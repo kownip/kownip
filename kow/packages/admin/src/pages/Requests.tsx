@@ -3,11 +3,13 @@
 import { useSearchParams } from 'react-router'
 import { useRequests } from '../api/acquisition'
 import { REQUEST_VIEWS, REQUESTS_PATH, REQUESTS_SETTINGS } from '../components/navItems'
+import { SectionGear, SectionNav } from '../components/SectionNav'
 import { PageToggle, SettingsToggle } from '../components/SettingsToggle'
 import { Navigate } from '../router'
 import { RequestSettingsPanel, RequestsPanel } from './AcquisitionDownloads'
 import './pages.css'
 import './Acquisition.css'
+import { PageLead } from '../components/PageLead'
 
 type View = 'waiting' | 'all'
 
@@ -21,6 +23,7 @@ function RequestsTitle({ view, settings = false }: { view?: View; settings?: boo
           <PageToggle key={v.id} open={view === v.id} page={REQUESTS_PATH} target={`${REQUESTS_PATH}/${v.id}`} label={v.label} />
         ))}
         <SettingsToggle open={settings} page={REQUESTS_PATH} settings={REQUESTS_SETTINGS} title="Requests settings" />
+        <SectionGear page={REQUESTS_PATH} />
       </span>
     </div>
   )
@@ -34,11 +37,9 @@ export function Requests({ view = 'waiting' }: { view?: View }) {
   return (
     <div className="list-page page-head acquisition-page">
       <RequestsTitle view={view} />
-      <p className="acq-lead">
-        {view === 'waiting'
-          ? `${waiting === 1 ? '1 request waits' : `${waiting} requests wait`} for approval. kownip searches for a request when it is approved, and again later while nothing is found.`
-          : 'Every request and what happened to it.'}
-      </p>
+      <PageLead id={view === 'waiting' ? 'requests.waiting' : 'requests.all'}
+        description={view === 'waiting' ? `${waiting === 1 ? '1 request waits' : `${waiting} requests wait`} for approval. kownip searches for a request when it is approved, and again later while nothing is found.` : undefined} />
+      <SectionNav page={REQUESTS_PATH} />
       <section aria-label={view === 'waiting' ? 'Waiting' : 'All requests'}>
         <RequestsPanel view={view} />
       </section>
@@ -51,7 +52,7 @@ export function RequestSettings() {
   return (
     <div className="list-page page-head acquisition-page">
       <RequestsTitle settings />
-      <p className="acq-lead">Whether a request waits for an administrator, and the quality profile each library's requests use.</p>
+      <PageLead id="requests.settings" />
       <RequestSettingsPanel />
     </div>
   )

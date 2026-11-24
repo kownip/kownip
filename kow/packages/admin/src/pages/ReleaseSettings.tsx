@@ -11,10 +11,12 @@ import { ProfileModal } from '../components/ProfileModal'
 import { AddCard, SettingsCard, TipChip } from '../components/SettingsCard'
 import { SizeRow } from '../components/SizeRow'
 import { RELEASE_TABS as RELEASE_AREAS, RELEASES_PATH, RELEASES_SETTINGS } from '../components/navItems'
+import { SectionGear } from '../components/SectionNav'
 import { SettingsToggle } from '../components/SettingsToggle'
 import { useNavigate } from '../router'
 import './pages.css'
 import './Acquisition.css'
+import { PageLead } from '../components/PageLead'
 
 
 const CUTOFF_TIP = 'Upgrade until this quality is met or exceeded.'
@@ -79,8 +81,9 @@ export function ReleaseSettings() {
       <div className="title-row">
         <h1>Releases</h1>
         <SettingsToggle open page={RELEASES_PATH} settings={RELEASES_SETTINGS} title="Releases settings" />
+        <SectionGear page={RELEASES_PATH} />
       </div>
-      <p className="acq-lead">{lead}</p>
+      <PageLead id={`releases.${area}` as 'releases.profiles'} description={lead} />
 
       {loading ? (
         <ul className="acq-cards" aria-label="Loading">
@@ -98,7 +101,7 @@ export function ReleaseSettings() {
       ) : (
         <>
           <div className="acq-tabbar">
-            <Tabs label="Releases settings" tabs={RELEASE_AREAS} value={area} onChange={chooseArea} />
+            <Tabs phoneMenu label="Releases settings" tabs={RELEASE_AREAS} value={area} onChange={chooseArea} />
             {area === 'sizes' && (
               <button type="button" className="btn acq-reset-all" disabled={customized.length === 0} onClick={() => setResettingAll(true)}>
                 <ResetIcon /> Reset all

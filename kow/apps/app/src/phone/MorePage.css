@@ -1,0 +1,2 @@
+/* The client's More page (MorePage.tsx): the page frame around the shared More list (components/MoreList.css). */
+.mo { position: relative; z-index: 1; min-height: 100svh; padding: calc(var(--phone-bar-h) + env(safe-area-inset-top, 0px) + 12px) max(var(--gap), env(safe-area-inset-right, 0px)) calc(var(--phone-tabs-h) + env(safe-area-inset-bottom, 0px) + 24px) max(var(--gap), env(safe-area-inset-left, 0px)); }

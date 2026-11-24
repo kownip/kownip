@@ -35,9 +35,14 @@ export async function press(page: Page, name: string): Promise<void> {
 /** The host starts a room from the title page. Returns the room's id and join code. */
 export async function startRoom(host: Peer, movie: Movie): Promise<{ id: string; code: string }> {
   const { page } = host
+  // A room starts from the Lounge dropdown with no title; the host's Play on the title gives it one.
   await page.goto(appUrl(`/title/${movie.id}`))
-  await page.getByLabel('Start a Lounge Room').first().click()
+  await openWidget(page)
+  await page.getByRole('button', { name: 'Start a Lounge Room' }).click()
   await page.getByRole('button', { name: 'Start room' }).click()
+  await expect(page.getByRole('button', { name: /^Lounge Room, / }).first()).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: /^Play/ }).first().click()
   await waitForPlayer(page)
   const res = await host.context.request.get(`${servers().appUrl}/api/v1/lounges/current`)
   expect(res.ok()).toBeTruthy()
@@ -79,15 +84,14 @@ export async function openWidget(page: Page): Promise<void> {
   await page.getByRole('button', { name: /^Lounge Room/ }).first().click()
 }
 
-/** The host sets "Control" in the room settings. The control reads pointer gestures, so a real mouse click is used. */
+/** The host sets "Who controls playback" in the room settings: a value row that opens a menu of the choices. */
 export async function setControl(page: Page, who: 'Everyone' | 'Host only'): Promise<void> {
   await openWidget(page)
   await page.getByRole('button', { name: 'Settings' }).first().click()
   const settings = page.getByRole('region', { name: 'Room settings' })
-  const box = await settings.getByText(who, { exact: true }).boundingBox()
-  if (!box) throw new Error(`no "${who}" option`)
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
-  await expect(settings.locator(`input[type=radio][value=${who === 'Host only' ? 'host' : 'everyone'}]`)).toBeChecked()
+  await settings.getByRole('button', { name: /^Who controls playback: / }).click()
+  await page.getByRole('menuitemradio', { name: who }).click()
+  await expect(settings.getByRole('button', { name: `Who controls playback: ${who}` })).toBeVisible()
   await page.keyboard.press('Escape')
 }
 
@@ -115,4 +119,38 @@ export async function seekTo(page: Page, fraction: number): Promise<void> {
   const box = await page.locator('.pl-track').boundingBox()
   if (!box) throw new Error('no seek bar')
   await page.mouse.click(box.x + box.width * fraction, box.y + box.height / 2)
+}
+
+/** Gives up the signed-in user's room, if any (moss has no REST call for it: the socket's `leave`). The data copy can hold
+    a room the admin is a member of, and a member's page enters its room by itself. */
+export async function leaveCurrentRoom(page: Page): Promise<void> {
+  const current = () => page.context().request.get(`${servers().appUrl}/api/v1/lounges/current`)
+  const frames: string[] = []
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const res = await current()
+    if (!res.ok()) return
+    const { id } = (await res.json()) as { id: string }
+    if (!page.url().startsWith(servers().appUrl)) await page.goto(`${servers().appUrl}/app/config.json`)
+    // `leave`, then `end` for a host (a plain member gets not_allowed for `end`, which does no harm).
+    frames.push(...await page.evaluate(async (roomId) => {
+      const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/v1/lounges/${encodeURIComponent(roomId)}/ws`)
+      const got: string[] = []
+      await new Promise<void>((done) => {
+        ws.onopen = () => ws.send(JSON.stringify({ t: 'hello', device_id: 'e2e-cleanup', caps: { rate: false }, engine: 'native' }))
+        ws.onmessage = (e) => {
+          got.push(String(e.data).slice(0, 120))
+          if (got.length === 1) { ws.send(JSON.stringify({ t: 'leave' })); ws.send(JSON.stringify({ t: 'end' })) }
+        }
+        ws.onclose = () => done()
+        ws.onerror = () => done()
+        setTimeout(() => { ws.close(); done() }, 3000)
+      })
+      return got
+    }, id))
+    try {
+      await expect.poll(async () => (await current()).status(), { timeout: 5000 }).toBe(404)
+      return
+    } catch { /* try again */ }
+  }
+  throw new Error(`the user is still in a room (frames: ${frames.join(' | ')})`)
 }

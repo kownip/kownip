@@ -15,7 +15,7 @@ test('host-only: the setting reaches the room, the guest is locked out, the host
   // The host's own settings show it, and the room told the guest.
   await openWidget(host.page)
   await host.page.getByRole('button', { name: 'Settings' }).first().click()
-  await expect(host.page.getByRole('radio', { name: 'Host only' })).toBeChecked()
+  await expect(host.page.getByRole('button', { name: 'Who controls playback: Host only' })).toBeVisible()
   await host.page.keyboard.press('Escape')
 
   await reveal(guest.page)
@@ -71,5 +71,5 @@ test('room settings apply: a new name reaches the guest', async ({ peer, movie }
   await host.page.keyboard.press('Escape')
 
   await openWidget(guest.page)
-  await expect(guest.page.getByRole('heading', { name: 'Friday night' })).toBeVisible()
+  await expect(guest.page.getByRole('region', { name: 'Friday night' })).toBeVisible() // the panel is named after the room
 })

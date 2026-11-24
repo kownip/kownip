@@ -15,4 +15,20 @@
 .pill.negative { background: var(--pill-negative-bg); color: var(--pill-negative-ink); }
 .pill.warning { background: var(--pill-warning-bg); color: var(--pill-warning-ink); }
 .pill.neutral { background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); }
+/* Phone (760px and below): a page's header controls (a switch, icon buttons, the settings button) sit on the title row
+   at the right, vertically centred on the title; the settings button is last (SectionNav.css). A title row that holds a
+   toolbar keeps the toolbar layout above. */
+@media (max-width: 760px) {
+  .title-row:not(:has(.toolbar)) { flex-direction: row; align-items: center; gap: 8px; width: 100%; min-height: 44px; overflow: visible; align-self: stretch; justify-self: stretch; }
+  .page-head > .title-row:not(:has(.toolbar)) { grid-column: 1 / -1; }
+  .title-row:not(:has(.toolbar)) > :is(h1, .title-stack) { flex: 1; min-width: 0; }
+  .title-row:not(:has(.toolbar)) > :not(h1, .title-stack) { flex: none; display: flex; align-items: center; gap: 4px; }
+}
+/* An empty page's message is the shared EmptyState: on a phone it fills the free height and centres itself. Here it
+   keeps each class's wide-screen look (the dashed box, the plain line under a table) and is centred on a phone. */
+.kow-empty:is(.live-none, .acq-empty) { align-items: flex-start; text-align: start; }
+.list-page .kow-empty.empty { flex-direction: row; flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .kow-empty:is(.live-none, .acq-empty, .empty) { flex-direction: column; align-items: center; margin: 0; border: 0; text-align: center; }
+}
 }

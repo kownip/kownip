@@ -24,11 +24,15 @@ export function successor(room: Room, members: Member[], me: Member | undefined)
 }
 
 /** What kind of mark a member carries, most important first. `sync` is no mark. */
-export type MarkKind = 'offline' | 'cant_play' | 'joining' | 'catch_up' | 'waited' | 'behind' | 'sync'
+export type MarkKind = 'offline' | 'cant_play' | 'idle' | 'joining' | 'catch_up' | 'waited' | 'behind' | 'sync'
 
+/** `idle`: connected, but the device does not show the room's player (`watching: false`). The gate and stall marks
+    apply only to a watching member. */
 export function markOf(m: Member, room: Room): MarkKind {
   if (!m.connected) return 'offline'
   if (m.cant_play) return 'cant_play'
+  if (!m.watching) return 'idle'
+  if (room.phase === 'ended' || room.phase === 'idle') return m.stalled ? 'behind' : 'sync' // no gate runs without a title or after the end
   if (m.gate === 'joining') return 'joining'
   if (m.gate === 'catch_up') return 'catch_up'
   if (room.waiting_on.some((id) => sameId(id, m.id))) return 'waited'
@@ -36,17 +40,35 @@ export function markOf(m: Member, room: Room): MarkKind {
   return 'sync'
 }
 
+/** The marks that ask for attention: the pill rings these avatars amber. */
+export const needsAttention = (kind: MarkKind): boolean => kind === 'cant_play' || kind === 'waited'
+
 /** The room has no title yet. */
 export const noTitle = (room: Room): boolean => room.item_id === null
 
 export const MARK_LABEL: Record<MarkKind, string> = {
   offline: 'Offline',
   cant_play: "Can't play",
+  idle: 'Idle',
   joining: 'Catching up',
   catch_up: 'On their own',
   waited: 'Being waited for',
   behind: 'Behind',
   sync: 'In sync',
+}
+
+/** The parts of a room title. moss writes an episode as "<series> S01E04 - <episode title>" (the title is optional). */
+export interface TitleParts { show: string; season?: number; episode?: number; episodeTitle?: string }
+
+export function titleParts(title: string): TitleParts {
+  const m = /^(.*\S)\s+S(\d+)E(\d+)(?:\s+-\s+(.+))?$/.exec(title)
+  if (!m) return { show: title }
+  return { show: m[1]!, season: Number(m[2]), episode: Number(m[3]), episodeTitle: m[4] }
+}
+
+/** "SPY x FAMILY · S1 E4", or the movie's title. */
+export function shortTitle(p: TitleParts): string {
+  return p.season === undefined ? p.show : `${p.show} · S${p.season} E${p.episode}`
 }
 
 /** The room's position now, in seconds. */
@@ -121,6 +143,7 @@ function changeLine(prev: Room, next: Room, members: Member[], meId: Id | null):
   if (String(prev.item_id) !== String(next.item_id)) {
     if (!who) return null
     if (prev.item_id === null) return `${who} chose a title`
+    if (next.item_id === null) return `${who} stopped the video`
     return prev.up_next ? `${who} started the next episode` : `${who} changed the title`
   }
   if (prev.phase !== next.phase) {

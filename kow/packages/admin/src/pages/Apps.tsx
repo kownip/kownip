@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import {
-  ConfirmDialog, ErrorPanel, Menu, Panel, useToast, AddIcon, GearIcon, KeyIcon, RefreshIcon, type MenuEntry,
+  ConfirmDialog, ErrorPanel, Menu, Panel, useToast, AddIcon, GearIcon, KeyIcon, RefreshIcon, type MenuEntry, EmptyState
 } from '@kow/shared'
 import {
   isProviderOff, useDeleteClient, useOidcClients, useOidcRoles, useProviderOn, useRotateKey, type OIDCClient,
@@ -144,13 +144,10 @@ export function Apps() {
         </section>
       ) : clients.length === 0 ? (
         <section aria-label="Apps">
-          <div className="empty">
-            <span>No apps yet. Add one so people can sign in to it with their kownip account.</span>
-            <button className="btn" type="button" onClick={() => setOpen({})}>Add an app</button>
-          </div>
+          <EmptyState className="empty" action={<button className="btn" type="button" onClick={() => setOpen({})}>Add an app</button>}>No apps yet. Add one so people can sign in to it with their kownip account.</EmptyState>
         </section>
       ) : rows.length === 0 ? (
-        <p className="live-none" role="status">No app matches this search.</p>
+        <EmptyState className="live-none" role="status">No app matches this search.</EmptyState>
       ) : (
         <AppsTable rows={rows} roles={roles} prefs={tablePrefs} onEdit={(id) => setOpen({ id })} onDelete={setDeleting} />
       )}

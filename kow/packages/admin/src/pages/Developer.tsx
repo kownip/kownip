@@ -6,6 +6,7 @@ import { usePatchSettings, useSettings } from '../api/hooks'
 import { Link } from '../router'
 import './pages.css'
 import './Developer.css'
+import { PageLead } from '../components/PageLead'
 
 /** For the person who runs the server: the way to its API reference, and what helps when something goes wrong. */
 
@@ -114,9 +115,9 @@ export function Developer() {
   return (
     <div className="list-page page-head dev-page">
       <div className="title-row"><h1>Developer</h1></div>
-      <p className="dev-lead">Tools for the person who runs this server.</p>
+      <PageLead id="developer" className="dev-lead" />
       <div className="dev-tabbar">
-        <Tabs label="Developer areas" tabs={SECTIONS.map((s) => ({ id: s.id, label: s.title }))} value={open.id} onChange={(id) => setParams({ area: id }, { replace: true })} />
+        <Tabs phoneMenu label="Developer areas" tabs={SECTIONS.map((s) => ({ id: s.id, label: s.title }))} value={open.id} onChange={(id) => setParams({ area: id }, { replace: true })} />
       </div>
       <section key={open.id} className="dev-section" role="tabpanel" id={tabPanelId(open.id)} aria-labelledby={`tab-${open.id}`}>
         <div className="dev-intro"><h2>{open.title}</h2><p>{open.about}</p></div>

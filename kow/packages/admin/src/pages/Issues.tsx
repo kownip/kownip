@@ -9,7 +9,7 @@ import {
   type MenuEntry,
   useErrorToast,
   useNow,
-  useToast,
+  useToast, EmptyState
 } from '@kow/shared'
 import { useDeleteIssue, useIssues, useSetIssueStatus, type Issue, type IssueStatus } from '../api/diagnostics'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
@@ -171,13 +171,9 @@ export function Issues() {
         <ErrorPanel error={issuesQ.error} title="Couldn't load the issues" onRetry={() => void issuesQ.refetch()} />
       ) : !issuesQ.isPending && items.length === 0 ? (
         <section aria-label="Issues">
-          <div className="empty">
-            <span>
-              {filter === 'open'
+          <EmptyState className="empty">{filter === 'open'
                 ? 'No open issues. When someone sends an error to the admin, it shows here.'
-                : 'No issues in this view.'}
-            </span>
-          </div>
+                : 'No issues in this view.'}</EmptyState>
         </section>
       ) : (
         <DataTable

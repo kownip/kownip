@@ -45,6 +45,9 @@
 .pl-head, .pl-mid, .pl-foot { transition: opacity var(--dur-base) var(--ease-soft); }
 .pl[data-up] .pl-fade { opacity: 1; }
 .pl[data-mode="full"]:not([data-up]) :is(.pl-head, .pl-mid, .pl-foot) { opacity: 0; pointer-events: none; }
+/* Hidden controls take no taps either (their buttons set pointer-events back on): a tap on the picture then reaches the
+   video, which shows the controls on a touch screen instead of pressing an unseen button. */
+.pl[data-mode="full"]:not([data-up]) :is(.pl-head, .pl-mid, .pl-foot) * { pointer-events: none; }
 /* Before the first picture the centre buttons have nothing to control, and the title card sits where they are. */
 .pl[data-boot]:not([data-pour]) .pl-mid { pointer-events: none; }
 /* The loading screen keeps the Back button, so the viewer can leave a stream that never starts. The title is already on the screen. */
@@ -230,3 +233,4 @@
 /* The subtitle layer: over the picture, under the fades and controls (they come later in the tree). `container-type: size` is
    what `SubtitleCue` scales its text against. */
 .pl-subs { position: absolute; inset: 0; container-type: size; pointer-events: none; }
+.pl-btn[data-on] { color: var(--accent); }

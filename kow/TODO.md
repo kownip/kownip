@@ -5,6 +5,10 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
+## Libraries
+
+- [ ] Refresh the server name in Libraries after Admin saves or resets it. Gate: settings test for the saved name and reset. Branch: fix/library-server-name, worktree: /Users/littlerandom/development/kownip-worktrees/library-server-name/kow
+
 ## Modern web platform pass
 
 - [ ] Check the native dialog, popover and IME changes in Safari (Chrome is checked at desktop and 390px). Gate: in Safari, open a drawer, a drawer over a drawer, a page confirm, the keyboard shortcuts preview and a menu inside a drawer; Escape and the backdrop close only the top layer; the episode description expands (max-height fallback); with a Japanese IME, Enter that picks a candidate in the Lounge name field does not submit.
@@ -101,8 +105,14 @@ metadata provider; only `name`, `scan_interval_s` and `auto_metadata` can be pat
 
 ## Lounge Rooms (synchronized group watching)
 
-Plan: `../moss/docs/lounge-rooms.md` (local only). L1 to L12 are merged and their gates are met (L8 Safari: 2026-11-23, medians 35, 7 and 15 ms).
+Plan: `../moss/docs/lounge-rooms.md` (local only). L1 to L13 and the phone, presence and room UI work are merged; their gates are met (L8 Safari: 2026-11-23, medians 35, 7 and 15 ms).
 
+- [ ] **L14 (kow). Acknowledged Lounge commands.** After moss L14 and a re-pinned spec. The driver gives each
+  command a `cid` and keeps it until moss answers. With no answer in time, or after a reconnect, it sends the command
+  again, unless the room has moved past it (rev). The player stays as the user set it until the answer; a refusal or
+  a command that cannot be delivered shows "Couldn't reach the room". Gate: unit tests (resend after a reconnect,
+  no resend when the room moved on, a refusal returns the player to the room state); e2e: the guest's socket drops
+  right after a pause, and the pause still reaches the room after the reconnect.
 - [ ] **Safari refuses 4K HDR10 HEVC remux** (found 2026-11-21 in the Lounge Safari runs; not Lounge code). kow's
   capability probe (`apps/app/src/title/capabilities.ts`) asks for `hvc1.1.6.L93.B0` (Main, SDR, 1080p), so moss serves
   the 4K PQ Main 10 remux (`CODECS="hvc1.2.4.H150.90,ec-3"`, `VIDEO-RANGE=PQ`), and Safari 27 fails at the master

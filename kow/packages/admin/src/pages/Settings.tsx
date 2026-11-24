@@ -8,6 +8,7 @@ import {
   TextInput,
   Panel,
   Tabs,
+  usePhoneLayout,
   tabPanelId,
   Surface,
   ErrorIcon,
@@ -20,9 +21,10 @@ import { Navigate, useNavigate } from '../router'
 import { ScheduleInput } from '../components/ScheduleInput'
 import { DurationInput } from '../components/DurationInput'
 import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
+import { SectionGear } from '../components/SectionNav'
 import { NamingPanel } from '../components/NamingPanel'
 import { SettingsToggle } from '../components/SettingsToggle'
-import { JOBS_PATH, JOBS_SETTINGS, LIBRARY_SETTINGS } from '../components/navItems'
+import { JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS } from '../components/navItems'
 import { durationSeconds } from './durationModel'
 import { AREAS, areaOf, JOBS_AREAS, LIBRARY_AREAS, OTHER_PAGE_AREAS, KEY_HELP, keyShownFor, OPTION_LABELS, PLAYBACK_AREAS, PROVIDED_KEYS, type SettingArea, draftOf, dotKeyOf, isAdvanced, parseDraft, settingLabel, SOURCE_LABEL, secretState, settingsKey } from './settingsModel'
 import { SettingsGeneral } from './SettingsGeneral'
@@ -33,6 +35,7 @@ import { HardwareReport } from './HardwareReport'
 import { advise, backendChoices, defaultBackend, hardwareOn, usableBackends } from './hardwareModel'
 import './pages.css'
 import './Settings.css'
+import { PageLead } from '../components/PageLead'
 
 const ADVANCED_KEY = 'kow.settings.advanced'
 function useAdvanced(): [boolean, (on: boolean) => void] {
@@ -542,6 +545,7 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
 
   const loading = settingsQ.isPending
   const failed = settingsQ.isError && !settingsQ.data
+  const phone = usePhoneLayout()
 
   return (
     <div className="list-page page-head settings-page">
@@ -549,13 +553,13 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
       <div className="title-row">
         <h1>{title}</h1>
         {titleAction}
+        {/* A phone puts the page's header controls on the title row, the settings button last. */}
+        {phone && !loading && !failed && <Switch label="Advanced" checked={advanced} onChange={setAdvanced} />}
+        {phone && titleAction && <SectionGear page={library ? LIBRARY_PATH : JOBS_PATH} />}
       </div>
       <div className="set-leadrow">
-        <p className="set-lead">
-          {loading || failed ? '' : `${changeable} of ${visibleItems.length} settings can be changed here. `}
-          A change applies at once and never interrupts a job that is already running.
-        </p>
-        {!loading && !failed && <Switch label="Advanced" checked={advanced} onChange={setAdvanced} />}
+        <PageLead id="settings" className="set-lead" before={loading || failed ? '' : `${changeable} of ${visibleItems.length} settings can be changed here. `} />
+        {!phone && !loading && !failed && <Switch label="Advanced" checked={advanced} onChange={setAdvanced} />}
       </div>
 
       {loopback && (
@@ -578,7 +582,7 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
       ) : (
         <>
           {hasTabs && <div className="set-tabbar">
-            <Tabs
+            <Tabs phoneMenu
               label={`${title} areas`}
               tabs={sections.map((g) => ({ id: g.id, label: g.title }))}
               value={open?.id ?? ''}

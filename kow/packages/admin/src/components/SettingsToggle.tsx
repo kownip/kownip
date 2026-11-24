@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react'
 import { useNavigate } from 'react-router'
-import { SlidersIcon, slideTo } from '@kow/shared'
+import { SlidersIcon, slideTo, usePhoneLayout } from '@kow/shared'
 import { adminPath } from '../router'
 import './SettingsToggle.css'
 
@@ -19,6 +19,8 @@ interface SettingsToggleProps {
     open, closes it again and returns to the page. Library, Requests, Releases and Download use it. */
 export function SettingsToggle({ open, page, settings, title }: SettingsToggleProps) {
   const navigate = useNavigate() // outside the portal's wrapper: slideTo takes a full path
+  // A phone has the section's icon-only settings button (SectionGear) instead, and its page selector (SectionNav).
+  if (usePhoneLayout()) return null
   return (
     <button
       type="button"
@@ -36,9 +38,11 @@ export function SettingsToggle({ open, page, settings, title }: SettingsTogglePr
 }
 
 /** A button on a page's title row that opens one of the page's other pages (`/download/history`) and, while that page
-    is open, goes back to the page. It looks like the Settings button, without the icon. */
+    is open, goes back to the page. It looks like the Settings button, without the icon. At phone width the section's
+    selector and gear (SectionNav.tsx) take the place of both. */
 export function PageToggle({ open, page, target, label }: { open: boolean; page: string; target: string; label: string }) {
   const navigate = useNavigate()
+  if (usePhoneLayout()) return null
   return (
     <button
       type="button"

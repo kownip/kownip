@@ -8,7 +8,7 @@ import {
   useToast,
   AddIcon,
   FilterIcon,
-  GearIcon, ErrorPanel
+  GearIcon, ErrorPanel, EmptyState
 } from '@kow/shared'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
@@ -181,13 +181,10 @@ export function Users() {
         </section>
       ) : rows.length === 0 ? (
         <section aria-label="Users">
-          <div className="empty">
-            <span>No users yet. Add one so someone besides you can sign in.</span>
-            <button className="btn" type="button" onClick={() => setOpen({})}>Add a user</button>
-          </div>
+          <EmptyState className="empty" action={<button className="btn" type="button" onClick={() => setOpen({})}>Add a user</button>}>No users yet. Add one so someone besides you can sign in.</EmptyState>
         </section>
       ) : shown.length === 0 ? (
-        <p className="live-none" role="status">No user matches this view.</p>
+        <EmptyState className="live-none" role="status">No user matches this view.</EmptyState>
       ) : (
         table(shown)
       )}

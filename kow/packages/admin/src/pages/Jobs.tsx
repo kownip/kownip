@@ -12,7 +12,7 @@ import {
   StopIcon,
   Menu,
   type MenuEntry,
-  useNow, ErrorPanel
+  useNow, ErrorPanel, EmptyState
 } from '@kow/shared'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
@@ -33,6 +33,7 @@ import { hms } from './librariesModel'
 import './pages.css'
 import './Libraries.css'
 import { SettingsToggle } from '../components/SettingsToggle'
+import { SectionGear } from '../components/SectionNav'
 import { JOBS_PATH, JOBS_SETTINGS } from '../components/navItems'
 import './Jobs.css'
 
@@ -221,6 +222,7 @@ export function Jobs() {
       <div className="title-row">
         <h1>Jobs</h1>
         <SettingsToggle open={false} page={JOBS_PATH} settings={JOBS_SETTINGS} title="Jobs settings" />
+        <SectionGear page={JOBS_PATH} />
       </div>
 
       <div className="jobs-top">
@@ -332,12 +334,10 @@ export function Jobs() {
         </section>
       ) : rows.length === 0 ? (
         <section aria-label="Jobs">
-          <div className="empty">
-            <span>No jobs since kownip started. Scans and metadata refreshes show up here.</span>
-          </div>
+          <EmptyState className="empty">No jobs since kownip started. Scans and metadata refreshes show up here.</EmptyState>
         </section>
       ) : shown.length === 0 ? (
-        <p className="live-none" role="status">No job matches this view.</p>
+        <EmptyState className="live-none" role="status">No job matches this view.</EmptyState>
       ) : (
         table(shown)
       )}

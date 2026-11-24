@@ -1,11 +1,13 @@
 import { useState, type ReactNode } from 'react'
 import { Navigate, useNavigate, useSearchParams } from 'react-router'
-import { DotsIcon, ErrorPanel, Menu, Select, SkeletonBar, Surface, ViewShelvesIcon, ViewSplitIcon, ViewTableIcon, request, useAuth, useStored, useToast, type MenuEntry } from '@kow/shared'
+import { EmptyState, DotsIcon, ErrorPanel, Menu, Select, SkeletonBar, Surface, ViewShelvesIcon, ViewSplitIcon, ViewTableIcon, request, useAuth, useStored, useToast, type MenuEntry } from '@kow/shared'
 import { AppShell } from '../AppShell'
 import { ShelvesView, SplitView, TableView, type ViewProps } from './LibraryViews'
 import { LibraryInfo } from './LibraryInfo'
 import { scopeGroups, scopePath, useLibraryList, usePins, useServers, VIEWS, type Library, type Server, type ViewId } from './model'
 import { libraryArrowNavigation } from './libraryArrowNavigation'
+import { PhoneLibraries } from './PhoneLibraries'
+import { usePhoneLayout } from '../phone/PhoneChrome'
 import './Libraries.css'
 
 const VIEW_NAMES: Record<ViewId, string> = { split: 'List and preview', shelves: 'Shelves', table: 'Table' }
@@ -20,6 +22,7 @@ export function LibrariesPage() {
   const toast = useToast()
   const [working, setWorking] = useState(false)
   const servers = useServers()
+  const phone = usePhoneLayout()
   const { pins, isPinned, toggle } = usePins()
   const [view, setView] = useStored<ViewId>('kow.libraries.view', 'split')
   const [folded, setFolded] = useStored<string[]>('kow.libraries.folded', [])
@@ -53,11 +56,20 @@ export function LibrariesPage() {
   }
   const body = list.isError ? <ErrorPanel error={list.error} title="Couldn't load the libraries" onRetry={() => void list.refetch()} />
     : list.isPending ? <Surface className="lb-skeleton" aria-hidden="true">{[70, 55, 62, 48].map((w) => <SkeletonBar key={w} width={`${w}%`} />)}</Surface>
-    : all.length === 0 ? <p className="lb-note">{scope === 'pinned' ? 'Nothing is pinned. Pin a library to keep it in this list.' : 'No libraries yet.'}</p>
+    : all.length === 0 ? <EmptyState>{scope === 'pinned' ? 'Nothing is pinned. Pin a library to keep it in this list.' : 'No libraries yet.'}</EmptyState>
     : current === 'shelves' ? <ShelvesView v={v} />
     : current === 'table' ? <TableView v={v} />
     : <SplitView v={v} selected={all.find((l) => l.id === pick) ?? all[0]} onSelect={setPick} />
   if (!known) return <Navigate to={scopePath('all')} replace />
+  // A phone gets only the list: no intro, no view choice, no preview shelves.
+  if (phone) return (
+    <AppShell>
+      {list.isError ? <ErrorPanel error={list.error} title="Couldn't load the libraries" onRetry={() => void list.refetch()} />
+        : list.isPending ? <Surface className="lb-skeleton" aria-hidden="true">{[70, 55, 62, 48].map((w) => <SkeletonBar key={w} width={`${w}%`} />)}</Surface>
+        : <PhoneLibraries servers={servers} libs={libs} serverId={scope === 'all' || scope === 'pinned' ? undefined : scope} isPinned={isPinned} onPin={toggle} onInfo={(lib, server) => setInfo({ lib, server })} />}
+      {info && <LibraryInfo lib={info.lib} server={info.server} onClose={() => setInfo(undefined)} />}
+    </AppShell>
+  )
   return (
     <AppShell>
       <div className="lb-page" role="presentation" onKeyDown={libraryArrowNavigation}>

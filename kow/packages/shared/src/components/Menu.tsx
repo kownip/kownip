@@ -29,6 +29,8 @@ export type MenuEntry =
       shortcut?: string
       /** State of a single-choice or multi-choice entry; see `selection` on the menu. */
       checked?: boolean
+      /** `danger`: an action that removes or ends something, in the danger colour. */
+      tone?: 'danger'
     }
 
 /**
@@ -372,6 +374,7 @@ export function Menu({
                 key={`${role}-${entry.label}`}
                 type="button"
                 className={[selected && 'selected', entry.icon && 'has-icon'].filter(Boolean).join(' ') || undefined}
+                data-tone={entry.tone}
                 role={role}
                 aria-checked={role === 'menuitem' ? undefined : Boolean(entry.checked)}
                 tabIndex={-1}

@@ -1,11 +1,16 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { SlidersIcon } from '@kow/shared'
 import { LoungeWidget } from './LoungeWidget'
 import { LoungeContext, type Lounge } from './useLounge'
 import { SessionContext, type LoungeSession } from './session'
 import { expectWire, makeLounge, makeMember, makeRoom } from './testing'
+import { PlayContext } from '../player/context'
+import { NoticeContext } from './LoungeBridge'
+import { inviteLink } from './LoungeViews'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
@@ -24,7 +29,7 @@ function api(routes: Record<string, unknown>) {
 }
 
 function mount(ui: ReactNode, o: { lounge?: Lounge | null; session?: Partial<LoungeSession> } = {}) {
-  const session: LoungeSession = { entered: null, enter: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn(), ...o.session }
+  const session: LoungeSession = { entered: null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn(), ...o.session }
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
@@ -51,6 +56,23 @@ test('not in a room: lists rooms with marks, and a room with no title says so', 
   expect((screen.getByRole('button', { name: /^Packed/ }) as HTMLButtonElement).disabled).toBe(true)
   expect(screen.getByRole('button', { name: /^Locked/ }).textContent).toContain('No title yet')
   expect(screen.queryByText("Start a room from a title's page.")).toBeNull()
+})
+
+test('a member of a listed room is never offered Resume: the page enters the room by itself', async () => {
+  api({ '/lounges': { items: [entry({ id: 'rx', name: 'weebers' })] }, '/lounges/current': { id: 'rx', name: 'weebers', code: 'C', item: ref } })
+  mount(<LoungeWidget />)
+  open()
+  expect(await screen.findByRole('button', { name: /^weebers/ })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
+  expect(screen.queryByText(/Your room/)).toBeNull()
+})
+
+test('a member of room X still sees the other rooms to join', async () => {
+  api({ '/lounges': { items: [entry({ id: 'rx', name: 'weebers' }), entry()] }, '/lounges/current': { id: 'rx', name: 'weebers', code: 'C', item: ref } })
+  mount(<LoungeWidget />)
+  open()
+  expect(await screen.findByRole('button', { name: /^Movie night/ })).toBeTruthy()
+  expect(screen.getAllByText('weebers')).toHaveLength(1)
 })
 
 test('not in a room: Start a Lounge Room creates a room with no title and enters it', async () => {
@@ -89,25 +111,32 @@ test('a room with no title: the host is told how to choose one, and there is no 
   api({ '/lounges/current': { id: 'r1', code: 'ABCD-1234', name: 'Movie night' } })
   mount(<LoungeWidget />, { lounge: inRoom(idle), session: { entered: { id: 'r1' } } })
   open()
-  expect(await screen.findByText('ABCD-1234')).toBeTruthy()
-  expect(screen.getByText('No title yet')).toBeTruthy()
-  expect(screen.getByRole('status').textContent).toBe('Waiting for a title')
-  expect(screen.getByText('Open a title and choose Play in Lounge Room.')).toBeTruthy()
+  expect(await screen.findByText('No title yet')).toBeTruthy()
+  expect(screen.getByText('Play any title to watch it here.')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Open player' })).toBeNull()
+  expect(screen.queryByText('ABCD-1234')).toBeNull() // the code is in the Invite view now
 })
 
-test('a room with no title: the acting host is told too, a member is not', async () => {
+test('a room with no title: the acting host is told too, a member is told who picks', async () => {
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night' } })
   mount(<LoungeWidget />, { lounge: inRoom({ ...idle, host: 'u9', acting_host: 'u1:d1' }), session: { entered: { id: 'r1' } } })
   open()
-  expect(await screen.findByText('Open a title and choose Play in Lounge Room.')).toBeTruthy()
+  expect(await screen.findByText('Play any title to watch it here.')).toBeTruthy()
   cleanup()
-  mount(<LoungeWidget />, { lounge: inRoom({ ...idle, host: 'u9' }), session: { entered: { id: 'r1' } } })
+  const lounge = inRoom({ ...idle, host: 'u2' })
+  mount(<LoungeWidget />, { lounge, session: { entered: { id: 'r1' } } })
   open()
   expect(await screen.findByText('No title yet')).toBeTruthy()
-  expect(screen.queryByText('Open a title and choose Play in Lounge Room.')).toBeNull()
+  expect(screen.getByText('Sam picks what to watch.')).toBeTruthy()
+  expect(screen.queryByText('Play any title to watch it here.')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Open player' })).toBeNull()
-  expect(screen.getByRole('status').textContent).toBe('Waiting for a title')
+})
+
+test('after the host stopped the video, the panel says who did it', async () => {
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night' } })
+  mount(<LoungeWidget />, { lounge: inRoom({ ...idle, host: 'u2' }, {}, { stoppedBy: 'Sam' }), session: { entered: { id: 'r1' } } })
+  open()
+  expect(await screen.findByText('Sam stopped the video')).toBeTruthy()
 })
 
 test('an open room joins at once', async () => {
@@ -129,16 +158,88 @@ test('a locked room asks for the code before it joins', async () => {
   expect(session.enter).toHaveBeenCalledWith({ id: 'r2', code: 'ABCD-1234' })
 })
 
-test('in a room: name, title, members, code, and the badge counts people', async () => {
+test('in a room: the Now Playing card, the members with marks, and the badge counts people', async () => {
   api({ '/lounges/current': { id: 'r1', code: 'ABCD-1234', name: 'Movie night', item: ref } })
   mount(<LoungeWidget />, { lounge: inRoom(), session: { entered: { id: 'r1' } } })
   expect(screen.getByRole('button', { name: /2 members/ })).toBeTruthy()
   open()
-  expect(await screen.findByText('ABCD-1234')).toBeTruthy()
-  expect(screen.getByText('Dune')).toBeTruthy()
-  expect(screen.getByRole('list', { name: 'Members' }).querySelectorAll('li').length).toBe(2)
-  expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Open player' })).toBeTruthy()
+  expect(await screen.findByText('Dune', { selector: '.lg-now-show' })).toBeTruthy()
+  expect(screen.getByRole('status').textContent).toBe('Now playing · Paused')
+  const rows = screen.getByRole('list', { name: 'Members' }).querySelectorAll('li')
+  expect(rows.length).toBe(2)
+  expect(rows[0]!.textContent).toContain('In sync')
+  expect(screen.getByRole('button', { name: 'Open player' }).getAttribute('title')).toBe('Open player')
+  expect(screen.queryByText('ABCD-1234')).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Movie night' })).toBeNull() // no header: the pill shows the room
+})
+
+test('an episode card shows the show, then the season, episode and title, and the time left', async () => {
+  api({
+    '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: { id: 'm1', title: 'SPY x FAMILY S01E04 - The School', kind: 'episode' } },
+    '/episodes/m1': { id: 'm1', series_id: 's1', runtime_s: 1440, files: [{ id: 'f1', duration_ms: 1_400_000 }] },
+  })
+  mount(<LoungeWidget />, { lounge: inRoom({ position_ms: 60_000 }), session: { entered: { id: 'r1' } } })
+  open()
+  expect(await screen.findByText('SPY x FAMILY', { selector: '.lg-now-show' })).toBeTruthy()
+  expect(screen.getByText('S1 · E4 · The School')).toBeTruthy()
+  expect(await screen.findByText('22:20 left')).toBeTruthy()
+  expect(screen.getByText('1:00')).toBeTruthy()
+})
+
+test('tapping the card opens the player', async () => {
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  const play = vi.fn()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <PlayContext.Provider value={play}>
+        <LoungeContext.Provider value={inRoom()}><LoungeWidget /></LoungeContext.Provider>
+      </PlayContext.Provider>
+    </QueryClientProvider>,
+  )
+  open()
+  fireEvent.click(await screen.findByText('Dune', { selector: '.lg-now-show' }))
+  expect(play).toHaveBeenCalledWith({ id: 'm1', title: 'Dune' })
+})
+
+test('the icon row: the host has Invite, Settings, Leave and End; the acting host has no End; a member has neither End nor Settings', async () => {
+  const names = () => [...document.querySelectorAll('.lg-view .lg-act')].map((b) => b.getAttribute('aria-label'))
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  mount(<LoungeWidget />, { lounge: inRoom() })
+  open()
+  await screen.findByText('Dune', { selector: '.lg-now-show' })
+  expect(names()).toEqual(['Open player', 'Settings', 'Invite', 'Leave room', 'End room'])
+  for (const b of document.querySelectorAll('.lg-view .lg-act')) expect(b.getAttribute('title')).toBe(b.getAttribute('aria-label'))
+  expect(screen.getByRole('button', { name: 'End room' }).getAttribute('data-tone')).toBe('danger')
+  cleanup()
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  mount(<LoungeWidget />, { lounge: inRoom({ host: 'u2', acting_host: 'u1:d1' }) })
+  open()
+  await screen.findByText('Dune', { selector: '.lg-now-show' })
+  expect(names()).toEqual(['Open player', 'Settings', 'Invite', 'Leave room'])
+  cleanup()
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  mount(<LoungeWidget />, { lounge: inRoom({ host: 'u2' }) })
+  open()
+  await screen.findByText('Dune', { selector: '.lg-now-show' })
+  expect(names()).toEqual(['Open player', 'Invite', 'Leave room'])
+})
+
+test('a member row shows Idle with a grey dot, and a member being waited for has an amber dot', async () => {
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  const lounge = makeLounge({
+    room: makeRoom({ phase: 'waiting', waiting_on: ['u3:d3'] }), memberId: 'u1:d1',
+    members: [makeMember(), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam', watching: false }), makeMember({ id: 'u3:d3', user_id: 'u3', name: 'Kim' })],
+  })
+  mount(<LoungeWidget />, { lounge })
+  open()
+  await screen.findByText('Dune', { selector: '.lg-now-show' })
+  const rows = [...screen.getByRole('list', { name: 'Members' }).querySelectorAll('li')]
+  expect(rows[1]!.textContent).toContain('Idle')
+  expect(rows[1]!.querySelector('.lg-dot')!.getAttribute('data-dot')).toBe('quiet')
+  expect(rows[2]!.textContent).toContain('Being waited for')
+  expect(rows[2]!.querySelector('.lg-dot')!.getAttribute('data-dot')).toBe('warn')
+  expect(rows[0]!.querySelector('.lg-dot')!.getAttribute('data-dot')).toBe('sync')
 })
 
 test('leave sends leave and exits; the host is told who takes over', async () => {
@@ -167,13 +268,13 @@ test('a guest leaves without a question', async () => {
   expect(send).toHaveBeenCalledWith({ t: 'leave' })
 })
 
-test('settings are read-only for a guest and editable for the host', async () => {
+test('a guest has no Settings button and no member menu; the host edits the settings and acts on a member from its row', async () => {
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
   mount(<LoungeWidget />, { lounge: inRoom({ host: 'u2' }) })
   open()
-  fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
-  expect(screen.getByText('Only the host can change these.')).toBeTruthy()
-  expect((screen.getByRole('switch', { name: 'Play the next episode' }) as HTMLButtonElement).disabled ?? true).toBe(true)
+  await screen.findByRole('button', { name: 'Leave room' })
+  expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Actions$/ })).toBeNull() // a plain member's tap on a row does nothing
   cleanup()
 
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
@@ -182,14 +283,24 @@ test('settings are read-only for a guest and editable for the host', async () =>
   lounge.send = send
   mount(<LoungeWidget />, { lounge })
   open()
-  fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
+  // The host taps Sam's row: Make host and Remove from room (which asks first).
+  fireEvent.click(await screen.findByRole('button', { name: /^Sam, .*Actions$/ }))
+  expect(screen.getByRole('menuitem', { name: 'Make host' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from room' }))
+  const confirm = await screen.findByRole('alertdialog', { name: 'Remove Sam?' })
+  expect(send).not.toHaveBeenCalledWith({ t: 'kick', member: 'u2:d2' })
+  fireEvent.click(within(confirm).getByRole('button', { name: 'Remove from room' }))
+  expect(send).toHaveBeenCalledWith({ t: 'kick', member: 'u2:d2' })
+  fireEvent.click(screen.getByRole('button', { name: /^Sam, .*Actions$/ }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Make host' }))
+  expect(send).toHaveBeenCalledWith({ t: 'transfer', member: 'u2:d2' })
+  expect(screen.queryByRole('button', { name: /^Alex, .*Actions$/ })).toBeNull() // not for yourself
+
+  fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
   expect(screen.queryByText('Only the host can change these.')).toBeNull()
+  expect(screen.queryByRole('list', { name: /members/i })).toBeNull() // no Members section in Settings
   fireEvent.click(screen.getByRole('switch', { name: 'Play the next episode' }))
   expect(send).toHaveBeenCalledWith({ t: 'set_settings', auto_next: true })
-  fireEvent.click(screen.getByRole('button', { name: 'Remove Sam' }))
-  expect(send).toHaveBeenCalledWith({ t: 'kick', member: 'u2:d2' })
-  fireEvent.click(screen.getByRole('button', { name: 'Make Sam the host' }))
-  expect(send).toHaveBeenCalledWith({ t: 'transfer', member: 'u2:d2' })
 })
 
 test('the acting host can change settings but not remove the host', async () => {
@@ -268,29 +379,38 @@ async function openSettings(lounge: Lounge) {
   fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
 }
 
-test('every setting sends a flat set_settings with only its own field', async () => {
+test('every setting sends a flat set_settings with only its own field: value menus, the name, the stepper', async () => {
   const lounge = inRoom()
   const send = vi.fn(expectWire)
   lounge.send = send
   await openSettings(lounge)
-  fireEvent.click(screen.getByRole('radio', { name: 'Host only' }))
+  const choose = (row: RegExp, item: string) => {
+    fireEvent.click(screen.getByRole('button', { name: row }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: item }))
+  }
+  choose(/^Who controls playback: Everyone$/, 'Host only')
   expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', control: 'host' })
-  fireEvent.click(screen.getByRole('radio', { name: 'Never' }))
+  choose(/^When someone stalls: Pause once$/, 'Never pause')
   expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', stall_policy: 'never' })
-  fireEvent.click(screen.getByRole('radio', { name: 'Hidden' }))
+  choose(/^Who can join: Open$/, 'Hidden')
   expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', access: 'hidden' })
   const name = screen.getByRole('textbox', { name: 'Name' })
   fireEvent.change(name, { target: { value: '  Night in  ' } })
   fireEvent.keyDown(name, { key: 'Enter' })
   expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', name: 'Night in' })
-  fireEvent.change(screen.getByRole('slider', { name: /Member limit/ }), { target: { value: '5' } })
-  await waitFor(() => expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', max_members: 5 }))
-  fireEvent.change(screen.getByRole('slider', { name: /Wait time/ }), { target: { value: '12' } })
-  await waitFor(() => expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', gate_timeout_ms: 12_000 }))
+  const limit = screen.getByRole('group', { name: 'Member limit' })
+  fireEvent.click(within(limit).getByRole('button', { name: 'Increase member limit' }))
+  fireEvent.click(within(limit).getByRole('button', { name: 'Increase member limit' }))
+  expect(limit).toHaveTextContent('10')
+  await waitFor(() => expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', max_members: 10 }))
+  choose(/^Wait for slow members: 10 s$/, '20 s')
+  expect(send).toHaveBeenLastCalledWith({ t: 'set_settings', gate_timeout_ms: 20_000 })
   for (const [frame] of send.mock.calls) expect(frame).not.toHaveProperty('settings')
+  // Each group says what its choice does.
+  expect(screen.getByRole('region', { name: 'Joining' })).toHaveTextContent('Anyone with access can join.')
 })
 
-test('the acting host hands the acting role on with transfer_acting', async () => {
+test('the acting host hands the acting role on from the member row, and cannot remove or replace the host', async () => {
   const lounge = makeLounge({
     room: makeRoom({ host: 'u2', acting_host: 'u1:d1' }),
     memberId: 'u1:d1',
@@ -302,10 +422,14 @@ test('the acting host hands the acting role on with transfer_acting', async () =
   })
   const send = vi.fn(expectWire)
   lounge.send = send
-  await openSettings(lounge)
-  fireEvent.click(screen.getByRole('button', { name: 'Give Kim the acting role' }))
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  mount(<LoungeWidget />, { lounge })
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: /^Kim, .*Actions$/ }))
+  expect(screen.queryByRole('menuitem', { name: 'Make host' })).toBeNull()
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Make acting host' }))
   expect(send).toHaveBeenCalledWith({ t: 'transfer_acting', member: 'u3:d3' })
-  expect(screen.queryByRole('button', { name: 'Make Kim the host' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Sam, .*Actions$/ })).toBeNull() // no Remove for the host
 })
 
 test('an invited person can be uninvited, and invited again', async () => {
@@ -348,4 +472,160 @@ test('cancelling the End room question sends nothing', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'End room' }))
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(lounge.send).not.toHaveBeenCalled()
+})
+
+/* ---- the pill ---- */
+
+const pill = () => document.querySelector('.lg-pill') as HTMLElement
+
+test('the pill: out of a room it is the round icon button', () => {
+  api({})
+  mount(<LoungeWidget />)
+  expect(pill().getAttribute('data-state')).toBe('out')
+  expect(pill().querySelector('.lg-txt')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Lounge Rooms' })).toBeTruthy()
+})
+
+test('the pill: playing shows the moving bars and the short title; paused shows a pause mark', async () => {
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: { id: 'm1', title: 'SPY x FAMILY S01E04 - The School', kind: 'episode' } } })
+  mount(<LoungeWidget />, { lounge: inRoom({ phase: 'playing' }) })
+  expect(pill().getAttribute('data-state')).toBe('playing')
+  expect(pill().querySelectorAll('.lg-bars i')).toHaveLength(3)
+  await waitFor(() => expect(pill().querySelector('.lg-marq')!.textContent).toBe('SPY x FAMILY · S1 E4'))
+  cleanup()
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  mount(<LoungeWidget />, { lounge: inRoom({ phase: 'paused' }) })
+  expect(pill().getAttribute('data-state')).toBe('paused')
+  expect(pill().querySelector('.lg-bars')).toBeNull()
+  expect(pill().querySelector('.lg-status svg')).toBeTruthy()
+  await waitFor(() => expect(pill().querySelector('.lg-marq')!.textContent).toBe('Dune'))
+})
+
+test('the pill: with no title it shows the room name and no status', () => {
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night' } })
+  mount(<LoungeWidget />, { lounge: inRoom(idle) })
+  expect(pill().getAttribute('data-state')).toBe('idle')
+  expect(pill().querySelector('.lg-marq')!.textContent).toBe('Movie night')
+  expect(pill().querySelector('.lg-status')!.childElementCount).toBe(0)
+})
+
+test('the pill: up to two avatars, then +N, and an amber ring on a member who cannot play', () => {
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  const lounge = makeLounge({
+    room: makeRoom(), memberId: 'u1:d1',
+    members: [makeMember(), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam', cant_play: 'no_codec' }), makeMember({ id: 'u3:d3', user_id: 'u3', name: 'Kim' }), makeMember({ id: 'u4:d4', user_id: 'u4', name: 'Lee' })],
+  })
+  mount(<LoungeWidget />, { lounge })
+  const avs = pill().querySelectorAll('.lg-av')
+  expect(avs).toHaveLength(2)
+  expect(avs[0]!.getAttribute('data-ring')).toBe('true')
+  expect(avs[1]!.getAttribute('data-ring')).toBeNull()
+  expect(pill().querySelector('.lg-more')!.textContent).toBe('+1')
+})
+
+test('the pill: Needs you shows the amber edge, who started what, a Join button, and the notice', () => {
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  const notice = { notice: { item: 'm2', title: 'Heat', by: 'Sam', dismissed: false }, join: vi.fn(), later: vi.fn() }
+  mount(<NoticeContext.Provider value={notice}><LoungeWidget /></NoticeContext.Provider>, { lounge: inRoom() })
+  expect(pill().getAttribute('data-needs')).toBe('true')
+  expect(pill().querySelector('.lg-marq')!.textContent).toBe('Sam started Heat')
+  expect(screen.getByRole('button', { name: /needs you/ })).toBeTruthy()
+  const region = screen.getByRole('region', { name: 'Lounge Room' })
+  expect(region.textContent).toContain('Sam started Heat')
+  fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
+  expect(notice.later).toHaveBeenCalled()
+  const joins = screen.getAllByRole('button', { name: 'Join' })
+  expect(joins).toHaveLength(2) // in the pill and in the notice
+  fireEvent.click(joins[0]!)
+  expect(notice.join).toHaveBeenCalled()
+})
+
+test('the pill: after Not now the notice is gone and the pill keeps its Join button', () => {
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  const notice = { notice: { item: 'm2', title: 'Heat', by: 'Sam', dismissed: true }, join: vi.fn(), later: vi.fn() }
+  mount(<NoticeContext.Provider value={notice}><LoungeWidget /></NoticeContext.Provider>, { lounge: inRoom() })
+  expect(screen.queryByRole('region', { name: 'Lounge Room' })).toBeNull()
+  expect(screen.getAllByRole('button', { name: 'Join' })).toHaveLength(1)
+  expect(pill().getAttribute('data-needs')).toBe('true')
+})
+
+test('the pill: text wider than the pill scrolls, and the full text is the tooltip', async () => {
+  const width = (el: HTMLElement) => (el.classList.contains('lg-marq') ? 520 : 0)
+  const client = (el: HTMLElement) => (el.classList.contains('lg-txt') ? 180 : 0)
+  const ow = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) { return width(this) })
+  const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return client(this) })
+  const long = 'The Extremely Long Title Of A Film That Will Not Fit'
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: { id: 'm1', title: long, kind: 'movie' } } })
+  mount(<LoungeWidget />, { lounge: inRoom() })
+  await waitFor(() => expect(pill().getAttribute('data-marquee')).toBe('true'))
+  expect(pill().style.getPropertyValue('--lg-shift')).toBe('-340px')
+  expect(screen.getByRole('button', { name: /^Lounge Room/ }).getAttribute('title')).toBe(long)
+  ow.mockRestore()
+  cw.mockRestore()
+})
+
+/* ---- the invite view ---- */
+
+test('invite: Copy invite link copies the join address, and the code has its own copy button', async () => {
+  const writeText = vi.fn(async () => {})
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  await openInvite(inRoom())
+  fireEvent.click(screen.getByRole('button', { name: 'Copy invite link' }))
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${location.origin}${location.pathname}${location.search}#/lounge/C`))
+  fireEvent.click(screen.getByRole('button', { name: 'Copy code' }))
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('C'))
+  expect(screen.getByRole('list', { name: 'People' })).toBeTruthy()
+})
+
+test('invite: a member gets the link and the code, but no people to invite', async () => {
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref }, '/lounges/r1/invitable': people })
+  mount(<LoungeWidget />, { lounge: inRoom({ host: 'u2' }), session: { entered: { id: 'r1' } } })
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'Invite' }))
+  expect(await screen.findByRole('button', { name: 'Copy invite link' })).toBeTruthy()
+  expect(screen.getByText('C')).toBeTruthy()
+  expect(screen.queryByRole('list', { name: 'People' })).toBeNull()
+})
+
+test('inviteLink builds an absolute address to the join page', () => {
+  expect(inviteLink('AB CD', { origin: 'https://x.test', pathname: '/app/', search: '' })).toBe('https://x.test/app/#/lounge/AB%20CD')
+})
+
+test('on a phone the panel is a bottom drawer: it has a grab bar, and the close button and the backdrop close it', async () => {
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+  api({ '/lounges': { items: [entry()] }, '/lounges/current': null })
+  mount(<LoungeWidget />)
+  open()
+  const sheet = await screen.findByRole('dialog', { name: 'Lounge Rooms' })
+  expect(sheet.querySelector('.drawer-bottom .drawer-grab')).not.toBeNull()
+  expect(sheet.querySelector('.drawer-head button')).toHaveAccessibleName('Close')
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Lounge Rooms' })).toBeNull())
+  open()
+  await screen.findByRole('dialog', { name: 'Lounge Rooms' })
+  const backdrop = document.querySelector('.drawer-backdrop')!
+  fireEvent.pointerDown(backdrop)
+  fireEvent.click(backdrop)
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Lounge Rooms' })).toBeNull())
+})
+
+test('on a phone in a room the drawer header has the room name, and Settings at the right for the host only', async () => {
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  mount(<LoungeWidget />, { lounge: inRoom() })
+  open()
+  const sheet = await screen.findByRole('dialog', { name: 'Movie night' })
+  const head = sheet.querySelector<HTMLElement>('.drawer-head')!
+  expect(head.querySelector('button')).toHaveAccessibleName('Close')
+  const settings = within(head.querySelector<HTMLElement>('.drawer-head-end')!).getByRole('button', { name: 'Settings' })
+  expect(sheet.querySelectorAll('[aria-label="Settings"]')).toHaveLength(1) // not also in the body
+  fireEvent.click(settings)
+  await waitFor(() => expect(within(head).getByRole('button', { name: 'Back' })).toBeInTheDocument())
+  expect(screen.getByRole('dialog', { name: 'Room settings' })).toBeInTheDocument()
+  expect(settings.querySelector('svg')?.outerHTML).toBe(renderToStaticMarkup(<SlidersIcon />)) // the shared settings icon
+  cleanup()
+  mount(<LoungeWidget />, { lounge: inRoom({ host: 'u2' }) })
+  open()
+  const other = await screen.findByRole('dialog', { name: 'Movie night' })
+  expect(within(other).queryByRole('button', { name: 'Settings' })).toBeNull()
 })

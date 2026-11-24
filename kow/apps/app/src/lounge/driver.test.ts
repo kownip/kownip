@@ -42,7 +42,7 @@ const room = (o: Partial<Room> = {}): Room => ({
   rev: 3, name: 'r', item_id: 1, file_id: 1, phase: 'paused', position_ms: 10_000, anchor: 0,
   settings: { ...settings }, host: 7, waiting_on: [], ...o,
 })
-const member = (o: Partial<Member> = {}): Member => ({ id: 1, user_id: 7, name: 'a', connected: true, gate: 'normal', stalled: false, own_access: true, ...o })
+const member = (o: Partial<Member> = {}): Member => ({ id: 1, user_id: 7, name: 'a', connected: true, watching: true, gate: 'normal', stalled: false, own_access: true, ...o })
 
 let vid: FakeVideo, sock: FakeSocket, clock: Clock, driver: Driver
 
@@ -838,6 +838,19 @@ describe('Driver frame samples', () => {
     v.paused = false
     for (let i = 0; i < 2; i++) v.frame(500, 10, 500) // too few to outvote three stale samples
     expect(position()).toBeCloseTo(10_000)
+  })
+
+  it('drops frames of the old position that arrive after the driver\'s own seek', () => {
+    const v = playing()
+    welcome(room({ phase: 'playing', anchor: Date.now() - 1, position_ms: 10_000 }))
+    driver.handle({ t: 'members', members: [member()] })
+    for (let i = 0; i < 3; i++) v.frame(500, 10, 500)
+    driver.userSeek(50) // the room's own seek: it clears the samples
+    for (let i = 0; i < 3; i++) v.frame(500, 10, 500) // frames shown before the jump, delivered after it
+    v.dispatchEvent(new Event('seeking'))
+    v.dispatchEvent(new Event('seeked'))
+    for (let i = 0; i < 2; i++) v.frame(500, 50, 500)
+    expect(position()).toBeCloseTo(50_000)
   })
 
   it('keeps the element offset on top of the frame time', () => {

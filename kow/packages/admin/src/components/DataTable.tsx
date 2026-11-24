@@ -6,7 +6,7 @@
    a focusable role="separator" is an ARIA window splitter, and a selectable table row is a standard
    grid affordance; both need keys and focus even though the elements are not natively interactive. */
 
-import { SkeletonBar } from '@kow/shared'
+import { SkeletonBar, usePhoneLayout } from '@kow/shared'
 import {
   useEffect,
   useLayoutEffect,
@@ -126,7 +126,7 @@ export function DataTable<Row, Id extends string = string>({
   onRowLongPress,
   selecting = false,
   plainClickOpens = false,
-  pageSize,
+  pageSize: pageSizeProp,
   pagerExtra,
   page: controlledPage,
   onPageChange,
@@ -137,6 +137,9 @@ export function DataTable<Row, Id extends string = string>({
   rowClassName,
   className,
 }: DataTableProps<Row, Id>) {
+  // A phone shows ten rows a page, unless the page offers its own page-size choice (then that choice holds).
+  const phone = usePhoneLayout()
+  const pageSize = phone && pageSizeProp && !pagerExtra ? Math.min(pageSizeProp, 10) : pageSizeProp
   const [sort, setSort] = useState<{ id: Id; dir: SortDir } | undefined>(() => initialSort)
   // The starting order is not a choice the user made, so it gets no arrow. `chosenSort` records the
   // column someone clicked; a fallback sort after hiding that column stays arrowless.

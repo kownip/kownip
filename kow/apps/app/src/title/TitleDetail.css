@@ -101,7 +101,7 @@
 .hm.td::after { content: ''; position: absolute; z-index: -1; inset: 0 0 auto 0; pointer-events: none; height: calc(var(--header-h) + var(--gap) * 2 + clamp(572px, 70.4vh, 792px) + var(--pad) * 2 + 320px); background: linear-gradient(180deg, transparent var(--header-h), #000 calc(var(--header-h) + var(--gap)), #000 80%, transparent); }
 /* Two rest positions for a series: the hero at the very top, and the season chips just under the bar.
    The section is at least a screen tall, so a short season can still scroll the chips up to the bar. */
-html:has(.td:not([data-hero-collapsed]) .td-list) { scroll-snap-type: y mandatory; }
+html:has(.td:not([data-hero-collapsed]):not(.td--phone) .td-list) { scroll-snap-type: y mandatory; }
 .td-snap { position: absolute; top: 0; left: 0; width: 1px; height: 1px; scroll-snap-align: start; pointer-events: none; }
 .td-list { min-height: calc(100dvh - var(--header-h) - var(--gap) * 2 - var(--pad)); }
 .td-lhead { scroll-snap-align: start; scroll-margin-top: calc(var(--header-h) + var(--gap) * 2 + 14px); }
@@ -357,3 +357,76 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 /* Keep the glass menu's floating shadow without an inner highlight. */
 .menu.td-series-language-menu[data-material="menu"] { box-shadow: var(--mat-menu-shadow); }
 :root[data-sheen] .menu.td-series-language-menu::after { display: none; }
+
+/* ---- phone (760px and below): no hero. One page that scrolls: the header, the season chips, the episodes, then the
+   rest. The phone chrome's top bar and tab strip frame it (HomePage.css pads the page for them). ---- */
+@media (max-width: 760px) {
+  html:has(.td--phone) { scroll-snap-type: none; }
+  .hm.td.td--phone { --td-inset: 0px; --td-row-inset: 0px; }
+  .hm.td.td--phone::after { display: none; }
+  .td--phone .td-list { min-height: 0; }
+  .td--phone .td-lhead { scroll-snap-align: none; }
+
+  /* The header: the backdrop across the top (about half the screen, under the top bar), blending into the ground, with
+     the clear art centred near its foot; then the centred facts, genres and actions, then the overview. The backdrop
+     lags and dims on scroll (--bd-y, --bd-o from phone/backdropScroll.ts), as Home's hero does. */
+  .td-ph { position: relative; display: grid; gap: 12px; margin: calc(-1 * (var(--phone-bar-h) + env(safe-area-inset-top, 0px) + 8px)) calc(-1 * var(--gap)) 20px; }
+  .td-ph-top { position: relative; display: grid; align-items: end; justify-items: center; height: 48svh; min-height: 300px; overflow: clip; }
+  .td-ph-back { position: absolute; inset: 0; background-size: cover !important; background-position: center top !important; transform: translate3d(0, var(--bd-y, 0px), 0); opacity: var(--bd-o, 1); }
+  /* Run by the browser in step with the scroll where it can (phone/backdropScroll.css); the script is the fallback. */
+  .td-ph-back { --bd-h: max(300px, 48svh); }
+  @supports (animation-timeline: scroll()) {
+    .td-ph-back { will-change: transform, opacity; animation: bd-lag linear both, bd-dim linear both; animation-timeline: scroll(nearest), scroll(nearest); animation-range: 0 var(--bd-h), 0 calc(var(--bd-h) / 2); }
+  }
+  .td-ph-shade { position: absolute; inset: 0; background: linear-gradient(180deg, color-mix(in srgb, var(--ground) 50%, transparent) 0%, transparent 22%, transparent 45%, color-mix(in srgb, var(--ground) 60%, transparent) 72%, var(--ground) 100%); }
+  .td-ph-title { position: relative; display: grid; place-items: end center; width: min(70vw, 440px); max-height: 90px; margin: 0 0 8px; overflow: hidden; font-size: var(--fs-title); line-height: 1.1; font-weight: 700; text-align: center; overflow-wrap: anywhere; }
+  .td-ph-title img { display: block; max-width: 100%; max-height: 90px; object-fit: contain; }
+  .td-ph-body { display: grid; gap: 4px; padding: 0 var(--gap); text-align: center; }
+  .td-ph-facts { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+  .td-ph-genres { margin: 0; overflow: hidden; color: var(--faint); font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis; }
+  /* The Play row and the labelled icon row (LabelledActions.css) set their own spacing. */
+  .td-ph-acts { display: grid; justify-items: stretch; }
+  .td-ph-lede { display: block; width: 100%; padding: 0; border: 0; background: none; color: var(--meta); font: inherit; font-size: var(--fs-sm); line-height: 1.45; text-align: left; cursor: pointer; }
+  .td-ph-lede span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
+  .td-ph-lede[data-open] span { display: block; }
+  .td-ph-lede:focus-visible { outline: 2px solid var(--text); outline-offset: 4px; border-radius: var(--radius-item); }
+
+  /* The season chips: small pills in one row that scrolls sideways, right above the episodes. Not sticky. */
+  .td--phone .td-lhead { flex-direction: column; align-items: stretch; gap: 6px; margin-bottom: 4px; }
+  /* Block padding keeps the chosen chip and the focus ring clear of the scroller's clipping edges. */
+  .td--phone .td-chips { flex: none; gap: 6px; margin: -6px calc(-1 * var(--gap)) 0; padding: 6px var(--gap) 8px; }
+  .td--phone .td-chip { height: 32px; padding: 0 14px; font-size: var(--fs-sm); }
+  .td--phone .td-count { font-size: var(--fs-xs); }
+  /* The episodes are part of the page: no inner scroller, no faded edges. */
+  .td--phone .td-scroll { max-height: none; padding: 0; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+  .td--phone .td-sec h2 { margin-left: 0; }
+  .td--phone .td-sec .hm-row { padding-left: var(--gap); scroll-padding-left: var(--gap); }
+
+  /* An episode row: the still on the left, the title, date and two lines of overview on the right; hairlines between. */
+  .td-pep + .td-pep { border-top: 1px solid var(--surface-line); }
+  .td-pep-btn { display: grid; grid-template-columns: 32% minmax(0, 1fr); gap: 10px; align-items: start; width: 100%; padding: 8px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color var(--dur-fast) var(--ease-soft); }
+  .td-pep-btn:active { background: var(--active); }
+  .td-pep-btn:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: var(--radius-item); }
+  .td-pep-th { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-item); background-size: cover !important; background-position: center !important; }
+  .td-pep.is-watched .td-pep-th { opacity: 0.6; }
+  .td-pep-badge { position: absolute; top: 4px; left: 4px; z-index: 1; padding: 0 5px; border-radius: var(--radius-control); background: var(--scrim); color: var(--text); font-size: var(--fs-2xs); font-weight: 700; line-height: 14px; }
+  .td-pep-done { position: absolute; top: 4px; right: 4px; z-index: 1; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); color: var(--ground); }
+  .td-pep-done svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .td-pep-txt { display: grid; gap: 1px; min-width: 0; align-content: start; }
+  .td-pep-txt b { overflow: hidden; font-size: var(--fs-sm); font-weight: 600; line-height: 1.25; white-space: nowrap; text-overflow: ellipsis; }
+  .td-pep-date { color: var(--muted); font-size: var(--fs-2xs); font-weight: 600; line-height: 1.25; }
+  .td-pep-d { display: -webkit-box; overflow: hidden; color: var(--muted); font-size: var(--fs-xs); line-height: 1.25; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .td-pep.is-missing { opacity: 0.5; }
+  .td-pep.is-missing .td-pep-th { filter: grayscale(1); }
+}
+@media (max-width: 760px) and (prefers-reduced-motion: reduce) { .td-pep-btn { transition: none; } }
+
+/* The episode sheet (EpisodeSheet, a bottom Drawer). */
+.td-sheet .td-sheet-still { position: relative; aspect-ratio: 16 / 9; margin: 0 calc(-1 * var(--gap)) 10px; overflow: hidden; background-size: cover !important; background-position: center !important; border-radius: 0; }
+.td-sheet-title { display: -webkit-box; margin: 0 0 2px; overflow: hidden; font-size: var(--fs-lg); line-height: 1.25; font-weight: 600; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.td-sheet-meta { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+.td-sheet-d { display: block; width: 100%; margin: 0; padding: 0; border: 0; background: none; color: var(--meta); font: inherit; font-size: var(--fs-sm); line-height: 1.45; text-align: left; cursor: pointer; }
+.td-sheet-d span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }
+.td-sheet-d[data-open] span { display: block; }
+.td-sheet-d:focus-visible { outline: 2px solid var(--text); outline-offset: 4px; border-radius: var(--radius-item); }
+/* Round actions: Watched, Subtitles, More; one look (the disc), one component. */

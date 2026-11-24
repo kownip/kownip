@@ -12,6 +12,11 @@
 .hm-bar--bare { padding-left: 0; }
 .hm-brand { justify-self: start; display: inline-flex; align-items: center; gap: 10px; color: var(--muted); }
 .hm-brand svg { height: 28px; width: auto; }
+.hm-brand .brand-mark { display: none; }
+@media (max-width: 480px) {
+  .hm-brand .brand-name { display: none; }
+  .hm-brand .brand-mark { display: block; }
+}
 .hm-nav-wrap { display: contents; }
 /* The page fades to the ground as it scrolls up under the bar, so content never meets the bar's edge hard. */
 .hm::before { content: ''; position: fixed; inset: 0 0 auto 0; z-index: 10; height: calc(var(--header-h) + var(--gap) * 2); background: linear-gradient(180deg, var(--ground) 45%, transparent); pointer-events: none; }
@@ -351,3 +356,58 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 @media (prefers-reduced-motion: reduce) {
   .hm-scope-pulse:focus-visible, .td-pick.hm-scope-pulse:focus-visible::after, .hero.hm-scope-pulse:has(> .hero-stop:focus-visible) { animation: none; }
 }
+
+/* ---- phone (760px and below): the phone chrome replaces the bar; the hero follows the kownip iOS app ---- */
+.hm-pages { display: none; }
+@media (max-width: 760px) {
+  /* The phone chrome's top bar floats over the page: leave room for it, and room for the tab strip at the foot. */
+  .hm:not(.hm--embedded) { padding-top: calc(var(--phone-bar-h) + env(safe-area-inset-top, 0px) + 8px); padding-bottom: calc(var(--phone-tabs-h) + env(safe-area-inset-bottom, 0px) + 24px); }
+  .hm:not(.hm--embedded)::before { height: env(safe-area-inset-top, 0px); }
+
+  /* The hero runs to the screen's top and side edges, under the top bar. Its height is the smaller of 66% of the screen
+     and 1.6 times its width. Its backdrop runs 40% of that further down, behind the first shelf, and fades into the
+     ground; clip-path cuts it at the sides only, so the neighbouring pages stay out of view. */
+  .hm:not(.hm--embedded) .hm-main > .hero,
+  .hm:not(.hm--embedded) .hm-main > [aria-busy] > .hero {
+    --hero-h: min(66svh, 160vw);
+    --hero-ext: calc(var(--hero-h) * 0.4);
+    height: var(--hero-h); min-height: 0;
+    margin: calc(-1 * (var(--phone-bar-h) + env(safe-area-inset-top, 0px) + 8px)) calc(-1 * var(--gap)) 8px;
+    border-radius: 0; box-shadow: none; background: none; overflow-x: clip; overflow-y: visible; clip-path: inset(0 0 calc(-1 * var(--hero-ext)) 0);
+    -webkit-user-select: none; user-select: none;
+  }
+  .hm:not(.hm--embedded) .hm-main .hero::before, .hm:not(.hm--embedded) .hm-main .hero::after { display: none; }
+  .hm:not(.hm--embedded) .hm-main > .hero ~ .hm-shelf { position: relative; z-index: 1; }
+  .hm:not(.hm--embedded) .hm-main .hero .hero-fill { bottom: calc(-1 * var(--hero-ext)); }
+  .hm:not(.hm--embedded) .hm-main .hero .hero-carousel-neighbor { overflow: visible; }
+  .hm:not(.hm--embedded) .hm-main .hero :is(.hero-blur, .hero-wide-blur, .hero-deep, .hero-outgoing, .hero-safari-layer) { display: none; }
+  /* The backdrop covers the page's width and its extension, centred, instead of sitting at the right of a wide box. */
+  .hm:not(.hm--embedded) .hm-main .hero .hero-picture { inset: 0; width: auto; height: auto; aspect-ratio: auto; background-size: cover !important; background-position: center top !important; -webkit-mask-image: none; mask-image: none; }
+  /* Dark at the top for the status bar and the top bar, clear in the middle, then darker for the text, and down into the
+     ground under the first shelf (the hero ends at 71% of the backdrop's height). */
+  /* The backdrop blends into the ground with no edge: a soft dark band at the top for the status bar and the top bar,
+     then clear, then a long fade to the ground over the lower 45% (the extension behind the first shelf ends in it). */
+  .hm:not(.hm--embedded) .hm-main .hero .hero-scrim { background: linear-gradient(180deg, color-mix(in srgb, var(--ground) 50%, transparent) 0%, transparent 14%, transparent 40%, color-mix(in srgb, var(--ground) 35%, transparent) 55%, color-mix(in srgb, var(--ground) 70%, transparent) 72%, color-mix(in srgb, var(--ground) 92%, transparent) 88%, var(--ground) 100%); }
+  /* The scroll effect (phone/backdropScroll.ts): only the backdrop layer moves (it lags) and dims. */
+  .hm:not(.hm--embedded) .hm-main > .hero > .hero-fill { transform: translate3d(0, var(--bd-y, 0px), 0); opacity: var(--bd-o, 1); }
+  /* Run by the browser in step with the scroll where it can (phone/backdropScroll.css); the script is the fallback. */
+  .hm:not(.hm--embedded) .hm-main > .hero > .hero-fill { --bd-h: min(66svh, 160vw); }
+  @supports (animation-timeline: scroll()) {
+    .hm:not(.hm--embedded) .hm-main > .hero > .hero-fill { will-change: transform, opacity; animation: bd-lag linear both, bd-dim linear both; animation-timeline: scroll(nearest), scroll(nearest); animation-range: 0 var(--bd-h), 0 calc(var(--bd-h) / 2); }
+  }
+  .hm:not(.hm--embedded) .hm-main .hero .hero-sliding { animation: none; }
+  /* Pages change by swiping, not by arrows. */
+  .hm:not(.hm--embedded) .hm-main .hero-next { display: none; }
+
+  /* The page indicator: one short bar per page, the current one longer and lit. */
+  .hm-pages { display: flex; align-items: center; gap: 4px; height: 20px; margin-top: 4px; }
+  .hm-pages i { flex: 0 1 14px; min-width: 4px; height: 3px; border-radius: var(--radius-control); background: var(--glass-line); transition: flex-basis var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-soft); }
+  .hm-pages i[data-on] { flex-basis: 24px; background: var(--accent); }
+
+  /* Poster rows: swipe to scroll, snapping to a card; a tap opens the title. The play disc is not shown, so the whole
+     card is the tap target. */
+  .hm-row { scroll-snap-type: x mandatory; overscroll-behavior-x: contain; }
+  .hm-row > * { scroll-snap-align: start; }
+  .hm-disc-box { display: none; }
+}
+@media (max-width: 760px) and (prefers-reduced-motion: reduce) { .hm-pages i { transition: none; } }

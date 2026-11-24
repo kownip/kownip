@@ -20,7 +20,8 @@ export function ManifestSubtitles({ video, url, wireless = false }: { video: Ref
   const [text, setText] = useState('')
   useEffect(() => {
     const el = video.current
-    // On an AirPlay screen the stream's own subtitle track shows instead (see `useWirelessSubtitles`); leave the tracks alone.
+    // On an AirPlay screen and in Safari's own full-screen player the stream's subtitle track shows instead (see
+    // `useStreamSubtitles`); leave the tracks alone.
     if (!el || wireless) return
     const tracks = el.textTracks
     let selected: TextTrack | undefined

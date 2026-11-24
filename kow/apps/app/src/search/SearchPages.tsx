@@ -2,13 +2,14 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ApiError, ErrorPanel, describeError, Panel, PosterGrid, SearchIcon, Segmented, ViewCardsIcon, ViewListIcon, getConfig,
+  ApiError, Drawer, ErrorPanel, SlidersIcon, describeError, Panel, PosterGrid, SearchIcon, Segmented, ViewCardsIcon, ViewListIcon, getConfig,
   getTitleMetadata, posterSrc, rememberSearch, searchCatalog, searchHitPath, searchOnline, useStored,
   type SearchHit, type SearchKind,
 } from '@kow/shared'
 import { useLibraries } from '../home/useHomeRows'
 import { AppShell } from '../AppShell'
 import { RequestBox } from './RequestBox'
+import { PHONE_QUERY, usePhoneLayout } from '../phone/PhoneChrome'
 import './SearchPages.css'
 
 /** The pages search opens: online results and a discovery title, in the client's browse frame (the left side rail). */
@@ -94,9 +95,13 @@ export function SearchPage() {
   const libraryId = params.get('library') ?? ''
   const year = Number(params.get('year')) || undefined
   const [draft, setDraft] = useState(q)
-  const [advanced, setAdvanced] = useState(kinds.length > 0 || !!libraryId || !!year)
+  // Open at the start when a filter is set, but not on a phone, where Advanced is a sheet the gear opens.
+  const [advanced, setAdvanced] = useState(() => (kinds.length > 0 || !!libraryId || !!year) && !window.matchMedia?.(PHONE_QUERY).matches)
   const [storedView, setView] = useStored<ResultView>('kow.search.view', 'list')
-  const view: ResultView = storedView === 'cards' ? 'cards' : 'list'
+  // A phone always shows the list; the saved choice stays for a wider screen.
+  const phone = usePhoneLayout()
+  const view: ResultView = !phone && storedView === 'cards' ? 'cards' : 'list'
+  const filtered = kinds.length > 0 || !!libraryId || !!year
   const patch = (changes: Record<string, string | undefined>) => {
     const next = new URLSearchParams(params)
     for (const [k, v] of Object.entries(changes)) { if (v) next.set(k, v); else next.delete(k) }
@@ -146,47 +151,53 @@ export function SearchPage() {
   const titles = (items: SearchHit[], label: string) => view === 'cards'
     ? <PosterGrid label={label} items={items.map((h) => ({ id: `${h.kind}:${h.id}`, title: h.title, detail: h.subtitle, posterUrl: h.poster_url, href: searchHitPath(h) }))} />
     : list(items)
+  const filters = (
+    <div className="sr-adv" id="sr-advanced">
+      <fieldset className="sr-group">
+        <legend>Type</legend>
+        {KINDS.map((k) => {
+          return (
+            <label key={k.id} className="sr-check">
+              <input type="checkbox" checked={kinds.includes(k.id)} onChange={() => toggleKind(k.id)} />{k.label}
+            </label>
+          )
+        })}
+        <span className="sr-hint">None ticked searches every type.</span>
+      </fieldset>
+      <label className="sr-group">
+        <span className="sr-legend">Library</span>
+        <select value={libraryId} onChange={(e) => patch({ library: e.target.value || undefined })}>
+          <option value="">All libraries</option>
+          {libraries.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+        </select>
+      </label>
+      <label className="sr-group">
+        <span className="sr-legend">Year</span>
+        <input type="number" inputMode="numeric" min={1870} max={2100} placeholder="Any" value={year ?? ''} onChange={(e) => patch({ year: e.target.value || undefined })} />
+        <span className="sr-hint">Online results only.</span>
+      </label>
+    </div>
+  )
   return (
     <Frame title="Search">
       <div className="sr-bar sr-wide">
         <form className="sr-form" role="search" onSubmit={submit}>
           <label className="sr-field"><SearchIcon /><input type="search" aria-label="Search" placeholder="Title, library or setting" value={draft} onChange={(e) => setDraft(e.target.value)} /></label>
           <button type="submit" className="btn primary">Search</button>
-          <button type="button" className="btn" aria-expanded={advanced} aria-controls="sr-advanced" onClick={() => setAdvanced((v) => !v)}>Advanced</button>
+          {!phone && <button type="button" className="btn" aria-expanded={advanced} aria-controls="sr-advanced" onClick={() => setAdvanced((v) => !v)}>Advanced</button>}
         </form>
-        <div className="sr-views">
-          <Segmented label="Show results as" options={VIEWS} labels={VIEW_LABELS} icons={VIEW_ICONS} value={view} onChange={(v) => setView(v as ResultView)} />
-        </div>
-      </div>
-      {advanced && (
-        <Panel title="Advanced search">
-          <div className="sr-adv" id="sr-advanced">
-            <fieldset className="sr-group">
-              <legend>Type</legend>
-              {KINDS.map((k) => {
-                return (
-                  <label key={k.id} className="sr-check">
-                    <input type="checkbox" checked={kinds.includes(k.id)} onChange={() => toggleKind(k.id)} />{k.label}
-                  </label>
-                )
-              })}
-              <span className="sr-hint">None ticked searches every type.</span>
-            </fieldset>
-            <label className="sr-group">
-              <span className="sr-legend">Library</span>
-              <select value={libraryId} onChange={(e) => patch({ library: e.target.value || undefined })}>
-                <option value="">All libraries</option>
-                {libraries.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-              </select>
-            </label>
-            <label className="sr-group">
-              <span className="sr-legend">Year</span>
-              <input type="number" inputMode="numeric" min={1870} max={2100} placeholder="Any" value={year ?? ''} onChange={(e) => patch({ year: e.target.value || undefined })} />
-              <span className="sr-hint">Online results only.</span>
-            </label>
+        {phone ? (
+          <button type="button" className="icon-btn sr-gear" data-material="control" aria-label="Advanced search" aria-haspopup="dialog" onClick={() => setAdvanced(true)}>
+            <SlidersIcon />{filtered && <i className="sr-gear-dot" aria-hidden="true" />}
+          </button>
+        ) : (
+          <div className="sr-views">
+            <Segmented label="Show results as" options={VIEWS} labels={VIEW_LABELS} icons={VIEW_ICONS} value={view} onChange={(v) => setView(v as ResultView)} />
           </div>
-        </Panel>
-      )}
+        )}
+      </div>
+      {advanced && !phone && <Panel title="Advanced search">{filters}</Panel>}
+      {advanced && phone && <Drawer variant="bottom" title="Advanced search" onClose={() => setAdvanced(false)} className="sr-adv-sheet">{filters}</Drawer>}
       {!q && <p className="sr-hint">Type a title, library or setting. Open Advanced to narrow your search.</p>}
       {q && owned.isFetching && !owned.isFetchingNextPage && <p className="sr-hint" aria-live="polite">Searching for “{q}”…</p>}
       {q && owned.isError && <ErrorPanel error={owned.error} title="Couldn't search" onRetry={() => void owned.refetch()} />}

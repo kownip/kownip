@@ -14,7 +14,7 @@ import {
   downloadText,
   getConfig,
   tabPanelId,
-  useErrorToast,
+  useErrorToast, EmptyState
 } from '@kow/shared'
 import { EMPTY_FILTER, useLogFile, useLogFiles, useLogStatus, useLogs, type LogFilter, type LogRow } from '../api/diagnostics'
 import { usePatchSettings } from '../api/hooks'
@@ -26,6 +26,7 @@ import { bytes, levelLabel, rowTime, statusLines } from './logsModel'
 import '../components/ListPage.css'
 import './pages.css'
 import './Logs.css'
+import { PageLead } from '../components/PageLead'
 
 const TABS = [
   { id: 'log', label: 'Log' },
@@ -54,9 +55,10 @@ export function Logs() {
   return (
     <div className="list-page page-head logs-page">
       <div className="title-row"><h1>Logs</h1></div>
+      <PageLead id="logs" className="logs-lead" />
       <LogStatusPanel />
       <div className="logs-tabbar">
-        <Tabs
+        <Tabs phoneMenu
           label="Log views"
           tabs={TABS}
           value={tab}
@@ -267,7 +269,7 @@ function LogView() {
       {logs.query.isError && !logs.query.data ? (
         <ErrorPanel error={logs.query.error} title="Couldn't load the log" onRetry={() => void logs.query.refetch()} />
       ) : !logs.query.isPending && rows.length === 0 ? (
-        <div className="empty"><span>{filtered ? 'No log rows match these filters.' : 'The log is empty.'}</span></div>
+        <EmptyState className="empty">{filtered ? 'No log rows match these filters.' : 'The log is empty.'}</EmptyState>
       ) : (
         <>
           <DataTable
@@ -335,7 +337,7 @@ function FilesView() {
   const files = filesQ.data?.items ?? []
   if (filesQ.isError) return <ErrorPanel error={filesQ.error} title="Couldn't list the log files" onRetry={() => void filesQ.refetch()} />
   if (filesQ.isPending) return <p className="live-none" role="status">Loading the log files…</p>
-  if (files.length === 0) return <div className="empty"><span>No log files. The server writes them only when its log folder can be written.</span></div>
+  if (files.length === 0) return <EmptyState className="empty">No log files. The server writes them only when its log folder can be written.</EmptyState>
   return (
     <>
       <ul className="logs-files">

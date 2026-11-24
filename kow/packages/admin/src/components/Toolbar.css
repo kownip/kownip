@@ -151,4 +151,6 @@
 }
 }
 
-@keyframes tools-float { from { opacity: 0; } to { opacity: 1; } }
+@keyframes tools-float { from { opacity: 0; } to { opacity: 1; } /* Phone (760px and below): no page arrows at the top; the pager under the table is the only one. */
+@media (max-width: 760px) { .toolbar .lead-pager { display: none; } }
+}

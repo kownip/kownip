@@ -14,7 +14,7 @@ Spring, Overshoot families), stored as tokens in `packages/shared/src/tokens/kow
    disables all transitions and animations globally; don't undo that.
 4. **Animate `transform`, `translate`, `scale`, `opacity` and colours.** Not `width`, `height`,
    `top`, `left`, except where a component already does (grid columns in `AppShell`, pill width in
-   `Tabs`; the Home search panel eases its width, result height and poster size through registered custom properties).
+   `Tabs` and the Lounge header pill; the Home search panel eases its width, result height and poster size through registered custom properties).
 5. Motion marks change: something arriving, leaving, moving or being toggled. Nothing animates at
    rest. Hover must not restyle, only expand (see `Magnifier`).
 

@@ -23,6 +23,9 @@ export default defineConfig({
   use: { trace: 'retain-on-failure', screenshot: 'only-on-failure' },
   projects: [
     { name: 'chromium', use: { browserName: 'chromium', channel } },
+    // Safari's engine, for the phone layout's motion and scroll lock (phone-webkit.spec.ts). Install it with
+    // `npx playwright install webkit`.
+    { name: 'webkit', use: { browserName: 'webkit' }, testMatch: /phone-webkit\.spec\.ts/ },
     { name: 'firefox', use: { browserName: 'firefox' }, testMatch: /(sync|control)\.spec\.ts/ },
   ],
 })

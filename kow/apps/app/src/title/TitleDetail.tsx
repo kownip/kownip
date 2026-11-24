@@ -3,7 +3,7 @@ import { useTitleSnap } from './useTitleSnap'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AddIcon, BackIcon, CheckIcon, ChevronIcon, DisclosureChevronIcon, DotsIcon, Hero, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroTitle, HeroMenu, HeroSelector, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, SkeletonBar, SubtitlesIcon,
+  AddIcon, AudioIcon, BackIcon, CheckIcon, ChevronIcon, DisclosureChevronIcon, DotsIcon, Drawer, Hero, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroTitle, HeroMenu, HeroSelector, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, SkeletonBar, SubtitlesIcon,
   getConfig, isKeyboardInput, mockMessage, posterSrc, request, useErrorToast, useToast, type components, type MenuEntry,
   useOriginName,
 } from '@kow/shared'
@@ -11,14 +11,17 @@ import { TopBar } from '../home/HomePage'
 import { useHomeScopes } from '../home/homeScopes'
 import { ChromeProvider } from '../home/chrome'
 import { tokensChrome } from '../home/TokensChrome'
-import { usePlay } from '../player/context'
+import { SetItemAnswers, useRoomPlay } from '../lounge/roomPlay'
 import { TITLE_ART, arrivedByCard, closeTitle, toggleTitleHero } from './transition'
+import { useInTitleSheet } from './TitleSheet'
+import { ActionRow, LabelledAction, LabelledMenu, PlayRow, PlaySide } from './LabelledActions'
 import { loadContinue, loadEpisode, loadLibrary, loadMore, loadSeriesEpisodes, loadSeriesProgress } from './api'
 import { DemoError, isDemo } from './demo'
-import { TitleLoungeAction } from '../lounge/TitleLounge'
 import { clock, isPartial, loadProgress, loadSubtitle, saveSubtitle, resumeAt, setWatched, type Progress, type SubtitlePick } from './playback'
 import { audioChoices, needsTranscode, specLine, subtitleChoices, videoLabel, type SubtitleChoice } from './specs'
 import { SeriesLanguages } from './SeriesLanguages'
+import { usePhoneLayout } from '../phone/PhoneChrome'
+import { useBackdropScroll } from '../phone/backdropScroll'
 import './TitleDetail.css'
 
 type Movie = components['schemas']['Movie']
@@ -68,7 +71,7 @@ const mainFile = (files: VideoFile[] | undefined) => files?.find((f) => f.playab
 
 /** Playing is the player's: it opens the player page, or swaps the stream when one is already in the corner. */
 function usePlayer(movieId?: string) {
-  const start = usePlay()
+  const start = useRoomPlay()
   const [burn, setBurn] = useState<number>()
   const [subtitlePick, setSubtitlePick] = useState<SubtitlePick>()
   const selectSubtitle = (n: number | undefined, choices: SubtitleChoice[]) => {
@@ -143,11 +146,14 @@ function PlayBtn({ label, progress, onClick }: { label: string; progress?: Progr
   )
 }
 
+/** The subtitle choices as menu rows: Off, then each track, the current one checked. */
+const subtitleItems = (choices: SubtitleChoice[], current: number | undefined, onPick: (n: number | undefined) => void): MenuEntry[] => [
+  { label: 'Off', checked: current === undefined, onSelect: () => onPick(undefined) },
+  ...choices.map((c) => ({ label: c.label, checked: current === c.number, onSelect: () => onPick(c.number) })),
+]
+
 function SubtitleMenu({ choices, current, onPick }: { choices: SubtitleChoice[]; current?: number; onPick: (n: number | undefined) => void }) {
-  const items: MenuEntry[] = [
-    { label: 'Off', checked: current === undefined, onSelect: () => onPick(undefined) },
-    ...choices.map((c) => ({ label: c.label, checked: current === c.number, onSelect: () => onPick(c.number) })),
-  ]
+  const items = subtitleItems(choices, current, onPick)
   const active = choices.find((c) => c.number === current)
   return (
     <Menu label="Subtitles" selection="single" items={items} triggerClassName="td-ibtn td-subs quiet" triggerMaterial="control" triggerLabel={`Subtitles: ${active?.label ?? 'Off'}`}>
@@ -173,6 +179,32 @@ function MovieSelectors({ movie, fileId, onFile, audio, onAudio, subtitle, onSub
       {audios.length > 0 && <HeroSelector name="Audio" value={activeAudio?.short ?? ''} items={audios.map((a) => ({ label: a.label, checked: a.language === activeAudio?.language, onSelect: () => onAudio(a.language) }))} />}
       {subs.length > 0 && <HeroSelector name="Subtitles" value={activeSub?.label ?? 'Off'} items={[{ label: 'Off', checked: !activeSub, onSelect: () => onSubtitle(undefined, subs) }, ...subs.map((s) => ({ label: s.label, checked: s.number === subtitle, onSelect: () => onSubtitle(s.number, subs) }))]} />}
     </div>
+  )
+}
+
+/** A movie's choices as labelled phone actions: Subtitles and Audio (when there is more than one), and More, which also
+    lists the video files when there are several. */
+function MovieMenus({ movie, fileId, onFile, audio, onAudio, subtitle, onSubtitle, more }: {
+  movie: Movie; fileId?: string; onFile: (id: string | undefined) => void; audio?: string; onAudio: (l: string | undefined) => void
+  subtitle?: number; onSubtitle: (n: number | undefined, choices: SubtitleChoice[]) => void; more: MenuEntry[]
+}) {
+  const files = movie.files
+  const file = files.find((f) => f.id === fileId) ?? mainFile(movie.files)
+  const audios = audioChoices(file)
+  const subs = subtitleChoices(file)
+  const activeAudio = audios.find((a) => a.language === audio) ?? audios.find((a) => a.language === file?.tracks.find((t) => t.type === 'audio' && t.default)?.language) ?? audios[0]
+  const activeSub = subs.find((s) => s.number === subtitle)
+  const video: MenuEntry[] = files.length > 1
+    ? [{ group: 'Video' }, ...files.map((f) => ({ label: [videoLabel(f), f.edition].filter(Boolean).join(' · '), checked: f.id === file?.id, onSelect: () => { onFile(f.id); onAudio(undefined); onSubtitle(undefined, subs) } })), 'separator' as const]
+    : []
+  return (
+    <>
+      {subs.length > 0 && <LabelledMenu label="Subtitles" selection="single" triggerLabel={`Subtitles: ${activeSub?.label ?? 'Off'}`} icon={<SubtitlesIcon />}
+        items={[{ label: 'Off', checked: !activeSub, onSelect: () => onSubtitle(undefined, subs) }, ...subs.map((s) => ({ label: s.label, checked: s.number === subtitle, onSelect: () => onSubtitle(s.number, subs) }))]} />}
+      {audios.length > 1 && <LabelledMenu label="Audio" selection="single" triggerLabel={`Audio: ${activeAudio?.label ?? ''}`} icon={<AudioIcon />}
+        items={audios.map((a) => ({ label: a.label, checked: a.language === activeAudio?.language, onSelect: () => onAudio(a.language) }))} />}
+      <LabelledMenu label="More" menuLabel="More actions" items={[...video, ...more]} icon={<DotsIcon />} />
+    </>
   )
 }
 
@@ -207,6 +239,36 @@ function FileInfo({ episodeId, files, label, onClose }: { episodeId: string; fil
 
 const ANIMATES_TO_CONTENT_HEIGHT = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('height', 'calc-size(auto, size)')
 
+/** An episode's saved subtitle choice and the way to change it (saved on moss per item). Asked only while `on`. */
+function useEpisodeSubtitle(ep: OwnedEpisode, on: boolean) {
+  const toast = useToast()
+  const client = useQueryClient()
+  const file = mainFile(ep.files)
+  const saved = useQuery({ queryKey: ['item-subtitle', ep.id], queryFn: () => loadSubtitle(ep.id), enabled: on, retry: false })
+  const savedPick = saved.data && ('off' in saved.data.pick || saved.data.fileId === file?.id) ? saved.data.pick : undefined
+  const subtitle = savedPick && ('track' in savedPick ? savedPick.track : 'burn' in savedPick ? savedPick.burn : undefined)
+  const selectSubtitle = (n: number | undefined) => {
+    const choice = subtitleChoices(file).find((c) => c.number === n)
+    const pick: SubtitlePick = n === undefined ? { off: true } : choice?.picture ? { burn: n } : { track: n }
+    void client.cancelQueries({ queryKey: ['item-subtitle', ep.id] })
+    client.setQueryData(['item-subtitle', ep.id], { pick, fileId: file?.id })
+    void saveSubtitle(ep.id, pick, file?.id).catch(() => toast("Couldn't save subtitle choice"))
+  }
+  return { choices: subtitleChoices(file), subtitle, selectSubtitle }
+}
+
+/** The episode's "…" menu on a wide screen, which the phone's episode sheet also lists in full: Play from beginning,
+    Mark watched or unwatched, File info and Download. */
+export function episodeMenu({ watched, playFromStart, toggleWatched, onInfo, download }: { watched: boolean; playFromStart: () => void; toggleWatched: () => void; onInfo: () => void; download: () => void }): MenuEntry[] {
+  return [
+    { label: 'Play from beginning', icon: <RefreshIcon />, onSelect: playFromStart },
+    { label: watched ? 'Mark unwatched' : 'Mark watched', icon: <CheckIcon />, onSelect: toggleWatched },
+    'separator',
+    { label: 'File info…', icon: <InfoIcon />, onSelect: onInfo },
+    { label: 'Download', icon: <DownloadIcon />, onSelect: download },
+  ]
+}
+
 function EpisodeRow({ ep, progress, eyebrow, selected, descriptionOpen, onToggleDescription, onSelect, onFocus, play, onInfo, rememberReturn }: {
   ep: OwnedEpisode; progress: Progress | null | undefined; /** The series and the episode's place in it, for the player's loading screen. */ eyebrow: string; selected: boolean; onSelect: (ev: { currentTarget: Element }) => void; play: Play
   descriptionOpen: boolean; onToggleDescription: () => void
@@ -222,17 +284,7 @@ function EpisodeRow({ ep, progress, eyebrow, selected, descriptionOpen, onToggle
   }
   const toggleWatched = useWatchedToggle()
   const file = mainFile(ep.files)
-  const client = useQueryClient()
-  const saved = useQuery({ queryKey: ['item-subtitle', ep.id], queryFn: () => loadSubtitle(ep.id), enabled: selected, retry: false })
-  const savedPick = saved.data && ('off' in saved.data.pick || saved.data.fileId === file?.id) ? saved.data.pick : undefined
-  const subtitle = savedPick && ('track' in savedPick ? savedPick.track : 'burn' in savedPick ? savedPick.burn : undefined)
-  const selectSubtitle = (n: number | undefined) => {
-    const choice = subtitleChoices(file).find((c) => c.number === n)
-    const pick: SubtitlePick = n === undefined ? { off: true } : choice?.picture ? { burn: n } : { track: n }
-    void client.cancelQueries({ queryKey: ['item-subtitle', ep.id] })
-    client.setQueryData(['item-subtitle', ep.id], { pick, fileId: file?.id })
-    void saveSubtitle(ep.id, pick, file?.id).catch(() => toast("Couldn't save subtitle choice"))
-  }
+  const { subtitle, selectSubtitle } = useEpisodeSubtitle(ep, selected)
   const label = ep.title || `episode ${ep.number}`
   // The player names an episode by its title (its number when it has none), under the series and the place in it.
   const playEp = (from: number) => play(ep.id, from, ep.title || `Episode ${ep.number}`, eyebrow)
@@ -241,13 +293,7 @@ function EpisodeRow({ ep, progress, eyebrow, selected, descriptionOpen, onToggle
   const durationMs = (ep.runtime_s ?? 0) * 1000
   const from = resumeAt(progress ?? null)
   const thumb = posterSrc(ep.thumb_url, getConfig().apiBase)
-  const entries: MenuEntry[] = [
-    { label: 'Play from beginning', icon: <RefreshIcon />, onSelect: () => playEp(0) },
-    { label: watched ? 'Mark unwatched' : 'Mark watched', icon: <CheckIcon />, onSelect: () => toggleWatched(ep.id, progress, durationMs, ep.series_id) },
-    'separator',
-    { label: 'File info…', icon: <InfoIcon />, onSelect: onInfo },
-    { label: 'Download', icon: <DownloadIcon />, onSelect: () => toast(mockMessage('Download')) },
-  ]
+  const entries = episodeMenu({ watched, playFromStart: () => playEp(0), toggleWatched: () => toggleWatched(ep.id, progress, durationMs, ep.series_id), onInfo, download: () => toast(mockMessage('Download')) })
   return (
     <li id={`episode-${ep.id}`} className={`td-ep${selected ? ' is-sel' : ''}${watched ? ' is-watched' : ''}${descriptionOpen ? ' is-description-open' : ''}`} data-ep={ep.id} data-episode-playable={ep.playable || undefined}>
       <span className="td-n">{ep.number}</span>
@@ -319,6 +365,121 @@ function MissingRow({ ep, selected, onSelect, onFocus }: { ep: EpisodeListItem; 
   )
 }
 
+/** Scrolls an episode row into view. In the title sheet only the sheet's body moves: the page under the sheet keeps its
+    place (scrollIntoView would also scroll the window). */
+function revealRow(row: HTMLElement) {
+  const box = row.closest<HTMLElement>('.drawer-body')
+  if (!box) { row.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); return }
+  const r = row.getBoundingClientRect()
+  const b = box.getBoundingClientRect()
+  const by = r.top < b.top ? r.top - b.top : r.bottom > b.bottom ? r.bottom - b.bottom : 0
+  if (by) box.scrollBy?.({ top: by, behavior: 'smooth' })
+}
+
+/* ---- the phone's episode list: compact rows, and a bottom sheet for the one tapped ---- */
+
+/** "S1 · E4", or "Special 2" for season 0. */
+const episodePlace = (s: Season, n: number) => (s.number === 0 ? `Special ${n}` : `S${s.number} · E${n}`)
+
+/** One line per episode at phone width: the still on the left (badge, progress, watched mark), then the title, the air
+    date and two lines of the overview. The whole row opens the episode's sheet. */
+export function PhoneEpisodeRow({ ep, progress, onOpen }: { ep: EpisodeListItem; progress?: Progress | null; onOpen: () => void }) {
+  const owned = isOwned(ep)
+  const partial = owned && isPartial(progress)
+  const watched = owned && !!progress?.watched
+  const aired = airDate(ep.air_date)
+  const status = ep.availability === 'unaired' ? (aired ? `Airs ${aired}` : 'Not aired yet') : 'Not downloaded'
+  const key = owned ? ep.id : `${ep.season_number}-${ep.number}`
+  return (
+    <li className={`td-pep${owned ? '' : ' is-missing'}${watched ? ' is-watched' : ''}`} data-ep={key}>
+      <button type="button" className="td-pep-btn" aria-haspopup="dialog" onClick={onOpen}>
+        <span className="td-pep-th" data-material="tile" style={{ background: art(key, posterSrc(ep.thumb_url, getConfig().apiBase)) }}>
+          <span className="td-pep-badge">E{ep.number}</span>
+          {watched && <span className="td-pep-done" role="img" aria-label="Watched"><CheckIcon /></span>}
+          {partial && <i className="td-prog"><i style={{ width: `${(progress.position_ms / progress.duration_ms) * 100}%` }} /></i>}
+        </span>
+        <span className="td-pep-txt">
+          <b>{ep.title || `Episode ${ep.number}`}</b>
+          {(owned ? aired : status) && <span className="td-pep-date">{owned ? aired : status}</span>}
+          {ep.overview && <span className="td-pep-d">{ep.overview}</span>}
+        </span>
+      </button>
+    </li>
+  )
+}
+
+/** The bottom sheet for one episode, tall (just under the top inset). Each fact appears once: the still (the only
+    progress bar on its foot), the title and "date · length", Play or "Resume · time left" (the only time left) with
+    Play from beginning beside it when part watched, round actions (Watched, Subtitles, More: the rest of the wide
+    screen's "…" menu, File info showing the picture format), then the overview (four lines, a tap opens the rest).
+    Playing closes the sheet first, so the player is not under it. */
+export function EpisodeSheet({ ep, season, progress, eyebrow, play, onClose, onInfo, rememberReturn }: {
+  ep: EpisodeListItem; season: Season; progress?: Progress | null; eyebrow: string; play: Play; onClose: () => void; onInfo?: () => void; rememberReturn?: () => void
+}) {
+  const owned = isOwned(ep)
+  const title = ep.title || `Episode ${ep.number}`
+  const partial = owned && isPartial(progress)
+  const aired = airDate(ep.air_date)
+  const status = ep.availability === 'unaired' ? (aired ? `Airs ${aired}` : 'Not aired yet') : 'Not downloaded'
+  const key = owned ? ep.id : `${ep.season_number}-${ep.number}`
+  const [open, setOpen] = useState(false)
+  const overview = ep.overview && (
+    <button type="button" className="td-sheet-d" data-open={open || undefined} aria-expanded={open} onClick={() => setOpen(!open)}><span>{ep.overview}</span></button>
+  )
+  return (
+    <Drawer variant="bottom" size="tall" title={episodePlace(season, ep.number)} onClose={onClose} className="td-sheet">
+      <div className="td-sheet-still" data-material="tile" data-drawer-grab style={{ background: art(key, posterSrc(ep.thumb_url, getConfig().apiBase)) }}>
+        {partial && <i className="td-prog"><i style={{ width: `${(progress.position_ms / progress.duration_ms) * 100}%` }} /></i>}
+      </div>
+      <h3 className="td-sheet-title">{title}</h3>
+      <p className="td-sheet-meta">{[owned ? aired : status, minutes(ep.runtime_s)].filter(Boolean).join(' · ')}</p>
+      {owned
+        ? <SheetActions ep={ep} progress={progress} title={title} eyebrow={eyebrow} play={play} onClose={onClose} onInfo={onInfo} rememberReturn={rememberReturn} overview={overview} />
+        : overview}
+    </Drawer>
+  )
+}
+
+function SheetActions({ ep, progress, title, eyebrow, play, onClose, onInfo, rememberReturn, overview }: {
+  ep: OwnedEpisode; progress?: Progress | null; title: string; eyebrow: string; play: Play; onClose: () => void; onInfo?: () => void; rememberReturn?: () => void; overview: ReactNode
+}) {
+  const toast = useToast()
+  const toggleWatched = useWatchedToggle()
+  const { choices, subtitle, selectSubtitle } = useEpisodeSubtitle(ep, true)
+  const partial = isPartial(progress)
+  const watched = !!progress?.watched
+  const start = (at: number) => { onClose(); play(ep.id, at, title, eyebrow, rememberReturn) }
+  const entries = episodeMenu({
+    watched,
+    playFromStart: () => start(0),
+    toggleWatched: () => toggleWatched(ep.id, progress, (ep.runtime_s ?? 0) * 1000, ep.series_id),
+    onInfo: () => onInfo?.(),
+    download: () => toast(mockMessage('Download')),
+  }).flatMap((entry) => (entry !== 'separator' && 'onSelect' in entry ? [entry] : []))
+  // Play from beginning sits beside Play (part watched only); Watched and Subtitles are round actions; the rest of the
+  // menu is behind More.
+  const [fromStart, markWatched, ...rest] = entries
+  const file = mainFile(ep.files)
+  const active = choices.find((c) => c.number === subtitle)
+  const more = rest.map((entry) => ({ ...entry, shortcut: entry.label.startsWith('File info') && file ? videoLabel(file) : undefined }))
+  return (
+    <>
+      <PlayRow>
+        <button type="button" className="btn primary td-sheet-play" data-autofocus onClick={() => start(resumeAt(progress ?? null))}>
+          <PlayIcon />{partial ? `Resume · ${left(progress)}` : 'Play'}
+        </button>
+        {partial && <PlaySide label={fromStart!.label} icon={<RefreshIcon />} onClick={fromStart!.onSelect} />}
+      </PlayRow>
+      <ActionRow label="Episode actions">
+        <LabelledAction label={watched ? 'Unwatched' : 'Watched'} name={markWatched!.label} icon={<CheckIcon />} pressed={watched} onClick={markWatched!.onSelect} />
+        <LabelledMenu label="Subtitles" selection="single" items={subtitleItems(choices, subtitle, selectSubtitle)} triggerLabel={`Subtitles: ${active?.label ?? 'Off'}`} icon={<SubtitlesIcon />} />
+        <LabelledMenu label="More" menuLabel="More for this episode" items={[...(partial ? [] : [fromStart!]), ...more]} icon={<DotsIcon />} />
+      </ActionRow>
+      {overview}
+    </>
+  )
+}
+
 /** Season chips directly above a scrolling episode list. The list opens with the episode to watch near the top
     and fades before its top and bottom edges. */
 function SeasonList({ series, progress, progressPending, play, onCurrent, focus, reveal, fillViewport }: {
@@ -350,6 +511,8 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
   const [expandedDescription, setExpandedDescription] = useState<string>()
   const selectedId = picked && picked.season === season?.number ? picked.id : (numberOf(focus?.season_id) === season?.number ? focus?.id : undefined) ?? current?.id
   const [info, setInfo] = useState<OwnedEpisode>()
+  const phone = usePhoneLayout()
+  const [sheet, setSheet] = useState<EpisodeListItem>()
   const scroller = useRef<HTMLUListElement>(null)
   const stopFollowing = useRef<() => void>(() => {})
   const placed = useRef<number | undefined>(undefined)
@@ -366,7 +529,7 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
     const active = document.activeElement
     const row = active instanceof Element ? active.closest<HTMLElement>('.td-ep') : null
     if (!list || !row || !list.contains(row)) return
-    row.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+    revealRow(row)
   }
 
   // Follow the expanding keyboard selection only while it crosses the list's visible edges.
@@ -450,7 +613,7 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
     }
     if (reveal && row && !revealed.current) {
       revealed.current = true
-      requestAnimationFrame(() => row.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
+      requestAnimationFrame(() => revealRow(row))
     }
     const set = () => {
       const first = el.querySelector<HTMLElement>('[data-ep]')
@@ -477,11 +640,15 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
       </div>
       {guide.isError && <p className="tp-error" role="alert">The episodes could not be loaded.</p>}
       <ul key={season.number} ref={scroller} className="td-scroll" data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled || fillViewport ? undefined : { minHeight: held }}>
-        {items.map((e) => !isOwned(e) ? <MissingRow key={`${e.season_number}-${e.number}`} ep={e} selected={`${e.season_number}-${e.number}` === selectedId} onSelect={() => select(`${e.season_number}-${e.number}`)} onFocus={() => { stopFollowing.current(); if (`${e.season_number}-${e.number}` !== selectedId) setExpandedDescription(undefined); setPicked({ season: season.number, id: `${e.season_number}-${e.number}` }); if (isKeyboardInput()) followFocused() }} /> : (
+        {phone ? items.map((e) => <PhoneEpisodeRow key={isOwned(e) ? e.id : `${e.season_number}-${e.number}`} ep={e} progress={isOwned(e) ? progress.get(e.id) : undefined} onOpen={() => setSheet(e)} />)
+        : items.map((e) => !isOwned(e) ? <MissingRow key={`${e.season_number}-${e.number}`} ep={e} selected={`${e.season_number}-${e.number}` === selectedId} onSelect={() => select(`${e.season_number}-${e.number}`)} onFocus={() => { stopFollowing.current(); if (`${e.season_number}-${e.number}` !== selectedId) setExpandedDescription(undefined); setPicked({ season: season.number, id: `${e.season_number}-${e.number}` }); if (isKeyboardInput()) followFocused() }} /> : (
           <EpisodeRow key={e.id} ep={e} progress={progress.get(e.id)} eyebrow={episodeEyebrow(series.title, season, e)} selected={e.id === selectedId} descriptionOpen={e.id === selectedId && e.id === expandedDescription} onToggleDescription={() => setExpandedDescription((id) => id === e.id ? undefined : e.id)} play={play}
             onSelect={() => select(e.id)} onFocus={() => { stopFollowing.current(); if (e.id !== selectedId) setExpandedDescription(undefined); setPicked({ season: season.number, id: e.id }); if (isKeyboardInput()) followFocused() }} onInfo={() => setInfo(e)} rememberReturn={() => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: e.id } }} />
         ))}
       </ul>
+      {phone && sheet && <EpisodeSheet ep={sheet} season={season} progress={isOwned(sheet) ? progress.get(sheet.id) : undefined} eyebrow={episodeEyebrow(series.title, season, sheet)} play={play} onClose={() => setSheet(undefined)}
+        onInfo={isOwned(sheet) ? () => setInfo(sheet) : undefined}
+        rememberReturn={isOwned(sheet) ? () => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: sheet.id } } : undefined} />}
       {info && <FileInfo episodeId={info.id} files={info.files} label={`${seasonName(season)} · ${info.number}. ${info.title}`} onClose={() => setInfo(undefined)} />}
     </section>
   )
@@ -515,7 +682,7 @@ function MovieDetails({ movie }: { movie: Movie }) {
 /** A row of the other titles in the movie's library, with Home's cards. */
 function MoreTitles({ libraryId, selfId, library }: { libraryId: string; selfId: string; library?: string }) {
   const navigate = useNavigate()
-  const start = usePlay()
+  const start = useRoomPlay()
   const toast = useToast()
   const showError = useErrorToast()
   const more = useQuery({ queryKey: ['more-titles', libraryId], queryFn: () => loadMore(libraryId, isDemo(selfId)), retry: false })
@@ -655,6 +822,51 @@ function TitleHero({ info, kind, library, picture, collapsed, onToggle, children
   )
 }
 
+/** The phone's title header, in place of the hero (as the Plex phone app): the backdrop across the top, blending into
+    the ground, with the clear art (or the title) centred near its foot; then, centred, the facts, the genres and the
+    actions; then the overview cut to three lines (a tap opens the rest). The backdrop lags and dims as the page scrolls,
+    as Home's hero does (useBackdropScroll). There is no poster. */
+export function PhoneTitleHeader({ info, kind, children }: { info: Movie | Series; kind: 'movie' | 'series'; children: ReactNode }) {
+  const backdrop = posterSrc(info.backdrop_url ?? info.poster_url, getConfig().apiBase)
+  const logo = posterSrc(info.logo_url, getConfig().apiBase)
+  const rating = info.ratings[0]?.value
+  const [open, setOpen] = useState(false)
+  const [logoFailed, setLogoFailed] = useState(false)
+  const top = useRef<HTMLDivElement>(null)
+  const inSheet = useInTitleSheet()
+  useBackdropScroll(top, true)
+  const seasonCount = kind === 'series' ? (info as Series).seasons.length : 0
+  const facts = [
+    info.year ? String(info.year) : undefined,
+    info.content_rating || undefined,
+    kind === 'series' ? `${seasonCount} ${seasonCount === 1 ? 'season' : 'seasons'}` : minutes((info as Movie).runtime_s) || undefined,
+    rating !== undefined && rating <= 10 ? `★ ${rating.toFixed(1)}` : undefined,
+  ].filter(Boolean)
+  return (
+    <header className="td-ph" aria-label={info.title}>
+      {/* In the sheet: the colour wash, the same backdrop heavily blurred and dimmed, fixed to the sheet behind the
+          content. The sharp picture fades into it. */}
+      {inSheet && <div className="td-wash" aria-hidden="true"><div className="td-wash-img" style={{ background: art(info.id, backdrop) }} /></div>}
+      {/* A card opened on a phone grows into this picture (the shared name, title/transition.ts). */}
+      <div ref={top} className="td-ph-top" style={{ viewTransitionName: arrivedByCard() ? TITLE_ART : undefined }}>
+        <div className="td-ph-back" aria-hidden="true" style={{ background: art(info.id, backdrop) }} />
+        <div className="td-ph-shade" aria-hidden="true" />
+        <h1 className="td-ph-title">{logo && !logoFailed ? <img src={logo} alt={info.title} onError={() => setLogoFailed(true)} /> : info.title}</h1>
+      </div>
+      <div className="td-ph-body">
+        {facts.length > 0 && <p className="td-ph-facts">{facts.join(' · ')}</p>}
+        {info.genres.length > 0 && <p className="td-ph-genres">{info.genres.join(', ')}</p>}
+        <div className="td-ph-acts">{children}</div>
+        {info.overview && (
+          <button type="button" className="td-ph-lede" data-open={open || undefined} aria-expanded={open} onClick={() => setOpen(!open)}>
+            <span>{info.overview}</span>
+          </button>
+        )}
+      </div>
+    </header>
+  )
+}
+
 /** The page while its title is still loading: the real page's top bar and hero frame with bars where the words will be,
     so opening a title fills in rather than flashing a different page first. */
 export function TitleLoading({ collapsed }: { collapsed: boolean }) {
@@ -662,7 +874,7 @@ export function TitleLoading({ collapsed }: { collapsed: boolean }) {
   return (
     <ChromeProvider value={tokensChrome}>
       <div className="hm td" data-skin="tokens" data-hero-collapsed={collapsed || undefined} aria-busy="true">
-        <TopBar />
+        <TopBar onBack={() => closeTitle(navigate)} />
         <main>
           {collapsed ? <CompactTitleHeader>
             <h1 aria-label="Loading title"><SkeletonBar width="min(220px, 45vw)" /></h1>
@@ -683,9 +895,12 @@ export function TitleLoading({ collapsed }: { collapsed: boolean }) {
 /** Play, My list, watched and more, then (for a movie) the Video, Audio and Subtitles choices on the same row. */
 export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; startCollapsed: boolean }) {
   const page = useRef<HTMLDivElement>(null)
-  const [heroCollapsed, setHeroCollapsed] = useState(startCollapsed)
+  const phone = usePhoneLayout()
+  const [collapsedState, setHeroCollapsed] = useState(startCollapsed)
+  // A phone has no hero to collapse: one page that scrolls, header first.
+  const heroCollapsed = collapsedState && !phone
   useHomeScopes(page)
-  useTitleSnap(title.kind === 'series' && !heroCollapsed)
+  useTitleSnap(title.kind === 'series' && !heroCollapsed && !phone)
   useOriginName(title.kind === 'movie' ? 'Movie' : 'Show')
   const info = title.kind === 'movie' ? title.movie : title.series
   const toast = useToast()
@@ -696,7 +911,8 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   // Only a series has an episode to reveal: Continue watching scrolls a series down to it, and a movie opens at the top.
   const reveal = !startCollapsed && title.kind === 'series' && (search.has('resume') || search.has('episode'))
   // Start at the top unless an expanded series needs to reveal a specific episode.
-  useLayoutEffect(() => { if (!reveal) window.scrollTo(0, 0) }, [info.id, reveal])
+  const inSheet = useInTitleSheet()
+  useLayoutEffect(() => { if (!reveal && !inSheet) window.scrollTo(0, 0) }, [info.id, reveal, inSheet])
   const lib = useQuery({ queryKey: ['library', info.library_id], queryFn: () => loadLibrary(info.library_id, isDemo(info.id)), retry: false })
   const [showInfo, setShowInfo] = useState(false)
   const navigate = useNavigate()
@@ -733,28 +949,49 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
     ? [{ label: 'File info…', icon: <InfoIcon />, onSelect: () => setShowInfo(true) }, { label: 'Download', icon: <DownloadIcon />, onSelect: () => toast(mockMessage('Download')) }]
     : [{ label: 'Mark all watched', icon: <CheckIcon />, onSelect: () => toast(mockMessage('Mark all watched')) }, { label: 'Refresh metadata', icon: <RefreshIcon />, onSelect: () => toast(mockMessage('Refresh metadata')) }]
 
+  const playFrom = (at: number) => {
+    if (!itemId) return
+    if (hero) play(itemId, at, hero.ep.title || `Episode ${hero.ep.number}`, episodeEyebrow(info.title, hero.season, hero.ep))
+    else play(itemId, at, info.title, info.year ? String(info.year) : undefined)
+  }
   const actions = <>
     {playable && itemId && (
       <HeroButton primary aria-label={title.kind === 'series' ? label : undefined} title={title.kind === 'series' ? label : undefined}
-        onClick={() => hero ? play(itemId, resumeAt(progress ?? null), hero.ep.title || `Episode ${hero.ep.number}`, episodeEyebrow(info.title, hero.season, hero.ep)) : play(itemId, resumeAt(progress ?? null), info.title, info.year ? String(info.year) : undefined)}>
+        onClick={() => playFrom(resumeAt(progress ?? null))}>
         <PlayIcon /><span className="td-play-label">{label}</span>{title.kind === 'movie' && isPartial(progress) && <span className="td-left">{left(progress)}</span>}
       </HeroButton>
     )}
     <HeroButton aria-label="My list" title={title.kind === 'series' ? 'My list' : undefined} onClick={() => toast(mockMessage('My list'))}><AddIcon /><span className="td-lbl">My list</span></HeroButton>
-    {playable && itemId && !isDemo(itemId) && (
-      <TitleLoungeAction itemId={itemId} label={hero ? hero.ep.title || `Episode ${hero.ep.number}` : info.title} sub={hero ? episodeEyebrow(info.title, hero.season, hero.ep) : info.year ? String(info.year) : undefined} />
-    )}
     {itemId && <HeroIconButton label={watchedLabel} tip aria-pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs, title.kind === 'series' ? title.series.id : undefined)}><CheckIcon /></HeroIconButton>}
   </>
   const moreAction = <HeroMenu label="More actions" items={more}><DotsIcon /></HeroMenu>
+  // The phone's header: the Play row, then the labelled icon row (Watchlist, Watched, a movie's Subtitles and Audio, More).
+  const phoneActions = <>
+    {playable && itemId && (
+      <PlayRow>
+        <button type="button" className="btn primary td-ph-play" aria-label={title.kind === 'series' ? label : undefined} onClick={() => playFrom(resumeAt(progress ?? null))}>
+          <PlayIcon /><span className="td-play-label">{label}</span>{title.kind === 'movie' && isPartial(progress) && <span className="td-left">{left(progress)}</span>}
+        </button>
+        {isPartial(progress) && <PlaySide label="Play from beginning" icon={<RefreshIcon />} onClick={() => playFrom(0)} />}
+      </PlayRow>
+    )}
+    <ActionRow label="Title actions">
+      <LabelledAction label="Watchlist" name="My list" icon={<AddIcon />} onClick={() => toast(mockMessage('My list'))} />
+      {itemId && <LabelledAction label={watched ? 'Unwatched' : 'Watched'} name={watchedLabel} icon={<CheckIcon />} pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs, title.kind === 'series' ? title.series.id : undefined)} />}
+      {title.kind === 'movie' && <MovieMenus movie={title.movie} fileId={fileId} onFile={setFileId} audio={audio} onAudio={setAudio} subtitle={burn} onSubtitle={setBurn} more={more} />}
+      {title.kind === 'series' && <LabelledMenu label="More" menuLabel="More actions" items={more} icon={<DotsIcon />} />}
+    </ActionRow>
+  </>
 
   return (
     <ChromeProvider value={tokensChrome}>
-      <div ref={page} className="hm td" data-skin="tokens" data-hero-collapsed={heroCollapsed || undefined}>
-        {title.kind === 'series' && !heroCollapsed && <span className="td-snap" aria-hidden />}
-        <TopBar />
+      <div ref={page} className={`hm td${phone ? ' td--phone' : ''}${inSheet ? ' td--sheet' : ''}`} data-skin="tokens" data-hero-collapsed={heroCollapsed || undefined}>
+        {title.kind === 'series' && !heroCollapsed && !phone && <span className="td-snap" aria-hidden />}
+        {!inSheet && <TopBar onBack={() => closeTitle(navigate)} />}
         <main>
-          <TitleHero info={info} kind={title.kind} library={lib.data?.name} picture={title.art} collapsed={heroCollapsed}
+          {phone ? (
+            <PhoneTitleHeader info={info} kind={title.kind}>{phoneActions}</PhoneTitleHeader>
+          ) : <TitleHero info={info} kind={title.kind} library={lib.data?.name} picture={title.art} collapsed={heroCollapsed}
             onToggle={(animate) => toggleTitleHero(() => setHeroCollapsed((value) => !value), animate)}>
             {(collapse) => title.kind === 'series' ? (
               <HeroActions className="td-series-actions">
@@ -773,7 +1010,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
                 <MovieSelectors movie={title.movie} fileId={fileId} onFile={setFileId} audio={audio} onAudio={setAudio} subtitle={burn} onSubtitle={setBurn} />
               </HeroActions>
             )}
-          </TitleHero>
+          </TitleHero>}
           {title.kind === 'movie' && (
             <>
               <MovieDetails movie={title.movie} />
@@ -786,6 +1023,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
       </div>
       {player}
       <Tip />
+      <SetItemAnswers />
     </ChromeProvider>
   )
 }

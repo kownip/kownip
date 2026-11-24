@@ -22,7 +22,8 @@ function renderAt(path: string) {
 beforeEach(() => {
   localStorage.clear()
   // the shell tests do not care about data: moss answers empty lists
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ items: [], dropped: 0 }), { status: 200 })))
+  // The job queue (Jobs page) has its own shape; every other list answers empty.
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => new Response(JSON.stringify(String(url).includes('/api/v1/admin/queue') ? { lanes: [], pending: {}, running: 0 } : { items: [], dropped: 0 }), { status: 200 })))
 })
 afterEach(() => {
   cleanup()
@@ -134,24 +135,84 @@ test('the libraries route serves the live page by default', () => {
   expect(screen.queryByText(/Counts, sizes, queued state and settings are mock data/)).toBeNull()
 })
 
-test('the More screen lists every destination and More is current there', () => {
+const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+
+test('the More screen lists every page without a tab from the nav data, then Preferences and Sign out; More is current', () => {
+  phoneWidth()
   renderAt('/more')
   expect(screen.getByRole('heading', { name: 'More' })).toBeInTheDocument()
-  const all = within(screen.getByRole('navigation', { name: 'All pages' }))
-  for (const name of ['Dashboard', 'Library', 'Requests', 'Releases', 'Download', 'Jobs', 'Users', 'Developer']) {
-    expect(all.getByRole('link', { name })).toBeInTheDocument()
+  const main = screen.getByRole('main')
+  for (const name of ['Library', 'Requests', 'Releases', 'Download', 'Users', 'Apps', 'Playback', 'Settings', 'Jobs', 'Issues', 'Logs', 'Developer', 'Preferences']) {
+    expect(within(main).getByRole('button', { name })).toBeInTheDocument()
   }
+  expect(within(main).queryByRole('button', { name: 'Dashboard' })).toBeNull()
+  expect(within(main).queryByRole('button', { name: /Back to kownip/ })).toBeNull()
+  const groups = within(main).getAllByRole('region').map((r) => r.getAttribute('aria-label'))
+  expect(groups.at(-1)).toBe('Account')
+  expect(within(main).getByRole('button', { name: 'Sign out' })).toHaveAttribute('data-tone', 'danger')
   const nav = screen.getByRole('navigation', { name: 'Main' })
   expect(within(nav).getByRole('link', { name: 'More' })).toHaveAttribute('aria-current', 'page')
 })
 
-test('a page reached through More keeps More current in the tab bar, a tab page does not', () => {
-  renderAt('/users')
+test('the phone tab bar is exactly Dashboard and More', () => {
+  phoneWidth()
+  renderAt('/dashboard')
   const nav = screen.getByRole('navigation', { name: 'Main' })
-  expect(within(nav).getByRole('link', { name: 'More' })).toHaveAttribute('aria-current', 'page')
+  const tabs = [...nav.querySelectorAll<HTMLAnchorElement>('.side-rail-list > li:not(.secondary):not(.exit):not(.gap) > a')].map((a) => a.getAttribute('aria-label'))
+  expect(tabs).toEqual(['Dashboard', 'More'])
+})
+
+/** 800px: the older 860px phone rules apply, the 760px phone layout does not. */
+const width800 = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: /max-width:\s*(8[0-9]{2}|9[0-9]{2}|\d{4,})px/.test(query), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+
+test('at 800px the tab bar is as on main: Dashboard, Library, Requests, Download and More, with no middle tab', () => {
+  width800()
+  const tabs = () => [...screen.getByRole('navigation', { name: 'Main' }).querySelectorAll<HTMLAnchorElement>('.side-rail-list > li:not(.secondary):not(.exit):not(.gap) > a')].map((a) => a.getAttribute('aria-label'))
+  renderAt('/dashboard')
+  expect(tabs()).toEqual(['Dashboard', 'Library', 'Requests', 'Download', 'More'])
+  expect(document.querySelector('header.ph-bar')).toBeNull()
   cleanup()
-  renderAt('/requests')
-  expect(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'More' })).not.toHaveAttribute('aria-current')
+  renderAt('/jobs') // a page from More: More is current, and it does not become a tab
+  expect(tabs()).toEqual(['Dashboard', 'Library', 'Requests', 'Download', 'More'])
+  expect(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'More' })).toHaveAttribute('aria-current', 'page')
+})
+
+test('at phone width the header is the shared phone top bar: the mark goes to the app', () => {
+  phoneWidth()
+  renderAt('/dashboard')
+  const bar = document.querySelector<HTMLElement>('header.ph-bar')!
+  expect(bar).not.toBeNull()
+  expect(within(bar).getByRole('link', { name: 'kownip home' })).toHaveAttribute('href', '/')
+})
+
+const visibleTabs = () => [...screen.getByRole('navigation', { name: 'Main' }).querySelectorAll<HTMLAnchorElement>('.side-rail-list > li:not(.secondary):not(.exit):not(.gap) > a')]
+  .map((a) => [a.getAttribute('aria-label'), a.getAttribute('aria-current') === 'page'])
+
+test('a page opened from More becomes the middle tab, stays on Dashboard, and is replaced by the next one; a sub-page keeps it', async () => {
+  phoneWidth()
+  renderAt('/more')
+  expect(visibleTabs()).toEqual([['Dashboard', false], ['More', true]])
+  fireEvent.click(screen.getByRole('button', { name: 'Jobs' }))
+  expect(visibleTabs()).toEqual([['Dashboard', false], ['Jobs', true], ['More', false]])
+  expect(within(document.querySelector<HTMLElement>('header.ph-bar')!).getByRole('link', { name: 'kownip home' })).toBeInTheDocument()
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Dashboard' }))
+  await waitFor(() => expect(visibleTabs()).toEqual([['Dashboard', true], ['Jobs', false], ['More', false]]))
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'More' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Users' }))
+  await waitFor(() => expect(visibleTabs()).toEqual([['Dashboard', false], ['Users', true], ['More', false]]))
+  cleanup()
+  renderAt('/jobs/7') // a sub-page: the tab is current, and Back goes up to Jobs
+  expect(visibleTabs()).toEqual([['Dashboard', false], ['Jobs', true], ['More', false]])
+  expect(within(document.querySelector<HTMLElement>('header.ph-bar')!).getByRole('button', { name: 'Back to Jobs' })).toBeInTheDocument()
+})
+
+test('coming back to the portal starts with Dashboard and More again', () => {
+  phoneWidth()
+  renderAt('/users')
+  expect(visibleTabs()).toHaveLength(3)
+  cleanup()
+  renderAt('/dashboard')
+  expect(visibleTabs()).toEqual([['Dashboard', true], ['More', false]])
 })
 
 test('the side rail starts with a way back to where you came from', () => {
@@ -224,7 +285,7 @@ test('Download in the side rail opens the queue from History or Blocklist', asyn
   renderAt('/download/blocklist')
   expect(await screen.findByText('Releases that failed. kownip does not grab them again.')).toBeTruthy()
   fireEvent.click(screen.getByRole('link', { name: 'Download' }))
-  expect(await screen.findByText(/^What the download clients are fetching now/)).toBeTruthy()
+  expect(await screen.findByText(/^What the download clients are fetching now. kownip/)).toBeTruthy() // the full text (a phone shows the summary)
 })
 
 test('the settings button opens the Library settings view and closes it again', async () => {
@@ -265,4 +326,57 @@ test('choosing a tab in the side rail keeps the page tab strip, so its capsule s
     expect(screen.getByRole('tablist', { name: /./ })).toBe(strip)
     cleanup()
   }
+})
+
+test('at phone width a section with pages has a selector of its pages and a gear for its settings; picking a page goes there', async () => {
+  phoneWidth()
+  renderAt('/download')
+  const gear = screen.getByRole('button', { name: 'Download settings' })
+  expect(gear).toHaveClass('section-gear')
+  const select = screen.getByRole('button', { name: 'Queue pages: Queue' })
+  fireEvent.click(select)
+  const menu = await screen.findByRole('menu')
+  expect(within(menu).getAllByRole('menuitemradio').map((i) => i.textContent)).toEqual(['Queue', 'History', 'Blocklist'])
+  fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'History' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Queue pages: History' })).toBeInTheDocument())
+  fireEvent.click(screen.getByRole('button', { name: 'Download settings' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Download settings' })).toHaveAttribute('aria-pressed', 'true'))
+})
+
+test('at phone width a page without pages has no selector and no gear', () => {
+  phoneWidth()
+  renderAt('/users')
+  expect(document.querySelector('.section-nav, .section-gear')).toBeNull()
+})
+
+test('at phone width the admin top bar has Downloads (no Lounge): a count, the queue in a sheet, and See all', async () => {
+  phoneWidth()
+  const entry = (id: string, status: string) => ({ id, client_id: 'c', client_name: 'SAB', client_item_id: id, protocol: 'usenet', indexer_id: null, release_title: `Release ${id}`, guid: id, info_hash: null, size: 1, quality: '1080p', target: null, state: 'downloading', message: null, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', live: { status, total_bytes: 100, remaining_bytes: 40, eta_seconds: 120 } })
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => String(url).includes('/download-queue')
+    ? new Response(JSON.stringify({ items: [entry('a', 'downloading'), entry('b', 'downloading'), entry('c', 'paused')] }), { status: 200 })
+    : new Response(JSON.stringify({ items: [], dropped: 0 }), { status: 200 })))
+  renderAt('/users')
+  const bar = document.querySelector<HTMLElement>('header.ph-bar')!
+  expect(within(bar).queryByRole('button', { name: /^Lounge/ })).toBeNull()
+  const button = within(bar).getByRole('button', { name: 'Downloads' })
+  await waitFor(() => expect(button.querySelector('.dl-badge')).toHaveTextContent('2'))
+  fireEvent.click(button)
+  const sheet = await screen.findByRole('dialog', { name: 'Downloads' })
+  expect(within(sheet).getAllByRole('listitem')).toHaveLength(3)
+  expect(within(sheet).getByText('Release a')).toBeInTheDocument()
+  fireEvent.click(within(sheet).getByRole('button', { name: 'See all' }))
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Download' })).toBeInTheDocument())
+})
+
+test('the phone settings button uses the wide screen Settings icon and is the last control of the title row', () => {
+  renderAt('/download')
+  const wide = screen.getByRole('button', { name: 'Settings' }).querySelector('svg')!.innerHTML
+  cleanup()
+  phoneWidth()
+  renderAt('/download')
+  const gear = screen.getByRole('button', { name: 'Download settings' })
+  expect(gear.querySelector('svg')!.innerHTML).toBe(wide)
+  const row = gear.closest('.title-row')!
+  const controls = [...row.querySelectorAll('button, a, [role="switch"]')]
+  expect(controls.at(-1)).toBe(gear)
 })

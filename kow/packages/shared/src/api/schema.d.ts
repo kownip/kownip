@@ -2908,8 +2908,8 @@ export interface paths {
          *     `buffering {position_ms}`, `buffered {position_ms}`,
          *     `in_sync {position_ms, at}`, `restarting {}`, `cant_play {reason}`,
          *     `rejoin_gate {}`, `report {position_ms, at}`, `wait_for {member}`,
-         *     `resume_now {}`, `set_item {item_id, file_id?}`, `next_now {}`,
-         *     `cancel_next {}`,
+         *     `resume_now {}`, `set_item {item_id, file_id?}`, `clear_item {}`,
+         *     `here {}`, `away {}`, `next_now {}`, `cancel_next {}`,
          *     `next_decision {choice: share|without|stop}`, `share {user_ids}`,
          *     `share_decision {user_id, allow}`, `invite {user_ids}`,
          *     `uninvite {user_id}`, `kick {member}`, `transfer {member}`,
@@ -2943,6 +2943,32 @@ export interface paths {
          *     cancels up next, and sets position 0 with phase `waiting` (`resume`
          *     false), then `paused`; `changed_by` is the sender.
          *
+         *     `clear_item {}` (the host, or the acting host while the host is away;
+         *     anyone else gets `error {code: "not_allowed"}`) stops the title for
+         *     everyone: the room goes to phase `idle` with null `item_id` and
+         *     `file_id`, `rev` goes up and `state` is broadcast, `changed_by` is
+         *     the sender. The gate, `waiting_on`, joining and catch-up states, the
+         *     join prompt, up next, a pending `share_prompt {kind: "item"}` or
+         *     next-episode question, and the room passes end. Waiting join requests
+         *     are let in. Members, invites and settings stay. On an `idle` room it
+         *     does nothing and is not an error.
+         *
+         *     Watching: `here {}` says this device shows the room's player, `away
+         *     {}` that it no longer does. A device starts not watching, and every
+         *     reconnect starts not watching again. A device that is not watching is
+         *     left out of every gate and the ready check: it is never in
+         *     `waiting_on`, never moves to `catch_up`, and its `ready`, `buffering`
+         *     and `in_sync` are ignored. It still gets `state`, `members` and the
+         *     prompts. `here` in a room with a title makes the device a late joiner
+         *     (gate `joining`; the host gets `join_prompt` while the room plays,
+         *     except for a device that was watching and reconnected within 30 s);
+         *     in an `idle` room it only sets the flag. `away` stops any gate from
+         *     waiting on the device. When the last watching device stops watching
+         *     (by `away` or a disconnect) while the room plays, the room pauses at
+         *     its current position. The acting-host handoff follows the connection
+         *     only, not watching; among the members who qualify, one with a
+         *     watching device is picked first.
+         *
          *     A user without access who joins with a valid code gets `pending` and
          *     waits for the host (`share_decision`); then `welcome`, or
          *     `error {code: "need_share"}` and a close. Join errors are
@@ -2950,6 +2976,13 @@ export interface paths {
          *     `refused`, `bad_hello`, `rate_limited`. A frame that does not parse or
          *     is unknown gets `error {code: "bad_message"}` and the socket stays
          *     open. `removed` and `ended` are followed by a close.
+         *
+         *     The socket belongs to the sign-in session it opened with. When that
+         *     session ends (sign-out, OIDC logout, an admin revoking it or
+         *     disabling or demoting the user, a password reset or change, expiry),
+         *     the socket gets `error {code: "unauthenticated"}` and closes with
+         *     1008. The user stays a member: the device goes offline like for any
+         *     disconnect, and other sessions of the user stay connected.
          *
          *     Limits: text frames only (a binary frame closes with 1003), 4 KiB
          *     per message (more closes with 1009), 20 messages per second (more
@@ -4803,6 +4836,8 @@ export interface components {
             user_id: string;
             name: string;
             connected: boolean;
+            /** @description The device is connected and has sent `here` (and no `away` since). */
+            watching: boolean;
             /** @enum {string} */
             gate: "normal" | "joining" | "catch_up";
             stalled: boolean;
