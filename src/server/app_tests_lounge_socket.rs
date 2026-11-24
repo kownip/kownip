@@ -587,6 +587,8 @@ async fn reports_while_playing_feed_the_drift_histogram() {
     let fx = fixture().await;
     let (mut host, welcome) = fx.host().await;
     let now = welcome["server_now"].as_i64().unwrap();
+    // Only a watching device's reports count.
+    send(&mut host, json!({"t":"here"})).await;
 
     // Paused: a report is not drift.
     send(&mut host, json!({"t":"report","position_ms":900,"at":now})).await;
@@ -794,4 +796,246 @@ async fn end_closes_the_room_for_every_member_and_a_guest_cannot_send_it() {
     send(&mut host, json!({"t":"end"})).await;
     assert_eq!(recv_t(&mut guest, "ended").await["reason"], "host_ended");
     assert_eq!(recv(&mut guest).await, Value::Null, "then it closes");
+}
+
+/// The guest joins on "phone" with the fixture's token, and the host sees it.
+async fn guest_on(fx: &Fx, token: &str, device: &str) -> Ws {
+    let mut ws = dial(fx.addr, &fx.room, token).await;
+    hello(&mut ws, device).await;
+    recv_t(&mut ws, "welcome").await;
+    ws
+}
+
+/// The error and the 1008 close a socket gets when its session ends.
+async fn assert_unauthenticated(ws: &mut Ws) {
+    let frame = recv_t(ws, "error").await;
+    assert_eq!(frame["code"], "unauthenticated", "{frame}");
+    assert_eq!(closed_with(ws).await, Some(CloseCode::Policy));
+}
+
+/// Waits for the host's member list to show the guest offline.
+async fn guest_goes_away(fx: &Fx, host: &mut Ws) {
+    for _ in 0..30 {
+        let members = recv_t(host, "members").await;
+        let row = members["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["user_id"] == fx.guest_id.as_str())
+            .cloned();
+        if row.is_some_and(|m| m["connected"] == false) {
+            return;
+        }
+    }
+    panic!("the guest never went away");
+}
+
+/// The room goes on: the host still gets answers and the guest is a member.
+async fn room_continues(fx: &Fx, host: &mut Ws) {
+    send(host, json!({"t":"ping","c0":7})).await;
+    assert_eq!(recv_t(host, "pong").await["c0"], 7);
+    let (status, current, _) = fx
+        ._env
+        .call_with(
+            Some(&fx.host_token),
+            http::Method::GET,
+            "/api/v1/admin/lounges",
+            None,
+        )
+        .await;
+    assert_eq!(status, 200, "{current}");
+    let members = current["items"][0]["members"].as_array().unwrap();
+    assert!(
+        members.iter().any(|m| m["user_id"] == fx.guest_id.as_str()),
+        "the guest stays a member: {current}"
+    );
+}
+
+#[tokio::test]
+async fn signing_out_closes_that_sessions_socket_and_the_member_goes_away() {
+    let fx = fixture().await;
+    let (mut host, _) = fx.host().await;
+    let mut guest = guest_on(&fx, &fx.guest_token, "phone").await;
+    let (status, _, _) = fx
+        ._env
+        .call_with(
+            Some(&fx.guest_token),
+            http::Method::POST,
+            "/api/v1/auth/logout",
+            None,
+        )
+        .await;
+    assert_eq!(status, 204);
+    assert_unauthenticated(&mut guest).await;
+    guest_goes_away(&fx, &mut host).await;
+    room_continues(&fx, &mut host).await;
+    // The signed-out token cannot open a new socket either.
+    let refused = dial_with(fx.addr, &fx.room, &fx.guest_token, None, None).await;
+    assert!(refused.is_err());
+}
+
+#[tokio::test]
+async fn revoking_one_session_closes_only_its_sockets() {
+    let fx = fixture().await;
+    let (mut host, _) = fx.host().await;
+    let users = &fx._env.app.users;
+    let (session, _) = users
+        .lookup_session(&fx.guest_token)
+        .await
+        .expect("session");
+    let other = users
+        .create_session(&fx.guest_id, crate::timestamp::HOUR)
+        .await
+        .expect("second session");
+    let mut phone = guest_on(&fx, &fx.guest_token, "phone").await;
+    let mut tablet = guest_on(&fx, &other.token, "tablet").await;
+    users.revoke_session(&session.id).await.expect("revoke");
+    assert_unauthenticated(&mut phone).await;
+    // The other session stays connected and keeps working.
+    send(&mut tablet, json!({"t":"ping","c0":3})).await;
+    assert_eq!(recv_t(&mut tablet, "pong").await["c0"], 3);
+    room_continues(&fx, &mut host).await;
+}
+
+#[tokio::test]
+async fn an_admin_resetting_the_password_closes_the_users_sockets() {
+    let fx = fixture().await;
+    let (mut host, _) = fx.host().await;
+    let mut guest = guest_on(&fx, &fx.guest_token, "phone").await;
+    let (status, body, _) = fx
+        ._env
+        .call(
+            http::Method::PATCH,
+            &format!("/api/v1/admin/users/{}", fx.guest_id),
+            Some(json!({"password": "another correct horse"})),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_unauthenticated(&mut guest).await;
+    guest_goes_away(&fx, &mut host).await;
+    room_continues(&fx, &mut host).await;
+}
+
+#[tokio::test]
+async fn disabling_the_user_closes_their_sockets() {
+    let fx = fixture().await;
+    let (mut host, _) = fx.host().await;
+    let mut guest = guest_on(&fx, &fx.guest_token, "phone").await;
+    let (status, body, _) = fx
+        ._env
+        .call(
+            http::Method::PATCH,
+            &format!("/api/v1/admin/users/{}", fx.guest_id),
+            Some(json!({"disabled": true})),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_unauthenticated(&mut guest).await;
+    guest_goes_away(&fx, &mut host).await;
+}
+
+#[tokio::test]
+async fn changing_the_password_keeps_the_session_that_changed_it() {
+    let fx = fixture().await;
+    let users = &fx._env.app.users;
+    let other = users
+        .create_session(&fx.guest_id, crate::timestamp::HOUR)
+        .await
+        .expect("second session");
+    let mut phone = guest_on(&fx, &fx.guest_token, "phone").await;
+    let mut tablet = guest_on(&fx, &other.token, "tablet").await;
+    let (status, body, _) = fx
+        ._env
+        .call_with(
+            Some(&fx.guest_token),
+            http::Method::POST,
+            "/api/v1/auth/password",
+            Some(json!({
+                "current_password": "correct horse battery",
+                "new_password": "a brand new horse staple",
+            })),
+        )
+        .await;
+    assert_eq!(status, 204, "{body}");
+    assert_unauthenticated(&mut tablet).await;
+    send(&mut phone, json!({"t":"ping","c0":4})).await;
+    assert_eq!(recv_t(&mut phone, "pong").await["c0"], 4);
+}
+
+#[tokio::test]
+async fn the_recheck_closes_a_socket_whose_session_ended_without_a_notice() {
+    let fx = fixture().await;
+    let users = &fx._env.app.users;
+    let (session, _) = users
+        .lookup_session(&fx.guest_token)
+        .await
+        .expect("session");
+    let mut guest = guest_on(&fx, &fx.guest_token, "phone").await;
+    // Revoke in the store, past the service, so nothing is announced.
+    users
+        .store()
+        .revoke_session(&session.id, crate::timestamp::Timestamp::now())
+        .await
+        .expect("revoke");
+    // The database work is done; only the socket's timer is left to wait for.
+    // Reading keeps the client answering the server's pings while time runs.
+    tokio::time::pause();
+    let mut frame = Value::Null;
+    let read = async {
+        while let Some(Ok(message)) = guest.next().await {
+            if let Message::Text(text) = message {
+                frame = serde_json::from_str(text.as_str()).unwrap();
+                if frame["t"] == "error" {
+                    break;
+                }
+            }
+        }
+    };
+    tokio::time::timeout(crate::lounge::socket::SESSION_RECHECK * 2, read)
+        .await
+        .expect("the recheck did not close the socket");
+    assert_eq!(frame["code"], "unauthenticated", "{frame}");
+    assert_eq!(closed_with(&mut guest).await, Some(CloseCode::Policy));
+}
+
+#[tokio::test]
+async fn here_away_and_clear_item_over_the_socket() {
+    let fx = fixture().await;
+    let (mut host, _) = fx.host().await;
+    let mut guest = dial(fx.addr, &fx.room, &fx.guest_token).await;
+    hello(&mut guest, "phone").await;
+    recv_t(&mut guest, "welcome").await;
+
+    let guest_watching = |members: &Value| {
+        members["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["user_id"] == fx.guest_id.as_str())
+            .map(|m| m["watching"].clone())
+    };
+    // A device starts not watching; `here` and `away` show in `members`.
+    let mut seen = Vec::new();
+    send(&mut guest, json!({"t":"here"})).await;
+    send(&mut guest, json!({"t":"away"})).await;
+    while seen.last() != Some(&json!(false)) || seen.len() < 3 {
+        let members = recv_t(&mut host, "members").await;
+        if let Some(w) = guest_watching(&members) {
+            if seen.last() != Some(&w) {
+                seen.push(w);
+            }
+        }
+    }
+    assert_eq!(seen, vec![json!(false), json!(true), json!(false)]);
+
+    // A plain member may not stop the title; the host may.
+    send(&mut guest, json!({"t":"clear_item"})).await;
+    assert_eq!(recv_t(&mut guest, "error").await["code"], "not_allowed");
+    send(&mut host, json!({"t":"clear_item"})).await;
+    for ws in [&mut host, &mut guest] {
+        let state = recv_t(ws, "state").await;
+        assert_eq!(state["room"]["phase"], "idle", "{state}");
+        assert!(state["room"]["item_id"].is_null(), "{state}");
+        assert!(state["room"]["file_id"].is_null(), "{state}");
+    }
 }

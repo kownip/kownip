@@ -30,7 +30,7 @@ pub const CODE_WINDOW: Duration = Duration::from_secs(60);
 pub struct Handler {
     pub(crate) registry: Registry,
     store: Arc<catalog::Store>,
-    users: Arc<users::Service>,
+    pub(super) users: Arc<users::Service>,
     access: Arc<access::Service>,
     misses: Mutex<HashMap<String, Vec<Instant>>>,
 }
