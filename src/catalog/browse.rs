@@ -32,6 +32,7 @@ pub struct Handler {
     store: Arc<Store>,
     data_dir: String,
     access: Option<Arc<dyn identity::Access>>,
+    still_fetcher: Option<Arc<dyn StillFetcher>>,
 }
 
 impl Handler {
@@ -41,12 +42,19 @@ impl Handler {
             store,
             data_dir: data_dir.to_string(),
             access: None,
+            still_fetcher: None,
         }
     }
 
     /// Limits what the handler shows to the libraries `access` allows.
     pub fn with_access(mut self, access: Option<Arc<dyn identity::Access>>) -> Handler {
         self.access = access;
+        self
+    }
+
+    /// Requests missing stills in the background.
+    pub fn with_still_fetcher(mut self, fetcher: Option<Arc<dyn StillFetcher>>) -> Handler {
+        self.still_fetcher = fetcher;
         self
     }
 
@@ -732,9 +740,24 @@ impl Handler {
                                 &episode_thumb_url(&episode.id),
                             )
                             .await?;
-                        // The guide's still stands in for one the episode lacks.
+                        let mut still = self
+                            .image_url(
+                                &mut db,
+                                OWNER_EPISODE,
+                                &episode.id,
+                                IMAGE_STILL,
+                                &episode_still_url(&episode.id),
+                            )
+                            .await?;
+                        // The guide's stills stand in for ones the episode lacks.
                         if thumb.is_empty() && planned.is_some_and(|p| p.has_thumb) {
                             thumb = guide_thumb_url(&id, number, episode.number);
+                        }
+                        if still.is_empty() && planned.is_some_and(|p| p.has_still) {
+                            still = guide_still_url(&id, number, episode.number);
+                        }
+                        if still.is_empty() {
+                            still = thumb.clone();
                         }
                         let file_items = files_by_episode.remove(&episode.id).unwrap_or_default();
                         let playable = file_items.iter().any(|f| f.playable);
@@ -756,6 +779,7 @@ impl Handler {
                             availability: if has_files { "available" } else { "missing" },
                             match_status: Some(episode.match_status),
                             thumb_url: thumb,
+                            still_url: still,
                             playable,
                             files: file_items,
                             added_at: Some(episode.added_at),
@@ -764,6 +788,16 @@ impl Handler {
                     None => {
                         let planned = planned.cloned().unwrap_or_default();
                         let has_thumb = planned.has_thumb;
+                        let thumb_url = if has_thumb {
+                            guide_thumb_url(&id, number, *episode_number)
+                        } else {
+                            String::new()
+                        };
+                        let still_url = if planned.has_still {
+                            guide_still_url(&id, number, *episode_number)
+                        } else {
+                            thumb_url.clone()
+                        };
                         let unaired =
                             planned.air_date.is_empty() || planned.air_date.as_str() > today;
                         SeriesEpisodeItem {
@@ -779,11 +813,8 @@ impl Handler {
                             runtime_s: planned.runtime_s,
                             availability: if unaired { "unaired" } else { "missing" },
                             match_status: None,
-                            thumb_url: if has_thumb {
-                                guide_thumb_url(&id, number, *episode_number)
-                            } else {
-                                String::new()
-                            },
+                            thumb_url,
+                            still_url,
                             playable: false,
                             files: Vec::new(),
                             added_at: None,
@@ -872,6 +903,20 @@ impl Handler {
                 &episode_thumb_url(&id),
             )
             .await?;
+        let still = self
+            .image_url(
+                &mut db,
+                OWNER_EPISODE,
+                &id,
+                IMAGE_STILL,
+                &episode_still_url(&id),
+            )
+            .await?;
+        let still = if still.is_empty() {
+            thumb.clone()
+        } else {
+            still
+        };
         let episode_files = self
             .store
             .list_episode_files_on(&mut db, &id)
@@ -895,6 +940,7 @@ impl Handler {
             match_status: episode.match_status,
             external_ids,
             thumb_url: thumb,
+            still_url: still,
             added_at: episode.added_at,
             metadata_updated_at: episode.metadata_updated_at,
             files,
@@ -953,10 +999,14 @@ impl Handler {
             .await
     }
 
-    /// GET `/images/series/{id}/episodes/{season}/{number}/thumb`: the
-    /// thumbnail of an episode the provider lists, which the library may not
-    /// hold.
-    pub async fn serve_guide_thumb(&self, request: Request) -> R<Response> {
+    /// GET `/images/series/{id}/episodes/{season}/{number}/thumb` (and
+    /// `/still`): the small or full-size still of an episode the provider
+    /// lists, which the library may not hold.
+    pub async fn serve_guide_image(
+        &self,
+        request: Request,
+        image_kind: &'static str,
+    ) -> R<Response> {
         let user = identity::user_from(request.extensions()).cloned();
         let id = path_param(&request, "id");
         let (Ok(season), Ok(number)) = (
@@ -975,7 +1025,7 @@ impl Handler {
         let Some(row) = row else {
             return Err(not_found("image", &id));
         };
-        self.serve_image_of(request, OWNER_METADATA, &row, IMAGE_THUMB)
+        self.serve_image_of(request, OWNER_METADATA, &row, image_kind)
             .await
     }
 
@@ -1006,22 +1056,40 @@ impl Handler {
         let Some(image) = images.iter().find(|i| i.kind == image_kind) else {
             return Err(not_found("image", id));
         };
-        // Never follow a stored path out of the data directory.
-        let rel = slash_path(&image.file_path);
-        if !is_local(&rel) {
-            return Err(not_found("image", id));
+        if image_kind == super::IMAGE_STILL {
+            if let Err(error) = self.store.touch_still_view(&image.id).await {
+                tracing::warn!(%error, "failed to record still view");
+            }
         }
-        let Some(content_type) = image_content_type(&image.file_path) else {
-            return Err(not_found("image", id));
+        let read_image = |image: &Image| {
+            let rel = slash_path(&image.file_path);
+            if !is_local(&rel) {
+                return None;
+            }
+            let content_type = image_content_type(&image.file_path)?;
+            let path = Path::new(&self.data_dir).join(rel);
+            let metadata = std::fs::metadata(&path).ok()?;
+            if !metadata.is_file() {
+                return None;
+            }
+            Some((std::fs::read(path).ok()?, content_type, metadata))
         };
-        let path = Path::new(&self.data_dir).join(&rel);
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(_) => return Err(not_found("image", id)),
-        };
-        let metadata = match std::fs::metadata(&path) {
-            Ok(metadata) if metadata.is_file() => metadata,
-            _ => return Err(not_found("image", id)),
+        let (served, (bytes, content_type, metadata)) = match read_image(image) {
+            Some(data) => (image, data),
+            None if image_kind == super::IMAGE_STILL => {
+                if let Some(fetcher) = &self.still_fetcher {
+                    fetcher.fetch(owner_kind, id);
+                }
+                let thumb = images
+                    .iter()
+                    .find(|i| i.kind == IMAGE_THUMB)
+                    .ok_or_else(|| not_found("image", id))?;
+                (
+                    thumb,
+                    read_image(thumb).ok_or_else(|| not_found("image", id))?,
+                )
+            }
+            None => return Err(not_found("image", id)),
         };
         let modified = metadata
             .modified()
@@ -1033,7 +1101,7 @@ impl Handler {
             &request,
             bytes,
             content_type,
-            &format!("\"{}\"", image.id),
+            &format!("\"{}\"", served.id),
             modified,
         ))
     }
@@ -1602,6 +1670,9 @@ struct SeriesEpisodeItem {
     match_status: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     thumb_url: String,
+    /// The full-size still; the thumb when there is none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    still_url: String,
     playable: bool,
     files: Vec<FileJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1648,6 +1719,9 @@ struct EpisodeJson {
     external_ids: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     thumb_url: String,
+    /// The full-size still; the thumb when there is none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    still_url: String,
     added_at: Timestamp,
     #[serde(skip_serializing_if = "is_zero_timestamp")]
     metadata_updated_at: Timestamp,
@@ -1777,8 +1851,16 @@ fn guide_thumb_url(series_id: &str, season: i64, number: i64) -> String {
     format!("/images/series/{series_id}/episodes/{season}/{number}/thumb")
 }
 
+fn guide_still_url(series_id: &str, season: i64, number: i64) -> String {
+    format!("/images/series/{series_id}/episodes/{season}/{number}/still")
+}
+
 fn episode_thumb_url(id: &str) -> String {
     format!("/images/episodes/{id}/thumb")
+}
+
+fn episode_still_url(id: &str) -> String {
+    format!("/images/episodes/{id}/still")
 }
 
 // --- request parsing ---------------------------------------------------

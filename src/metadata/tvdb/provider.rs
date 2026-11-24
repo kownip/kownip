@@ -572,6 +572,8 @@ impl SeriesProvider for Client {
                             ..ImageRef::default()
                         }]
                     },
+                    // TVDB has one size: lists and the details share it.
+                    large_stills: Vec::new(),
                 })
                 .collect(),
             ..SeasonInfo::default()

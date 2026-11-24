@@ -440,8 +440,8 @@ impl Store {
             // created_at is offset by 1ms per image so list_images (ordered by
             // created_at, then random id) keeps the caller's order.
             tx.query(&self.q(
-                "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, source_url, created_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, source_url, created_at, last_viewed_at, size_bytes) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             ))
             .bind(new_id())
             .bind(owner_kind)
@@ -450,11 +450,98 @@ impl Store {
             .bind(img.file_path.clone())
             .bind(str_or_null(&img.source_url))
             .bind(now + i as i64)
+            .bind(img.last_viewed_at.map(|t| t.0))
+            .bind(img.size_bytes)
             .execute_tx(&mut tx)
             .await?;
         }
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Stored stills with files.
+    pub async fn stored_stills(&self) -> Result<Vec<Image>> {
+        let rows = self.db.query(&self.q("SELECT id, owner_kind, owner_id, kind, file_path, source_url, created_at, last_viewed_at, size_bytes FROM images WHERE kind = ? AND file_path <> ''"))
+            .bind(IMAGE_STILL).fetch_all(&self.db).await?;
+        rows.iter()
+            .map(|row| {
+                Ok(Image {
+                    id: row.get("id")?,
+                    owner_kind: row.get("owner_kind")?,
+                    owner_id: row.get("owner_id")?,
+                    kind: row.get("kind")?,
+                    file_path: row.get("file_path")?,
+                    source_url: row.get::<Option<String>>("source_url")?.unwrap_or_default(),
+                    created_at: Timestamp(row.get("created_at")?),
+                    last_viewed_at: row.get::<Option<i64>>("last_viewed_at")?.map(Timestamp),
+                    size_bytes: row.get("size_bytes")?,
+                })
+            })
+            .collect()
+    }
+
+    /// Images with a stored file but no recorded size (stored before sizes
+    /// were recorded): id and file path.
+    pub async fn images_without_size(&self) -> Result<Vec<(String, String)>> {
+        let rows =
+            self.db
+                .query(&self.q(
+                    "SELECT id, file_path FROM images WHERE size_bytes IS NULL AND file_path <> ''",
+                ))
+                .fetch_all(&self.db)
+                .await?;
+        rows.iter()
+            .map(|row| Ok((row.get("id")?, row.get("file_path")?)))
+            .collect()
+    }
+
+    /// Records the size of an image's file.
+    pub async fn set_image_size(&self, id: &str, bytes: i64) -> Result<()> {
+        self.db
+            .query(&self.q("UPDATE images SET size_bytes = ? WHERE id = ?"))
+            .bind(bytes)
+            .bind(id.to_string())
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// Clears the stored file while retaining its source.
+    pub async fn evict_image(&self, id: &str) -> Result<()> {
+        self.db
+            .query(&self.q("UPDATE images SET file_path = '', size_bytes = NULL WHERE id = ?"))
+            .bind(id.to_string())
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// Deletes all images of a kind and returns their paths.
+    pub async fn delete_images_of_kind(&self, kind: &str) -> Result<Vec<String>> {
+        let mut tx = self.db.begin().await?;
+        let rows = tx
+            .query(&self.q("SELECT file_path FROM images WHERE kind = ?"))
+            .bind(kind)
+            .fetch_all_tx(&mut tx)
+            .await?;
+        let paths = rows
+            .iter()
+            .map(|row| Ok(row.get("file_path")?))
+            .collect::<Result<Vec<String>>>()?;
+        tx.query(&self.q("DELETE FROM images WHERE kind = ?"))
+            .bind(kind)
+            .execute_tx(&mut tx)
+            .await?;
+        tx.commit().await?;
+        Ok(paths)
+    }
+
+    /// Counts stored image files and known bytes by kind.
+    pub async fn image_usage(&self) -> Result<Vec<(String, i64, i64)>> {
+        let rows = self.db.query(&self.q("SELECT kind, COUNT(*) AS files, CAST(COALESCE(SUM(size_bytes), 0) AS BIGINT) AS bytes FROM images WHERE file_path <> '' GROUP BY kind ORDER BY kind")).fetch_all(&self.db).await?;
+        rows.iter()
+            .map(|row| Ok((row.get("kind")?, row.get("files")?, row.get("bytes")?)))
+            .collect()
     }
 
     // --- provider sync --------------------------------------------------
@@ -827,6 +914,7 @@ impl Store {
                 date: season.air_date.clone(),
                 runtime: 0,
                 still: String::new(),
+                large_still: String::new(),
             }];
             rows.extend(season.episodes.iter().map(|e| GuideRow {
                 provider_id: format!("{external_id}/s{}e{}", season.number, e.number),
@@ -843,6 +931,7 @@ impl Store {
                 date: e.air_date.clone(),
                 runtime: e.runtime_s,
                 still: e.still_url.clone(),
+                large_still: e.large_still_url.clone(),
             }));
             for row in rows {
                 let GuideRow {
@@ -856,6 +945,7 @@ impl Store {
                     date,
                     runtime,
                     still,
+                    large_still,
                 } = row;
                 let key = (namespace.clone(), provider_id.clone());
                 let id = match existing.get(&key) {
@@ -893,7 +983,11 @@ impl Store {
                     .execute_tx(&mut tx)
                     .await?;
                 if kind == TITLE_EPISODE && !still.is_empty() {
-                    stills.push((id, still));
+                    stills.push(GuideStill {
+                        id,
+                        thumb_url: still,
+                        large_url: large_still,
+                    });
                 }
             }
         }
@@ -1009,13 +1103,17 @@ impl Store {
                 "SELECT t.id, t.kind, t.season_number, t.episode_number, t.absolute_number, \
                  t.title, t.overview, t.date, t.runtime_s, \
                  (SELECT COUNT(*) FROM images i WHERE i.owner_kind = ? AND i.owner_id = t.id \
-                  AND i.kind = ?) AS thumbs \
+                  AND i.kind = ?) AS thumbs, \
+                 (SELECT COUNT(*) FROM images i WHERE i.owner_kind = ? AND i.owner_id = t.id \
+                  AND i.kind = ?) AS large_stills \
                  FROM titles_metadata t \
                  WHERE t.parent_id = (SELECT metadata_id FROM series WHERE id = ?) \
                  AND t.provider LIKE '%:guide' ORDER BY t.season_number, t.episode_number",
             ))
             .bind(OWNER_METADATA)
             .bind(IMAGE_THUMB)
+            .bind(OWNER_METADATA)
+            .bind(IMAGE_STILL)
             .bind(series_id.to_string())
             .fetch_all_on(db)
             .await?;
@@ -1049,7 +1147,9 @@ impl Store {
                     air_date: row.get::<Option<String>>("date")?.unwrap_or_default(),
                     runtime_s: row.get::<Option<i64>>("runtime_s")?.unwrap_or(0),
                     still_url: String::new(),
+                    large_still_url: String::new(),
                     has_thumb: row.get::<i64>("thumbs")? > 0,
+                    has_still: row.get::<i64>("large_stills")? > 0,
                 });
             }
         }
@@ -1444,4 +1544,5 @@ struct GuideRow {
     date: String,
     runtime: i64,
     still: String,
+    large_still: String,
 }

@@ -188,6 +188,14 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0044_lounge_idle",
         include_str!("../../../migrations/0044_lounge_idle.sql"),
     ),
+    (
+        "0045_still_images",
+        include_str!("../../../migrations/0045_still_images.sql"),
+    ),
+    (
+        "0046_image_retention",
+        include_str!("../../../migrations/0046_image_retention.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";

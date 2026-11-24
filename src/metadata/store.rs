@@ -76,6 +76,16 @@ pub trait Store: Send + Sync {
     ) -> catalog::Result<()>;
     /// The owner's images.
     async fn list_images(&self, owner_kind: &str, owner_id: &str) -> catalog::Result<Vec<Image>>;
+    /// Stored stills with files.
+    async fn stored_stills(&self) -> catalog::Result<Vec<Image>>;
+    /// Images with a file but no recorded size: id and file path.
+    async fn images_without_size(&self) -> catalog::Result<Vec<(String, String)>>;
+    /// Records the size of an image's file.
+    async fn set_image_size(&self, id: &str, bytes: i64) -> catalog::Result<()>;
+    /// Clears a stored image's file reference.
+    async fn evict_image(&self, id: &str) -> catalog::Result<()>;
+    /// Deletes images of a kind and returns their paths.
+    async fn delete_images_of_kind(&self, kind: &str) -> catalog::Result<Vec<String>>;
     /// Replaces one provider's credits for one owner.
     async fn replace_credits(
         &self,
@@ -270,6 +280,22 @@ impl Store for catalog::Store {
 
     async fn list_images(&self, owner_kind: &str, owner_id: &str) -> catalog::Result<Vec<Image>> {
         catalog::Store::list_images(self, owner_kind, owner_id).await
+    }
+
+    async fn stored_stills(&self) -> catalog::Result<Vec<Image>> {
+        catalog::Store::stored_stills(self).await
+    }
+    async fn images_without_size(&self) -> catalog::Result<Vec<(String, String)>> {
+        catalog::Store::images_without_size(self).await
+    }
+    async fn set_image_size(&self, id: &str, bytes: i64) -> catalog::Result<()> {
+        catalog::Store::set_image_size(self, id, bytes).await
+    }
+    async fn evict_image(&self, id: &str) -> catalog::Result<()> {
+        catalog::Store::evict_image(self, id).await
+    }
+    async fn delete_images_of_kind(&self, kind: &str) -> catalog::Result<Vec<String>> {
+        catalog::Store::delete_images_of_kind(self, kind).await
     }
 
     async fn replace_credits(

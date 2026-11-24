@@ -1539,7 +1539,7 @@ impl Store {
     ) -> Result<Vec<Image>> {
         let rows = db
             .query(
-                "SELECT id, owner_kind, owner_id, kind, file_path, source_url, created_at \
+                "SELECT id, owner_kind, owner_id, kind, file_path, source_url, created_at, last_viewed_at, size_bytes \
                  FROM images WHERE owner_kind = ? AND owner_id = ? ORDER BY kind, created_at, id",
             )
             .bind(owner_kind)
@@ -1556,9 +1556,20 @@ impl Store {
                 file_path: row.get("file_path")?,
                 source_url: row.get::<Option<String>>("source_url")?.unwrap_or_default(),
                 created_at: Timestamp(row.get("created_at")?),
+                last_viewed_at: row.get::<Option<i64>>("last_viewed_at")?.map(Timestamp),
+                size_bytes: row.get("size_bytes")?,
             });
         }
         Ok(out)
+    }
+
+    /// Records a still view at most once per day.
+    pub async fn touch_still_view(&self, id: &str) -> Result<()> {
+        let now = self.now();
+        self.db.query(&self.q("UPDATE images SET last_viewed_at = ? WHERE id = ? AND kind = ? AND (last_viewed_at IS NULL OR last_viewed_at < ?)"))
+            .bind(now).bind(id.to_string()).bind(super::IMAGE_STILL).bind(now.saturating_sub(86_400_000))
+            .execute(&self.db).await?;
+        Ok(())
     }
 
     /// The provider ids of one owner.

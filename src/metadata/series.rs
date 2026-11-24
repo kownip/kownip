@@ -255,6 +255,11 @@ impl Service {
         }
         // Downloads fail quietly on cancel; surface it so callers stop.
         let error = cancel.is_cancelled().then_some(Error::Canceled);
+        if error.is_none() {
+            if let Err(error) = self.clean_stills().await {
+                tracing::warn!(%error, "metadata: still cleanup failed");
+            }
+        }
         (Some(Outcome::Matched), error)
     }
 
@@ -556,6 +561,11 @@ impl Service {
                             air_date: e.air_date.clone(),
                             runtime_s: e.runtime_s,
                             still_url: e.stills.first().map(|s| s.url.clone()).unwrap_or_default(),
+                            large_still_url: e
+                                .large_stills
+                                .first()
+                                .map(|s| s.url.clone())
+                                .unwrap_or_default(),
                             ..catalog::GuideEpisode::default()
                         })
                         .collect(),
@@ -687,20 +697,33 @@ impl Service {
         }
         .map_err(|e| Error::Catalog(e).context("metadata: replace series guide"))?;
         self.remove_image_files(&stored.removed_paths);
-        for (id, url) in stored.stills {
+        for still in stored.stills {
             if cancel.is_cancelled() {
                 return Err(Error::Canceled);
             }
-            self.refresh_images_for(
-                catalog::OWNER_METADATA,
-                &id,
-                vec![super::images::ImageKinds {
-                    kind: catalog::IMAGE_THUMB.to_string(),
-                    refs: vec![super::ImageRef {
+            let url_ref = |url: String| {
+                if url.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![super::ImageRef {
                         url,
                         ..super::ImageRef::default()
-                    }],
-                }],
+                    }]
+                }
+            };
+            self.refresh_images_for(
+                catalog::OWNER_METADATA,
+                &still.id,
+                vec![
+                    super::images::ImageKinds {
+                        kind: catalog::IMAGE_THUMB.to_string(),
+                        refs: url_ref(still.thumb_url),
+                    },
+                    super::images::ImageKinds {
+                        kind: catalog::IMAGE_STILL.to_string(),
+                        refs: url_ref(still.large_url),
+                    },
+                ],
                 cancel,
             )
             .await?;
@@ -801,10 +824,16 @@ impl Service {
             self.refresh_images_for(
                 catalog::OWNER_EPISODE,
                 &episode.id,
-                vec![super::images::ImageKinds {
-                    kind: catalog::IMAGE_THUMB.to_string(),
-                    refs: provider_episode.stills.clone(),
-                }],
+                vec![
+                    super::images::ImageKinds {
+                        kind: catalog::IMAGE_THUMB.to_string(),
+                        refs: provider_episode.stills.clone(),
+                    },
+                    super::images::ImageKinds {
+                        kind: catalog::IMAGE_STILL.to_string(),
+                        refs: provider_episode.large_stills.clone(),
+                    },
+                ],
                 cancel,
             )
             .await?;

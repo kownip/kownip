@@ -180,6 +180,8 @@ pub struct App {
     pub lounges: Arc<crate::lounge::registry::Registry>,
     /// Starts metadata work.
     pub metadata: Arc<metadata::Tasks>,
+    /// Downloads missing episode stills.
+    pub still_fetcher: Arc<metadata::StillDownloads>,
     /// Rebuilds the search index as a job.
     pub reindex: Arc<search::tasks::Starter>,
     /// When the server timers last ran and run next.
@@ -587,6 +589,11 @@ impl App {
         };
 
         // 19. the metadata service.
+        let still_policy = Arc::new(Live::new(metadata::StillPolicy {
+            off: cfg.metadata_stills == "off",
+            max_bytes: cfg.metadata_stills_max_size.saturating_mul(1_000_000_000),
+            max_age: cfg.metadata_stills_max_age,
+        }));
         let service = match metadata::Service::new(
             Arc::clone(&store) as Arc<dyn metadata::Store>,
             providers,
@@ -597,6 +604,7 @@ impl App {
         ) {
             Ok(service) => Arc::new(
                 service
+                    .with_still_policy(Arc::clone(&still_policy))
                     .with_routing(Arc::clone(&routing))
                     .with_guide_provider(
                         Arc::clone(&tvdb_client) as Arc<dyn metadata::GuideProvider>
@@ -859,6 +867,16 @@ impl App {
             Arc::clone(&sweep_live),
             sweep_token.clone(),
         );
+        // Images stored before sizes were recorded: record them once, then
+        // apply the still limits.
+        {
+            let service = Arc::clone(&service);
+            tokio::spawn(async move {
+                if let Err(error) = service.clean_stills().await {
+                    tracing::warn!(%error, "metadata: still clean-up at start failed");
+                }
+            });
+        }
 
         // 28. the resume thresholds, the selection defaults, the server name
         // and the scan interval.
@@ -894,6 +912,7 @@ impl App {
             ttl: Arc::clone(&playback_ttl),
             search: Arc::clone(&search_index),
             policy: Arc::clone(&search_policy),
+            still_policy: Arc::clone(&still_policy),
             max_age: Arc::clone(&metadata_max_age),
             tasks: Arc::clone(&task_live),
             thresholds: Arc::clone(&thresholds),
@@ -903,6 +922,7 @@ impl App {
             library_scan_schedule: Arc::clone(&library_scan_schedule),
             zone: Arc::clone(&server_zone),
             changes: Arc::clone(&metadata_tasks),
+            metadata_service: Arc::clone(&service),
             sweep: Arc::clone(&sweep_live),
             prune: Arc::clone(&prune_live_schedule),
             schedules: Arc::clone(&schedules),
@@ -1008,6 +1028,7 @@ impl App {
             scanner,
             lounges,
             metadata: metadata_tasks,
+            still_fetcher: Arc::new(metadata::StillDownloads::new(Arc::clone(&service))),
             reindex,
             schedules,
             tasks: scheduler,
@@ -1300,6 +1321,7 @@ struct SettingsApplier {
     ttl: Arc<AtomicI64>,
     search: Arc<search::Index>,
     policy: Arc<Live<OnlinePolicy>>,
+    still_policy: Arc<Live<metadata::StillPolicy>>,
     max_age: Arc<AtomicI64>,
     tasks: Arc<tasksettings::TaskSettings>,
     thresholds: Arc<progress::Thresholds>,
@@ -1308,6 +1330,7 @@ struct SettingsApplier {
     library_scan_schedule: Arc<Live<String>>,
     zone: Arc<crate::schedule::ServerZone>,
     changes: Arc<metadata::Tasks>,
+    metadata_service: Arc<metadata::Service>,
     /// The title sweep's schedule.
     sweep: Arc<crate::schedule::Live>,
     /// The job history prune's schedule.
@@ -1460,6 +1483,25 @@ impl Applier for SettingsApplier {
 
     fn set_search_setting(&self, key: &str, value: &SettingValue) {
         match key {
+            "KOWNIP_METADATA_STILLS"
+            | "KOWNIP_METADATA_STILLS_MAX_SIZE"
+            | "KOWNIP_METADATA_STILLS_MAX_AGE" => {
+                let mut policy = self.still_policy.load().as_ref().clone();
+                match key {
+                    "KOWNIP_METADATA_STILLS" => policy.off = value.text() == "off",
+                    "KOWNIP_METADATA_STILLS_MAX_SIZE" => {
+                        policy.max_bytes = value.integer().saturating_mul(1_000_000_000)
+                    }
+                    _ => policy.max_age = Duration::parse(value.text()).unwrap_or_default(),
+                }
+                self.still_policy.store(policy);
+                let service = Arc::clone(&self.metadata_service);
+                tokio::spawn(async move {
+                    if let Err(error) = service.clean_stills().await {
+                        tracing::warn!(%error, "metadata: still cleanup failed");
+                    }
+                });
+            }
             "KOWNIP_SEARCH_ONLINE_FOR_USERS" | "KOWNIP_SEARCH_ONLINE_PER_MINUTE" => {
                 let mut policy = self.policy.load().as_ref().clone();
                 if key == "KOWNIP_SEARCH_ONLINE_FOR_USERS" {
@@ -1666,6 +1708,9 @@ fn start_title_sweep(
             first = false;
             let age = Duration(max_age.load(Ordering::Relaxed));
             let swept = service.sweep_titles(age, &token).await;
+            if let Err(error) = service.clean_stills().await {
+                tracing::warn!(%error, "metadata: still cleanup failed");
+            }
             schedules.ran("metadata.sweep");
             match swept {
                 Ok(result) => {

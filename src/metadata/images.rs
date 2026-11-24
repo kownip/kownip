@@ -54,6 +54,111 @@ impl Service {
     }
 }
 
+/// Result of a still cleanup pass.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct CleanStats {
+    /// Number of files evicted.
+    pub evicted: usize,
+    /// Known bytes freed.
+    pub freed_bytes: i64,
+}
+
+impl Service {
+    fn remove_still_file(&self, rel: &str) -> Result<()> {
+        if rel.is_empty() {
+            return Ok(());
+        }
+        let Some(path) = safe_rel(&self.data_dir, rel) else {
+            return Err(Error::message("metadata: invalid still path"));
+        };
+        match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(Error::Message(error.to_string())),
+        }
+    }
+
+    /// Records the file size of images stored before sizes were recorded,
+    /// so the usage report and the size cap count them. Returns how many.
+    pub async fn backfill_image_sizes(&self) -> Result<usize> {
+        let missing = self.store.images_without_size().await?;
+        let mut filled = 0;
+        for (id, rel) in missing {
+            let Some(path) = safe_rel(&self.data_dir, &rel) else {
+                continue;
+            };
+            let Ok(meta) = tokio::fs::metadata(&path).await else {
+                continue;
+            };
+            let Ok(bytes) = i64::try_from(meta.len()) else {
+                continue;
+            };
+            self.store.set_image_size(&id, bytes).await?;
+            filled += 1;
+        }
+        Ok(filled)
+    }
+
+    /// Applies the current retention policy to stored stills.
+    pub async fn clean_stills(&self) -> Result<CleanStats> {
+        self.backfill_image_sizes().await?;
+        let policy = self.still_policy.load();
+        let mut images = self.store.stored_stills().await?;
+        let mut stats = CleanStats::default();
+        if policy.off {
+            let paths = self
+                .store
+                .delete_images_of_kind(catalog::IMAGE_STILL)
+                .await?;
+            for path in &paths {
+                if let Err(error) = self.remove_still_file(path) {
+                    tracing::warn!(%error, "metadata: could not delete still");
+                }
+            }
+            stats.evicted = images.len();
+            stats.freed_bytes = images.iter().map(|i| i.size_bytes.unwrap_or(0)).sum();
+        } else {
+            let mut total: i64 = images.iter().map(|i| i.size_bytes.unwrap_or(0)).sum();
+            let cutoff = (self.now)()
+                .0
+                .saturating_sub(policy.max_age.nanos() / 1_000_000);
+            // Expired ones first, then never viewed, then the least recently viewed.
+            images.sort_by_key(|i| {
+                (
+                    policy.max_age.nanos() <= 0
+                        || i.last_viewed_at.unwrap_or(i.created_at).0 >= cutoff,
+                    i.last_viewed_at.is_some(),
+                    i.last_viewed_at.unwrap_or(i.created_at).0,
+                )
+            });
+            for image in images {
+                let expired = policy.max_age.nanos() > 0
+                    && image.last_viewed_at.unwrap_or(image.created_at).0 < cutoff;
+                if expired || (policy.max_bytes > 0 && total > policy.max_bytes) {
+                    // One bad path must not stop the rest of the clean-up.
+                    if let Err(error) = self.remove_still_file(&image.file_path) {
+                        tracing::warn!(%error, image = %image.id, "metadata: could not delete still");
+                        continue;
+                    }
+                    self.store.evict_image(&image.id).await?;
+                    let bytes = image.size_bytes.unwrap_or(0);
+                    total -= bytes;
+                    stats.evicted += 1;
+                    stats.freed_bytes += bytes;
+                }
+            }
+        }
+        if stats.evicted > 0 {
+            tracing::info!(
+                evicted = stats.evicted,
+                freed_bytes = stats.freed_bytes,
+                "metadata: cleaned stills"
+            );
+        }
+        Ok(stats)
+    }
+}
+
 /// Keeps host and path only; query strings often carry credentials.
 pub(super) fn redact(raw: &str) -> String {
     match reqwest::Url::parse(raw) {
@@ -114,10 +219,37 @@ impl Service {
             .await
             .map_err(|e| Error::Catalog(e).context("metadata: list images"))?;
         for kind in kinds {
+            let old = existing.iter().find(|image| image.kind == kind.kind);
+            if kind.kind == catalog::IMAGE_STILL && self.still_policy.load().off {
+                if let Some(old) = old {
+                    self.remove_image_files(std::slice::from_ref(&old.file_path));
+                    self.store
+                        .replace_images(owner_kind, owner_id, &kind.kind, &[])
+                        .await?;
+                }
+                continue;
+            }
             let Some(source) = kind.refs.first().map(|r| r.url.clone()) else {
                 continue;
             };
-            let old = existing.iter().find(|image| image.kind == kind.kind);
+            if kind.kind == catalog::IMAGE_STILL && self.still_policy.load().max_age.nanos() > 0 {
+                if old.is_none_or(|image| image.source_url != source) {
+                    if let Some(old) = old {
+                        self.remove_image_files(std::slice::from_ref(&old.file_path));
+                    }
+                    let image = Image {
+                        owner_kind: owner_kind.to_owned(),
+                        owner_id: owner_id.to_owned(),
+                        kind: kind.kind.clone(),
+                        source_url: source,
+                        ..Image::default()
+                    };
+                    self.store
+                        .replace_images(owner_kind, owner_id, &kind.kind, &[image])
+                        .await?;
+                }
+                continue;
+            }
             if let Some(old) = old {
                 if old.source_url == source {
                     if let Some(path) = safe_rel(&self.data_dir, &old.file_path) {
@@ -149,6 +281,13 @@ impl Service {
                 file_path: rel.clone(),
                 source_url: source.clone(),
                 created_at: (self.now)(),
+                size_bytes: match safe_rel(&self.data_dir, &rel) {
+                    Some(path) => tokio::fs::metadata(path)
+                        .await
+                        .ok()
+                        .and_then(|m| i64::try_from(m.len()).ok()),
+                    None => None,
+                },
                 ..Image::default()
             };
             self.store
@@ -294,4 +433,89 @@ async fn set_mode_644(path: &std::path::Path) -> std::result::Result<(), String>
 #[cfg(not(unix))]
 async fn set_mode_644(_path: &std::path::Path) -> std::result::Result<(), String> {
     Ok(())
+}
+
+/// Coalesces background requests for missing full-size stills.
+pub struct StillDownloads {
+    service: std::sync::Arc<Service>,
+    busy: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<(String, String)>>>,
+}
+
+impl StillDownloads {
+    /// Creates a downloader for the metadata service.
+    pub fn new(service: std::sync::Arc<Service>) -> Self {
+        Self {
+            service,
+            busy: Default::default(),
+        }
+    }
+}
+
+impl catalog::StillFetcher for StillDownloads {
+    fn fetch(&self, owner_kind: &str, owner_id: &str) {
+        if self.service.still_policy.load().off || !super::service::safe_id(owner_id) {
+            return;
+        }
+        let key = (owner_kind.to_owned(), owner_id.to_owned());
+        if !self
+            .busy
+            .lock()
+            .expect("still downloads lock")
+            .insert(key.clone())
+        {
+            return;
+        }
+        let service = self.service.clone();
+        let busy = self.busy.clone();
+        tokio::spawn(async move {
+            struct Guard(
+                std::sync::Arc<std::sync::Mutex<std::collections::HashSet<(String, String)>>>,
+                (String, String),
+            );
+            impl Drop for Guard {
+                fn drop(&mut self) {
+                    self.0.lock().expect("still downloads lock").remove(&self.1);
+                }
+            }
+            let _guard = Guard(busy, key.clone());
+            let result: Result<()> = async {
+                let images = service.store.list_images(&key.0, &key.1).await?;
+                let Some(mut image) = images.into_iter().find(|i| i.kind == catalog::IMAGE_STILL)
+                else {
+                    return Ok(());
+                };
+                if let Some(path) = safe_rel(&service.data_dir, &image.file_path) {
+                    if tokio::fs::metadata(path).await.is_ok_and(|m| m.is_file()) {
+                        return Ok(());
+                    }
+                }
+                let rel = service
+                    .download(
+                        &key.1,
+                        catalog::IMAGE_STILL,
+                        &image.source_url,
+                        &tokio_util::sync::CancellationToken::new(),
+                    )
+                    .await?;
+                image.size_bytes = match safe_rel(&service.data_dir, &rel) {
+                    Some(path) => tokio::fs::metadata(path)
+                        .await
+                        .ok()
+                        .and_then(|m| i64::try_from(m.len()).ok()),
+                    None => None,
+                };
+                image.file_path = rel;
+                image.created_at = (service.now)();
+                service
+                    .store
+                    .replace_images(&key.0, &key.1, catalog::IMAGE_STILL, &[image])
+                    .await?;
+                Ok(())
+            }
+            .await;
+            if let Err(error) = result {
+                tracing::warn!(%error, "metadata: still download failed");
+            }
+        });
+    }
 }

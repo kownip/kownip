@@ -828,6 +828,16 @@ async fn season_mapping() {
     assert_eq!(got.episodes[0].title, "Winter Is Coming");
     assert_eq!(got.episodes[0].runtime_s, 62 * 60);
     assert!(!got.episodes[0].stills.is_empty());
+    // A small still for lists and the same still at full size for the details.
+    assert!(got.episodes[0].stills[0].url.contains("/w300/"));
+    let large = &got.episodes[0].large_stills;
+    assert_eq!(large.len(), 1);
+    assert_eq!(
+        large[0].url,
+        got.episodes[0].stills[0]
+            .url
+            .replace("/w300/", "/original/")
+    );
     fake.close();
 }
 

@@ -66,6 +66,8 @@ pub struct Deps {
     pub preferences: Arc<preferences::Handler>,
     /// The catalog store.
     pub catalog: Option<Arc<crate::catalog::Store>>,
+    /// Background downloads for missing stills.
+    pub still_fetcher: Option<Arc<dyn crate::catalog::StillFetcher>>,
     /// The task scheduler; when set, the job, task and queue routes are served.
     pub scheduler: Option<Arc<crate::platform::tasks::Scheduler>>,
     /// The metadata tasks; when set, the metadata refresh routes are served.
@@ -499,6 +501,7 @@ impl Server {
                 access,
                 &deps.data_dir,
                 crate::catalog::RouteOptions {
+                    still_fetcher: deps.still_fetcher.clone(),
                     busy: deps.libraries_busy.clone(),
                     invalidator: deps.libraries_invalidator.clone(),
                     lounges: deps.lounges.clone(),
@@ -574,6 +577,10 @@ impl Server {
         }
 
         // --- the admin portal -------------------------------------------
+        crate::admin::images::routes(
+            &mut mux,
+            Arc::new(crate::catalog::Store::new(deps.db.clone())),
+        );
         if let Some(settings) = deps.settings.clone() {
             crate::admin::settings::http::Handler::new(settings)
                 .with_passkeys(Arc::clone(&deps.passkeys))
@@ -1069,6 +1076,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             (*app.preferences).clone(),
         )),
         catalog: Some(Arc::clone(&app.store)),
+        still_fetcher: Some(Arc::clone(&app.still_fetcher) as Arc<dyn crate::catalog::StillFetcher>),
         scheduler: Some(Arc::clone(&app.tasks)),
         metadata: Some(Arc::clone(&app.metadata)),
         search: Some(search),
