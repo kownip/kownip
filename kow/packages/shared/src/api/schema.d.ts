@@ -4742,6 +4742,8 @@ export interface components {
             name: string;
             host: components["schemas"]["LoungeUserRef"];
             member_count: number;
+            /** @description Up to 3 other users in the room, in join order. The host is not in it. */
+            members: components["schemas"]["LoungeUserRef"][];
             /** @enum {string} */
             join: "open" | "invited" | "locked";
             /** @description The room has reached `max_members`. */
