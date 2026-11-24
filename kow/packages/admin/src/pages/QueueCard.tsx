@@ -1,42 +1,36 @@
 import { Surface, ChevronIcon } from '@kow/shared'
 import { Link } from '../router'
 import { useQueue } from '../api/hooks'
+import { WorkerCapacity } from '../components/WorkerCapacity'
 import { PRIORITIES, PRIORITY_LABEL } from './jobsModel'
 import './QueueCard.css'
 
-/** A small read of the scheduler beside the running jobs; the whole card opens the queue page. When moss cannot
-    say, it still links there, with dashes for the figures. */
+/** The Jobs page summary links to the task queue. Dashes mark missing counts. */
 export function QueueCard() {
   const { data } = useQueue()
   const workers = data?.lanes.find((lane) => lane.name === 'workers')
-  const waiting = data ? PRIORITIES.reduce((sum, priority) => sum + data.pending[priority], 0) : undefined
-  const paused = data?.lanes.some((lane) => lane.paused_until)
-  const figures: [string, string][] = [
-    ['Workers busy', workers ? `${workers.used} of ${workers.capacity}` : '—'],
-    ['Tasks running', data ? String(data.running) : '—'],
-    ['Tasks waiting', waiting === undefined ? '—' : String(waiting)],
-  ]
-  const byPriority = data ? PRIORITIES.filter((priority) => data.pending[priority] > 0) : []
+  const byPriority = data ? PRIORITIES.flatMap((priority) => {
+    const count = data.pending[priority] ?? 0
+    return count > 0 ? [{ label: PRIORITY_LABEL[priority], count }] : []
+  }) : []
+  const waiting = data ? byPriority.reduce((sum, priority) => sum + priority.count, 0) : undefined
   const otherLanes = data?.lanes.filter((lane) => lane.name !== 'workers' && lane.used > 0) ?? []
+  const paused = data?.lanes.some((lane) => lane.paused_until)
 
   return (
-    <Link className="queue-card-link" to="/queue" aria-label="Open the task queue">
+    <Link className="queue-card-link" to="/queue" aria-label="Open queue">
       <Surface variant="panel" className="queue-card">
         <div className="qc-head">
           <h2>Task queue</h2>
-          <span className="qc-open" aria-hidden="true"><ChevronIcon /></span>
+          <span className="qc-open">Open queue <ChevronIcon aria-hidden="true" /></span>
         </div>
-        <dl className="qc-figures">
-          {figures.map(([label, value]) => (
-            <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
-          ))}
-        </dl>
+        <WorkerCapacity workers={workers} />
+        <div className="qc-counts">
+          <span><strong>{data?.running.toLocaleString() ?? '—'}</strong> {data?.running === 1 ? 'task running' : 'tasks running'}</span>
+          <span><strong data-waiting={waiting ? '' : undefined}>{waiting?.toLocaleString() ?? '—'}</strong> {waiting === 1 ? 'task waiting' : 'tasks waiting'}</span>
+        </div>
         {byPriority.length > 0 && (
-          <ul className="qc-split" aria-label="Waiting by priority">
-            {byPriority.map((priority) => (
-              <li key={priority}><span>{PRIORITY_LABEL[priority]}</span><span>{data!.pending[priority]}</span></li>
-            ))}
-          </ul>
+          <p className="qc-note">{byPriority.map(({ label, count }) => `${count.toLocaleString()} ${label.toLowerCase()}`).join(' · ')}</p>
         )}
         {otherLanes.length > 0 && (
           <p className="qc-note">In use: {otherLanes.map((lane) => `${lane.name} ${lane.used}/${lane.capacity}`).join(' · ')}</p>

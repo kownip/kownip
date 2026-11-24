@@ -47,12 +47,13 @@ key and where the value comes from on the left, and the control on the right (un
   time the pointer enters the section, or on a touch screen when the section scrolls into view.
 - Controls come from `components/Fields` (`TextInput`, `Segmented`, `Switch`, `ChoiceList`). Read-only
   and secret rows show the value or "Configured" and have no control.
-- **Settings** has **General**, **Tasks**, and **Maintenance**. General includes browser preferences
+- **Settings** has **General**, **Sign-in**, and **Maintenance**. General includes browser preferences
   and server settings. **Playback** has **Playback** and **Transcoding**. **Library settings** has
   **General**, **Metadata** and **Naming** (the naming form, not setting rows), with routes under
   `/library/settings/`. Library keeps all three tabs visible. Settings and Playback hide tabs with no visible rows. `settingsModel.ts` assigns keys
   to tabs. Unknown keys go to Maintenance and count as advanced. `ACQUISITION_` keys are shown on the Requests
-  settings view, not under Settings.
+  settings view. The **Tasks** area lives at `/jobs/settings`, without a tab strip. Open it from the Settings
+  button on the Jobs title row or from the Settings link under Jobs in the side rail.
 - **Advanced switch:** at the far right of the tab row (under the tabs on a phone), saved per browser.
   Off, only basic rows show. On, all rows show, and each advanced row is marked: its label in the small size, italic, in `--faint`, with a
   small "Advanced" tag so the signal is not colour alone. moss's own `advanced` flag decides (built in
@@ -229,35 +230,34 @@ navigates here.
 - Shape: a `crumb` back to Jobs above the `h1` (the job's kind · library), then `Panel`/`Surface`
   sections — quiet surfaces, never glass — for the details, the running progress, the result and the
   log.
-- Details: the state pill, kind, library (a link to `/libraries/:id` when the library still exists),
-  root path, started, finished, the ticking elapsed / total duration and the job id in mono, plus the
-  error text when the job failed.
-- Progress (running only): the shared `ProgressBar` and phase text, polled while the job runs and left
-  alone once it ends.
-- Result: scan figures (found/added/updated/unchanged/restored/removed/purged/failed) or metadata
-  figures (matched/unmatched/skipped/failed), the failed files (path + message) for scans and the
-  provider errors for metadata; an honest "no result yet / reported none" note otherwise.
-- Log: every entry from `GET /api/v1/jobs/{id}/logs` (time, level as a word, message, structured
-  fields), a capped-height scroll that stays pinned to the newest line while running, and the
-  dropped-lines note. moss's log ring is bounded, so there is no "load older" beyond it.
-- A running job has a "Cancel job" action (no confirmation, as the drawer had it). An unknown id is an
-  empty state with a link back to Jobs.
-- Running now (queued, running or paused jobs only): `components/RunningTasks` lists this job's tasks
-  that moss is running, picked out of `GET /admin/queue` by `job_id`: kind, key, a Details link and a
-  Log button. Log points the live task log below at that task; "Show every task of this job" points it
-  back. The live log is open while the job is active. moss's stored job log holds only summary lines and
-  failures; per-task lines exist only in the live stream, so a finished job's log stays short.
+- The header shows the job state, duration and actions. A queued job can show “Run now”. A running
+  job has a “Cancel job” action. An unknown job ID shows a link back to Jobs.
+- Active jobs show the current phase, progress bar when available, and task counts. Finished jobs show
+  scan or metadata results and the task counts. Warnings, failed tasks and files, and tasks waiting
+  for a retry appear below the summary.
+- Job details stay visible beside the summary on desktop and below it on narrow screens. The details
+  include the library link, root path, priority, creator, timestamps and job ID.
+- Running now lists the active tasks for this job. “Task log” selects one task's stream.
+  “Show job task logs” returns to the job-wide stream.
+- Active jobs open on the live task log and can switch to the saved job log. Finished jobs show the
+  saved log. The saved log includes severity, timestamps, structured fields and a note when old
+  lines have been dropped. Per-task lines are available in the live stream.
 
-The queue page (`pages/Queue.tsx`, route `/queue`) is the scheduler's own view: the `workers` lane as
-`WorkerSlots` tiles, the other lanes as bars, what waits at each priority, the running tasks and a live
-log. The Jobs page opens with a running-jobs card (`pages/RunningJobs.tsx`, each running job with progress) and, at the far right,
-a small queue card. The job page is flat: titled sections parted by hairlines, no card or glass per section; only the
-logs sit in an inset well. The queue page is reached from the queue card at the top of the Jobs page (`pages/QueueCard.tsx`: workers busy, running,
-waiting; the whole card is the link, and it keeps its dashes if moss cannot report) and is deliberately not
-in the navigation. A finished job's row menu has "Re-run job" (`useRerunJob`): a scan or metadata job goes
-back to its library, a reindex to the search index; hidden while the job is active or its library is gone.
-moss does not say which worker holds a task, so a tile reads "a slot is busy with this", not a fixed
-worker; a real per-worker view needs `worker`, `started_at` and `label` on `running_tasks`
+The queue page (`pages/Queue.tsx`, route `/queue`) opens with worker capacity and waiting tasks by
+priority. Each priority bar shows its share of the waiting tasks. The worker strip shows busy and
+available slots. Running tasks and shared limits sit beside each other on desktop and stack on narrow
+screens. A full lane shows “At limit”. A paused lane shows its resume time. The full-width log opens
+with all running tasks. Task log and Job log select a stream, mark the chosen action, and bring the
+log into view on phones.
+
+The Jobs page pairs a running-jobs card (`pages/RunningJobs.tsx`) with the task queue card
+(`pages/QueueCard.tsx`). Both queue views show worker capacity. The card also shows running and
+waiting task counts and lists the priorities that have waiting tasks. Dashes mark missing counts.
+The whole card opens the queue page.
+
+The row menu for a finished job can show “Re-run job” (`useRerunJob`). Scans and metadata jobs
+run against the original library when it still exists. Reindex jobs run against the search index.
+moss reports total worker occupancy. A per-worker view needs a worker ID on each running task
 (`MOSS-REQUESTS.md`).
 
 The Jobs page uses the same one-button select mode as Libraries: the button enters with nothing
@@ -381,7 +381,7 @@ or title row. `AuthCard` (`components/AuthCard.tsx`) draws them as a split scree
   (`--font-display`, `--fs-display`), one lead line, then the form (max 400px, centred text, fields aligned to the
   start). An optional `footer` sits at the bottom of the column: one quiet `.auth-link` button or a hint line.
 - Right, from 960px: `SigninArt`, a picture panel inset `--inset-art` from the window, `--radius-art`, sticky at full
-  height. It shows the forest photo (`assets/signin/forest.webp`, CC0, credit in that folder's README) or, with the
+  height. It shows the forest photo (`assets/signin/forest.webp`, CC BY 3.0, credit in that folder's README) or, with the
   Sign-in artwork setting on backdrops, 3 to 5 library backdrops in strips slanted 10 degrees off vertical, fading in
   one after another as they load. A backdrop that fails puts the forest back. Below 960px there is no panel.
 

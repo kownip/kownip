@@ -1,7 +1,11 @@
 import type { ComponentType } from 'react'
 import {
+  JobsIcon,
   BlocklistIcon, CardsIcon, DownloadIcon, HistoryIcon, LibrariesIcon, RequestsIcon, SettingsIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, ServerIcon, type IconProps, type NavIconName,
 } from '@kow/shared'
+
+export const JOBS_PATH = '/jobs'
+export const JOBS_SETTINGS = '/jobs/settings'
 
 export interface NavItem {
   icon: NavIconName
@@ -29,7 +33,7 @@ export const NAV_GROUPS: NavItem[][] = [
     { icon: 'settings', label: 'Settings', to: '/settings' },
   ],
   [
-    { icon: 'jobs', label: 'Jobs', to: '/jobs' },
+    { icon: 'jobs', label: 'Jobs', to: JOBS_PATH },
     { icon: 'issues', label: 'Issues', to: '/issues', badge: 'issues' },
     { icon: 'logs', label: 'Logs', to: '/logs' },
     { icon: 'apidocs', label: 'Developer', to: '/developer' },
@@ -103,6 +107,7 @@ export interface SubPage { label: string; icon: ComponentType<IconProps>; to: st
 /** The sections that have pages of their own, by section path. A phone lists the pages without `settings` in a selector
     under the title, and puts the `settings` one behind the gear (SectionNav.tsx). */
 export const SECTION_PAGES: Record<string, SubPage[]> = {
+  [JOBS_PATH]: [{ label: 'Jobs', icon: JobsIcon, to: JOBS_PATH }, { label: 'Jobs settings', icon: SettingsIcon, to: JOBS_SETTINGS, settings: true }],
   [LIBRARY_PATH]: [{ label: 'Libraries', icon: LibrariesIcon, to: LIBRARY_PATH }, { label: 'Library settings', icon: SettingsIcon, to: LIBRARY_SETTINGS, settings: true }],
   [REQUESTS_PATH]: [
     { label: 'Waiting', icon: RequestsIcon, to: REQUESTS_PATH },

@@ -27,6 +27,7 @@ export const PAGE_LEADS = {
   apps: { description: 'The apps that can sign in with kownip, and their keys.', summary: 'The apps that can sign in with kownip.' },
   playback: { description: 'What the server does when a title plays: transcoding and streams.', summary: 'What the server does when a title plays.' },
   jobs: { description: 'The work the server does in the background, and what it did.', summary: 'The work the server does in the background.' },
+  'jobs.settings': { description: 'How many background tasks run at once, and how long finished jobs and their logs are kept.', summary: 'How many tasks run at once and how long jobs are kept.' },
   issues: { description: 'Problems the server found, and what to do about them.', summary: 'Problems the server found.' },
 } as const satisfies Record<string, { description: string; summary: string }>
 
@@ -51,5 +52,5 @@ export const ROUTE_LEADS: Record<string, PageLeadId> = {
   '/requests': 'requests.waiting', '/requests/all': 'requests.all', '/requests/settings': 'requests.settings',
   '/releases': 'releases.search', '/releases/settings': 'releases.profiles',
   '/download': 'download.queue', '/download/history': 'download.history', '/download/blocklist': 'download.blocklist', '/download/settings': 'download.indexers',
-  '/users': 'users', '/apps': 'apps', '/playback': 'playback', '/settings': 'settings', '/jobs': 'jobs', '/issues': 'issues', '/logs': 'logs', '/developer': 'developer',
+  '/users': 'users', '/apps': 'apps', '/playback': 'playback', '/settings': 'settings', '/jobs': 'jobs', '/jobs/settings': 'jobs.settings', '/issues': 'issues', '/logs': 'logs', '/developer': 'developer',
 }

@@ -23,7 +23,7 @@ export function PreferencesShell({ sections, children }: { sections: ShellItem[]
         brandHref="#/"
         brandLabel={originLabel()}
         phone={(hidden) => <PhoneChrome hidden={hidden} />}
-        account={<AccountMenu navigate={(to) => void slideTo(navigate, to, 'fade')} onSettings={admin ? () => void slideTo(navigate, '/admin/dashboard', 'forward', loadAdmin) : undefined} />}
+        account={<AccountMenu navigate={(to) => void slideTo(navigate, to, 'fade')} onSettings={admin ? () => void slideTo(navigate, '/admin/dashboard', 'fade', loadAdmin) : undefined} />}
       >
         {children}
       </Shell>

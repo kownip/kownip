@@ -7,6 +7,8 @@ export type SettingArea = 'general' | 'signin' | 'defaults' | 'playback' | 'meta
 /** The areas shown on the Playback page rather than under Settings. */
 export const PLAYBACK_AREAS: SettingArea[] = ['playback', 'transcoding']
 export const LIBRARY_AREAS: readonly SettingArea[] = ['defaults', 'metadata', 'naming']
+export const JOBS_AREAS: readonly SettingArea[] = ['tasks']
+
 /** Areas shown on another page's settings view, not under Settings: the request settings are on Requests. */
 export const OTHER_PAGE_AREAS: readonly SettingArea[] = ['requests']
 
@@ -56,7 +58,7 @@ export function dotKeyOf(key: string): string {
 /** Which tab a moss key is shown in. `KOWNIP_` is stripped first; the first word left is moss's settings page. An unknown key goes to `maintenance`. */
 export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
   const name = settingsKey(setting.key).replace(/^KOWNIP_/, '')
-  if (name === 'SERVER_PUBLIC_URL' || name === 'ACCOUNTS_PASSKEYS') return 'signin'
+  if (name === 'SERVER_PUBLIC_URL' || name === 'ACCOUNTS_SIGNIN_METHODS' || name.startsWith('SIGNIN_')) return 'signin'
   if (name.startsWith('LIBRARIES_') || name === 'MEDIA_DIR') return 'defaults'
   if (name.startsWith('ACQUISITION_')) return 'requests'
   if (/^(PLAYBACK_SIGNING_|ACCOUNTS_COOKIE_|ACCOUNTS_SETUP_)/.test(name)) return 'general'
@@ -89,6 +91,8 @@ const PAGE_WORD = /^(SERVER_(?!NAME$)|ACCOUNTS_|METADATA_(?=T[MV]DB_)|PLAYBACK_(
 const LABELS: Record<string, string> = {
   KOWNIP_METADATA_PROVIDER: 'Metadata Server',
   KOWNIP_SERVER_PUBLIC_URL: 'Public URL',
+  KOWNIP_ACCOUNTS_SIGNIN_METHODS: 'Sign-in Methods',
+  KOWNIP_SIGNIN_ARTWORK: 'Sign-in Artwork',
   KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE: 'Library Scan Schedule',
   KOWNIP_SERVER_TIMEZONE: 'Time Zone',
   KOWNIP_JOBS_WORKERS: 'Background Workers',
@@ -153,7 +157,8 @@ export function parseDraft(setting: ServerSetting, draft: string): Parsed {
 /** Text shown for an enum value that reads badly as it is stored. */
 export const OPTION_LABELS: Record<string, Record<string, string>> = {
   KOWNIP_METADATA_PROVIDER: { tmdb: 'TMDB', tvdb: 'TVDB', hybrid: 'Hybrid' },
-  KOWNIP_ACCOUNTS_PASSKEYS: { true: 'On', false: 'Off' },
+  KOWNIP_ACCOUNTS_SIGNIN_METHODS: { both: 'Passkey or password', password: 'Password only', passkey: 'Passkey only' },
+  KOWNIP_SIGNIN_ARTWORK: { forest: 'Forest photo', backdrops: 'Library backdrops' },
 }
 
 /** Where a person gets their own key for a provider. */

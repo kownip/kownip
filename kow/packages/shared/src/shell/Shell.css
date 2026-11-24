@@ -207,7 +207,7 @@
 /* sticky floating header. The bar's glass sits on ::before (materials/materials.css, role `bar`) so
    the menus inside it get their own backdrop blur. */
 .topbar { grid-column: 1 / -1; position: sticky; top: var(--gap); z-index: 10; margin: var(--gap) calc(var(--pad) + var(--sb, 0px)) 0 var(--pad); height: var(--header-h); display: flex; align-items: center; gap: 8px; padding: 0 18px 0 var(--pad); }
-.brand { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0; border-radius: 10px; color: var(--muted); flex: none; }
+.brand { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0; border-radius: 10px; color: var(--text); flex: none; }
 .brand svg { height: 28px; width: auto; }
 /* The name on wide screens, the mark alone on a phone (the bar has no room for both and the Lounge pill). */
 .brand .brand-mark { display: none; }

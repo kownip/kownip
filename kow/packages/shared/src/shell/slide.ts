@@ -74,7 +74,7 @@ export function animateHistory(preload?: (hash: string) => Promise<unknown> | un
     if (!a || !b || !('startViewTransition' in document) || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
     event.stopImmediatePropagation()
     const target = location.hash
-    const direction = a === b ? 'fade' : b === 'admin' ? 'forward' : 'back'
+    const direction = 'fade' as const
     void (async () => {
       await preload?.(target)?.catch(() => undefined)
       const replay = () => {

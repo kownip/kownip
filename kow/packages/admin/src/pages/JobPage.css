@@ -37,9 +37,76 @@
 .job-page .job-log .log-field + .log-field { margin-left: 8px; }
 .job-page .job-log .k { color: var(--muted); }
 
+.job-detail .title-row { align-items: flex-end; flex-wrap: wrap; gap: 14px 24px; }
+.job-detail .job-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.job-detail .job-heading h1 { margin: 0; overflow-wrap: anywhere; }
+.job-detail .job-duration { margin: 0; color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.job-detail .job-heading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.job-detail .job-heading-actions .job-report-actions { margin: 0; gap: 8px; }
+
+.job-detail .job-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
+  align-items: start;
+  gap: 16px;
+  margin-block-end: 16px;
+}
+.job-detail .job-summary, .job-detail .job-facts, .job-detail .job-detail-log { min-inline-size: 0; padding: 18px; }
+.job-detail .job-summary {
+  display: grid;
+  align-self: stretch;
+  align-content: start;
+  gap: 14px;
+}
+.job-detail .job-summary h2, .job-detail .job-facts h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
+.job-detail .job-summary .drawer-note { margin: 0; }
+.job-detail .job-task-stats { padding-block-start: 14px; border-block-start: 1px solid var(--surface-line); }
+.job-detail .job-facts .facts {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-block-start: 14px;
+}
+.job-detail .job-facts .facts div { grid-template-columns: minmax(5rem, 2fr) minmax(0, 3fr); align-items: baseline; }
+
+.job-detail .job-body > .form-error { margin: 0 0 16px; }
+.job-detail .job-body > .job-section { padding-block: 20px; }
+.job-detail .running-list li { grid-template-columns: minmax(0, 1fr) auto; }
+.job-detail .rt-identity { display: grid; gap: 4px; min-inline-size: 0; }
+.job-detail .rt-kind { font-family: inherit; font-weight: 600; text-transform: capitalize; color: var(--text); }
+.job-detail .rt-key { color: var(--faint); }
+.job-detail .rt-actions .btn[aria-pressed="true"] { border-color: var(--faint); }
+
+.job-detail .job-detail-log {
+  position: relative;
+  scroll-margin-block-start: calc(var(--control-height) * 2);
+}
+.job-detail .job-detail-log .job-section { padding: 0; border: 0; }
+.job-detail .job-log-switch { position: absolute; inset-block-start: 18px; inset-inline-end: 18px; }
+.job-detail .job-log-switch + .job-section > h2,
+.job-detail .job-log-switch + .job-section > .live-log-heading {
+  min-block-size: var(--control-height);
+  padding-inline-end: 9rem;
+}
+.job-detail .job-detail-log .live-log-heading { justify-content: flex-start; align-items: center; margin-block-end: 12px; }
+.job-detail .live-log-heading h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
+.job-detail .job-detail-log .job-log { overflow-wrap: anywhere; }
+.job-detail .job-detail-log .log-field { white-space: normal; }
+
 @media (max-width: 860px) {
   .job-page .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .job-page .facts { grid-template-columns: minmax(0, 1fr); }
   .job-page .job-log { max-height: 360px; }
+}
+@media (max-width: 860px) {
+  .job-detail .title-row { align-items: flex-start; }
+  .job-detail .job-overview { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 560px) {
+  .job-detail .running-list li { grid-template-columns: minmax(0, 1fr); }
+  .job-detail .live-log-scope { flex-basis: 100%; }
+  .job-detail .job-log-switch { position: static; margin-block-end: 10px; }
+  .job-detail .job-log-switch + .job-section > h2,
+  .job-detail .job-log-switch + .job-section > .live-log-heading { min-block-size: auto; padding-inline-end: 0; }
+  .job-detail .job-detail-log .job-log li { grid-template-columns: auto auto minmax(0, 1fr); gap: 8px; }
 }
 }

@@ -260,7 +260,7 @@ function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pick<Shel
         const to = event.key.toLowerCase() === 'l' ? '/library' : '/'
         event.preventDefault()
         if (to === '/library') restoreRailFocus()
-        if (pathname !== to) void slideTo(navigate, to, pathname.startsWith('/admin') || pathname.startsWith('/preferences') ? 'back' : 'fade')
+        if (pathname !== to) void slideTo(navigate, to, 'fade')
         return
       }
       if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && target instanceof HTMLAnchorElement && bar.contains(target)) {

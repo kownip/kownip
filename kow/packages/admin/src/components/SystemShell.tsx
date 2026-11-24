@@ -11,8 +11,8 @@ import { DownloadsButton } from './DownloadsButton'
 import { LibrarySettingsNav } from './LibrarySettingsNav'
 import { SettingsNav } from './SettingsNav'
 import {
-  DOWNLOAD_PATH, DOWNLOAD_SETTINGS, DOWNLOAD_TABS, DOWNLOAD_VIEWS, REQUEST_VIEWS, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS, RELEASE_TABS, RELEASES_PATH, isMorePath,
-  RELEASES_SETTINGS, REQUESTS_PATH, REQUESTS_SETTINGS, type NavItem,
+  DOWNLOAD_PATH, DOWNLOAD_SETTINGS, DOWNLOAD_TABS, DOWNLOAD_VIEWS, JOBS_PATH, JOBS_SETTINGS, REQUEST_VIEWS, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS, RELEASE_TABS, RELEASES_PATH, isMorePath,
+  RELEASES_SETTINGS, REQUESTS_PATH, REQUESTS_SETTINGS, SECTION_PAGES, type NavItem,
 } from './navItems'
 
 /** The pages that list their settings tabs under them in the side rail, and those tabs. */
@@ -21,11 +21,12 @@ const SUB_NAVS: { page: string; sub: () => ReactNode }[] = [
   { page: REQUESTS_PATH, sub: () => <SettingsNav page={REQUESTS_PATH} views={REQUEST_VIEWS} settings={REQUESTS_SETTINGS} tabs={[]} /> },
   { page: RELEASES_PATH, sub: () => <SettingsNav page={RELEASES_PATH} settings={RELEASES_SETTINGS} tabs={RELEASE_TABS} /> },
   { page: DOWNLOAD_PATH, sub: () => <SettingsNav page={DOWNLOAD_PATH} views={DOWNLOAD_VIEWS} settings={DOWNLOAD_SETTINGS} tabs={DOWNLOAD_TABS} /> },
+  { page: JOBS_PATH, sub: () => <SettingsNav page={JOBS_PATH} settings={JOBS_SETTINGS} tabs={[]} /> },
 ]
 
 const isIn = (pathname: string, page: string) => pathname === page || pathname.startsWith(`${page}/`)
 
-/** The destinations. Library, Requests, Releases and Download unfold their settings tabs while you are on them, and
+/** The destinations. Pages with their own settings unfold their subnavigation while you are on them, and
     fold them when you leave. */
 const groupsFor = (pathname: string, openIssues: number, waitingRequests: number): ShellItem[][] =>
   NAV_GROUPS.map((group) =>
@@ -85,7 +86,9 @@ function Frame() {
   // More gets a Back button to More there.
   const fromMore = pathname !== MORE_PATH && isMorePath(pathname, primary)
   // Inside the middle tab's page (a job of Jobs), Back goes up to the page itself; on its root the mark shows.
-  const upTo = phone && middle && pathname.startsWith(`${middle.to}/`) && !SUB_NAVS.some((nav) => nav.page === middle.to) ? middle : undefined
+  // A page the section lists itself (its settings, a view) has the selector and the gear instead, so no Back.
+  const ownPage = !!middle && (SECTION_PAGES[middle.to] ?? []).some((page) => page.to !== middle.to && isIn(pathname, page.to))
+  const upTo = phone && middle && pathname.startsWith(`${middle.to}/`) && !ownPage ? middle : undefined
   const back = fromMore ? { label: 'Back to More', go: () => navigate(MORE_PATH) } : upTo ? { label: `Back to ${upTo.label}`, go: () => navigate(upTo.to) } : undefined
   return (
     <Shell
@@ -93,7 +96,7 @@ function Frame() {
       exit={{ href: `#${originPath()}`, label: originLabel(), onSelect: (source) => {
         const target = originTarget()
         if (source === 'keyboard') void goToOrigin(appNavigate, target)
-        else void slideTo(appNavigate, target, 'back')
+        else void slideTo(appNavigate, target, 'fade')
       } }}
       exitOnEscape
       pageKey={pageKey}

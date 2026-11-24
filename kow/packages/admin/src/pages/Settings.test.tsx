@@ -56,19 +56,16 @@ function mount(handler: (url: string, init?: RequestInit) => Response, path = '/
 }
 
 const openMaintenance = async () => fireEvent.click(await screen.findByRole('tab', { name: 'Maintenance' }))
-const openTasks = async () => fireEvent.click(await screen.findByRole('tab', { name: 'Tasks' }))
 
 test('shows one area at a time under tabs, with secrets and read-only rows', async () => {
   localStorage.setItem('kow.settings.advanced', '1')
   mount(() => json({ items }))
   const tabs = await screen.findAllByRole('tab')
-  expect(tabs.map((t) => t.textContent)).toEqual(['General', 'Tasks', 'Maintenance'])
+  expect(tabs.map((t) => t.textContent)).toEqual(['General', 'Maintenance'])
   // the server's own settings are on General, which is the tab that opens
   expect(screen.getByText('Data Folder')).toBeTruthy()
   expect(screen.getByText('data')).toBeTruthy()
   expect(screen.queryByRole('textbox', { name: 'Data Folder' })).toBeNull()
-  await openTasks()
-  expect(screen.getByText('Background Workers')).toBeTruthy()
   // a key KOW has no area for still shows, under Maintenance, with a label made from its name
   await openMaintenance()
   expect(screen.queryByText('Log Level')).toBeNull()
@@ -149,14 +146,25 @@ test('arrow keys move between tabs', async () => {
   mount(() => json({ items }))
   const first = await screen.findByRole('tab', { name: 'General' })
   fireEvent.keyDown(first, { key: 'ArrowRight' })
-  expect(screen.getByRole('tab', { name: 'Tasks' }).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('tab', { name: 'Maintenance' }).getAttribute('aria-selected')).toBe('true')
+})
+
+test('a legacy Tasks link opens Jobs settings even when all rows are advanced', async () => {
+  mount(() => json({ items }), '/settings?area=tasks')
+  expect(await screen.findByText('Turn on Advanced to see more settings.')).toBeTruthy()
+  const nav = screen.getByRole('navigation', { name: 'Main' })
+  const settingsLink = within(nav).getAllByRole('link', { name: 'Settings' })
+    .find((link) => link.getAttribute('href') === adminPath('/jobs/settings'))
+  expect(settingsLink).toHaveAttribute('aria-current', 'page')
+  expect(screen.queryByRole('tab')).toBeNull()
+  fireEvent.click(screen.getByRole('switch', { name: 'Advanced' }))
+  expect(await screen.findByRole('textbox', { name: 'Background Workers' })).toBeTruthy()
 })
 
 test('a negative worker count is refused before moss is asked', async () => {
   localStorage.setItem('kow.settings.advanced', '1')
   const fetcher = vi.fn<(url: string, init?: RequestInit) => Response>(() => json({ items }))
-  mount(fetcher)
-  await openTasks()
+  mount(fetcher, '/jobs/settings')
   const input = await screen.findByRole('textbox', { name: 'Background Workers' })
   fireEvent.change(input, { target: { value: '-1' } })
   fireEvent.blur(input)
@@ -174,8 +182,7 @@ test('a valid change is sent alone, then shown as saved with a reset', async () 
       items[0] = { ...items[0], value: 4, source: 'file' }
     }
     return json({ items })
-  })
-  await openTasks()
+  }, '/jobs/settings')
   const input = await screen.findByRole('textbox', { name: 'Background Workers' })
   fireEvent.change(input, { target: { value: '4' } })
   fireEvent.blur(input)
@@ -227,8 +234,8 @@ test("moss's reason for refusing a value is shown on the row", async () => {
     init?.method === 'PATCH'
       ? json({ error: { code: 'invalid_value', message: 'no', details: { key: 'KOWNIP_JOBS_WORKERS', reason: 'too many for this disk' } } }, 400)
       : json({ items }),
+    '/jobs/settings',
   )
-  await openTasks()
   const input = await screen.findByRole('textbox', { name: 'Background Workers' })
   fireEvent.change(input, { target: { value: '9' } })
   fireEvent.blur(input)
@@ -241,8 +248,8 @@ test('a loopback refusal explains where to change settings', async () => {
     init?.method === 'PATCH'
       ? json({ error: { code: 'loopback_only', message: 'no' } }, 403)
       : json({ items }),
+    '/jobs/settings',
   )
-  await openTasks()
   const input = await screen.findByRole('textbox', { name: 'Background Workers' })
   fireEvent.change(input, { target: { value: '3' } })
   fireEvent.blur(input)
@@ -558,12 +565,13 @@ test('an empty key is refused before anything is sent', async () => {
   expect(sent).toBe(false)
 })
 
-test('a link from search opens the tab, turns Advanced on and points a Spotlight at the named row', async () => {
+test('a link from search opens Jobs settings, turns Advanced on and points a Spotlight at the named row', async () => {
   Element.prototype.scrollIntoView = vi.fn()
   mount(() => json({ items }), '/settings?setting=admin.settings.jobs.workers')
   const spot = await screen.findByRole('dialog', { name: 'Setting: Background Workers' })
   expect(within(spot).getByText(/Background tasks that run at once/)).toBeTruthy()
-  expect(screen.getByRole('tab', { name: 'Tasks', selected: true })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Jobs' })).toBeTruthy()
+  expect(screen.queryByRole('tab')).toBeNull()
   expect(document.querySelector('[data-key="KOWNIP_JOBS_WORKERS"][data-spot-target]')).toBeTruthy()
   expect(spot.querySelector('.spot-ring')).toBeNull()
 })
