@@ -27,7 +27,7 @@ struct SearchResponse {
 }
 
 #[derive(Debug, Default, Deserialize)]
-struct SearchResult {
+pub(super) struct SearchResult {
     #[serde(default)]
     id: i64,
     #[serde(default)]
@@ -50,6 +50,22 @@ struct SearchResult {
     #[serde(default)]
     #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
     poster_path: String,
+}
+
+impl From<SearchResult> for Candidate {
+    fn from(result: SearchResult) -> Self {
+        Self {
+            external_id: result.id.to_string(),
+            title: result.name,
+            year: year_of(&result.first_air_date),
+            popularity: result.popularity,
+            original_title: result.original_name,
+            original_language: result.original_language,
+            date: result.first_air_date,
+            overview: result.overview,
+            poster_path: result.poster_path,
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -168,6 +184,8 @@ struct SeasonSummary {
 
 #[derive(Debug, Default, Deserialize)]
 struct TvDetails {
+    #[serde(default)]
+    popularity: f64,
     #[serde(default)]
     aggregate_credits: Option<super::credits::CreditResponse>,
     #[serde(default)]
@@ -351,21 +369,7 @@ impl Client {
         let body = self.get("/search/tv", values).await?;
         let parsed: SearchResponse = serde_json::from_slice(&body)
             .map_err(|e| Error::Message(format!("tmdb: decode series search: {e}")))?;
-        Ok(parsed
-            .results
-            .into_iter()
-            .map(|x| Candidate {
-                external_id: x.id.to_string(),
-                title: x.name,
-                year: year_of(&x.first_air_date),
-                popularity: x.popularity,
-                original_title: x.original_name,
-                original_language: x.original_language,
-                date: x.first_air_date,
-                overview: x.overview,
-                poster_path: x.poster_path,
-            })
-            .collect())
+        Ok(parsed.results.into_iter().map(Candidate::from).collect())
     }
 
     /// Fetches series details, including candidate images.
@@ -402,6 +406,7 @@ impl Client {
             aliases: series_aliases(&d.name, &d.alternative_titles.results, &d.translations),
             provider: self.name().to_string(),
             external_id: d.id.to_string(),
+            popularity: d.popularity,
             title: d.name.clone(),
             original_title: d.original_name.clone(),
             original_language: d.original_language.clone(),

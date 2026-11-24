@@ -51,7 +51,7 @@ struct SearchResponse {
 }
 
 #[derive(Debug, Default, Deserialize)]
-struct SearchResult {
+pub(super) struct SearchResult {
     #[serde(default)]
     id: i64,
     #[serde(default)]
@@ -74,6 +74,22 @@ struct SearchResult {
     #[serde(default)]
     #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
     poster_path: String,
+}
+
+impl From<SearchResult> for Candidate {
+    fn from(result: SearchResult) -> Self {
+        Self {
+            external_id: result.id.to_string(),
+            title: result.title,
+            year: year_of(&result.release_date),
+            popularity: result.popularity,
+            original_title: result.original_title,
+            original_language: result.original_language,
+            date: result.release_date,
+            overview: result.overview,
+            poster_path: result.poster_path,
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -184,6 +200,8 @@ struct SpokenLanguage {
 #[derive(Debug, Default, Deserialize)]
 struct Details {
     #[serde(default)]
+    popularity: f64,
+    #[serde(default)]
     credits: Option<super::credits::CreditResponse>,
     #[serde(default)]
     id: i64,
@@ -258,21 +276,7 @@ impl Client {
         let body = self.get("/search/movie", values).await?;
         let parsed: SearchResponse = serde_json::from_slice(&body)
             .map_err(|e| Error::Message(format!("tmdb: decode search: {e}")))?;
-        Ok(parsed
-            .results
-            .into_iter()
-            .map(|x| Candidate {
-                external_id: x.id.to_string(),
-                title: x.title,
-                year: year_of(&x.release_date),
-                popularity: x.popularity,
-                original_title: x.original_title,
-                original_language: x.original_language,
-                date: x.release_date,
-                overview: x.overview,
-                poster_path: x.poster_path,
-            })
-            .collect())
+        Ok(parsed.results.into_iter().map(Candidate::from).collect())
     }
 
     /// Fetches movie details, including candidate images.
@@ -309,6 +313,7 @@ impl Client {
             aliases: aliases(&d.title, &d.alternative_titles.titles, &d.translations),
             provider: self.name().to_string(),
             external_id: d.id.to_string(),
+            popularity: d.popularity,
             title: d.title.clone(),
             original_title: d.original_title.clone(),
             original_language: d.original_language.clone(),

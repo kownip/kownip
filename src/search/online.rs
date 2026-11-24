@@ -35,6 +35,11 @@ pub trait OnlineProvider: Send + Sync {
         true
     }
 
+    /// The provider's mixed search, when it can rank movies and series together.
+    fn as_mixed(&self) -> Option<&dyn MixedOnlineProvider> {
+        None
+    }
+
     /// Searches the provider.
     async fn search(
         &self,
@@ -42,6 +47,16 @@ pub trait OnlineProvider: Send + Sync {
         query: &str,
         year: i64,
     ) -> std::result::Result<Vec<OnlineResult>, ProviderError>;
+}
+
+/// Searches movies and series together in the provider's relevance order.
+#[async_trait]
+pub trait MixedOnlineProvider: Send + Sync {
+    /// Returns each hit with its movie or series kind.
+    async fn search_mixed(
+        &self,
+        query: &str,
+    ) -> Result<Vec<(&'static str, OnlineResult)>, ProviderError>;
 }
 
 /// Why a provider failed.
@@ -224,6 +239,11 @@ pub fn retry_queries(query: &str) -> Vec<String> {
     out
 }
 
+enum SearchBatch<'a> {
+    Single(&'a str),
+    Mixed(&'a dyn MixedOnlineProvider),
+}
+
 /// Runs online searches.
 pub struct Online {
     index: Arc<Index>,
@@ -322,7 +342,7 @@ impl Online {
             };
         }
         let folded = fold(query);
-        let mut jobs: Vec<(&Arc<dyn OnlineProvider>, String, String)> = Vec::new();
+        let mut jobs = Vec::new();
         {
             let now = (self.now)();
             let Ok(mut state) = self.state.lock() else {
@@ -336,15 +356,27 @@ impl Online {
                 .retain(|_, c| now.0 - c.at.0 <= ONLINE_CACHE_TTL);
             let mut misses = 0;
             for provider in &self.providers {
+                let mixed = if year == 0
+                    && kinds.len() == 2
+                    && kinds.iter().all(|kind| provider.serves(kind))
+                {
+                    provider.as_mixed()
+                } else {
+                    None
+                };
+                if let Some(mixed) = mixed {
+                    let key = format!("{}|mixed|{folded}|0", provider.name());
+                    misses += usize::from(!state.cache.contains_key(&key));
+                    jobs.push((provider, SearchBatch::Mixed(mixed), key));
+                    continue;
+                }
                 for kind in kinds {
                     if !provider.serves(kind) {
                         continue;
                     }
                     let key = format!("{}|{}|{}|{}", provider.name(), kind, folded, year);
-                    if !state.cache.contains_key(&key) {
-                        misses += 1;
-                    }
-                    jobs.push((provider, kind.clone(), key));
+                    misses += usize::from(!state.cache.contains_key(&key));
+                    jobs.push((provider, SearchBatch::Single(kind), key));
                 }
             }
             if misses > 0 && policy.per_minute > 0 {
@@ -372,7 +404,7 @@ impl Online {
 
         // The providers are queried concurrently, as Go's one goroutine per
         // (provider, kind) did; results stay in that same order (handoff O19).
-        let futures = jobs.iter().map(|(provider, kind, key)| async move {
+        let futures = jobs.iter().map(|(provider, batch, key)| async move {
             let hit = {
                 let state = self.state.lock().ok();
                 state.and_then(|s| s.cache.get(key).cloned())
@@ -382,13 +414,26 @@ impl Online {
             if let Some(cached) = hit {
                 return (cached.ids, true, false, None);
             }
-            match provider.search(kind, query, year).await {
+            let results = match batch {
+                SearchBatch::Mixed(mixed) => mixed.search_mixed(query).await,
+                SearchBatch::Single(kind) => {
+                    provider.search(kind, query, year).await.map(|mut results| {
+                        results.sort_by(|a, b| {
+                            b.popularity
+                                .partial_cmp(&a.popularity)
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        });
+                        results.into_iter().map(|result| (*kind, result)).collect()
+                    })
+                }
+            };
+            match results {
                 Err(ProviderError::NotConfigured) => {
                     outcome = (Vec::new(), false, true, None);
                 }
                 Err(e) => outcome.3 = Some(e),
                 Ok(results) => {
-                    let stored = self.store_results(provider.name(), kind, results).await;
+                    let stored = self.store_results(provider.name(), results).await;
                     match stored {
                         Ok(ids) => {
                             if let Ok(mut state) = self.state.lock() {
@@ -468,16 +513,10 @@ impl Online {
     async fn store_results(
         &self,
         provider: &str,
-        kind: &str,
-        mut results: Vec<OnlineResult>,
+        results: Vec<(&str, OnlineResult)>,
     ) -> catalog::Result<Vec<String>> {
-        results.sort_by(|a, b| {
-            b.popularity
-                .partial_cmp(&a.popularity)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
         let mut ids = Vec::with_capacity(results.len());
-        for r in results {
+        for (kind, r) in results {
             if r.provider_id.is_empty() || r.title.trim().is_empty() {
                 continue;
             }

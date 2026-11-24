@@ -176,6 +176,7 @@ fn build(titles: Vec<Title>, address: std::net::SocketAddr) -> (Arc<Mutex<State_
     }));
     let app = Router::new()
         .route("/3/configuration", get(configuration))
+        .route("/3/search/multi", get(search_multi))
         .route("/3/search/movie", get(search_movie))
         .route("/3/search/tv", get(search_tv))
         .route("/3/movie/{id}", get(movie_details))
@@ -257,12 +258,20 @@ fn year_of(date: &str) -> &str {
     }
 }
 
+async fn search_multi(
+    State(state): State<Arc<Mutex<State_>>>,
+    Query(params): Query<BTreeMap<String, String>>,
+) -> Response {
+    record(&state, "/search/multi");
+    search(state, &params, None)
+}
+
 async fn search_movie(
     State(state): State<Arc<Mutex<State_>>>,
     Query(params): Query<BTreeMap<String, String>>,
 ) -> Response {
     record(&state, "/search/movie");
-    search(state, &params, "movie")
+    search(state, &params, Some("movie"))
 }
 
 async fn search_tv(
@@ -270,10 +279,14 @@ async fn search_tv(
     Query(params): Query<BTreeMap<String, String>>,
 ) -> Response {
     record(&state, "/search/tv");
-    search(state, &params, "tv")
+    search(state, &params, Some("tv"))
 }
 
-fn search(state: Arc<Mutex<State_>>, params: &BTreeMap<String, String>, kind: &str) -> Response {
+fn search(
+    state: Arc<Mutex<State_>>,
+    params: &BTreeMap<String, String>,
+    kind: Option<&str>,
+) -> Response {
     let words: Vec<String> = fold(params.get("query").map(|q| q.as_str()).unwrap_or(""))
         .split_whitespace()
         .map(|w| w.to_string())
@@ -286,7 +299,7 @@ fn search(state: Arc<Mutex<State_>>, params: &BTreeMap<String, String>, kind: &s
     let titles = state.lock().expect("stub state").titles.clone();
     let mut hits: Vec<Title> = Vec::new();
     for title in titles {
-        if title.kind != kind || words.is_empty() {
+        if kind.is_some_and(|kind| title.kind != kind) || words.is_empty() {
             continue;
         }
         if !year.is_empty() && year_of(&title.date) != year {
@@ -316,7 +329,10 @@ fn search(state: Arc<Mutex<State_>>, params: &BTreeMap<String, String>, kind: &s
                 "original_language": title.language,
                 "poster_path": poster_path(&state, title),
             });
-            if kind == "movie" {
+            if kind.is_none() {
+                item["media_type"] = json!(title.kind);
+            }
+            if title.kind == "movie" {
                 item["title"] = json!(title.title);
                 item["original_title"] = json!(title.original_title);
                 item["release_date"] = json!(title.date);
@@ -371,6 +387,7 @@ async fn movie_details(State(state): State<Arc<Mutex<State_>>>, Path(id): Path<i
     let body = json!({
         "id": title.id,
         "title": title.title,
+        "popularity": title.popularity,
         "original_title": title.original_title,
         "original_language": title.language,
         "release_date": title.date,
@@ -431,6 +448,7 @@ async fn tv_details(State(state): State<Arc<Mutex<State_>>>, Path(id): Path<i64>
     let body = json!({
         "id": title.id,
         "name": title.title,
+        "popularity": title.popularity,
         "original_name": title.original_title,
         "original_language": title.language,
         "first_air_date": title.date,

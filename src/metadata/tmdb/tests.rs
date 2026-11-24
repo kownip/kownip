@@ -240,6 +240,33 @@ impl ChangesProviderLike for Client {
 }
 
 #[tokio::test]
+async fn mixed_search_keeps_tmdb_order_and_skips_people() {
+    let fake = Fake::new().await;
+    fake.state.lock().unwrap().bodies.insert(
+        "/search/multi".to_string(),
+        br#"{"results":[
+            {"media_type":"tv","id":125988,"name":"Silo","first_air_date":"2023-05-05","popularity":3.0},
+            {"media_type":"person","id":1212737,"name":"Susan Silo"},
+            {"media_type":"movie","id":648412,"title":"Silo","release_date":"2021-05-07","popularity":9.0}
+        ]}"#.to_vec(),
+    );
+    let client = fake.client(keyed());
+    let results = client.search_mixed("Silo").await.expect("mixed search");
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0].0, metadata::Kind::Series);
+    assert_eq!(results[0].1.external_id, "125988");
+    assert_eq!(results[0].1.year, 2023);
+    assert_eq!(results[1].0, metadata::Kind::Movie);
+    assert_eq!(results[1].1.year, 2021);
+
+    let requests = fake.state.lock().unwrap();
+    let request = &requests.requests[0];
+    assert_eq!(request.path, "/search/multi");
+    assert_eq!(request.query["query"], "Silo");
+    assert_eq!(request.query["include_adult"], "false");
+}
+
+#[tokio::test]
 async fn search_movie() {
     for year in [1999, 0] {
         let fake = Fake::new().await;

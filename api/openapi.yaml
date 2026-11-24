@@ -4212,7 +4212,9 @@ paths:
 
         Order: `tier` (`exact` title, `title_prefix`, `word_prefix` of the
         title, then `other` fields), then movies and series before
-        episodes, then a matching year, then relevance, then sort title.
+        episodes, then a matching year, then relevance. For equally ranked
+        exact or title-prefix matches to movies and series, stored TMDB popularity
+        breaks the tie when all tied results have a score. Remaining ties use sort title.
         Libraries always come after every title. Relevance statistics are
         computed over the whole index, including titles the caller cannot
         see; this affects order only.
@@ -4372,6 +4374,10 @@ paths:
         are `discovery` hits, which `search` finds afterwards without asking
         the providers again.
 
+        A TMDB search across movies and series without a year uses TMDB's
+        mixed search order. Other searches group results by provider and kind,
+        then sort each group by popularity.
+
         The same query (per provider, kind and year) is answered from memory
         for 10 minutes. Users who are not administrators need online search
         allowed (`admin.settings.search.online_for_users`, on by default) and
@@ -4408,7 +4414,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200":
-          description: The providers' results, most popular first.
+          description: The providers' ranked results.
           content:
             application/json:
               schema:

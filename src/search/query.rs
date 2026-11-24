@@ -82,6 +82,9 @@ pub struct Cursor {
     /// The score.
     #[serde(rename = "r")]
     pub rank: f64,
+    /// Negative TMDB popularity when the tied titles all have a score.
+    #[serde(default, rename = "p")]
+    pub popularity_rank: f64,
     /// The folded sort title.
     #[serde(rename = "s")]
     pub sort_title: String,
@@ -311,6 +314,7 @@ impl Index {
     /// Returns one page of hits for `q`. The order is: titles before
     /// libraries; then the match tier; then movies and series before episodes;
     /// then titles whose year is a 4-digit year in the query; then a score;
+    /// then TMDB popularity for tied title matches when available;
     /// then sort title, kind and id.
     ///
     /// The query runs as phases that follow that order, each a slice of it with
@@ -551,6 +555,19 @@ impl Index {
             args.push(Value::from(p.episode));
         }
 
+        let rank_titles = ph.group == 0 && ph.kind_rank == 0 && ph.source == SOURCE_PREFIX;
+        if rank_titles {
+            let metadata_id = if ph.discovery == 1 {
+                "d.ref_id"
+            } else {
+                "d.metadata_id"
+            };
+            from.push_str(&format!(
+                " LEFT JOIN titles_metadata t ON t.id = {metadata_id} AND t.provider = 'tmdb'"
+            ));
+            sel.push_str(", COALESCE(t.popularity, 0) AS popularity");
+        }
+
         let inner = format!(
             "SELECT d.kind, d.ref_id, d.library_id, d.parent_id, d.parent_title, d.title, d.sort_title,
 		d.year, d.season_number, d.episode_number, d.fields, d.provider, d.provider_id, d.poster_url, {}
@@ -559,24 +576,37 @@ impl Index {
             where_clauses.join(" AND ")
         );
 
+        let popularity_rank = if rank_titles {
+            // A tie has one sort order even when some titles lack a comparable score.
+            "CASE WHEN MIN(h.popularity) OVER (PARTITION BY h.tier, h.year_miss, h.rank) > 0
+                  THEN -h.popularity ELSE CAST(0 AS DOUBLE PRECISION) END"
+        } else {
+            "CAST(0 AS DOUBLE PRECISION)"
+        };
+        let ranked = format!(
+            "SELECT h.*, {popularity_rank} AS popularity_rank FROM ({inner}) h WHERE {tiers}"
+        );
+
         let order = format!(
-            "h.grp, h.tier, h.disc, h.kind_rank, h.year_miss, h.rank, h.sort_title{collate}, h.kind{collate}, h.ref_id{collate}"
+            "h.grp, h.tier, h.disc, h.kind_rank, h.year_miss, h.rank, h.popularity_rank, h.sort_title{collate}, h.kind{collate}, h.ref_id{collate}"
         );
         let mut query = format!(
             "SELECT h.kind, h.ref_id, h.library_id, l.name, h.parent_id, h.parent_title, h.title,
 		h.sort_title, h.year, h.season_number, h.episode_number, h.fields, h.provider, h.provider_id, h.poster_url,
-		h.grp, h.tier, h.disc, h.kind_rank, h.year_miss, h.rank
-		FROM ({inner}) h LEFT JOIN libraries l ON l.id = h.library_id
-		WHERE {tiers}"
+		h.grp, h.tier, h.disc, h.kind_rank, h.year_miss, h.rank, h.popularity_rank
+		FROM ({ranked}) h LEFT JOIN libraries l ON l.id = h.library_id"
         );
         if let Some(c) = after {
-            query.push_str(&format!(" AND ({order}) > (?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+            query.push_str(&format!(
+                " WHERE ({order}) > (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            ));
             args.push(Value::from(c.group));
             args.push(Value::from(c.tier));
             args.push(Value::from(c.discovery));
             args.push(Value::from(c.kind_rank));
             args.push(Value::from(c.year_miss));
             args.push(Value::from(c.rank));
+            args.push(Value::from(c.popularity_rank));
             args.push(Value::from(c.sort_title.clone()));
             args.push(Value::from(c.kind.clone()));
             args.push(Value::from(c.ref_id.clone()));
@@ -618,6 +648,7 @@ impl Index {
             h.cursor.kind_rank = row.get_index(18)?;
             h.cursor.year_miss = row.get_index(19)?;
             h.cursor.rank = row.get_index(20)?;
+            h.cursor.popularity_rank = row.get_index(21)?;
             h.cursor.kind = h.kind.clone();
             h.cursor.ref_id = h.id.clone();
             h.library_name = library_name.unwrap_or_default();

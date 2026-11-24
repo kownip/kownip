@@ -828,16 +828,18 @@ impl App {
         }));
         let online = {
             let policy = Arc::clone(&search_policy);
-            let adapters: Vec<Arc<dyn search::online::OnlineProvider>> = [
-                Arc::clone(&provider) as Arc<dyn metadata::Provider>,
-                Arc::clone(&tvdb_client) as Arc<dyn metadata::Provider>,
-            ]
-            .into_iter()
-            .map(|p| {
-                Arc::new(OnlineProviderAdapter::new(p, Arc::clone(&routing)))
-                    as Arc<dyn search::online::OnlineProvider>
-            })
-            .collect();
+            let adapters: Vec<Arc<dyn search::online::OnlineProvider>> = vec![
+                Arc::new(OnlineProviderAdapter {
+                    provider: Arc::clone(&provider) as Arc<dyn metadata::Provider>,
+                    routing: Arc::clone(&routing),
+                    tmdb: Some(Arc::clone(&provider)),
+                }),
+                Arc::new(OnlineProviderAdapter {
+                    provider: Arc::clone(&tvdb_client) as Arc<dyn metadata::Provider>,
+                    routing: Arc::clone(&routing),
+                    tmdb: None,
+                }),
+            ];
             Arc::new(search::online::Online::new(
                 Arc::clone(&search_index),
                 Arc::clone(&store) as Arc<dyn search::online::OnlineStore>,
@@ -1212,15 +1214,7 @@ impl LibraryRoots for LibraryRootsSource {
 struct OnlineProviderAdapter {
     provider: Arc<dyn metadata::Provider>,
     routing: Arc<metadata::Routing>,
-}
-
-impl OnlineProviderAdapter {
-    fn new(
-        provider: Arc<dyn metadata::Provider>,
-        routing: Arc<metadata::Routing>,
-    ) -> OnlineProviderAdapter {
-        OnlineProviderAdapter { provider, routing }
-    }
+    tmdb: Option<Arc<tmdb::Client>>,
 }
 
 #[async_trait::async_trait]
@@ -1236,6 +1230,10 @@ impl search::online::OnlineProvider for OnlineProviderAdapter {
             metadata::Kind::Movie
         };
         self.routing.serves(self.provider.name(), kind)
+    }
+
+    fn as_mixed(&self) -> Option<&dyn search::online::MixedOnlineProvider> {
+        self.tmdb.as_deref().map(|client| client as _)
     }
 
     async fn search(
@@ -1256,39 +1254,67 @@ impl search::online::OnlineProvider for OnlineProviderAdapter {
             },
             _ => Ok(Vec::new()),
         };
-        let candidates = match candidates {
-            Ok(candidates) => candidates,
-            Err(metadata::Error::NotConfigured) => {
-                return Err(search::online::ProviderError::NotConfigured)
-            }
-            Err(e) => return Err(search::online::ProviderError::Failed(e.to_string())),
-        };
-        let resolver = self.provider.as_poster_resolver();
-        let mut out = Vec::with_capacity(candidates.len());
+        let candidates = candidates.map_err(online_provider_error)?;
+        let mut results = Vec::with_capacity(candidates.len());
         for candidate in candidates {
-            let mut result = search::online::OnlineResult {
-                provider_id: candidate.external_id,
-                title: candidate.title,
-                original_title: candidate.original_title,
-                original_language: candidate.original_language,
-                year: candidate.year,
-                date: candidate.date,
-                overview: candidate.overview,
-                poster_url: String::new(),
-                popularity: candidate.popularity,
-            };
-            if let Some(resolver) = resolver {
-                if !candidate.poster_path.is_empty() {
-                    // A missing poster costs the result nothing.
-                    result.poster_url = resolver
-                        .poster_url(&candidate.poster_path)
-                        .await
-                        .unwrap_or_default();
-                }
-            }
-            out.push(result);
+            results.push(online_result(candidate, self.provider.as_poster_resolver()).await);
         }
-        Ok(out)
+        Ok(results)
+    }
+}
+
+#[async_trait::async_trait]
+impl search::online::MixedOnlineProvider for tmdb::Client {
+    async fn search_mixed(
+        &self,
+        query: &str,
+    ) -> std::result::Result<
+        Vec<(&'static str, search::online::OnlineResult)>,
+        search::online::ProviderError,
+    > {
+        let candidates = tmdb::Client::search_mixed(self, query)
+            .await
+            .map_err(online_provider_error)?;
+        let mut results = Vec::with_capacity(candidates.len());
+        for (kind, candidate) in candidates {
+            let kind = match kind {
+                metadata::Kind::Movie => search::KIND_MOVIE,
+                metadata::Kind::Series => search::KIND_SERIES,
+            };
+            results.push((kind, online_result(candidate, Some(self)).await));
+        }
+        Ok(results)
+    }
+}
+
+fn online_provider_error(error: metadata::Error) -> search::online::ProviderError {
+    match error {
+        metadata::Error::NotConfigured => search::online::ProviderError::NotConfigured,
+        error => search::online::ProviderError::Failed(error.to_string()),
+    }
+}
+
+async fn online_result(
+    candidate: metadata::Candidate,
+    resolver: Option<&dyn metadata::PosterResolver>,
+) -> search::online::OnlineResult {
+    let poster_url = match resolver {
+        Some(resolver) if !candidate.poster_path.is_empty() => resolver
+            .poster_url(&candidate.poster_path)
+            .await
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    search::online::OnlineResult {
+        provider_id: candidate.external_id,
+        title: candidate.title,
+        original_title: candidate.original_title,
+        original_language: candidate.original_language,
+        year: candidate.year,
+        date: candidate.date,
+        overview: candidate.overview,
+        poster_url,
+        popularity: candidate.popularity,
     }
 }
 

@@ -354,6 +354,8 @@ pub struct MovieInfo {
     pub external_id: String,
     /// Ids of the same movie at other providers, keyed by provider name.
     pub other_ids: std::collections::BTreeMap<String, String>,
+    /// The provider’s popularity score, or zero when unavailable.
+    pub popularity: f64,
     /// The title.
     pub title: String,
     /// The original title.
@@ -467,6 +469,8 @@ pub struct SeriesInfo {
     pub external_id: String,
     /// Ids of the same series at other providers.
     pub other_ids: std::collections::BTreeMap<String, String>,
+    /// The provider’s popularity score, or zero when unavailable.
+    pub popularity: f64,
     /// The title.
     pub title: String,
     /// The original title.

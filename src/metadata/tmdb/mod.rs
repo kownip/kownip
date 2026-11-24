@@ -17,11 +17,29 @@ pub use limiter::{Limiter, LimiterConfig, DEFAULT_BURST, DEFAULT_RATE, DEFAULT_T
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use serde::Deserialize;
+
+use super::{Candidate, Kind};
+
 use crate::platform::secrets::Secret;
 use crate::timestamp::{Duration, Timestamp};
 
 pub(crate) use client::query_escape;
 pub use client::ImageConfig;
+
+#[derive(Deserialize)]
+struct MixedSearchResponse {
+    results: Vec<MixedSearchResult>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "media_type", rename_all = "snake_case")]
+enum MixedSearchResult {
+    Movie(movie::SearchResult),
+    Tv(tv::SearchResult),
+    #[serde(other)]
+    Other,
+}
 
 /// A TMDB client. Implements [`Provider`](super::Provider),
 /// [`SeriesProvider`](super::SeriesProvider),
@@ -156,6 +174,27 @@ impl Client {
     /// The language a request asks for.
     pub fn language(&self) -> &str {
         &self.language
+    }
+
+    /// Searches movies and series together in TMDB relevance order.
+    pub async fn search_mixed(&self, query: &str) -> super::Result<Vec<(Kind, Candidate)>> {
+        let params = BTreeMap::from([
+            ("query".to_string(), query.to_string()),
+            ("language".to_string(), self.language().to_string()),
+            ("include_adult".to_string(), "false".to_string()),
+        ]);
+        let body = self.get("/search/multi", params).await?;
+        let parsed: MixedSearchResponse = serde_json::from_slice(&body)
+            .map_err(|e| super::Error::message(format!("tmdb: decode mixed search: {e}")))?;
+        Ok(parsed
+            .results
+            .into_iter()
+            .filter_map(|result| match result {
+                MixedSearchResult::Movie(movie) => Some((Kind::Movie, movie.into())),
+                MixedSearchResult::Tv(series) => Some((Kind::Series, series.into())),
+                MixedSearchResult::Other => None,
+            })
+            .collect())
     }
 
     /// The region a certification is picked for.

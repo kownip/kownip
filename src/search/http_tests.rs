@@ -14,8 +14,8 @@ use tower::ServiceExt as _;
 
 use super::http::Titles;
 use super::online::{
-    retry_queries, Online, OnlinePolicy, OnlineProvider, OnlineResult, ProviderError,
-    DEFAULT_ONLINE_POLICY, MAX_RETRIES,
+    retry_queries, MixedOnlineProvider, Online, OnlinePolicy, OnlineProvider, OnlineResult,
+    ProviderError, DEFAULT_ONLINE_POLICY, MAX_RETRIES,
 };
 use super::tests::{new_env, titles, Env};
 use super::*;
@@ -521,6 +521,7 @@ struct FakeProvider {
     calls: Mutex<i64>,
     error: Mutex<Option<ProviderError>>,
     results: HashMap<String, Vec<OnlineResult>>,
+    mixed_results: Option<Vec<(&'static str, OnlineResult)>>,
     /// A kind the provider is not chosen for.
     not_serving: Mutex<Option<String>>,
     /// When set, the provider answers only a query whose every word is in it,
@@ -534,6 +535,7 @@ impl FakeProvider {
     fn new(results: &[(&str, Vec<OnlineResult>)]) -> FakeProvider {
         FakeProvider {
             calls: Mutex::new(0),
+            mixed_results: None,
             error: Mutex::new(None),
             not_serving: Mutex::new(None),
             vocabulary: Mutex::new(None),
@@ -577,6 +579,10 @@ impl OnlineProvider for FakeProvider {
         self.not_serving.lock().expect("kind").as_deref() != Some(kind)
     }
 
+    fn as_mixed(&self) -> Option<&dyn MixedOnlineProvider> {
+        self.mixed_results.as_ref().map(|_| self as _)
+    }
+
     async fn search(
         &self,
         kind: &str,
@@ -600,6 +606,17 @@ impl OnlineProvider for FakeProvider {
     }
 }
 
+#[async_trait]
+impl MixedOnlineProvider for FakeProvider {
+    async fn search_mixed(
+        &self,
+        _query: &str,
+    ) -> StdResult<Vec<(&'static str, OnlineResult)>, ProviderError> {
+        *self.calls.lock().expect("calls") += 1;
+        Ok(self.mixed_results.clone().expect("mixed results"))
+    }
+}
+
 fn online_result(provider_id: &str, title: &str, year: i64, popularity: f64) -> OnlineResult {
     OnlineResult {
         provider_id: s(provider_id),
@@ -608,6 +625,67 @@ fn online_result(provider_id: &str, title: &str, year: i64, popularity: f64) -> 
         popularity,
         ..OnlineResult::default()
     }
+}
+
+#[tokio::test]
+async fn online_mixed_search_preserves_provider_order_and_respects_filters() {
+    let mut h = new_http_env(Arc::new(Grants::default())).await;
+    let film = online_result("648412", "Silo", 2021, 9.0);
+    let series = online_result("125988", "Silo", 2023, 3.0);
+    let mut fake = FakeProvider::new(&[
+        (KIND_MOVIE, vec![film.clone()]),
+        (KIND_SERIES, vec![series.clone()]),
+    ]);
+    fake.mixed_results = Some(vec![(KIND_SERIES, series), (KIND_MOVIE, film)]);
+    let fake = Arc::new(fake);
+    h.rebuild(Some(Arc::new(Online::new(
+        Arc::clone(&h.env.index),
+        Arc::clone(&h.env.store) as Arc<dyn OnlineStore>,
+        vec![Arc::clone(&fake) as Arc<dyn OnlineProvider>],
+        None,
+    ))));
+
+    for query in ["Silo", "silo"] {
+        let reply = h
+            .do_request(
+                Method::GET,
+                &format!("/api/v1/search/online?q={query}"),
+                Some(("admin", true)),
+            )
+            .await;
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        assert_eq!(reply.json()["items"][0]["provider_id"], "125988");
+        assert_eq!(reply.json()["items"][0]["kind"], KIND_SERIES);
+        assert_eq!(reply.json()["items"][1]["provider_id"], "648412");
+    }
+    assert_eq!(fake.calls(), 1, "the mixed result was cached");
+
+    let reply = h
+        .do_request(
+            Method::GET,
+            "/api/v1/search/online?q=Silo&kind=movie",
+            Some(("admin", true)),
+        )
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.json()["items"].as_array().unwrap().len(), 1);
+    assert_eq!(reply.json()["items"][0]["provider_id"], "648412");
+    assert_eq!(fake.calls(), 2);
+
+    let reply = h
+        .do_request(
+            Method::GET,
+            "/api/v1/search/online?q=Silo&year=2021",
+            Some(("admin", true)),
+        )
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.json()["items"][0]["provider_id"], "648412");
+    assert_eq!(
+        fake.calls(),
+        4,
+        "explicit year uses both dedicated searches"
+    );
 }
 
 /// A provider the administrator has not chosen for a kind is not asked for it.

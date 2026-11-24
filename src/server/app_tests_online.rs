@@ -6,30 +6,19 @@ use serde_json::{json, Value};
 
 use super::app_tests::{new_env_with, num_at, str_at};
 
-/// A TMDB stand-in answering every search with one result.
+/// A TMDB stand-in answering mixed searches with a series followed by a film.
 async fn tmdb_stub() -> String {
     use axum::routing::get;
     use axum::Json;
 
     let app = axum::Router::new()
         .route(
-            "/search/movie",
+            "/search/multi",
             get(|| async {
-                Json(json!({"results": [{
-                    "id": 1, "title": "A Film", "original_title": "A Film",
-                    "original_language": "en", "release_date": "2020-01-01",
-                    "overview": "overview", "popularity": 1.0, "poster_path": "",
-                }]}))
-            }),
-        )
-        .route(
-            "/search/tv",
-            get(|| async {
-                Json(json!({"results": [{
-                    "id": 2, "name": "A Show", "original_name": "A Show",
-                    "original_language": "en", "first_air_date": "2020-01-01",
-                    "overview": "overview", "popularity": 1.0, "poster_path": "",
-                }]}))
+                Json(json!({"results": [
+                    {"media_type": "tv", "id": 2, "name": "A Show", "first_air_date": "2020-01-01", "popularity": 1.0},
+                    {"media_type": "movie", "id": 1, "title": "A Film", "release_date": "2020-01-01", "popularity": 2.0}
+                ]}))
             }),
         )
         .route("/configuration", get(|| async {
@@ -76,6 +65,8 @@ async fn online_search_policy() {
             )
             .await;
         assert_eq!(status, 200, "online {q}: {body}");
+        assert_eq!(body["items"][0]["title"], "A Show");
+        assert_eq!(body["items"][1]["title"], "A Film");
     }
     let (status, body, headers) = env
         .call_with(

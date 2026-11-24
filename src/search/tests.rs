@@ -1013,6 +1013,73 @@ impl Env {
     }
 }
 
+#[tokio::test]
+async fn catalog_title_ties_use_tmdb_popularity_after_year() {
+    let e = new_env().await;
+    let films = e.library("Films", KIND_MOVIES).await;
+    let shows = e.library("Shows", KIND_SHOWS).await;
+    let film = e.movie(&films, "Silo", 2021, MovieUpdate::default()).await;
+    let (series, _) = e.series(&shows, "Silo", 2023, &["Freedom Day"]).await;
+
+    for (kind, id, provider_id, year, popularity) in [
+        (KIND_MOVIE, &film.id, "648412", 2021, 1.5),
+        (KIND_SERIES, &series.id, "125988", 2023, 82.0),
+    ] {
+        let metadata_id = e
+            .title_row(TitleMetadata {
+                kind: kind.to_string(),
+                provider_id: provider_id.to_string(),
+                title: "Silo".to_string(),
+                year,
+                popularity,
+                ..TitleMetadata::default()
+            })
+            .await;
+        e.link(kind, id, &metadata_id).await;
+    }
+
+    let query = Query {
+        text: "silo".to_string(),
+        limit: 1,
+        ..Query::default()
+    };
+    let first = e.search(query.clone()).await;
+    assert_eq!(first.hits[0].id, series.id);
+    let second = e
+        .search(Query {
+            after: Some(first.next.expect("cursor")),
+            ..query.clone()
+        })
+        .await;
+    assert_eq!(second.hits[0].id, film.id);
+
+    let with_year = e
+        .search(Query {
+            text: "silo 2021".to_string(),
+            ..query
+        })
+        .await;
+    assert_eq!(with_year.hits[0].id, film.id);
+
+    let unknown = e
+        .title_row(TitleMetadata {
+            kind: KIND_SERIES.to_string(),
+            provider_id: "125988".to_string(),
+            title: "Silo".to_string(),
+            year: 2023,
+            ..TitleMetadata::default()
+        })
+        .await;
+    e.link(KIND_SERIES, &series.id, &unknown).await;
+    let without_popularity = e
+        .search(Query {
+            text: "silo".to_string(),
+            ..Query::default()
+        })
+        .await;
+    assert_eq!(without_popularity.hits[0].id, film.id);
+}
+
 /// Decision Q1a: stored metadata of titles no visible library holds is
 /// searchable, ranks after the owned hits of its tier, and a title held by a
 /// visible library appears once, as that library's hit.
