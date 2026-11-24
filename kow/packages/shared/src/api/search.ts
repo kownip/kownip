@@ -1,5 +1,5 @@
 import { request } from './request'
-import type { components } from './schema'
+import type { components, operations } from './schema'
 
 /* moss search (spec 0.27.0, moss docs/search.md); the shapes come from the pinned spec. */
 
@@ -45,10 +45,8 @@ export function posterSrc(url: string | undefined, apiBase: string): string | un
   return /^https?:\/\//.test(url) ? url : `${apiBase}${url}`
 }
 
-export interface OnlineSearchPage {
-  items: SearchHit[]
-  providers: ProviderStatus[]
-}
+/** `retried_query` is set only when `q` found nothing and moss tried a shorter query that found `items`: that query. */
+export type OnlineSearchPage = operations['searchOnline']['responses'][200]['content']['application/json']
 
 /** Asks moss to search the metadata providers (TMDB) for `q`. moss stores what they return, so later type-ahead
     finds it too. Answers 429 `rate_limited` (with `retryAfter`) and 403 `online_search_disabled` per its policy. */

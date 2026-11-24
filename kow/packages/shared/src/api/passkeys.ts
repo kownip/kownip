@@ -11,6 +11,12 @@ export type PasskeyCeremony = components['schemas']['PasskeyCeremony']
 type LoginResponse = components['schemas']['LoginResponse']
 export type ServerInfo = components['schemas']['ServerInfo']
 
+/** Whether this server offers passkeys now. Undefined while moss has not answered. */
+export const passkeysOn = (info: ServerInfo | undefined) => info?.signin.methods.includes('passkey')
+
+/** Whether this server takes passwords now. Undefined while moss has not answered. */
+export const passwordsOn = (info: ServerInfo | undefined) => info?.signin.methods.includes('password')
+
 /** What the server says it offers. The answer is shared and cached. */
 export function useServerInfo() {
   return useQuery({ queryKey: ['server-info'], queryFn: () => request<ServerInfo>('/api/v1/server'), staleTime: 300_000 })
@@ -52,10 +58,10 @@ export async function registerPasskey(name: string): Promise<Passkey | null> {
   return post<Passkey>('/api/v1/auth/passkeys/register/finish', { ceremony_id: ceremony.ceremony_id, name: name.trim() || defaultPasskeyName(), credential: result.credential })
 }
 
-/** One line for a failed passkey sign-in. */
-export function passkeySignInError(err: unknown): string {
+/** One line for a failed passkey sign-in. `withPassword` is whether the page also takes a password. */
+export function passkeySignInError(err: unknown, withPassword = true): string {
   if (err instanceof ApiError && (err.code === 'passkey_rejected' || err.code === 'invalid_credentials')) {
-    return 'That passkey did not work. Try again or use your password.'
+    return withPassword ? 'That passkey did not work. Try again or use your password.' : 'That passkey did not work. Try again.'
   }
   return `Could not sign in. ${describeError(err, '').message}`
 }

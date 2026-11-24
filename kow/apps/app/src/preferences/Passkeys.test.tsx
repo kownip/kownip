@@ -16,7 +16,7 @@ let hasPassword = true
 function mock(passkeys = true) {
   calls = []
   routes = {
-    'GET /api/v1/server': () => json(200, { name: '', version: 'dev', spec_version: '1', passkeys, oidc_provider: false }),
+    'GET /api/v1/server': () => json(200, { name: '', version: 'dev', spec_version: '1', signin: { methods: passkeys ? ['passkey', 'password'] : ['password'], artwork: 'forest' }, oidc_provider: false }),
     'GET /api/v1/me/passkeys': () => json(200, { items: [key('p1', 'Work laptop', '2026-03-05T10:00:00Z'), key('p2', 'Phone')], has_password: hasPassword }),
   }
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {

@@ -13,7 +13,7 @@ export interface PosterItem {
   posterUrl?: string
   /** A short marker on the poster, e.g. when the item cannot play yet. */
   flag?: string
-  /** An in-app path the card opens. Strips only; the grid's cards are not links yet. */
+  /** An in-app path the card opens. Without one, the card is not a link. */
   href?: string
   /** Router state handed to the page the card opens. */
   state?: unknown
@@ -23,7 +23,10 @@ export interface PosterItem {
     metadata fetch, so a library often starts with none. */
 function Poster({ item }: { item: PosterItem }) {
   const [failed, setFailed] = useState(false)
-  const src = item.posterUrl && !failed ? `${getConfig().apiBase}${item.posterUrl}` : undefined
+  // A provider poster (a discovery title) is a full URL; a moss path gets the API base.
+  const src = item.posterUrl && !failed
+    ? /^https?:\/\//.test(item.posterUrl) ? item.posterUrl : `${getConfig().apiBase}${item.posterUrl}`
+    : undefined
   return (
     <PosterArt className="poster">
       {src ? (
@@ -36,19 +39,26 @@ function Poster({ item }: { item: PosterItem }) {
   )
 }
 
-/** The items of a library as a wall of posters, in the order given. The grid fills the page's width; a phone
-    shows two across. Cards are not links yet: moss items have no page in KOW. */
+/** Items as a wall of posters, in the order given. The grid fills the page's width; a phone shows two across.
+    A card with an `href` is a link to it. */
 export function PosterGrid({ items, label, action }: { items: PosterItem[]; label: string; action?: (item: PosterItem) => ReactNode }) {
   return (
     <ul className="poster-grid" aria-label={label}>
-      {items.map((item) => (
-        <li key={item.id} className="poster-card">
-          <Poster item={item} />
-          <span className="poster-title" title={item.title}>{item.title}</span>
-          {item.detail && <span className="poster-detail" title={item.detail}>{item.detail}</span>}
-          {action?.(item)}
-        </li>
-      ))}
+      {items.map((item) => {
+        const body = (
+          <>
+            <Poster item={item} />
+            <span className="poster-title" title={item.title}>{item.title}</span>
+            {item.detail && <span className="poster-detail" title={item.detail}>{item.detail}</span>}
+          </>
+        )
+        return (
+          <li key={item.id} className="poster-card">
+            {item.href ? <Link to={item.href} state={item.state} className="poster-link">{body}</Link> : body}
+            {action?.(item)}
+          </li>
+        )
+      })}
     </ul>
   )
 }

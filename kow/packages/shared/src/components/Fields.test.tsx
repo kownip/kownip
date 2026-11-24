@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { AngleDial, Checkbox, ChoiceList, ColorField, OptionPicker, Slider, Switch } from './Fields'
+import { AngleDial, Checkbox, ChoiceList, ColorField, OptionPicker, Segmented, Slider, Switch } from './Fields'
 
 afterEach(cleanup)
 
@@ -32,6 +32,21 @@ test('a disabled Switch cannot be clicked', () => {
   render(<Switch label="Advanced" checked={false} disabled onChange={onChange} />)
   fireEvent.click(screen.getByRole('switch', { name: 'Advanced' }))
   expect(onChange).not.toHaveBeenCalled()
+})
+
+test('Segmented with icons names each option by its label and shows the icon only', () => {
+  const onChange = vi.fn()
+  const { container } = render(
+    <Segmented label="View" options={['list', 'cards']} labels={{ list: 'List', cards: 'Cards' }}
+      icons={{ list: <svg data-testid="list-icon" />, cards: <svg data-testid="cards-icon" /> }} value="list" onChange={onChange} />,
+  )
+  expect(screen.getByRole('radiogroup', { name: 'View' }).classList.contains('kow-segmented-icons')).toBe(true)
+  expect(screen.getByRole<HTMLInputElement>('radio', { name: 'List' }).checked).toBe(true)
+  expect(screen.getByTestId('cards-icon')).toBeTruthy()
+  expect(container.textContent).toBe('')
+  expect(container.querySelector('label[data-option="cards"]')?.getAttribute('title')).toBe('Cards')
+  fireEvent.click(screen.getByRole('radio', { name: 'Cards' }))
+  expect(onChange).toHaveBeenCalledWith('cards')
 })
 
 test('ChoiceList marks the value checked and disables unavailable choices', () => {

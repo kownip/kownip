@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `5017e15a4630e2ea2e8cb16ffeb82ffac9dee546` (`feat(lounge): rooms without a title, and set_item`)
+- moss commit: `a13b2facc5af539e60bc1732ee6e743d24a96a9c` (`Merge branch 'lounge/l13'`)
 - Copied: 2026-11-23, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

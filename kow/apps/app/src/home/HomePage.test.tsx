@@ -112,6 +112,22 @@ test('a series poster has a play control even before its next episode is resolve
   expect(await shelf('Just added').findByRole('button', { name: 'Play A series with a poster', hidden: true })).toBeInTheDocument()
 })
 
+test('the shelf end card uses the poster frame and links to its library', async () => {
+  const shelf = await home()
+  await screen.findByRole('heading', { name: 'Films' })
+  const films = shelf('Films')
+  const poster = await films.findByRole('button', { name: /^Ashfall Tapes/ })
+  const browse = films.getByRole('link', { name: 'Browse all from Films' })
+  expect(browse).toHaveAttribute('href', '/library/l1')
+  expect(browse.querySelector('.poster-art')).toHaveAttribute('data-material', 'tile')
+
+  poster.focus()
+  fireEvent.keyDown(poster, { key: 'ArrowRight' })
+  expect(browse).toHaveFocus()
+  fireEvent.click(browse)
+  expect(where()).toBe('/library/l1')
+})
+
 test('fetches a library shelf near the viewport, unloads it, and restores cached cards', async () => {
   const observers: Array<{ callback: IntersectionObserverCallback; targets: Set<Element> }> = []
   class Observer {

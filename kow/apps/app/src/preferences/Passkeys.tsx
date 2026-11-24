@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ApiError, ConfirmDialog, Panel, TextInput, deletePasskey, describeError, listMyPasskeys, passkeyRegisterError, passkeysSupported,
-  registerPasskey, removeMyPassword, renamePasskey, useAuth, useServerInfo, useToast, type Passkey,
+  registerPasskey, removeMyPassword, renamePasskey, passkeysOn, useAuth, useServerInfo, useToast, type Passkey,
 } from '@kow/shared'
 import { Link } from 'react-router'
 import { day } from './day'
@@ -28,7 +28,7 @@ export function Passkeys({ hasPassword, onHasPassword }: { hasPassword: boolean;
   const [askingPassword, setAskingPassword] = useState(false)
   const [pending, setPending] = useState(false)
   const [removeError, setRemoveError] = useState<string | null>(null)
-  const on = info.data?.passkeys === true
+  const on = passkeysOn(info.data) === true
   const report = useRef(onHasPassword)
   useEffect(() => { report.current = onHasPassword })
 

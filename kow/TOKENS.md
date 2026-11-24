@@ -218,7 +218,9 @@ Components on top:
 - **AuthCard** (`AuthCard.tsx`): the pre-app card (login, admins only). Backdrop, mark, one `Surface` panel; no new tokens. See `PAGES.md`.
 - **Fields** (`Fields.tsx`): `TextInput` (one height, `--well` fill, `--control`
   line), `Segmented` (a short row of exclusive choices in one pill, the chosen one
-  on `--accent` with `--ground` ink; the optional `labels` map shows other text for a stored value, e.g. `tmdb` as "TMDB"), `Checkbox` (a native checkbox under a drawn 20px box: `--well` with a `--control`
+  on `--accent` with `--ground` ink; the optional `labels` map shows other text for a stored value, e.g. `tmdb` as "TMDB"; with `icons` it shows icons only, in square 38px segments, so the
+  track is 44px tall like a search field, and each label becomes that option's name and tooltip; the icon version is a
+  `--radius-chrome` rounded square, not a pill, and its lens is a neutral `--text` wash (`--radius-item`) with `--text` ink, not the accent), `Checkbox` (a native checkbox under a drawn 20px box: `--well` with a `--control`
   hairline, `--accent` with a `--ground` tick when on, a dash when mixed; the tick draws in with
   `--dur-base`; pass `label` for a row, or `aria-label` for a bare box in a table or tile), `Switch` (a `role="switch"` button; the track
   is `--well` with a `--control` hairline and turns `--accent` when on, the thumb
@@ -388,6 +390,11 @@ caller owns whether it shows; `mark` gives the target the keyboard-focus outline
 (JSON in `localStorage`), `ShellItem.sub`, and
 the icons `PinIcon`, `ServerIcon`, `ViewSplitIcon`, `ViewShelvesIcon`, `ViewTableIcon`.
 
+## Added with search views
+
+`ViewListIcon` and `ViewCardsIcon` (the search page's List and Cards toggle, an icon `Segmented`). `PosterGrid` cards are links when the item has an `href`, and a full `https://` poster URL (a
+provider poster) is used as it is, without the API base.
+
 ## Added with Acquisition
 
 `FormSection` (admin, `components/FormSection.tsx`): a label column (title and a short line, sticky on
@@ -412,6 +419,22 @@ The panel is a `Glass role="menu"` popover, or a `Drawer` on a phone; rows are `
 `--pill-neutral-*` and `--pill-warning-*`; errors `--pill-negative-ink`. New icons: `LoungeIcon` and `CrownIcon`
 (`packages/shared/src/icons/`, 20px, stroke 1.5).
 The player overlays (`PlayerLounge.css`) use `toast` and `sheet` materials; the member dot is `--warning`, the counter `--control`.
+
+## Added with the sign-in redesign
+
+- `--font-display`: Open Sauce Sans Bold (the logo's face, OFL, Latin subset in `assets/fonts/`), falling back to
+  `--font`. For the pre-app display title only; nothing else uses it.
+- `--fs-display`: `clamp(34px, 3vw, 44px)`, the sign-in title. The one size above `--fs-title`.
+- `--radius-art`: 28px, the sign-in picture panel. `--inset-art`: 12px, its gap from the window edge.
+- `KownipMark` (`packages/shared/src/icons/KownipMark.tsx`): the chevron and glass bar alone, cut from `KownipLogo`
+  by hand. Keep them in step when the logo changes.
+- Motion: pictures fade in with `--dur-morph` / `--ease-out` and settle from 1.04 scale over `--dur-wash`; strips
+  are staggered by 0.6 × `--dur-fast`. Backdrops then drift along their slant, 3% of their height, back and forth
+  over `--dur-drift` (40s) with `--ease-drift`; alternate strips move in opposite directions. Reduced motion keeps
+  the fade only.
+- `KownipName` (`packages/shared/src/icons/KownipName.tsx`): the logo's "kownip." alone, one em tall, so it sits in a
+  line of `--font-display` text at the same size (`.auth-name`: `height: 1em; vertical-align: -0.2em`). The sign-in
+  title uses it when the server has no name.
 
 ## Logo colours
 
