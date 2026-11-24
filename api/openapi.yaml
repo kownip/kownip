@@ -7766,12 +7766,17 @@ components:
         kind: { type: string, enum: [movie, episode] }
     LoungeListEntry:
       type: object
-      required: [id, name, host, member_count, join, full]
+      required: [id, name, host, member_count, members, join, full]
       properties:
         id: { type: string }
         name: { type: string }
         host: { $ref: "#/components/schemas/LoungeUserRef" }
         member_count: { type: integer }
+        members:
+          type: array
+          maxItems: 3
+          description: Up to 3 other users in the room, in join order. The host is not in it.
+          items: { $ref: "#/components/schemas/LoungeUserRef" }
         join: { type: string, enum: [open, invited, locked] }
         full:
           type: boolean

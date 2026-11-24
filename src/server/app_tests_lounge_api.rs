@@ -146,6 +146,16 @@ async fn the_list_shows_what_each_user_may_see_in_order() {
         rooms.push(room);
     }
 
+    // Two more people in the open room: the host's second device does not count, and is not named.
+    let open = env.app.lounges.by_id(&rooms[0]).expect("room");
+    conns.push(
+        open.connect(connect("h2", &id_open))
+            .await
+            .expect("host again"),
+    );
+    conns.push(open.connect(connect("Bob", &id_closed)).await.expect("bob"));
+    conns.push(open.connect(connect("Cat", &id_hidden)).await.expect("cat"));
+
     let (status, body) = get(&env, &t_watcher, ROOMS).await;
     assert_eq!(status, 200, "{body}");
     let items = body["items"].as_array().expect("items");
@@ -156,7 +166,11 @@ async fn the_list_shows_what_each_user_may_see_in_order() {
     assert_eq!(items[0]["item"]["title"], "Heat");
     assert_eq!(items[0]["item"]["kind"], "movie");
     assert_eq!(items[0]["host"]["id"], id_open);
-    assert_eq!(items[0]["member_count"], 1);
+    assert_eq!(items[0]["member_count"], 3);
+    assert_eq!(
+        items[0]["members"],
+        json!([{"id": id_closed, "name": "Bob"}, {"id": id_hidden, "name": "Cat"}])
+    );
     assert_eq!(items[0]["full"], false);
     assert_eq!(items[1]["join"], "locked");
     assert!(

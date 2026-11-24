@@ -700,18 +700,49 @@ fn play_from_waiting_passes_when_everyone_is_already_ready() {
 }
 
 #[test]
-fn ended_ignores_play_pause_and_seek() {
+fn ended_ignores_pause_ready_and_a_seek_to_the_end() {
     // Ended is only reachable by construction here: the test module reaches
     // into the private field.
     let mut sim = Sim::paused_with(&["a"]);
     sim.room.phase = Phase::Ended;
     let rev = sim.rev();
-    assert!(sim.play("a").is_empty());
     assert!(sim.pause("a").is_empty());
-    assert!(sim.seek("a", 1_000).is_empty());
     assert!(sim.ready("a").is_empty());
+    assert!(sim.seek("a", DURATION).is_empty());
     assert_eq!(sim.rev(), rev);
+    assert_eq!(sim.snap().phase, Phase::Ended);
     assert_eq!(sim.room.next_wake(), None);
+}
+
+#[test]
+fn a_seek_back_after_the_end_waits_paused_at_the_target_and_cancels_up_next() {
+    let mut sim = Sim::ended_with(&["a", "b"]);
+    sim.candidate(next_item(&[], true));
+    assert!(sim.snap().up_next.is_some());
+    sim.seek("a", 10_000);
+    let snap = sim.snap();
+    assert!(matches!(snap.phase, Phase::Waiting { resume: false, .. }));
+    assert_eq!(snap.position_ms, 10_000);
+    assert_eq!(snap.up_next, None);
+    sim.ready("a");
+    sim.ready("b");
+    assert_eq!(sim.snap().phase, Phase::Paused);
+    // The old countdown does not switch the title later.
+    sim.advance(UP_NEXT);
+    sim.event(Event::Tick);
+    assert_eq!(sim.snap().item_id.as_deref(), Some("item"));
+}
+
+#[test]
+fn play_after_the_end_starts_again_from_the_start() {
+    let mut sim = Sim::ended_with(&["a", "b"]);
+    sim.play("a");
+    let snap = sim.snap();
+    assert!(matches!(snap.phase, Phase::Waiting { resume: true, .. }));
+    assert_eq!(snap.position_ms, 0);
+    sim.ready("a");
+    sim.ready("b");
+    assert_eq!(sim.snap().phase, Phase::Playing);
 }
 
 #[test]

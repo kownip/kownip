@@ -73,6 +73,8 @@ struct ListEntryOut {
     name: String,
     host: UserRef,
     member_count: usize,
+    /// Up to `LIST_MEMBERS` other users in the room, in join order; the host is not in it.
+    members: Vec<UserRef>,
     join: &'static str,
     full: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -138,6 +140,23 @@ fn user_of(request: &Request) -> Result<User, Failure> {
 
 fn room_not_found() -> Failure {
     Failure::Api(api::not_found("lounge_room", "", "no such lounge room"))
+}
+
+/// How many members besides the host a list entry names (the room card shows a few faces).
+const LIST_MEMBERS: usize = 3;
+
+/// The first `LIST_MEMBERS` distinct users of a member list other than `host`, in member order.
+fn others(members: &[MemberView], host: &str) -> Vec<UserRef> {
+    let mut seen = std::collections::BTreeSet::new();
+    members
+        .iter()
+        .filter(|m| m.user_id != host && seen.insert(m.user_id.as_str()))
+        .take(LIST_MEMBERS)
+        .map(|m| UserRef {
+            id: m.user_id.clone(),
+            name: m.name.clone(),
+        })
+        .collect()
 }
 
 /// The distinct users of a member list.
@@ -351,6 +370,7 @@ impl Handler {
                     name: snap.name,
                     host: self.user_ref(&mut names, &snap.host).await,
                     member_count: member_count(&members),
+                    members: others(&members, &snap.host),
                     join,
                     full: entry.full,
                     item,

@@ -1509,6 +1509,13 @@ impl Room {
         self.bump(true);
     }
 
+    /// Leaves Ended for Paused (a seek back or a Play after the end). Up next is cancelled.
+    fn leave_ended(&mut self) {
+        self.phase = Phase::Paused;
+        self.up_next = None;
+        self.next_passes.clear();
+    }
+
     fn pass_gate(&mut self, now: Timestamp) {
         if let Phase::Waiting { resume, .. } = self.phase {
             self.start_or_hold(now, resume);
@@ -2530,6 +2537,12 @@ impl Room {
 
     fn play(&mut self, now: Timestamp, member: &str, seen_rev: u64) -> Vec<Out> {
         let timeout = self.gate_timeout_ms();
+        if self.phase == Phase::Ended && !self.debounced(now, member, seen_rev, true) {
+            // Play after the end starts the title again from the start, as a player does.
+            self.leave_ended();
+            self.position_ms = 0;
+            self.anchor = now;
+        }
         match self.phase {
             Phase::Playing | Phase::Ended | Phase::Waiting { resume: true, .. } => {
                 return Vec::new()
@@ -2608,12 +2621,16 @@ impl Room {
     }
 
     fn seek(&mut self, now: Timestamp, position_ms: i64) -> Vec<Out> {
-        if self.phase == Phase::Ended {
-            return Vec::new();
-        }
         let target = position_ms.clamp(0, self.duration_ms.max(0));
         if target >= self.duration_ms - END_EPSILON_MS {
+            if self.phase == Phase::Ended {
+                return Vec::new();
+            }
             return self.end_item(now);
+        }
+        if self.phase == Phase::Ended {
+            // A seek back after the end: the room waits at the target, paused.
+            self.leave_ended();
         }
         let merge = matches!(self.phase, Phase::Waiting { .. })
             && self
