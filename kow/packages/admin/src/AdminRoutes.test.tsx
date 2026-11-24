@@ -22,7 +22,8 @@ function renderAt(path: string) {
 beforeEach(() => {
   localStorage.clear()
   // the shell tests do not care about data: moss answers empty lists
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ items: [], dropped: 0 }), { status: 200 })))
+  // The job queue (Jobs page) has its own shape; every other list answers empty.
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => new Response(JSON.stringify(String(url).includes('/api/v1/admin/queue') ? { lanes: [], pending: {}, running: 0 } : { items: [], dropped: 0 }), { status: 200 })))
 })
 afterEach(() => {
   cleanup()
