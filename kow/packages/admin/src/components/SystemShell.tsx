@@ -79,7 +79,7 @@ function Frame() {
       exit={{ href: `#${originPath()}`, label: originLabel(), onSelect: (source) => {
         const target = originTarget()
         if (source === 'keyboard') void goToOrigin(appNavigate, target)
-        else void slideTo(appNavigate, target, 'back')
+        else void slideTo(appNavigate, target, 'fade')
       } }}
       exitOnEscape
       pageKey={pageKey}
