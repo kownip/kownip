@@ -1,6 +1,5 @@
 import { useState } from 'react'
-import { useParams } from 'react-router'
-import { AddIcon, CloneIcon, ConfirmDialog, DownloadIcon, ErrorIcon, ResetIcon, SkeletonBar, Surface, Tabs, tabPanelId, useToast, useErrorToast, ErrorPanel } from '@kow/shared'
+import { AddIcon, CloneIcon, ConfirmDialog, DownloadIcon, ErrorIcon, ResetIcon, SkeletonBar, Surface, Tabs, tabPanelId, usePhoneLayout, useToast, useErrorToast, ErrorPanel } from '@kow/shared'
 import { useQualities, useQualityProfiles, useResetQualityLimits } from '../api/quality'
 import { useCustomFormats } from '../api/formats'
 import { byName, cardChips, cardStatus, fromProfile } from './acquisitionModel'
@@ -10,9 +9,8 @@ import { ExportDialog } from '../components/FormatTransfer'
 import { ProfileModal } from '../components/ProfileModal'
 import { AddCard, SettingsCard, TipChip } from '../components/SettingsCard'
 import { SizeRow } from '../components/SizeRow'
-import { RELEASE_TABS as RELEASE_AREAS, RELEASES_PATH, RELEASES_SETTINGS } from '../components/navItems'
-import { SectionGear } from '../components/SectionNav'
-import { SettingsToggle } from '../components/SettingsToggle'
+import { RELEASE_VIEWS, RELEASES_PATH } from '../components/navItems'
+import { SectionNav } from '../components/SectionNav'
 import { useNavigate } from '../router'
 import './pages.css'
 import './Acquisition.css'
@@ -26,15 +24,14 @@ type Open = { id?: string; cloneId?: string } | null
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-/** The Releases settings view: quality profiles, custom formats and file-size limits, the rules moss uses to pick a
-    release. */
-export function ReleaseSettings() {
+/** The rules moss uses to pick a release: quality profiles, custom formats and file-size limits. Three pages of
+    Releases, one tab strip. */
+export function ReleaseRules({ area }: { area: 'profiles' | 'formats' | 'sizes' }) {
   const toast = useToast()
   const showError = useErrorToast()
   const navigate = useNavigate()
-  const routeArea = useParams().area
-  const area = RELEASE_AREAS.some((a) => a.id === routeArea) ? routeArea! : 'profiles'
-  const chooseArea = (id: string) => navigate(`${RELEASES_SETTINGS}/${id}`, { replace: true })
+  const phone = usePhoneLayout()
+  const chooseArea = (id: string) => navigate(`${RELEASES_PATH}/${id}`, { replace: true })
   const qualitiesQ = useQualities()
   const profilesQ = useQualityProfiles()
   const formatsQ = useCustomFormats()
@@ -80,144 +77,142 @@ export function ReleaseSettings() {
     <div className="list-page page-head acquisition-page">
       <div className="title-row">
         <h1>Releases</h1>
-        <SettingsToggle open page={RELEASES_PATH} settings={RELEASES_SETTINGS} title="Releases settings" />
-        <SectionGear page={RELEASES_PATH} />
       </div>
-      <PageLead id={`releases.${area}` as 'releases.profiles'} description={lead} />
+      <PageLead id={`releases.${area}`} description={lead} />
+      <SectionNav page={RELEASES_PATH} />
 
-      {loading ? (
-        <ul className="acq-cards" aria-label="Loading">
-          {[0, 1, 2].map((card) => (
-            <li key={card} className="settings-card">
-              <SkeletonBar width={120} />
-              <SkeletonBar width="80%" />
-            </li>
-          ))}
-        </ul>
-      ) : failed ? (
-        <section aria-label="Releases settings">
-          <ErrorPanel error={qualitiesQ.error ?? profilesQ.error} title="Couldn't load the quality profiles" onRetry={retry} />
-        </section>
-      ) : (
-        <>
-          <div className="acq-tabbar">
-            <Tabs phoneMenu label="Releases settings" tabs={RELEASE_AREAS} value={area} onChange={chooseArea} />
-            {area === 'sizes' && (
-              <button type="button" className="btn acq-reset-all" disabled={customized.length === 0} onClick={() => setResettingAll(true)}>
-                <ResetIcon /> Reset all
-              </button>
-            )}
-          </div>
-          <div role="tabpanel" id={tabPanelId(area)} aria-labelledby={`tab-${area}`}>
-            {area === 'profiles' ? (
-              <ul className="acq-cards" aria-label="Quality profiles">
-                {byName(profiles).map((profile) => {
-                  const draft = fromProfile(profile)
-                  const status = cardStatus(draft, nameOf)
-                  const { chips, hidden } = cardChips(draft, nameOf, expanded.has(profile.id))
-                  return (
-                    <SettingsCard
-                      key={profile.id}
-                      name={profile.name}
-                      openLabel={`Edit ${profile.name}`}
-                      onOpen={() => setOpen({ id: profile.id })}
-                      actions={[{ label: `Clone ${profile.name}`, icon: <CloneIcon />, onPress: () => setOpen({ cloneId: profile.id }) }]}
-                      status={{
-                        dot: status.active ? 'active' : 'muted',
-                        segments: [status.upgrades, status.cutoff ? <>Cutoff <strong>{status.cutoff}</strong></> : null],
-                      }}
-                    >
-                      <span className="card-chips">
-                        {chips.length === 0 && <span className="card-empty">No quality is allowed.</span>}
-                        {chips.map((chip) => chip.members.length > 0 ? (
-                          <TipChip key={chip.key} label={chip.label} count={chip.members.length} members={chip.members} cutoff={chip.cutoff} title={chip.cutoff ? CUTOFF_TIP : undefined} />
-                        ) : (
-                          <span key={chip.key} className="card-chip" data-cutoff={chip.cutoff || undefined} title={chip.cutoff ? CUTOFF_TIP : undefined}>
-                            <span className="card-chip-text">{chip.label}</span>
-                          </span>
-                        ))}
-                        {hidden > 0 && (
-                          <button type="button" className="card-more" onClick={() => setExpanded(new Set(expanded).add(profile.id))}>Show {hidden} more</button>
-                        )}
-                      </span>
-                    </SettingsCard>
-                  )
-                })}
-                <AddCard label="Add profile" icon={<AddIcon />} onPress={() => setOpen({})} />
-              </ul>
-            ) : area === 'formats' ? (
-              formatsQ.isPending ? (
-                <ul className="acq-cards" aria-label="Loading">
-                  {[0, 1].map((card) => (
-                    <li key={card} className="settings-card">
-                      <SkeletonBar width={120} />
-                      <SkeletonBar width="80%" />
-                    </li>
-                  ))}
-                </ul>
-              ) : formatsQ.isError && !formatsQ.data ? (
-                <div className="err" role="alert">
-                  <ErrorIcon />
-                  <span>Couldn't load custom formats.</span>
-                  <button className="btn text" type="button" onClick={() => void formatsQ.refetch()}>Retry</button>
-                </div>
-              ) : (
-                <ul className="acq-cards" aria-label="Custom formats">
-                  {byName(formats).map((format) => {
-                    const conditions = fromFormat(format).conditions
-                    return (
-                      <SettingsCard
-                        key={format.id}
-                        name={format.name}
-                        openLabel={`Edit ${format.name}`}
-                        onOpen={() => setOpenFormat({ id: format.id })}
-                        actions={[
-                          { label: `Clone ${format.name}`, icon: <CloneIcon />, onPress: () => setOpenFormat({ cloneId: format.id }) },
-                          { label: `Export ${format.name}`, icon: <DownloadIcon />, onPress: () => setExportId(format.id) },
-                        ]}
-                        status={{ dot: conditions.length > 0 ? 'active' : 'muted', segments: [plural(conditions.length, 'condition')] }}
-                      >
-                        <span className="card-chips">
-                          {conditions.map((condition) => (
-                            <span key={condition.key} className="card-chip" title={describe(condition)} data-kind={condition.negate ? 'negate' : condition.required ? 'required' : undefined}>
-                              <span className="card-chip-text">{conditionTitle(condition)}</span>
-                            </span>
-                          ))}
-                        </span>
-                      </SettingsCard>
-                    )
-                  })}
-                  <AddCard label="Add format" icon={<AddIcon />} onPress={() => setOpenFormat({})} />
-                </ul>
-              )
-            ) : (
-              <>
-              <Surface variant="panel" className="acq-sizes-panel">
-                <div className="size-head" aria-hidden="true">
-                  <span>Quality and title</span>
-                  <span>Size per minute of runtime</span>
-                  <span>Minimum</span>
-                  <span>Preferred</span>
-                  <span>Maximum</span>
-                  <span />
-                </div>
-                <ul className="acq-sizes" aria-label="File size limits">
-                  {[...qualities].reverse().map((quality) => (
-                    <SizeRow key={quality.key} quality={quality} onSaved={toast} />
-                  ))}
-                </ul>
-              </Surface>
-              <p className="acq-sizes-help">Each limit is for one minute. kownip multiplies it by the runtime of the film or episode.</p>
-              <p className="acq-sizes-help">A title is the name of the quality in file names, for the {'{Quality Title}'} and {'{Quality Full}'} tokens.</p>
-              </>
-            )}
-          </div>
-        </>
+      {(!phone || (area === 'sizes' && !loading && !failed)) && (
+        <div className="acq-tabbar">
+          {!phone && <Tabs label="Release rules" tabs={RELEASE_VIEWS} value={area} onChange={chooseArea} />}
+          {area === 'sizes' && !loading && !failed && (
+            <button type="button" className="btn acq-reset-all" disabled={customized.length === 0} onClick={() => setResettingAll(true)}>
+              <ResetIcon /> Reset all
+            </button>
+          )}
+        </div>
       )}
+
+      <div role="tabpanel" id={tabPanelId(area)} aria-labelledby={`tab-${area}`}>
+        {loading ? (
+          <ul className="acq-cards" aria-label="Loading">
+            {[0, 1, 2].map((card) => (
+              <li key={card} className="settings-card">
+                <SkeletonBar width={120} />
+                <SkeletonBar width="80%" />
+              </li>
+            ))}
+          </ul>
+        ) : failed ? (
+          <section aria-label="Release rules">
+            <ErrorPanel error={qualitiesQ.error ?? profilesQ.error} title="Couldn't load the quality profiles" onRetry={retry} />
+          </section>
+        ) : area === 'profiles' ? (
+          <ul className="acq-cards" aria-label="Quality profiles">
+            {byName(profiles).map((profile) => {
+              const draft = fromProfile(profile)
+              const status = cardStatus(draft, nameOf)
+              const { chips, hidden } = cardChips(draft, nameOf, expanded.has(profile.id))
+              return (
+                <SettingsCard
+                  key={profile.id}
+                  name={profile.name}
+                  openLabel={`Edit ${profile.name}`}
+                  onOpen={() => setOpen({ id: profile.id })}
+                  actions={[{ label: `Clone ${profile.name}`, icon: <CloneIcon />, onPress: () => setOpen({ cloneId: profile.id }) }]}
+                  status={{
+                    dot: status.active ? 'active' : 'muted',
+                    segments: [status.upgrades, status.cutoff ? <>Cutoff <strong>{status.cutoff}</strong></> : null],
+                  }}
+                >
+                  <span className="card-chips">
+                    {chips.length === 0 && <span className="card-empty">No quality is allowed.</span>}
+                    {chips.map((chip) => chip.members.length > 0 ? (
+                      <TipChip key={chip.key} label={chip.label} count={chip.members.length} members={chip.members} cutoff={chip.cutoff} title={chip.cutoff ? CUTOFF_TIP : undefined} />
+                    ) : (
+                      <span key={chip.key} className="card-chip" data-cutoff={chip.cutoff || undefined} title={chip.cutoff ? CUTOFF_TIP : undefined}>
+                        <span className="card-chip-text">{chip.label}</span>
+                      </span>
+                    ))}
+                    {hidden > 0 && (
+                      <button type="button" className="card-more" onClick={() => setExpanded(new Set(expanded).add(profile.id))}>Show {hidden} more</button>
+                    )}
+                  </span>
+                </SettingsCard>
+              )
+            })}
+            <AddCard label="Add profile" icon={<AddIcon />} onPress={() => setOpen({})} />
+          </ul>
+        ) : area === 'formats' ? (
+          formatsQ.isPending ? (
+            <ul className="acq-cards" aria-label="Loading">
+              {[0, 1].map((card) => (
+                <li key={card} className="settings-card">
+                  <SkeletonBar width={120} />
+                  <SkeletonBar width="80%" />
+                </li>
+              ))}
+            </ul>
+          ) : formatsQ.isError && !formatsQ.data ? (
+            <div className="err" role="alert">
+              <ErrorIcon />
+              <span>Couldn't load custom formats.</span>
+              <button className="btn text" type="button" onClick={() => void formatsQ.refetch()}>Retry</button>
+            </div>
+          ) : (
+            <ul className="acq-cards" aria-label="Custom formats">
+              {byName(formats).map((format) => {
+                const conditions = fromFormat(format).conditions
+                return (
+                  <SettingsCard
+                    key={format.id}
+                    name={format.name}
+                    openLabel={`Edit ${format.name}`}
+                    onOpen={() => setOpenFormat({ id: format.id })}
+                    actions={[
+                      { label: `Clone ${format.name}`, icon: <CloneIcon />, onPress: () => setOpenFormat({ cloneId: format.id }) },
+                      { label: `Export ${format.name}`, icon: <DownloadIcon />, onPress: () => setExportId(format.id) },
+                    ]}
+                    status={{ dot: conditions.length > 0 ? 'active' : 'muted', segments: [plural(conditions.length, 'condition')] }}
+                  >
+                    <span className="card-chips">
+                      {conditions.map((condition) => (
+                        <span key={condition.key} className="card-chip" title={describe(condition)} data-kind={condition.negate ? 'negate' : condition.required ? 'required' : undefined}>
+                          <span className="card-chip-text">{conditionTitle(condition)}</span>
+                        </span>
+                      ))}
+                    </span>
+                  </SettingsCard>
+                )
+              })}
+              <AddCard label="Add format" icon={<AddIcon />} onPress={() => setOpenFormat({})} />
+            </ul>
+          )
+        ) : (
+          <>
+            <Surface variant="panel" className="acq-sizes-panel">
+              <div className="size-head" aria-hidden="true">
+                <span>Quality and title</span>
+                <span>Size per minute of runtime</span>
+                <span>Minimum</span>
+                <span>Preferred</span>
+                <span>Maximum</span>
+                <span />
+              </div>
+              <ul className="acq-sizes" aria-label="File size limits">
+                {[...qualities].reverse().map((quality) => (
+                  <SizeRow key={quality.key} quality={quality} onSaved={toast} />
+                ))}
+              </ul>
+            </Surface>
+            <p className="acq-sizes-help">Each limit is for one minute. kownip multiplies it by the runtime of the film or episode.</p>
+            <p className="acq-sizes-help">A title is the name of the quality in file names, for the {'{Quality Title}'} and {'{Quality Full}'} tokens.</p>
+          </>
+        )}
+      </div>
 
       {open && (open.id === undefined || editing) && (open.cloneId === undefined || cloning) && (
         <ProfileModal
-          key={open.id ?? (open.cloneId ? `copy-${open.cloneId}` : 'new')}
+          key={`profile-${open.id ?? (open.cloneId ? `copy-${open.cloneId}` : 'new')}`}
           profile={editing}
           clone={cloning}
           qualities={qualities}
@@ -246,7 +241,7 @@ export function ReleaseSettings() {
 
       {openFormat && (openFormat.id === undefined || editingFormat) && (openFormat.cloneId === undefined || cloningFormat) && (
         <FormatModal
-          key={openFormat.id ?? (openFormat.cloneId ? `copy-${openFormat.cloneId}` : 'new')}
+          key={`format-${openFormat.id ?? (openFormat.cloneId ? `copy-${openFormat.cloneId}` : 'new')}`}
           format={editingFormat}
           clone={cloningFormat}
           onClose={() => setOpenFormat(null)}

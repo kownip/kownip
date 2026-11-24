@@ -1,11 +1,12 @@
 :where(html[data-app="admin"]) {
 /* The quality profile editor, in a wide dialog: settings on the left, qualities on the right. */
-.acq-form { gap: 16px; }
-.acq-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); grid-template-areas: "settings qualities" "scores qualities"; grid-template-rows: auto 1fr; gap: 20px 40px; align-items: start; }
+.acq-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); grid-template-areas: "settings qualities" "scores qualities"; grid-template-rows: auto 1fr; gap: 0 48px; align-items: start; }
 .acq-settings { grid-area: settings; }
 .acq-scores { grid-area: scores; }
 .acq-qualities { grid-area: qualities; }
-.acq-col { display: grid; gap: 20px; min-width: 0; align-content: start; }
+.acq-col { display: grid; min-width: 0; align-content: start; }
+/* Groups (ModalForm) carry their own spacing; a group under another one gets the hairline above it. */
+.acq-scores > .mform-group:first-child { padding-top: var(--space-lg); border-top: 1px solid var(--surface-line); }
 .acq-form .acq-number { text-align: right; font-variant-numeric: tabular-nums; }
 .list-page .acq-form label.kow-check-row { display: inline-flex; align-items: center; gap: 10px; min-height: 36px; color: var(--text); }
 .list-page .acq-form .kow-check input { height: 100%; padding: 0; }
@@ -63,10 +64,11 @@
 .acq-chip[data-kind="required"] { background: var(--pill-positive-bg); color: var(--pill-positive-ink); }
 .acq-chip[data-kind="negate"] { background: var(--pill-negative-bg); color: var(--pill-negative-ink); }
 
-.profile-form .profile-summary { margin: 0; color: var(--muted); font-size: var(--fs-md); }
+.profile-form .profile-summary { margin: var(--space-lg) 0 0; color: var(--muted); font-size: var(--fs-sm); }
 
 /* Narrow: one column. */
 @media (max-width: 1000px) {
   .acq-cols { grid-template-columns: minmax(0, 1fr); grid-template-areas: "settings" "qualities" "scores"; grid-template-rows: auto; }
+  .acq-qualities > .mform-group:first-child { padding-top: var(--space-lg); border-top: 1px solid var(--surface-line); }
 }
 }

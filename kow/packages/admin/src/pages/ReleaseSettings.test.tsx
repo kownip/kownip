@@ -128,7 +128,7 @@ function renderPage(area?: string) {
   return render(
     <QueryClientProvider client={client}>
       <AuthProvider>
-        <MemoryRouter initialEntries={[adminPath(`/releases/settings/${area ?? 'profiles'}`)]}>
+        <MemoryRouter initialEntries={[adminPath(`/releases/${area ?? 'profiles'}`)]}>
           <PagesMount />
         </MemoryRouter>
       </AuthProvider>
@@ -339,11 +339,14 @@ test('a load failure says so and offers Retry', async () => {
   expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
 })
 
-/** The condition dialog is the top dialog: the one opened last. */
+/** The top dialog: the one opened last. A condition view replaces the format in the format dialog, so its buttons are
+    in that dialog's footer. */
 const conditionDialog = () => {
   const dialogs = screen.getAllByRole('dialog')
   return within(dialogs[dialogs.length - 1]!)
 }
+/** The condition view's fields. The hidden format form has fields with the same labels. */
+const conditionForm = async () => within(await screen.findByRole('form', { name: 'Condition' }))
 
 test('the Formats tab lists each format as a card with its condition count and a chip per condition', async () => {
   renderPage('formats')
@@ -369,7 +372,7 @@ test('adding a format sends its conditions and a name another format has is refu
   // The condition is set in its own dialog.
   fireEvent.click(within(form).getByRole('button', { name: 'Edit Condition 1' }))
   fireEvent.change(await conditionDialog().findByLabelText('Pattern'), { target: { value: 'DV' } })
-  fireEvent.click(conditionDialog().getByRole('checkbox', { name: 'A release must match this condition' }))
+  fireEvent.click(conditionDialog().getByRole('switch', { name: 'Required' }))
   fireEvent.click(conditionDialog().getByRole('button', { name: 'Save' }))
   expect(within(form).getByText('DV')).toBeTruthy()
   expect(within(form).getByText('Required')).toBeTruthy()
@@ -390,6 +393,12 @@ test('a condition can be added by type, cloned, retyped and deleted', async () =
   await screen.findByRole('list', { name: 'Custom formats' })
   fireEvent.click(screen.getByRole('button', { name: 'Edit HDR' }))
   const form = await screen.findByRole('form', { name: 'Edit HDR' })
+
+  // The back arrow goes from a condition view to the format.
+  fireEvent.click(within(form).getByRole('button', { name: /Add condition/ }))
+  expect(await conditionDialog().findByRole('heading', { name: 'Add condition' })).toBeTruthy()
+  fireEvent.click(conditionDialog().getByRole('button', { name: 'Back to the format' }))
+  expect(await screen.findByRole('form', { name: 'Edit HDR' })).toBeTruthy()
 
   // Add: pick a type, then fill the new condition. It joins the format only on Add.
   fireEvent.click(within(form).getByRole('button', { name: /Add condition/ }))
@@ -423,7 +432,7 @@ test('a condition name becomes the card title and chip, and goes to moss on save
   fireEvent.click(screen.getByRole('button', { name: 'Edit HDR' }))
   const form = await screen.findByRole('form', { name: 'Edit HDR' })
   fireEvent.click(within(form).getByRole('button', { name: 'Edit Condition 1' }))
-  fireEvent.change(await conditionDialog().findByLabelText('Name'), { target: { value: 'Is HDR ten' } })
+  fireEvent.change((await conditionForm()).getByLabelText('Name'), { target: { value: 'Is HDR ten' } })
   fireEvent.click(conditionDialog().getByRole('button', { name: 'Save' }))
   // The name is the card title; the value moves to a chip.
   expect(within(form).getByText('Is HDR ten')).toBeTruthy()

@@ -155,10 +155,14 @@ that base; it does not add a base token. The AA floor pairs this base with
   sit on the page ground with a `--rule` hairline, by design.
 
 **Drawer** (`Drawer.tsx`) — heavy-glass chrome that floats `--drawer-inset` (10px) from the window edge
-like the header, `--drawer-w` (460px) wide, `--radius-panel` corners, `--shadow-float`, one `--surface-line`
-hairline under the title (the body scrolls beneath it). The page behind it is dimmed by `--scrim` (black
+like the header, `--drawer-w` (460px) wide, `--radius-panel` corners, `--shadow-float`. The title is the dialog's
+`h1`, with an optional `description` line under it (the dialog's accessible description). A `--surface-line` hairline
+shows under the header only while the body is scrolled (`data-scrolled`). The page behind it is dimmed by `--scrim` (black
 78%); `ConfirmDialog` uses the same scrim. Under 520px wide it fills the screen with no frame. Motion is a
-short slide and fade, off under `prefers-reduced-motion`.
+short slide and fade, off under `prefers-reduced-motion`. The centred variant (`variant="modal"`) is `--modal-w` wide;
+a form dialog sets it to `--modal-w-form` (680px). A form with section tabs at the left (`FormSections`) uses `--modal-w-form-nav` (880px) and a fixed height, `--modal-h-form-nav` (940px, up to the window), so a choice in it never resizes it. Under 520px the centred variant fades in only, because its slide
+uses the centring offset. With `back` set, a side or centred panel shows a back arrow before the title and no close
+button; Escape and the backdrop still call `onClose`.
 
 `Drawer`, `Preview` and a page-level `ConfirmDialog` sit in `ModalLayer` (`ModalLayer.tsx`): a full-window, transparent
 native modal `<dialog>`. The browser makes the page behind inert and draws the layer above everything, so they need no
@@ -467,6 +471,8 @@ a 44px glass circle with the initials right on the glass in `--text`, and no nam
 - `--setting-row-h`: `50px`, a row of the grouped settings list (`SettingList.tsx`: `SettingGroup`, `SettingRow`,
   `SettingValueRow`, `SettingSwitchRow`, `SettingStepperRow`, `Stepper`). Groups are `well` boxes; header and footer
   are `--fs-xs` in `--muted`.
+- `--field-h`: `40px`, a text field or select in a dialog form (`ModalForm.tsx`), and the button beside one.
+  Its box: `--well` fill, `--control` border, `--radius-item` corners; focus rings it in `--text`.
 - `--space-2xs` (6px), `--space-md` (16px), `--space-lg` (24px): vertical rhythm of the phone action rows and the
   settings groups.
 - `EmptyState` (`packages/shared/src/components/EmptyState.tsx`): centred `--muted` text at `--fs-md`, the icon in

@@ -10,10 +10,10 @@ interface SettingsNavProps {
   page: string
   /** The page's other pages, one route each (`<page>/<id>`). The page itself is what the side rail item opens. */
   views?: SubTab[]
-  /** The settings view (`/download/settings`). */
-  settings: string
+  /** The settings view (`/requests/settings`). Without it, the page has no Settings item. */
+  settings?: string
   /** The settings tabs, one route each (`<settings>/<id>`). With none, Settings is a plain link. */
-  tabs: SubTab[]
+  tabs?: SubTab[]
 }
 
 /** A clicked link keeps no hover box until the pointer leaves it, so the hover box does not sit beside the capsule that
@@ -26,10 +26,10 @@ function picked(event: MouseEvent<HTMLAnchorElement>) {
 
 /** What a page lists under its side rail item while you are on it: its other pages, then Settings. Settings opens the settings view, and its tabs unfold under it while the view is open. Settings pressed in the settings view
     goes back to the page, as the settings button in the title row does. Library,
-    Requests, Releases and Download use it. */
-export function SettingsNav({ page, views = [], settings, tabs }: SettingsNavProps) {
+    Requests, Releases, Download and Jobs use it; Releases and Download have no settings yet. */
+export function SettingsNav({ page, views = [], settings, tabs = [] }: SettingsNavProps) {
   const { pathname } = useLocation()
-  const inSettings = pathname === settings || pathname.startsWith(`${settings}/`)
+  const inSettings = settings !== undefined && (pathname === settings || pathname.startsWith(`${settings}/`))
   return (
     <ul className="lib-sub">
       {views.map((view) => (
@@ -40,7 +40,7 @@ export function SettingsNav({ page, views = [], settings, tabs }: SettingsNavPro
           </NavLink>
         </li>
       ))}
-      {tabs.length > 0 ? (
+      {settings === undefined ? null : tabs.length > 0 ? (
         <li>
           <Link className="lib-sub-link lib-sub-fold" to={inSettings ? page : `${settings}/${tabs[0]!.id}`} aria-expanded={inSettings} onClick={picked}>
             <SlidersIcon className="lib-sub-icon" />

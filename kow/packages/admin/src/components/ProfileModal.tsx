@@ -8,6 +8,7 @@ import {
   type Draft, type Drop, type Place, type Problem, type ScoreLimits,
 } from '../pages/acquisitionModel'
 import { FormRow } from './FormRow'
+import { FormGroup, FormNotice, ToggleList, ToggleRow } from './ModalForm'
 import { ProfileSizeRow } from './ProfileSizeRow'
 import './ListPage.css'
 import './ProfileModal.css'
@@ -235,6 +236,7 @@ export function ProfileModal({ profile, clone, qualities, formats = [], onClose,
 
   const footer = (
     <>
+      {formProblem && <FormNotice tone="negative">{formProblem}</FormNotice>}
       {profile && (
         <button className="btn danger drawer-foot-start" type="button" aria-label={`Delete ${profile.name}`} onClick={() => setDeleting(true)}>
           Delete
@@ -248,54 +250,59 @@ export function ProfileModal({ profile, clone, qualities, formats = [], onClose,
   )
 
   return (
-    <Drawer title={title} onClose={onClose} variant="modal" footer={footer}>
-      <form id={formId} className="edit-form acq-form profile-form" onSubmit={submit} aria-label={title}>
+    <Drawer title={title} description="The qualities kownip accepts, and when it stops looking for a better file." onClose={onClose} variant="modal" footer={footer}>
+      <form id={formId} className="edit-form acq-form mform profile-form" onSubmit={submit} aria-label={title}>
         <div className="acq-cols">
           <div className="acq-col acq-settings">
-            <FormRow label="Name" htmlFor={nameId} error={nameProblem}>
-              <TextInput
-                id={nameId}
-                value={draft.name}
-                onChange={(e) => change({ ...draft, name: e.target.value })}
-                maxLength={100}
-                autoComplete="off"
-                aria-invalid={nameProblem ? true : undefined}
-                data-autofocus={profile ? undefined : ''}
-              />
-            </FormRow>
-
-            <FormRow label="Upgrades allowed" id={`${formId}-upgrades`} hint="If off, a file is replaced only while it is below the quality in Upgrade until.">
-              <Checkbox
-                label="Replace a file with a better one"
-                checked={draft.upgradeAllowed}
-                onChange={(e) => change({ ...draft, upgradeAllowed: e.target.checked })}
-              />
-            </FormRow>
-
-            <FormRow label="Upgrade until" id={cutoffId} hint="Once a file reaches this quality, kownip stops looking for a better quality.">
-              <Select field name="Upgrade until" value={cutoffValue} items={cutoffChoices} />
-            </FormRow>
-
-            {LIMITS.map(({ name, label, hint }) => (
-              <FormRow key={name} label={label} htmlFor={`${formId}-${name}`} hint={hint} error={name === 'min' ? limitsProblem : undefined}>
+            <FormGroup title="General">
+              <FormRow stacked label="Name" htmlFor={nameId} error={nameProblem}>
                 <TextInput
-                  id={`${formId}-${name}`}
-                  className="acq-number"
-                  inputMode="numeric"
+                  id={nameId}
+                  value={draft.name}
+                  onChange={(e) => change({ ...draft, name: e.target.value })}
+                  maxLength={100}
                   autoComplete="off"
-                  value={draft.limits[name]}
-                  aria-invalid={limitsProblem ? true : undefined}
-                  onChange={(e) => change(setLimit(draft, name, e.target.value))}
+                  aria-invalid={nameProblem ? true : undefined}
+                  data-autofocus={profile ? undefined : ''}
                 />
               </FormRow>
-            ))}
+
+              <FormRow stacked label="Upgrade until" id={cutoffId} hint="Once a file reaches this quality, kownip stops looking for a better quality.">
+                <Select field name="Upgrade until" value={cutoffValue} items={cutoffChoices} />
+              </FormRow>
+
+              <ToggleList>
+                <ToggleRow
+                  label="Upgrades allowed"
+                  hint="Replace a file with a better one. If off, a file is replaced only while it is below the quality in Upgrade until."
+                  checked={draft.upgradeAllowed}
+                  onChange={(on) => change({ ...draft, upgradeAllowed: on })}
+                />
+              </ToggleList>
+            </FormGroup>
+
+            <FormGroup title="Format scores" error={limitsProblem}>
+              {LIMITS.map(({ name, label, hint }) => (
+                <FormRow stacked key={name} label={label} htmlFor={`${formId}-${name}`} hint={hint}>
+                  <TextInput
+                    id={`${formId}-${name}`}
+                    className="acq-number"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={draft.limits[name]}
+                    aria-invalid={limitsProblem ? true : undefined}
+                    onChange={(e) => change(setLimit(draft, name, e.target.value))}
+                  />
+                </FormRow>
+              ))}
+            </FormGroup>
           </div>
 
           <div className="acq-col acq-scores">
-            <FormRow
-              label="Custom formats"
-              id={`${formId}-formats`}
-              hint="A release gets the score of every custom format it matches. A higher score is better. Leave a score empty for no score."
+            <FormGroup
+              title="Custom formats"
+              columns={1}
+              lead="A release gets the score of every custom format it matches. A higher score is better. Leave a score empty for no score."
               error={scoresProblem}
             >
               {formats.length === 0 ? (
@@ -321,15 +328,14 @@ export function ProfileModal({ profile, clone, qualities, formats = [], onClose,
                   </ul>
                 </div>
               )}
-            </FormRow>
+            </FormGroup>
           </div>
 
           <div className="acq-col acq-qualities">
-            <FormRow
-              label="Qualities"
-              id={`${formId}-qualities`}
-              hintFirst
-              hint={sizing
+            <FormGroup
+              title="Qualities"
+              columns={1}
+              lead={sizing
                 ? 'Set the size limits of this profile for a quality. A quality you leave alone uses the default sizes from the Sizes tab.'
                 : grouping
                   ? 'Drag a quality by its handle. Drop it in a group to rank it the same as the others there.'
@@ -440,12 +446,11 @@ export function ProfileModal({ profile, clone, qualities, formats = [], onClose,
                 })}
               </ol>
               )}
-            </FormRow>
+            </FormGroup>
           </div>
         </div>
 
         <p className="profile-summary" role="status">{summary(draft, nameOf)}</p>
-        {formProblem && <p className="form-error" role="alert">{formProblem}</p>}
       </form>
 
       {profile && deleting && (

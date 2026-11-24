@@ -1,11 +1,11 @@
 import type { ComponentType } from 'react'
-import { MetadataIcon, PencilIcon, SettingsIcon, type IconProps } from '@kow/shared'
+import { MetadataIcon, NameTagIcon, SettingsIcon, type IconProps } from '@kow/shared'
 import { AREAS, LIBRARY_AREAS } from '../pages/settingsModel'
 import { LIBRARY_PATH, LIBRARY_SETTINGS } from './navItems'
 import { SettingsNav } from './SettingsNav'
 
 /** The side rail icon of each Library settings tab. */
-const ICONS: Record<string, ComponentType<IconProps>> = { defaults: SettingsIcon, metadata: MetadataIcon, naming: PencilIcon }
+const ICONS: Record<string, ComponentType<IconProps>> = { defaults: SettingsIcon, metadata: MetadataIcon, naming: NameTagIcon }
 
 /** The tabs of the Library settings view, listed under Library in the side rail while you are on Library. */
 export function LibrarySettingsNav() {

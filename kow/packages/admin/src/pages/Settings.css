@@ -1,11 +1,9 @@
 :where(html[data-app="admin"]) {
 /* Settings: a label column beside a panel of rows, one section per area. Controls come from
    components/Fields; the panel is a Surface. */
-.settings-page .set-lead { margin: 0; color: var(--faint); font-size: var(--fs-md); max-width: 62ch; }
-/* The Advanced switch sits at the far right edge. The description takes the rest and wraps first, so the switch drops
-   under it, still at the right, only when there is no room for both. */
-.settings-page .set-leadrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-bottom: 24px; }
-.settings-page .set-leadrow .set-lead { flex: 1 1 320px; }
+/* The Advanced switch sits at the far right, beside the description. */
+.settings-page .set-leadrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-bottom: var(--space-md); }
+.settings-page .set-leadrow .set-lead { flex: 1 1 0; min-inline-size: 0; margin: 0; }
 .settings-page .set-leadrow > :not(.set-lead) { margin-left: auto; }
 
 .settings-page .set-section { display: grid; gap: 32px; padding: 20px 0 28px; }
@@ -99,8 +97,6 @@
 
 /* Phone: the control drops under its text and takes the row. */
 @media (max-width: 860px) {
-  .settings-page .set-lead { font-size: var(--fs-sm); }
-  .settings-page .set-leadrow { margin-bottom: 8px; }
   .settings-page .set-row { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px 16px; }
   .settings-page .set-control { justify-content: flex-start; flex-wrap: wrap; }
   .settings-page .set-control .kow-input { flex: 1 1 140px; width: auto; text-align: left; }

@@ -1,6 +1,7 @@
-import { useId, useState, type FormEvent } from 'react'
-import { AddIcon, Checkbox, CloneIcon, ConfirmDialog, Drawer, Select, TextInput } from '@kow/shared'
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { AddIcon, CloneIcon, ConfirmDialog, Drawer, Select, TextInput } from '@kow/shared'
 import { FormRow } from './FormRow'
+import { FormGroup, FormNotice, ToggleList, ToggleRow } from './ModalForm'
 import { ImportDialog } from './FormatTransfer'
 import { AddCard, SettingsCard } from './SettingsCard'
 import type { CustomFormat, CustomFormatTest } from '../api/client'
@@ -34,8 +35,18 @@ export function FormatModal({ format, clone, onClose, onSaved }: FormatModalProp
   const [problem, setProblem] = useState<Problem>()
   const [deleting, setDeleting] = useState(false)
   const [importing, setImporting] = useState(false)
-  /** The condition step: choosing a type for a new condition, or editing one (`index` is undefined for a new one). */
+  /** The condition view, shown in the dialog in place of the format: choosing a type for a new condition, or editing
+      one (`index` is undefined for a new one). */
   const [step, setStep] = useState<{ kind: 'pick' } | { kind: 'edit'; index?: number; condition: DraftCondition }>()
+  const body = useRef<HTMLDivElement>(null)
+  /** The control that opened the condition view. Focus goes back to it when the view closes. */
+  const opener = useRef<HTMLElement | null>(null)
+
+  const openStep = (next: NonNullable<typeof step>) => {
+    if (!step) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setStep(next)
+  }
+  const closeStep = () => setStep(undefined)
 
   const change = (next: Draft) => { setDraft(next); setProblem(undefined) }
 
@@ -70,6 +81,7 @@ export function FormatModal({ format, clone, onClose, onSaved }: FormatModalProp
 
   const footer = (
     <>
+      {formProblem && <FormNotice tone="negative">{formProblem}</FormNotice>}
       {!format && (
         <button className="btn drawer-foot-start" type="button" onClick={() => setImporting(true)}>Import</button>
       )}
@@ -85,30 +97,98 @@ export function FormatModal({ format, clone, onClose, onSaved }: FormatModalProp
     </>
   )
 
+  // A new view starts at its top, with focus on its first field. Back on the format, focus returns to the opener.
+  const stepKey = step?.kind === 'edit' ? `edit-${step.condition.key}` : step?.kind
+  useEffect(() => {
+    const el = body.current
+    if (!el) return
+    if (stepKey) {
+      el.scrollTop = 0
+      const view = el.querySelector('.format-view')
+      ;(view?.querySelector<HTMLElement>('[data-autofocus]') ?? view?.querySelector<HTMLElement>('button'))?.focus()
+    } else if (opener.current) {
+      const back = opener.current.isConnected ? opener.current : el.querySelector<HTMLElement>('.format-conditions button')
+      back?.focus()
+      opener.current = null
+    }
+  }, [stepKey])
+
+  let view: { title: string; footer?: ReactNode; content: ReactNode } | undefined
+  if (step?.kind === 'pick') {
+    view = {
+      title: 'Add condition',
+      content: <TypePicker onPick={(type) => setStep({ kind: 'edit', condition: newCondition(type) })} />,
+    }
+  } else if (step?.kind === 'edit') {
+    const index = step.index
+    const info = typeInfo(step.condition.type)
+    const conditionFormId = `${formId}-condition`
+    view = {
+      title: index === undefined ? `Add ${info.label.toLowerCase()} condition` : `Edit ${info.label.toLowerCase()} condition`,
+      footer: (
+        <>
+          {index !== undefined && (
+            <button className="btn danger drawer-foot-start" type="button" onClick={() => { change(removeCondition(draft, index)); closeStep() }}>Delete</button>
+          )}
+          <button className="btn" type="button" onClick={closeStep}>Cancel</button>
+          <button className="btn primary" type="submit" form={conditionFormId}>{index === undefined ? 'Add' : 'Save'}</button>
+        </>
+      ),
+      content: (
+        <ConditionEditor
+          key={step.condition.key}
+          formId={conditionFormId}
+          initial={step.condition}
+          onType={(type) => setStep({ ...step, condition: { ...step.condition, type } })}
+          onSave={(condition) => {
+            const conditions = [...draft.conditions]
+            if (index === undefined) conditions.push(condition)
+            else conditions[index] = condition
+            change({ ...draft, conditions })
+            closeStep()
+          }}
+        />
+      ),
+    }
+  }
+
   return (
-    <Drawer title={title} onClose={onClose} variant="modal" footer={footer}>
-      <div className="acq-cols format-cols">
-        <form id={formId} className="edit-form acq-form format-form" onSubmit={submit} aria-label={title}>
+    <Drawer
+      title={view?.title ?? title}
+      onClose={view ? closeStep : onClose}
+      back={view ? { label: 'Back to the format', onBack: closeStep } : undefined}
+      variant="modal"
+      footer={view ? view.footer : footer}
+      bodyRef={body}
+    >
+      {view && <div className="format-view">{view.content}</div>}
+      {/* The format stays mounted under a condition view, so "Try a release" keeps its text. */}
+      <div className="acq-cols format-cols" hidden={!!view}>
+        <form id={formId} className="edit-form acq-form mform format-form" onSubmit={submit} aria-label={title}>
           <div className="acq-col">
-            <FormRow label="Name" htmlFor={nameId} error={nameProblem}>
-              <TextInput
-                id={nameId}
-                value={draft.name}
-                onChange={(e) => change({ ...draft, name: e.target.value })}
-                maxLength={100}
-                autoComplete="off"
-                aria-invalid={nameProblem ? true : undefined}
-                data-autofocus={format ? undefined : ''}
-              />
-            </FormRow>
+            <FormGroup title="General" columns={1}>
+              <FormRow stacked label="Name" htmlFor={nameId} error={nameProblem}>
+                <TextInput
+                  id={nameId}
+                  value={draft.name}
+                  onChange={(e) => change({ ...draft, name: e.target.value })}
+                  maxLength={100}
+                  autoComplete="off"
+                  aria-invalid={nameProblem ? true : undefined}
+                  data-autofocus={format ? undefined : ''}
+                />
+              </FormRow>
+              <ToggleList>
+                <ToggleRow
+                  label="Include custom format when renaming"
+                  hint="The format's name can then go in a file name."
+                  checked={draft.includeInName ?? false}
+                  onChange={(on) => change({ ...draft, includeInName: on })}
+                />
+              </ToggleList>
+            </FormGroup>
 
-            <Checkbox
-              label="Include custom format when renaming"
-              checked={draft.includeInName ?? false}
-              onChange={(e) => change({ ...draft, includeInName: e.target.checked })}
-            />
-
-            <FormRow label="Conditions" id={`${formId}-conditions`} hint={ruleText(draft)} error={listProblem}>
+            <FormGroup title="Conditions" columns={1} lead={ruleText(draft)} error={listProblem}>
               <ul className="format-conditions" aria-label="Conditions">
                 {draft.conditions.map((condition, index) => {
                   const label = `Condition ${index + 1}`
@@ -117,7 +197,7 @@ export function FormatModal({ format, clone, onClose, onSaved }: FormatModalProp
                       key={condition.key}
                       name={conditionTitle(condition)}
                       openLabel={`Edit ${label}`}
-                      onOpen={() => setStep({ kind: 'edit', index, condition })}
+                      onOpen={() => openStep({ kind: 'edit', index, condition })}
                       actions={[{ label: `Clone ${label}`, icon: <CloneIcon />, onPress: () => change(cloneCondition(draft, index)) }]}
                     >
                       <span className="card-chips" title={describe(condition)}>
@@ -129,11 +209,9 @@ export function FormatModal({ format, clone, onClose, onSaved }: FormatModalProp
                     </SettingsCard>
                   )
                 })}
-                {draft.conditions.length < MAX_CONDITIONS && <AddCard label="Add condition" icon={<AddIcon />} onPress={() => setStep({ kind: 'pick' })} />}
+                {draft.conditions.length < MAX_CONDITIONS && <AddCard label="Add condition" icon={<AddIcon />} onPress={() => openStep({ kind: 'pick' })} />}
               </ul>
-            </FormRow>
-
-            {formProblem && <p className="form-error" role="alert">{formProblem}</p>}
+            </FormGroup>
           </div>
         </form>
 
@@ -144,30 +222,6 @@ export function FormatModal({ format, clone, onClose, onSaved }: FormatModalProp
         <ImportDialog
           onClose={() => setImporting(false)}
           onImport={(imported) => { setImporting(false); change(imported) }}
-        />
-      )}
-
-      {step?.kind === 'pick' && (
-        <TypePicker
-          onClose={() => setStep(undefined)}
-          onPick={(type) => setStep({ kind: 'edit', condition: newCondition(type) })}
-        />
-      )}
-
-      {step?.kind === 'edit' && (
-        <ConditionEditor
-          key={step.condition.key}
-          initial={step.condition}
-          isNew={step.index === undefined}
-          onClose={() => setStep(undefined)}
-          onSave={(condition) => {
-            const conditions = [...draft.conditions]
-            if (step.index === undefined) conditions.push(condition)
-            else conditions[step.index] = condition
-            change({ ...draft, conditions })
-            setStep(undefined)
-          }}
-          onDelete={step.index === undefined ? undefined : () => { change(removeCondition(draft, step.index!)); setStep(undefined) }}
         />
       )}
 
@@ -189,9 +243,9 @@ export function FormatModal({ format, clone, onClose, onSaved }: FormatModalProp
 }
 
 /** The list of condition types; picking one starts a new condition of that type. */
-function TypePicker({ onPick, onClose }: { onPick: (type: DraftCondition['type']) => void; onClose: () => void }) {
+function TypePicker({ onPick }: { onPick: (type: DraftCondition['type']) => void }) {
   return (
-    <Drawer title="Add condition" onClose={onClose}>
+    <>
       <p className="drawer-note">What should the condition look at?</p>
       <ul className="format-types" aria-label="Condition types">
         {TYPES.map((t) => (
@@ -200,33 +254,31 @@ function TypePicker({ onPick, onClose }: { onPick: (type: DraftCondition['type']
           </li>
         ))}
       </ul>
-    </Drawer>
+    </>
   )
 }
 
 interface ConditionEditorProps {
+  /** The form's id: the dialog's footer holds its submit button. */
+  formId: string
   initial: DraftCondition
-  isNew: boolean
+  /** Called when the type changes, so the dialog's title can name it. */
+  onType: (type: DraftCondition['type']) => void
   onSave: (condition: DraftCondition) => void
-  onDelete?: () => void
-  onClose: () => void
 }
 
-/** One condition in its own dialog: its type, its value (the entry depends on the type), and the two switches. It
-    changes the format only on Save. */
-function ConditionEditor({ initial, isNew, onSave, onDelete, onClose }: ConditionEditorProps) {
+/** One condition, as a view in the format dialog: its type, its value (the entry depends on the type), and the two
+    switches. It changes the format only on Save. */
+function ConditionEditor({ formId, initial, onType, onSave }: ConditionEditorProps) {
   const [condition, setCondition] = useState(initial)
   const [problem, setProblem] = useState<string>()
   const info = typeInfo(condition.type)
   const id = useId()
-  const formId = useId()
   const holder = (c: DraftCondition): Draft => ({ name: 'x', conditions: [c] })
   const patch = (next: Partial<Omit<DraftCondition, 'key' | 'type'>>) => { setCondition(updateCondition(holder(condition), 0, next).conditions[0]!); setProblem(undefined) }
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    // This dialog is a child of the format form in the React tree: its submit must not reach it.
-    event.stopPropagation()
     const found = problemWith(holder(condition))
     if (found) return setProblem(found.text)
     onSave(condition)
@@ -249,72 +301,58 @@ function ConditionEditor({ initial, isNew, onSave, onDelete, onClose }: Conditio
   )
 
   return (
-    <Drawer
-      title={isNew ? `Add ${info.label.toLowerCase()} condition` : `Edit ${info.label.toLowerCase()} condition`}
-      onClose={onClose}
-      footer={
-        <>
-          {onDelete && <button className="btn danger drawer-foot-start" type="button" onClick={onDelete}>Delete</button>}
-          <button className="btn" type="button" onClick={onClose}>Cancel</button>
-          <button className="btn primary" type="submit" form={formId}>{isNew ? 'Add' : 'Save'}</button>
-        </>
-      }
-    >
-      <form id={formId} className="edit-form acq-form format-condition-form" onSubmit={submit} aria-label="Condition">
-        <FormRow label="Name" htmlFor={`${id}-name`} id={`${id}-name-label`} hint="Optional. Shown on the condition's card. It does not change which releases match.">
-          <TextInput
-            id={`${id}-name`}
-            autoComplete="off"
-            maxLength={MAX_CONDITION_NAME}
-            placeholder={conditionValue(condition) || info.label}
-            value={condition.name}
-            onChange={(e) => patch({ name: e.target.value })}
-          />
+    <form id={formId} className="edit-form acq-form mform format-condition-form" onSubmit={submit} aria-label="Condition">
+      <FormRow stacked label="Name" htmlFor={`${id}-name`} id={`${id}-name-label`} hint="Optional. Shown on the condition's card. It does not change which releases match.">
+        <TextInput
+          id={`${id}-name`}
+          autoComplete="off"
+          maxLength={MAX_CONDITION_NAME}
+          placeholder={conditionValue(condition) || info.label}
+          value={condition.name}
+          onChange={(e) => patch({ name: e.target.value })}
+        />
+      </FormRow>
+      <FormRow stacked label="Type" id={`${id}-type`}>
+        <Select
+          field
+          name="Condition type"
+          value={info.label}
+          items={TYPES.map((t) => ({ label: t.label, checked: t.type === condition.type, onSelect: () => { setCondition(setType(holder(condition), 0, t.type).conditions[0]!); setProblem(undefined); onType(t.type) } }))}
+        />
+      </FormRow>
+      {info.entry === 'range' ? (
+        <FormRow stacked label={info.field} id={`${id}-range`} error={problem}>
+          <div className="format-range">{bound('min', 'From')}{bound('max', 'To')}</div>
         </FormRow>
-        <FormRow label="Type" id={`${id}-type`}>
-          <Select
-            field
-            name="Condition type"
-            value={info.label}
-            items={TYPES.map((t) => ({ label: t.label, checked: t.type === condition.type, onSelect: () => { setCondition(setType(holder(condition), 0, t.type).conditions[0]!); setProblem(undefined) } }))}
-          />
+      ) : (
+        <FormRow stacked label={info.field} htmlFor={info.entry === 'choice' ? undefined : `${id}-value`} id={`${id}-value-label`} error={problem}>
+          {info.entry === 'choice' ? (
+            <Select
+              field
+              name={info.field}
+              value={info.choices?.find((c) => c.value === condition.value)?.label ?? condition.value}
+              items={(info.choices ?? []).map((c) => ({ label: c.label, checked: c.value === condition.value, onSelect: () => patch({ value: c.value }) }))}
+            />
+          ) : (
+            <TextInput
+              id={`${id}-value`}
+              inputMode={info.entry === 'number' ? 'numeric' : undefined}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={info.placeholder}
+              value={condition.value}
+              aria-invalid={problem ? true : undefined}
+              data-autofocus=""
+              onChange={(e) => patch({ value: e.target.value })}
+            />
+          )}
         </FormRow>
-        {info.entry === 'range' ? (
-          <FormRow label={info.field} id={`${id}-range`} error={problem}>
-            <div className="format-range">{bound('min', 'From')}{bound('max', 'To')}</div>
-          </FormRow>
-        ) : (
-          <FormRow label={info.field} htmlFor={info.entry === 'choice' ? undefined : `${id}-value`} id={`${id}-value-label`} error={problem}>
-            {info.entry === 'choice' ? (
-              <Select
-                field
-                name={info.field}
-                value={info.choices?.find((c) => c.value === condition.value)?.label ?? condition.value}
-                items={(info.choices ?? []).map((c) => ({ label: c.label, checked: c.value === condition.value, onSelect: () => patch({ value: c.value }) }))}
-              />
-            ) : (
-              <TextInput
-                id={`${id}-value`}
-                inputMode={info.entry === 'number' ? 'numeric' : undefined}
-                autoComplete="off"
-                spellCheck={false}
-                placeholder={info.placeholder}
-                value={condition.value}
-                aria-invalid={problem ? true : undefined}
-                data-autofocus=""
-                onChange={(e) => patch({ value: e.target.value })}
-              />
-            )}
-          </FormRow>
-        )}
-        <FormRow label="Required" id={`${id}-required`} hint="If off, a release can match another condition of the same type instead.">
-          <Checkbox label="A release must match this condition" checked={condition.required} onChange={(e) => patch({ required: e.target.checked })} />
-        </FormRow>
-        <FormRow label="Negated" id={`${id}-negated`} hint="Turns the condition around: a release that matches the value fails it.">
-          <Checkbox label="Match when the release does not match" checked={condition.negate} onChange={(e) => patch({ negate: e.target.checked })} />
-        </FormRow>
-      </form>
-    </Drawer>
+      )}
+      <ToggleList>
+        <ToggleRow label="Required" hint="A release must match this condition. If off, a release can match another condition of the same type instead." checked={condition.required} onChange={(on) => patch({ required: on })} />
+        <ToggleRow label="Negated" hint="Turns the condition around: a release that matches the value fails it." checked={condition.negate} onChange={(on) => patch({ negate: on })} />
+      </ToggleList>
+    </form>
   )
 }
 

@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react'
 import {
   JobsIcon,
-  BlocklistIcon, CardsIcon, DownloadIcon, HistoryIcon, LibrariesIcon, RequestsIcon, SettingsIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, ServerIcon, type IconProps, type NavIconName,
+  BlocklistIcon, CardsIcon, DownloadIcon, HistoryIcon, LibrariesIcon, RequestsIcon, SettingsIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, SearchIcon, ServerIcon, type IconProps, type NavIconName,
 } from '@kow/shared'
 
 export const JOBS_PATH = '/jobs'
@@ -64,20 +64,19 @@ export const isMorePath = (pathname: string, primary: ReadonlySet<string>) =>
 export const LIBRARY_PATH = '/library'
 export const LIBRARY_SETTINGS = '/library/settings'
 
-/** The pages that keep their settings behind a Settings button, as Library does. */
+/** The pages that keep their settings behind a Settings button, as Library does. Releases and Download have pages of
+    their own instead; they get a settings view when they have settings. */
 export const REQUESTS_PATH = '/requests'
 export const REQUESTS_SETTINGS = '/requests/settings'
 export const RELEASES_PATH = '/releases'
-export const RELEASES_SETTINGS = '/releases/settings'
 export const DOWNLOAD_PATH = '/download'
-export const DOWNLOAD_SETTINGS = '/download/settings'
 
 /** A tab of a page's settings view, or one of a page's other pages: a route under the page, with its icon in the side
     rail. */
 export interface SettingsTab { id: string; label: string; icon?: ComponentType<IconProps> }
 
-/** The Releases settings tabs (`/releases/settings/<id>`). */
-export const RELEASE_TABS: SettingsTab[] = [
+/** The Releases page's other pages (`/releases/<id>`): the rules that pick a release. The page itself is the search. */
+export const RELEASE_VIEWS: SettingsTab[] = [
   { id: 'profiles', label: 'Profiles', icon: LayersIcon },
   { id: 'formats', label: 'Formats', icon: RosetteIcon },
   { id: 'sizes', label: 'Sizes', icon: RulerIcon },
@@ -88,16 +87,13 @@ export const REQUEST_VIEWS: SettingsTab[] = [
   { id: 'all', label: 'All', icon: CardsIcon },
 ]
 
-/** The Download page's other pages (`/download/<id>`); the page itself is the queue. */
+/** The Download page's other pages (`/download/<id>`), in side rail order, under one tab strip. The page itself is
+    the queue. */
 export const DOWNLOAD_VIEWS: SettingsTab[] = [
   { id: 'history', label: 'History', icon: HistoryIcon },
   { id: 'blocklist', label: 'Blocklist', icon: BlocklistIcon },
-]
-
-/** The Download settings tabs (`/download/settings/<id>`). */
-export const DOWNLOAD_TABS: SettingsTab[] = [
   { id: 'indexers', label: 'Indexers', icon: RadarIcon },
-  { id: 'clients', label: 'Download clients', icon: ServerIcon },
+  { id: 'clients', label: 'Download Clients', icon: ServerIcon },
 ]
 
 /** A page of a section, for the phone: its name, icon and route. `settings` marks the section's settings view, which a
@@ -114,10 +110,12 @@ export const SECTION_PAGES: Record<string, SubPage[]> = {
     ...REQUEST_VIEWS.map((v) => ({ label: v.label, icon: v.icon ?? CardsIcon, to: `${REQUESTS_PATH}/${v.id}` })),
     { label: 'Requests settings', icon: SettingsIcon, to: REQUESTS_SETTINGS, settings: true },
   ],
-  [RELEASES_PATH]: [{ label: 'Releases settings', icon: SettingsIcon, to: RELEASES_SETTINGS, settings: true }],
+  [RELEASES_PATH]: [
+    { label: 'Search', icon: SearchIcon, to: RELEASES_PATH },
+    ...RELEASE_VIEWS.map((v) => ({ label: v.label, icon: v.icon ?? LayersIcon, to: `${RELEASES_PATH}/${v.id}` })),
+  ],
   [DOWNLOAD_PATH]: [
     { label: 'Queue', icon: DownloadIcon, to: DOWNLOAD_PATH },
     ...DOWNLOAD_VIEWS.map((v) => ({ label: v.label, icon: v.icon ?? HistoryIcon, to: `${DOWNLOAD_PATH}/${v.id}` })),
-    { label: 'Download settings', icon: SettingsIcon, to: DOWNLOAD_SETTINGS, settings: true },
   ],
 }

@@ -157,20 +157,26 @@ export const useSetLibraryProfile = () =>
   useSaving(({ library, profile }: { library: string; profile: string | null }) => setLibraryProfile(library, profile), [keys.libraryProfiles])
 export const useCancelRequest = () => useSaving(cancelRequest, [keys.requests])
 
-/** The client kinds, in the order the form lists them, with what each needs. */
-export const CLIENT_KINDS: { value: ClientKind; label: string; protocol: 'usenet' | 'torrent'; port?: number; folders?: boolean; builtin?: boolean; user?: boolean; secret: string }[] = [
-  { value: 'sabnzbd', label: 'SABnzbd', protocol: 'usenet', port: 8080, secret: 'API key' },
-  { value: 'nzbget', label: 'NZBGet', protocol: 'usenet', port: 6789, user: true, secret: 'Password' },
-  { value: 'qbittorrent', label: 'qBittorrent', protocol: 'torrent', port: 8080, user: true, secret: 'Password' },
-  { value: 'transmission', label: 'Transmission', protocol: 'torrent', port: 9091, user: true, secret: 'Password' },
-  { value: 'deluge', label: 'Deluge', protocol: 'torrent', port: 8112, secret: 'Password' },
+/** The client kinds, in the order the form lists them, with what each needs. `url` is the program's website. */
+export const CLIENT_KINDS: { value: ClientKind; label: string; protocol: 'usenet' | 'torrent'; url?: string; port?: number; folders?: boolean; builtin?: boolean; user?: boolean; secret: string }[] = [
+  { value: 'sabnzbd', label: 'SABnzbd', protocol: 'usenet', url: 'https://sabnzbd.org', port: 8080, secret: 'API key' },
+  { value: 'nzbget', label: 'NZBGet', protocol: 'usenet', url: 'https://nzbget.com', port: 6789, user: true, secret: 'Password' },
+  { value: 'qbittorrent', label: 'qBittorrent', protocol: 'torrent', url: 'https://www.qbittorrent.org', port: 8080, user: true, secret: 'Password' },
+  { value: 'transmission', label: 'Transmission', protocol: 'torrent', url: 'https://transmissionbt.com', port: 9091, user: true, secret: 'Password' },
+  { value: 'deluge', label: 'Deluge', protocol: 'torrent', url: 'https://deluge-torrent.org', port: 8112, secret: 'Password' },
   { value: 'usenet_blackhole', label: 'Usenet blackhole', protocol: 'usenet', folders: true, secret: '' },
   { value: 'torrent_blackhole', label: 'Torrent blackhole', protocol: 'torrent', folders: true, secret: '' },
-  { value: 'torrent', label: 'kownip torrent engine', protocol: 'torrent', builtin: true, secret: '' },
-  { value: 'usenet', label: 'kownip Usenet engine', protocol: 'usenet', port: 563, builtin: true, user: true, secret: 'Provider password' },
+  { value: 'torrent', label: 'Torrent Engine', protocol: 'torrent', builtin: true, secret: '' },
+  { value: 'usenet', label: 'Usenet Engine', protocol: 'usenet', port: 563, builtin: true, user: true, secret: 'Provider password' },
 ]
 
 export const kindInfo = (kind: string) => CLIENT_KINDS.find((k) => k.value === kind) ?? CLIENT_KINDS[0]!
+
+export function clientEngineName(kind: ClientKind, onDemand: boolean) {
+  const info = kindInfo(kind)
+  if (!onDemand || !info.builtin) return info.label
+  return info.protocol === 'torrent' ? 'Torrent DAV' : 'Usenet DAV'
+}
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 const at = (iso: string) => {
