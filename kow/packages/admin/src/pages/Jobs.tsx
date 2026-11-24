@@ -32,6 +32,8 @@ import {
 import { hms } from './librariesModel'
 import './pages.css'
 import './Libraries.css'
+import { SettingsToggle } from '../components/SettingsToggle'
+import { JOBS_PATH, JOBS_SETTINGS } from '../components/navItems'
 import './Jobs.css'
 
 const TABLE_STORE = localStorageTablePrefs('kow.jobs.table')
@@ -218,6 +220,7 @@ export function Jobs() {
     <div className="list-page page-head">
       <div className="title-row">
         <h1>Jobs</h1>
+        <SettingsToggle open={false} page={JOBS_PATH} settings={JOBS_SETTINGS} title="Jobs settings" />
       </div>
 
       <div className="jobs-top">

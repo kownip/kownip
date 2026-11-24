@@ -77,12 +77,12 @@ test('shows the job details with the library link and job id', async () => {
   renderJob('/jobs/j-run')
 
   expect(await screen.findByRole('heading', { name: 'Scan · Films', level: 1 })).toBeInTheDocument()
-  const details = screen.getByRole('region', { name: 'Details' })
-  expect(within(details).getByText('Running')).toBeInTheDocument()
+  const details = screen.getByRole('heading', { name: 'Job details', level: 2 }).closest('section')!
+  expect(screen.getByText('Running')).toBeInTheDocument()
   expect(within(details).getByText('Scan')).toBeInTheDocument()
   expect(within(details).getByRole('link', { name: 'Films' })).toHaveAttribute('href', '/library/a')
   expect(within(details).getByText('/media/a')).toBeInTheDocument()
-  expect(within(details).getByText('j-run')).toBeInTheDocument()
+  expect(within(details).getByText('j-run')).toBeVisible()
 })
 
 test.each([
@@ -95,18 +95,24 @@ test.each([
   })
   renderJob('/jobs/j-scan')
 
-  const details = await screen.findByRole('region', { name: 'Details' })
+  const details = (await screen.findByRole('heading', { name: 'Job details', level: 2 })).closest('section')!
   expect(await within(details).findByText(expected, { selector: 'dd' })).toBeInTheDocument()
 })
 
-test('a running job shows its progress and its log', async () => {
+test('a running job shows its current phase and opens on the live log', async () => {
   serve('j-run', runningJob, { items: [{ seq: 1, time: ago(2), level: 'info', message: 'probe started' }], next: 1, dropped: 0 })
   renderJob('/jobs/j-run')
 
   expect(await screen.findByRole('region', { name: 'Progress' })).toBeInTheDocument()
-  expect(screen.getByRole('progressbar')).toBeInTheDocument()
+  expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40')
+  expect(screen.getByText('Probing · 4 of 10 done')).toBeInTheDocument()
+  expect(screen.getByRole('region', { name: 'Live task log' })).toHaveTextContent('All tasks in this job')
+  expect(screen.queryByRole('region', { name: 'Job log' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'View job log' }))
   const log = await screen.findByRole('list', { name: 'Job log' })
   expect(within(log).getByText('probe started')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'View live log' }))
+  expect(screen.getByRole('region', { name: 'Live task log' })).toBeInTheDocument()
 })
 
 test('an active job shows a failed attempt waiting for backoff separately from failed tasks', async () => {
@@ -145,18 +151,23 @@ test('a running job lists only its own running tasks and points the live log at 
   expect(within(panel).getByRole('link', { name: 'Details for probe film-a' })).toHaveAttribute('href', '/admin/tasks/t-mine')
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/v1/admin/queue/logs/stream?job=j-run')).toBe(true))
 
-  fireEvent.click(within(panel).getByRole('button', { name: 'Log for probe film-a' }))
+  fireEvent.click(within(panel).getByRole('button', { name: 'Task log for probe film-a' }))
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/v1/admin/queue/logs/stream?task=t-mine')).toBe(true))
-  fireEvent.click(screen.getByRole('button', { name: 'Show every task of this job' }))
-  expect(screen.queryByRole('button', { name: 'Show every task of this job' })).toBeNull()
+  const log = screen.getByRole('region', { name: 'Live task log' })
+  expect(log).toHaveTextContent('probe · film-a')
+  fireEvent.click(within(log).getByRole('button', { name: 'Show job task logs' }))
+  expect(screen.getByRole('region', { name: 'Live task log' })).toHaveTextContent('All tasks in this job')
 })
 
 test('a finished job has no running-now panel and does not ask for the queue', async () => {
   const fetchMock = serve('j-scan', scanJob)
   renderJob('/jobs/j-scan')
 
-  await screen.findByRole('region', { name: 'Details' })
+  expect(await screen.findByRole('region', { name: 'Job log' })).toBeInTheDocument()
+  const details = screen.getByRole('heading', { name: 'Job details', level: 2 }).closest('section')!
+  expect(within(details).getByText('j-scan')).toBeVisible()
   expect(screen.queryByRole('region', { name: 'Running now' })).toBeNull()
+  expect(screen.queryByRole('region', { name: 'Live task log' })).toBeNull()
   expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith('/api/v1/admin/queue'))).toBe(false)
 })
 
@@ -166,7 +177,7 @@ test('a finished scan shows its figures and failed files', async () => {
 
   const result = await screen.findByRole('region', { name: 'Result' })
   expect(within(result).getByText('Found')).toBeInTheDocument()
-  expect(within(result).getByText('8')).toBeInTheDocument()
+  expect(within(result).getByText('Found').parentElement).toHaveTextContent('8')
   expect(within(result).getByText('Added')).toBeInTheDocument()
   const failed = screen.getByRole('region', { name: 'Failed files' })
   expect(within(failed).getByText('/media/a/broken.mkv')).toBeInTheDocument()
@@ -248,8 +259,7 @@ test('a job moss reports as completed presents as Succeeded', async () => {
   renderJob('/jobs/j-done')
 
   expect(await screen.findByRole('heading', { name: 'Scan · Films', level: 1 })).toBeInTheDocument()
-  const details = screen.getByRole('region', { name: 'Details' })
-  expect(within(details).getByText('Succeeded')).toBeInTheDocument()
+  expect(screen.getByText('Succeeded')).toBeInTheDocument()
 })
 
 test('a failed load keeps the Job title and does not also say it is loading', async () => {

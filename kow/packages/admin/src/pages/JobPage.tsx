@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 import { AppLink, Link, libraryPath } from '../router'
-import { ApiError, BackIcon, ErrorPanel, useNow, useServerInfo } from '@kow/shared'
+import { ApiError, BackIcon, ErrorPanel, Surface, useNow, useServerInfo } from '@kow/shared'
 import { JobReportActions } from '../components/JobReportActions'
 import { isActiveState, useCancelJob, useJob, useJobLogs, useJobTasks, useLibraries, usePromoteJob, useQueue, useRetryTask } from '../api/hooks'
 import { PageSection } from '../components/PageSection'
 import { LiveLogPanel } from '../components/LiveLog'
-import { RunningTaskList } from '../components/RunningTasks'
+import { RunningTaskList, type RunningTask } from '../components/RunningTasks'
 import type { LogTarget } from '../api/logStream'
 import { Dash, JobPill } from './LibraryStatus'
 import { Progress } from '../components/JobProgress'
@@ -161,7 +161,35 @@ function ServerName() {
   return data?.name || 'kownip'
 }
 
-/** One job, on its own page: the details, its progress or result, and its log. */
+function JobResult({ result }: { result: JobRow['job']['result'] }) {
+  if (!result) return <p className="drawer-note">This job reported no result.</p>
+  if (isScanResult(result)) {
+    return (
+      <div className="stats">
+        <Stat label="Found" value={result.found} />
+        <Stat label="Added" value={result.added} />
+        <Stat label="Updated" value={result.updated} />
+        <Stat label="Unchanged" value={result.unchanged} />
+        <Stat label="Restored" value={result.restored} />
+        <Stat label="Removed" value={result.removed} />
+        <Stat label="Purged" value={result.purged} />
+        <Stat label="Failed" value={result.failed.length} />
+      </div>
+    )
+  }
+  if (isMetadataResult(result)) {
+    return (
+      <div className="stats">
+        <Stat label="Matched" value={result.matched} />
+        <Stat label="Unmatched" value={result.unmatched} />
+        <Stat label="Skipped" value={result.skipped} />
+        <Stat label="Failed" value={result.failed} />
+      </div>
+    )
+  }
+  return <Dash />
+}
+
 export function JobPage() {
   const { id } = useParams()
   const now = useNow(1000)
@@ -169,30 +197,65 @@ export function JobPage() {
   const libsQ = useLibraries()
   const cancel = useCancelJob()
   const promote = usePromoteJob()
-  const [taskLog, setTaskLog] = useState<string>()
+  const [taskLog, setTaskLog] = useState<RunningTask>()
+  const [storedLog, setStoredLog] = useState(false)
+  const logPanel = useRef<HTMLDivElement>(null)
 
   const job = jobQ.data
   const running = job?.state === 'running'
   const active = isActiveState(job?.state)
   const queue = useQueue(active)
   const runningTasks = queue.data?.running_tasks.filter((task) => task.job_id === job?.id) ?? []
-  const logTarget: LogTarget = taskLog ? { type: 'task', id: taskLog } : { type: 'job-live', id: id ?? '' }
+  const logTarget: LogTarget = taskLog ? { type: 'task', id: taskLog.id } : { type: 'job-live', id: id ?? '' }
+  const showStoredLog = !active || storedLog
   const library = job && libsQ.data?.items.find((lib) => lib.id === job.key)
   const row: JobRow | undefined = job ? { job, library } : undefined
 
   const notFound = jobQ.isError && jobQ.error instanceof ApiError && jobQ.error.status === 404
   const failed = jobQ.isError && !notFound
   const loading = jobQ.isPending
-
   const title = notFound ? 'Job not found' : row ? jobTitle(row) : 'Job'
 
+  function openTaskLog(task: RunningTask) {
+    setTaskLog(task)
+    setStoredLog(false)
+    if (window.matchMedia?.('(max-width: 860px)').matches) {
+      logPanel.current?.scrollIntoView?.({ block: 'start' })
+    }
+  }
+
   return (
-    <div className="list-page job-page">
+    <div className="list-page job-page job-detail">
       <div className="title-row">
         <div className="title-stack">
           <Link className="crumb" to="/jobs"><BackIcon />Jobs</Link>
-          <h1>{title}</h1>
+          <div className="job-heading">
+            <h1>{title}</h1>
+            {job && <JobPill job={job} />}
+          </div>
+          {job && (
+            <p className="job-duration">
+              {job.finished_at
+                ? `Took ${duration(jobStart(job), job.finished_at)}`
+                : `${formatElapsed(elapsedSeconds(job, now))} ${job.started_at ? 'elapsed' : 'in queue'}`}
+            </p>
+          )}
         </div>
+        {job && (
+          <div className="job-heading-actions">
+            {job.state === 'queued' && job.priority !== 'requested' && (
+              <button type="button" className="btn" disabled={promote.isPending} onClick={() => promote.mutate(job.id)}>
+                {promote.isPending ? 'Moving…' : 'Run now'}
+              </button>
+            )}
+            {running && (
+              <button type="button" className="btn" disabled={cancel.isPending} onClick={() => cancel.mutate(job.id)}>
+                {cancel.isPending ? 'Canceling…' : 'Cancel job'}
+              </button>
+            )}
+            <JobReportActions jobId={job.id} />
+          </div>
+        )}
       </div>
 
       {failed && <ErrorPanel error={jobQ.error} title="Couldn't load this job" onRetry={() => void jobQ.refetch()} />}
@@ -206,43 +269,48 @@ export function JobPage() {
         <p className="drawer-note" role="status">Loading…</p>
       ) : !job ? null : (
         <div className="job-body">
-          <PageSection title="Details">
-            <dl className="facts">
-              <div><dt>State</dt><dd><JobPill job={job} /></dd></div>
-              <div><dt>Kind</dt><dd>{KIND_WORD[job.kind]}</dd></div>
-              <div><dt>Priority</dt><dd>{PRIORITY_LABEL[job.priority] ?? job.priority}</dd></div>
-              <div>
-                <dt>Created by</dt>
-                <dd className={job.created_by ? 'mono' : undefined}>{job.created_by ?? <ServerName />}</dd>
+          <div className="job-overview">
+            <Surface as="section" className="job-summary" aria-label={active ? 'Progress' : 'Result'}>
+              <h2>{active ? 'Progress' : 'Result'}</h2>
+              {active ? (
+                job.progress ? (
+                  <Progress job={job} library={library?.name ?? 'Library'} showPhase />
+                ) : (
+                  <p className="drawer-note">
+                    {job.state === 'paused' ? 'This job is paused.' : running ? 'No progress reported yet.' : 'Waiting to start.'}
+                  </p>
+                )
+              ) : <JobResult result={job.result} />}
+              <div className="stats job-task-stats" role="group" aria-label="Task counts">
+                <Stat label="Total tasks" value={job.tasks.total} />
+                <Stat label="Done" value={job.tasks.done} />
+                <Stat label="Failed" value={job.tasks.failed} />
+                <Stat label="Left" value={Math.max(0, job.tasks.total - job.tasks.done - job.tasks.failed)} />
               </div>
-              <div><dt>Created</dt><dd>{when(job.created_at, now)}</dd></div>
-              <div>
-                <dt>Library</dt>
-                <dd>{library ? <AppLink to={libraryPath(library.id)}>{library.name}</AppLink> : job.kind === 'reindex' ? 'All libraries' : jobTarget(job, undefined)}</dd>
-              </div>
-              {library && <div><dt>Root path</dt><dd className="mono">{library.root_path}</dd></div>}
-              <div><dt>{job.started_at ? 'Started' : 'Queued'}</dt><dd>{when(jobStart(job), now)}</dd></div>
-              {job.finished_at && <div><dt>Finished</dt><dd>{when(job.finished_at, now)}</dd></div>}
-              <div>
-                <dt>{running ? 'Elapsed' : 'Took'}</dt>
-                <dd>{job.finished_at ? duration(jobStart(job), job.finished_at) : formatElapsed(elapsedSeconds(job, now))}</dd>
-              </div>
-              <div><dt>Job id</dt><dd className="mono">{job.id}</dd></div>
-            </dl>
-            {job.error && <p className="form-error" role="alert">{job.error}</p>}
-            {job.state === 'queued' && job.priority !== 'requested' && (
-              <button type="button" className="btn job-cancel" disabled={promote.isPending} onClick={() => promote.mutate(job.id)}>
-                {promote.isPending ? 'Moving…' : 'Run now'}
-              </button>
-            )}
-            {running && (
-              <button type="button" className="btn job-cancel" disabled={cancel.isPending} onClick={() => cancel.mutate(job.id)}>
-                {cancel.isPending ? 'Canceling…' : 'Cancel job'}
-              </button>
-            )}
-            <JobReportActions jobId={job.id} />
-          </PageSection>
+            </Surface>
+            <Surface as="section" className="job-facts">
+              <h2>Job details</h2>
+              <dl className="facts">
+                <div><dt>Kind</dt><dd>{KIND_WORD[job.kind]}</dd></div>
+                <div><dt>Priority</dt><dd>{PRIORITY_LABEL[job.priority] ?? job.priority}</dd></div>
+                <div>
+                  <dt>Created by</dt>
+                  <dd className={job.created_by ? 'mono' : undefined}>{job.created_by ?? <ServerName />}</dd>
+                </div>
+                <div><dt>Created</dt><dd>{when(job.created_at, now)}</dd></div>
+                <div>
+                  <dt>Library</dt>
+                  <dd>{library ? <AppLink to={libraryPath(library.id)}>{library.name}</AppLink> : job.kind === 'reindex' ? 'All libraries' : jobTarget(job, undefined)}</dd>
+                </div>
+                {library && <div><dt>Root path</dt><dd className="mono">{library.root_path}</dd></div>}
+                <div><dt>{job.started_at ? 'Started' : 'Queued'}</dt><dd>{when(jobStart(job), now)}</dd></div>
+                {job.finished_at && <div><dt>Finished</dt><dd>{when(job.finished_at, now)}</dd></div>}
+                <div><dt>Job id</dt><dd className="mono">{job.id}</dd></div>
+              </dl>
+            </Surface>
+          </div>
 
+          {job.error && <p className="form-error" role="alert">{job.error}</p>}
           {job.warnings && job.warnings.length > 0 && (
             <PageSection title="Warnings">
               <ul className="failed-list">
@@ -253,75 +321,14 @@ export function JobPage() {
             </PageSection>
           )}
 
-          {active && (
-            <PageSection title="Running now">
-              {queue.isPending ? (
-                <p className="drawer-note" role="status">Checking what is running…</p>
-              ) : queue.isError && !queue.data ? (
-                <p className="drawer-note" role="alert">Couldn't load the running tasks.</p>
-              ) : runningTasks.length === 0 ? (
-                <p className="drawer-note">
-                  {job.state === 'queued' ? 'Waiting for a free worker.' : 'No task of this job is running at this moment.'}
-                  {' '}<Link to="/queue">See the whole queue</Link>
-                </p>
-              ) : (
-                <RunningTaskList tasks={runningTasks} selectedId={taskLog} onLog={(task) => setTaskLog(task.id)} />
-              )}
-            </PageSection>
-          )}
-
-          <PageSection title="Tasks">
-            <div className="stats">
-              <Stat label="Total" value={job.tasks.total} />
-              <Stat label="Done" value={job.tasks.done} />
-              <Stat label="Failed" value={job.tasks.failed} />
-              <Stat label="Left" value={Math.max(0, job.tasks.total - job.tasks.done - job.tasks.failed)} />
-            </div>
-          </PageSection>
-
           {job.tasks.failed > 0 && (
             <PageSection title="Failed tasks">
               <FailedTasks jobId={job.id} count={job.tasks.failed} active={active} />
             </PageSection>
           )}
-
           {active && <RetryingTasks jobId={job.id} active={active} />}
 
-          {running && (
-            <PageSection title="Progress">
-              {job.progress
-                ? <Progress job={job} library={library?.name ?? 'Library'} />
-                : <p className="drawer-note">No progress reported yet. kownip reports it as the job runs.</p>}
-            </PageSection>
-          )}
-
-          <PageSection title="Result">
-            {!job.result ? (
-              <p className="drawer-note">
-                {running ? 'No result yet. kownip reports it when the job ends.' : 'This job reported no result.'}
-              </p>
-            ) : isScanResult(job.result) ? (
-              <div className="stats">
-                <Stat label="Found" value={job.result.found} />
-                <Stat label="Added" value={job.result.added} />
-                <Stat label="Updated" value={job.result.updated} />
-                <Stat label="Unchanged" value={job.result.unchanged} />
-                <Stat label="Restored" value={job.result.restored} />
-                <Stat label="Removed" value={job.result.removed} />
-                <Stat label="Purged" value={job.result.purged} />
-                <Stat label="Failed" value={job.result.failed.length} />
-              </div>
-            ) : isMetadataResult(job.result) ? (
-              <div className="stats">
-                <Stat label="Matched" value={job.result.matched} />
-                <Stat label="Unmatched" value={job.result.unmatched} />
-                <Stat label="Skipped" value={job.result.skipped} />
-                <Stat label="Failed" value={job.result.failed} />
-              </div>
-            ) : (
-              <Dash />
-            )}
-          </PageSection>
+          {active && job.result && <PageSection title="Result"><JobResult result={job.result} /></PageSection>}
 
           {job.result && isScanResult(job.result) && job.result.failed.length > 0 && (
             <PageSection title="Failed files">
@@ -346,16 +353,54 @@ export function JobPage() {
             </PageSection>
           )}
 
-          <PageSection title="Log">
-            <Log jobId={job.id} running={active} />
-          </PageSection>
-
           {active && (
-            <>
-              {taskLog && <button type="button" className="btn live-open" onClick={() => setTaskLog(undefined)}>Show every task of this job</button>}
-              <LiveLogPanel flat key={`${job.id}:${taskLog ?? ''}`} title="Live task log" target={logTarget} />
-            </>
+            <PageSection title="Running now">
+              {queue.isPending ? (
+                <p className="drawer-note" role="status">Checking what is running…</p>
+              ) : queue.isError && !queue.data ? (
+                <p className="drawer-note" role="alert">Couldn't load the running tasks.</p>
+              ) : runningTasks.length === 0 ? (
+                <p className="drawer-note">
+                  {job.state === 'queued' ? 'Waiting for a free worker.' : 'No task of this job is running at this moment.'}
+                  {' '}<Link to="/queue">See the whole queue</Link>
+                </p>
+              ) : (
+                <RunningTaskList tasks={runningTasks} selectedId={showStoredLog ? undefined : taskLog?.id} onLog={openTaskLog} />
+              )}
+            </PageSection>
           )}
+
+          <div ref={logPanel} className="job-detail-log" data-material="panel">
+            {active && (
+              <button
+                type="button"
+                className="btn job-log-switch"
+                onClick={() => {
+                  if (showStoredLog) setTaskLog(undefined)
+                  setStoredLog(!showStoredLog)
+                }}
+              >
+                {showStoredLog ? 'View live log' : 'View job log'}
+              </button>
+            )}
+            {showStoredLog ? (
+              <PageSection title="Job log">
+                <Log jobId={job.id} running={active} />
+              </PageSection>
+            ) : (
+              <LiveLogPanel
+                flat
+                key={`${job.id}:${taskLog?.id ?? ''}`}
+                title="Live task log"
+                target={logTarget}
+                scope={{
+                  label: taskLog ? `${taskLog.kind} · ${taskLog.key}` : 'All tasks in this job',
+                  onShowAll: taskLog ? () => setTaskLog(undefined) : undefined,
+                  showAllLabel: 'Show job task logs',
+                }}
+              />
+            )}
+          </div>
         </div>
       )}
     </div>

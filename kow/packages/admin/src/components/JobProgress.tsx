@@ -4,7 +4,7 @@ import type { Job } from '../api/client'
 import { ProgressBar } from './ProgressBar'
 
 /** The running job's own progress: the walk in words, then the task counters, or nothing yet. */
-export function Progress({ job, library }: { job: Job | undefined; library: string }) {
+export function Progress({ job, library, showPhase }: { job: Job | undefined; library: string; showPhase?: boolean }) {
   if (!job) return <Dash />
   const v = progressView(job)
   if (!v) return <Dash />
@@ -14,6 +14,7 @@ export function Progress({ job, library }: { job: Job | undefined; library: stri
         key={job.id}
         done={v.bar.done}
         total={v.bar.total}
+        text={showPhase ? <span>{v.text}</span> : undefined}
         label={`${library} ${job.kind === 'scan' ? 'scan' : 'metadata'} progress`}
       />
     )

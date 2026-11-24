@@ -78,6 +78,19 @@ const selectedIds = () =>
 /** Enter select mode through the toolbar, without selecting anything. */
 const enterSelectMode = () => fireEvent.click(bulkButton('Select mode'))
 
+test('the Jobs title button opens settings and returns to the jobs list', async () => {
+  standard({ 'GET /api/v1/admin/config': () => json({ items: [] }) })
+  renderJobs()
+  const settingsButton = () => screen.getByRole('button', { name: 'Settings' })
+  expect(settingsButton()).toHaveAttribute('aria-pressed', 'false')
+  fireEvent.click(settingsButton())
+  expect(await screen.findByRole('heading', { name: 'Tasks' })).toBeTruthy()
+  expect(settingsButton()).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(settingsButton())
+  expect(await screen.findByRole('toolbar', { name: 'Job actions' })).toBeTruthy()
+  expect(settingsButton()).toHaveAttribute('aria-pressed', 'false')
+})
+
 test('the Jobs nav item opens the page and lists each job with its library', async () => {
   standard()
   renderJobs()
@@ -121,6 +134,7 @@ test('opening a job navigates to its page and shows the log with the level as a 
   fireEvent.keyDown(row, { key: 'Enter' })
   // A page, not a drawer: the job title becomes the heading and its log is on the page.
   expect(await screen.findByRole('heading', { name: 'Scan · Films', level: 1 })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'View job log' }))
   const log = await screen.findByRole('list', { name: 'Job log' })
   expect(within(log).getByText('Warn')).toBeInTheDocument()
   expect(within(log).getByText('slow disk')).toBeInTheDocument()
@@ -326,18 +340,23 @@ test('the queue card shows the scheduler at a glance and links to the queue page
     }),
   })
   renderJobs()
-  const card = await screen.findByRole('link', { name: 'Open the task queue' })
+  const card = await screen.findByRole('link', { name: 'Open queue' })
   expect(card).toHaveAttribute('href', '/admin/queue')
-  expect(await within(card).findByText('3 of 8')).toBeInTheDocument()
-  expect(within(card).getByText('5')).toBeInTheDocument()
+  expect(await within(card).findByText('1 normal · 4 background')).toBeInTheDocument()
+  expect(card).toHaveTextContent('Workers busy3 / 8')
+  expect(card).toHaveTextContent('3 tasks running')
+  expect(card).toHaveTextContent('5 tasks waiting')
+  expect(card.querySelectorAll('.worker-capacity-track > span')).toHaveLength(8)
+  expect(card.querySelectorAll('.worker-capacity-track > [data-busy]')).toHaveLength(3)
 })
 
 test('the queue card still links to the queue when moss cannot report it', async () => {
   standard()
   renderJobs()
-  const card = await screen.findByRole('link', { name: 'Open the task queue' })
+  const card = await screen.findByRole('link', { name: 'Open queue' })
   expect(card).toHaveAttribute('href', '/admin/queue')
-  expect(within(card).getAllByText('—').length).toBeGreaterThan(0)
+  expect(card).toHaveTextContent('— tasks waiting')
+  expect(card.querySelector('.worker-capacity-track')).toBeNull()
 })
 
 test('a finished job can be re-run from its menu; a running one cannot', async () => {

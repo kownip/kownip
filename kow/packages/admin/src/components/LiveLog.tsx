@@ -48,6 +48,7 @@ export function LiveLogPanel({
   target,
   onClose,
   retryMs,
+  scope,
   flat = false,
 }: {
   title: string
@@ -56,6 +57,7 @@ export function LiveLogPanel({
   target: LogTarget
   onClose?: () => void
   retryMs?: readonly number[]
+  scope?: { label: string; onShowAll?: () => void; showAllLabel?: string }
 }) {
   const stream = useLogStream(target, retryMs)
   const [level, setLevel] = useState<LogLevel>('info')
@@ -71,10 +73,12 @@ export function LiveLogPanel({
   }, [lines.length, lastLine])
 
   const status = stream.status === 'ended' && stream.endState ? `Ended (${stream.endState})` : STATUS_WORD[stream.status]
+  const statusLabel = <span className="live-log-status" role="status" data-status={stream.status}>{status}</span>
   const body = (
     <>
       <div className="live-log-bar">
-        <span className="live-log-status" role="status" data-status={stream.status}>{status}</span>
+        {scope ? <strong className="live-log-scope" aria-live="polite">{scope.label}</strong> : statusLabel}
+        {scope?.onShowAll && <button type="button" className="btn" onClick={scope.onShowAll}>{scope.showAllLabel ?? 'Show all task logs'}</button>}
         <label>
           <span className="sr">Lowest level</span>
           <select aria-label="Lowest level" value={level} onChange={(e) => setLevel(e.target.value as LogLevel)}>
@@ -105,8 +109,11 @@ export function LiveLogPanel({
     </>
   )
   return flat ? (
-    <section className="live-log job-section" aria-label={title}><h2>{title}</h2>{body}</section>
+    <section className="live-log job-section" aria-label={title}>
+      {scope ? <div className="live-log-heading"><h2>{title}</h2>{statusLabel}</div> : <h2>{title}</h2>}
+      {body}
+    </section>
   ) : (
-    <Panel title={title} className="live-log">{body}</Panel>
+    <Panel title={title} className="live-log">{scope && statusLabel}{body}</Panel>
   )
 }

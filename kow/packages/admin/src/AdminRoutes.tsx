@@ -9,7 +9,7 @@ import { Queue } from './pages/Queue'
 import { TaskPage } from './pages/TaskPage'
 import { Libraries } from './pages/Libraries'
 import { More } from './pages/More'
-import { PlaybackSettings, Settings } from './pages/Settings'
+import { JobsSettings, PlaybackSettings, Settings } from './pages/Settings'
 import { Setup } from './pages/Setup'
 import { Users } from './pages/Users'
 import { Apps } from './pages/Apps'
@@ -60,6 +60,7 @@ export function AdminPages() {
         {/* A library's page is the app's; an old portal link goes there. */}
         <Route path="libraries/:id" element={<ToLibrary />} />
         <Route path="jobs" element={<Jobs />} />
+        <Route path="jobs/settings" element={<JobsSettings />} />
         <Route path="jobs/:id" element={<JobPage />} />
         <Route path="queue" element={<Queue />} />
         <Route path="tasks/:id" element={<TaskPage />} />

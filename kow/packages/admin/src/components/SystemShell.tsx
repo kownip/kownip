@@ -10,7 +10,7 @@ import { useHeaderSearch } from './Header'
 import { LibrarySettingsNav } from './LibrarySettingsNav'
 import { SettingsNav } from './SettingsNav'
 import {
-  DOWNLOAD_PATH, DOWNLOAD_SETTINGS, DOWNLOAD_TABS, DOWNLOAD_VIEWS, REQUEST_VIEWS, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS, RELEASE_TABS, RELEASES_PATH,
+  DOWNLOAD_PATH, DOWNLOAD_SETTINGS, DOWNLOAD_TABS, DOWNLOAD_VIEWS, JOBS_PATH, JOBS_SETTINGS, REQUEST_VIEWS, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS, RELEASE_TABS, RELEASES_PATH,
   RELEASES_SETTINGS, REQUESTS_PATH, REQUESTS_SETTINGS,
 } from './navItems'
 
@@ -20,11 +20,12 @@ const SUB_NAVS: { page: string; sub: () => ReactNode }[] = [
   { page: REQUESTS_PATH, sub: () => <SettingsNav page={REQUESTS_PATH} views={REQUEST_VIEWS} settings={REQUESTS_SETTINGS} tabs={[]} /> },
   { page: RELEASES_PATH, sub: () => <SettingsNav page={RELEASES_PATH} settings={RELEASES_SETTINGS} tabs={RELEASE_TABS} /> },
   { page: DOWNLOAD_PATH, sub: () => <SettingsNav page={DOWNLOAD_PATH} views={DOWNLOAD_VIEWS} settings={DOWNLOAD_SETTINGS} tabs={DOWNLOAD_TABS} /> },
+  { page: JOBS_PATH, sub: () => <SettingsNav page={JOBS_PATH} settings={JOBS_SETTINGS} tabs={[]} /> },
 ]
 
 const isIn = (pathname: string, page: string) => pathname === page || pathname.startsWith(`${page}/`)
 
-/** The destinations. Library, Requests, Releases and Download unfold their settings tabs while you are on them, and
+/** The destinations. Pages with their own settings unfold their subnavigation while you are on them, and
     fold them when you leave. */
 const groupsFor = (pathname: string, openIssues: number, waitingRequests: number): ShellItem[][] =>
   NAV_GROUPS.map((group) =>

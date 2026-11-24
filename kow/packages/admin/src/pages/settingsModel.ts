@@ -7,6 +7,8 @@ export type SettingArea = 'general' | 'signin' | 'defaults' | 'playback' | 'meta
 /** The areas shown on the Playback page rather than under Settings. */
 export const PLAYBACK_AREAS: SettingArea[] = ['playback', 'transcoding']
 export const LIBRARY_AREAS: readonly SettingArea[] = ['defaults', 'metadata', 'naming']
+export const JOBS_AREAS: readonly SettingArea[] = ['tasks']
+
 /** Areas shown on another page's settings view, not under Settings: the request settings are on Requests. */
 export const OTHER_PAGE_AREAS: readonly SettingArea[] = ['requests']
 

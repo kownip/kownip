@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ApiError,
   describeError,
@@ -21,9 +21,10 @@ import { ScheduleInput } from '../components/ScheduleInput'
 import { DurationInput } from '../components/DurationInput'
 import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
 import { NamingPanel } from '../components/NamingPanel'
-import { LIBRARY_SETTINGS } from '../components/navItems'
+import { SettingsToggle } from '../components/SettingsToggle'
+import { JOBS_PATH, JOBS_SETTINGS, LIBRARY_SETTINGS } from '../components/navItems'
 import { durationSeconds } from './durationModel'
-import { AREAS, areaOf, LIBRARY_AREAS, OTHER_PAGE_AREAS, KEY_HELP, keyShownFor, OPTION_LABELS, PLAYBACK_AREAS, PROVIDED_KEYS, type SettingArea, draftOf, dotKeyOf, isAdvanced, parseDraft, settingLabel, SOURCE_LABEL, secretState, settingsKey } from './settingsModel'
+import { AREAS, areaOf, JOBS_AREAS, LIBRARY_AREAS, OTHER_PAGE_AREAS, KEY_HELP, keyShownFor, OPTION_LABELS, PLAYBACK_AREAS, PROVIDED_KEYS, type SettingArea, draftOf, dotKeyOf, isAdvanced, parseDraft, settingLabel, SOURCE_LABEL, secretState, settingsKey } from './settingsModel'
 import { SettingsGeneral } from './SettingsGeneral'
 import { SignInStatus } from './SignInStatus'
 import { HardwareAdvice } from './HardwareAdvice'
@@ -282,7 +283,7 @@ function SettingRow({ setting, advanced, showKey, saving, saved, error, onSave, 
   )
 }
 
-const SETTINGS_AREAS = AREAS.map((a) => a.id).filter((id) => !PLAYBACK_AREAS.includes(id) && !LIBRARY_AREAS.includes(id) && !OTHER_PAGE_AREAS.includes(id))
+const SETTINGS_AREAS = AREAS.map((a) => a.id).filter((id) => !PLAYBACK_AREAS.includes(id) && !LIBRARY_AREAS.includes(id) && !JOBS_AREAS.includes(id) && !OTHER_PAGE_AREAS.includes(id))
 
 function areaPath(area: SettingArea, params: URLSearchParams) {
   const next = new URLSearchParams(params)
@@ -290,16 +291,19 @@ function areaPath(area: SettingArea, params: URLSearchParams) {
   if (LIBRARY_AREAS.includes(area)) {
     return `${LIBRARY_SETTINGS}/${area}${next.size ? `?${next}` : ''}`
   }
+  if (JOBS_AREAS.includes(area)) {
+    return `${JOBS_SETTINGS}${next.size ? `?${next}` : ''}`
+  }
   next.set('area', area)
   return `${PLAYBACK_AREAS.includes(area) ? '/playback' : '/settings'}?${next}`
 }
 
 export function Settings({ scope = 'server' }: { scope?: 'server' | 'library' }) {
   const [params] = useSearchParams()
-  if (scope === 'library') return <SettingsPage title="Library" areas={LIBRARY_AREAS} library />
+  if (scope === 'library') return <SettingsPage title="Library" areas={LIBRARY_AREAS} library titleAction={<LibrarySettingsToggle open />} />
   const area = params.get('area')?.toLowerCase()
   if (area === 'libraries' || area === 'defaults') return <Navigate to={areaPath('defaults', params)} replace />
-  if (area === 'metadata' || area === 'playback' || area === 'transcoding') {
+  if (area === 'metadata' || area === 'playback' || area === 'transcoding' || area === 'tasks') {
     return <Navigate to={areaPath(area, params)} replace />
   }
   return <SettingsPage title="Settings" areas={SETTINGS_AREAS} />
@@ -315,7 +319,24 @@ export function PlaybackSettings() {
   return <SettingsPage title="Playback" areas={PLAYBACK_AREAS} />
 }
 
-function SettingsPage({ title, areas, library = false }: { title: string; areas: readonly SettingArea[]; library?: boolean }) {
+export function JobsSettings() {
+  return (
+    <SettingsPage
+      title="Jobs"
+      areas={JOBS_AREAS}
+      titleAction={<SettingsToggle open page={JOBS_PATH} settings={JOBS_SETTINGS} title="Jobs settings" />}
+    />
+  )
+}
+
+function SettingsPage({ title, areas, library = false, titleAction }: {
+  title: string
+  areas: readonly SettingArea[]
+  library?: boolean
+  titleAction?: ReactNode
+}) {
+  const hasTabs = areas.length > 1
+  const keepEmpty = library || !hasTabs
   const settingsQ = useSettings()
   const patch = usePatchSettings()
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -325,7 +346,7 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const routeArea = useParams().area
-  const wanted = library ? routeArea : params.get('area')
+  const wanted = hasTabs ? (library ? routeArea : params.get('area')) : areas[0]
   const chooseArea = (id: string) => {
     if (library) navigate(`${LIBRARY_SETTINGS}/${id}`, { replace: true })
     else setParams({ area: id }, { replace: true })
@@ -344,8 +365,8 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
     () => AREAS.filter((a) => areas.includes(a.id)).map((area) => ({
       ...area,
       rows: (items ?? []).filter((s) => settingsKey(s.key) !== 'KOWNIP_SERVER_LOG_LEVEL' && areaOf(s) === area.id && (advanced || !isAdvanced(s))),
-    })).filter((area) => library || area.id === 'general' || area.rows.length > 0),
-    [items, advanced, areas, library],
+    })).filter((area) => keepEmpty || area.id === 'general' || area.rows.length > 0),
+    [items, advanced, areas, keepEmpty],
   )
   // A link from search names a setting (`?setting=admin.settings.playback.link_ttl`). Its tab opens, Advanced
   // goes on when the setting is one, a setting of the other page moves there, and the row is tinted for a moment.
@@ -405,7 +426,9 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
   const [last, setLast] = useState({ index: openIndex, dir: undefined as 'fwd' | 'back' | undefined })
   if (last.index !== openIndex) setLast({ index: openIndex, dir: openIndex > last.index ? 'fwd' : 'back' })
   const dir = last.dir
-  const visibleItems = (items ?? []).filter((s) => settingsKey(s.key) !== 'KOWNIP_SERVER_LOG_LEVEL')
+  const visibleItems = hasTabs
+    ? (items ?? []).filter((s) => settingsKey(s.key) !== 'KOWNIP_SERVER_LOG_LEVEL')
+    : (open?.rows ?? [])
   const changeable = visibleItems.filter((s) => s.writable).length
 
   const setError = (key: string, message: string | undefined) =>
@@ -525,7 +548,7 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
       {lit && <Spotlight target={findRow} label={`Setting: ${settingLabel(lit.key)}`} title={settingLabel(lit.key)} mark onClose={closeSpot}>{lit.description}</Spotlight>}
       <div className="title-row">
         <h1>{title}</h1>
-        {library && <LibrarySettingsToggle open />}
+        {titleAction}
       </div>
       <div className="set-leadrow">
         <p className="set-lead">
@@ -554,27 +577,27 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
         </section>
       ) : (
         <>
-          <div className="set-tabbar">
+          {hasTabs && <div className="set-tabbar">
             <Tabs
               label={`${title} areas`}
               tabs={sections.map((g) => ({ id: g.id, label: g.title }))}
               value={open?.id ?? ''}
               onChange={chooseArea}
             />
-          </div>
+          </div>}
           {open && (
             <section
               key={open.id}
               data-dir={dir}
               className="set-section"
-              role="tabpanel"
-              id={tabPanelId(open.id)}
-              aria-labelledby={`tab-${open.id}`}
+              role={hasTabs ? 'tabpanel' : undefined}
+              id={hasTabs ? tabPanelId(open.id) : undefined}
+              aria-labelledby={hasTabs ? `tab-${open.id}` : undefined}
             >
               {/* Each intro sits beside its own content in a block, so a sticky intro can only travel
                   within its block and two intros never overlap. */}
               {open.id === 'naming' && <NamingPanel />}
-              {library && open.id !== 'naming' && open.rows.length === 0 && (
+              {keepEmpty && open.id !== 'naming' && open.rows.length === 0 && (
                 <div className="set-block">
                   <div className="set-intro">
                     <h2>{open.title}</h2>
@@ -583,7 +606,7 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
                   <p className="set-empty">{advanced ? 'No settings here.' : 'Turn on Advanced to see more settings.'}</p>
                 </div>
               )}
-              {open.id !== 'naming' && !(library && open.rows.length === 0) && (open.id !== 'metadata' && open.id !== 'playback' || open.rows.some((r) =>
+              {open.id !== 'naming' && !(keepEmpty && open.rows.length === 0) && (open.id !== 'metadata' && open.id !== 'playback' || open.rows.some((r) =>
                 open.id === 'metadata' ? isProvider(r) : !isTracks(r) && !isResume(r)
               )) && <div className="set-block" ref={open.id === 'transcoding' && !open.rows.some((r) => !isHardware(r)) ? setHardwareEl : undefined} onMouseEnter={open.id === 'transcoding' && !open.rows.some((r) => !isHardware(r)) ? enterHardware : undefined}>
                 <div className="set-intro">

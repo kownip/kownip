@@ -3,6 +3,9 @@ import {
   BlocklistIcon, CardsIcon, HistoryIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, ServerIcon, type IconProps, type NavIconName,
 } from '@kow/shared'
 
+export const JOBS_PATH = '/jobs'
+export const JOBS_SETTINGS = '/jobs/settings'
+
 export interface NavItem {
   icon: NavIconName
   label: string
@@ -29,7 +32,7 @@ export const NAV_GROUPS: NavItem[][] = [
     { icon: 'settings', label: 'Settings', to: '/settings' },
   ],
   [
-    { icon: 'jobs', label: 'Jobs', to: '/jobs' },
+    { icon: 'jobs', label: 'Jobs', to: JOBS_PATH },
     { icon: 'issues', label: 'Issues', to: '/issues', badge: 'issues' },
     { icon: 'logs', label: 'Logs', to: '/logs' },
     { icon: 'apidocs', label: 'Developer', to: '/developer' },
