@@ -40,7 +40,7 @@ function AppFrame({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(id)
   }, [admin])
   // Only an admin sees System; it slides over, and the system chunk is fetched first.
-  const openSystem = () => void slideTo(navigate, '/admin/dashboard', 'forward', loadAdmin)
+  const openSystem = () => void slideTo(navigate, '/admin/dashboard', 'fade', loadAdmin)
   return (
     <ChromeProvider value={tokensChrome}>
       <Shell
@@ -51,7 +51,7 @@ function AppFrame({ children }: { children: ReactNode }) {
             { to: '/shortcuts', label: 'Shortcuts', icon: <ShortcutsIcon /> },
           ],
           [
-            { to: '/preferences', label: 'Preferences', icon: <UserIcon />, onSelect: () => void slideTo(navigate, '/preferences', 'forward') },
+            { to: '/preferences', label: 'Preferences', icon: <UserIcon />, onSelect: () => void slideTo(navigate, '/preferences', 'fade') },
             ...(admin ? [{ to: '/admin/dashboard', label: 'System', icon: <SettingsIcon />, onSelect: openSystem }] : []),
           ],
         ]}

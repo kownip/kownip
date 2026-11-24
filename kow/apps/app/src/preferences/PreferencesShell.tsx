@@ -21,7 +21,7 @@ export function PreferencesShell({ sections, children }: { sections: ShellItem[]
         exitOnEscape
         brandHref="#/"
         brandLabel={originLabel()}
-        account={<AccountMenu navigate={(to) => void slideTo(navigate, to, 'fade')} onSettings={admin ? () => void slideTo(navigate, '/admin/dashboard', 'forward', loadAdmin) : undefined} />}
+        account={<AccountMenu navigate={(to) => void slideTo(navigate, to, 'fade')} onSettings={admin ? () => void slideTo(navigate, '/admin/dashboard', 'fade', loadAdmin) : undefined} />}
       >
         {children}
       </Shell>
