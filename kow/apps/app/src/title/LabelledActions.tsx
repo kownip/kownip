@@ -1,0 +1,40 @@
+// The phone's action rows, shared by the title header and the episode sheet (as Plex): the Play row, then round icon
+// actions in equal columns, each with a short muted label under it.
+import type { ReactNode } from 'react'
+import { Menu, type MenuEntry } from '@kow/shared'
+import './LabelledActions.css'
+
+/** The main row: Play or Resume across the width, and for Resume a round Play from beginning beside it, as tall. */
+export function PlayRow({ children }: { children: ReactNode }) {
+  return <div className="la-play">{children}</div>
+}
+
+/** The round side button of the Play row (Play from beginning). */
+export function PlaySide({ label, icon, onClick }: { label: string; icon: ReactNode; onClick: () => void }) {
+  return <button type="button" className="la-side" data-material="control" aria-label={label} title={label} onClick={onClick}>{icon}</button>
+}
+
+/** The icon row: equal columns across the width. */
+export function ActionRow({ label, children }: { label: string; children: ReactNode }) {
+  return <div className="la-row" role="group" aria-label={label}>{children}</div>
+}
+
+/** A round action with its label under it. `name` is the full accessible name when the label is short. */
+export function LabelledAction({ label, name, icon, pressed, onClick }: { label: string; name?: string; icon: ReactNode; pressed?: boolean; onClick: () => void }) {
+  return (
+    <button type="button" className="la-act" aria-label={name ?? label} aria-pressed={pressed} onClick={onClick}>
+      <span className="la-disc" data-material="control">{icon}</span>
+      <span className="la-label" aria-hidden="true">{label}</span>
+    </button>
+  )
+}
+
+/** A round action that opens a menu (Subtitles, Audio, More). */
+export function LabelledMenu({ label, menuLabel, triggerLabel, icon, items, selection }: { label: string; menuLabel?: string; triggerLabel?: string; icon: ReactNode; items: MenuEntry[]; selection?: 'single' }) {
+  return (
+    <Menu label={menuLabel ?? label} selection={selection} items={items} triggerClassName="la-act" triggerLabel={triggerLabel ?? label}>
+      <span className="la-disc" data-material="control">{icon}</span>
+      <span className="la-label" aria-hidden="true">{label}</span>
+    </Menu>
+  )
+}

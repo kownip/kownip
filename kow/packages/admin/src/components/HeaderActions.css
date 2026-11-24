@@ -1,0 +1,5 @@
+:where(html[data-app="admin"]) {
+  /* The header's actions (HeaderActions.tsx): one row of icon buttons, the settings button last. */
+  .header-actions { display: inline-flex; align-items: center; gap: 4px; }
+  .header-actions .icon-btn { margin: 0; }
+}

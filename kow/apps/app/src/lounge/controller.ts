@@ -13,6 +13,7 @@ export const SETTLE = 40
 export const SYNC_CONFIRM = 2000
 export const START_TOL = 100
 export const RELAND_CONFIRM = 1000 // an offset after our own landing must last this long before it is corrected
+export const END_MARGIN = 250 // a landing stays this far before the end of the media
 export const PLAY_GRACE = 2000 // a landing that has not started playing this long after its target instant has failed
 
 export interface LocalPlayer {
@@ -150,9 +151,13 @@ export function step(
 
   const expected = expectedPosition(room, serverNow, input.durationMs)
 
+  // A target past the end of the media can never be reached: keep it inside.
+  const clampTarget = (ms: number): number =>
+    input.durationMs === undefined ? ms : Math.max(Math.min(expected, input.durationMs), Math.min(ms, input.durationMs - END_MARGIN))
+
   const startLanding = (factor: number, relanding = false): void => {
     const leadMs = landingLead(input.seekEstimateMs, input.extraLeadMs, factor)
-    const targetMs = expected + leadMs
+    const targetMs = clampTarget(expected + leadMs)
     effects.push({ kind: 'pause' }, { kind: 'seek', toMs: targetMs })
     s.landing = { targetMs, leadMs, played: false }
     s.driftSince = null
@@ -169,7 +174,7 @@ export function step(
         // play() never took effect (refused, or stuck on a stalled native player): the room is far ahead of
         // the target, so land again with a longer lead. Without this the landing waited for ever.
         const next = Math.min(MAX_LEAD, l.leadMs * 2)
-        const targetMs = expected + next
+        const targetMs = clampTarget(expected + next)
         effects.push({ kind: 'pause' }, { kind: 'seek', toMs: targetMs })
         s.landing = { targetMs, leadMs: next, played: false }
         return { state: s, effects }
@@ -179,11 +184,12 @@ export function step(
     } else {
       if (expected >= l.targetMs) {
         const next = Math.min(MAX_LEAD, l.leadMs * 2)
-        const targetMs = expected + next
+        const targetMs = clampTarget(expected + next)
         effects.push({ kind: 'pause' }, { kind: 'seek', toMs: targetMs })
         s.landing = { targetMs, leadMs: next, played: false }
       } else if (
-        local.bufferedAheadMs >= LAND_BUFFER &&
+        // Near the end there is less than LAND_BUFFER left to buffer: all of it is enough.
+        local.bufferedAheadMs >= (input.durationMs === undefined ? LAND_BUFFER : Math.min(LAND_BUFFER, Math.max(0, input.durationMs - l.targetMs - END_MARGIN))) &&
         local.canPlay &&
         !local.seeking &&
         Math.abs(local.positionMs - l.targetMs) <= READY_TOL
@@ -225,7 +231,14 @@ export function step(
   // Normal gate, already playing.
   if (s.prompt) {
     const p = s.prompt
-    if (input.answer === 'sync' || now - p.at >= DRIFT_PROMPT) {
+    if (abs < HARD_SEEK) {
+      // The players came back together while the question was open (a seek that loaded slowly): the question is
+      // stale, and "Sync" would pause a guest that is in sync for a landing it does not need.
+      effects.push({ kind: 'closePrompt' })
+      s.prompt = null
+      s.driftSince = null
+      s.stayBase = null
+    } else if (input.answer === 'sync' || now - p.at >= DRIFT_PROMPT) {
       effects.push({ kind: 'closePrompt' })
       s.prompt = null
       startLanding(1)

@@ -62,6 +62,8 @@
   transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
 }
 
+/* An action that removes or ends something. */
+.menu [role="menuitem"][data-tone="danger"], .menu [role="menuitem"][data-tone="danger"]:hover, .menu [role="menuitem"][data-tone="danger"]:focus-visible { color: var(--negative); }
 .menu .has-icon { display: flex; align-items: center; gap: 12px; }
 .menu .has-icon svg { width: 18px; height: 18px; flex: none; color: var(--muted); }
 .menu .menu-shortcut { margin-left: auto; padding-left: 12px; color: var(--muted); font-size: var(--fs-xs); }

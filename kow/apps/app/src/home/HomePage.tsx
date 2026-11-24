@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import {
-  AccountMenu, BrowseIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HeroTitle, HomeIcon, InfoIcon, Keycap, KownipWordmark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon, ShortcutsIcon, SkeletonBar,
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import {EmptyState, 
+  AccountMenu, BrowseIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HeroTitle, HomeIcon, InfoIcon, Keycap, KownipMark, KownipWordmark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon, ShortcutsIcon, SkeletonBar,
   PosterArt, clearRecentSearches, getConfig, isKeyboardInput, mockMessage, placeOn, request, posterSrc, listSettingAreas, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
   useAuth, useErrorToast, useMagnifier, useToast, type components, type SearchHit,
 } from '@kow/shared'
@@ -16,11 +16,15 @@ import { Popover } from './Popover'
 import { FINDER_SCALE, LARGE_LIST, fitSpot, getSpot, keptResults, resetSpot, setSpot, getLarge, toggleLarge, useLarge, useSpot, type Spot } from './finderSpot'
 import { MAX_PINNED_SHORTCUTS, MAX_ROW, art, type Title } from './mock'
 import { readSize, type CardSize } from '../cardSize'
-import { openTitle, pendingCardShelf, rememberCardFocus, restoreCardFocus, type Origin } from '../title/transition'
+import { TITLE_ART, openTitle, pendingCardShelf, rememberCardFocus, restoreCardFocus, shrinkName, type Origin } from '../title/transition'
 import { prefetchTitle } from '../title/prefetch'
-import { useLoadingId, usePlay } from '../player/context'
+import { useLoadingId } from '../player/context'
+import { SetItemAnswers, useRoomPlay } from '../lounge/roomPlay'
 import { useHomeScopes } from './homeScopes'
 import { LoungeWidget } from '../lounge/LoungeWidget'
+import { WindowPhoneChrome, usePhoneLayout } from '../phone/PhoneChrome'
+import { heroReadyQuery, prepareHero, type ReadyHero } from './heroReady'
+import { PhoneHero } from './PhoneHero'
 import './HomePage.css'
 
 
@@ -34,7 +38,7 @@ let returningHero: { title: Title; target: 'hero' | 'play' } | undefined
 /** What playing a title plays: a movie itself, a continue-watching card the item it is on, any other series the
     episode moss says to watch next (`next_episode_id`). */
 function usePlayTitle() {
-  const start = usePlay()
+  const start = useRoomPlay()
   const loadingId = useLoadingId()
   const toast = useToast()
   const showError = useErrorToast()
@@ -52,7 +56,10 @@ function usePlayTitle() {
 
 /** `reveal`: open a series' title page at the current episode instead of its top. Only the Continue watching shelf
     sets it, and only for series: a movie has nothing to reveal, so it always opens at the top of its page. */
-function Card({ t, wide, preview, reveal, shelf, fade, heroCurrent }: { t: Title; wide?: boolean; preview?: Preview; reveal?: boolean; shelf: string; fade?: boolean; heroCurrent?: boolean }) {
+function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent }: { t: Title; wide?: boolean; preview?: Preview; reveal?: boolean; shelf: string; fade?: boolean; heroCurrent?: boolean }) {
+  // A phone has no hover: a tap opens the title at once, with no preview in the hero first.
+  const phone = usePhoneLayout()
+  const preview = phone ? undefined : hoverPreview
   const navigate = useNavigate()
   const client = useQueryClient()
   const { play: playTitle, loading } = usePlayTitle()
@@ -73,15 +80,23 @@ function Card({ t, wide, preview, reveal, shelf, fade, heroCurrent }: { t: Title
     const image = imageRef.current
     if (poster && image?.complete && image.naturalWidth > 0) setImageState({ url: poster, status: 'cached' })
   }, [poster])
-  // Restore the source card when returning from the title or player.
+  // Restore the source card when returning from the title or player. On a phone, Back from a title shrinks the title's
+  // header into this card: it takes the shared name, and it is scrolled into place at once, before the browser's
+  // "after" snapshot.
   useLayoutEffect(() => {
+    const shrink = shrinkName(shelf, t.id)
+    if (shrink) {
+      const art = button.current?.querySelector<HTMLElement>('.hm-art')
+      if (art) art.style.viewTransitionName = TITLE_ART
+    }
     if (restoreCardFocus(shelf, t.id)) {
       button.current?.focus({ preventScroll: true })
-      button.current?.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'smooth' })
+      // A phone keeps Home under the title sheet, at its own scroll: only the row moves the card into view.
+      button.current?.scrollIntoView?.(phone ? { block: 'nearest', inline: 'nearest', behavior: 'instant' } : { block: 'center', inline: 'nearest', behavior: shrink ? 'instant' : 'smooth' })
     }
-  }, [shelf, t.id])
+  }, [shelf, t.id]) // eslint-disable-line react-hooks/exhaustive-deps -- once per card: `phone` only picks the scroll
   return (
-    <div data-hero-current={heroCurrent || undefined} className={`hm-card${wide ? ' hm-card--wide' : ''}${t.offline ? ' is-offline' : ''}`} onPointerEnter={preview && ((e) => { if (!isKeyboardInput()) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerMove={preview && ((e) => { if (!isKeyboardInput() && !pointerPreview.current) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerLeave={() => { pointerPreview.current = false; if (!isKeyboardInput()) preview?.leave() }} onFocus={preview && (() => preview.now(t))} onBlur={preview && ((e) => { if (!e.currentTarget.contains(e.relatedTarget)) preview.blur() })}>
+    <div data-card={`${shelf}:${t.id}`} data-hero-current={heroCurrent || undefined} className={`hm-card${wide ? ' hm-card--wide' : ''}${t.offline ? ' is-offline' : ''}`} onPointerEnter={preview && ((e) => { if (!isKeyboardInput()) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerMove={preview && ((e) => { if (!isKeyboardInput() && !pointerPreview.current) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerLeave={() => { pointerPreview.current = false; if (!isKeyboardInput()) preview?.leave() }} onFocus={preview && (() => preview.now(t))} onBlur={preview && ((e) => { if (!e.currentTarget.contains(e.relatedTarget)) preview.blur() })}>
       <button ref={button} type="button" className="hm-open" onKeyDown={(e) => { if (e.key === 'Enter' && !t.offline && t.playable !== false) { e.preventDefault(); void playTitle(t, { shelf, id: t.id }) } }} onClick={(e) => openTitle(navigate, e.currentTarget, to, { shelf, id: t.id }, prefetchTitle(client, t.id), fade ? 'fade' : 'morph')}>
         <PosterArt className="hm-art" style={style}>
           {poster && status !== 'error' && <>
@@ -244,34 +259,6 @@ function HomeLoading({ showShelf = true }: { showShelf?: boolean }) {
   )
 }
 
-type HeroDetail = components['schemas']['Movie'] | components['schemas']['Series']
-type ReadyHero = { detail?: HeroDetail; art: string; logo?: string }
-
-async function prepareHero(client: QueryClient, t: Title): Promise<ReadyHero> {
-  const detail = await client.fetchQuery({
-    queryKey: ['home-hero-art', t.kind, t.id],
-    queryFn: () => request<HeroDetail>(`/api/v1/${t.kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(t.id)}`, { priority: 'high' }),
-    staleTime: 60_000,
-  }).catch(() => undefined)
-  const backdrop = posterSrc(detail?.backdrop_url, getConfig().apiBase)
-  const logo = posterSrc(detail?.logo_url, getConfig().apiBase)
-  const load = (url?: string) => !url ? Promise.resolve(false) : new Promise<boolean>((resolve) => {
-    const image = new Image()
-    image.fetchPriority = 'high'
-    const finish = (ok: boolean) => { window.clearTimeout(timer); image.onload = null; image.onerror = null; resolve(ok) }
-    const timer = window.setTimeout(() => finish(false), 10_000)
-    image.onload = () => { void (image.decode?.() ?? Promise.resolve()).then(() => finish(true), () => finish(false)) }
-    image.onerror = () => finish(false)
-    image.src = url
-  })
-  const [hasBackdrop, hasLogo] = await Promise.all([load(backdrop), load(logo)])
-  return { detail, art: hasBackdrop ? `url("${backdrop}") center / cover` : 'var(--ground)', logo: hasLogo ? logo : undefined }
-}
-
-const heroReadyQuery = (client: QueryClient, t: Title) => ({
-  queryKey: ['home-hero-ready', t.kind, t.id], queryFn: () => prepareHero(client, t), staleTime: 60_000,
-})
-
 function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, ready }: { ready: ReadyHero; t: Title; sectionRef: RefObject<HTMLElement | null>; next?: Title; previous?: Title; onNext?: () => void; onPrevious?: () => void; slide?: { direction: number; sequence: number } }) {
   const toast = useToast()
   const navigate = useNavigate()
@@ -283,7 +270,7 @@ function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, r
     <Hero sectionRef={sectionRef} slide={slide} label={`${r ? 'Resume' : 'Featured'} ${t.title}`} onNext={onNext} nextLabel={next ? `Next: ${next.title}` : undefined} onPrevious={onPrevious} previousLabel={previous ? `Previous: ${previous.title}` : undefined} art={ready.art} hue={t.hue} carouselPrevious={previous && <CarouselPreview t={previous} />} carouselNext={next && <CarouselPreview t={next} />}>
       {!r && <p className="hero-eyebrow">Just added</p>}
       <Link className="hm-hero-title" to={`/title/${t.id}`}><HeroTitle key={logo} title={t.title} src={logo} /></Link>
-      {detail?.tagline && <p className="hero-eyebrow">“{detail.tagline}”</p>}
+      {detail?.tagline && <p className="hero-eyebrow hm-tagline">“{detail.tagline}”</p>}
       <p className="hero-meta">{meta}</p>
       {r && <p className="hm-left"><i className="hm-bar-progress"><i style={{ width: `${r.pos * 100}%` }} /></i>{r.left}</p>}
       <HeroActions>
@@ -788,13 +775,18 @@ export function TopNav({ current = 'home' }: { current?: 'home' | 'browse' | 'se
   )
 }
 
-export function TopBar() {
+/** The page's top bar. At phone width it is the phone chrome instead (a flush top bar and the bottom tab strip); the
+    page's own padding leaves room for it (HomePage.css). `onBack` puts a Back button in the phone bar's left slot
+    instead of the mark. */
+export function TopBar({ onBack }: { onBack?: () => void } = {}) {
   const { Bar } = useChrome()
   const { state } = useAuth()
   const navigate = useNavigate()
+  const phone = usePhoneLayout()
+  if (phone) return <WindowPhoneChrome onBack={onBack} />
   return (
     <Bar>
-      <a className="hm-brand" href="#/" aria-label="kownip home"><KownipWordmark /></a>
+      <a className="hm-brand" href="#/" aria-label="kownip home"><KownipWordmark className="brand-name" aria-hidden="true" /><KownipMark className="brand-mark" aria-hidden="true" /></a>
       <TopNav />
       <div className="hm-tools">
         <LoungeWidget />
@@ -850,6 +842,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
   const pendingStep = useRef<Title | undefined>(undefined)
   const hero = useRef<HTMLElement>(null)
   const page = useRef<HTMLDivElement>(null)
+  const { play: playHero } = usePlayTitle()
   const client = useQueryClient()
   const previewRequest = useRef(0)
   const pointerPreviewRequest = useRef<number | undefined>(undefined)
@@ -1012,6 +1005,10 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
     el?.addEventListener('hero-step', step)
     return () => el?.removeEventListener('hero-step', step)
   }, [stepHero, hasHero, readyHero])
+  // Phone: the hero is its own track of pages (PhoneHero), with no wait for the next page's details.
+  const phone = usePhoneLayout()
+  const phoneHero = phone && !embedded
+  const phoneRow = at >= 0 ? heroRow : featured ? [featured] : []
   const shelves = (list: HomeRow[], heroSource = false) => list.map((row, index) => <Shelf key={row.id} name={row.name} items={row.items} all={row.to} heroTitle={heroSource && index === 0 ? featured : undefined} />)
   const loading = !resumeReady || !rowsReady
   const empty = resumeReady && rowsReady && !featured && libraryRows.length === 0 && deferredRows.length === 0
@@ -1022,13 +1019,14 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
         <Main embedded={embedded}>
           {loading && !featured && (!resumeListReady || !resumeSlots?.length) && <HomeLoading showShelf={!resumeListReady} />}
           {loading && !featured && resumeListReady && !!resumeSlots?.length && <div aria-busy="true"><HeroLoading sectionRef={hero} /></div>}
-          {featured && (readyHero ? <Billboard t={featured} sectionRef={hero} slide={slide} ready={readyHero} next={next} previous={previous} onNext={next && (() => stepHero(1))} onPrevious={previous && (() => stepHero(-1))} /> : <div aria-busy="true"><HeroLoading sectionRef={hero} /></div>)}
+          {featured && phoneHero && <PhoneHero row={phoneRow} index={Math.max(0, at)} sectionRef={hero} onIndex={(i) => setHovered(phoneRow[i])} onPlay={(t) => void playHero(t)} />}
+          {featured && !phoneHero && (readyHero ? <Billboard t={featured} sectionRef={hero} slide={slide} ready={readyHero} next={next} previous={previous} onNext={next && (() => stepHero(1))} onPrevious={previous && (() => stepHero(-1))} /> : <div aria-busy="true"><HeroLoading sectionRef={hero} /></div>)}
           {resumeSlots ? resumeSlots.some((slot) => slot.title || slot.pending) && <ContinueShelf slots={resumeSlots} preview={preview} featured={featured} /> : resuming.length > 0 && <Shelf name="Continue watching" items={resuming} wide preview={preview} reveal fade heroTitle={featured} />}
           {shelves(rows, resuming.length === 0)}
           {shelves(collections)}
           {shelves(libraryRows)}
           {deferredRows.map((row) => <DeferredShelf key={`${row.kind}:${row.id}`} row={row} storageKey={rowStorageKey} />)}
-          {empty && <p className="hm-lab">{emptyText}</p>}
+          {empty && <EmptyState>{emptyText}</EmptyState>}
         </Main>
       </div>
     </ChromeProvider>
@@ -1042,5 +1040,5 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
   const { items: resuming, slots: resumeSlots, ready: resumeReady, listReady: resumeListReady } = useContinueWatching()
   const { rows, ready: rowsReady } = useHomeRows(rowStorageKey)
   const deferredRows = useDeferredRows()
-  return <HomeBody chrome={chrome} top={<TopBar />} data={{ resuming, resumeSlots, resumeListReady, resumeReady, rows, rowsReady, deferredRows, rowStorageKey }} />
+  return <><SetItemAnswers /><HomeBody chrome={chrome} top={<TopBar />} data={{ resuming, resumeSlots, resumeListReady, resumeReady, rows, rowsReady, deferredRows, rowStorageKey }} /></>
 }

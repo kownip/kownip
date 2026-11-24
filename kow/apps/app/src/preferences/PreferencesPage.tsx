@@ -25,6 +25,9 @@ const SECTIONS: Section[] = [
   { key: 'security', label: 'Sign-in & security', short: 'Security', icon: <LockIcon />, body: () => <Security /> },
 ]
 
+/** The preference pages, for the phone's More screen. */
+export const PREFERENCE_LINKS = SECTIONS.map(({ key, label, icon }) => ({ to: `/preferences/${key}`, label, icon }))
+
 function Appearance() {
   return <SettingsTabs label="Appearance areas" tabs={APPEARANCE} />
 }

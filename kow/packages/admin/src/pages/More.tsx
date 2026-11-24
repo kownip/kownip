@@ -1,36 +1,45 @@
-import { Fragment } from 'react'
-import { Link } from '../router'
-import { ChevronIcon, NavIcon } from '@kow/shared'
-import { NAV_GROUPS } from '../components/navItems'
+import { useNavigate as useAppNavigate } from 'react-router'
+import { ACCOUNT_ITEMS, MoreGroup, MoreScreen, NavIcon, ProfileCard, slideTo, useAuth, usePhoneLayout, type MoreGroupData } from '@kow/shared'
+import { NAV_GROUPS, NAV_GROUP_LABELS, type NavItem } from '../components/navItems'
+import { useNavPrimary } from '../hooks/useNavPrimary'
+import { useNavigate } from '../router'
 import './More.css'
-import './pages.css'
 
-/** The phone's full destination list: every page, grouped as in the desktop side rail, as plain full-width
-    rows with no panes. The tab bar only has room for the primary few, so this screen is what scales
-    as pages are added. */
+/** The groups of the admin More screen: every destination without a tab (all but Dashboard), grouped as the side rail
+    groups them, then Preferences, then Sign out. Built from NAV_GROUPS, so a new page shows up here by itself. */
+export function adminMoreGroups(primary: ReadonlySet<string>, { go, preferences, signOut }: { go: (to: string) => void; preferences: () => void; signOut: () => void }): MoreGroupData[] {
+  const row = (item: NavItem) => ({ key: item.to, label: item.label, icon: <NavIcon name={item.icon} />, navigates: true, onSelect: () => go(item.to) })
+  return [
+    ...NAV_GROUPS.map((group, n) => ({ label: NAV_GROUP_LABELS[n] ?? 'More pages', items: group.filter((item) => !primary.has(item.to)).map(row) }))
+      .filter((group) => group.items.length > 0),
+    { label: 'You', items: [{ key: 'preferences', label: ACCOUNT_ITEMS.preferences.label, icon: ACCOUNT_ITEMS.preferences.icon, navigates: true, onSelect: preferences }] },
+    { label: 'Account', hideLabel: true, items: [{ key: 'sign-out', label: ACCOUNT_ITEMS.signOut.label, icon: ACCOUNT_ITEMS.signOut.icon, tone: 'danger' as const, onSelect: signOut }] },
+  ]
+}
+
+/** The phone's More screen in the admin portal, drawn like the client's More: a profile card, then the grouped list. */
 export function More() {
+  const navigate = useNavigate()
+  const appNavigate = useAppNavigate() // Preferences belong to the app, outside the portal
+  const navPrimary = useNavPrimary()
+  // On a phone the pages that have a tab are left out; from 761px up the list has every page, as before.
+  const phone = usePhoneLayout()
+  const primary = phone ? navPrimary : new Set<string>()
+  const { state, signOut } = useAuth()
+  const user = state.status === 'signedIn' ? state.user : null
+  const name = user ? user.display_name || user.username : 'Account'
+  const groups = adminMoreGroups(primary, {
+    go: (to) => navigate(to),
+    preferences: () => void slideTo(appNavigate, '/preferences', 'back'),
+    // As the account menu does: no question first.
+    signOut: () => void signOut(),
+  })
   return (
-    <>
-      <div className="title-row">
-        <h1>More</h1>
-      </div>
-      <nav className="more-groups" aria-label="All pages">
-        {NAV_GROUPS.map((group, n) => (
-          <Fragment key={n}>
-            <ul className="more-list">
-              {group.map((item) => (
-                <li key={item.to}>
-                  <Link to={item.to}>
-                    <NavIcon name={item.icon} />
-                    <span className="more-label">{item.label}</span>
-                    <ChevronIcon />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </Fragment>
-        ))}
-      </nav>
-    </>
+    <div className="admin-more">
+      <MoreScreen>
+        <ProfileCard name={name} line={user ? `@${user.username} · Admin` : 'Admin'} />
+        {groups.map((group) => <MoreGroup key={group.label} group={group} />)}
+      </MoreScreen>
+    </div>
   )
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link, useLocation } from 'react-router'
 import { HelpIcon, Keycap, Preview, Spotlight, Switch, useAuth } from '@kow/shared'
 import { useHelpButton } from './helpButton'
@@ -8,6 +8,17 @@ import './KeyboardTip.css'
 
 /** Where the keyboard help does not belong: the sign-in page, the admin portal (its own shell) and the player. */
 const ELSEWHERE = /^\/(login|admin|watch)(\/|$)/
+
+/** A phone, or a touch screen with no fine pointer (a tablet): no keyboard to need the help, so it is not drawn. */
+export const NO_KEYBOARD_QUERY = '(max-width: 760px), (hover: none) and (pointer: coarse)'
+const watchNoKeyboard = (notify: () => void) => {
+  const list = window.matchMedia?.(NO_KEYBOARD_QUERY)
+  list?.addEventListener('change', notify)
+  return () => list?.removeEventListener('change', notify)
+}
+function useNoKeyboard(): boolean {
+  return useSyncExternalStore(watchNoKeyboard, () => window.matchMedia?.(NO_KEYBOARD_QUERY).matches ?? false, () => false)
+}
 
 /** Whether a key press is going into a text field, where `?` is just a character. */
 function isTyping(target: EventTarget | null) {
@@ -26,7 +37,8 @@ export function KeyboardTip() {
   const previewTarget = useCallback(() => button.current, [])
   const closePreview = useCallback(() => setPreview(false), [])
   const help = useHelpButton()
-  const here = state.status === 'signedIn' && !ELSEWHERE.test(pathname)
+  const noKeyboard = useNoKeyboard()
+  const here = state.status === 'signedIn' && !ELSEWHERE.test(pathname) && !noKeyboard
 
   useEffect(() => {
     if (!here) return

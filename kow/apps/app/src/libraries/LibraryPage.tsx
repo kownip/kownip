@@ -1,12 +1,13 @@
 import { useMemo, useState, type CSSProperties } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { ErrorPanel, Select, SkeletonBar, Surface, getConfig, listAllTitles, posterSrc, request, type MenuEntry, type TitleListItem, type TitleSort, type components } from '@kow/shared'
+import { CheckIcon, Drawer, ErrorPanel, SlidersIcon, Select, SkeletonBar, Surface, getConfig, listAllTitles, posterSrc, request, type MenuEntry, type TitleListItem, type TitleSort, type components } from '@kow/shared'
 import { AppShell } from '../AppShell'
 import { LibraryActions } from './LibraryActions'
 import { LibraryInfo } from './LibraryInfo'
 import { agoText, countText, scopePath, useLibraryList, usePins, useServers, type Library } from './model'
 import { libraryArrowNavigation } from './libraryArrowNavigation'
+import { usePhoneLayout } from '../phone/PhoneChrome'
 import './LibraryPage.css'
 
 type Collection = components['schemas']['Collection']
@@ -38,12 +39,33 @@ function TitleCard({ t }: { t: TitleListItem }) {
   )
 }
 
+/** One choice in the phone's sort sheet: a row with a check on the chosen one. */
+function SheetChoices({ label, items }: { label: string; items: MenuEntry[] }) {
+  const rows = items.flatMap((item) => (item !== 'separator' && 'onSelect' in item ? [item] : []))
+  return (
+    <section className="lp-sheet-group" aria-label={label}>
+      <h3>{label}</h3>
+      <ul>
+        {rows.map((item) => (
+          <li key={item.label}>
+            <button type="button" className="lp-sheet-row" aria-pressed={!!item.checked} onClick={item.onSelect}>
+              <span>{item.label}</span>{item.checked && <CheckIcon />}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 /** Every title of the library, sorted and narrowed by genre or collection, a page at a time. */
 function Titles({ lib, collections, params, setParams }: { lib: Library; collections: Collection[]; params: URLSearchParams; setParams: (next: URLSearchParams) => void }) {
   const sort = SORTS.find((s) => s.id === params.get('sort'))?.id ?? 'title'
   const genre = params.get('genre') ?? ''
   const collection = params.get('collection') ?? ''
   const [find, setFind] = useState('')
+  const phone = usePhoneLayout()
+  const [sheet, setSheet] = useState(false)
   const query = useInfiniteQuery({
     queryKey: ['library-all', lib.id, sort, genre, collection],
     initialPageParam: undefined as string | undefined,
@@ -68,23 +90,41 @@ function Titles({ lib, collections, params, setParams }: { lib: Library; collect
   const collectionItems: MenuEntry[] = [{ label: 'All', checked: !collection, onSelect: () => set('collection', '') }, ...collections.map((c) => ({ label: c.name, checked: c.id === collection, onSelect: () => set('collection', c.id) }))]
   const letters = new Set(shown.map((t) => letterOf(t.title)))
   const jump = (letter: string) => document.querySelector(`.lp-grid [data-letter="${letter}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const sortLabel = SORTS.find((s) => s.id === sort)!.label
+  const filtered = [genre, collections.find((c) => c.id === collection)?.name].filter(Boolean).join(' · ')
   return (
     <>
-      <div className="lp-tools" role="toolbar" aria-label="Sort and filter">
+      {phone ? (
+        <div className="lp-tools lp-tools--phone" role="toolbar" aria-label="Sort and filter">
+          <span className="lp-count" aria-live="polite">{query.isPending ? '' : `${shown.length.toLocaleString('en-US')}${query.hasNextPage ? '+' : ''} ${lib.kind === 'movies' ? 'movies' : 'series'}`}</span>
+          <span className="lp-grow" />
+          <button type="button" className="lp-chip" aria-haspopup="dialog" onClick={() => setSheet(true)}>
+            <SlidersIcon /><span>{filtered ? `${sortLabel} · ${filtered}` : sortLabel}</span>
+          </button>
+        </div>
+      ) : <div className="lp-tools" role="toolbar" aria-label="Sort and filter">
         <span className="lp-count" aria-live="polite">{query.isPending ? '' : `${shown.length.toLocaleString('en-US')}${query.hasNextPage ? '+' : ''} ${lib.kind === 'movies' ? 'movies' : 'series'}`}</span>
         <Select name="Genre" value={genre || 'All genres'} items={genreItems} navigateOnArrows />
         {collections.length > 0 && <Select name="Collection" value={collections.find((c) => c.id === collection)?.name ?? 'All'} items={collectionItems} navigateOnArrows />}
         <span className="lp-grow" />
         <label className="lp-find"><span className="sr">Find in {lib.name}</span><input type="search" placeholder={`Find in ${lib.name}`} value={find} onChange={(e) => setFind(e.target.value)} /></label>
         <Select name="Sort by" value={SORTS.find((s) => s.id === sort)!.label} items={sorts} navigateOnArrows />
-      </div>
+      </div>}
+      {sheet && (
+        <Drawer variant="bottom" title="Sort and filter" onClose={() => setSheet(false)} className="lp-sheet">
+          <h2 className="lp-sheet-title">Sort and filter</h2>
+          <SheetChoices label="Sort by" items={sorts} />
+          {genres.length > 0 && <SheetChoices label="Genre" items={genreItems} />}
+          {collections.length > 0 && <SheetChoices label="Collection" items={collectionItems} />}
+        </Drawer>
+      )}
       {query.isError ? <ErrorPanel error={query.error} title="Couldn't load this library's titles" onRetry={() => void query.refetch()} />
         : query.isPending ? <Surface className="lp-skeleton" aria-hidden="true">{[70, 55, 62, 48].map((w) => <SkeletonBar key={w} width={`${w}%`} />)}</Surface>
         : shown.length === 0 ? <p className="lp-note">No titles match.</p>
         : (
           <div className="lp-layout" data-rail-entry>
             <div className="lp-grid">{shown.map((t) => <TitleCard key={t.id} t={t} />)}</div>
-            {sort === 'title' && (
+            {sort === 'title' && !phone && (
               <div className="lp-az" role="group" aria-label="Jump to letter">
                 {['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => <button key={c} type="button" disabled={!letters.has(c)} aria-label={`Jump to ${c}`} onClick={() => jump(c)}>{c}</button>)}
               </div>

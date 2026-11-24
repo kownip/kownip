@@ -49,6 +49,8 @@ export interface Member {
   stalled: boolean
   own_access: boolean
   cant_play?: string
+  /** The device shows the room's player. A device counts as not watching until it sends `here`. */
+  watching: boolean
 }
 
 /**
@@ -88,6 +90,9 @@ export type ClientMsg =
   | { t: 'transfer'; member: Id }
   | { t: 'transfer_acting'; member: Id }
   | { t: 'leave' }
+  | { t: 'clear_item' } // host or acting host: the room goes idle, with no title
+  | { t: 'away' } // this device does not show the room's player
+  | { t: 'here' } // this device shows the room's player
   | ({ t: 'set_settings' } & Partial<Settings>)
 
 export type ServerMsg =
@@ -133,7 +138,7 @@ function isRoom(v: unknown): v is Room {
 }
 
 function isMember(v: unknown): v is Member {
-  return isObj(v) && isId(v.id) && isStr(v.gate) && GATES.includes(v.gate)
+  return isObj(v) && isId(v.id) && isStr(v.gate) && GATES.includes(v.gate) && typeof v.watching === 'boolean'
 }
 
 // Returns null for unknown or malformed text. Never throws.

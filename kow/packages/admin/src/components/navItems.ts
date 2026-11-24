@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
 import {
-  BlocklistIcon, CardsIcon, HistoryIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, ServerIcon, type IconProps, type NavIconName,
+  BlocklistIcon, CardsIcon, DownloadIcon, HistoryIcon, LibrariesIcon, RequestsIcon, SettingsIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, ServerIcon, type IconProps, type NavIconName,
 } from '@kow/shared'
 
 export interface NavItem {
@@ -36,9 +36,16 @@ export const NAV_GROUPS: NavItem[][] = [
   ],
 ]
 
-/** The four destinations in the phone tab bar by default; everything else is reached from the More
+/** The names of NAV_GROUPS, in order: the headings of the phone's More screen. A group without a name here is "More pages". */
+export const NAV_GROUP_LABELS: string[] = ['Media', 'Server', 'Diagnostics']
+
+/** The four destinations in the tab bar above 760px (the 761 to 860px rail); everything else is reached from the More
     screen. */
 export const DEFAULT_PRIMARY: string[] = ['/dashboard', '/library', '/requests', '/download']
+
+/** The admin destinations in the tab bar at 760px and below: Dashboard only, then More. Everything else is reached from
+    the More screen; the phone top bar's mark goes back to the app. */
+export const PHONE_PRIMARY: string[] = ['/dashboard']
 
 export const MORE_PATH = '/more'
 
@@ -88,3 +95,24 @@ export const DOWNLOAD_TABS: SettingsTab[] = [
   { id: 'indexers', label: 'Indexers', icon: RadarIcon },
   { id: 'clients', label: 'Download clients', icon: ServerIcon },
 ]
+
+/** A page of a section, for the phone: its name, icon and route. `settings` marks the section's settings view, which a
+    phone opens from a gear on the title row instead of listing it with the others. */
+export interface SubPage { label: string; icon: ComponentType<IconProps>; to: string; settings?: boolean }
+
+/** The sections that have pages of their own, by section path. A phone lists the pages without `settings` in a selector
+    under the title, and puts the `settings` one behind the gear (SectionNav.tsx). */
+export const SECTION_PAGES: Record<string, SubPage[]> = {
+  [LIBRARY_PATH]: [{ label: 'Libraries', icon: LibrariesIcon, to: LIBRARY_PATH }, { label: 'Library settings', icon: SettingsIcon, to: LIBRARY_SETTINGS, settings: true }],
+  [REQUESTS_PATH]: [
+    { label: 'Waiting', icon: RequestsIcon, to: REQUESTS_PATH },
+    ...REQUEST_VIEWS.map((v) => ({ label: v.label, icon: v.icon ?? CardsIcon, to: `${REQUESTS_PATH}/${v.id}` })),
+    { label: 'Requests settings', icon: SettingsIcon, to: REQUESTS_SETTINGS, settings: true },
+  ],
+  [RELEASES_PATH]: [{ label: 'Releases settings', icon: SettingsIcon, to: RELEASES_SETTINGS, settings: true }],
+  [DOWNLOAD_PATH]: [
+    { label: 'Queue', icon: DownloadIcon, to: DOWNLOAD_PATH },
+    ...DOWNLOAD_VIEWS.map((v) => ({ label: v.label, icon: v.icon ?? HistoryIcon, to: `${DOWNLOAD_PATH}/${v.id}` })),
+    { label: 'Download settings', icon: SettingsIcon, to: DOWNLOAD_SETTINGS, settings: true },
+  ],
+}

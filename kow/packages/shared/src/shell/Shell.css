@@ -1,4 +1,7 @@
-:where(html[data-shell]) {
+/* The whole file is scoped to the Shell (html[data-shell]). The client's phone tab bar (apps/app PhoneTabs, which marks
+   html[data-phone-tabs]) reuses the phone side rail below inside a `.ph-rail` box, so Home, a title and More get the
+   same bar as the settings pages. */
+:where(html[data-shell], html[data-phone-tabs]) {
 .app { position: relative; z-index: 1; display: grid; grid-template-columns: var(--side-rail, var(--side-rail-w)) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100svh; }
 .app.anim { transition: grid-template-columns var(--dur-base) var(--ease-out); }
 .app[data-side-rail="open"] { --side-rail: var(--side-rail-w-open); }
@@ -117,11 +120,11 @@
   .side-rail-list li.gap, .side-rail-list li.secondary, .side-rail-list li.exit, .app[data-side-rail="open"] .side-rail-sub { display: none; }
   .app .side-rail-toggle { display: none; }
   .side-rail-list li.more { display: block; }
-  .app .side-rail-list a, .app[data-side-rail="open"] .side-rail-list a { display: grid; grid-template-columns: minmax(0, 1fr); place-items: initial; align-content: center; gap: 3px; width: 100%; height: 54px; margin: 0; padding: 0 0 3px; border: 1px solid transparent; border-radius: 27px; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
-  .app .side-rail-list a .side-rail-badge, .app[data-side-rail="open"] .side-rail-list a .side-rail-badge { top: 4px; left: calc(50% + 4px); }
+  .app .side-rail-list a, .app[data-side-rail="open"] .side-rail-list a, .ph-rail .side-rail-list a { display: grid; grid-template-columns: minmax(0, 1fr); place-items: initial; align-content: center; gap: 3px; width: 100%; height: 54px; margin: 0; padding: 0 0 3px; border: 1px solid transparent; border-radius: 27px; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+  .app .side-rail-list a .side-rail-badge, .app[data-side-rail="open"] .side-rail-list a .side-rail-badge, .ph-rail .side-rail-list a .side-rail-badge { top: 4px; left: calc(50% + 4px); }
   /* The capsule is the .side-rail-pill, which Sidebar slides under the active link; the link itself only
      brightens. */
-  .app .side-rail-list a[aria-current="page"], .app[data-side-rail="open"] .side-rail-list a[aria-current="page"] { color: var(--accent); }
+  .app .side-rail-list a[aria-current="page"], .app[data-side-rail="open"] .side-rail-list a[aria-current="page"], .ph-rail .side-rail-list a[aria-current="page"] { color: var(--accent); }
   .side-rail-pill { display: block; position: absolute; top: 6px; left: 0; width: var(--pill-w, 0); height: 54px; border: 1px solid var(--mat-control-edge); border-radius: 27px; background: var(--mat-chrome-live, rgba(255, 255, 255, 0.16)) var(--mat-chrome-solid, var(--mat-side-rail-fallback)); box-shadow: inset 0 1px 0 var(--mat-control-edge); translate: var(--pill-x, 0) 0; opacity: var(--pill-on, 0); pointer-events: none; }
   .side-rail[data-ready] .side-rail-pill { transition: translate var(--dur-slow) var(--ease-in-out), width var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft); }
   .side-rail-list a { transition: color var(--dur-base) var(--ease-soft); }
@@ -165,7 +168,7 @@
 @media (max-width: 480px) {
   .side-rail { left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); height: 60px; padding: 5px; }
   .side-rail[data-material="side-rail"] { border-radius: 30px; }
-  .app .side-rail-list a, .app[data-side-rail="open"] .side-rail-list a { height: 48px; padding-bottom: 2px; border-radius: 24px; gap: 2px; }
+  .app .side-rail-list a, .app[data-side-rail="open"] .side-rail-list a, .ph-rail .side-rail-list a { height: 48px; padding-bottom: 2px; border-radius: 24px; gap: 2px; }
   .side-rail-pill { top: 5px; height: 48px; border-radius: 24px; }
   .side-rail-list svg { width: 21px; height: 21px; }
   .side-rail-list .lbl, .app[data-side-rail="open"] .side-rail-list .lbl { font-size: 11.5px; line-height: 12px; }
@@ -193,7 +196,7 @@
 }
 
 /* While scrubbing, the page you are on gives up its green: only the tab under the lens is lit (--mag). */
-.app .side-rail[data-scrub] .side-rail-list a[aria-current="page"] { color: color-mix(in srgb, var(--accent) calc(var(--mag, 0) * 100%), var(--muted)); }
+:is(.app, .ph-rail) .side-rail[data-scrub] .side-rail-list a[aria-current="page"] { color: color-mix(in srgb, var(--accent) calc(var(--mag, 0) * 100%), var(--muted)); }
 
 /* The wide side rail is a flush column: only its inner edge is a visible border, so the sheen stays off the
    top and bottom (and the viewport side) and lights that edge alone. */
@@ -206,6 +209,12 @@
 .topbar { grid-column: 1 / -1; position: sticky; top: var(--gap); z-index: 10; margin: var(--gap) calc(var(--pad) + var(--sb, 0px)) 0 var(--pad); height: var(--header-h); display: flex; align-items: center; gap: 8px; padding: 0 18px 0 var(--pad); }
 .brand { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0; border-radius: 10px; color: var(--muted); flex: none; }
 .brand svg { height: 28px; width: auto; }
+/* The name on wide screens, the mark alone on a phone (the bar has no room for both and the Lounge pill). */
+.brand .brand-mark { display: none; }
+@media (max-width: 480px) {
+  .brand .brand-name { display: none; }
+  .brand .brand-mark { display: block; }
+}
 .h-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
 
 /* phone: the header floats over the body (which carries matching top padding), so tucking it away moves
@@ -217,6 +226,16 @@
   .app[data-header="hidden"] .topbar:not(:focus-within) { transform: translateY(calc(-100% - 16px)); opacity: 0; pointer-events: none; }
 }
 @media (max-width: 860px) and (prefers-reduced-motion: reduce) { .topbar { transition: none; } }
+
+/* The client's phone chrome (the `phone` prop) takes over at 760px and below: its own flush top bar and bottom tab
+   strip replace the header and the side rail, and the canvas leaves room for both. */
+@media (max-width: 760px) {
+  .app[data-phone-chrome] > .topbar, .app[data-phone-chrome] > .side-rail { display: none; }
+  .app[data-phone-chrome] > .canvas { padding-top: calc(var(--phone-bar-h) + env(safe-area-inset-top, 0px) + 16px); padding-bottom: calc(var(--phone-tabs-h) + env(safe-area-inset-bottom, 0px) + 24px); }
+  /* The phone top bar alone (`phoneBar`, the admin portal): it replaces the header; the side rail stays. */
+  .app[data-phone-bar] > .topbar { display: none; }
+  .app[data-phone-bar] > .canvas { padding-top: calc(var(--phone-bar-h) + env(safe-area-inset-top, 0px) + 16px); }
+}
 }
 
 /* The root and body sit outside the wrapper above, so they are scoped here by the html attribute.

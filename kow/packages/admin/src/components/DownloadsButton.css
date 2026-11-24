@@ -1,0 +1,19 @@
+:where(html[data-app="admin"]) {
+/* The admin phone top bar's Downloads button and its sheet (DownloadsButton.tsx). The rows sit on the `panel` role. */
+.dl-btn { position: relative; width: 40px; height: 40px; margin: 0; }
+.dl-btn svg { width: var(--icon); height: var(--icon); }
+.dl-badge { position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--radius-control); background: var(--accent); color: var(--ground); font-size: var(--fs-2xs); font-weight: 600; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+.dl-dot { position: absolute; top: 4px; left: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); box-shadow: 0 0 0 2px var(--ground); }
+.dl-note { margin: 8px 4px; color: var(--muted); font-size: var(--fs-sm); }
+.dl-list { list-style: none; margin: 4px 0 0; padding: 0 4px 0 14px; border-radius: var(--radius-panel); }
+.dl-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; }
+.dl-row + .dl-row { border-top: 1px solid var(--surface-line); }
+.dl-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.dl-text b { overflow: hidden; font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.dl-text span { overflow: hidden; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis; }
+.dl-row[data-look] .dl-facts { color: var(--warning); }
+.dl-bar { display: block; height: 3px; margin: 4px 0 2px; overflow: hidden; border-radius: var(--radius-control); background: var(--glass-line); }
+.dl-bar i { display: block; height: 100%; background: var(--accent); }
+.dl-all { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 48px; margin-top: 12px; padding: 0 12px 0 14px; border: 0; border-radius: var(--radius-panel); background: var(--active); color: var(--text); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.dl-all svg { width: 18px; height: 18px; color: var(--muted); fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+}

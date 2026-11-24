@@ -13,6 +13,7 @@ const CLIENT: Record<ClientMsg['t'], true> = {
   in_sync: true, restarting: true, cant_play: true, rejoin_gate: true, report: true, wait_for: true,
   resume_now: true, next_now: true, set_item: true, cancel_next: true, next_decision: true, share: true, share_decision: true,
   invite: true, uninvite: true, kick: true, transfer: true, transfer_acting: true, leave: true, end: true, set_settings: true,
+  clear_item: true, away: true, here: true,
 }
 const SERVER: Record<ServerMsg['t'], true> = {
   welcome: true, pong: true, state: true, members: true, resync: true, error: true, join_prompt: true,

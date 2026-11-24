@@ -66,6 +66,15 @@
 /* The stamp hangs under the control, out of the layout, so showing it moves nothing. */
 .settings-page .set-stamp { position: absolute; top: calc(100% + 4px); right: 0; color: var(--accent); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; pointer-events: none; }
 .settings-page .set-control:has(.set-reset) .set-stamp { right: 38px; }
+.settings-page .set-stamp:not(:empty) { animation: set-stamp-in var(--dur-base) var(--ease-out); }
+/* Phone: the stamp sits on the setting's title row, at the right, inside the card; it takes no height. */
+@media (max-width: 760px) {
+  .settings-page .set-row { position: relative; }
+  .settings-page .set-row .set-control { position: static; }
+  .settings-page .set-row .set-stamp, .settings-page .set-row .set-control:has(.set-reset) .set-stamp { top: 16px; right: 16px; left: auto; line-height: var(--lh-base); }
+  .settings-page .set-namerow { padding-right: 52px; }
+}
+@media (prefers-reduced-motion: reduce) { .settings-page .set-stamp:not(:empty) { animation: none; } }
 .settings-page .set-reset, .settings-page .set-notice-close { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-item); background: transparent; color: var(--muted); cursor: pointer; transition: background var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
 .settings-page .set-reset:hover:not(:disabled), .settings-page .set-notice-close:hover { background: var(--active); color: var(--text); }
 .settings-page .set-reset:disabled { opacity: 0.5; cursor: default; }
@@ -145,3 +154,5 @@
 @property --fade { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @keyframes set-chevron-bounce { 0% { translate: 0 0; } 40% { translate: 0 calc(4px * var(--dir)); } 100% { translate: 0 0; } }
 @keyframes set-extra-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+
+@keyframes set-stamp-in { from { opacity: 0; } }

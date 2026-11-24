@@ -22,7 +22,7 @@ test('390 px: home, title, join and player pages do not overflow', async ({ peer
   await phone.page.goto(appUrl('/'))
   await expectNoSideways(phone.page, 'home')
   await phone.page.goto(appUrl(`/title/${movie.id}`))
-  await expect(phone.page.getByLabel('Start a Lounge Room').first()).toBeVisible()
+  await expect(phone.page.getByRole('button', { name: /^(Play|Resume)/ }).first()).toBeVisible()
   await expectNoSideways(phone.page, 'title')
 
   const room = await startRoom(host, movie)

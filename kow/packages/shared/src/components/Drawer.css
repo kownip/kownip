@@ -35,3 +35,40 @@
 @media (prefers-reduced-motion: reduce) {
   .drawer, .drawer-modal, .drawer-backdrop { animation: none; }
 }
+
+/* The bottom sheet (variant "bottom"): a phone sheet that rises from the bottom edge, as tall as its content up to 85%
+   of the window ("tall": just under the top safe area). A grab bar sits on top, then a header: the close X (or a back
+   arrow) on the left, the title in the middle, the view's action on the right; a hairline shows under it once the body
+   scrolls. Dragging it down (by the grab bar, the header, a `[data-drawer-grab]` element, or the body while it is
+   scrolled to the top) moves the sheet with the finger (`--sheet-drag`); a release past 30% of its height or a
+   fast flick slides it out (`data-closing`), otherwise it springs back. */
+.drawer.drawer-bottom { top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-height: min(85svh, calc(100svh - env(safe-area-inset-top, 0px) - 24px)); padding-bottom: env(safe-area-inset-bottom, 0px); border-radius: var(--radius-panel) var(--radius-panel) 0 0; border-width: 1px 0 0; transform: translateY(var(--sheet-drag, 0px)); transition: transform var(--dur-slow) var(--ease-out); animation: sheet-in var(--dur-slow) var(--ease-out); }
+.drawer.drawer-bottom[data-dragging] { transition: none; }
+.drawer.drawer-bottom[data-closing] { transform: translateY(100%); transition: transform var(--dur-base) var(--ease-in-out); }
+.drawer-grab { display: grid; place-items: center; flex: none; height: 22px; touch-action: none; cursor: grab; }
+.drawer-grab i { width: 36px; height: 5px; border-radius: var(--radius-control); background: var(--glass-line); }
+.drawer-bottom [data-drawer-grab] { touch-action: none; }
+.drawer-bottom .drawer-body { overscroll-behavior: contain; }
+.drawer-layer:has(.drawer-bottom) .drawer-backdrop { touch-action: none; }
+/* The tall sheet: its top just under the top safe area, with a thin strip of the page showing above it. */
+.drawer.drawer-bottom.drawer-tall { top: calc(env(safe-area-inset-top, 0px) + 12px); max-height: none; }
+.drawer-tall .drawer-body { padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+.drawer-bottom .drawer-head--sheet { display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px; align-items: center; gap: 4px; min-height: 48px; padding: 0 4px; border-bottom: 1px solid transparent; touch-action: none; transition: border-color var(--dur-fast) var(--ease-soft); }
+.drawer-bottom .drawer-head--sheet[data-scrolled] { border-bottom-color: var(--surface-line); }
+.drawer-bottom .drawer-head--sheet h2 { overflow: hidden; font-size: var(--fs-md); line-height: 1.3; font-weight: 600; text-align: center; white-space: nowrap; text-overflow: ellipsis; }
+.drawer-head-side { display: flex; align-items: center; justify-content: flex-start; min-width: 0; }
+.drawer-head-end { justify-content: flex-end; }
+.drawer-head-side .icon-btn { width: 40px; height: 40px; margin: 0; }
+.drawer-bottom .drawer-body { padding: 8px var(--gap) 20px; }
+@keyframes sheet-in { from { transform: translateY(100%); } }
+/* The floating head (head="float"): no grab bar and no header row, only a round X over the top left of the content,
+   which runs to the sheet's top edge. The whole body drags the sheet down while it is scrolled to the top. */
+.drawer-head--float { position: absolute; z-index: 2; top: 10px; left: 10px; touch-action: none; }
+.drawer .drawer-float-x[data-material] { margin: 0; border-radius: var(--radius-control); color: var(--text); }
+.drawer-float .drawer-body { padding: 0; }
+.drawer-float.drawer-tall { overflow: hidden; }
+/* No slide in: something else moves into the sheet (a picture growing into it). */
+.drawer.drawer-bottom[data-enter="none"] { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .drawer.drawer-bottom, .drawer.drawer-bottom[data-closing] { animation: none; transition: none; }
+}

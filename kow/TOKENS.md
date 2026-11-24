@@ -420,10 +420,22 @@ The panel is a `Glass role="menu"` popover, or a `Drawer` on a phone; rows are `
 (`packages/shared/src/icons/`, 20px, stroke 1.5).
 The player overlays (`PlayerLounge.css`) use `toast` and `sheet` materials; the member dot is `--warning`, the counter `--control`.
 
+The header pill (also `LoungeWidget.css`): no new tokens. At rest in a room it has the `--active` wash with a
+`--glass-line` hairline; Needs you is `--notice-tint` with a `--notice-line` edge. The bars are `--accent`, the avatar
+ring `--warning`. The width eases with `--dur-slow` / `--ease-elastic`; parts cross-fade with `--dur-base` /
+`--ease-soft`; the bars loop on `--dur-loop` / `--ease-in-out`; the marquee lasts a multiple of `--dur-loop` (longer
+text, more turns). The join notice is the `toast` material and drops in with `--dur-slow` / `--ease-elastic`. In the
+panel the Now Playing card is a `well`, the empty frame is `pending`, the status dots are `--positive`, `--control` and
+`--warning`, the progress fill `--accent` on `--surface-line`. New icons: `InviteIcon`, `LinkIcon`, `PowerIcon`.
+
 ## Added with the sign-in redesign
 
 - `--font-display`: Open Sauce Sans Bold (the logo's face, OFL, Latin subset in `assets/fonts/`), falling back to
   `--font`. For the pre-app display title only; nothing else uses it.
+- `--phone-bar-h`: `52px`, the phone's flush top bar (`PhoneChrome.css`), without the top safe area.
+- `--phone-tabs-h`: `70px`, the room the phone's floating tab bar takes at the bottom (the 60px bar and its 10px
+  margin), without the bottom safe area. Pages pad their foot by it; the mini player and toasts sit above it.
+- `--fs-input-touch`: `16px`, the smallest text in a field on a touch screen (`base.css` applies it under `(hover: none) and (pointer: coarse)`). iOS Safari zooms the whole page into a focused field with smaller text. Do not block zoom in the viewport meta instead.
 - `--fs-display`: `clamp(34px, 3vw, 44px)`, the sign-in title. The one size above `--fs-title`.
 - `--radius-art`: 28px, the sign-in picture panel. `--inset-art`: 12px, its gap from the window edge.
 - `KownipMark` (`packages/shared/src/icons/KownipMark.tsx`): the chevron and glass bar alone, cut from `KownipLogo`
@@ -435,6 +447,24 @@ The player overlays (`PlayerLounge.css`) use `toast` and `sheet` materials; the 
 - `KownipName` (`packages/shared/src/icons/KownipName.tsx`): the logo's "kownip." alone, one em tall, so it sits in a
   line of `--font-display` text at the same size (`.auth-name`: `height: 1em; vertical-align: -0.2em`). The sign-in
   title uses it when the server has no name.
+
+## Added with the phone sheets
+
+- `--phone-btn-h`: `40px`, a compact phone action: the Home hero's Play and its round Details and More buttons.
+- `--phone-action`: `44px`, a round phone action with a label under it (`LabelledActions`), and the Play row's height.
+- `--phone-logo-h`: `72px`, the height of the Home hero's clear-art box (the title text uses the same box).
+- `--phone-pages-h`: `20px`, the row of the Home hero's page bars.
+- `--setting-row-h`: `50px`, a row of the grouped settings list (`SettingList.tsx`: `SettingGroup`, `SettingRow`,
+  `SettingValueRow`, `SettingSwitchRow`, `SettingStepperRow`, `Stepper`). Groups are `well` boxes; header and footer
+  are `--fs-xs` in `--muted`.
+- `--space-2xs` (6px), `--space-md` (16px), `--space-lg` (24px): vertical rhythm of the phone action rows and the
+  settings groups.
+- `EmptyState` (`packages/shared/src/components/EmptyState.tsx`): centred `--muted` text at `--fs-md`, the icon in
+  `--faint`. No new colours.
+- Menu rows take `tone: 'danger'` (`--negative`) for an action that removes or ends something.
+- `MinusIcon`: the bar of `AddIcon`, for a stepper's Decrease.
+- The title sheet's colour wash and the floating X use existing tokens (`--ground` for the dim, the `control`
+  material for the X).
 
 ## Logo colours
 

@@ -1,0 +1,27 @@
+/* The grouped settings list (SettingList.tsx). Rows are --setting-row-h tall; groups are --space-lg apart. */
+.kow-sgroup { display: flex; flex-direction: column; gap: 6px; }
+.kow-sgroup + .kow-sgroup { margin-top: var(--space-lg); }
+.kow-sgroup-head { margin: 0 var(--gap); color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
+.kow-sgroup-rows { display: flex; flex-direction: column; overflow: hidden; }
+.kow-sgroup-foot { margin: 0 var(--gap); color: var(--muted); font-size: var(--fs-xs); }
+
+.kow-srow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: var(--setting-row-h); padding: 0 var(--gap); color: var(--text); font-size: var(--fs-md); text-align: start; }
+.kow-srow + .kow-srow, .kow-sgroup-rows > * + * { border-top: 1px solid var(--surface-line); }
+.kow-srow-label { flex: 1; min-width: 0; }
+.kow-srow-end { display: flex; align-items: center; gap: 6px; flex: none; color: var(--muted); }
+/* A value row is one button the width of the group. */
+.kow-srow--button { width: 100%; border: 0; border-radius: 0; background: none; font: inherit; font-size: var(--fs-md); cursor: pointer; }
+.kow-srow--button:disabled { cursor: default; }
+.kow-srow--button:disabled .kow-srow-chev { display: none; }
+.kow-srow-value { color: var(--muted); }
+.kow-srow-chev { width: 16px; height: 16px; color: var(--muted); }
+/* A switch row: the label on the left, the switch on the right, the whole row toggles it. */
+.kow-srow--switch { padding: 0; }
+.kow-srow--switch .kow-switch { display: flex; flex-direction: row-reverse; justify-content: space-between; align-items: center; width: 100%; min-height: var(--setting-row-h); padding: 0 var(--gap); }
+.kow-srow--switch .kow-switch-label { color: var(--text); font-size: var(--fs-md); }
+
+.kow-stepper { display: inline-flex; align-items: center; gap: 4px; }
+.kow-stepper-btn { display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--radius-control); color: var(--text); cursor: pointer; }
+.kow-stepper-btn:disabled { opacity: 0.4; cursor: default; }
+.kow-stepper-btn svg { width: 16px; height: 16px; }
+.kow-stepper-value { min-width: 44px; color: var(--text); font-variant-numeric: tabular-nums; text-align: center; }

@@ -1,17 +1,18 @@
-import { useEffect, useMemo, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate as useAppNavigate } from 'react-router'
-import { AccountMenu, NavIcon, Shell, ToastProvider, originLabel, originPath, originTarget, goToOrigin, slideTo, type ShellItem } from '@kow/shared'
+import { AccountMenu, NavIcon, PhoneTopBar, Shell, usePhoneLayout, ToastProvider, originLabel, originPath, originTarget, goToOrigin, slideTo, type ShellItem } from '@kow/shared'
 import { useRequests } from '../api/acquisition'
 import { useIssueSummary } from '../api/diagnostics'
 import { GlobalSearchProvider } from '../hooks/useGlobalSearch'
 import { useNavPrimary } from '../hooks/useNavPrimary'
 import { adminPath, useLocation, useNavigate } from '../router'
 import { useHeaderSearch } from './Header'
+import { DownloadsButton } from './DownloadsButton'
 import { LibrarySettingsNav } from './LibrarySettingsNav'
 import { SettingsNav } from './SettingsNav'
 import {
-  DOWNLOAD_PATH, DOWNLOAD_SETTINGS, DOWNLOAD_TABS, DOWNLOAD_VIEWS, REQUEST_VIEWS, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS, RELEASE_TABS, RELEASES_PATH,
-  RELEASES_SETTINGS, REQUESTS_PATH, REQUESTS_SETTINGS,
+  DOWNLOAD_PATH, DOWNLOAD_SETTINGS, DOWNLOAD_TABS, DOWNLOAD_VIEWS, REQUEST_VIEWS, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS, RELEASE_TABS, RELEASES_PATH, isMorePath,
+  RELEASES_SETTINGS, REQUESTS_PATH, REQUESTS_SETTINGS, type NavItem,
 } from './navItems'
 
 /** The pages that list their settings tabs under them in the side rail, and those tabs. */
@@ -56,7 +57,7 @@ const pageKey = (pathname: string) =>
   settingsPrefixes.find((prefix) => pathname.startsWith(`${prefix}/`)) ?? tabGroups.find((group) => group.includes(pathname))?.[0] ?? pathname
 
 function Frame() {
-  const primary = useNavPrimary()
+  const navPrimary = useNavPrimary()
   const navigate = useNavigate()
   const appNavigate = useAppNavigate() // outside the portal: Home, search, browse and preferences belong to the app
   const search = useHeaderSearch()
@@ -71,7 +72,21 @@ function Frame() {
   // Requests that wait for approval; the list is asked for every 30 seconds.
   const waitingRequests = (useRequests().data?.items ?? []).filter((r) => r.state === 'pending').length
   const groups = useMemo(() => groupsFor(section, openIssues, waitingRequests), [section, openIssues, waitingRequests])
+  // The phone's middle tab: the last page opened from More (Dashboard, <that page>, More). It lives as long as this shell,
+  // so leaving the portal clears it, and moving to another More page replaces it.
+  // Above 760px there is no middle tab: the rail is the four defaults and More.
+  const phone = usePhoneLayout()
+  const opened = phone ? NAV_GROUPS.flat().find((item) => !navPrimary.has(item.to) && isIn(pathname, item.to)) : undefined
+  const [middle, setMiddle] = useState<NavItem | undefined>(opened)
+  if (opened && opened.to !== middle?.to) setMiddle(opened)
+  const primary = useMemo(() => (phone && middle ? new Set([...navPrimary, middle.to]) : navPrimary), [phone, navPrimary, middle])
   const adminPrimary = useMemo(() => new Set([...primary].map(adminPath)), [primary])
+  // At 760px and below the header is the app's phone top bar (the mark leaves for the app's Home). A page opened from
+  // More gets a Back button to More there.
+  const fromMore = pathname !== MORE_PATH && isMorePath(pathname, primary)
+  // Inside the middle tab's page (a job of Jobs), Back goes up to the page itself; on its root the mark shows.
+  const upTo = phone && middle && pathname.startsWith(`${middle.to}/`) && !SUB_NAVS.some((nav) => nav.page === middle.to) ? middle : undefined
+  const back = fromMore ? { label: 'Back to More', go: () => navigate(MORE_PATH) } : upTo ? { label: `Back to ${upTo.label}`, go: () => navigate(upTo.to) } : undefined
   return (
     <Shell
       groups={groups}
@@ -87,6 +102,7 @@ function Frame() {
       barClassName={search.searching ? 'searching' : undefined}
       primary={adminPrimary}
       morePath={MORE}
+      phoneBar={(hidden) => phone && <PhoneTopBar hidden={hidden} onBack={back?.go} backLabel={back?.label} actions={<DownloadsButton />} />}
       middle={search.middle}
       actions={search.actions}
       account={

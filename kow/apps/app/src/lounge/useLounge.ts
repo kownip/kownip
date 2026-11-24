@@ -20,6 +20,8 @@ export interface Lounge {
   error: string | null
   /** The last error moss sent inside the room (`no_title`, `no_file`, `not_shareable`...). `n` counts them. */
   problem: { code: string; n: number } | null
+  /** Who stopped the video, when someone else cleared the room's title. Null once a title is set again, or for your own stop. */
+  stoppedBy: string | null
   /** A user without access waits for the host to share the title. */
   pending: boolean
   cannotSync: boolean

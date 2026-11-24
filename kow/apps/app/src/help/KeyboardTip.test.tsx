@@ -168,3 +168,11 @@ test('the example waits for the spotlight, then disappears after a short hold', 
     expect(example).toHaveAttribute('data-visible', 'false')
   } finally { vi.useRealTimers() }
 })
+
+test.each([['a phone', '(max-width: 760px)'], ['a touch tablet', '(hover: none) and (pointer: coarse)']])('on %s the round button is not drawn', async (_device, part) => {
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes(part), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+  help(null)
+  await waitFor(() => expect(fetch).toHaveBeenCalled())
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+  expect(screen.queryByRole('button', { name: 'Keyboard shortcuts' })).toBeNull()
+})

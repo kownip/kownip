@@ -609,7 +609,8 @@ test('episode list only marks the top edge for fading when scrolled down', async
 })
 
 test.each([['mobile', true], ['desktop', false]])('on %s Space and the description button expand and collapse episode text', async (_device, mobile) => {
-  vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: mobile && query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+  // The old narrow list (821px and below), not the phone layout (760px and below), which has its own rows.
+  vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: mobile && query.includes('max-width') && !query.includes('760px'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
   const shelf = await home()
   fireEvent.click(await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ })))
   await waitFor(() => expect(document.querySelectorAll('.td-pick').length).toBeGreaterThan(1))
@@ -1241,4 +1242,40 @@ test('a dotted query suggests the settings areas and then the keys, and a sugges
   expect(field).toHaveValue('playback.')
   fireEvent.click(await screen.findByRole('button', { name: 'playback.audio_language' }))
   expect(field).toHaveValue('playback.audio_language')
+})
+
+/** A 390px phone: every phone query matches, hover does not. */
+const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width') && !query.includes('prefers-reduced-motion'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+
+test('at phone width a poster tap opens its title at once, with no hero preview first', async () => {
+  phoneWidth()
+  const shelf = await home()
+  const card = await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ }))
+  fireEvent.pointerEnter(card.closest('.hm-card')!, { pointerType: 'touch' })
+  fireEvent.click(card)
+  expect(where()).toBe('/title/t1')
+})
+
+test('at phone width the hero has no arrows and shows a page indicator; the phone chrome replaces the bar', async () => {
+  phoneWidth()
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  await waitFor(() => expect(hero.querySelector('.hm-pages')).not.toBeNull())
+  expect(hero.querySelectorAll('.hm-pages i[data-on]')).toHaveLength(1)
+  expect(document.querySelector('.hm-bar')).toBeNull()
+  expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'kownip home' })).toBeInTheDocument()
+})
+
+test('at phone width the title page has no hero: a header, then the season chips and the episodes in one list', async () => {
+  phoneWidth()
+  const shelf = await home()
+  fireEvent.click(await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ })))
+  const header = await screen.findByRole('banner', { name: 'Ashfall Tapes' })
+  expect(header).toHaveClass('td-ph')
+  expect(document.querySelector('.td .hero')).toBeNull()
+  // A sheet over Home: its round X closes it, and Home stays underneath.
+  const sheet = screen.getByRole('dialog', { name: 'Ashfall Tapes' })
+  expect(within(sheet).getByRole('button', { name: 'Close' })).toBeInTheDocument()
+  expect(shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/, hidden: true })).toBeInTheDocument()
 })

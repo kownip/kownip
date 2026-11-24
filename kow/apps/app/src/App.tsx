@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { HashRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
-import { AuthPending, AuthProvider, Backdrop, ErrorBoundary, Login, RequireAuth, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks } from '@kow/shared'
+import { HashRouter, Route, Routes, matchPath, useLocation, useNavigate, type Location } from 'react-router'
+import { AuthPending, AuthProvider, Backdrop, ErrorBoundary, Login, PhoneBarActions, RequireAuth, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks } from '@kow/shared'
 import { AppLayout } from './AppShell'
 import { HomePage } from './home/HomePage'
 import { PreferencesPage } from './preferences/PreferencesPage'
@@ -14,7 +14,8 @@ import { PlayerProvider } from './player/PlayerHost'
 import { tokensChrome } from './home/TokensChrome'
 import { AdminRoutes, loadAdmin } from './adminChunk'
 import { LoungeRoot } from './lounge/session'
-import { LoungeBridge, ResumeCard } from './lounge/LoungeBridge'
+import { LoungeBridge } from './lounge/LoungeBridge'
+import { LoungeWidget } from './lounge/LoungeWidget'
 import { JoinPage } from './lounge/JoinPage'
 import { LoginCodePage } from './login/LoginCodePage'
 import { AuthorizePage } from './oidc/AuthorizePage'
@@ -22,6 +23,11 @@ import { AuthorizeErrorPage } from './oidc/AuthorizeErrorPage'
 import { LogoutPage } from './oidc/LogoutPage'
 import { SignedOutPage } from './oidc/SignedOutPage'
 import { KeyboardTip } from './help/KeyboardTip'
+import { MorePage } from './phone/MorePage'
+import { LoungePage } from './lounge/LoungePage'
+import { TitleSheet } from './title/TitleSheet'
+import { closeTitle } from './title/transition'
+import { usePhoneLayout } from './phone/PhoneChrome'
 
 /** The admin portal is its own chunk: a viewer who never opens /admin never downloads it. Once it is loaded (a
     page transition into it loads it first) it renders at once; otherwise it suspends until it arrives. */
@@ -36,7 +42,17 @@ export function AppRoutes() {
   useTrackOrigin()
   const { state } = useAuth()
   const navigate = useNavigate()
-  const { pathname } = useLocation()
+  const location = useLocation()
+  const { pathname } = location
+  // At phone width a title is a sheet over the page it was opened from (the background location). That page keeps
+  // rendering underneath, so closing the sheet finds it as it was. A direct load or a reload has Home underneath.
+  const phone = usePhoneLayout()
+  const sheet = phone && !!matchPath('/title/:id', pathname)
+  const [under, setUnder] = useState<Location | null>(null)
+  if (!matchPath('/title/:id', pathname) && under?.key !== location.key) setUnder(location)
+  const home: Location = { pathname: '/', search: '', hash: '', state: null, key: 'home' }
+  const background = sheet ? under ?? home : location
+  const closeSheet = () => closeTitle(navigate, () => (under ? navigate(-1) : navigate('/', { replace: true })))
   useEffect(() => {
     if (state.status !== 'signedIn') return
     let waiting = false
@@ -117,8 +133,8 @@ export function AppRoutes() {
     <>
     <Backdrop />
     {/* A render error on one screen shows the error panel there; going to another route clears it. */}
-    <ErrorBoundary resetKey={pathname}>
-    <Routes>
+    <ErrorBoundary resetKey={background.pathname}>
+    <Routes location={background}>
       <Route path="login" element={<Login home="/" setupPath="/admin/setup" />} />
       <Route path="login/code/:code?" element={<LoginCodePage />} />
       <Route path="authorize/:id" element={<AuthorizePage />} />
@@ -135,10 +151,13 @@ export function AppRoutes() {
         <Route path="library/:id" element={<LibraryPage />} />
       </Route>
       <Route path="title/:id" element={<RequireAuth><ToastProvider><TitlePage /></ToastProvider></RequireAuth>} />
+      <Route path="lounge" element={<RequireAuth><ToastProvider><LoungePage /></ToastProvider></RequireAuth>} />
+      <Route path="more" element={<RequireAuth><ToastProvider><MorePage /></ToastProvider></RequireAuth>} />
       <Route path="lounge/:code" element={<RequireAuth><ToastProvider><JoinPage /></ToastProvider></RequireAuth>} />
       <Route path="watch/:id" element={<RequireAuth><div /></RequireAuth>} />
       <Route path="*" element={<RequireAuth><ToastProvider><HomePage chrome={tokensChrome} /></ToastProvider></RequireAuth>} />
     </Routes>
+    {sheet && <Routes><Route path="title/:id" element={<RequireAuth><ToastProvider><TitleSheet onClose={closeSheet} /></ToastProvider></RequireAuth>} /></Routes>}
     </ErrorBoundary>
     </>
   )
@@ -152,9 +171,8 @@ export function App() {
         <HashRouter useTransitions={false}>
           <LoungeRoot>
             <PlayerProvider>
-              <AppRoutes />
-              <LoungeBridge />
-              <ResumeCard />
+              {/* The phone top bar's right slot, for the app and the admin portal alike. */}
+              <PhoneBarActions.Provider value={<LoungeWidget />}><LoungeBridge><AppRoutes /></LoungeBridge></PhoneBarActions.Provider>
               <KeyboardTip />
             </PlayerProvider>
           </LoungeRoot>

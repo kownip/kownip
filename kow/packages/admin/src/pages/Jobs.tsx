@@ -12,7 +12,7 @@ import {
   StopIcon,
   Menu,
   type MenuEntry,
-  useNow, ErrorPanel
+  useNow, ErrorPanel, EmptyState
 } from '@kow/shared'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
@@ -329,12 +329,10 @@ export function Jobs() {
         </section>
       ) : rows.length === 0 ? (
         <section aria-label="Jobs">
-          <div className="empty">
-            <span>No jobs since kownip started. Scans and metadata refreshes show up here.</span>
-          </div>
+          <EmptyState className="empty">No jobs since kownip started. Scans and metadata refreshes show up here.</EmptyState>
         </section>
       ) : shown.length === 0 ? (
-        <p className="live-none" role="status">No job matches this view.</p>
+        <EmptyState className="live-none" role="status">No job matches this view.</EmptyState>
       ) : (
         table(shown)
       )}

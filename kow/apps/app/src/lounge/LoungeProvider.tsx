@@ -4,7 +4,7 @@ import { playbackEngine } from '../player/engine'
 import { TransportContext, createLocalTransport, type TransportFactory } from '../player/transport'
 import { Clock, now } from './clock'
 import { Driver } from './driver'
-import { resolveJoinPrompt } from './roster'
+import { resolveJoinPrompt, sameId } from './roster'
 import { createLoungeTransport } from './loungeTransport'
 import { helloFrame, type ClientMsg, type Id, type Member, type Room } from './protocol'
 import { LoungeSocket } from './socket'
@@ -16,6 +16,8 @@ export interface LoungeProviderProps {
   deviceId: string
   /** Leave out to follow this member's own access; true plays on a room pass (no progress is saved). */
   passOnly?: boolean
+  /** moss says the session ended: leave the room at once, without a farewell. */
+  onUnauthenticated?: () => void
   children: ReactNode
 }
 
@@ -27,7 +29,7 @@ const idle: TransportFactory = () => ({
   skip: () => 0,
 })
 
-export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, children }: LoungeProviderProps) {
+export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, onUnauthenticated, children }: LoungeProviderProps) {
   const [driver, setDriver] = useState<Driver | null>(null)
   const [room, setRoom] = useState<Room | null>(null)
   const [members, setMembers] = useState<Member[]>([])
@@ -42,13 +44,26 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, children
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [problem, setProblem] = useState<Lounge['problem']>(null)
+  const [stoppedBy, setStoppedBy] = useState<string | null>(null)
   const joined = useRef(false)
+  const unauthenticated = useRef(onUnauthenticated)
+  useEffect(() => { unauthenticated.current = onUnauthenticated })
 
   useEffect(() => {
     if (!url) return
     const clock = new Clock()
     joined.current = false
     let d: Driver | null = null
+    // The last room, members and member id seen, to name who cleared the title.
+    let last: { room: Room | null; members: Member[]; me: Id | null } = { room: null, members: [], me: null }
+    const seeRoom = (next: Room) => {
+      if (next.item_id !== null) setStoppedBy(null)
+      else if (last.room && last.room.item_id !== null && next.changed_by !== undefined && !sameId(next.changed_by, last.me)) {
+        setStoppedBy(last.members.find((m) => sameId(m.id, next.changed_by))?.name ?? null)
+      }
+      last = { ...last, room: next }
+      setRoom(next)
+    }
     const socket: LoungeSocket = new LoungeSocket({
       url,
       clock,
@@ -64,13 +79,16 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, children
       onMutedFallback: () => setMutedFallback(true),
       onCannotSync: () => setCannotSync(true),
       onMessage: (msg) => {
-        if (msg.t === 'welcome') { joined.current = true; setPending(false); setMemberId(msg.member_id); setRoom(msg.room) }
-        else if (msg.t === 'state') setRoom(msg.room)
-        else if (msg.t === 'members') setMembers(msg.members)
+        if (msg.t === 'welcome') { joined.current = true; setPending(false); setMemberId(msg.member_id); last = { ...last, me: msg.member_id }; seeRoom(msg.room) }
+        else if (msg.t === 'state') seeRoom(msg.room)
+        else if (msg.t === 'members') { last = { ...last, members: msg.members }; setMembers(msg.members) }
         else if (msg.t === 'join_prompt') setJoinIds(msg.members)
         else if (msg.t === 'share_prompt') setSharePrompt(msg)
         else if (msg.t === 'pending') setPending(true)
-        else if (msg.t === 'error') {
+        else if (msg.t === 'error' && msg.code === 'unauthenticated') {
+          socket.close()
+          unauthenticated.current?.()
+        } else if (msg.t === 'error') {
           // An error before the welcome is a refused join: moss closes the socket, so stop the retries too.
           if (!joined.current) { setPending(false); setError(msg.code); socket.close() }
           else setProblem((p) => ({ code: msg.code, n: (p?.n ?? 0) + 1 }))
@@ -100,6 +118,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, children
       setError(null)
       setPending(false)
       setProblem(null)
+      setStoppedBy(null)
     }
   }, [url, deviceId])
 
@@ -108,7 +127,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, children
   const joinPrompt = useMemo(() => resolveJoinPrompt(joinIds, members), [joinIds, members])
   const passOnly = passOnlyProp ?? members.find((m) => m.id === memberId)?.own_access === false
   const value = useMemo<Lounge | null>(() => (!url ? null : {
-    room, members, memberId, drift, joinPrompt, sharePrompt, closed, mutedFallback, cannotSync, passOnly, connected, error, problem, pending, send,
+    room, members, memberId, drift, joinPrompt, sharePrompt, closed, mutedFallback, cannotSync, passOnly, connected, error, problem, pending, stoppedBy, send,
     answerPrompt: (a) => driver?.answerPrompt(a),
     dismissJoinPrompt: () => setJoinIds([]),
     dismissSharePrompt: () => setSharePrompt(null),
@@ -119,7 +138,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, children
     },
     reportFailure: (reason) => driver?.reportFailure(reason),
     serverNow: () => driver?.serverNow() ?? now(),
-  }), [url, room, members, memberId, drift, joinPrompt, sharePrompt, closed, mutedFallback, cannotSync, passOnly, connected, error, problem, pending, send, driver])
+  }), [url, room, members, memberId, drift, joinPrompt, sharePrompt, closed, mutedFallback, cannotSync, passOnly, connected, error, problem, pending, stoppedBy, send, driver])
 
   return (
     <LoungeContext.Provider value={value}>

@@ -66,4 +66,31 @@
   .library-card-progress { margin-inline-start: 20px; }
   .library-card .lib-details { padding: 4px 16px 16px; }
 }
+/* Phone (760px and below): a compact grouped list. One row of about 60px: a small type icon, the name, and under it
+   the count and the state as a coloured dot with its word (no pill); no path and no chevron. A tap opens the details in
+   a bottom sheet. In select mode a check circle leads the row. */
+@media (max-width: 760px) {
+  .library-cards { gap: 0; overflow: hidden; border-radius: var(--radius-panel); background: var(--surface-fill); box-shadow: inset 0 0 0 1px var(--surface-line); }
+  .library-card { --mat-panel-fill: transparent; --mat-panel-base: transparent; border-radius: 0; }
+  .library-card + .library-card { border-top: 1px solid var(--surface-line); }
+  .library-card-header { padding-inline-end: 4px; border-radius: 0; }
+  .library-card-toggle { grid-template-columns: auto 22px auto minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 12px; row-gap: 1px; min-height: 56px; padding: 7px 4px 7px 14px; border-radius: 0; }
+  .library-card-chevron, .library-card-path { display: none; }
+  .library-card-toggle::before { content: ''; grid-row: 1 / 3; width: 0; }
+  .library-card-toggle[aria-pressed]::before { width: 20px; height: 20px; border: 1.5px solid var(--muted); border-radius: 50%; }
+  .library-card-toggle[aria-pressed="true"]::before { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 45%, transparent 50%); }
+  .library-card-glyph { grid-row: 1 / 3; inline-size: 22px; block-size: 22px; background: none; box-shadow: none; }
+  .library-card-glyph[data-material]::before, .library-card-glyph[data-material]::after { display: none; }
+  .library-card-identity { grid-column: 3 / 5; grid-row: 1; }
+  .library-card-identity .nm { overflow: hidden; font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
+  .library-card-count, .library-card-state { grid-row: 2; color: var(--muted); font-size: var(--fs-xs); }
+  .library-card-count { grid-column: 3; }
+  .library-card-state { grid-column: 4; justify-self: start; display: flex; align-items: center; gap: 4px; }
+  .library-card-state::before { content: '·'; }
+  /* The state as a word with its coloured mark, without the pill's box. */
+  .library-card-state .pill { height: auto; padding: 0; border: 0; background: none; box-shadow: none; font-size: var(--fs-xs); }
+  .library-card-state .pill svg { width: 10px; height: 10px; }
+  .library-card-progress { padding: 0 14px 8px; }
+  .library-sheet-path { margin: 0 0 12px; overflow-wrap: anywhere; color: var(--muted); font-size: var(--fs-xs); }
+}
 }

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import {
-  ChevronIcon, Collapse, DotsIcon, Menu, MovieIcon, SeriesIcon, SkeletonBar, type MenuEntry,
+  ChevronIcon, Collapse, DotsIcon, Drawer, Menu, MovieIcon, SeriesIcon, SkeletonBar, usePhoneLayout, type MenuEntry,
 } from '@kow/shared'
 import type { Job, LibraryCounts } from '../api/client'
 import { Progress } from '../components/JobProgress'
@@ -48,6 +48,8 @@ interface CardProps {
 function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onToggle, onSelect, onLongPress, actions, bulk }: CardProps) {
   const { lib, running } = row
   const panelId = useId()
+  // A phone: a compact row; a tap opens the details in a bottom sheet instead of unfolding them.
+  const phone = usePhoneLayout()
   const [visited, setVisited] = useState(open)
   if (open && !visited) setVisited(true)
 
@@ -88,8 +90,9 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
         <button
           type="button"
           className="library-card-toggle"
-          aria-expanded={open}
-          aria-controls={panelId}
+          aria-expanded={phone ? undefined : open}
+          aria-controls={phone ? undefined : panelId}
+          aria-haspopup={phone ? 'dialog' : undefined}
           aria-pressed={selecting || selected ? selected : undefined}
           onPointerDown={(event) => {
             swallowClick.current = false
@@ -156,13 +159,22 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
         </Menu>
       </div>
       {running && <div className="library-card-progress"><Progress job={running} library={lib.name} /></div>}
-      <div id={panelId} aria-hidden={!open || undefined}>
-        <Collapse open={open}>
-          {visited && <LibraryDetails row={row} counts={counts} jobs={jobs} now={now}
+      {phone ? open && (
+        <Drawer variant="bottom" size="tall" title={lib.name} onClose={onToggle} className="library-sheet">
+          <p className="library-sheet-path mono">{lib.root_path}</p>
+          <LibraryDetails row={row} counts={counts} jobs={jobs} now={now}
             onOpen={actions.onOpen} onScan={actions.onScan} onRefreshMetadata={actions.onRefreshMetadata} onEdit={actions.onEdit}
-          />}
-        </Collapse>
-      </div>
+          />
+        </Drawer>
+      ) : (
+        <div id={panelId} aria-hidden={!open || undefined}>
+          <Collapse open={open}>
+            {visited && <LibraryDetails row={row} counts={counts} jobs={jobs} now={now}
+              onOpen={actions.onOpen} onScan={actions.onScan} onRefreshMetadata={actions.onRefreshMetadata} onEdit={actions.onEdit}
+            />}
+          </Collapse>
+        </div>
+      )}
     </li>
   )
 }

@@ -1,5 +1,5 @@
-import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
@@ -146,4 +146,42 @@ test('a hit that matched outside its title shows the excerpt that matched', asyn
   const mark = document.querySelector('.sr-snippet mark')
   expect(mark?.textContent).toBe('jujutsu')
   expect(mark?.parentElement?.textContent).toBe('…The jujutsu sorcerers…')
+})
+
+/** The page at `path`, with moss answering empty lists. */
+function renderSearch(path: string) {
+  serve(() => new Response(JSON.stringify({ items: [], providers: [] }), { status: 200 }))
+  return page(path.replace(/^\/search\?q=/, ''))
+}
+
+describe('at phone width', () => {
+  const phoneWidth = (on: boolean) => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: on && query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+
+  test('there is no List/Cards switch and the list shows even when Cards is saved; the saved choice stays', () => {
+    localStorage.setItem('kow.search.view', JSON.stringify('cards'))
+    phoneWidth(true)
+    renderSearch('/search?q=dune')
+    expect(screen.queryByRole('radiogroup', { name: 'Show results as' })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Show results as' })).toBeNull()
+    expect(localStorage.getItem('kow.search.view')).toBe(JSON.stringify('cards'))
+  })
+
+  test('the gear opens Advanced search in a bottom sheet, and has a dot while a filter is set', async () => {
+    phoneWidth(true)
+    renderSearch('/search?q=dune&kind=movie')
+    expect(screen.queryByRole('button', { name: 'Advanced' })).toBeNull()
+    const gear = screen.getByRole('button', { name: 'Advanced search' })
+    expect(gear.querySelector('.sr-gear-dot')).not.toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull() // not open at the start, though a filter is set
+    fireEvent.click(gear)
+    const sheet = await screen.findByRole('dialog', { name: 'Advanced search' })
+    expect(within(sheet).getByRole('checkbox', { name: 'Movies' })).toBeChecked()
+  })
+
+  test('a wide screen keeps the Advanced button and the switch', () => {
+    phoneWidth(false)
+    renderSearch('/search?q=dune')
+    expect(screen.getByRole('button', { name: 'Advanced' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Advanced search' })).toBeNull()
+  })
 })

@@ -7,6 +7,7 @@ import { tokensChrome } from './home/TokensChrome'
 import { TopNav } from './home/HomePage'
 import { LoungeWidget } from './lounge/LoungeWidget'
 import { LibraryTree } from './libraries/LibraryTree'
+import { PhoneChrome } from './phone/PhoneChrome'
 
 /** The client's browse frame: the left side rail (Back to home, then Search, Browse with its libraries underneath and
     Shortcuts, and below a divider Preferences and System) under the same top nav as Home. Search results, a discovered
@@ -61,6 +62,7 @@ function AppFrame({ children }: { children: ReactNode }) {
         brandLabel="Back to Home"
         middle={<TopNav current={current} />}
         actions={<LoungeWidget />}
+        phone={(hidden) => <PhoneChrome hidden={hidden} onBack={pathname.startsWith('/library/') ? () => void slideTo(navigate, '/library', 'fade') : undefined} />}
         account={<AccountMenu navigate={(to) => void slideTo(navigate, to, 'fade')} onSettings={admin ? openSystem : undefined} />}
       >
         <InFrame.Provider value>{children}</InFrame.Provider>

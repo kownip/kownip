@@ -53,8 +53,9 @@ export function ModalLayer({
   // is still in the page while layout cleanups run. Fall back when it is gone.
   useEffect(() => () => {
     const back = opener.current
-    if (back?.isConnected) back.focus()
-    else latest.current.fallbackFocus?.()?.focus()
+    // Without a scroll: the opener was on the screen when it was pressed, and the page is put back where it was.
+    if (back?.isConnected) back.focus({ preventScroll: true })
+    else latest.current.fallbackFocus?.()?.focus({ preventScroll: true })
   }, [])
 
   useLayoutEffect(() => {

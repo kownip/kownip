@@ -6,8 +6,10 @@ import { useContext, type ReactNode } from 'react'
 import { PlayerProvider } from './PlayerHost'
 import { TransportContext } from './transport'
 import { LoungeContext, useLounge } from '../lounge/useLounge'
-import { makeLounge, makeMember, makeRoom, settings } from '../lounge/testing'
+import { expectWire, makeLounge, makeMember, makeRoom, settings } from '../lounge/testing'
+import type { Lounge } from '../lounge/useLounge'
 import { LoungeProvider } from '../lounge/LoungeProvider'
+import { SessionContext, type LoungeSession } from '../lounge/session'
 import { requestPlayback, saveProgress } from '../title/playback'
 
 vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof import('./engine')>()), attachPlayback: vi.fn(() => () => {}) }))
@@ -115,6 +117,45 @@ describe('PlayerHost in a lounge', () => {
   })
 })
 
+describe('transport choice', () => {
+  const room = (item_id: string) => lounge({ room: makeRoom({ item_id }), memberId: 'u1:d1', members: [makeMember()] })
+  const spy = () => {
+    const attach = vi.fn()
+    const factory = vi.fn((video: () => HTMLVideoElement | null) => { attach(video); return { play: () => Promise.resolve(), pause: () => {}, seek: () => {}, skip: () => 0 } })
+    return { attach, factory }
+  }
+
+  it("drives the player of the room's own title with the room's transport", async () => {
+    const { factory } = spy()
+    await open((c) => <TransportContext.Provider value={factory}><LoungeContext.Provider value={room('m1')}>{c}</LoungeContext.Provider></TransportContext.Provider>)
+    expect(factory).toHaveBeenCalled()
+  })
+
+  it('plays any other title on its own: the room transport is never made, and the room keeps no say over its controls', async () => {
+    const { factory } = spy()
+    const l = lounge({ room: makeRoom({ item_id: 'm9', settings: { ...settings, control: 'host' }, host: 'u2' }), memberId: 'u1:d1', members: [makeMember(), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })] })
+    await open((c) => <TransportContext.Provider value={factory}><LoungeContext.Provider value={l}>{c}</LoungeContext.Provider></TransportContext.Provider>)
+    expect(factory).not.toHaveBeenCalled()
+    expect((screen.getByRole('button', { name: 'Play' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it("a room the page entered by itself does not drive the player of its title until the person joins, and sends no here", async () => {
+    const { factory } = spy()
+    const l = { ...room('m1'), send: vi.fn() }
+    const s: LoungeSession = { entered: { id: 'r1', auto: true }, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
+    await open((c) => <SessionContext.Provider value={s}><TransportContext.Provider value={factory}><LoungeContext.Provider value={l}>{c}</LoungeContext.Provider></TransportContext.Provider></SessionContext.Provider>)
+    expect(factory).not.toHaveBeenCalled()
+    expect(l.send).not.toHaveBeenCalledWith({ t: 'here' })
+  })
+
+  it('plays any title on its own in a room with no title', async () => {
+    const { factory } = spy()
+    const l = lounge({ room: makeRoom({ item_id: null, file_id: null, phase: 'idle' }), memberId: 'u1:d1', members: [makeMember()] })
+    await open((c) => <TransportContext.Provider value={factory}><LoungeContext.Provider value={l}>{c}</LoungeContext.Provider></TransportContext.Provider>)
+    expect(factory).not.toHaveBeenCalled()
+  })
+})
+
 describe('host-only control', () => {
   const room = (control: 'host' | 'everyone', host: string) => lounge({
     room: makeRoom({ host, settings: { ...settings, control } }), memberId: 'u1:d1', members: [makeMember(), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })],
@@ -152,5 +193,74 @@ describe('LoungeProvider', () => {
     expect(screen.getByText(/in room true/)).toBeInTheDocument()
     cleanup()
     expect(sockets[0]!.close).toHaveBeenCalled()
+  })
+})
+
+describe('presence', () => {
+  const sam = makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })
+  const at = (item: string | null, me = makeMember(), host = 'u1') => lounge({
+    room: makeRoom({ item_id: item, file_id: item ? 'f1' : null, phase: item ? 'paused' : 'idle', host }), memberId: me.id, members: [me, sam], send,
+  })
+  let send = vi.fn()
+  beforeEach(() => { send = vi.fn(expectWire) })
+  const sent = () => send.mock.calls.map(([m]) => (m as { t: string }).t)
+
+  async function mountAt(l: Lounge) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const tree = (v: Lounge) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/', '/watch/m1?title=Movie']} initialIndex={1}>
+          <LoungeContext.Provider value={v}><PlayerProvider><div /></PlayerProvider></LoungeContext.Provider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    )
+    const view = render(tree(l))
+    await advance(0)
+    return async (v: Lounge) => { view.rerender(tree(v)); await advance(5) }
+  }
+
+  it("sends here when the player of the room's title attaches, and away when a member stops it", async () => {
+    await mountAt(at('m1', makeMember(), 'u2'))
+    expect(sent()).toEqual(['here'])
+    await act(async () => { screen.getByRole('button', { name: 'Back' }).click() })
+    await advance(5)
+    expect(sent()).toEqual(['here', 'away'])
+    expect(document.querySelector('video')).toBeNull()
+  })
+
+  it('the host stopping the room title sends clear_item instead of away', async () => {
+    await mountAt(at('m1'))
+    await act(async () => { screen.getByRole('button', { name: 'Back' }).click() })
+    await advance(5)
+    expect(sent()).toEqual(['here', 'clear_item'])
+  })
+
+  it('a title of their own sends away, and stopping it sends nothing more', async () => {
+    await mountAt(at('m9'))
+    expect(sent()).toEqual(['away'])
+    await act(async () => { screen.getByRole('button', { name: 'Back' }).click() })
+    await advance(5)
+    expect(sent()).toEqual(['away'])
+  })
+
+  it("a room that goes idle closes the player of its title; the member's device then says away", async () => {
+    const rerender = await mountAt(at('m1', makeMember(), 'u2'))
+    expect(document.querySelector('video')).not.toBeNull()
+    await rerender(at(null, makeMember(), 'u2'))
+    expect(document.querySelector('video')).toBeNull()
+    expect(sent()).toEqual(['here', 'away'])
+  })
+
+  it('a room that moves to a new title sends no away from the old player', async () => {
+    const rerender = await mountAt(at('m1', makeMember(), 'u2'))
+    await rerender(at('m2', makeMember(), 'u2'))
+    expect(sent()).toEqual(['here'])
+  })
+
+  it('sends here again after the socket reconnects', async () => {
+    const rerender = await mountAt(at('m1', makeMember(), 'u2'))
+    await rerender({ ...at('m1', makeMember(), 'u2'), connected: false })
+    await rerender(at('m1', makeMember(), 'u2'))
+    expect(sent()).toEqual(['here', 'here'])
   })
 })

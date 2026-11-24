@@ -19,3 +19,12 @@ html:not([data-app="admin"])::-webkit-scrollbar { display: none; }
 :root[data-opening]::view-transition-new(root) { animation: title-body-in var(--dur-base) var(--ease-soft) var(--dur-slow) both; }
 @keyframes title-background-dim { from { opacity: 1; } to { opacity: 0.08; } }
 @keyframes title-body-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* Phone, Back from a title: the header shrinks into its card; the card's picture fills its frame as it lands. */
+:root[data-closing-title]::view-transition-new(title-art) { animation: none; }
+/* Phone, closing the title sheet: only the sheet's layer is photographed, and it fades out. The root is not, so the page
+   under the sheet is live at once: a whole-page snapshot sends every tap to the root until the fade ends. */
+:root[data-closing-sheet] { view-transition-name: none; }
+:root[data-closing-sheet] .drawer-layer:has(.td-sheet-page) { view-transition-name: title-sheet; }
+::view-transition-old(title-sheet) { animation: title-sheet-out var(--dur-slow) var(--ease-soft) both; }
+@keyframes title-sheet-out { from { opacity: 1; } to { opacity: 0; } }

@@ -8,6 +8,7 @@ import {
   TextInput,
   Panel,
   Tabs,
+  usePhoneLayout,
   tabPanelId,
   Surface,
   ErrorIcon,
@@ -20,6 +21,8 @@ import { Navigate, useNavigate } from '../router'
 import { ScheduleInput } from '../components/ScheduleInput'
 import { DurationInput } from '../components/DurationInput'
 import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
+import { SectionGear } from '../components/SectionNav'
+import { LIBRARY_PATH } from '../components/navItems'
 import { NamingPanel } from '../components/NamingPanel'
 import { LIBRARY_SETTINGS } from '../components/navItems'
 import { durationSeconds } from './durationModel'
@@ -32,6 +35,7 @@ import { HardwareReport } from './HardwareReport'
 import { advise, backendChoices, defaultBackend, hardwareOn, usableBackends } from './hardwareModel'
 import './pages.css'
 import './Settings.css'
+import { PageLead } from '../components/PageLead'
 
 const ADVANCED_KEY = 'kow.settings.advanced'
 function useAdvanced(): [boolean, (on: boolean) => void] {
@@ -519,6 +523,7 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
 
   const loading = settingsQ.isPending
   const failed = settingsQ.isError && !settingsQ.data
+  const phone = usePhoneLayout()
 
   return (
     <div className="list-page page-head settings-page">
@@ -526,13 +531,13 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
       <div className="title-row">
         <h1>{title}</h1>
         {library && <LibrarySettingsToggle open />}
+        {/* A phone puts the page's header controls on the title row, the settings button last. */}
+        {phone && !loading && !failed && <Switch label="Advanced" checked={advanced} onChange={setAdvanced} />}
+        {library && <SectionGear page={LIBRARY_PATH} />}
       </div>
       <div className="set-leadrow">
-        <p className="set-lead">
-          {loading || failed ? '' : `${changeable} of ${visibleItems.length} settings can be changed here. `}
-          A change applies at once and never interrupts a job that is already running.
-        </p>
-        {!loading && !failed && <Switch label="Advanced" checked={advanced} onChange={setAdvanced} />}
+        <PageLead id="settings" className="set-lead" before={loading || failed ? '' : `${changeable} of ${visibleItems.length} settings can be changed here. `} />
+        {!phone && !loading && !failed && <Switch label="Advanced" checked={advanced} onChange={setAdvanced} />}
       </div>
 
       {loopback && (
@@ -555,7 +560,7 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
       ) : (
         <>
           <div className="set-tabbar">
-            <Tabs
+            <Tabs phoneMenu
               label={`${title} areas`}
               tabs={sections.map((g) => ({ id: g.id, label: g.title }))}
               value={open?.id ?? ''}

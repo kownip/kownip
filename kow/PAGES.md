@@ -513,15 +513,138 @@ If a page needs a value that is not a token, add the token and document it in `T
 ## The Lounge widget
 
 `LoungeWidget` sits in the Shell `actions` slot (and the Home top bar). Not in a room it lists rooms (a locked room asks for
-its code in place), takes a code, and says "Start a room from a title's page." In a room it shows the name, title, state
-line, members with marks, the code (Copy), Invite, Open player and Leave (a host is told who takes over). Settings are
-read-only unless the user is the host or acting host. On a phone the panel is a bottom sheet. Tests: `LoungeWidget.test.tsx`.
+its code in place), takes a code, and says "Start a room from a title's page." On a phone the panel is a bottom sheet
+(`Drawer variant="bottom"`): each view hands its title, Back and Settings to the sheet's header (`SheetHeadContext`).
+Tests: `LoungeWidget.test.tsx`.
+
+In a room the header button grows into a pill (the same button; it opens the panel). It holds the round still (the
+episode still, else the show's backdrop or poster), the status (three moving bars while playing, a pause mark otherwise,
+nothing with no title), the short title (`SPY x FAMILY · S1 E4`, or the room name with no title) and up to two avatars,
+then "+N" (an amber ring on Can't play or Being waited for). It is at most 300px wide. Longer text scrolls slowly to its end
+and back with faded edges; under reduced motion it is cut with an ellipsis and the full text is the tooltip. A phone
+shows the still and the status only. The full player keeps the plain icon button.
+
+When the room starts a title that this device does not show, a join notice drops down from the pill: "<host> started
+<Title>", Join and Not now (`LoungeBridge`). The pill then has an amber edge, the same text and a Join button, until the
+person joins or the title changes. The player opens or switches by itself only for the host or acting host, for a device
+that already shows the room's player, and for the first title after a join or a resume.
+
+The panel in a room has no header. A Now Playing card comes first: the still, "Now playing · Paused", the show,
+"S1 · E4 · <episode title>", a progress bar with the time played and the time left, and Open player (the whole card
+opens it). With no title: an empty frame, "No title yet", and "<host> picks what to watch." (the host reads "Play any
+title to watch it here."), with "<name> stopped the video" after a stop. Then the members (a status dot on the avatar:
+green in sync, grey idle or offline, amber for attention; the mark on the right). For the host and the acting host
+each member they may act on is one button that opens a menu: Make host (the host), Make acting host (the acting host,
+not for the host) and Remove from room (danger colour, asks first; the acting host cannot remove the host). Other
+people's rows do nothing. Then an icon row: Invite on the left,
+Leave and End room (host only, in the danger colour) on the right. Settings (the shared `SlidersIcon`, as every settings
+button) is an icon at the top right of the card for the host and acting host. Room settings is a grouped list
+(`SettingGroup`, `SettingValueRow`, `SettingSwitchRow`, `SettingStepperRow` in shared): Room (the name), Playback (Who
+controls playback, When someone stalls, Play the next episode), Joining (Who can join, Member limit as a stepper, 2 to
+16) and Waiting (Wait for slow members: 3, 5, 10, 20 or 30 s), each group with a one-line footer that says what the
+choice does. No Members section. Every icon button has a tooltip and an accessible name. Invite holds "Copy invite link" (the
+absolute `#/lounge/<code>` address), the code with its own copy button, and, for the host or acting host, the people to
+invite. There are no playback buttons in the panel.
 
 In the player (`PlayerLounge.tsx`): a member strip in the head (four faces, "+N", a dot for a mark), short notices, one prompt at a
 time (share, join, then drift; the drift prompt counts down from 5 s and answers sync), a waiting screen that names who the room waits
-for ("Resume now" for the host), and play, skip and seek off for guests when control is host-only. The title page has
-"Start a Lounge Room" (a name, then create). `#/lounge/:code` previews a room and joins on one tap (`JoinPage`). A member of
-a room this page has not entered sees a "Resume Lounge Room" card. Invite lists people from `/lounges/{id}/invitable` (no access is marked; sharing asks first). Notices name who paused, resumed or skipped (`changed_by`), and stay silent for your own change. The library edit drawer has the switch "Allow sharing in Lounge Rooms" (`lounge_sharing`, sent only when changed).
+for ("Resume now" for the host), and play, skip and seek off for guests when control is host-only. A room is started only
+from the Lounge drawer or dropdown and the Lounge Rooms page ("Start a Lounge Room": a name, then create). It starts with
+no title; the host's next Play sets it (`useRoomPlay`, `set_item`). A title page has no Lounge action. `#/lounge/:code`
+previews a room and joins on one tap (`JoinPage`). The first title after a join (a code, an invite link, a room
+in the list) opens by itself; a room entered by itself never opens one. Invite lists people from `/lounges/{id}/invitable` (no access is marked; sharing asks first). A member of a room is
+in it: when the page loads or the user signs in and `/lounges/current` names a room, the page enters it by itself
+(`LoungeRoot`), connected as not watching, with no Resume step. Such a room drives no player and opens none: the join
+notice asks, and a player already open stays the person's own until they join (Join, Open player, or a Play of the
+room's title). After Leave or End the page does not enter that room again by itself. Notices name who paused, resumed or skipped (`changed_by`), and stay silent for your own change. The library edit drawer has the switch "Allow sharing in Lounge Rooms" (`lounge_sharing`, sent only when changed).
+
+## Phone layout (760px and below)
+
+At 760px and below every client page has the phone chrome (`apps/app/src/phone/PhoneChrome.tsx`). Desktop does not
+change. The admin portal keeps its own frame.
+
+- **Top bar** (`PhoneTopBar`, the `bar` role): flush with the top edge, `--phone-bar-h` tall plus the top safe area. Left:
+  the kownip mark (it opens Home), or Back on a title, a library and Lounge Rooms. Middle: a search field. Right: the
+  Lounge button (`LoungeWidget`). It hides when the page scrolls down and comes back when it scrolls up; it stays while
+  something in it has focus. Off the Search page the field is a button that opens Search with the field focused. On
+  the Search page it is the live field (`?q=`) and the page hides its own field. Focus opens it to the full width; the
+  mark and the Lounge button step aside. One X at its right end clears the text ("Clear search", the focus stays),
+  or, when the field is empty, closes search and goes back ("Close search").
+- **Tab bar** (`PhoneTabs`): Home (`#/`), Library (`library/*`), More (`more` and `preferences/*`). It is the settings
+  pages' phone tab bar: the markup and CSS of the Shell's phone side rail (`Shell.css`, the `.ph-rail` box). The page
+  keeps `--phone-tabs-h` (plus the bottom safe area) free at the bottom. The mini player and toasts sit above it; the
+  full player hides it.
+- **Shell pages** (Library, Search, Shortcuts, Preferences) pass the chrome through `Shell`'s `phone` prop. The Shell then
+  hides its own header and side rail at 760px and below. Home, a title, More and Lounge Rooms render
+  `WindowPhoneChrome` through `TopBar`.
+- **More** (`#/more`, phone only; wider screens go to Home): a profile card, then the preference pages, System (admins),
+  Lounge Rooms (opens `#/lounge`), and Sign out last in the danger colour. The list, rows and card are the shared
+  `MoreScreen`, `ProfileCard` and `MoreGroup` (`packages/shared/src/components/MoreList.tsx`). The admin portal's More
+  uses them too.
+- **Home hero** (`home/PhoneHero.tsx`): as tall as the smaller of 66% of the screen and 1.6 times its width, under
+  the top bar. The backdrop runs 40% further down behind the first shelf and fades into the ground. One track holds the
+  previous, the current and the next page, each complete (backdrop, clear art, facts, buttons); it follows the finger
+  and slides as one piece, so nothing fades, mounts again or waits for data during a swipe or an auto-advance. Each page
+  reads its own details (`home/heroReady.ts`): the title text and the buttons show at once, the backdrop, the clear art
+  and the overview fill in where they are. The copy sits at the bottom left and takes at most 40% of the hero: the
+  clear art in a box at most 60% of the width (280px) and 72px tall (`object-fit: contain`; the title text in the same
+  box without it), the facts on one muted line, the overview in two lines (dropped on a short screen), then a compact
+  Play or Resume (40px, as wide as its label) and the round Details and More actions, 8px apart. Pages change by
+  swiping (`home/heroSwipe.ts`: a quarter of the width or a fast flick turns the page; a rubber band at the ends) and
+  turn by themselves every 8 seconds on the same track (paused while a finger is down, off under reduced motion, where
+  a turn is instant). A bar per page shows where you are. No arrows. A poster tap opens its title at once.
+- **Title page as a sheet** (`title/TitleSheet.tsx`): `#/title/:id` is a near full-height bottom sheet (`Drawer
+  variant="bottom" size="tall" head="float"`) over the page it was opened from. That page keeps rendering underneath
+  (App.tsx renders the routes at the background location: the last page that was not a title in this visit), so
+  closing finds it at its scroll position. A direct load or a reload has Home underneath. The sheet covers the top bar
+  and the tab strip; its only chrome is a round X at the top left over the picture. It closes by the X, a swipe down
+  from the top of the content, the backdrop, Escape and Back. A poster grows into the sheet's picture (a view
+  transition; the sheet does not slide in as well) and shrinks back on close (the card takes the name in the same
+  update). The backdrop's scroll effect follows the sheet's body (`scroll(nearest)`; the script fallback listens to
+  the body). Behind the content a colour wash: the backdrop drawn small, blurred, scaled up and dimmed, fixed to the
+  sheet; the sharp picture fades into it with a mask over its lower part. Inside, no hero: a header (the picture, the
+  clear art, facts, the Play row and the labelled actions, the overview cut to three lines), then the season chips and
+  the episodes. An episode opens a tall bottom sheet (`EpisodeSheet`) over it, with every action of the wide screen's
+  episode menu (`episodeMenu`). A host's Play still goes through `useRoomPlay`.
+- **Labelled actions** (`title/LabelledActions.tsx`, the title header and the episode sheet): the Play row (Play or
+  Resume across the width; for Resume a round Play from beginning beside it, as tall), then round 44px actions in equal
+  columns, each with a short muted label under it (Watchlist, Watched, Subtitles, Audio, More). 16px above the Play
+  row and above the icon row, 6px between an icon and its label, 24px under the icon row.
+- **Library tab**: the libraries as a grouped list (the servers first when there are several). A library page has a
+  three-column poster grid and one Sort and filter chip that opens a bottom sheet.
+- **Bottom sheets**: `Drawer variant="bottom"` (`size="tall"` opens under the top safe area). A grab bar, then a header
+  with the X (or `back`) on the left, the title in the middle and `actions` on the right (`head="float"`: no grab bar
+  and no header row, only a round X over the content). Drag down by the grab bar, the header or the body at its top:
+  past 30% of the height or a fast flick closes it, otherwise it springs back. Only a tap that starts and ends on the
+  backdrop closes it (a drag does not). Focus goes back to the opener without a scroll.
+- **Empty states**: the shared `EmptyState` (centred muted text, an optional icon above and action below). At phone
+  width it fills the free height under the content above it, down to the tab strip, and centres the message there
+  with no scroll. Admin lists and the client's Home and Library use it (the admin keeps its wide-screen looks through
+  the `empty`, `live-none` and `acq-empty` classes).
+- **Lounge Rooms** (`#/lounge`): the page form of the Lounge panel, built from the same pieces in `LoungeViews.tsx`.
+- **Player at phone width**: the Lounge button opens the same bottom sheet as elsewhere, over the player. The cast
+  button (AirPlay on Safari, else Cast) sits at the top right on the row of Back and the title, only when a screen is
+  found, and shows and hides with the other controls; the bottom row does not have it. Full screen uses the element
+  Fullscreen API where it exists; on an iPhone (no such API) it opens Safari's own video player
+  (`webkitEnterFullscreen`), which shows the stream's WebVTT track while kow's own subtitle layer is hidden (no reload).
+- On a touch screen a tap on the player's picture shows or hides its controls; it does not play or pause.
+- On a phone or touch tablet the keyboard help button is not drawn.
+- **Search page**: no List/Cards switch (always the list, the saved choice stays for wide screens), compact rows, and
+  Advanced as a gear at the end of the heading row that opens a bottom sheet (a dot while a filter is set).
+- **Admin portal at phone width**: the header is the shared `PhoneTopBar` (`packages/shared/src/shell/PhoneTopBar.tsx`,
+  through `Shell`'s `phoneBar` prop): the mark goes back to the app, the field opens the app's Search, and the right slot
+  is the Downloads button (the download queue in a bottom sheet, with Remove and See all). The client fills the slot
+  with the Lounge button through `PhoneBarActions`. The tab bar is Dashboard and More; a page opened from More becomes a
+  middle tab until the portal is left. More is the shared More list built from `NAV_GROUPS`.
+- **Admin page headers at phone width**: header controls sit on the title row at the right; the section's settings
+  button (`SectionGear`, the same `SlidersIcon` as the wide Settings button) is last. A section's other pages are one
+  selector under the description (`SectionNav`), from `SECTION_PAGES` in `navItems.ts`, where `settings: true` marks
+  the settings view. Every tab strip given `phoneMenu` (`Tabs`) becomes a selector (a bottom sheet for more than six).
+  A page's lead is `PageLead`: the full description on a wide screen, the one-sentence `summary` from `PAGE_LEADS` on a
+  phone. On Settings the "Saved" stamp sits on the setting's title row at the right.
+- **Header actions** (`HeaderActions`, admin components): up to three show as icon buttons; with more, the two most
+  used (the first two given) stay and the rest go into a "More actions" menu; the settings button is always last.
+  No page has more than three yet.
 
 ## Checking a page
 

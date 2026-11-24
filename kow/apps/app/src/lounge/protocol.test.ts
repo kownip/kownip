@@ -13,7 +13,7 @@ const room = {
   host: 1,
   waiting_on: [],
 }
-const member = { id: 1, user_id: 1, name: 'a', connected: true, gate: 'normal', stalled: false, own_access: true }
+const member = { id: 1, user_id: 1, name: 'a', connected: true, watching: true, gate: 'normal', stalled: false, own_access: true }
 const p = (o: unknown) => parseServer(JSON.stringify(o))
 
 describe('parseServer', () => {

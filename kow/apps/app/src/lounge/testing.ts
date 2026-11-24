@@ -12,12 +12,12 @@ export const makeRoom = (o: Partial<Room> = {}): Room => ({
 })
 
 export const makeMember = (o: Partial<Member> = {}): Member => ({
-  id: 'u1:d1', user_id: 'u1', name: 'Alex', connected: true, gate: 'normal', stalled: false, own_access: true, ...o,
+  id: 'u1:d1', user_id: 'u1', name: 'Alex', connected: true, watching: true, gate: 'normal', stalled: false, own_access: true, ...o,
 })
 
 export const makeLounge = (o: Partial<Lounge> = {}): Lounge => ({
   room: null, members: [], memberId: null, drift: null, joinPrompt: null, sharePrompt: null, closed: null,
-  mutedFallback: false, cannotSync: false, passOnly: false, connected: true, error: null, problem: null, pending: false,
+  mutedFallback: false, cannotSync: false, passOnly: false, connected: true, error: null, problem: null, pending: false, stoppedBy: null,
   send: () => {}, answerPrompt: () => {}, dismissJoinPrompt: () => {}, dismissSharePrompt: () => {},
   userGesture: () => {}, reportFailure: () => {}, serverNow: () => 0, ...o,
 })

@@ -108,6 +108,7 @@
   --fs-display: clamp(34px, 3vw, 44px);           /* the sign-in title */
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --fs-2xs: 11px; --fs-xs: 13px; --fs-sm: 14.5px; --fs-md: 15.5px; --fs-base: 16.5px; --fs-lg: 18.5px; --fs-title: 26.5px;
+  --fs-input-touch: 16px;                         /* the smallest text in a field on a touch screen: iOS Safari zooms the page into a smaller one */
   --lh-base: 24px;
 
   /* shape and size */
@@ -142,6 +143,16 @@
   --stage-inset-y: 10vh;
   --drawer-inset: 10px;      /* the drawer floats this far from the window edge, like the header */
   --header-h: 68px;
+  --phone-bar-h: 52px;       /* the phone's flush top bar, without the top safe area */
+  --phone-tabs-h: 70px;      /* the room the phone's floating tab bar takes at the bottom (60px bar, 10px margin), without the safe area */
+  --phone-btn-h: 40px;       /* a compact phone action (the Home hero's Play and its round icon buttons) */
+  --phone-action: 44px;      /* a round phone action with a label under it (LabelledActions) */
+  --phone-logo-h: 72px;      /* the box of the Home hero's clear art (or its title text) on a phone */
+  --phone-pages-h: 20px;     /* the row of the Home hero's page bars */
+  --setting-row-h: 50px;     /* a row of a grouped settings list (SettingList) */
+  --space-2xs: 6px;          /* an icon and its label under it */
+  --space-md: 16px;          /* between stacked blocks: a title line and its button rows */
+  --space-lg: 24px;          /* between groups: settings groups, a button row and the text under it */
   --side-rail-w: 80px;            /* collapsed; 268px expanded */
   --side-rail-w-open: 268px;
   --icon: 20px;

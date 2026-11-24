@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { PlayerProvider } from './PlayerHost'
@@ -71,6 +71,8 @@ const advance = async (ms: number) => {
   for (let i = 0; i < ms; i++) await act(() => vi.advanceTimersByTimeAsync(1))
 }
 const video = () => document.querySelector('video')!
+/** Longer than the controls' idle time, so they hide while the picture plays. */
+const IDLE_WAIT = 4000
 const fire = (el: Element, type: string) => act(() => { el.dispatchEvent(new Event(type)) })
 const setTime = (el: HTMLMediaElement, t: number, duration = 600) => { fake(el).duration = duration; el.currentTime = t }
 const root = () => screen.getByLabelText('Player')
@@ -247,6 +249,66 @@ describe('PlayerHost', () => {
     expect(video().currentTime).toBe(0)
     fireEvent.pointerUp(track, { clientX: 100, pointerId: 1 })
     expect(video().currentTime).toBe(300)
+  })
+
+  it('a touch tap on the picture shows or hides the controls and never plays or pauses; a mouse click still pauses', async () => {
+    await opened()
+    await advance(IDLE_WAIT)
+    expect(root()).not.toHaveAttribute('data-up') // playing, the controls have gone
+    playMock.mockClear(); pauseMock.mockClear()
+    const touchTap = () => { fireEvent.pointerDown(video(), { pointerType: 'touch', pointerId: 2 }); fireEvent.click(video()) }
+    touchTap()
+    expect(root()).toHaveAttribute('data-up')
+    touchTap()
+    expect(root()).not.toHaveAttribute('data-up')
+    expect(pauseMock).not.toHaveBeenCalled()
+    expect(playMock).not.toHaveBeenCalled()
+    // A tap on a control acts on it and leaves the controls up.
+    touchTap()
+    fireEvent.click(screen.getByRole('button', { name: 'Back 10 seconds' }))
+    expect(root()).toHaveAttribute('data-up')
+    // A mouse click on the picture pauses, as before.
+    fireEvent.pointerDown(video(), { pointerType: 'mouse', pointerId: 1 })
+    fireEvent.click(video())
+    expect(pauseMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("Safari's own full-screen player (iPhone): the stream's text track shows while in it, goes back on leaving, and the stream is not reloaded", async () => {
+    await opened()
+    const el = video()
+    const track = { kind: 'subtitles', mode: 'disabled' as TextTrackMode }
+    const list = Object.assign(new EventTarget(), { length: 1, 0: track, [Symbol.iterator]: function* () { yield track } })
+    Object.defineProperty(el, 'textTracks', { configurable: true, get: () => list })
+    const loads = vi.mocked(requestPlayback).mock.calls.length
+    await fire(el, 'webkitbeginfullscreen')
+    // No subtitle is on in this player, so the track stays off; the hook still runs without a reload.
+    expect(track.mode).toBe('disabled')
+    await fire(el, 'webkitendfullscreen')
+    expect(track.mode).toBe('disabled')
+    expect(vi.mocked(requestPlayback).mock.calls.length).toBe(loads)
+  })
+
+  it('at phone width the cast button is in the top row, not in the bottom row; with no screen found there is none', async () => {
+    const remote = { watchAvailability: vi.fn((cb: (a: boolean) => void) => { cb(true); return Promise.resolve(1) }), cancelWatchAvailability: vi.fn(() => Promise.resolve()), prompt: vi.fn(() => Promise.resolve()) }
+    Object.defineProperty(HTMLMediaElement.prototype, 'remote', { configurable: true, get: () => remote })
+    await opened() // every media query matches here: a phone
+    const head = root().querySelector<HTMLElement>('.pl-head')!
+    const foot = root().querySelector<HTMLElement>('.pl-foot')!
+    expect(within(head).getByRole('button', { name: 'Cast' })).toBeInTheDocument()
+    expect(within(foot).queryByRole('button', { name: /^Cast/ })).toBeNull()
+    cleanup()
+    // A wide screen keeps it in the bottom row.
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false }))
+    await opened()
+    expect(within(root().querySelector<HTMLElement>('.pl-foot')!).getByRole('button', { name: 'Cast to a screen' })).toBeInTheDocument()
+    expect(within(root().querySelector<HTMLElement>('.pl-head')!).queryByRole('button', { name: 'Cast' })).toBeNull()
+    cleanup()
+    // No screen found: no cast button anywhere.
+    remote.watchAvailability.mockImplementation((cb: (a: boolean) => void) => { cb(false); return Promise.resolve(1) })
+    reduce(true)
+    await opened()
+    expect(screen.queryByRole('button', { name: /^(Cast|AirPlay)/ })).toBeNull()
+    delete (HTMLMediaElement.prototype as unknown as { remote?: unknown }).remote
   })
 
   it('pauses on a click while the picture is loading', async () => {

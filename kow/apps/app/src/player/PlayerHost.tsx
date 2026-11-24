@@ -2,14 +2,14 @@ import { trackNote } from './trackNote'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, getConfig } from '@kow/shared'
+import { ApiError, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, getConfig, usePhoneLayout } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
 import { loadFiles } from '../title/api'
 import { demoFile, isDemo } from '../title/demo'
 import { PROFILE, QUALITIES, requestPlayback, saveProgress, loadSubtitle, saveSubtitle, loadItemAudio, saveItemAudio, clearItemAudio, clearItemSubtitle, type Quality, type SubtitlePick } from '../title/playback'
 import { audioChoices, subtitleChoices } from '../title/specs'
 
-import { PlayContext, PlayLoadingContext, type PlayFn } from './context'
+import { OpenItemContext, PlayContext, PlayLoadingContext, type PlayFn } from './context'
 import { clampBox, heightOf, sizeIndex, sizes, type Box } from './mini'
 import { luminance, scrimFor } from './scrim'
 import { attachPlayback } from './engine'
@@ -17,12 +17,13 @@ import { mediaFailure, type PlaybackFailure } from './mediaError'
 import { Subtitles } from './subtitles/Subtitles'
 import { ManifestSubtitles } from './subtitles/ManifestSubtitles'
 import { fraction, nextSpeed, stamp } from './time'
-import { TransportContext } from './transport'
+import { TransportContext, createLocalTransport } from './transport'
 import { useLounge } from '../lounge/useLounge'
 import { useLoungeSession } from '../lounge/session'
 import { LoungeWidget } from '../lounge/LoungeWidget'
-import { canControl, findMe } from '../lounge/roster'
+import { canControl, findMe, sameId } from '../lounge/roster'
 import { MemberStrip, PlayerLounge } from '../lounge/PlayerLounge'
+import { useRoomPresence } from '../lounge/presence'
 import './PlayerHost.css'
 
 const IDLE_MS = 3000
@@ -53,9 +54,9 @@ const PLAYER_KEYS: [string, string][] = [
   ['⇧N', 'Next episode · Coming soon'], ['Esc', 'Close a menu or stop playback'],
 ]
 
-function Btn({ label, onClick, className = '', ping, tip, disabled, children }: { label: string; onClick: () => void; className?: string; ping?: number; tip?: boolean; disabled?: boolean; children: ReactNode }) {
+function Btn({ label, onClick, className = '', ping, tip, disabled, on, children }: { label: string; onClick: () => void; className?: string; ping?: number; tip?: boolean; disabled?: boolean; on?: boolean; children: ReactNode }) {
   return (
-    <button type="button" className={`kow-glass kow-glass--control pl-btn ${className}`} data-material="control" aria-label={label} title={disabled ? 'Only the host can do this' : tip ? undefined : label} disabled={disabled} onClick={onClick}>
+    <button type="button" className={`kow-glass kow-glass--control pl-btn ${className}`} data-material="control" data-on={on || undefined} aria-label={label} title={disabled ? 'Only the host can do this' : tip ? undefined : label} disabled={disabled} onClick={onClick}>
       {/* Every use of the button (a click or its shortcut) replays a press: `ping` counts them. */}
       {ping === undefined ? children : <span key={ping} className="pl-ping" data-on={ping ? '' : undefined}>{children}</span>}
       {/* `tip`: the name in a tooltip of our own, below the button, shown at once on hover or keyboard focus. */}
@@ -157,17 +158,21 @@ function useCast(video: RefObject<HTMLVideoElement | null>) {
     if (el.webkitShowPlaybackTargetPicker) el.webkitShowPlaybackTargetPicker()
     else void el.remote?.prompt().catch(() => {})
   }
-  return { can, open, wireless }
+  // Safari's AirPlay picker: the button then says AirPlay.
+  const airplay = typeof HTMLVideoElement !== 'undefined' && 'webkitShowPlaybackTargetPicker' in HTMLVideoElement.prototype
+  return { can, open, wireless, airplay }
 }
 
-/** While the picture is on an AirPlay screen the page's own subtitle layers are not on it, so the screen shows the stream's own
-    subtitle rendition instead: the manifest's text track goes to `showing` (which Safari passes on to the screen), and goes back
-    to `disabled` when the picture returns or the subtitles are turned off (the stream is not reloaded for that). Moss lists only the selected track, so there is at most one. Picture tracks need no
-    help: they are burned into the stream whenever they are picked (vod burns in only image subtitles, never text). */
-function useWirelessSubtitles(video: RefObject<HTMLVideoElement | null>, wireless: boolean, on: boolean) {
+/** While the page's own subtitle layers are not on the screen, the stream's own subtitle rendition shows instead: on an
+    AirPlay screen, and in Safari's own full-screen player on an iPhone (it has no element Fullscreen API). The manifest's
+    text track goes to `showing` (Safari draws it, or passes it on to the screen), and goes back to `disabled` when the
+    picture returns or the subtitles are turned off. The stream is not reloaded for that. Moss lists only the selected
+    track, so there is at most one. Picture tracks need no help: they are burned into the stream whenever they are picked
+    (vod burns in only image subtitles, never text). */
+export function useStreamSubtitles(video: RefObject<HTMLVideoElement | null>, away: boolean, on: boolean) {
   useEffect(() => {
     const el = video.current
-    if (!el || !wireless) return
+    if (!el || !away) return
     const tracks = el.textTracks
     const mine = (t: TextTrack) => t.kind === 'subtitles' || t.kind === 'captions'
     const show = () => { for (const t of Array.from(tracks)) if (mine(t)) t.mode = on ? 'showing' : 'disabled' }
@@ -177,7 +182,30 @@ function useWirelessSubtitles(video: RefObject<HTMLVideoElement | null>, wireles
       tracks.removeEventListener('addtrack', show)
       for (const t of Array.from(tracks)) if (mine(t)) t.mode = 'disabled'
     }
-  }, [video, wireless, on])
+  }, [video, away, on])
+}
+
+/** True while the video is in Safari's own full-screen player (iPhone: `webkitEnterFullscreen`). */
+export function useNativeFullscreen(video: RefObject<HTMLVideoElement | null>): boolean {
+  const [on, setOn] = useState(false)
+  useEffect(() => {
+    const el = video.current
+    if (!el) return
+    const begin = () => setOn(true)
+    const end = () => setOn(false)
+    el.addEventListener('webkitbeginfullscreen', begin)
+    el.addEventListener('webkitendfullscreen', end)
+    return () => { el.removeEventListener('webkitbeginfullscreen', begin); el.removeEventListener('webkitendfullscreen', end) }
+  }, [video])
+  return on
+}
+
+/** Full screen: the element Fullscreen API on the player (desktop, iPad, Android, with kow's controls), else Safari's
+    own video player on an iPhone, which has no element Fullscreen API. Decided by the APIs, not the browser's name. */
+export function enterFullscreen(root: HTMLElement | null, video: HTMLVideoElement | null): void {
+  if (document.fullscreenEnabled && root && typeof root.requestFullscreen === 'function') { void root.requestFullscreen().catch(() => {}); return }
+  const v = video as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null
+  if (v && typeof v.webkitEnterFullscreen === 'function') v.webkitEnterFullscreen()
 }
 
 /** Where the corner card sits and how big it is; remembered for the rest of the visit. `null` is the default corner. */
@@ -255,13 +283,21 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const bar = useRef<HTMLDivElement>(null)
   const idle = useRef<number>(0)
   const cast = useCast(video)
-  const make = useContext(TransportContext)
+  const phone = usePhoneLayout()
+  const inRoom = useContext(TransportContext)
   const lounge = useLounge()
+  // The room drives only the player of its own title. Any other title plays on its own: the room's device is away, as when
+  // the room's mini player is closed (the driver never attaches to this element).
+  // A room the page entered by itself (a reload, a sign-in) drives no player until the person joins (`claim`).
+  const roomSession = useLoungeSession()
+  const driven = !lounge?.room || (sameId(lounge.room.item_id, session.id) && !roomSession.entered?.auto)
+  const make = driven ? inRoom : createLocalTransport
   const reportFailure = useRef(lounge?.reportFailure)
   useEffect(() => { reportFailure.current = lounge?.reportFailure })
   // The transport only reads the ref when a command runs, never during render.
   // eslint-disable-next-line react-hooks/refs
   const transport = useMemo(() => make(() => video.current), [make])
+  useRoomPresence(session.id, driven)
 
   const demo = isDemo(session.id)
   const [fetched, setFetched] = useState<{ url: string }>()
@@ -375,7 +411,10 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   // too: the stream reloads with it listed, and the screen shows it in its own style.
   const wireless = cast.wireless && !demo
   const castTrack = wireless && sub && activeSub && !(pick && ('track' in pick || 'burn' in pick)) ? activeSub : 0
-  useWirelessSubtitles(video, wireless, !!sub)
+  // Safari's own full-screen player shows the stream's text track. Entering it never reloads the stream: only casting
+  // asks for the track (`castTrack`, `wireless` in the restream rule below).
+  const nativeFull = useNativeFullscreen(video)
+  useStreamSubtitles(video, wireless || nativeFull, !!sub)
   const sent = useMemo<SubtitlePick | undefined>(() => (castTrack ? { track: castTrack } : pick), [castTrack, pick])
   useEffect(() => {
     const was = applied.current
@@ -523,13 +562,22 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   // Mouse, touch and keys bring the controls up, except while the page is opening: its play button has the screen to itself
   // until it is gone, so a mouse that keeps moving cannot bring the controls in, out and in again.
   const menuUp = useRef(false) // a menu is open: the controls stay, or the button it hangs from would vanish under it
+  // A move during the opening is kept: when the opening ends within IDLE_MS of it, the controls come up at once, so a
+  // pointer that moved then can press a button (hidden controls take no taps).
+  const movedAt = useRef(0)
   const wake = () => {
-    if (opening) return
+    if (opening) { movedAt.current = Date.now(); return }
     setUp(true)
     window.clearTimeout(idle.current)
     idle.current = window.setTimeout(() => { if (video.current && !video.current.paused && !menuUp.current) setUp(false) }, IDLE_MS)
   }
   useEffect(() => { idle.current = window.setTimeout(() => setUp(false), IDLE_MS); return () => window.clearTimeout(idle.current) }, [])
+  useEffect(() => {
+    if (opening !== false || !movedAt.current) return
+    const since = Date.now() - movedAt.current
+    movedAt.current = 0
+    if (since < IDLE_MS) wake()
+  }, [opening]) // eslint-disable-line react-hooks/exhaustive-deps -- only the end of the opening matters
 
   const v = () => video.current!
   // Grace period: while the loading screen and the opening play button are still at it, a click or a space cannot pause
@@ -547,8 +595,15 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     setPeek(true)
   }
   // In a room where only the host controls playback, the play, skip and seek controls are off for everyone else.
-  const hostOnly = !!lounge?.room && !canControl(lounge.room, findMe(lounge.members, lounge.memberId))
+  const hostOnly = driven && !!lounge?.room && !canControl(lounge.room, findMe(lounge.members, lounge.memberId))
   const toggle = () => { if (locked) return; const el = v(); if (el.paused) void transport.play('user'); else transport.pause('user') }
+  // A touch (or pen) tap on the picture only shows or hides the controls; play and pause stay on the play button. A mouse
+  // click still plays or pauses. Whether the controls were up is read when the finger goes down.
+  const tap = useRef<{ touch: boolean; wasUp: boolean }>({ touch: false, wasUp: false })
+  const onPicture = () => {
+    if (!tap.current.touch) { if (hush) pauseLoading(); else toggle(); return }
+    if (tap.current.wasUp) { window.clearTimeout(idle.current); setUp(false) } else wake()
+  }
   const skip = (by: number) => {
     setTime(transport.skip(by, 'user'))
     const dir = by < 0 ? -1 : 1
@@ -571,7 +626,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const mute = (fromKey?: boolean) => { const off = !muted; setMuted(off); ping('mute'); if (fromKey) showHud(v().volume, off) }
   const fullscreen = () => {
     ping('full')
-    if (document.fullscreenElement) void document.exitFullscreen(); else void root.current?.requestFullscreen() }
+    if (document.fullscreenElement) void document.exitFullscreen(); else enterFullscreen(root.current, video.current) }
   const stop = () => {
     save()
     if (document.fullscreenElement) void document.exitFullscreen()
@@ -664,10 +719,12 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions
     <div ref={root} className="pl" data-mode={full ? 'full' : 'mini'} data-up={!!failed || up || !playing || (opening && opening !== 'gone') || undefined} data-opening={opening || undefined} data-locked={locked || undefined} data-hush={hush || undefined} data-late={late || undefined} data-boot={started && !intro ? undefined : ''} data-pour={pouring ? '' : undefined} data-failed={failed ? '' : undefined}
       style={full ? undefined : mini.style} onPointerDown={full ? undefined : mini.start}
-      onPointerMove={full ? wake : undefined} onKeyDown={full ? key : undefined} onKeyUp={full ? spaceUp : undefined} tabIndex={-1} aria-label="Player">
+      onPointerMove={full ? (e) => { if (e.pointerType === 'mouse') wake() } : undefined} onKeyDown={full ? key : undefined} onKeyUp={full ? spaceUp : undefined} tabIndex={-1} aria-label="Player">
       {/* Subtitles are drawn by their own layer, never as a native track. */}
       {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
-      <video ref={video} className="pl-video" playsInline preload="auto" muted={muted} onClick={full ? (hush ? pauseLoading : toggle) : () => { if (!mini.moved.current) onExpand(time * 1000) }}
+      <video ref={video} className="pl-video" playsInline preload="auto" muted={muted}
+        onPointerDown={full ? (e) => { tap.current = { touch: e.pointerType === 'touch' || e.pointerType === 'pen', wasUp: up } } : undefined}
+        onClick={full ? onPicture : () => { if (!mini.moved.current) onExpand(time * 1000) }}
         onLoadedMetadata={(e) => {
           const el = e.currentTarget
           setLength(el.duration)
@@ -682,8 +739,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         onVolumeChange={(e) => setVolume(e.currentTarget.volume)} onWaiting={() => setWaiting(true)} onSeeking={() => setSeeking(true)} onSeeked={() => setSeeking(false)} onPlaying={() => { setWaiting(false); setSeeking(false); setStarted(true); setRolling(true) }} onCanPlay={() => setWaiting(false)}
         onError={(e) => setFailed(mediaFailure(e.currentTarget.error))} />
 
-      <ManifestSubtitles video={video} url={sub?.format === 'vtt' ? sub.url : undefined} wireless={cast.wireless} />
-      {sub?.format === 'ass' && !cast.wireless && (
+      <ManifestSubtitles video={video} url={sub?.format === 'vtt' ? sub.url : undefined} wireless={cast.wireless || nativeFull} />
+      {sub?.format === 'ass' && !cast.wireless && !nativeFull && (
         <Subtitles key={full ? 'full' : 'mini'} video={video} url={sub.url}
           onFallback={() => setToast("Couldn't draw the subtitles in the file's own look")}
           onFail={() => setToast("Couldn't load the subtitles")} />
@@ -713,9 +770,12 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           <div className="pl-head">
             <Btn label="Back" tip onClick={stop}><BackIcon /></Btn>
             <div className="pl-name"><b>{session.title || 'Playing'}</b>{session.sub && <span>{session.sub}</span>}</div>
-            {lounge?.room && <MemberStrip members={lounge.members} room={lounge.room} />}
+            {driven && lounge?.room && <MemberStrip members={lounge.members} room={lounge.room} />}
+            {/* At phone width the cast button sits at the top right, on the row of Back and the title (as Plex). It is
+                drawn only when a screen is found. */}
+            {phone && cast.can && <Btn label={cast.airplay ? 'AirPlay' : 'Cast'} className="pl-cast" on={cast.wireless} onClick={cast.open}><CastIcon /></Btn>}
           </div>
-          <PlayerLounge />
+          {driven && <PlayerLounge />}
 
           {hud && (
             <div className="kow-glass kow-glass--toast pl-hud" data-material="toast" data-done={hud.done || undefined} aria-hidden="true">
@@ -749,8 +809,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
                   onChange={(e) => { const x = Number(e.target.value); v().volume = x; if (x > 0 && muted) setMuted(false) }} />
               </div>
               <span className="pl-sp" />
-              {lounge && <LoungeWidget variant="player" />}
-              {cast.can && <Btn label="Cast to a screen" onClick={cast.open}><CastIcon /></Btn>}
+              <LoungeWidget variant="player" />
+              {!phone && cast.can && <Btn label="Cast to a screen" on={cast.wireless} onClick={cast.open}><CastIcon /></Btn>}
               <Menu label="Video quality" triggerLabel="Video quality" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={(o) => { menuUp.current = o; wake() }}
                 items={[{ group: 'Video quality' }, ...qualities.map((q) => ({ label: q.label, checked: q.id === shownQuality, onSelect: () => pickQuality(q.id) }))]} footer={videoNote}><QualityIcon /></Menu>
               {audios.length > 1 && (
@@ -832,7 +892,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     return navigate(`/watch/${encodeURIComponent(s.id)}?${params}`)
   }
+  const loungeSession = useLoungeSession()
+  const lounge = useLounge()
   const play: PlayFn = ({ id, title, sub = '', startMs = 0, onNavigate, subtitle }) => {
+    // Opening the room's title is a join: a room the page entered by itself now drives this player.
+    if (loungeSession.entered?.auto && lounge?.room && sameId(lounge.room.item_id, id)) loungeSession.claim()
     const next = { id, title, sub, start: startMs, subtitle }
     // In the corner a different title replaces the stream there; the same one opens the page.
     if (session && !watch && session.id !== id) setSession(next)
@@ -843,14 +907,27 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }
 
   const leave = () => { if (history.length > 1) void navigate(-1); else void navigate('/') }
+  const stop = () => { if (!session) return; setSession(null); if (watch) { setStopped(session.id); leave() } }
+
+  // A room that goes idle (its host stopped the video) closes the player of the title it had.
+  const roomItem = lounge?.room ? (lounge.room.item_id === null ? null : String(lounge.room.item_id)) : undefined
+  const lastRoomItem = useRef(roomItem)
+  useEffect(() => {
+    const prev = lastRoomItem.current
+    lastRoomItem.current = roomItem
+    if (roomItem === null && prev && session?.id === prev) stop()
+  }, [roomItem]) // eslint-disable-line react-hooks/exhaustive-deps -- only a change of the room's title matters
+
   return (
     <PlayContext.Provider value={play}>
-      <PlayLoadingContext.Provider value={loadingId}>{children}</PlayLoadingContext.Provider>
+      <OpenItemContext.Provider value={session?.id ?? null}>
+        <PlayLoadingContext.Provider value={loadingId}>{children}</PlayLoadingContext.Provider>
+      </OpenItemContext.Provider>
       {session && (
         <Player key={session.id} session={session} full={!!watch}
           onMinimize={leave}
           onLoading={(on) => setLoadingId(on ? session.id : null)}
-          onStop={() => { setSession(null); if (watch) { setStopped(session.id); leave() } }}
+          onStop={stop}
           onExpand={(at) => void open({ ...session, start: at })} />
       )}
     </PlayContext.Provider>

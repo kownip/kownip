@@ -35,13 +35,15 @@ import {
   type MenuEntry,
   useNow,
   mockMessage,
-  useToast, ErrorPanel
+  useToast, ErrorPanel, EmptyState
 } from '@kow/shared'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { Pagination } from '../components/Pagination'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import { CreateLibraryWizard } from './CreateLibraryWizard'
 import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
+import { SectionGear } from '../components/SectionNav'
+import { LIBRARY_PATH } from '../components/navItems'
 import { LibraryEditDrawer } from './LiveLibraryDrawer'
 import { LibraryCards } from './LibraryCards'
 import { RenameDialog } from '../components/RenameDialog'
@@ -375,6 +377,7 @@ export function Libraries() {
       <div className="title-row">
         <h1>Library</h1>
         <LibrarySettingsToggle open={false} />
+        <SectionGear page={LIBRARY_PATH} />
       </div>
 
       {stale && (
@@ -519,15 +522,10 @@ export function Libraries() {
         </section>
       ) : rows.length === 0 ? (
         <section aria-label="Libraries">
-          <div className="empty">
-            <span>No libraries yet. Add one to start scanning your media.</span>
-            <button className="btn" type="button" onClick={() => setAdding(true)}>
-              Add your first library
-            </button>
-          </div>
+          <EmptyState className="empty" action={<button className="btn" type="button" onClick={() => setAdding(true)}> Add your first library </button>}>No libraries yet. Add one to start scanning your media.</EmptyState>
         </section>
       ) : shown.length === 0 ? (
-        <p className="live-none" role="status">No library matches this view.</p>
+        <EmptyState className="live-none" role="status">No library matches this view.</EmptyState>
       ) : (
         <>
           {cards(pageRows)}

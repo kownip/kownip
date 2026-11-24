@@ -9,6 +9,9 @@ export interface Origin { shelf: string; id: string }
 
 let opened: Origin | null = null
 let focusOrigin: Origin | null = null
+/** Phone only: the card a title was opened from, while Back shrinks the title's header into it. */
+let shrinkTo: Origin | null = null
+const phoneWidth = () => !!window.matchMedia?.('(max-width: 760px)').matches
 
 /** Remember the source card before navigation away from Home. */
 export function rememberCardFocus(origin: Origin) { focusOrigin = origin }
@@ -58,11 +61,14 @@ export function toggleTitleHero(go: () => void, animate: boolean) {
 export function openTitle(navigate: NavigateFunction, card: HTMLElement, to: string, origin: Origin, ready?: Promise<unknown>, mode: 'morph' | 'fade' = 'morph') {
   rememberCardFocus(origin)
   opened = mode === 'morph' && canMorph() ? origin : null
+  lastOpened = opened
   const art = card.querySelector<HTMLElement>('.hm-art')
   // Two elements with one name abort the whole transition, so clear any other card.
   document.querySelectorAll<HTMLElement>('.hm-art').forEach((el) => { if (el !== art) el.style.viewTransitionName = '' })
   if (art && canMorph()) art.style.viewTransitionName = mode === 'morph' ? TITLE_ART : ''
-  const t = inTransition(() => navigate(to), ready)
+  // At phone width the page stays under the title sheet: the card gives the name up in the same update, so only the
+  // sheet's picture holds it in the new state (two holders would cancel the transition).
+  const t = inTransition(() => { navigate(to); if (art && phoneWidth()) art.style.viewTransitionName = '' }, ready)
   // Opening and going back style the pictures differently (see styles.css).
   if (t && mode === 'morph') {
     document.documentElement.setAttribute('data-opening', '')
@@ -70,19 +76,64 @@ export function openTitle(navigate: NavigateFunction, card: HTMLElement, to: str
   }
 }
 
-/** Back from a title page: fade the whole page, including the hero, into the previous page. */
-export function closeTitle(navigate: NavigateFunction) {
+/** Back from a title page (`back` goes there; by default the history's previous page): fade the whole page, including the hero, into the previous page. On a phone, a title opened
+    from a card shrinks its header back into that card instead (the card takes the name again: `shrinkName`). */
+export function closeTitle(navigate: NavigateFunction, back?: () => void) {
   if (heroFold) { heroFold.skipTransition(); finishHeroFold() }
-  const to = () => (history.length > 1 ? navigate(-1) : navigate('/'))
+  const leave = back ?? (() => (history.length > 1 ? navigate(-1) : navigate('/')))
+  // The title sheet already slid out (a swipe down): there is nothing left to morph.
+  if (document.querySelector('.td-sheet-page[data-closing]')) { lastOpened = null; opened = null; leave(); return }
+  // The title sheet: the root is not photographed, so the page under the sheet takes taps while the sheet fades
+  // (styles.css). A whole-page snapshot sends every tap to the root until the transition ends.
+  const layer = document.querySelector<HTMLElement>('.drawer-layer:has(.td-sheet-page)')
+  const sheet = layer ? keepPageLive() : undefined
+  // Back (navigate(-1)) removes the sheet later, on popstate. The sheet must give up its name in the new state now:
+  // a named element that leaves while the transition runs ends it at once.
+  const to = layer ? () => { leave(); layer.style.viewTransitionName = 'none' } : leave
+  if (phoneWidth() && lastOpened && canMorph() && document.querySelector('.td-ph-top')) {
+    shrinkTo = lastOpened
+    lastOpened = null
+    opened = null
+    const top = document.querySelector<HTMLElement>('.td-ph-top')!
+    top.style.viewTransitionName = TITLE_ART
+    document.documentElement.setAttribute('data-closing-title', '')
+    // At phone width the page under the title sheet stays mounted: its card takes the name in the same update.
+    const card = document.querySelector<HTMLElement>(`[data-card="${CSS.escape(`${shrinkTo.shelf}:${shrinkTo.id}`)}"] .hm-art`)
+    const t = inTransition(() => { to(); if (card) { top.style.viewTransitionName = ''; card.style.viewTransitionName = TITLE_ART } })
+    sheet?.(t)
+    const done = () => { shrinkTo = null; document.documentElement.removeAttribute('data-closing-title'); document.querySelectorAll<HTMLElement>('.hm-art').forEach((el) => { if (el.style.viewTransitionName === TITLE_ART) el.style.viewTransitionName = '' }) }
+    void t?.finished.then(done, done)
+    if (!t) done()
+    return
+  }
   // Remove the hero's separate snapshot before the browser captures the outgoing page.
   document.querySelectorAll<HTMLElement>('.hero').forEach((hero) => {
     if (hero.style.viewTransitionName === TITLE_ART) hero.style.viewTransitionName = 'none'
   })
   opened = null
-  inTransition(to)
+  const t = inTransition(to)
+  sheet?.(t)
+}
+
+/** Marks the root as not photographed (`data-closing-sheet`) and returns a function that clears the mark when the given
+    transition ends, or at once without one. */
+function keepPageLive() {
+  const root = document.documentElement
+  root.setAttribute('data-closing-sheet', '')
+  return (t: ReturnType<typeof inTransition>) => {
+    const done = () => root.removeAttribute('data-closing-sheet')
+    if (t) void t.finished.then(done, done)
+    else done()
+  }
 }
 
 /** The title page was reached by a card growing into it: its hero must already be on screen when the browser takes
     the "after" snapshot (no fade-in from nothing). While the title loads it wears no picture: the card's poster
     would show as a giant crop of itself. */
 export const arrivedByCard = () => opened !== null
+
+let lastOpened: Origin | null = null
+
+/** Phone, Back from a title: true for the card the title was opened from, which takes the shared name again so the
+    title's header shrinks into it. Called by the card while it renders after Back. */
+export const shrinkName = (shelf: string, id: string) => !!shrinkTo && shrinkTo.shelf === shelf && shrinkTo.id === id

@@ -9,7 +9,7 @@ const STEP = 8
  * True while the header should be tucked away: the person is scrolling down the body. Scrolling back
  * up, or being near the top, brings it back. Re-keyed by `resetKey` so a new page starts shown.
  */
-export function useHideOnScroll(scroller: RefObject<HTMLElement | null>, resetKey: string): boolean {
+export function useHideOnScroll(scroller: RefObject<HTMLElement | null> | 'window', resetKey: string): boolean {
   const [hidden, setHidden] = useState(false)
 
   // A new page starts shown. Adjusting state during render is the documented way to reset it on a key.
@@ -20,10 +20,13 @@ export function useHideOnScroll(scroller: RefObject<HTMLElement | null>, resetKe
   }
 
   useEffect(() => {
-    const el = scroller.current
-    if (!el) return
+    // 'window': the page itself scrolls (Home, a title), so the events come from the window and the position from the root.
+    const el = scroller === 'window' ? document.scrollingElement as HTMLElement | null : scroller.current
+    const source: HTMLElement | Window | null = scroller === 'window' ? window : el
+    if (!el || !source) return
     let last = el.scrollTop
     const onScroll = () => {
+      if (document.documentElement.hasAttribute('data-scroll-locked')) { last = Math.max(0, el.scrollTop); return }
       // iOS rubber-banding reports negative and past-the-end values; clamp so they read as no movement.
       const top = Math.min(Math.max(0, el.scrollTop), el.scrollHeight - el.clientHeight)
       const delta = top - last
@@ -50,13 +53,15 @@ export function useHideOnScroll(scroller: RefObject<HTMLElement | null>, resetKe
       else if (el.scrollTop > TOP_ZONE) setHidden(true)
       last = Math.max(0, el.scrollTop)
     }
-    el.addEventListener('scroll', onScroll, { passive: true })
-    el.addEventListener('touchstart', onTouchStart, { passive: true })
-    el.addEventListener('touchmove', onTouchMove, { passive: true })
+    const onTouchStartEvent = onTouchStart as EventListener
+    const onTouchMoveEvent = onTouchMove as EventListener
+    source.addEventListener('scroll', onScroll, { passive: true })
+    source.addEventListener('touchstart', onTouchStartEvent, { passive: true })
+    source.addEventListener('touchmove', onTouchMoveEvent, { passive: true })
     return () => {
-      el.removeEventListener('scroll', onScroll)
-      el.removeEventListener('touchstart', onTouchStart)
-      el.removeEventListener('touchmove', onTouchMove)
+      source.removeEventListener('scroll', onScroll)
+      source.removeEventListener('touchstart', onTouchStartEvent)
+      source.removeEventListener('touchmove', onTouchMoveEvent)
     }
   }, [scroller, resetKey])
 

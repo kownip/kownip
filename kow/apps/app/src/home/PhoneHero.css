@@ -1,0 +1,39 @@
+/* The Home hero at phone width (PhoneHero.tsx). The hero box itself (its height, the bleed to the edges, the backdrop's
+   extension under the first shelf) is set in HomePage.css with the other phone rules. */
+.ph-hero { --hero-btn-h: var(--phone-btn-h); --hero-radius: var(--radius-control); display: block; }
+
+/* One track, three pages wide at most: it sits at the current page (--ph-slot) plus the finger's offset (--hero-drag,
+   heroSwipe.ts) and slides as one piece. */
+.ph-track { position: absolute; inset: 0; display: flex; translate: calc(var(--ph-slot, 0) * -100% + var(--hero-drag, 0px)) 0; transition: translate var(--dur-slow) var(--ease-out); }
+.ph-hero[data-hero-dragging] .ph-track { transition: none; }
+.ph-page { position: relative; flex: 0 0 100%; height: 100%; }
+/* The first page after the last one is there for the auto-advance only; a swipe at the end shows the rubber band. */
+.ph-page[data-wrap] { visibility: hidden; }
+.ph-hero[data-wrapping] .ph-page[data-wrap] { visibility: visible; }
+
+/* The backdrop runs on behind the first shelf (--hero-ext) and fades into the ground. Only this layer moves with the
+   scroll: it lags and dims (phone/backdropScroll). */
+.ph-art { position: absolute; inset: 0 0 calc(-1 * var(--hero-ext, 0px)); background-size: cover; background-position: center top; pointer-events: none; transform: translate3d(0, var(--bd-y, 0px), 0); opacity: var(--bd-o, 1); --bd-h: var(--hero-h, 66svh); }
+@supports (animation-timeline: scroll()) {
+  .ph-art { will-change: transform, opacity; animation: bd-lag linear both, bd-dim linear both; animation-timeline: scroll(nearest), scroll(nearest); animation-range: 0 var(--bd-h), 0 calc(var(--bd-h) / 2); }
+}
+.ph-scrim { position: absolute; inset: 0; background: linear-gradient(180deg, color-mix(in srgb, var(--ground) 50%, transparent) 0%, transparent 14%, transparent 40%, color-mix(in srgb, var(--ground) 35%, transparent) 55%, color-mix(in srgb, var(--ground) 70%, transparent) 72%, color-mix(in srgb, var(--ground) 92%, transparent) 88%, var(--ground) 100%); }
+
+/* The copy sits at the bottom left and takes at most 40% of the hero: the clear art (or the title), one line of facts,
+   the overview in two lines, then the buttons. The page bars sit under it, outside the track. */
+.ph-copy { position: absolute; left: var(--gap); right: var(--gap); bottom: calc(var(--phone-pages-h) + 4px); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-height: 40%; overflow: hidden; }
+.ph-name { display: block; color: inherit; text-decoration: none; }
+.ph-name-box { display: flex; align-items: flex-end; width: min(60vw, 280px); height: var(--phone-logo-h); margin: 0; font-size: var(--fs-title); font-weight: 700; line-height: 1.1; }
+.ph-name-text { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ph-logo { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; object-position: left bottom; -webkit-user-drag: none; }
+.ph-facts { margin: 0; max-width: 100%; color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ph-lede { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 0; max-width: 520px; color: var(--muted); font-size: var(--fs-sm); }
+/* A short screen drops the overview first. */
+@media (max-height: 700px) { .ph-lede { display: none; } }
+.ph-actions { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.ph-actions .btn.hero-btn { padding: 0 18px; }
+.ph-actions .btn.hero-icon { padding: 0; }
+.ph-actions .hero-btn svg { width: 18px; height: 18px; }
+
+.ph-pages.hm-pages { position: absolute; left: var(--gap); bottom: 0; height: var(--phone-pages-h); margin: 0; }
+@media (prefers-reduced-motion: reduce) { .ph-track { transition: none; } }

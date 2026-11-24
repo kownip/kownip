@@ -2,7 +2,7 @@
    and each client's queue), release search, the download queue, history and blocklist, the requests and the
    request settings. The rules that judge a release (profiles, formats, sizes) are in ReleaseSettings. */
 import { useState, type FormEvent } from 'react'
-import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, PlayIcon, SkeletonBar, Surface, Switch, useErrorToast, useToast } from '@kow/shared'
+import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, PlayIcon, SkeletonBar, Surface, Switch, useErrorToast, useToast, EmptyState } from '@kow/shared'
 import {
   canResume, indexerPause, kindInfo, useActOnRequest, useHistory, useLibraryProfiles, useQueue, useRemoveGrab, useSetLibraryProfile, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useDeleteMapping,
   useGrab, useIndexers, useMappings, useRequests, useResumeIndexer, useSaveMapping, useSearchReleases,
@@ -178,7 +178,7 @@ function QueueDrawer({ client, onClose }: { client: DownloadClient; onClose: () 
       ) : itemsQ.isError ? (
         <ErrorPanel error={itemsQ.error} title="Couldn't read the client" onRetry={() => void itemsQ.refetch()} />
       ) : items.length === 0 ? (
-        <p className="acq-empty">No downloads in the {client.category} category.</p>
+        <EmptyState className="acq-empty">No downloads in the {client.category} category.</EmptyState>
       ) : (
         <ul className="acq-queue" aria-label="Downloads">
           {items.map((item) => (
@@ -359,6 +359,8 @@ export function SearchPanel() {
         )}
         {kind !== 'text' && <input aria-label="IMDb id" placeholder="IMDb id" value={imdb} onChange={(e) => setImdb(e.target.value)} />}
         <select aria-label="Quality profile" value={profileId} onChange={(e) => setProfile(e.target.value)}>
+          {/* With no profile yet the picker is not a blank box: it says what it is for. */}
+          {profiles.length === 0 && <option value="" disabled>Quality profile</option>}
           {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
         <button className="btn primary" type="submit" disabled={search.isPending || !profileId || (!title.trim() && !imdb.trim())}>
@@ -446,14 +448,52 @@ export function progress(entry: QueueEntry): string {
 type QueueColumn = 'title' | 'client' | 'status' | 'progress' | 'eta' | 'remove'
 
 /** The open downloads, with what each client says now. Remove takes a download out of its client. */
-export function QueuePanel() {
+/** Remove a download, with its question: whether to blocklist the release too. `ask(entry)` opens it; render `dialog`.
+    The Download page's queue and the phone's Downloads drawer share it. */
+export function useQueueRemove() {
   const toast = useToast()
-  const queueQ = useQueue()
   const remove = useRemoveGrab()
-  const prefs = useTablePrefs(QUEUE_TABLE, [])
   const [removing, setRemoving] = useState<QueueEntry>()
   const [block, setBlock] = useState(true)
   const [error, setError] = useState<string>()
+  const ask = (e: QueueEntry) => { setBlock(true); setError(undefined); setRemoving(e) }
+  const confirm = () => {
+    if (!removing) return
+    remove.mutate(
+      { grab: removing.id, blocklist: block },
+      {
+        onSuccess: () => {
+          toast(block ? `Removed and blocked ${removing.release_title}.` : `Removed ${removing.release_title}.`)
+          setRemoving(undefined)
+        },
+        onError: (e) => setError(e instanceof ApiError ? e.message : "Couldn't remove the download."),
+      },
+    )
+  }
+  const dialog = removing && (
+    <ConfirmDialog
+      tone="danger"
+      layer="page"
+      title={`Remove ${removing.release_title}?`}
+      confirmLabel="Remove"
+      pendingLabel="Removing…"
+      pending={remove.isPending}
+      onConfirm={confirm}
+      onCancel={() => setRemoving(undefined)}
+    >
+      <p>kownip removes the download from {removing.client_name}.</p>
+      <Switch label="Add the release to the blocklist" checked={block} onChange={setBlock} />
+      <p>{block ? 'A request for this title then gets the next release.' : 'A request for this title is cancelled.'}</p>
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </ConfirmDialog>
+  )
+  return { ask, dialog }
+}
+
+export function QueuePanel() {
+  const queueQ = useQueue()
+  const prefs = useTablePrefs(QUEUE_TABLE, [])
+  const removal = useQueueRemove()
   const items = queueQ.data?.items ?? []
 
   const columns: DataTableColumn<QueueEntry, QueueColumn>[] = [
@@ -478,53 +518,23 @@ export function QueuePanel() {
       header: 'Remove',
       headerHidden: true,
       render: (e) => (
-        <button type="button" className="btn text" aria-label={`Remove ${e.release_title}`} onClick={() => { setBlock(true); setError(undefined); setRemoving(e) }}>
+        <button type="button" className="btn text" aria-label={`Remove ${e.release_title}`} onClick={() => removal.ask(e)}>
           Remove
         </button>
       ),
     },
   ]
 
-  const confirm = () => {
-    if (!removing) return
-    remove.mutate(
-      { grab: removing.id, blocklist: block },
-      {
-        onSuccess: () => {
-          toast(block ? `Removed and blocked ${removing.release_title}.` : `Removed ${removing.release_title}.`)
-          setRemoving(undefined)
-        },
-        onError: (e) => setError(e instanceof ApiError ? e.message : "Couldn't remove the download."),
-      },
-    )
-  }
-
   return (
     <>
       {queueQ.isError && !queueQ.data ? (
         <ErrorPanel error={queueQ.error} title="Couldn't load the queue" onRetry={() => void queueQ.refetch()} />
       ) : items.length === 0 && !queueQ.isPending ? (
-        <p className="acq-empty">Nothing is downloading.</p>
+        <EmptyState className="acq-empty">Nothing is downloading.</EmptyState>
       ) : (
         <DataTable rows={items} columns={columns} rowKey={(e) => e.id} label="Queue" prefs={prefs} pageSize={50} loading={queueQ.isPending} />
       )}
-      {removing && (
-        <ConfirmDialog
-          tone="danger"
-          layer="page"
-          title={`Remove ${removing.release_title}?`}
-          confirmLabel="Remove"
-          pendingLabel="Removing…"
-          pending={remove.isPending}
-          onConfirm={confirm}
-          onCancel={() => setRemoving(undefined)}
-        >
-          <p>kownip removes the download from {removing.client_name}.</p>
-          <Switch label="Add the release to the blocklist" checked={block} onChange={setBlock} />
-          <p>{block ? 'A request for this title then gets the next release.' : 'A request for this title is cancelled.'}</p>
-          {error && <p className="form-error" role="alert">{error}</p>}
-        </ConfirmDialog>
-      )}
+      {removal.dialog}
     </>
   )
 }
@@ -556,7 +566,7 @@ export function HistoryPanel() {
       {historyQ.isError && !historyQ.data ? (
         <ErrorPanel error={historyQ.error} title="Couldn't load the history" onRetry={() => void historyQ.refetch()} />
       ) : items.length === 0 && !historyQ.isPending ? (
-        <p className="acq-empty">No download has finished yet.</p>
+        <EmptyState className="acq-empty">No download has finished yet.</EmptyState>
       ) : (
         <DataTable rows={items} columns={columns} rowKey={(g) => g.id} label="History" prefs={prefs} pageSize={50} loading={historyQ.isPending} initialSort={{ id: 'when', dir: 'desc' }} />
       )}
@@ -602,7 +612,7 @@ export function BlocklistPanel() {
   if (blockedQ.isError && !blockedQ.data) {
     return <ErrorPanel error={blockedQ.error} title="Couldn't load the blocklist" onRetry={() => void blockedQ.refetch()} />
   }
-  if (blocked.length === 0 && !blockedQ.isPending) return <p className="acq-empty">No release is blocked.</p>
+  if (blocked.length === 0 && !blockedQ.isPending) return <EmptyState className="acq-empty">No release is blocked.</EmptyState>
   return <DataTable rows={blocked} columns={blockColumns} rowKey={(b) => b.id} label="Blocklist" prefs={blockPrefs} pageSize={25} loading={blockedQ.isPending} />
 }
 
@@ -681,7 +691,7 @@ export function RequestsPanel({ view }: { view: 'waiting' | 'all' }) {
   return (
     <div className="acq-requests">
       {items.length === 0 && !requestsQ.isPending ? (
-        <p className="acq-empty">{view === 'waiting' ? 'No request waits for approval.' : 'Nobody asked for a title yet.'}</p>
+        <EmptyState className="acq-empty">{view === 'waiting' ? 'No request waits for approval.' : 'Nobody asked for a title yet.'}</EmptyState>
       ) : (
         <DataTable
           rows={items}
@@ -762,7 +772,7 @@ export function RequestSettingsPanel() {
         <h2>Default profile</h2>
         <p className="acq-help">The quality profile a request for each library uses. With none set, kownip uses the first profile by name.</p>
         {libraries.length === 0 && !librariesQ.isPending ? (
-          <p className="acq-empty">Add a library first.</p>
+          <EmptyState className="acq-empty">Add a library first.</EmptyState>
         ) : (
           <ul className="acq-default-list" aria-label="Default profiles">
             {libraries.map((library) => (

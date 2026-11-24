@@ -1,0 +1,37 @@
+/* The phone's top bar (PhoneTopBar.tsx), shared by the client and the admin portal. It is the `bar` role, flush with the
+   screen edge: square corners and one hairline on its lower edge. */
+/* ---- top bar ---- */
+.ph-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 30; display: flex; align-items: center; gap: 10px; height: calc(var(--phone-bar-h) + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px)); transition: transform var(--dur-slow) var(--ease-in-out); }
+.ph-bar[data-material="bar"] { border-radius: 0; }
+.ph-bar[data-material="bar"]::before { border-width: 0 0 1px; box-shadow: none; }
+/* Scrolling down tucks the bar away; scrolling up brings it back. It stays while something in it has focus. */
+.ph-bar[data-hidden]:not(:focus-within) { transform: translateY(-100%); pointer-events: none; }
+
+.ph-brand { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: var(--radius-item); color: var(--muted); }
+.ph-brand svg { width: auto; height: 26px; }
+
+/* The search field takes the free space. Off the Search page it is a button that opens Search. */
+.ph-search { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: var(--control-height); margin: 0; padding: 0 14px; border: 0; border-radius: var(--radius-control); background: var(--active); box-shadow: inset 0 0 0 1px var(--glass-line); color: var(--muted); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: text; transition: box-shadow var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-elastic); }
+.ph-search svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.ph-search span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ph-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; color: var(--text); font: inherit; outline: none; }
+.ph-search input::placeholder { color: var(--muted); }
+.ph-search:focus-within, .ph-search:focus-visible { outline: 0; box-shadow: inset 0 0 0 1px var(--text); }
+button.ph-search:active { scale: 0.98; }
+
+.ph-tools { display: flex; align-items: center; flex: none; max-width: 200px; transition: max-width var(--dur-slow) var(--ease-elastic), opacity var(--dur-base) var(--ease-soft), margin var(--dur-slow) var(--ease-elastic); }
+.ph-brand { transition: width var(--dur-slow) var(--ease-elastic), opacity var(--dur-base) var(--ease-soft), margin var(--dur-slow) var(--ease-elastic); }
+
+/* Open search: the field takes the bar's width, and the mark and the Lounge button step aside. Its X closes it. */
+.ph-bar[data-searching] .ph-brand { width: 0; margin-right: -10px; overflow: hidden; opacity: 0; pointer-events: none; }
+.ph-bar[data-searching] .ph-tools { max-width: 0; margin-left: -10px; overflow: hidden; opacity: 0; pointer-events: none; }
+.ph-clear { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-right: -6px; padding: 0; border: 0; border-radius: 50%; background: var(--active); color: var(--muted); cursor: pointer; }
+.ph-clear svg { width: 14px; height: 14px; }
+.ph-search input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
+
+.ph-back { padding: 0; border: 0; background: none; color: var(--text); cursor: pointer; }
+.ph-back svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ph-bar, .ph-search, .ph-brand, .ph-tools { transition: none !important; }
+}

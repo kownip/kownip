@@ -1,0 +1,8 @@
+:where(html[data-app="admin"]) {
+/* A page's lead (PageLead.tsx): the full description, or on a phone the one-sentence summary. */
+.page-lead-short { display: none; }
+@media (max-width: 760px) {
+  .page-lead-long { display: none; }
+  .page-lead-short { display: inline; }
+}
+}
