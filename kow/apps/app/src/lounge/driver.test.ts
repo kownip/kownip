@@ -5,6 +5,7 @@ import { createLoungeTransport } from './loungeTransport'
 import type { ClientMsg, Member, Room } from './protocol'
 import { registerTimelineOffset } from '../player/timelineOffset'
 import { expectWire } from './testing'
+import { reloadLoungePrefs, setLoungePrefs } from './prefs'
 
 class FakeVideo extends EventTarget {
   paused = true
@@ -14,6 +15,10 @@ class FakeVideo extends EventTarget {
   seeking = false
   muted = false
   volume = 1
+  fixedRate = false // a player that ignores playbackRate (some TV browsers)
+  private rateValue = 1
+  get playbackRate() { return this.rateValue }
+  set playbackRate(v: number) { if (!this.fixedRate) this.rateValue = v }
   error: { code: number; message: string } | null = null
   buffered = { length: 1, start: () => 0, end: () => 600 }
   playRejects: ('NotAllowedError' | 'ok')[] = []
@@ -64,6 +69,8 @@ const welcome = (r: Room) => driver.handle({ t: 'welcome', member_id: 1, server_
 const state = (r: Room) => driver.handle({ t: 'state', room: r })
 
 beforeEach(() => {
+  localStorage.clear()
+  reloadLoungePrefs()
   vi.useFakeTimers()
   vi.setSystemTime(1_000_000)
   vi.stubGlobal('requestAnimationFrame', (cb: () => void) => setTimeout(cb, 16) as unknown as number)
@@ -106,6 +113,19 @@ describe('Driver with no title', () => {
     expect(sock.of('ready')).toHaveLength(2)
     expect(sock.of('ready')[1]).toMatchObject({ rev: 3, position_ms: 0 })
     expect(old).not.toBe(fresh)
+  })
+})
+
+describe('Play in a waiting room', () => {
+  it('sends play but does not start the element: the room starts it when every member is ready', async () => {
+    setup()
+    welcome(room({ rev: 4, phase: 'waiting', position_ms: 0 })) // a new title: the gate is open
+    vid.currentTime = 0
+    vi.advanceTimersByTime(300)
+    await driver.userPlay()
+    expect(sock.of('play')).toHaveLength(1)
+    expect(vid.play).not.toHaveBeenCalled()
+    expect(vid.paused).toBe(true)
   })
 })
 
@@ -214,12 +234,22 @@ class SlowVideo extends FakeVideo {
   delays: number[] = [100]
   private base = 0
   private since: number | null = null
+  private r = 1
   declare currentTime: number
   constructor() {
     super()
     Object.defineProperty(this, 'currentTime', {
-      get: () => this.base + (this.since === null ? 0 : (Date.now() - this.since) / 1000),
+      get: () => this.base + (this.since === null ? 0 : ((Date.now() - this.since) / 1000) * this.r),
       set: (v: number) => { this.base = v; if (this.since !== null) this.since = Date.now() },
+    })
+    Object.defineProperty(this, 'playbackRate', {
+      get: () => this.r,
+      set: (v: number) => {
+        if (this.fixedRate) return
+        this.base = this.currentTime
+        if (this.since !== null) this.since = Date.now()
+        this.r = v
+      },
     })
     this.play = vi.fn((): Promise<void> => {
       this.playCalls.push(Date.now())
@@ -237,10 +267,12 @@ class SlowVideo extends FakeVideo {
 }
 
 describe('Driver start error', () => {
-  const start = (delays: number[]) => {
+  // These are the re-land rules of a player that cannot change its rate; nudging has its own tests.
+  const start = (delays: number[], canRate = false) => {
     setup()
     const v = new SlowVideo()
     v.delays = delays
+    v.fixedRate = !canRate
     vid = v
     driver.attach(() => vid as unknown as HTMLVideoElement)
     vid.currentTime = 10
@@ -326,14 +358,52 @@ describe('Driver start error', () => {
     vi.advanceTimersByTime(2000 + 40_000)
     expect(vid.play).toHaveBeenCalledTimes(2)
   })
+
+  it('a player that can change its rate nudges a late start back, with no pause and no seek', () => {
+    const anchor = start([300], true)
+    vi.advanceTimersByTime(2000 + 1500)
+    const rates: number[] = []
+    for (let i = 0; i < 80; i++) {
+      vi.advanceTimersByTime(250)
+      rates.push(vid.playbackRate)
+    }
+    expect(Math.max(...rates)).toBeGreaterThan(1)
+    expect(Math.max(...rates)).toBeLessThanOrEqual(1.05)
+    expect(vid.pause).not.toHaveBeenCalled()
+    expect(vid.play).toHaveBeenCalledTimes(1)
+    expect(vid.playbackRate).toBe(1) // back at 1 once in sync
+    const expected = 10_000 + (Date.now() - anchor)
+    expect(Math.abs(expected - vid.currentTime * 1000)).toBeLessThan(25)
+  })
+
+  it('with the nudge turned off on this device, a player that can change its rate lands as before', () => {
+    setLoungePrefs({ nudge: false })
+    start([300], true)
+    const rates: number[] = []
+    for (let i = 0; i < 56; i++) {
+      vi.advanceTimersByTime(250)
+      rates.push(vid.playbackRate)
+    }
+    expect(rates.every((r) => r === 1)).toBe(true)
+    expect(vid.pause).toHaveBeenCalled()
+  })
+
+  it('a player that ignores the rate is asked once, then lands as before', () => {
+    start([300])
+    vi.advanceTimersByTime(2000 + 12_000)
+    expect(vid.playbackRate).toBe(1)
+    expect(vid.pause).toHaveBeenCalled()
+  })
 })
 
 describe('Driver tap start', () => {
-  // A playing element 450 ms behind the room (iOS after "Tap to unmute"): the tap must check it again.
+  // A playing element 450 ms behind the room (iOS after "Tap to unmute"): the tap must check it again. The player
+  // cannot change its rate (a nudge would close the gap before the tap).
   const playingBehind = (rev: number) => {
     setup()
     const v = new SlowVideo()
     v.delays = [0]
+    v.fixedRate = true
     vid = v
     driver.attach(() => vid as unknown as HTMLVideoElement)
     vid.currentTime = 9.55
@@ -377,6 +447,7 @@ describe('Driver cold start learning', () => {
     setup()
     const v = new SlowVideo()
     v.delays = [60, 70]
+    v.fixedRate = true
     vid = v
     driver.attach(() => vid as unknown as HTMLVideoElement)
     vid.currentTime = 10
@@ -734,6 +805,7 @@ describe('Driver stalls and failures', () => {
     vi.advanceTimersByTime(5000)
     expect(sock.of('report')).toHaveLength(2)
     vid.paused = true
+    vid.play.mockImplementation(() => Promise.resolve()) // stays paused: the re-landing does not start it again
     vi.advanceTimersByTime(5000)
     expect(sock.of('report')).toHaveLength(2)
   })
@@ -743,6 +815,48 @@ describe('Driver stalls and failures', () => {
     expect(driver.seekEstimateMs).toBe(3000)
     driver.setStreamKind('transcode')
     expect(driver.seekEstimateMs).toBe(8000)
+  })
+
+  it('learns the seek estimate up to enough buffer for a landing, and keeps it for the next driver', () => {
+    setup()
+    welcome(room({ phase: 'paused', position_ms: 10_000 }))
+    vid.currentTime = 0
+    vid.buffered = { length: 1, start: () => 0, end: () => 0.5 } // canplay, but under LAND_BUFFER ahead
+    driver.userSeek(100)
+    vi.advanceTimersByTime(400)
+    vid.dispatchEvent(new Event('canplay'))
+    expect(driver.seekEstimateMs).toBe(3000) // not enough buffer yet
+    vid.buffered = { length: 1, start: () => 0, end: () => 600 }
+    vid.dispatchEvent(new Event('progress'))
+    expect(driver.seekEstimateMs).toBe(400) // the first measure replaces the seed
+    driver.dispose()
+    setup()
+    expect(driver.seekEstimateMs).toBe(400)
+  })
+})
+
+describe('Driver in place', () => {
+  it('a joiner is in place only once it plays at the room position and its start error is read', async () => {
+    setup([member({ gate: 'joining' })])
+    const told: boolean[] = []
+    driver.listeners.onInPlace = (p) => told.push(p)
+    vid.currentTime = 0
+    welcome(room({ phase: 'playing', position_ms: 10_000, anchor: Date.now() - 1000 }))
+    expect(told).toEqual([false])
+    for (let i = 0; i < 40 && told.length < 2; i++) {
+      await vi.advanceTimersByTimeAsync(250)
+      if (!vid.paused) vid.currentTime = (11_000 + Date.now() - 1_000_000) / 1000 // plays in step with the room
+    }
+    expect(told).toEqual([false, true])
+  })
+
+  it('a paused room: in place once the element is paused at its position', () => {
+    setup()
+    const told: boolean[] = []
+    driver.listeners.onInPlace = (p) => told.push(p)
+    vid.currentTime = 0
+    welcome(room({ phase: 'paused', position_ms: 10_000 }))
+    expect(told.at(-1)).toBe(true) // the welcome step sought the element to 10 s
   })
 })
 

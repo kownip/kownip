@@ -10,7 +10,6 @@ import { useRawPlay } from '../player/context'
 import { useCurrentLounge } from './api'
 import { useJoinNotice } from './LoungeBridge'
 import { Farewell, InviteBody, JoinWithCode, RoomExit, RoomList, RoomNow, SettingsFields, StartRoom, MemberList } from './LoungeViews'
-import { findMe, isHostLike } from './roster'
 import { useLoungeSession } from './session'
 import { useLounge } from './useLounge'
 import './LoungeWidget.css'
@@ -44,7 +43,6 @@ function InRoom() {
   const play = useRawPlay()
   const current = useCurrentLounge()
   const join = useJoinNotice()
-  const like = isHostLike(room, findMe(lounge.members, lounge.memberId))
   const openPlayer = () => play({ id: String(room.item_id), title: current.data?.item?.title ?? '' })
   return (
     <>
@@ -60,7 +58,7 @@ function InRoom() {
         <MemberList className="lgp-list" panel />
       </Section>
       <Section title="Invite"><div className="lgp-stack"><InviteBody /></div></Section>
-      {like && <Section title="Settings"><div className="lgp-stack"><SettingsFields /></div></Section>}
+      <Section title="Settings"><div className="lgp-stack"><SettingsFields /></div></Section>
       <Section><RoomExit done={() => undefined} form="buttons" /></Section>
     </>
   )

@@ -26,8 +26,6 @@
 /* A dialog with text to read, such as a report preview. */
 .confirm.wide { width: min(720px, 100%); max-height: calc(100svh - 40px); display: flex; flex-direction: column; }
 .confirm.wide .confirm-body { min-height: 0; overflow-y: auto; }
-.btn.danger { background: var(--negative); border-color: transparent; color: #fff; }
-.btn.danger:hover { background: #f05a5f; }
 .confirm-option { display: grid; gap: 6px; margin-top: 16px; color: var(--text); }
 .confirm-option .field-hint { color: var(--faint); font-size: var(--fs-sm); padding-left: 28px; }
 .confirm-warning { display: grid; gap: 8px; margin-top: 14px; padding: 10px 12px; border-radius: var(--radius-item); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: var(--fs-sm); }

@@ -9,7 +9,9 @@ import { demoFile, isDemo } from '../title/demo'
 import { PROFILE, QUALITIES, requestPlayback, saveProgress, loadSubtitle, saveSubtitle, loadItemAudio, saveItemAudio, clearItemAudio, clearItemSubtitle, type Quality, type SubtitlePick } from '../title/playback'
 import { audioChoices, subtitleChoices } from '../title/specs'
 
-import { OpenItemContext, PlayContext, PlayLoadingContext, type PlayFn } from './context'
+import { OpenItemContext, PlayContext, PlayLoadingContext, useRawPlay, type PlayFn } from './context'
+import { findNext } from './upNext'
+import { UpNextPrompt } from './UpNextPrompt'
 import { clampBox, heightOf, sizeIndex, sizes, type Box } from './mini'
 import { luminance, scrimFor } from './scrim'
 import { attachPlayback } from './engine'
@@ -21,6 +23,7 @@ import { TransportContext, createLocalTransport } from './transport'
 import { useLounge } from '../lounge/useLounge'
 import { useLoungeSession } from '../lounge/session'
 import { LoungeWidget } from '../lounge/LoungeWidget'
+import { RoomClock } from '../lounge/RoomClock'
 import { canControl, findMe, sameId } from '../lounge/roster'
 import { MemberStrip, PlayerLounge } from '../lounge/PlayerLounge'
 import { useRoomPresence } from '../lounge/presence'
@@ -33,6 +36,14 @@ const SAVE_MS = 10_000
     turn (`--dur-loop`), then closes into a circle (`--dur-base`) and the play button takes its place. */
 const TURN_MS = 1100
 const CLOSE_MS = 220
+/** True for a place where keys type text: a text input, a textarea, a select or editable content. Not the volume slider. */
+const isTextEntry = (target: EventTarget | null) => {
+  if (!(target instanceof Element)) return false
+  if (target.closest('textarea, select, [contenteditable]:not([contenteditable="false"])')) return true
+  const input = target.closest('input')
+  return !!input && !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file'].includes(input.type)
+}
+const ROOM_HOLD_MAX = 15_000 // the longest the loading screen waits for a Lounge Room's sync
 const FADE_MS = 220 // the picture's fade-in (`--dur-base`), before it starts playing
 const HOLD_MS = 300 // how long the play button stays over the picture once it is playing, before it bounces out
 const POP_MS = 380 // the bounce out (`--dur-slow`)
@@ -300,6 +311,13 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   useRoomPresence(session.id, driven)
 
   const demo = isDemo(session.id)
+  // Outside a Lounge Room an episode that ends offers the next one (in a room, moss runs Up Next).
+  const playTitle = useRawPlay()
+  const solo = !(driven && lounge?.room)
+  const [ended, setEnded] = useState(false)
+  const [nextDeclined, setNextDeclined] = useState(false)
+  const nextUp = useQuery({ queryKey: ['next-episode', session.id], queryFn: () => findNext(session.id), enabled: !demo && solo, retry: false, staleTime: 60_000 })
+  const playNext = () => { const n = nextUp.data; if (n) { save(); playTitle({ id: n.id, title: n.title, sub: n.sub }) } }
   const [fetched, setFetched] = useState<{ url: string }>()
   const src = demo ? './demo/sample.webm' : fetched?.url
   const [failed, setFailed] = useState<PlaybackFailure>()
@@ -322,8 +340,18 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const [opening, setOpening] = useState<'in' | 'out' | 'gone' | false>('in')
   const [rolling, setRolling] = useState(false) // the picture is moving (the video's own `playing` event)
   const [wasFull, setWasFull] = useState(full)
-  if (full !== wasFull) { setWasFull(full); if (full) { setIntro(true); setSettled(false); setOpening('in'); setRolling(false) } }
-  const pouring = intro && started && settled
+  const [holdOver, setHoldOver] = useState(false) // the room hold (below) ran out
+  if (full !== wasFull) { setWasFull(full); if (full) { setIntro(true); setSettled(false); setOpening('in'); setRolling(false); setHoldOver(false) } }
+  // In a Lounge Room the loading screen stays until the picture shows what the room shows: a joiner does not see the
+  // warm-up and the seeks that bring it there. After ROOM_HOLD_MAX it ends anyway.
+  const roomHold = driven && !!lounge?.room && !lounge.inPlace
+  useEffect(() => {
+    if (!roomHold || !started || !intro) return
+    const t = window.setTimeout(() => setHoldOver(true), ROOM_HOLD_MAX)
+    return () => window.clearTimeout(t)
+  }, [roomHold, started, intro])
+  const holding = roomHold && !holdOver
+  const pouring = intro && started && settled && !holding
   const resume = useRef(true) // whether to play when the loading screen ends
   const [time, setTime] = useState(0)
   const [length, setLength] = useState(0)
@@ -666,6 +694,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
       return
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return
+    // A text field (the Lounge invite search) keeps every key: typing is not a shortcut.
+    if (isTextEntry(e.target)) return
     // Space always pauses and plays, whatever has focus; Enter still presses the focused button. (An open menu stops its own
     // keys before they get here, so Space still picks the menu's focused row.)
     if ((e.target as HTMLElement).closest('button') && e.key === 'Enter') return
@@ -700,7 +730,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   }
 
   // A button presses on the key's release; Space was already spent on pausing, so it must not press the focused button too.
-  const spaceUp = (e: KeyboardEvent) => { if (e.key === ' ' && !(e.target as HTMLElement).closest('[role="menu"]')) e.preventDefault() }
+  const spaceUp = (e: KeyboardEvent) => { if (e.key === ' ' && !isTextEntry(e.target) && !(e.target as HTMLElement).closest('[role="menu"]')) e.preventDefault() }
 
   const drag = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (hostOnly) return
@@ -735,7 +765,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           if (h?.play) void transport.play('auto').catch(() => {})
         }}
         onTimeUpdate={(e) => { setTime(e.currentTarget.currentTime); const b = e.currentTarget.buffered; setBuffered(b.length ? b.end(b.length - 1) : 0) }}
-        onLoadedData={() => setStarted(true)} onPlay={() => setPlaying(true)} onPause={() => { setPlaying(false); setUp(true); save() }}
+        onLoadedData={() => setStarted(true)} onPlay={() => { setPlaying(true); setEnded(false); setNextDeclined(false) }} onEnded={() => setEnded(true)} onPause={() => { setPlaying(false); setUp(true); save() }}
         onVolumeChange={(e) => setVolume(e.currentTarget.volume)} onWaiting={() => setWaiting(true)} onSeeking={() => setSeeking(true)} onSeeked={() => setSeeking(false)} onPlaying={() => { setWaiting(false); setSeeking(false); setStarted(true); setRolling(true) }} onCanPlay={() => setWaiting(false)}
         onError={(e) => setFailed(mediaFailure(e.currentTarget.error))} />
 
@@ -758,6 +788,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
             <div className="pl-load-text">
               <div className="pl-load-name">{session.sub && <span>{session.sub}</span>}<b>{session.title || 'Playing'}</b></div>
               {!started && <p className="pl-load-note">{src ? 'Buffering…' : 'Starting the stream…'}</p>}
+              {started && settled && holding && <p className="pl-load-note">Getting in sync with the room…</p>}
             </div>
           )}
         </div>
@@ -776,6 +807,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
             {phone && cast.can && <Btn label={cast.airplay ? 'AirPlay' : 'Cast'} className="pl-cast" on={cast.wireless} onClick={cast.open}><CastIcon /></Btn>}
           </div>
           {driven && <PlayerLounge />}
+          {solo && ended && !nextDeclined && nextUp.data && <UpNextPrompt key={nextUp.data.id} next={nextUp.data} onPlay={playNext} onCancel={() => setNextDeclined(true)} />}
 
           {hud && (
             <div className="kow-glass kow-glass--toast pl-hud" data-material="toast" data-done={hud.done || undefined} aria-hidden="true">
@@ -799,10 +831,11 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
               onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); drag(e) }} onPointerMove={(e) => { if (scrub !== undefined) drag(e) }} onPointerUp={drag}>
               <i className="pl-loaded" /><i className="pl-played" /><em />
             </div>
-            <div className="pl-times"><span>{stamp(shown)}</span><span>−{stamp(Math.max(0, length - shown))}</span></div>
+            <div className="pl-times"><span>{stamp(shown)}</span>{driven && <RoomClock place="player" />}<span>−{stamp(Math.max(0, length - shown))}</span></div>
             <div className="pl-tools">
               <Btn label="Minimise to a small window" onClick={minimize}><MiniPlayerIcon /></Btn>
-              <Btn label="Playback speed" onClick={() => { const s = nextSpeed(speed); setSpeed(s); v().playbackRate = s }} className="pl-text">{speed}×</Btn>
+              {/* In a Lounge Room the room owns the speed (small changes keep the devices in sync). */}
+              {!(driven && lounge?.room) && <Btn label="Playback speed" onClick={() => { const s = nextSpeed(speed); setSpeed(s); v().playbackRate = s }} className="pl-text">{speed}×</Btn>}
               <div className="pl-vol">
                 <Btn label={muted ? 'Unmute' : 'Mute'} onClick={() => mute()} ping={pings.mute ?? 0}><span className="pl-swap" data-icon={muted ? 'muted' : 'volume'}><VolumeIcon /><MutedIcon /></span></Btn>
                 <input type="range" min={0} max={1} step={0.01} aria-label="Volume" value={muted ? 0 : volume} style={{ '--v': `${(muted ? 0 : volume) * 100}%` } as CSSProperties}
@@ -890,7 +923,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       else if ('track' in s.subtitle) params.set('subtitle', `track:${s.subtitle.track}`)
       else if ('burn' in s.subtitle) params.set('subtitle', `burn:${s.subtitle.burn}`)
     }
-    return navigate(`/watch/${encodeURIComponent(s.id)}?${params}`)
+    // From the player page (the next episode, a room's new title) the new title takes this page's place in the history:
+    // Back and Esc leave the player in one step, not through every episode watched.
+    return navigate(`/watch/${encodeURIComponent(s.id)}?${params}`, { replace: !!watch })
   }
   const loungeSession = useLoungeSession()
   const lounge = useLounge()

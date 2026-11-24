@@ -16,7 +16,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 const ref = { id: 'm1', title: 'Dune', kind: 'movie' }
-const entry = (o: object = {}) => ({ id: 'r1', name: 'Movie night', host: { id: 'u1', name: 'Alex' }, member_count: 2, join: 'open', full: false, item: ref, ...o })
+const entry = (o: object = {}) => ({ id: 'r1', name: 'Movie night', host: { id: 'u1', name: 'Alex' }, member_count: 2, members: [], join: 'open', full: false, item: ref, ...o })
 
 function api(routes: Record<string, unknown>) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -47,14 +47,27 @@ const inRoom = (room = {}, me = {}, extra: Partial<Lounge> = {}) => makeLounge({
   room: makeRoom(room), memberId: 'u1:d1', members: [makeMember(me), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })], ...extra,
 })
 
+test('a room card shows the host in front with a crown, then at most 3 other members', async () => {
+  const members = ['Bo', 'Cy', 'Di', 'Ed'].map((name, i) => ({ id: `m${i}`, name }))
+  api({ '/lounges': { items: [entry({ member_count: 5, members: [{ id: 'u1', name: 'Alex' }, ...members] })] }, '/lounges/current': null })
+  mount(<LoungeWidget />)
+  open()
+  const card = (await screen.findByRole('button', { name: /^Join Movie night/ })).closest('li')!
+  const faces = [...card.querySelectorAll('.lg-face')]
+  expect(faces.map((f) => f.textContent)).toEqual(['A', 'B', 'C', 'D'])
+  expect(faces[0]!.hasAttribute('data-host')).toBe(true)
+  expect(faces[0]!.querySelector('.lg-face-crown')).not.toBeNull()
+  expect(card.querySelectorAll('.lg-face-crown')).toHaveLength(1)
+})
+
 test('not in a room: lists rooms with marks, and a room with no title says so', async () => {
   api({ '/lounges': { items: [entry(), entry({ id: 'r2', name: 'Locked', join: 'locked', item: undefined }), entry({ id: 'r3', name: 'Packed', full: true })] }, '/lounges/current': null })
   mount(<LoungeWidget />)
   open()
-  expect(await screen.findByRole('button', { name: /^Movie night/ })).toBeTruthy()
-  expect(screen.getByRole('button', { name: /^Locked/ })).toBeTruthy()
-  expect((screen.getByRole('button', { name: /^Packed/ }) as HTMLButtonElement).disabled).toBe(true)
-  expect(screen.getByRole('button', { name: /^Locked/ }).textContent).toContain('No title yet')
+  expect(await screen.findByRole('button', { name: /^Join Movie night/ })).toBeTruthy()
+  expect(screen.getByRole('button', { name: /^Join Locked/ })).toBeTruthy()
+  expect((screen.getByRole('button', { name: /^Join Packed/ }) as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByRole('button', { name: /^Join Locked/ }).closest('li')!.textContent).toContain('No title yet')
   expect(screen.queryByText("Start a room from a title's page.")).toBeNull()
 })
 
@@ -62,7 +75,7 @@ test('a member of a listed room is never offered Resume: the page enters the roo
   api({ '/lounges': { items: [entry({ id: 'rx', name: 'weebers' })] }, '/lounges/current': { id: 'rx', name: 'weebers', code: 'C', item: ref } })
   mount(<LoungeWidget />)
   open()
-  expect(await screen.findByRole('button', { name: /^weebers/ })).toBeTruthy()
+  expect(await screen.findByRole('button', { name: /^Join weebers/ })).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
   expect(screen.queryByText(/Your room/)).toBeNull()
 })
@@ -71,11 +84,11 @@ test('a member of room X still sees the other rooms to join', async () => {
   api({ '/lounges': { items: [entry({ id: 'rx', name: 'weebers' }), entry()] }, '/lounges/current': { id: 'rx', name: 'weebers', code: 'C', item: ref } })
   mount(<LoungeWidget />)
   open()
-  expect(await screen.findByRole('button', { name: /^Movie night/ })).toBeTruthy()
+  expect(await screen.findByRole('button', { name: /^Join Movie night/ })).toBeTruthy()
   expect(screen.getAllByText('weebers')).toHaveLength(1)
 })
 
-test('not in a room: Start a Lounge Room creates a room with no title and enters it', async () => {
+test('not in a room: Create room opens a name field in focus; Create room there makes a room with no title and enters it', async () => {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^.*\/api\/v1/, '')
     if (path === '/lounges' && init?.method === 'POST') return json({ id: 'r9', code: 'C', name: 'Velvet Otter' }, 201)
@@ -85,8 +98,10 @@ test('not in a room: Start a Lounge Room creates a room with no title and enters
   vi.stubGlobal('fetch', fetchMock)
   const session = mount(<LoungeWidget />)
   open()
-  fireEvent.click(await screen.findByRole('button', { name: 'Start a Lounge Room' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Start room' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Create room' }))
+  const field = screen.getByRole('textbox', { name: 'Room name (optional)' })
+  expect(document.activeElement).toBe(field)
+  fireEvent.click(screen.getByRole('button', { name: 'Create room' }))
   await waitFor(() => expect(session.enter).toHaveBeenCalledWith({ id: 'r9' }))
   const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
   expect(JSON.parse(String(post[1]!.body))).toEqual({})
@@ -97,12 +112,29 @@ test('not in a room: the name is sent when typed, and still no title', async () 
   vi.stubGlobal('fetch', fetchMock)
   mount(<LoungeWidget />)
   open()
-  fireEvent.click(await screen.findByRole('button', { name: 'Start a Lounge Room' }))
-  fireEvent.change(screen.getByRole('textbox', { name: 'Name (optional)' }), { target: { value: ' Fun ' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Start room' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Create room' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Room name (optional)' }), { target: { value: ' Fun ' } })
+  fireEvent.submit(screen.getByRole('textbox', { name: 'Room name (optional)' }).closest('form')!)
   await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true))
   const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
   expect(JSON.parse(String(post[1]!.body))).toEqual({ name: 'Fun' })
+})
+
+test('not in a room: Join with code opens the code field in focus; Esc or Cancel brings the two buttons back', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => json({ items: [] })))
+  mount(<LoungeWidget />)
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'Join with code' }))
+  const field = screen.getByRole('textbox', { name: 'Join with a code' })
+  expect(document.activeElement).toBe(field)
+  expect(screen.queryByRole('button', { name: 'Create room' })).toBeNull()
+  fireEvent.keyDown(field, { key: 'Escape' })
+  expect(screen.queryByRole('textbox', { name: 'Join with a code' })).toBeNull()
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Join with code' }))
+  expect(screen.getByRole('button', { name: 'Create room' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Join with code' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.getByRole('button', { name: 'Create room' })).toBeTruthy()
 })
 
 const idle = { item_id: null, file_id: null, phase: 'idle' } as const
@@ -143,7 +175,7 @@ test('an open room joins at once', async () => {
   api({ '/lounges': { items: [entry()] } })
   const session = mount(<LoungeWidget />)
   open()
-  fireEvent.click(await screen.findByRole('button', { name: /^Movie night/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /^Join Movie night/ }))
   expect(session.enter).toHaveBeenCalledWith({ id: 'r1' })
 })
 
@@ -151,7 +183,7 @@ test('a locked room asks for the code before it joins', async () => {
   api({ '/lounges': { items: [entry({ id: 'r2', name: 'Locked', join: 'locked', item: undefined })] } })
   const session = mount(<LoungeWidget />)
   open()
-  fireEvent.click(await screen.findByRole('button', { name: /^Locked/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /^Join Locked/ }))
   expect(session.enter).not.toHaveBeenCalled()
   fireEvent.change(screen.getByLabelText('Code for Locked'), { target: { value: 'ABCD-1234' } })
   fireEvent.submit(screen.getByLabelText('Code for Locked').closest('form')!)
@@ -202,13 +234,15 @@ test('tapping the card opens the player', async () => {
   expect(play).toHaveBeenCalledWith({ id: 'm1', title: 'Dune' })
 })
 
-test('the icon row: the host has Invite, Settings, Leave and End; the acting host has no End; a member has neither End nor Settings', async () => {
+test('the bottom row: the host has Invite, Settings, Leave and End; the acting host has no End; a member has Settings (its own device settings) but no End', async () => {
   const names = () => [...document.querySelectorAll('.lg-view .lg-act')].map((b) => b.getAttribute('aria-label'))
+  const settings = () => document.querySelector('.lg-bar .lg-bar-settings')
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
   mount(<LoungeWidget />, { lounge: inRoom() })
   open()
   await screen.findByText('Dune', { selector: '.lg-now-show' })
-  expect(names()).toEqual(['Open player', 'Settings', 'Invite', 'Leave room', 'End room'])
+  expect(names()).toEqual(['Open player', 'Invite', 'Leave room', 'End room'])
+  expect(settings()?.textContent).toBe('Settings')
   for (const b of document.querySelectorAll('.lg-view .lg-act')) expect(b.getAttribute('title')).toBe(b.getAttribute('aria-label'))
   expect(screen.getByRole('button', { name: 'End room' }).getAttribute('data-tone')).toBe('danger')
   cleanup()
@@ -216,13 +250,15 @@ test('the icon row: the host has Invite, Settings, Leave and End; the acting hos
   mount(<LoungeWidget />, { lounge: inRoom({ host: 'u2', acting_host: 'u1:d1' }) })
   open()
   await screen.findByText('Dune', { selector: '.lg-now-show' })
-  expect(names()).toEqual(['Open player', 'Settings', 'Invite', 'Leave room'])
+  expect(names()).toEqual(['Open player', 'Invite', 'Leave room'])
+  expect(settings()).not.toBeNull()
   cleanup()
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
   mount(<LoungeWidget />, { lounge: inRoom({ host: 'u2' }) })
   open()
   await screen.findByText('Dune', { selector: '.lg-now-show' })
   expect(names()).toEqual(['Open player', 'Invite', 'Leave room'])
+  expect(settings()).not.toBeNull()
 })
 
 test('a member row shows Idle with a grey dot, and a member being waited for has an amber dot', async () => {
@@ -250,14 +286,14 @@ test('leave sends leave and exits; the host is told who takes over', async () =>
   const session = mount(<LoungeWidget />, { lounge })
   open()
   fireEvent.click(await screen.findByRole('button', { name: 'Leave room' }))
-  expect(screen.getByText(/Sam becomes the host/)).toBeTruthy()
+  expect(within(screen.getByRole('group', { name: 'Leave the room' })).getByText("Leave? Sam becomes host.")).toBeTruthy()
   expect(send).not.toHaveBeenCalled()
-  fireEvent.click(screen.getAllByRole('button', { name: 'Leave room' }).at(-1)!)
+  fireEvent.click(screen.getByRole('button', { name: 'Leave' }))
   expect(send).toHaveBeenCalledWith({ t: 'leave' })
   expect(session.exit).toHaveBeenCalled()
 })
 
-test('a guest leaves without a question', async () => {
+test('a guest is asked in the bottom row too; Cancel goes back, Leave leaves', async () => {
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
   const lounge = inRoom({ host: 'u2' })
   const send = vi.fn(expectWire)
@@ -265,15 +301,25 @@ test('a guest leaves without a question', async () => {
   mount(<LoungeWidget />, { lounge })
   open()
   fireEvent.click(await screen.findByRole('button', { name: 'Leave room' }))
+  const row = screen.getByRole('group', { name: 'Leave the room' })
+  expect(within(row).getByText('Leave the room?')).toBeTruthy()
+  expect(send).not.toHaveBeenCalled()
+  fireEvent.click(within(row).getByRole('button', { name: 'Cancel' }))
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Leave room' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Leave room' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Leave' }))
   expect(send).toHaveBeenCalledWith({ t: 'leave' })
 })
 
-test('a guest has no Settings button and no member menu; the host edits the settings and acts on a member from its row', async () => {
+test('a guest has Settings (read-only room settings, own device settings) and no member menu; the host edits the settings and acts on a member from its row', async () => {
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
   mount(<LoungeWidget />, { lounge: inRoom({ host: 'u2' }) })
   open()
   await screen.findByRole('button', { name: 'Leave room' })
-  expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+  expect(screen.getByRole('switch', { name: 'Speed up or slow down to catch up' })).toBeEnabled()
+  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveAttribute('readonly')
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
   expect(screen.queryByRole('button', { name: /Actions$/ })).toBeNull() // a plain member's tap on a row does nothing
   cleanup()
 
@@ -330,7 +376,7 @@ async function openInvite(lounge: Lounge) {
 
 test('invite lists people from the room and marks those without access', async () => {
   await openInvite(inRoom())
-  expect(screen.getByText('No access')).toBeTruthy()
+  expect(screen.getByText("Can't open this title")).toBeTruthy()
   expect(screen.queryByText('Invites need the users list.')).toBeNull()
 })
 
@@ -450,9 +496,13 @@ test('the host ends the room after a question; the acting host and a guest have 
   mount(<LoungeWidget />, { lounge })
   open()
   fireEvent.click(await screen.findByRole('button', { name: 'End room' }))
-  expect(screen.getByText('The room ends for everyone.')).toBeTruthy()
+  // The bottom row asks in place: no dialog opens.
+  const row = screen.getByRole('group', { name: 'End the room' })
+  expect(within(row).getByText('End for everyone?')).toBeTruthy()
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(document.activeElement).toBe(within(row).getByRole('button', { name: 'Cancel' }))
   expect(lounge.send).not.toHaveBeenCalled()
-  fireEvent.click(screen.getAllByRole('button', { name: 'End room' }).at(-1)!)
+  fireEvent.click(within(row).getByRole('button', { name: 'End room' }))
   expect(lounge.send).toHaveBeenCalledWith({ t: 'end' })
   cleanup()
 
@@ -471,6 +521,16 @@ test('cancelling the End room question sends nothing', async () => {
   open()
   fireEvent.click(await screen.findByRole('button', { name: 'End room' }))
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(lounge.send).not.toHaveBeenCalled()
+  expect(screen.queryByRole('group', { name: 'End the room' })).toBeNull()
+  // Focus goes back to the End room button.
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'End room' }))
+
+  // Esc goes back too, and keeps the panel open.
+  fireEvent.click(screen.getByRole('button', { name: 'End room' }))
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Cancel' }), { key: 'Escape' })
+  expect(screen.queryByRole('group', { name: 'End the room' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Invite' })).toBeTruthy()
   expect(lounge.send).not.toHaveBeenCalled()
 })
 
@@ -523,30 +583,27 @@ test('the pill: up to two avatars, then +N, and an amber ring on a member who ca
   expect(pill().querySelector('.lg-more')!.textContent).toBe('+1')
 })
 
-test('the pill: Needs you shows the amber edge, who started what, a Join button, and the notice', () => {
+test('the pill: Needs you shows the amber edge, who started what and a Join button, with no drop-down card', () => {
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
-  const notice = { notice: { item: 'm2', title: 'Heat', by: 'Sam', dismissed: false }, join: vi.fn(), later: vi.fn() }
+  const notice = { notice: { item: 'm2', title: 'Heat', by: 'Sam' }, join: vi.fn() }
   mount(<NoticeContext.Provider value={notice}><LoungeWidget /></NoticeContext.Provider>, { lounge: inRoom() })
   expect(pill().getAttribute('data-needs')).toBe('true')
   expect(pill().querySelector('.lg-marq')!.textContent).toBe('Sam started Heat')
   expect(screen.getByRole('button', { name: /needs you/ })).toBeTruthy()
-  const region = screen.getByRole('region', { name: 'Lounge Room' })
-  expect(region.textContent).toContain('Sam started Heat')
-  fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
-  expect(notice.later).toHaveBeenCalled()
+  expect(screen.queryByRole('region', { name: 'Lounge Room' })).toBeNull()
   const joins = screen.getAllByRole('button', { name: 'Join' })
-  expect(joins).toHaveLength(2) // in the pill and in the notice
+  expect(joins).toHaveLength(1)
   fireEvent.click(joins[0]!)
   expect(notice.join).toHaveBeenCalled()
 })
 
-test('the pill: after Not now the notice is gone and the pill keeps its Join button', () => {
-  api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
-  const notice = { notice: { item: 'm2', title: 'Heat', by: 'Sam', dismissed: true }, join: vi.fn(), later: vi.fn() }
-  mount(<NoticeContext.Provider value={notice}><LoungeWidget /></NoticeContext.Provider>, { lounge: inRoom() })
-  expect(screen.queryByRole('region', { name: 'Lounge Room' })).toBeNull()
-  expect(screen.getAllByRole('button', { name: 'Join' })).toHaveLength(1)
-  expect(pill().getAttribute('data-needs')).toBe('true')
+test("the pill shows the show's poster for an episode, not the episode still", async () => {
+  api({
+    '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: { id: 'm1', title: 'SPY x FAMILY S01E04 - The School', kind: 'episode' } },
+    '/episodes/m1': { id: 'm1', series_id: 's1', thumb_url: '/images/episodes/m1/thumb', runtime_s: 1440, files: [{ id: 'f1', duration_ms: 1_400_000 }] },
+  })
+  mount(<LoungeWidget />, { lounge: inRoom() })
+  await waitFor(() => expect(pill().querySelector('.lg-still img')?.getAttribute('src')).toContain('/images/series/s1/poster'))
 })
 
 test('the pill: text wider than the pill scrolls, and the full text is the tooltip', async () => {
@@ -609,7 +666,7 @@ test('on a phone the panel is a bottom drawer: it has a grab bar, and the close 
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Lounge Rooms' })).toBeNull())
 })
 
-test('on a phone in a room the drawer header has the room name, and Settings at the right for the host only', async () => {
+test('on a phone in a room the drawer header has the room name, and Settings at the right for every member', async () => {
   vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
   api({ '/lounges/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
   mount(<LoungeWidget />, { lounge: inRoom() })
@@ -627,5 +684,16 @@ test('on a phone in a room the drawer header has the room name, and Settings at 
   mount(<LoungeWidget />, { lounge: inRoom({ host: 'u2' }) })
   open()
   const other = await screen.findByRole('dialog', { name: 'Movie night' })
-  expect(within(other).queryByRole('button', { name: 'Settings' })).toBeNull()
+  expect(within(other).getByRole('button', { name: 'Settings' })).toBeInTheDocument()
+})
+
+test('invite, as a guest: the search field is there but off, and the link and code can still be copied', async () => {
+  api({ '/lounges/current': { id: 'r1', code: 'ABCD-1234', name: 'Movie night', item: ref } })
+  mount(<LoungeWidget />, { lounge: inRoom({}, { id: 'u2:d2', user_id: 'u2', name: 'Sam' }, { memberId: 'u2:d2' }), session: { entered: { id: 'r1' } } })
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'Invite' }))
+  const field = await screen.findByRole('textbox', { name: 'Find people to invite' })
+  expect((field as HTMLInputElement).disabled).toBe(true)
+  expect(screen.queryByRole('list', { name: 'People' })).toBeNull()
+  expect(await screen.findByRole('button', { name: 'Copy invite link' })).toBeTruthy()
 })

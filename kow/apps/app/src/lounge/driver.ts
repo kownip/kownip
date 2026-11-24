@@ -1,9 +1,10 @@
 // Binds the sync controller to one video element and one lounge socket.
 // The driver is the only code that changes play state or position inside a room.
 import type { Clock } from './clock'
-import { expectedPosition, initialState, step, type Effect, type LocalPlayer, type State } from './controller'
+import { END_MARGIN, LAND_BUFFER, READY_TOL, expectedPosition, initialState, step, type Effect, type LocalPlayer, type State } from './controller'
 import type { ClientMsg, GateState, Id, Member, Room, ServerMsg } from './protocol'
 import { mediaFailure } from '../player/mediaError'
+import { loungePrefs } from './prefs'
 import { seekTo } from '../player/time'
 import { elementMs, hasTimelineOffset, roomMs, timelineOffsetMs } from '../player/timelineOffset'
 
@@ -74,6 +75,7 @@ export interface DriverListeners {
   onMutedFallback?: () => void
   onCannotSync?: () => void
   onMessage?: (msg: ServerMsg) => void // after the driver has taken the room and members
+  onInPlace?: (inPlace: boolean) => void // the element shows the room: at its position, and playing when the room plays
 }
 
 // A running average over the last few samples, seeded with one value.
@@ -96,8 +98,31 @@ class Average {
 
 const EVENTS = [
   'play', 'pause', 'seeking', 'seeked', 'canplay', 'playing', 'waiting',
-  'loadeddata', 'loadstart', 'emptied', 'error',
+  'loadeddata', 'loadstart', 'emptied', 'error', 'progress',
 ] as const
+
+// Some players (TV browsers) keep their own playback rate. Tried once per element, before the rate is needed.
+function takesRate(el: HTMLVideoElement): boolean {
+  try {
+    el.playbackRate = 1.01
+    const ok = Math.abs(el.playbackRate - 1.01) < 0.001
+    el.playbackRate = 1
+    return ok
+  } catch {
+    return false
+  }
+}
+
+// The seek estimate is learned per device and kept: the first landing of the next room uses it, not the seed.
+const SEEK_KEY = 'kownip.lounge.seekMs.'
+function seekAverage(kind: StreamKind, seed: number): Average {
+  let v = seed
+  try {
+    const n = Number(localStorage.getItem(SEEK_KEY + kind))
+    if (Number.isFinite(n) && n > 0) v = n
+  } catch { /* blocked storage keeps the seed */ }
+  return new Average(v, 5, true)
+}
 
 interface FrameMeta {
   mediaTime: number
@@ -132,9 +157,10 @@ export class Driver implements EventListenerObject {
   private reportTimer: ReturnType<typeof setInterval> | null = null
   private stallTimer: ReturnType<typeof setTimeout> | null = null
   private playTimer: ReturnType<typeof setTimeout> | null = null
+  private wakeTimer: ReturnType<typeof setTimeout> | null = null // a step the controller asked for (the pause settle)
   private playFrame: number | null = null
   private kind: StreamKind = 'remux'
-  private seekEstimate = { remux: new Average(3000), transcode: new Average(8000) }
+  private seekEstimate = { remux: seekAverage('remux', 3000), transcode: seekAverage('transcode', 8000) }
   private playDelay = new Average(0, 5, true) // the first real measure replaces the seed
   private delayLearned = false
   private seekStart: number | null = null
@@ -163,6 +189,8 @@ export class Driver implements EventListenerObject {
   private disposed = false
   private lastItem: Id | null | undefined // the room's title at the last message; undefined before the first
   private staleEl: HTMLVideoElement | null = null // the element of the title the room has left: it answers nothing
+  private inPlace: boolean | null = null // the last value told to onInPlace
+  private rateOk = false // the element takes a playback rate; without it drift is corrected by landing only
 
   constructor(private readonly socket: DriverSocket, private readonly clock: Clock) {
     this.stepTimer = setInterval(() => this.run(), STEP_MS)
@@ -258,6 +286,11 @@ export class Driver implements EventListenerObject {
   }
 
   private run(): void {
+    this.runStep()
+    this.tellPlace()
+  }
+
+  private runStep(): void {
     const el = this.element()
     const room = this.room
     if (this.disposed || !el || !room || !this.clock.ready || el === this.staleEl) return
@@ -289,11 +322,42 @@ export class Driver implements EventListenerObject {
         answer,
         startResidualMs,
         startTolMs,
+        // No nudge while a start error is measured: it would change the error.
+        // The person can turn the nudge off for this device.
+        canRate: this.rateOk && loungePrefs().nudge && this.startCheck === null,
       },
       this.clock.now(),
     )
     this.state = out.state
     for (const e of out.effects) this.apply(el, e)
+  }
+
+  // True when the element shows what the room shows. The player keeps its loading screen until then, so a joiner does
+  // not see the warm-up, the landing seek and a re-land.
+  private placed(): boolean {
+    const el = this.el
+    const room = this.room
+    if (!el || !room || el === this.staleEl) return false
+    if (this.cannotSync || room.item_id === null || room.phase === 'ended' || room.phase === 'idle') return true
+    if (this.probing || el.seeking) return false
+    const now = this.clock.serverNow()
+    const pos = this.position(el)
+    if (room.phase !== 'playing' || now < room.anchor) return el.paused && Math.abs(pos - room.position_ms) <= READY_TOL
+    const duration = Number.isFinite(el.duration) ? roomMs(el.duration * 1000, timelineOffsetMs(el)) : undefined
+    return (
+      !el.paused &&
+      this.state.landing === null &&
+      this.startCheck === null && // the start error is read: a re-land would come before this
+      Math.abs(expectedPosition(room, now, duration) - pos) <= READY_TOL
+    )
+  }
+
+  private tellPlace(): void {
+    if (this.disposed || !this.el || !this.room) return
+    const p = this.placed()
+    if (p === this.inPlace) return
+    this.inPlace = p
+    this.listeners.onInPlace?.(p)
   }
 
   private apply(el: HTMLVideoElement, e: Effect): void {
@@ -310,6 +374,18 @@ export class Driver implements EventListenerObject {
         break
       case 'playAt':
         this.schedulePlay(e.serverMs, e.positionMs)
+        break
+      case 'rate':
+        el.playbackRate = e.rate
+        // A player that stops taking the rate: put it back to 1 and do not ask again for this element.
+        if (Math.abs(el.playbackRate - e.rate) > 0.001) {
+          this.rateOk = false
+          el.playbackRate = 1
+        }
+        break
+      case 'wake':
+        if (this.wakeTimer) clearTimeout(this.wakeTimer)
+        this.wakeTimer = setTimeout(() => { this.wakeTimer = null; this.run() }, e.afterMs)
         break
       case 'send':
         if (e.msg.t === 'ready' && this.cannotSync) {
@@ -346,6 +422,7 @@ export class Driver implements EventListenerObject {
       canPlay: el.readyState >= HAVE_FUTURE_DATA,
       bufferedAheadMs: this.bufferedAhead(el, t),
       seeking: el.seeking,
+      rate: el.playbackRate,
     }
   }
 
@@ -419,6 +496,7 @@ export class Driver implements EventListenerObject {
     this.idleSince = null
     this.noDataSince = null
     this.samples = []
+    this.rateOk = !!el && takesRate(el)
     if (el) {
       for (const t of EVENTS) el.addEventListener(t, this)
       this.watchFrames(el)
@@ -452,6 +530,7 @@ export class Driver implements EventListenerObject {
         this.measure()
         break
       case 'canplay':
+      case 'progress':
         this.measure()
         break
       case 'playing': {
@@ -504,8 +583,15 @@ export class Driver implements EventListenerObject {
     const el = this.el
     if (!el || this.seekStart === null) return
     if (el.seeking || el.readyState < HAVE_FUTURE_DATA) return
-    this.seekEstimate[this.kind].add(this.clock.now() - this.seekStart)
+    // The estimate ends when a landing could play (LAND_BUFFER buffered, or all that is left), not at the first frame:
+    // that is the time a landing's lead must cover.
+    const t = el.currentTime * 1000
+    const left = Number.isFinite(el.duration) ? el.duration * 1000 - t - END_MARGIN : Infinity
+    if (this.bufferedAhead(el, t) < Math.min(LAND_BUFFER, Math.max(0, left))) return
+    const avg = this.seekEstimate[this.kind]
+    avg.add(this.clock.now() - this.seekStart)
     this.seekStart = null
+    try { localStorage.setItem(SEEK_KEY + this.kind, String(Math.round(avg.value))) } catch { /* storage blocked */ }
   }
 
   private firstFrame(): void {
@@ -844,6 +930,9 @@ export class Driver implements EventListenerObject {
   userPlay(): Promise<void> {
     if (!this.canControl()) return Promise.resolve()
     this.socket.send({ t: 'play', seen_rev: this.room!.rev })
+    // A waiting room (a new title, or a member who is still loading) starts when every member is ready. A local
+    // play now ran only until the room's answer, which paused it again until the start.
+    if (this.room!.phase === 'waiting') return Promise.resolve()
     this.holdUntil = this.clock.now() + HOLD_MS
     return this.startPlay()
   }
@@ -881,6 +970,16 @@ export class Driver implements EventListenerObject {
     return to
   }
 
+  /** Debug: the room's time and this device's time now, in ms on the stream's timeline. Null with no element or no
+      title. */
+  syncSample(): { roomMs: number; localMs: number } | null {
+    const el = this.el
+    const room = this.room
+    if (!el || !room || room.item_id === null || el === this.staleEl) return null
+    const duration = Number.isFinite(el.duration) ? roomMs(el.duration * 1000, timelineOffsetMs(el)) : undefined
+    return { roomMs: expectedPosition(room, this.clock.serverNow(), duration), localMs: this.position(el) }
+  }
+
   /** A failure before the element plays (for example /playback refused). */
   reportFailure(reason: string): void {
     this.socket.send({ t: 'cant_play', reason })
@@ -892,6 +991,7 @@ export class Driver implements EventListenerObject {
     if (this.stepTimer) clearInterval(this.stepTimer)
     if (this.reportTimer) clearInterval(this.reportTimer)
     if (this.stallTimer) clearTimeout(this.stallTimer)
+    if (this.wakeTimer) clearTimeout(this.wakeTimer)
     if (this.probing) this.endProbe(this.probing, 'abort')
     this.cancelPlay()
     document.removeEventListener('visibilitychange', this.wake)

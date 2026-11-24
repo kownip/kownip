@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
+import { findNext } from './upNext'
 import { PlayerProvider } from './PlayerHost'
 import { attachPlayback } from './engine'
 import { requestPlayback } from '../title/playback'
@@ -16,6 +17,7 @@ vi.mock('../lounge/session', async (importOriginal) => {
 })
 vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof import('./engine')>()), attachPlayback: vi.fn(() => () => {}) }))
 vi.mock('../title/api', () => ({ loadFiles: vi.fn(async () => []) }))
+vi.mock('./upNext', () => ({ findNext: vi.fn(async () => null) }))
 vi.mock('../title/playback', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../title/playback')>()),
   requestPlayback: vi.fn(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } })),
@@ -78,13 +80,15 @@ const setTime = (el: HTMLMediaElement, t: number, duration = 600) => { fake(el).
 const root = () => screen.getByLabelText('Player')
 const key = (k: string) => fireEvent.keyDown(root(), { key: k })
 
-async function open(path = '/watch/m1?title=Movie', transport: TransportFactory = createLocalTransport, lounge: Lounge | null = null) {
+/** Shows the route, so a test can see where the player went. */
+function Where() { const l = useLocation(); return <output data-testid="where">{l.pathname}</output> }
+async function open(path = '/watch/m1?title=Movie', transport: TransportFactory = createLocalTransport, lounge: Lounge | null = null, before: string[] = []) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
       <LoungeContext.Provider value={lounge}>
         <TransportContext.Provider value={transport}>
-          <MemoryRouter initialEntries={[path]}><PlayerProvider><div /></PlayerProvider></MemoryRouter>
+          <MemoryRouter initialEntries={[...before, path]} initialIndex={before.length}><PlayerProvider><Where /></PlayerProvider></MemoryRouter>
         </TransportContext.Provider>
       </LoungeContext.Provider>
     </QueryClientProvider>,
@@ -92,8 +96,8 @@ async function open(path = '/watch/m1?title=Movie', transport: TransportFactory 
   await advance(0)
 }
 /** Open and run the whole intro until the picture plays and the opening button is gone. */
-async function opened(path?: string, lounge: Lounge | null = null) {
-  await open(path, createLocalTransport, lounge)
+async function opened(path?: string, lounge: Lounge | null = null, before: string[] = []) {
+  await open(path, createLocalTransport, lounge, before)
   await fire(video(), 'loadeddata')
   await advance(TURN_MS + CLOSE_MS + 300 + FADE_MS + 10) // the reduced-motion timings are shorter; this is enough for both
   await advance(HOLD_MS + POP_MS + 100 + 10)
@@ -224,6 +228,55 @@ describe('PlayerHost', () => {
     key('k')
     expect(playMock).toHaveBeenCalledTimes(2)
     expect(video().paused).toBe(false)
+  })
+
+  it('a text field in the player keeps its keys: typing is not a shortcut', async () => {
+    await opened()
+    setTime(video(), 5)
+    const field = document.createElement('input')
+    root().appendChild(field)
+    for (const k of ['l', 'j', 'k', ' ', 'ArrowRight']) fireEvent.keyDown(field, { key: k })
+    expect(video().currentTime).toBe(5)
+    expect(pauseMock).toHaveBeenCalledTimes(1) // only the intro's own hold
+    field.remove()
+  })
+
+  it('an episode that ends offers the next one: Play now opens it in place, and Esc then leaves the player in one step', async () => {
+    vi.mocked(findNext).mockImplementation(async (id) => (id === 'e1' ? { id: 'e2', title: 'Two', sub: 'Show · S1 E2' } : null))
+    await opened('/watch/e1?title=One', null, ['/title/s1'])
+    await fire(video(), 'ended')
+    const prompt = screen.getByRole('alertdialog', { name: 'Up next' })
+    expect(prompt).toHaveTextContent('Next episode in 10 s: Two')
+    fireEvent.click(within(prompt).getByRole('button', { name: 'Play now' }))
+    await advance(0)
+    expect(screen.getByTestId('where')).toHaveTextContent('/watch/e2')
+    vi.spyOn(window.history, 'length', 'get').mockReturnValue(2) // the player goes Back only when there is a page to go back to
+    key('Escape')
+    await advance(0)
+    expect(screen.getByTestId('where')).toHaveTextContent('/title/s1')
+  })
+
+  it('the next episode starts by itself after the countdown; Cancel keeps the player where it is', async () => {
+    vi.mocked(findNext).mockImplementation(async (id) => (id === 'e1' ? { id: 'e2', title: 'Two', sub: '' } : null))
+    await opened('/watch/e1?title=One')
+    await fire(video(), 'ended')
+    fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Up next' })).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog', { name: 'Up next' })).toBeNull()
+    await act(() => vi.advanceTimersByTimeAsync(11_000))
+    expect(screen.getByTestId('where')).toHaveTextContent('/watch/e1')
+    // Played again to the end: the prompt is back, and at zero the next episode opens.
+    await act(() => video().play())
+    await fire(video(), 'ended')
+    expect(screen.getByRole('alertdialog', { name: 'Up next' })).toBeInTheDocument()
+    // The countdown is a 1 s interval: step in seconds (1 ms steps over 10 s are slow enough to time out in the full run).
+    for (let i = 0; i < 10; i++) await act(() => vi.advanceTimersByTimeAsync(1000))
+    expect(screen.getByTestId('where')).toHaveTextContent('/watch/e2')
+  })
+
+  it('a movie, or the last episode, shows no prompt at the end', async () => {
+    await opened('/watch/m1?title=Movie')
+    await fire(video(), 'ended')
+    expect(screen.queryByRole('alertdialog', { name: 'Up next' })).toBeNull()
   })
 
   it('skips with J, L and the arrows, clamped to the video', async () => {

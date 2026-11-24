@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  DRIFT_CONFIRM, DRIFT_PROMPT, HARD_SEEK, MAX_LEAD, MIN_LEAD, PLAY_GRACE, RELAND_CONFIRM, START_TOL,
+  DRIFT_CONFIRM, DRIFT_PROMPT, HARD_SEEK, MAX_LEAD, MAX_NUDGE, MIN_LEAD, NUDGE_CONFIRM, NUDGE_LIMIT, NUDGE_REST, PAUSE_SETTLE, PLAY_GRACE, RATE_START, RATE_STOP, RATE_WINDOW, RELAND_CONFIRM, START_TOL,
   expectedPosition, initialState, landingLead, step,
   type Effect, type Input, type State,
 } from './controller'
@@ -13,13 +13,14 @@ const room = (o: Partial<Room> = {}): Room => ({
 
 type Over = Partial<Omit<Input, 'local'>> & { local?: Partial<Input['local']> }
 
+const LEAD = 3000 // landingLead(2200, 0): the default seek estimate below
 // Playing room: expected position is 10000 + (serverNow - 1000).
 const input = (o: Over = {}): Input => {
   const { local, ...rest } = o
   return {
     room: room(), gate: 'normal', serverNow: 21_000,
     local: { positionMs: 30_000, paused: false, canPlay: true, bufferedAheadMs: 10_000, seeking: false, ...local },
-    seekEstimateMs: 0, extraLeadMs: 0, ...rest,
+    seekEstimateMs: 2200, extraLeadMs: 0, ...rest, // a lead of 3000
   }
 }
 // Local position that gives the wanted drift at serverNow 21000 (expected 30000).
@@ -60,6 +61,32 @@ describe('paused, waiting, ended', () => {
     const r = new Run()
     expect(kinds(r.step(input({ room: paused(), local: { positionMs: 10_040, paused: true } }), 0))).toEqual(['send'])
     expect(kinds(new Run().step(input({ room: paused(), local: { positionMs: 10_041, paused: true } }), 0))).toEqual(['seek'])
+  })
+  it('a pause from play: pauses at once, seeks to the room position after PAUSE_SETTLE', () => {
+    const r = new Run()
+    r.step(input({ local: withDrift(0) }), 100) // playing, in sync
+    const atPause = input({ room: paused({ rev: 2, position_ms: 31_000 }), local: { positionMs: 30_200 } })
+    expect(r.step(atPause, 200)).toEqual([{ kind: 'pause' }, { kind: 'wake', afterMs: PAUSE_SETTLE }])
+    const still = input({ room: paused({ rev: 2, position_ms: 31_000 }), local: { positionMs: 30_200, paused: true } })
+    expect(r.step(still, 200 + PAUSE_SETTLE - 1)).toEqual([{ kind: 'wake', afterMs: 1 }])
+    expect(r.step(still, 200 + PAUSE_SETTLE)).toEqual([{ kind: 'seek', toMs: 31_000 }])
+  })
+  it('a pause from play with no error: no wake, ready as before', () => {
+    const r = new Run()
+    r.step(input({ local: withDrift(0) }), 100)
+    expect(kinds(r.step(input({ room: paused({ rev: 2, position_ms: 30_000 }), local: { positionMs: 30_000, paused: true } }), 200))).toEqual(['send'])
+  })
+  it('the device that pressed Pause (already paused when the room says so) also waits PAUSE_SETTLE', () => {
+    const r = new Run()
+    r.step(input({ local: withDrift(0) }), 100)
+    const own = input({ room: paused({ rev: 2, position_ms: 31_000 }), local: { positionMs: 30_200, paused: true } })
+    expect(r.step(own, 200)).toEqual([{ kind: 'wake', afterMs: PAUSE_SETTLE }])
+  })
+  it('a seek in a paused room applies at once', () => {
+    const r = new Run()
+    r.step(input({ local: withDrift(0) }), 100)
+    r.step(input({ room: paused({ rev: 2, position_ms: 30_000 }), local: { positionMs: 30_000, paused: true } }), 200)
+    expect(r.step(input({ room: paused({ rev: 3, position_ms: 50_000 }), local: { positionMs: 30_000, paused: true } }), 250)).toEqual([{ kind: 'seek', toMs: 50_000 }])
   })
   it('does not seek again while seeking', () => {
     expect(new Run().step(input({ room: paused(), local: { positionMs: 1, paused: true, seeking: true } }), 0)).toEqual([])
@@ -224,14 +251,14 @@ describe('landing', () => {
 
   it('computes the lead and clamps it', () => {
     expect(landingLead(0, 0)).toBe(MIN_LEAD)
-    expect(landingLead(4000, 1800)).toBe(6000 + 1800)
+    expect(landingLead(4000, 1800)).toBe(5250 + 1800)
     expect(landingLead(0, 1800)).toBe(MIN_LEAD + 1800)
     expect(landingLead(100_000, 0)).toBe(MAX_LEAD)
   })
   it('catch_up below HARD_SEEK does nothing, at it pauses and seeks to expected + lead', () => {
     expect(new Run().step(catchUp({ local: withDrift(1999) }), 0)).toEqual([])
     const e = new Run().step(catchUp({ seekEstimateMs: 4000, extraLeadMs: 1800 }), 0)
-    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 30_000 + 7800 }])
+    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 30_000 + 7050 }])
   })
   it('waits for the buffer, then playAt the target in server time', () => {
     const r = new Run()
@@ -283,7 +310,7 @@ describe('landing', () => {
     // Back to playing: a fresh landing, not the old one.
     const playing = room({ rev: 3, position_ms: 5000, anchor: 20_000 })
     const e2 = r.step(catchUp({ room: playing, serverNow: 41_000, local: { positionMs: 5000, paused: true } }), 2)
-    expect(e2).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 5000 + 21_000 + MIN_LEAD }])
+    expect(e2).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 5000 + 21_000 + LEAD }])
   })
   it('a room that pauses during the landing drops it: hold at the room position, then ready', () => {
     const r = new Run()
@@ -300,7 +327,7 @@ describe('landing', () => {
     // The room plays again: a fresh landing, not the old one.
     const again = room({ rev: 3, position_ms: 31_000, anchor: 30_000 })
     const e = r.step(catchUp({ room: again, serverNow: 32_000, local: held }), 4)
-    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 31_000 + 2000 + MIN_LEAD }])
+    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 31_000 + 2000 + LEAD }])
   })
   it('resumes normal drift handling once playing again', () => {
     const r = new Run()
@@ -317,7 +344,7 @@ describe('joining', () => {
 
   it('lands when paused, without any prompt', () => {
     const e = new Run().step(join({ local: { paused: true, positionMs: 0 } }), 0)
-    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 30_000 + MIN_LEAD }])
+    expect(e).toEqual([{ kind: 'pause' }, { kind: 'seek', toMs: 30_000 + LEAD }])
   })
   it('lands when playing but off by more than READY_TOL', () => {
     expect(kinds(new Run().step(join({ local: withDrift(501) }), 0))).toEqual(['pause', 'seek'])
@@ -406,7 +433,7 @@ describe('start residual', () => {
   // A re-land whose play() did not take effect, and one that ends far from the room: both must end.
   const relandAndPlay = () => {
     const r = new Run()
-    r.step(late(300), 0) // T = 30000 + MIN_LEAD, played after the next step
+    r.step(late(300), 0) // T = 30000 + LEAD, played after the next step
     const l = r.state.landing!
     const at = { positionMs: l.targetMs, paused: true, bufferedAheadMs: 9000 }
     expect(kinds(r.step(input({ serverNow: 21_000, local: at }), 100))).toEqual(['playAt'])
@@ -442,5 +469,61 @@ describe('start residual', () => {
     const r = new Run()
     expect(r.step(input({ local: withDrift(4000) }), 0)).toEqual([])
     expect(kinds(r.step(input({ local: withDrift(4000) }), DRIFT_CONFIRM))).toEqual(['prompt'])
+  })
+})
+
+describe('rate nudge', () => {
+  const rateOf = (e: ReturnType<Run['step']>) => e.find((x) => x.kind === 'rate')
+  // Steps every 500 ms with the same drift; `rate` is the element's rate in each step.
+  const steady = (r: Run, drift: number, from: number, to: number, rate = 1) => {
+    const out: (Effect | undefined)[] = []
+    for (let t = from; t <= to; t += 500) out.push(rateOf(r.step(input({ canRate: true, local: { ...withDrift(drift), rate } }), t)))
+    return out
+  }
+  it('the rate is proportional to the drift, at most MAX_NUDGE: behind plays faster, ahead plays slower', () => {
+    expect(steady(new Run(), 200, 0, 1000).at(-1)).toEqual({ kind: 'rate', rate: 1 + 200 / RATE_WINDOW })
+    expect(steady(new Run(), -160, 0, 1000).at(-1)).toEqual({ kind: 'rate', rate: 1 - 160 / RATE_WINDOW })
+    expect(steady(new Run(), 1500, 0, 1000).at(-1)).toEqual({ kind: 'rate', rate: 1 + MAX_NUDGE })
+    // While nudging, the rate follows the drift down.
+    expect(rateOf(new Run().step(input({ canRate: true, local: { ...withDrift(80), rate: 1.05 } }), 0))).toEqual({ kind: 'rate', rate: 1.02 })
+  })
+  it('starts only when the smoothed drift stays above RATE_START for NUDGE_CONFIRM', () => {
+    const r = new Run()
+    expect(steady(r, 120, 0, NUDGE_CONFIRM - 1)).toEqual([undefined, undefined])
+    expect(steady(r, 120, NUDGE_CONFIRM, NUDGE_CONFIRM)).toEqual([{ kind: 'rate', rate: 1.03 }])
+  })
+  it('one noisy reading starts nothing, and drift up to RATE_START is accepted', () => {
+    const r = new Run()
+    steady(r, 0, 0, 1000)
+    expect(steady(r, 400, 1500, 1500)).toEqual([undefined])
+    expect(steady(r, 0, 2000, 5000).every((x) => x === undefined)).toBe(true)
+    expect(steady(new Run(), RATE_START, 0, 10_000).every((x) => x === undefined)).toBe(true)
+  })
+  it('stops below RATE_STOP, then rests NUDGE_REST before the next nudge', () => {
+    const r = new Run()
+    expect(steady(r, RATE_STOP - 1, 0, 0, 1.03)).toEqual([{ kind: 'rate', rate: 1 }])
+    expect(steady(r, 200, 500, NUDGE_REST - 1).every((x) => x === undefined)).toBe(true)
+    expect(steady(r, 200, NUDGE_REST, NUDGE_REST)).toEqual([{ kind: 'rate', rate: 1.05 }])
+  })
+  it('without canRate the rate stays 1, and a changed rate goes back to 1', () => {
+    expect(rateOf(new Run().step(input({ local: withDrift(300) }), 0))).toBeUndefined()
+    expect(rateOf(new Run().step(input({ local: { ...withDrift(300), rate: 1.03 } }), 0))).toEqual({ kind: 'rate', rate: 1 })
+  })
+  it('a paused room or a landing puts the rate back to 1', () => {
+    const paused = input({ room: room({ phase: 'paused', position_ms: 30_000 }), local: { positionMs: 30_000, paused: true, rate: 1.03 } })
+    expect(rateOf(new Run().step(paused, 0))).toEqual({ kind: 'rate', rate: 1 })
+    const far = new Run().step(input({ gate: 'catch_up', canRate: true, local: { ...withDrift(HARD_SEEK), rate: 1.05 } }), 0)
+    expect(far[0]).toEqual({ kind: 'rate', rate: 1 })
+    expect(far.some((x) => x.kind === 'seek')).toBe(true)
+  })
+  it('a start error up to NUDGE_LIMIT is nudged, not re-landed, on a device that can change the rate', () => {
+    const e = new Run().step(input({ canRate: true, startResidualMs: 300, local: withDrift(300) }), 0)
+    expect(e.some((x) => x.kind === 'seek')).toBe(false)
+    expect(rateOf(e)).toEqual({ kind: 'rate', rate: 1 + MAX_NUDGE })
+    expect(new Run().step(input({ canRate: true, startResidualMs: NUDGE_LIMIT + 1, local: withDrift(600) }), 0).some((x) => x.kind === 'seek')).toBe(true)
+    expect(new Run().step(input({ startResidualMs: 300, local: withDrift(300) }), 0).some((x) => x.kind === 'seek')).toBe(true)
+  })
+  it('a nudged start error starts at once, also below RATE_START', () => {
+    expect(rateOf(new Run().step(input({ canRate: true, startResidualMs: 150, startTolMs: 40, local: withDrift(60) }), 0))).toEqual({ kind: 'rate', rate: 1.015 })
   })
 })

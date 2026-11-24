@@ -11,7 +11,8 @@ The compact floating form-label size is `--fs-2xs` (11px); ordinary small text u
 
 Roles: `ground #000`, `surface #111`, `raised #2a2a2a`, `skeleton #25282d` (loading blocks, a touch cool so they do not read brown against the warm backdrop wash), text `#fff` / muted
 `#cdcdcd` / faint `#c1c1c1`, one data hue (moss `#9fd35c`), failure `#e5566f`,
-warning `#e5a93b`. The navigation layer is glass: white 9% over the backdrop, a
+warning `#e5a93b`. The Lounge debug readout (opt-in on each device) shows the room's time in `--debug-room #6cc7e8` and the
+device's gap to it in `--debug-delta #c9a2ff`, so neither reads as the player's own time. The navigation layer is glass: white 9% over the backdrop, a
 1px top edge at 36%, a 1px outline at 16%, `blur(36px) saturate(1.5)`. The header
 is a darker glass (black 55%). Toasts are their own glass: an `18,18,18`
 fill at 58% over a 62% black dim (`--glass-menu`, `--glass-menu-base`); tooltips
@@ -419,14 +420,23 @@ The panel is a `Glass role="menu"` popover, or a `Drawer` on a phone; rows are `
 `--pill-neutral-*` and `--pill-warning-*`; errors `--pill-negative-ink`. New icons: `LoungeIcon` and `CrownIcon`
 (`packages/shared/src/icons/`, 20px, stroke 1.5).
 The player overlays (`PlayerLounge.css`) use `toast` and `sheet` materials; the member dot is `--warning`, the counter `--control`.
+The room's bottom row puts Invite at the left, a small Settings button (host only; the sliders icon at 1em, as tall as the text) in the middle, and Leave and End at the right. The Settings button uses `--control-height-sm` (`28px`), a small text button in a dense row, and `--fs-xs`.
 
-The header pill (also `LoungeWidget.css`): no new tokens. At rest in a room it has the `--active` wash with a
+The header pill (also `LoungeWidget.css`): no new tokens. It is always `data-material="control"` glass: a circle out of a room, a pill with the room name in one. With no poster the icon sits right on the glass (no `--well` disc). Hover and open add the `--glass-row-hover` wash. In a room it keeps a
 `--glass-line` hairline; Needs you is `--notice-tint` with a `--notice-line` edge. The bars are `--accent`, the avatar
 ring `--warning`. The width eases with `--dur-slow` / `--ease-elastic`; parts cross-fade with `--dur-base` /
 `--ease-soft`; the bars loop on `--dur-loop` / `--ease-in-out`; the marquee lasts a multiple of `--dur-loop` (longer
-text, more turns). The join notice is the `toast` material and drops in with `--dur-slow` / `--ease-elastic`. In the
+text, more turns). The join notice is the pill itself (it grows to show who started what, with a Join button); no card drops down. In the
 panel the Now Playing card is a `well`, the empty frame is `pending`, the status dots are `--positive`, `--control` and
 `--warning`, the progress fill `--accent` on `--surface-line`. New icons: `InviteIcon`, `LinkIcon`, `PowerIcon`.
+
+## Account button
+
+`AccountMenu` (`packages/shared/src/components/`, styles in `Avatar.css`): no new tokens. On desktop it is a
+`control` glass pill: a 32px `--accent` disc with `--surface` initials (`--fs-xs`), the first word of the display name
+(`--fs-sm`) and a `--muted` chevron. The chevron turns when the menu opens, and the disc grows a little on hover
+(`--dur-base` / `--ease-elastic`). Hover and open add the `--glass-row-hover` wash. At phone width (860px and less) it is
+a 44px glass circle with the initials right on the glass in `--text`, and no name or chevron. A photo fills 34px.
 
 ## Added with the sign-in redesign
 
