@@ -6,7 +6,7 @@ const popped = () => new Promise<void>((resolve) => window.addEventListener('pop
 describe('animateHistory', () => {
   afterEach(() => { delete (document as { startViewTransition?: unknown }).startViewTransition })
 
-  it('replays a back move between preferences and admin inside a view transition, swiping back', async () => {
+  it('replays a back move between preferences and admin with a fade, not a slide', async () => {
     const seen: (string | undefined)[] = []
     const start = vi.fn((cb: () => void) => { seen.push(document.documentElement.dataset.slide); cb(); return { finished: Promise.resolve() } })
     Object.assign(document, { startViewTransition: start })
@@ -18,9 +18,9 @@ describe('animateHistory', () => {
     const done = popped()
     history.back()
     await done
-    expect(start).toHaveBeenCalledTimes(1)
-    expect(seen).toEqual(['back'])
-    expect(router).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(router).toHaveBeenCalledTimes(1))
+    expect(start).not.toHaveBeenCalled()
+    expect(seen).toEqual([])
     window.removeEventListener('popstate', router)
   })
 
