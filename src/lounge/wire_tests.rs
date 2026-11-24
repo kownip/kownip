@@ -106,6 +106,9 @@ fn every_client_message_maps_to_its_command() {
         ),
         (json!({"t":"resume_now"}), Command::ResumeNow),
         (json!({"t":"next_now"}), Command::NextNow),
+        (json!({"t":"clear_item"}), Command::ClearItem),
+        (json!({"t":"here"}), Command::Here),
+        (json!({"t":"away"}), Command::Away),
         (json!({"t":"cancel_next"}), Command::CancelNext),
         (
             json!({"t":"next_decision","choice":"share"}),
@@ -368,6 +371,7 @@ fn room_events_become_frames() {
         user_id: "u1".into(),
         name: "Ann".into(),
         connected: true,
+        watching: true,
         gate: Gate::CatchUp,
         stalled: false,
         own_access: true,
@@ -376,7 +380,7 @@ fn room_events_become_frames() {
     assert_eq!(
         to_value(&ServerMsg::from_event(&ServerEvent::Members(vec![view]))),
         json!({"t":"members","members":[{
-            "id":"u1:d1","user_id":"u1","name":"Ann","connected":true,"gate":"catch_up",
+            "id":"u1:d1","user_id":"u1","name":"Ann","connected":true,"watching":true,"gate":"catch_up",
             "stalled":false,"own_access":true,"cant_play":"codec"
         }]})
     );
@@ -385,6 +389,7 @@ fn room_events_become_frames() {
         user_id: "u".into(),
         name: "N".into(),
         connected: false,
+        watching: false,
         gate: Gate::Joining,
         stalled: true,
         own_access: false,
@@ -394,6 +399,7 @@ fn room_events_become_frames() {
         plain.clone()
     ])));
     assert_eq!(v["members"][0]["gate"], "joining");
+    assert_eq!(v["members"][0]["watching"], false);
     assert!(v["members"][0].get("cant_play").is_none());
     plain.gate = Gate::Normal;
     let v = to_value(&ServerMsg::from_event(&ServerEvent::Members(vec![plain])));
@@ -440,7 +446,7 @@ fn room_events_become_frames() {
 // `wire_examples.json` holds one frame per message type. kow keeps a copy and
 // checks its own types and builders against it, so both sides test one format.
 
-const CLIENT_TYPES: [&str; 29] = [
+const CLIENT_TYPES: [&str; 32] = [
     "hello",
     "ping",
     "play",
@@ -458,6 +464,9 @@ const CLIENT_TYPES: [&str; 29] = [
     "resume_now",
     "next_now",
     "set_item",
+    "clear_item",
+    "here",
+    "away",
     "cancel_next",
     "next_decision",
     "share",
@@ -619,6 +628,7 @@ fn every_server_example_is_what_moss_sends() {
             user_id: "u1".into(),
             name: "Ann".into(),
             connected: true,
+            watching: true,
             gate: Gate::CatchUp,
             stalled: false,
             own_access: true,
@@ -629,6 +639,7 @@ fn every_server_example_is_what_moss_sends() {
             user_id: "u3".into(),
             name: "Ben".into(),
             connected: false,
+            watching: false,
             gate: Gate::Joining,
             stalled: true,
             own_access: false,
@@ -723,6 +734,8 @@ fn every_server_example_is_what_moss_sends() {
             "error_no_title",
             ServerMsg::from_event(&ServerEvent::Error("no_title")),
         ),
+        // The socket sends this itself when the session ends.
+        ("error_unauthenticated", ServerMsg::error("unauthenticated")),
     ];
     let names: Vec<&str> = built.iter().map(|(n, _)| *n).collect();
     let mut keys: Vec<String> = example_keys(variants);

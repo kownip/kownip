@@ -5,6 +5,19 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
+- [ ] **Fix the server-info tests broken by the passkeys switch** (found 2026-11-23, after `4f527ba`
+  "feat(signin): apply the public URL at once and add a passkeys switch"). `GET /api/v1/server` no longer returns
+  `passkeys` (it is null), so `server::tests::server_info_needs_no_sign_in` and
+  `server_info_reports_public_url_features` fail (`src/server/tests.rs` 1243, 1269). Decide whether the field moved
+  (then update the tests and the spec) or was dropped by mistake (then restore it). Gate: `make check` passes on main.
+
+- [ ] **L14 (moss). Acknowledged Lounge commands.** Every client command (`play`, `pause`, `seek`, `set_item`,
+  `next_now`, `set_settings`, ...) carries `cid`, a counter per device. moss answers each one: `ack {cid, rev}`, also
+  when the command changes nothing, or `error {code, cid}`. moss drops a repeated `cid` from the same device, so a
+  resent command applies once. Plan: add a section to `docs/lounge-rooms.md` (4.1) before code. Gate: room tests (ack
+  for an applied command, ack for a no-op, error with cid, a duplicate cid applied once, also after a reconnect);
+  spec and `src/lounge/wire_examples.json`; `make check`.
+
 ## Release choice and automation (Sonarr and Radarr style)
 
 Design and reasons: `docs/release-choice.md` (read it first). Sonarr, Radarr and

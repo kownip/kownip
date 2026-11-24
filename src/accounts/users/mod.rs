@@ -12,6 +12,7 @@ use subtle::ConstantTimeEq;
 use thiserror::Error;
 
 use crate::platform::db::{self, Db};
+use crate::platform::identity::SessionEnd;
 use crate::timestamp::Timestamp;
 
 // --- model -------------------------------------------------------------
@@ -680,6 +681,23 @@ impl Store {
         }
     }
 
+    /// Whether session `id` exists, is not revoked, has not expired at `now`,
+    /// and belongs to an enabled user.
+    pub async fn session_open(&self, id: &str, now: Timestamp) -> Result<bool> {
+        let row = self
+            .db
+            .query(
+                "SELECT 1 FROM auth_sessions s JOIN users u ON u.id = s.user_id \
+                 WHERE s.id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled = ?",
+            )
+            .bind(id.to_string())
+            .bind(now.0)
+            .bind(false)
+            .fetch_optional(&self.db)
+            .await?;
+        Ok(row.is_some())
+    }
+
     /// Marks session `id` revoked at `at`. Revoking an already revoked session
     /// is not an error; an unknown id reports [`Error::NotFound`].
     pub async fn revoke_session(&self, id: &str, at: Timestamp) -> Result<()> {
@@ -818,6 +836,8 @@ pub struct Service {
     /// check and the write cannot interleave.
     admin_mu: tokio::sync::Mutex<()>,
     cache: Mutex<HashMap<String, CachedSession>>,
+    /// Told whenever sessions end, for connections that outlive a request.
+    ended: tokio::sync::broadcast::Sender<SessionEnd>,
 }
 
 #[derive(Clone)]
@@ -842,7 +862,26 @@ impl Service {
             dummy_hash: hash_password("dummy-password-for-timing").unwrap_or_default(),
             admin_mu: tokio::sync::Mutex::new(()),
             cache: Mutex::new(HashMap::new()),
+            ended: tokio::sync::broadcast::channel(256).0,
         }
+    }
+
+    /// Reports every session that ends from now on (sign-out, revocation, a
+    /// password change, a disabled or demoted user). A receiver that lags
+    /// loses events, so it also checks [`Service::session_open`] now and then.
+    pub fn subscribe_ended(&self) -> tokio::sync::broadcast::Receiver<SessionEnd> {
+        self.ended.subscribe()
+    }
+
+    fn announce(&self, end: SessionEnd) {
+        // No receiver is not an error.
+        let _ = self.ended.send(end);
+    }
+
+    /// Whether session `id` is open: not revoked, not expired, and its user
+    /// not disabled.
+    pub async fn session_open(&self, id: &str) -> Result<bool> {
+        self.store.session_open(id, (self.now)()).await
     }
 
     /// The store, for callers that need a read the service does not offer.
@@ -1017,6 +1056,12 @@ impl Service {
             self.store.revoke_user_sessions(id, (self.now)()).await?;
         }
         self.evict_user(id);
+        if revoke {
+            self.announce(SessionEnd::User {
+                user_id: id.to_string(),
+                keep: None,
+            });
+        }
         self.store.user_by_id(id).await
     }
 
@@ -1036,6 +1081,10 @@ impl Service {
             .revoke_other_sessions(id, keep_session_id, (self.now)())
             .await;
         self.evict_user(id);
+        self.announce(SessionEnd::User {
+            user_id: id.to_string(),
+            keep: Some(keep_session_id.to_string()),
+        });
         result
     }
 
@@ -1059,6 +1108,12 @@ impl Service {
     pub async fn set_disabled(&self, id: &str, disabled: bool) -> Result<()> {
         let result = self.store.set_disabled(id, disabled).await;
         self.evict_user(id);
+        if disabled {
+            self.announce(SessionEnd::User {
+                user_id: id.to_string(),
+                keep: None,
+            });
+        }
         result
     }
 
@@ -1179,6 +1234,7 @@ impl Service {
     pub async fn revoke_session(&self, id: &str) -> Result<()> {
         let result = self.store.revoke_session(id, (self.now)()).await;
         self.evict_session(id);
+        self.announce(SessionEnd::Session(id.to_string()));
         result
     }
 
@@ -1186,6 +1242,10 @@ impl Service {
     pub async fn revoke_user_sessions(&self, user_id: &str) -> Result<()> {
         let result = self.store.revoke_user_sessions(user_id, (self.now)()).await;
         self.evict_user(user_id);
+        self.announce(SessionEnd::User {
+            user_id: user_id.to_string(),
+            keep: None,
+        });
         result
     }
 

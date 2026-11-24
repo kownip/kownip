@@ -13,8 +13,8 @@ use tokio_util::task::TaskTracker;
 
 use super::deps::{Clock, Deps};
 use super::room::{
-    Caps, Command, Conn, Event, Gate, ListEntry, MemberId, MemberView, NamedUser, NextChoice,
-    NextItem, Out, Phase, Room, SavedRoom, Snapshot, UserId,
+    Caps, Command, Event, Gate, ListEntry, MemberId, MemberView, NamedUser, NextChoice, NextItem,
+    Out, Phase, Room, SavedRoom, Snapshot, UserId,
 };
 use super::store::RoomStore;
 use crate::timestamp::{Duration, Timestamp};
@@ -468,13 +468,13 @@ impl Actor {
         }
     }
 
-    /// Feeds the drift histogram from a `report` of a connected Normal member
+    /// Feeds the drift histogram from a `report` of a watching Normal member
     /// while the room is Playing.
     fn record_drift(&self, member: &str, position_ms: i64, at: Timestamp) {
         let Some(m) = self.room.member(member) else {
             return;
         };
-        if m.conn != Conn::Connected
+        if !m.is_watching()
             || m.gate != Gate::Normal
             || self.room.snapshot().phase != Phase::Playing
         {

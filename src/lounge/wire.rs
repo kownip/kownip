@@ -158,6 +158,8 @@ pub struct MemberOut {
     pub name: String,
     /// Whether the device is connected.
     pub connected: bool,
+    /// Whether the device is connected and shows the room's player.
+    pub watching: bool,
     /// `normal`, `joining` or `catch_up`.
     pub gate: &'static str,
     /// Whether the device is stalled.
@@ -176,6 +178,7 @@ impl From<&MemberView> for MemberOut {
             user_id: m.user_id.clone(),
             name: m.name.clone(),
             connected: m.connected,
+            watching: m.watching,
             gate: gate_name(m.gate),
             stalled: m.stalled,
             own_access: m.own_access,
@@ -416,6 +419,12 @@ pub enum ClientMsg {
         #[serde(default)]
         file_id: Option<String>,
     },
+    /// Stop the title for everyone (host, or the acting host).
+    ClearItem {},
+    /// This device shows the room's player.
+    Here {},
+    /// This device no longer shows the room's player.
+    Away {},
     /// Start the next item now.
     NextNow {},
     /// Cancel the up-next countdown.
@@ -526,6 +535,9 @@ impl ClientMsg {
             ClientMsg::WaitFor { member } => Command::WaitFor { member },
             ClientMsg::ResumeNow {} => Command::ResumeNow,
             ClientMsg::SetItem { item_id, file_id } => Command::SetItem { item_id, file_id },
+            ClientMsg::ClearItem {} => Command::ClearItem,
+            ClientMsg::Here {} => Command::Here,
+            ClientMsg::Away {} => Command::Away,
             ClientMsg::NextNow {} => Command::NextNow,
             ClientMsg::CancelNext {} => Command::CancelNext,
             ClientMsg::NextDecision { choice } => Command::NextDecision {

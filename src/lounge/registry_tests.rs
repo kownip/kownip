@@ -119,7 +119,9 @@ async fn two_devices_share_state_and_members() {
     let fx = fixture();
     let room = make(&fx, "u1").await;
     let mut a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
     let mut b = room.connect(req("b", "u2")).await.expect("b");
+    b.send(Command::Here).await;
     let members = expect(&mut a, |e| match e {
         ServerEvent::Members(m) if m.len() == 2 => Some(m.clone()),
         _ => None,
@@ -145,7 +147,9 @@ async fn a_gate_deadline_drives_a_tick() {
     let fx = fixture();
     let room = make(&fx, "u1").await;
     let a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
     let b = room.connect(req("b", "u2")).await.expect("b");
+    b.send(Command::Here).await;
     settle().await;
     let rev = room.snapshot().await.rev;
     a.send(Command::Ready {
@@ -185,10 +189,13 @@ async fn a_slow_consumer_is_dropped_and_the_room_goes_on() {
     let fx = fixture();
     let room = make(&fx, "u1").await;
     let mut a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
     let _b = room.connect(req("b", "u2")).await.expect("b");
+    _b.send(Command::Here).await;
     let mut last = Vec::new();
     for _ in 0..40 {
         let c = room.connect(req("c", "u3")).await.expect("c");
+        c.send(Command::Here).await;
         settle().await;
         drop(c);
         settle().await;
@@ -232,6 +239,7 @@ async fn the_end_of_an_item_moves_to_the_next() {
         .await
         .expect("create");
     let a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
     settle().await;
     let rev = room.snapshot().await.rev;
     a.send(Command::Play { seen_rev: rev }).await;
@@ -254,6 +262,7 @@ async fn a_join_request_is_approved_by_the_host() {
     fx.deps.deny("u2", "item");
     let room = make(&fx, "u1").await;
     let mut a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
     assert_eq!(
         room.connect(req("b", "u2")).await.err(),
         Some(JoinError::NeedShare)
@@ -288,6 +297,7 @@ async fn sharing_a_non_shareable_item_is_refused() {
     fx.deps.forbid_sharing("item");
     let room = make(&fx, "u1").await;
     let mut a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
     a.send(Command::Share {
         user_ids: vec!["u2".into()],
     })
@@ -311,6 +321,7 @@ async fn a_join_request_without_an_answer_is_denied() {
     fx.deps.deny("u2", "item");
     let room = make(&fx, "u1").await;
     let _a = room.connect(req("a", "u1")).await.expect("a");
+    _a.send(Command::Here).await;
     let asker = room.clone();
     let task = tokio::spawn(async move { asker.request_join("u2", "u2").await });
     tokio::time::sleep(Duration::from_secs(61)).await;
@@ -322,6 +333,7 @@ async fn a_change_is_saved_and_boot_restores_the_room_paused() {
     let fx = fixture();
     let room = make(&fx, "u1").await;
     let a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
     settle().await;
     let rev = room.snapshot().await.rev;
     a.send(Command::Play { seen_rev: rev }).await;
@@ -389,6 +401,7 @@ async fn shutdown_saves_and_stops_every_actor() {
     let r1 = make(&fx, "u1").await;
     let r2 = make(&fx, "u2").await;
     let a = r1.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
     settle().await;
     let rev = r1.snapshot().await.rev;
     a.send(Command::Play { seen_rev: rev }).await;
@@ -423,6 +436,7 @@ async fn the_real_store_keeps_the_rev_after_a_play() {
         .await
         .expect("create");
     let mut a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
     let rev = a.snapshot.borrow().rev;
     a.send(Command::Play { seen_rev: rev }).await;
     a.snapshot.changed().await.expect("changed");
@@ -445,7 +459,9 @@ async fn the_host_is_host_again_after_three_days_away() {
     let fx = fixture();
     let room = make(&fx, "u1").await;
     let a = room.connect(req("a", "u1")).await.expect("host");
+    a.send(Command::Here).await;
     let _b = room.connect(req("b", "u2")).await.expect("member");
+    _b.send(Command::Here).await;
     settle().await;
     drop(a);
     tokio::time::sleep(Duration::from_secs(60)).await;
@@ -461,6 +477,7 @@ async fn the_host_is_host_again_after_three_days_away() {
     assert_eq!(room.snapshot().await.phase, Phase::Paused);
 
     let _a = room.connect(req("a", "u1")).await.expect("host returns");
+    _a.send(Command::Here).await;
     settle().await;
     let snap = room.snapshot().await;
     assert_eq!(snap.host, "u1");
@@ -487,7 +504,9 @@ async fn the_minute_sweep_catches_an_access_change_that_sent_no_notice() {
         .await
         .expect("create");
     let _a = room.connect(req("a", "u1")).await.expect("host");
+    _a.send(Command::Here).await;
     let mut b = room.connect(req("b", "u2")).await.expect("member");
+    b.send(Command::Here).await;
     // The access store changes and nobody tells the registry.
     fx.deps.deny("u2", "item");
     tokio::time::sleep(Duration::from_secs(30)).await;
@@ -510,7 +529,9 @@ async fn end_tells_every_member_and_deletes_the_room() {
     let fx = fixture();
     let room = make(&fx, "u1").await;
     let host = room.connect(req("a", "u1")).await.expect("host");
+    host.send(Command::Here).await;
     let mut guest = room.connect(req("b", "u2")).await.expect("guest");
+    guest.send(Command::Here).await;
     settle().await;
     host.send(Command::End).await;
     let reason = expect(&mut guest, |e| match e {
@@ -550,6 +571,7 @@ async fn an_idle_room_survives_a_restart_idle() {
         (Phase::Idle, None, None)
     );
     let a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
     settle().await;
     let (id, code) = (room.id().to_string(), room.code().to_string());
     let saved = fx.store.load_all().await.expect("load");
@@ -576,6 +598,7 @@ async fn set_item_gives_an_idle_room_its_title() {
     let fx = fixture();
     let room = make_idle(&fx, "u1").await;
     let a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
     a.send(set_item("e1")).await;
     settle().await;
     let snap = room.snapshot().await;
@@ -592,7 +615,9 @@ async fn set_item_reports_unknown_items_non_hosts_and_missing_access() {
     let fx = fixture();
     let room = make_idle(&fx, "u1").await;
     let mut a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
     let mut b = room.connect(req("b", "u2")).await.expect("b");
+    b.send(Command::Here).await;
     a.send(set_item("missing-item")).await;
     expect(&mut a, |e| {
         matches!(e, ServerEvent::Error("no_file")).then_some(())
@@ -618,7 +643,9 @@ async fn set_item_asks_the_host_about_members_without_access() {
     fx.deps.deny("u2", "e1");
     let room = make_idle(&fx, "u1").await;
     let mut a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
     let _b = room.connect(req("b", "u2")).await.expect("b");
+    _b.send(Command::Here).await;
     a.send(set_item("e1")).await;
     let (users, item, shareable) = expect(&mut a, |e| match e {
         ServerEvent::SharePrompt {
@@ -651,7 +678,9 @@ async fn sharing_a_new_title_the_library_does_not_share_is_refused() {
     fx.deps.forbid_sharing("e1");
     let room = make_idle(&fx, "u1").await;
     let mut a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
     let _b = room.connect(req("b", "u2")).await.expect("b");
+    _b.send(Command::Here).await;
     a.send(set_item("e1")).await;
     expect(&mut a, |e| match e {
         ServerEvent::SharePrompt {
@@ -679,7 +708,9 @@ async fn the_item_prompt_times_out_in_a_running_room() {
     fx.deps.deny("u2", "e1");
     let room = make(&fx, "u1").await;
     let a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
     let _b = room.connect(req("b", "u2")).await.expect("b");
+    _b.send(Command::Here).await;
     a.send(set_item("e1")).await;
     settle().await;
     tokio::time::sleep(Duration::from_secs(61)).await;
@@ -691,4 +722,37 @@ async fn the_item_prompt_times_out_in_a_running_room() {
     let snap = room.snapshot().await;
     assert_eq!(snap.item_id.as_deref(), Some("item"));
     assert_eq!(room.members().await.len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_playing_room_pauses_when_its_last_watcher_leaves_the_player() {
+    let fx = fixture();
+    let room = make(&fx, "u1").await;
+    let a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Here).await;
+    // b is connected for the widget only.
+    let _b = room.connect(req("b", "u2")).await.expect("b");
+    settle().await;
+    let rev = room.snapshot().await.rev;
+    a.send(Command::Ready {
+        rev,
+        position_ms: 0,
+    })
+    .await;
+    settle().await;
+    let rev = room.snapshot().await.rev;
+    a.send(Command::Play { seen_rev: rev }).await;
+    settle().await;
+    assert_eq!(
+        room.snapshot().await.phase,
+        Phase::Playing,
+        "b never holds the gate"
+    );
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    a.send(Command::Away).await;
+    settle().await;
+    let snap = room.snapshot().await;
+    assert_eq!(snap.phase, Phase::Paused);
+    assert!(snap.position_ms > 0);
+    assert_eq!(snap.acting_host, None, "the host is still connected");
 }

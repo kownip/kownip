@@ -48,7 +48,15 @@ impl Sim {
         })
     }
 
+    /// Joins and starts watching, as a device that shows the player does.
     fn join(&mut self, member: &str) -> Vec<Out> {
+        let mut outs = self.join_only(member);
+        outs.extend(self.cmd(member, Command::Here));
+        outs
+    }
+
+    /// Joins without watching: a device connected only for the widget.
+    fn join_only(&mut self, member: &str) -> Vec<Out> {
         // The host member is "a"; everyone else is a plain user.
         let user_id = if member == "a" { "u-host" } else { member };
         self.event(Event::Join {
@@ -158,11 +166,14 @@ fn new_room_waits_then_host_ready_pauses() {
     assert_eq!(s.anchor, Timestamp(T0));
     assert_eq!(sim.room.next_wake(), Some(Timestamp(T0 + 5_000)));
 
-    let outs = sim.join("a");
+    let outs = sim.join_only("a");
     assert_eq!(states(&outs), 0);
     assert_eq!(members_outs(&outs), 1);
     assert_eq!(sim.rev(), 1);
     assert_eq!(sim.room.member("a").unwrap().gate, Gate::Joining);
+    let outs = sim.cmd("a", Command::Here);
+    assert_eq!(states(&outs), 0);
+    assert_eq!(members_outs(&outs), 1, "watching shows in members");
     assert_eq!(
         sim.snap().phase,
         Phase::Waiting {
@@ -715,7 +726,7 @@ fn last_snapshot_matches_snapshot() {
 fn join_changes_members_not_the_revision() {
     let mut sim = Sim::paused_with(&["a"]);
     let rev = sim.rev();
-    let outs = sim.join("b");
+    let outs = sim.join_only("b");
     assert_eq!(states(&outs), 0);
     assert_eq!(members_outs(&outs), 1);
     assert_eq!(sim.rev(), rev);
@@ -725,6 +736,7 @@ fn join_changes_members_not_the_revision() {
             assert_eq!(v[1].id, "b");
             assert_eq!(v[1].gate, Gate::Joining);
             assert!(v[1].connected && v[1].own_access && !v[1].stalled);
+            assert!(!v[1].watching, "a device starts not watching");
         }
         o => panic!("{o:?}"),
     }
@@ -3175,4 +3187,284 @@ fn a_saved_idle_room_comes_back_idle_and_a_titled_room_as_before() {
     let (room, _) = Room::restore(sim.room.save(sim.now), sim.now);
     assert_eq!(room.snapshot().phase, Phase::Paused);
     assert_eq!(room.snapshot().item_id.as_deref(), Some("item"));
+}
+
+// ---- clear_item, here and away (2026-11-23) ----
+
+fn join_prompt(outs: &[Out]) -> Option<Vec<MemberId>> {
+    outs.iter().find_map(|o| match o {
+        Out::JoinPrompt { members } => Some(members.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn clear_item_from_the_host_makes_the_room_idle_with_no_title() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.room.member("b").expect("b");
+    let before = sim.snap();
+    let outs = sim.cmd("a", Command::ClearItem);
+    assert!(!outs.iter().any(|o| matches!(o, Out::Error { .. })));
+    assert_eq!(states(&outs), 1);
+    let snap = sim.snap();
+    assert_eq!(snap.phase, Phase::Idle);
+    assert_eq!(snap.item_id, None);
+    assert_eq!(snap.file_id, None);
+    assert_eq!(snap.position_ms, 0);
+    assert!(snap.rev > before.rev);
+    assert_eq!(snap.changed_by.as_deref(), Some("a"));
+    assert_eq!(snap.settings, before.settings, "settings stay");
+    assert_eq!(sim.room.member_views().len(), 2, "members stay");
+    assert!(snap.waiting_on.is_empty());
+    assert_eq!(sim.room.next_wake(), None, "no item end, no gate");
+    // Idle already: nothing changes and nothing is refused.
+    let rev = sim.rev();
+    assert_eq!(sim.cmd("a", Command::ClearItem), Vec::new());
+    assert_eq!(sim.rev(), rev);
+}
+
+#[test]
+fn clear_item_ends_gates_catch_up_and_join_prompts() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.join("c");
+    assert_eq!(sim.room.member("c").unwrap().gate, Gate::Joining);
+    sim.room.members.get_mut("b").unwrap().gate = Gate::CatchUp;
+    let outs = sim.cmd("a", Command::ClearItem);
+    assert_eq!(join_prompt(&outs), Some(Vec::new()), "the prompt closes");
+    for id in ["a", "b", "c"] {
+        assert_eq!(sim.room.member(id).unwrap().gate, Gate::Normal, "{id}");
+        assert!(sim.room.member(id).unwrap().watching, "{id} still watching");
+    }
+    // The host can pick another title right away.
+    sim.set_item("a", next_item(&[], true));
+    assert_eq!(sim.snap().item_id.as_deref(), Some("item2"));
+    assert_eq!(
+        sim.snap().waiting_on,
+        vec!["a".to_string(), "b".to_string(), "c".to_string()]
+    );
+}
+
+#[test]
+fn clear_item_from_the_acting_host_works() {
+    let mut sim = host_room(Control::Host);
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    let outs = sim.cmd("b", Command::ClearItem);
+    assert!(!has_error(&outs, "not_allowed"));
+    assert_eq!(sim.snap().phase, Phase::Idle);
+    assert_eq!(sim.snap().changed_by.as_deref(), Some("b"));
+}
+
+#[test]
+fn clear_item_from_a_plain_member_is_refused() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    let before = sim.snap();
+    let outs = sim.cmd("b", Command::ClearItem);
+    assert!(has_error(&outs, "not_allowed"));
+    assert_eq!(sim.snap(), before);
+    // Also with `control = everyone` and in an idle room.
+    let mut idle = Sim::idle_with(&["a", "b"]);
+    assert!(has_error(&idle.cmd("b", Command::ClearItem), "not_allowed"));
+}
+
+#[test]
+fn clear_item_cancels_a_pending_item_share_prompt() {
+    let mut sim = Sim::playing_with(&["a", "b", "c"]);
+    sim.set_item("a", next_item(&["c"], true));
+    assert_eq!(sim.room.pending_item_id(), Some("item2"));
+    sim.cmd("a", Command::ClearItem);
+    assert_eq!(sim.room.pending_item_id(), None);
+    assert_eq!(sim.room.next_wake(), None, "no prompt timer left");
+    // A late answer changes nothing.
+    sim.decide("a", NextChoice::Share);
+    assert_eq!(sim.snap().phase, Phase::Idle);
+    assert!(!sim.room.has_pass("c"));
+}
+
+#[test]
+fn clear_item_cancels_up_next_and_lets_join_requests_in() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.seek("a", DURATION);
+    sim.event(Event::NextCandidate(Some(next_item(&["b"], true))));
+    assert!(sim.snap().up_next.is_some());
+    sim.event(Event::JoinRequest {
+        user_id: "u-x".into(),
+        name: "X".into(),
+    });
+    let outs = sim.cmd("a", Command::ClearItem);
+    assert_eq!(sim.snap().up_next, None);
+    assert!(outs.contains(&Out::JoinApproved {
+        user_id: "u-x".into()
+    }));
+    // The next-episode question is gone too.
+    sim.decide("a", NextChoice::Share);
+    assert_eq!(sim.snap().phase, Phase::Idle);
+}
+
+#[test]
+fn a_device_not_watching_never_blocks_a_seek_or_play_gate() {
+    let mut sim = Sim::paused_with(&["a"]);
+    sim.join_only("b");
+    sim.seek("a", 5_000);
+    assert_eq!(sim.snap().waiting_on, vec!["a".to_string()]);
+    // Its ready is ignored; it never joins the gate.
+    sim.ready("b");
+    assert_eq!(sim.snap().waiting_on, vec!["a".to_string()]);
+    sim.ready("a");
+    assert_eq!(sim.snap().phase, Phase::Paused);
+    sim.play("a");
+    assert_eq!(sim.snap().phase, Phase::Playing, "no wait for b");
+    // At a gate deadline it is not moved to CatchUp, and its stalls count for nothing.
+    sim.cmd("b", Command::Buffering { position_ms: 0 });
+    sim.advance(STALL_GRACE + 1);
+    sim.event(Event::Tick);
+    assert_eq!(sim.snap().phase, Phase::Playing);
+    sim.seek("a", 9_000);
+    sim.advance(10_000);
+    sim.event(Event::Tick);
+    assert_ne!(sim.room.member("b").unwrap().gate, Gate::CatchUp);
+}
+
+#[test]
+fn away_during_a_gate_releases_it() {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    sim.seek("a", 5_000);
+    sim.ready("a");
+    assert_eq!(sim.snap().waiting_on, vec!["b".to_string()]);
+    let outs = sim.cmd("b", Command::Away);
+    assert_eq!(states(&outs), 1);
+    assert_eq!(sim.snap().phase, Phase::Paused, "nothing waits for b");
+    assert!(!sim.room.member_views()[1].watching);
+}
+
+#[test]
+fn here_while_a_title_plays_joins_late() {
+    let mut sim = Sim::playing_with(&["a"]);
+    let outs = sim.join_only("b");
+    assert_eq!(join_prompt(&outs), None, "no prompt before here");
+    // Not watching: in_sync is ignored.
+    let at = sim.now;
+    let pos = sim.room.position_at(at);
+    sim.cmd(
+        "b",
+        Command::InSync {
+            position_ms: pos,
+            at,
+        },
+    );
+    assert_eq!(sim.room.member("b").unwrap().gate, Gate::Joining);
+
+    let outs = sim.cmd("b", Command::Here);
+    assert_eq!(join_prompt(&outs), Some(vec!["b".to_string()]));
+    assert_eq!(sim.room.member("b").unwrap().gate, Gate::Joining);
+    assert_eq!(sim.snap().phase, Phase::Playing, "the room plays on");
+    sim.advance(3_000);
+    let at = sim.now;
+    let pos = sim.room.position_at(at);
+    sim.cmd(
+        "b",
+        Command::InSync {
+            position_ms: pos,
+            at,
+        },
+    );
+    assert_eq!(sim.room.member("b").unwrap().gate, Gate::Normal);
+}
+
+#[test]
+fn here_in_an_idle_room_only_sets_the_flag() {
+    let mut sim = Sim::idle_with(&[]);
+    sim.join_only("a");
+    let outs = sim.cmd("a", Command::Here);
+    assert_eq!(states(&outs), 0);
+    assert_eq!(members_outs(&outs), 1);
+    assert!(sim.room.member_views()[0].watching);
+    assert_eq!(sim.room.member("a").unwrap().gate, Gate::Normal);
+}
+
+#[test]
+fn a_quick_reconnect_of_a_watching_device_is_silent() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.drop_member("b");
+    sim.advance(5_000);
+    sim.join_only("b");
+    assert!(
+        !sim.room.member("b").unwrap().watching,
+        "reconnect starts not watching"
+    );
+    let outs = sim.cmd("b", Command::Here);
+    assert_eq!(join_prompt(&outs), None);
+    assert_eq!(sim.room.member("b").unwrap().gate, Gate::Joining);
+}
+
+#[test]
+fn the_last_watching_device_going_away_pauses_a_playing_room() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.cmd("a", Command::Away);
+    assert_eq!(sim.snap().phase, Phase::Playing, "b still watches");
+    sim.advance(1_000);
+    let pos = sim.room.position_at(sim.now);
+    sim.cmd("b", Command::Away);
+    let snap = sim.snap();
+    assert_eq!(snap.phase, Phase::Paused);
+    assert_eq!(snap.position_ms, pos);
+    assert_eq!(snap.changed_by, None, "the room paused on its own");
+    // Members stay; the host is connected and keeps the role.
+    assert_eq!(sim.room.member_views().len(), 2);
+    assert_eq!(sim.acting(), None);
+}
+
+#[test]
+fn the_last_watching_device_disconnecting_pauses_a_playing_room() {
+    let mut sim = Sim::playing_with(&["a"]);
+    sim.join_only("b");
+    sim.advance(1_000);
+    let pos = sim.room.position_at(sim.now);
+    sim.drop_member("a");
+    assert_eq!(sim.snap().phase, Phase::Paused);
+    assert_eq!(sim.snap().position_ms, pos);
+}
+
+#[test]
+fn an_idle_room_with_the_host_not_watching_does_not_hand_off() {
+    let mut sim = Sim::idle_with(&[]);
+    sim.join_only("a");
+    sim.join_only("b");
+    sim.advance(60_000);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting(), None);
+    assert_eq!(sim.room.next_wake(), None);
+    // Disconnecting is what hands off.
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+}
+
+#[test]
+fn the_acting_host_is_a_watching_member_first() {
+    let mut sim = host_room(Control::Host);
+    // b joined before c, but only c watches.
+    sim.cmd("b", Command::Away);
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("c"));
+}
+
+#[test]
+fn the_members_list_carries_watching() {
+    let mut sim = Sim::paused_with(&["a"]);
+    sim.join_only("b");
+    let views = sim.room.member_views();
+    assert!(views[0].watching && !views[1].watching);
+    sim.cmd("b", Command::Here);
+    assert!(sim.room.member_views()[1].watching);
+    sim.drop_member("b");
+    assert!(
+        !sim.room.member_views()[1].watching,
+        "offline is not watching"
+    );
 }

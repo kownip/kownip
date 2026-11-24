@@ -1330,6 +1330,7 @@ async fn authenticate(
                     is_admin: resolved.user.is_admin,
                 },
             );
+            identity::with_session(request.extensions_mut(), resolved.session.id.clone());
             let renewed = (resolved.renewed && from_cookie).then(|| {
                 auth::session_cookie(
                     state.auth.config().cookie_secure,

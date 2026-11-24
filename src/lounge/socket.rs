@@ -43,6 +43,46 @@ const TOO_BIG: u16 = 1009;
 const TRY_AGAIN: u16 = 1013;
 const GOING_AWAY: u16 = 1001;
 
+/// How often a socket checks that its session is still open, as a fallback
+/// for a sign-out the notification missed.
+pub const SESSION_RECHECK: Duration = Duration::from_secs(60);
+
+/// The sign-in session a socket opened with. When it ends, the socket gets
+/// `error {code: "unauthenticated"}` and closes with 1008; the member goes
+/// Away like for any disconnect.
+struct Session {
+    id: String,
+    user_id: String,
+    users: std::sync::Arc<crate::accounts::users::Service>,
+    ended: tokio::sync::broadcast::Receiver<identity::SessionEnd>,
+}
+
+impl Session {
+    /// Waits until the session has ended.
+    async fn ended(&mut self) {
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            match self.ended.recv().await {
+                Ok(end) if end.covers(&self.user_id, &self.id) => return,
+                Ok(_) => {}
+                // Events were lost: look at the session itself.
+                Err(RecvError::Lagged(_)) => {
+                    if !self.open().await {
+                        return;
+                    }
+                }
+                Err(RecvError::Closed) => return std::future::pending().await,
+            }
+        }
+    }
+
+    /// Whether the session is still open. A failed lookup counts as open: the
+    /// next check or notification decides.
+    async fn open(&self) -> bool {
+        self.users.session_open(&self.id).await.unwrap_or(true)
+    }
+}
+
 /// `host[:port]` in lower case, with a default port (80, 443) dropped.
 fn normal_authority(authority: &str) -> String {
     let lower = authority.to_ascii_lowercase();
@@ -182,6 +222,14 @@ impl Handler {
                 "this origin may not open a lounge socket",
             )));
         }
+        let session_id = identity::session_from(request.extensions())
+            .map(str::to_string)
+            .ok_or_else(|| {
+                Failure::Api(api::error(
+                    api::ErrorCode::Unauthenticated,
+                    "sign in required",
+                ))
+            })?;
         let id = crate::http::path_value(request.extensions(), "id")
             .unwrap_or_default()
             .to_string();
@@ -209,6 +257,19 @@ impl Handler {
             }
             _ => false,
         };
+        // Subscribe before the check, so a sign-out in between is not missed.
+        let session = Session {
+            id: session_id,
+            user_id: user.id.clone(),
+            users: std::sync::Arc::clone(&self.users),
+            ended: self.users.subscribe_ended(),
+        };
+        if !session.open().await {
+            return Err(Failure::Api(api::error(
+                api::ErrorCode::Unauthenticated,
+                "sign in required",
+            )));
+        }
         let (mut parts, _body) = request.into_parts();
         let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
             Ok(upgrade) => upgrade,
@@ -218,7 +279,7 @@ impl Handler {
             .max_message_size(MAX_MESSAGE)
             .max_frame_size(MAX_MESSAGE)
             .on_upgrade(move |socket| async move {
-                let task = run(room, user, has_code, socket);
+                let task = run(room, user, session, has_code, socket);
                 if let Err(panic) = AssertUnwindSafe(task).catch_unwind().await {
                     let message = panic
                         .downcast_ref::<&str>()
@@ -250,7 +311,13 @@ async fn read_hello(socket: &mut WebSocket, bucket: &mut Bucket) -> Option<Clien
     timeout(HELLO_TIMEOUT, wait).await.ok().flatten()
 }
 
-async fn run(room: RoomHandle, user: User, has_code: bool, mut socket: WebSocket) {
+async fn run(
+    room: RoomHandle,
+    user: User,
+    mut session: Session,
+    has_code: bool,
+    mut socket: WebSocket,
+) {
     let mut bucket = Bucket::new();
     let Some(ClientMsg::Hello {
         device_id,
@@ -293,6 +360,9 @@ async fn run(room: RoomHandle, user: User, has_code: bool, mut socket: WebSocket
             let outcome = loop {
                 tokio::select! {
                     outcome = &mut join => break outcome,
+                    _ = session.ended() => {
+                        return refuse(socket, "unauthenticated", POLICY).await;
+                    }
                     frame = socket.recv() => match frame {
                         None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return,
                         Some(Ok(Message::Text(_))) if !bucket.take() => {
@@ -312,14 +382,19 @@ async fn run(room: RoomHandle, user: User, has_code: bool, mut socket: WebSocket
         }
         Err(e) => return refuse(socket, join_error_code(e), POLICY).await,
     };
-    let code = serve(&mut socket, &mut conn, &mut bucket).await;
+    let code = serve(&mut socket, &mut conn, &mut bucket, &mut session).await;
     // Dropping the connection tells the room the device is gone.
     drop(conn);
     close(socket, code).await;
 }
 
 /// Runs a joined connection until it ends; returns the close code.
-async fn serve(socket: &mut WebSocket, conn: &mut Connection, bucket: &mut Bucket) -> u16 {
+async fn serve(
+    socket: &mut WebSocket,
+    conn: &mut Connection,
+    bucket: &mut Bucket,
+    session: &mut Session,
+) -> u16 {
     let welcome = ServerMsg::Welcome {
         member_id: conn.member_id().to_string(),
         server_now: Timestamp::now().0,
@@ -332,9 +407,21 @@ async fn serve(socket: &mut WebSocket, conn: &mut Connection, bucket: &mut Bucke
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut ping_sent: Option<Instant> = None;
     let mut last_alive = Instant::now();
+    let mut recheck = interval_at(Instant::now() + SESSION_RECHECK, SESSION_RECHECK);
+    recheck.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             _ = sleep_until(last_alive + PONG_TIMEOUT) => return GOING_AWAY,
+            _ = session.ended() => {
+                send(socket, &ServerMsg::error("unauthenticated")).await;
+                return POLICY;
+            }
+            _ = recheck.tick() => {
+                if !session.open().await {
+                    send(socket, &ServerMsg::error("unauthenticated")).await;
+                    return POLICY;
+                }
+            }
             _ = ping.tick() => {
                 if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
                     return NORMAL;

@@ -42,6 +42,47 @@ pub fn user_from(extensions: &Extensions) -> Option<&User> {
     extensions.get::<CurrentUser>().map(|u| &u.0)
 }
 
+/// The sign-in session a request authenticated with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CurrentSession(pub String);
+
+/// Stores the session id in the extensions.
+pub fn with_session(extensions: &mut Extensions, session_id: String) {
+    extensions.insert(CurrentSession(session_id));
+}
+
+/// The id of the session the request authenticated with, if any.
+pub fn session_from(extensions: &Extensions) -> Option<&str> {
+    extensions.get::<CurrentSession>().map(|s| s.0.as_str())
+}
+
+/// A sign-in session ended: signed out, revoked, or its user disabled.
+/// Long-lived connections opened with the session watch for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionEnd {
+    /// One session.
+    Session(String),
+    /// Every session of a user, except `keep` when set.
+    User {
+        /// The user.
+        user_id: String,
+        /// The session that stays open.
+        keep: Option<String>,
+    },
+}
+
+impl SessionEnd {
+    /// Whether this ends session `session_id` of user `user_id`.
+    pub fn covers(&self, user_id: &str, session_id: &str) -> bool {
+        match self {
+            SessionEnd::Session(id) => id == session_id,
+            SessionEnd::User { user_id: u, keep } => {
+                u == user_id && keep.as_deref() != Some(session_id)
+            }
+        }
+    }
+}
+
 /// Answers which libraries a user may see. It is the one question the features
 /// ask of the accounts package, so they do not depend on it.
 #[async_trait]
