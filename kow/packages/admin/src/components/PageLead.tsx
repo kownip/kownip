@@ -11,7 +11,7 @@ export const PAGE_LEADS = {
   'download.blocklist': { description: 'Releases that failed. kownip does not grab them again.', summary: 'Releases that kownip does not grab again.' },
   'download.indexers': { description: 'An indexer lists releases. kownip asks every enabled indexer when it searches.', summary: 'The sites that list releases.' },
   'download.clients': { description: 'A download client gets the release that kownip picks. kownip follows the download and adds the files to the library when it is done.', summary: 'The programs that download the releases.' },
-  'releases.search': { description: 'Search the indexers yourself. Every release shows if it is accepted and why not. The rules are in Settings.', summary: 'Search the indexers for releases.' },
+  'releases.search': { description: 'Search the indexers yourself. Every release shows if it is accepted and why not. The rules are in Profiles, Formats and Sizes.', summary: 'Search the indexers for releases.' },
   'requests.waiting': { description: 'Requests that wait for approval. kownip searches for a request when it is approved, and again later while nothing is found.', summary: 'Requests that wait for approval.' },
   'requests.all': { description: 'Every request and what happened to it.', summary: 'Every request and what happened to it.' },
   'requests.settings': { description: "Whether a request waits for an administrator, and the quality profile each library's requests use.", summary: 'How requests are approved, and the quality they get.' },
@@ -35,10 +35,10 @@ export type PageLeadId = keyof typeof PAGE_LEADS
 
 /** The page's lead line: the full description on a wide screen, the summary on a phone. `description` replaces the stored
     one where the page words it with live numbers; `before` goes in front of the full text. */
-export function PageLead({ id, className = 'acq-lead', description, before }: { id: PageLeadId; className?: string; description?: ReactNode; before?: ReactNode }) {
+export function PageLead({ id, className, description, before }: { id: PageLeadId; className?: string; description?: ReactNode; before?: ReactNode }) {
   const lead = PAGE_LEADS[id]
   return (
-    <p className={`${className} page-lead`}>
+    <p className={className ? `page-lead ${className}` : 'page-lead'}>
       <span className="page-lead-long">{before}{description ?? lead.description}</span>
       <span className="page-lead-short">{lead.summary}</span>
     </p>
@@ -50,7 +50,7 @@ export function PageLead({ id, className = 'acq-lead', description, before }: { 
 export const ROUTE_LEADS: Record<string, PageLeadId> = {
   '/dashboard': 'dashboard', '/library': 'library', '/library/settings': 'library.settings',
   '/requests': 'requests.waiting', '/requests/all': 'requests.all', '/requests/settings': 'requests.settings',
-  '/releases': 'releases.search', '/releases/settings': 'releases.profiles',
-  '/download': 'download.queue', '/download/history': 'download.history', '/download/blocklist': 'download.blocklist', '/download/settings': 'download.indexers',
+  '/releases': 'releases.search', '/releases/profiles': 'releases.profiles', '/releases/formats': 'releases.formats', '/releases/sizes': 'releases.sizes',
+  '/download': 'download.queue', '/download/history': 'download.history', '/download/blocklist': 'download.blocklist', '/download/indexers': 'download.indexers', '/download/clients': 'download.clients',
   '/users': 'users', '/apps': 'apps', '/playback': 'playback', '/settings': 'settings', '/jobs': 'jobs', '/jobs/settings': 'jobs.settings', '/issues': 'issues', '/logs': 'logs', '/developer': 'developer',
 }

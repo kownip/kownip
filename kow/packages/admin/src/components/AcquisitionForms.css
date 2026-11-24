@@ -1,13 +1,127 @@
 :where(html[data-app="admin"]) {
-  /* The indexer and download client drawers. */
-  .acq-form .acq-form-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--gap); }
-  .acq-form .acq-form-gap { flex: 1; }
-  .acq-form .acq-test { margin: 0; font-size: var(--fs-md); }
-  .acq-form .acq-test.ok { color: var(--pill-positive-ink); }
-  .acq-form .acq-test.failed { color: var(--pill-negative-ink); }
-  .acq-form .acq-test-dirs { margin: 0; padding-left: 18px; color: var(--faint); font-size: var(--fs-sm); }
-  .acq-form .edit-actions { flex-wrap: wrap; }
-  .acq-form .acq-form-group { display: grid; gap: var(--gap); margin: 0; padding: 0; border: 0; min-width: 0; }
-  .acq-form .acq-form-group legend { padding: 0; font-weight: 600; }
-  .acq-form .acq-form-group > .field-hint { margin: 0; }
+  /* The indexer and download client forms, and the client queue: centred panels --modal-w-form wide. The fields
+     are laid out by ModalForm.css. */
+  .acq-form-modal { --modal-w: var(--modal-w-form); }
+  .acq-form-modal .drawer-foot { flex-wrap: wrap; }
+  /* The client form is wider: two steps, the engines beside the chosen one, then its sections beside the one shown. */
+  .acq-client-modal { --modal-w: var(--modal-w-form-nav); }
+  /* A fixed height: a new step, kind, engine or tab never resizes the dialog; the body scrolls when it needs more.
+     A phone shows it full screen already. */
+  @media (min-width: 521px) {
+    .drawer-modal.acq-client-modal { height: min(var(--modal-h-form-nav), calc(100vh - 2 * var(--drawer-inset))); }
+  }
+  /* The steps slide sideways; the body never scrolls that way. */
+  .acq-client-modal .drawer-body { overflow-x: hidden; }
+  /* Let the picker fill the space between the header and footer. The panes scroll inside it. */
+  .acq-client-modal .drawer-body:has(.acq-pick) { overflow: clip; }
+  .acq-client-modal .drawer-body:has(.acq-pick),
+  .acq-client-modal .mform:has(.acq-pick),
+  .acq-step:has(.acq-pick) {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .acq-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* The step that comes in slides from the side it is on: the settings from the right, the engines from the left. */
+  .acq-step { container-type: inline-size; }
+  .acq-step[data-moved="forward"] { animation: acq-step-forward var(--dur-slow) var(--ease-out); }
+  .acq-step[data-moved="back"] { animation: acq-step-back var(--dur-slow) var(--ease-out); }
+  @media (prefers-reduced-motion: reduce) {
+    .acq-step[data-moved] { animation-name: acq-step-fade; animation-duration: var(--dur-base); }
+  }
+
+  /* The app mark sits in a square tile. */
+  .acq-logo { --logo-size: 28px; display: grid; flex: none; place-items: center; width: var(--logo-size); height: var(--logo-size); border-radius: var(--radius-item); background: var(--well); box-shadow: inset 0 0 0 1px var(--surface-line); color: var(--muted); }
+  .acq-logo[data-size="md"] { --logo-size: 40px; border-radius: var(--radius-nested); }
+  .acq-logo[data-size="lg"] { --logo-size: 72px; border-radius: var(--radius-nested); }
+  .acq-logo[data-native] { background: var(--glass-select); color: var(--text); box-shadow: inset 0 0 0 1px var(--glass-edge-hover); }
+  .acq-logo svg { width: 56%; height: 56%; }
+  .acq-logo img { display: block; width: 76%; height: 76%; object-fit: contain; }
+  .acq-native-mark {
+    width: 72%; height: 72%;
+    background: linear-gradient(160deg, var(--logo-1), var(--logo-2), var(--logo-3));
+    mask: no-repeat center / contain;
+  }
+  .acq-logo[data-native="engine"] .acq-native-mark { mask-image: url(../../../../design/branding/engines/kownip-engine.svg); }
+  .acq-logo[data-native="dav"] .acq-native-mark { mask-image: url(../../../../design/branding/engines/kownip-dav.svg); }
+  @media (forced-colors: active) {
+    .acq-native-mark { background: CanvasText; forced-color-adjust: none; }
+  }
+
+  /* Step one. The side: Kind, then the engines in two groups, as rows; the list scrolls when it is long. The body
+     tells what the chosen engine is and what it needs. On a phone the body is under the list. */
+  .acq-pick { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--space-lg); padding-top: 12px; }
+  .acq-pick-side { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; gap: var(--space-md); align-content: start; min-width: 0; }
+  .acq-pick-side > .kow-segmented { justify-self: start; }
+  .acq-pick-list { display: grid; gap: 2px; align-content: start; min-width: 0; max-height: min(224px, 30dvh); }
+  .acq-pick-list, .acq-pick-body { overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: thin; scrollbar-color: var(--control) transparent; }
+  .acq-pick-options { display: grid; gap: 2px; }
+  .acq-pick-group { padding: 12px 12px 6px; color: var(--faint); font-size: var(--fs-2xs); font-weight: 600; line-height: 16px; text-transform: uppercase; }
+  .acq-pick-options:first-of-type .acq-pick-group { padding-top: 4px; }
+  .acq-pick-row { position: relative; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 7px 12px 7px 8px; border-radius: var(--radius-item); color: var(--muted); font-size: var(--fs-md); font-weight: 500; line-height: 22px; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
+  .acq-pick-row:hover { background: var(--glass-row-hover); color: var(--text); }
+  .acq-pick-row:has(input:checked) { background: var(--glass-select); color: var(--text); box-shadow: inset 0 0 0 1px var(--glass-edge-hover); }
+  .acq-pick-row:has(input:focus-visible) { outline: 2px solid var(--text); outline-offset: -2px; }
+  .acq-pick-row input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+  .acq-pick-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .acq-pick-body { display: grid; gap: var(--space-lg); align-content: start; min-width: 0; min-height: 0; padding: var(--space-lg); border-radius: var(--radius-nested); background: var(--well); box-shadow: inset 0 0 0 1px var(--surface-line); }
+  .acq-pick-body:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+  .acq-pick-header { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-md); justify-self: start; min-width: 0; color: inherit; text-decoration: none; }
+  a.acq-pick-header:is(:hover, :focus-visible) h3 { text-decoration: underline; text-underline-offset: 3px; }
+  .acq-pick-title { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+  .acq-pick-title h3 { margin: 0; color: var(--text); font-size: var(--fs-title); font-weight: 600; line-height: 1.2; letter-spacing: -0.015em; }
+  .acq-pick-external { width: 16px; height: 16px; margin-inline-start: 6px; color: var(--muted); vertical-align: middle; }
+  /* The wordmark baseline is at y=45 in its 57-unit viewBox. */
+  .acq-pick-wordmark { display: inline-block; width: auto; height: 1.12em; margin-inline-end: 0.35em; vertical-align: -0.236em; }
+  .acq-pick-title > span { color: var(--muted); font-size: var(--fs-sm); line-height: 20px; }
+  .acq-pick-about { margin: 0; max-width: 56ch; color: var(--text); font-size: var(--fs-md); line-height: 24px; }
+  .acq-pick-features { display: grid; gap: var(--space-md); margin: 0; padding: 0; list-style: none; }
+  .acq-pick-features li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; }
+  .acq-pick-features svg { width: 20px; height: 20px; color: var(--muted); }
+  .acq-pick-features h4 { margin: 0 0 3px; color: var(--text); font-size: var(--fs-sm); line-height: 20px; }
+  .acq-pick-features p { margin: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 22px; }
+  .acq-pick-section { display: grid; gap: 8px; padding-top: var(--space-lg); border-top: 1px solid var(--surface-line); }
+  .acq-pick-section h4 { margin: 0; color: var(--text); font-size: var(--fs-sm); font-weight: 600; line-height: 20px; }
+  .acq-pick-section :is(ul, p) { margin: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 22px; }
+  .acq-pick-section ul { padding-left: 18px; }
+  .acq-pick-credits { justify-self: start; }
+  :is(.acq-pick-section a, .acq-pick-credits) { color: var(--text); font-size: var(--fs-sm); text-decoration: underline; text-decoration-color: var(--glass-edge); text-underline-offset: 3px; }
+  :is(.acq-pick-section a, .acq-pick-credits):is(:hover, :focus-visible) { text-decoration-color: var(--text); }
+  @container (min-width: 720px) {
+    .acq-pick { grid-template-columns: 224px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 0 40px; }
+    .acq-pick-list { max-height: none; }
+    .acq-pick-body { padding: 32px; }
+    .acq-pick-features { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  /* Step two, above the sections: the Engine heading and what an engine is, then a card with the chosen engine and
+     a gear that goes back to the engines. */
+  .acq-engine { display: grid; gap: 12px; min-width: 0; }
+  .acq-engine-text { display: grid; gap: 2px; }
+  .acq-engine-title { margin: 0; color: var(--text); font-size: var(--fs-lg); font-weight: 600; line-height: 26px; letter-spacing: -0.01em; }
+  .acq-engine-what { margin: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 20px; }
+  .acq-engine-card { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 10px 8px 10px 10px; border-radius: var(--radius-nested); background: var(--well); box-shadow: inset 0 0 0 1px var(--surface-line); }
+  .acq-engine-card-text { display: grid; flex: 1; min-width: 0; }
+  .acq-engine-name { overflow: hidden; color: var(--text); font-size: var(--fs-md); font-weight: 600; line-height: 22px; text-overflow: ellipsis; white-space: nowrap; }
+  .acq-engine-kind { color: var(--faint); font-size: var(--fs-xs); line-height: 18px; }
+  .acq-engine-change { display: grid; flex: none; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--radius-item); background: none; color: var(--muted); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
+  @media (pointer: coarse) {
+    .acq-engine-change { width: 48px; height: 48px; }
+  }
+  .acq-engine-change:hover { background: var(--glass-row-hover); color: var(--text); }
+  .acq-engine-change:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+  .acq-engine-change svg { width: 20px; height: 20px; transition: rotate var(--dur-slow) var(--ease-out); }
+  .acq-engine-change:hover svg { rotate: 45deg; }
+
+  /* The name reads as the heading of the settings. It starts as the engine's name. */
+  .acq-name { display: grid; gap: 6px; padding-top: 4px; }
+  .acq-name-input { width: 100%; min-width: 0; padding: 4px 0 10px; border: 0; border-bottom: 1px solid var(--surface-line); border-radius: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-title); font-weight: 600; letter-spacing: -0.015em; transition: border-color var(--dur-fast) var(--ease-soft); }
+  .acq-name-input::placeholder { color: var(--faint); opacity: 0.6; }
+  .acq-name-input:hover { border-bottom-color: var(--glass-edge-hover); }
+  .acq-name-input:focus-visible { outline: 0; border-bottom-color: var(--text); }
+  .acq-name-input[aria-invalid="true"] { border-bottom-color: var(--pill-negative-ink); }
 }
+
+@keyframes acq-step-forward { from { opacity: 0; translate: 32px 0; } }
+@keyframes acq-step-back { from { opacity: 0; translate: -32px 0; } }
+@keyframes acq-step-fade { from { opacity: 0; } }

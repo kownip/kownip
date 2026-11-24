@@ -247,9 +247,9 @@ test('the rail has no gear, and the Library item unfolds its tabs while you are 
 
 test.each([
   ['/requests', 'Requests', ['All', 'Settings']],
-  ['/releases', 'Releases', ['Settings', 'Profiles', 'Formats', 'Sizes']],
-  ['/download', 'Download', ['History', 'Blocklist', 'Settings', 'Indexers', 'Download clients']],
-])('the %s item unfolds its tabs and Settings while you are on it', async (path, name, tabs) => {
+  ['/releases', 'Releases', ['Profiles', 'Formats', 'Sizes']],
+  ['/download', 'Download', ['History', 'Blocklist', 'Indexers', 'Download Clients']],
+])('the %s item unfolds its pages (and Settings, when it has settings) while you are on it', async (path, name, tabs) => {
   renderAt(path)
   const subOf = () => screen.getByRole('link', { name }).closest('li')!.querySelector('.side-rail-sub') as HTMLElement
   await waitFor(() => expect(subOf()).not.toHaveAttribute('data-folded'))
@@ -259,26 +259,20 @@ test.each([
   expect(library).toHaveAttribute('data-folded')
 })
 
-test('Settings in the Download list is folded on the page and unfolds on the settings view', async () => {
-  renderAt('/download/history')
+test('Indexers and Download Clients are pages of Download, and an old settings link opens them', async () => {
+  renderAt('/download/settings/clients')
   const subOf = () => screen.getByRole('link', { name: 'Download' }).closest('li')!.querySelector('.side-rail-sub') as HTMLElement
   await waitFor(() => expect(subOf()).not.toHaveAttribute('data-folded'))
-  expect(within(subOf()).getByRole('link', { name: 'History' })).toHaveAttribute('aria-current', 'page')
-  expect(within(subOf()).queryByRole('link', { name: 'Queue' })).toBeNull()
-  // The destination opens the queue from here.
-  expect(screen.getByRole('link', { name: 'Download' }).getAttribute('href')).toMatch(/\/admin\/download$/)
-  const settings = within(subOf()).getByRole('link', { name: 'Settings' })
-  expect(settings).toHaveAttribute('aria-expanded', 'false')
-  expect(settings.getAttribute('href')).toMatch(/\/admin\/download\/settings\/indexers$/)
+  await waitFor(() => expect(within(subOf()).getByRole('link', { name: 'Download Clients' })).toHaveAttribute('aria-current', 'page'))
+  expect(within(subOf()).getByRole('link', { name: 'Download Clients' }).getAttribute('href')).toMatch(/\/admin\/download\/clients$/)
+  expect(within(subOf()).queryByRole('link', { name: 'Settings' })).toBeNull()
+  // The side rail lists the pages; the title row has no buttons for them.
+  expect(screen.queryByRole('button', { name: 'Indexers and clients' })).toBeNull()
   cleanup()
-  renderAt('/download/settings/clients')
-  await waitFor(() => expect(subOf()).not.toHaveAttribute('data-folded'))
-  const open = within(subOf()).getByRole('link', { name: 'Settings' })
-  expect(open).toHaveAttribute('aria-expanded', 'true')
-  // In the settings view, Settings goes back to the page, as the settings button in the title row does.
-  expect(open.getAttribute('href')).toMatch(/\/admin\/download$/)
-  expect(within(subOf()).getByRole('link', { name: 'Download clients' })).toHaveAttribute('aria-current', 'page')
-  expect(within(subOf()).getByRole('link', { name: 'History' })).not.toHaveAttribute('aria-current')
+  renderAt('/releases/settings/formats')
+  const releases = () => screen.getByRole('link', { name: 'Releases' }).closest('li')!.querySelector('.side-rail-sub') as HTMLElement
+  await waitFor(() => expect(within(releases()).getByRole('link', { name: 'Formats' })).toHaveAttribute('aria-current', 'page'))
+  expect(screen.queryByRole('button', { name: 'Rules' })).toBeNull()
 })
 
 test('Download in the side rail opens the queue from History or Blocklist', async () => {
@@ -315,8 +309,9 @@ test('choosing a tab in the side rail keeps the page tab strip, so its capsule s
   for (const [path, item, target] of [
     ['/download/history', 'Download', 'Blocklist'],
     ['/library/settings/defaults', 'Library', 'Naming'],
-    ['/releases/settings/profiles', 'Releases', 'Sizes'],
-    ['/download/settings/indexers', 'Download', 'Download clients'],
+    ['/releases/profiles', 'Releases', 'Sizes'],
+    ['/download/indexers', 'Download', 'Download Clients'],
+    ['/download/blocklist', 'Download', 'Indexers'],
   ] as const) {
     renderAt(path)
     const strip = await screen.findByRole('tablist', { name: /./ })
@@ -330,17 +325,26 @@ test('choosing a tab in the side rail keeps the page tab strip, so its capsule s
 
 test('at phone width a section with pages has a selector of its pages and a gear for its settings; picking a page goes there', async () => {
   phoneWidth()
-  renderAt('/download')
-  const gear = screen.getByRole('button', { name: 'Download settings' })
+  renderAt('/requests')
+  const gear = screen.getByRole('button', { name: 'Requests settings' })
   expect(gear).toHaveClass('section-gear')
-  const select = screen.getByRole('button', { name: 'Queue pages: Queue' })
+  const select = screen.getByRole('button', { name: 'Waiting pages: Waiting' })
   fireEvent.click(select)
   const menu = await screen.findByRole('menu')
-  expect(within(menu).getAllByRole('menuitemradio').map((i) => i.textContent)).toEqual(['Queue', 'History', 'Blocklist'])
-  fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'History' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Queue pages: History' })).toBeInTheDocument())
-  fireEvent.click(screen.getByRole('button', { name: 'Download settings' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Download settings' })).toHaveAttribute('aria-pressed', 'true'))
+  expect(within(menu).getAllByRole('menuitemradio').map((i) => i.textContent)).toEqual(['Waiting', 'All'])
+  fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'All' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Waiting pages: All' })).toBeInTheDocument())
+  fireEvent.click(screen.getByRole('button', { name: 'Requests settings' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Requests settings' })).toHaveAttribute('aria-pressed', 'true'))
+})
+
+test('at phone width Download lists every page in its selector and has no gear', async () => {
+  phoneWidth()
+  renderAt('/download')
+  expect(document.querySelector('.section-gear')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Queue pages: Queue' }))
+  const menu = await screen.findByRole('menu')
+  expect(within(menu).getAllByRole('menuitemradio').map((i) => i.textContent)).toEqual(['Queue', 'History', 'Blocklist', 'Indexers', 'Download Clients'])
 })
 
 test('at phone width a page without pages has no selector and no gear', () => {
@@ -369,12 +373,12 @@ test('at phone width the admin top bar has Downloads (no Lounge): a count, the q
 })
 
 test('the phone settings button uses the wide screen Settings icon and is the last control of the title row', () => {
-  renderAt('/download')
+  renderAt('/requests')
   const wide = screen.getByRole('button', { name: 'Settings' }).querySelector('svg')!.innerHTML
   cleanup()
   phoneWidth()
-  renderAt('/download')
-  const gear = screen.getByRole('button', { name: 'Download settings' })
+  renderAt('/requests')
+  const gear = screen.getByRole('button', { name: 'Requests settings' })
   expect(gear.querySelector('svg')!.innerHTML).toBe(wide)
   const row = gear.closest('.title-row')!
   const controls = [...row.querySelectorAll('button, a, [role="switch"]')]

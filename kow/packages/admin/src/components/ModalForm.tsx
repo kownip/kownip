@@ -1,0 +1,145 @@
+import { cloneElement, useId, useRef, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
+import { Collapse, FoldToggle, Switch } from '@kow/shared'
+import './ModalForm.css'
+
+/** The layout of a form in a centred dialog (Drawer variant="modal"): titled groups of fields, labels above the
+    fields, two columns where the group is wide enough. Put `className="mform"` on the form. A FormRow with
+    `stacked` fits in a group too. */
+
+/** A titled group of fields. `lead` is a short line under the title. With `fold`, the title is a button that
+    shows and hides the group (for settings most people leave alone). `columns` is the grid on a wide dialog. */
+export function FormGroup({ title, lead, error, fold, columns = 2, children }: {
+  title: string
+  lead?: ReactNode
+  /** A refusal for the group as a whole. */
+  error?: string
+  fold?: { open: boolean; onToggle: () => void }
+  columns?: 1 | 2 | 3
+  children: ReactNode
+}) {
+  const body = (
+    <div className="mform-body">
+      {lead && <p className="mform-lead">{lead}</p>}
+      <div className="mform-grid" style={{ '--mform-cols': columns } as CSSProperties}>{children}</div>
+      {error && <span className="mform-error" role="alert">{error}</span>}
+    </div>
+  )
+  if (!fold) {
+    return (
+      <fieldset className="mform-group">
+        <legend className="mform-title">{title}</legend>
+        {body}
+      </fieldset>
+    )
+  }
+  return (
+    <fieldset className="mform-group" data-folded={fold.open ? undefined : ''}>
+      <legend className="mform-title">
+        <FoldToggle open={fold.open} label={`${fold.open ? 'Hide' : 'Show'} ${title.toLowerCase()}`} onToggle={fold.onToggle}>{title}</FoldToggle>
+      </legend>
+      <Collapse open={fold.open}><div className="mform-fold">{body}</div></Collapse>
+    </fieldset>
+  )
+}
+
+/** One field: its label above, the control, then a hint and the refusal for it. The control gets the id, the
+    hint as its description, and `aria-invalid` while it has an error. `wide` spans every column. */
+export function Field({ label, hint, error, wide, children }: { label: string; hint?: ReactNode; error?: string; wide?: boolean; children: ReactElement<Record<string, unknown>> }) {
+  const id = useId()
+  const described = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(' ') || undefined
+  return (
+    <div className={wide ? 'mform-field mform-wide' : 'mform-field'}>
+      <label htmlFor={id}>{label}</label>
+      {cloneElement(children, { id, 'aria-describedby': described, 'aria-invalid': error ? true : undefined })}
+      {hint && <span id={`${id}-hint`} className="mform-hint">{hint}</span>}
+      {error && <span id={`${id}-error`} className="mform-error" role="alert">{error}</span>}
+    </div>
+  )
+}
+
+/** On/off settings as one inset list: each row is its label (and hint) with the switch at the right. Spans every column. */
+export function ToggleList({ children }: { children: ReactNode }) {
+  return <div className="mform-toggles mform-wide">{children}</div>
+}
+
+export function ToggleRow({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  return <div className="mform-toggle"><Switch label={label} hint={hint} checked={checked} onChange={onChange} /></div>
+}
+
+/** A short status line: a test result, a pause, a refusal with no field. In a dialog footer it takes a whole row
+    above the buttons. A negative notice is an alert; the others are status. */
+export function FormNotice({ tone, children }: { tone: 'positive' | 'negative' | 'warning'; children: ReactNode }) {
+  return <div className="mform-notice" data-tone={tone} role={tone === 'negative' ? 'alert' : 'status'}>{children}</div>
+}
+
+/** One section of a FormSections dialog. `invalid` marks its tab while a field in it has an error. */
+export interface FormSection { id: string; title: string; invalid?: boolean; content: ReactNode }
+
+/** A long dialog form split into sections, like the settings of an app: a list of the sections at the left (a row
+    of tabs on a phone) picks the one section the body shows. The body keeps the height of the tallest section, so
+    the dialog does not jump. The caller holds the current section, so it can open the section of an error.
+    `aside` goes above the list of sections, `head` above the body; on a phone they are, in turn, above the tabs. */
+export function FormSections({ label, sections, value, onChange, aside, head }: {
+  label: string
+  sections: FormSection[]
+  value: string
+  onChange: (id: string) => void
+  aside?: ReactNode
+  head?: ReactNode
+}) {
+  const frame = useRef<HTMLDivElement>(null)
+  // A section can go away (Connection, for an engine with no connection); then the first one shows.
+  const current = sections.some((s) => s.id === value) ? value : sections[0]?.id
+
+  // Focus goes to the tab, so it never stays in a section that is now hidden.
+  const choose = (id: string) => {
+    onChange(id)
+    const body = frame.current?.closest('.drawer-body')
+    if (body) body.scrollTop = 0
+    document.getElementById(`${id}-tab`)?.focus()
+  }
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const at = sections.findIndex((s) => s.id === current)
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key]
+    const next = step ? (at + step + sections.length) % sections.length : event.key === 'Home' ? 0 : event.key === 'End' ? sections.length - 1 : -1
+    if (next < 0) return
+    event.preventDefault()
+    choose(sections[next]!.id)
+  }
+
+  return (
+    <div ref={frame} className="mform-frame">
+      <div className="mform-layout">
+        <div className="mform-side">
+          {aside && <div className="mform-aside">{aside}</div>}
+          <div className="mform-nav" role="tablist" aria-label={label} aria-orientation="vertical">
+            {sections.map((section) => {
+              const selected = section.id === current
+              return (
+                <button key={section.id} type="button" role="tab" id={`${section.id}-tab`} aria-controls={section.id} aria-selected={selected}
+                  tabIndex={selected ? 0 : -1} data-invalid={section.invalid || undefined}
+                  aria-label={section.invalid ? `${section.title}, has an error` : undefined} onClick={() => choose(section.id)} onKeyDown={onKeyDown}>
+                  {section.title}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+        <div className="mform-main">
+          {head && <div className="mform-head">{head}</div>}
+          <div className="mform-panels">
+            {sections.map((section) => {
+              const selected = section.id === current
+              return (
+                <div key={section.id} role="tabpanel" id={section.id} aria-labelledby={`${section.id}-tab`} className="mform-panel"
+                  aria-hidden={selected ? undefined : true} inert={!selected}>
+                  {section.content}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

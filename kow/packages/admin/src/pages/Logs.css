@@ -1,5 +1,4 @@
 :where(html[data-app="admin"]) {
-.logs-lead { margin: -8px 0 14px; color: var(--muted); font-size: var(--fs-sm); }
 /* The Logs page's own content: the status panel, the find row, the message cell and the file list. The table,
    toolbar, pager, pills, banner and drawer sections come from components/ and ListPage.css. */
 .logs-page .logs-status { padding: 14px 22px; margin-bottom: 20px; }

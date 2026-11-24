@@ -21,9 +21,14 @@ interface DrawerProps {
   /** For "bottom": "content" (the default) is as tall as its content up to 85% of the window; "tall" opens to just under
       the top safe area, as an iOS sheet does, and its body scrolls. */
   size?: 'content' | 'tall'
+  /** A short line under the title that says what the panel is for (side and modal panels). It also describes the
+      dialog to a screen reader. */
+  description?: ReactNode
   /** Buttons pinned under the scrolling body (for example Cancel and Save). */
   footer?: ReactNode
-  /** Bottom sheet: a back arrow in place of the X on the left (a view inside the drawer goes back to the one before). */
+  /** A back arrow in place of the X (a view inside the drawer goes back to the one before). The bottom sheet shows it on
+      the left of its header; the side and modal panels show it before the title. Escape and the backdrop still call
+      `onClose`: a caller that shows a view passes an `onClose` that goes back. */
   back?: { label: string; onBack: () => void }
   /** Bottom sheet: the view's action at the right of the header (the Lounge room's Settings). */
   actions?: ReactNode
@@ -39,10 +44,12 @@ interface DrawerProps {
 /** A glass panel on the right, or with `variant="modal"` a wide one in the middle. It is a native modal dialog: the page
     behind is inert and focus stays inside. Escape and the backdrop close it; focus goes in on open and back to whatever
     opened it on close. */
-export function Drawer({ title, onClose, children, className, variant = 'side', size = 'content', footer, back, actions, head: headKind = 'row', enter = true, bodyRef }: DrawerProps) {
+export function Drawer({ title, onClose, children, className, variant = 'side', size = 'content', description, footer, back, actions, head: headKind = 'row', enter = true, bodyRef }: DrawerProps) {
   const panel = useRef<HTMLDivElement>(null)
   const press = useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const titleId = useId()
+  const descId = useId()
+  const sub = description && variant !== 'bottom' ? <p id={descId} className="drawer-sub">{description}</p> : null
   const root = useOverlayRoot()
   useSheetDrag(panel, onClose, variant === 'bottom')
   // The page behind a bottom sheet does not scroll while it is open (nested sheets count).
@@ -55,6 +62,7 @@ export function Drawer({ title, onClose, children, className, variant = 'side', 
     <ModalLayer
       className="drawer-layer"
       labelledBy={titleId}
+      describedBy={sub ? descId : undefined}
       onClose={onClose}
       initialFocus={() => panel.current?.querySelector<HTMLElement>('[data-autofocus]') ?? panel.current}
     >
@@ -75,7 +83,7 @@ export function Drawer({ title, onClose, children, className, variant = 'side', 
         {variant === 'bottom' && headKind === 'float' ? (
           <header ref={head} className="drawer-head--float">
             <button type="button" className="icon-btn drawer-close drawer-float-x" data-material="control" aria-label="Close" onClick={onClose}><CloseIcon /></button>
-            <h2 id={titleId} className="sr">{title}</h2>
+            <h1 id={titleId} className="sr">{title}</h1>
           </header>
         ) : variant === 'bottom' ? (
           <header ref={head} className="drawer-head drawer-head--sheet">
@@ -84,12 +92,17 @@ export function Drawer({ title, onClose, children, className, variant = 'side', 
                 ? <button type="button" className="icon-btn drawer-back" aria-label={back.label} onClick={back.onBack}><BackIcon /></button>
                 : <button type="button" className="icon-btn drawer-close" aria-label="Close" onClick={onClose}><CloseIcon /></button>}
             </span>
-            <h2 id={titleId}>{title}</h2>
+            <h1 id={titleId} className="drawer-title">{title}</h1>
             <span className="drawer-head-side drawer-head-end">{actions}</span>
+          </header>
+        ) : back ? (
+          <header ref={head} className="drawer-head drawer-head--back">
+            <button type="button" className="icon-btn drawer-back" aria-label={back.label} onClick={back.onBack}><BackIcon /></button>
+            <div className="drawer-heading"><h1 id={titleId} className="drawer-title">{title}</h1>{sub}</div>
           </header>
         ) : (
           <header ref={head} className="drawer-head">
-            <h2 id={titleId}>{title}</h2>
+            <div className="drawer-heading"><h1 id={titleId} className="drawer-title">{title}</h1>{sub}</div>
             <button type="button" className="icon-btn drawer-close" aria-label="Close" onClick={onClose}>
               <CloseIcon />
             </button>
