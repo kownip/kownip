@@ -381,7 +381,7 @@ or title row. `AuthCard` (`components/AuthCard.tsx`) draws them as a split scree
   (`--font-display`, `--fs-display`), one lead line, then the form (max 400px, centred text, fields aligned to the
   start). An optional `footer` sits at the bottom of the column: one quiet `.auth-link` button or a hint line.
 - Right, from 960px: `SigninArt`, a picture panel inset `--inset-art` from the window, `--radius-art`, sticky at full
-  height. It shows the forest photo (`assets/signin/forest.webp`, CC0, credit in that folder's README) or, with the
+  height. It shows the forest photo (`assets/signin/forest.webp`, CC BY 3.0, credit in that folder's README) or, with the
   Sign-in artwork setting on backdrops, 3 to 5 library backdrops in strips slanted 10 degrees off vertical, fading in
   one after another as they load. A backdrop that fails puts the forest back. Below 960px there is no panel.
 

@@ -224,7 +224,7 @@ afterEach(() => {
 test('a signed-out visit lands on the sign-in page', async () => {
   moss({ 'GET /api/v1/auth/me': () => json(401, { error: { code: 'unauthenticated', message: 'no session' } }) })
   renderAt('/')
-  expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: /^Sign in to/ })).toBeInTheDocument()
 })
 
 test.each(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])('%s starts keyboard navigation on a search page', async (key) => {
@@ -262,7 +262,7 @@ test('signing out returns to the sign-in page', async () => {
   renderAt('/')
   await openAccount()
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
-  await waitFor(() => expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument())
+  await waitFor(() => expect(screen.getByRole('heading', { name: /^Sign in to/ })).toBeInTheDocument())
 })
 
 

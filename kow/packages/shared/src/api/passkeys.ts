@@ -11,11 +11,15 @@ export type PasskeyCeremony = components['schemas']['PasskeyCeremony']
 type LoginResponse = components['schemas']['LoginResponse']
 export type ServerInfo = components['schemas']['ServerInfo']
 
+/** The sign-in methods the server offers. Undefined while moss has not answered. A reply with no `signin` (an older
+    moss) means password only. */
+const methodsOf = (info: ServerInfo | undefined) => (info ? (info.signin?.methods ?? ['password']) : undefined)
+
 /** Whether this server offers passkeys now. Undefined while moss has not answered. */
-export const passkeysOn = (info: ServerInfo | undefined) => info?.signin.methods.includes('passkey')
+export const passkeysOn = (info: ServerInfo | undefined) => methodsOf(info)?.includes('passkey')
 
 /** Whether this server takes passwords now. Undefined while moss has not answered. */
-export const passwordsOn = (info: ServerInfo | undefined) => info?.signin.methods.includes('password')
+export const passwordsOn = (info: ServerInfo | undefined) => methodsOf(info)?.includes('password')
 
 /** What the server says it offers. The answer is shared and cached. */
 export function useServerInfo() {

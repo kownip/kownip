@@ -59,7 +59,7 @@ test('loginError never says which part was wrong and reads Retry-After', () => {
 test('a signed-out visit to a page lands on the login page', async () => {
   moss({ 'GET /api/v1/auth/me': unauthenticated })
   renderAt('/admin/jobs')
-  expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: /^Sign in to/ })).toBeInTheDocument()
 })
 
 const schedulerRoutes = ['/admin/queue', '/admin/tasks/t1'] as const
@@ -74,7 +74,7 @@ function expectNoSchedulerRequests(fetchMock: ReturnType<typeof moss>) {
 test.each(schedulerRoutes)('signed-out visitors cannot load scheduler route %s', async path => {
   const fetchMock = moss({ 'GET /api/v1/auth/me': unauthenticated })
   renderAt(path)
-  expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: /^Sign in to/ })).toBeInTheDocument()
   expectNoSchedulerRequests(fetchMock)
 })
 
@@ -132,7 +132,7 @@ test('a signed-in viewer gets the admins-only screen and can sign out', async ()
   renderAt('/admin/dashboard')
   expect(await screen.findByRole('heading', { name: 'Admins only' })).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
-  expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: /^Sign in to/ })).toBeInTheDocument()
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/logout', expect.objectContaining({ method: 'POST' })))
 })
 
@@ -149,7 +149,7 @@ test('a session that ends mid-use drops back to the login page', async () => {
     'GET /api/v1/jobs': unauthenticated,
   })
   renderAt('/admin/jobs')
-  expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: /^Sign in to/ })).toBeInTheDocument()
 })
 
 const setupNeeded = () => json(200, { needs_setup: true })
@@ -167,7 +167,7 @@ test('a server with no accounts sends the login page to setup', async () => {
 test('setup is closed once an account exists', async () => {
   moss({ 'GET /api/v1/auth/me': unauthenticated, 'GET /api/v1/auth/setup': () => json(200, { needs_setup: false }) })
   renderAt('/admin/setup')
-  expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: /^Sign in to/ })).toBeInTheDocument()
 })
 
 test('setupProblem names the first broken rule', () => {

@@ -24,7 +24,8 @@ test.each([
   ['KOWNIP_SERVER_NAME', 'general'],
   ['KOWNIP_ACCOUNTS_COOKIE_SECURE', 'general'],
   ['KOWNIP_SERVER_PUBLIC_URL', 'signin'],
-  ['KOWNIP_ACCOUNTS_PASSKEYS', 'signin'],
+  ['KOWNIP_ACCOUNTS_SIGNIN_METHODS', 'signin'],
+  ['KOWNIP_SIGNIN_ARTWORK', 'signin'],
 ])('%s is shown under %s', (key, area) => {
   expect(areaOf({ key })).toBe(area)
 })
@@ -36,6 +37,8 @@ test('the current and old keys use the current label', () => {
   expect(settingLabel('KOWNIP_JOBS_WORKERS')).toBe('Background Workers')
   expect(settingLabel('KOWNIP_TRANSCODE_HWACCEL')).toBe('Hardware Encoder')
   expect(settingLabel('KOWNIP_METADATA_TMDB_RATE')).toBe('TMDB Requests per Second')
+  expect(settingLabel('KOWNIP_ACCOUNTS_SIGNIN_METHODS')).toBe('Sign-in Methods')
+  expect(settingLabel('KOWNIP_SIGNIN_ARTWORK')).toBe('Sign-in Artwork')
 })
 
 test('without a flag from moss, the basic keys are the same under either spelling', () => {
