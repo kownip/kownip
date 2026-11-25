@@ -9,13 +9,6 @@ const sharedBarrel = {
   message: 'Import from the @kow/shared barrel, not from a file under it.',
 }
 
-/** Files under `dir` must not import `banned`, by package name or by path. (This rule looks at import
-    declarations only, so a dynamic `import()` of a banned name is still allowed.) */
-const boundary = (dir, banned, message) => ({
-  files: [`${dir}/**/*.{ts,tsx}`],
-  rules: { 'no-restricted-imports': ['error', { patterns: [{ group: banned, message }, sharedBarrel] }] },
-})
-
 export default tseslint.config(
   { ignores: ['**/dist', 'packages/shared/src/api/schema.d.ts', 'e2e/.state', 'playwright-report'] },
   {
@@ -28,24 +21,30 @@ export default tseslint.config(
     ],
     languageOptions: { globals: globals.browser },
   },
-  // The package graph is the boundary: shared is reached through its barrel, and neither the app nor
-  // shared reaches into another workspace. The app reaches admin only through a dynamic import() (a
-  // static import would put the portal in the app's main bundle); admin never reaches the app.
-  boundary(
-    'apps/app',
-    ['@kow/admin', '@kow/admin/*', '**/packages/admin/**', '**/admin/src/**'],
-    'apps/app loads @kow/admin with a dynamic import(), so the admin code stays in its own chunk.',
-  ),
-  boundary(
-    'packages/admin',
-    ['@kow/app', '@kow/app/*', '**/apps/app/**', '**/app/src/**'],
-    'packages/admin must not import apps/app.',
-  ),
+  // shared is reached through its barrel, and shared never reaches an app.
+  // Viewer code reaches the admin folder only through the dynamic import() in adminChunk.ts: a static
+  // import would put the portal in the main bundle, so a viewer would download it.
+  {
+    files: ['apps/app/src/**/*.{ts,tsx}'],
+    ignores: ['apps/app/src/admin/**'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [
+          { group: ['**/admin', '**/admin/**', './admin', './admin/**', '@kow/admin', '@kow/admin/*'], message: 'Load the admin folder only through adminChunk.ts (dynamic import), so it stays in its own chunk.' },
+          sharedBarrel,
+        ],
+      }],
+    },
+  },
+  {
+    files: ['apps/app/src/admin/**/*.{ts,tsx}'],
+    rules: { 'no-restricted-imports': ['error', { patterns: [sharedBarrel] }] },
+  },
   {
     files: ['packages/shared/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': ['error', {
-        patterns: [{ group: ['@kow/app', '@kow/admin', '**/apps/**', '**/admin/src/**', '**/app/src/**'], message: 'shared must not depend on an app.' }],
+        patterns: [{ group: ['@kow/app', '@kow/admin', '**/apps/**', '**/app/src/**'], message: 'shared must not depend on an app.' }],
       }],
     },
   },

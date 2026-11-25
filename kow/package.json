@@ -15,7 +15,7 @@
     "lint": "eslint .",
     "test": "npm test --workspaces --if-present",
     "gen:api": "npm run gen:api -w @kow/shared",
-    "gen:docs": "npm run gen:docs -w @kow/admin",
+    "gen:docs": "npm run gen:docs -w @kow/app",
     "e2e": "playwright test"
   },
   "devDependencies": {

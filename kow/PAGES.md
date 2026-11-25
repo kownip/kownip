@@ -1,10 +1,10 @@
 # Building a page in KOW
 
-This is the recipe for admin pages (`packages/admin`). The client (`apps/app`) will get its own once its
+This is the recipe for admin pages (`apps/app/src/admin`). The client (`apps/app`) will get its own once its
 browse screens exist; it shares the tokens, materials and components in `@kow/shared`.
 
-The Libraries page is the reference, and Jobs (`packages/admin/src/pages/Jobs.tsx`) is the second page
-built the same way, so read both. Read `packages/admin/src/pages/Libraries.tsx` and
+The Libraries page is the reference, and Jobs (`apps/app/src/admin/pages/Jobs.tsx`) is the second page
+built the same way, so read both. Read `apps/app/src/admin/pages/Libraries.tsx` and
 `TOKENS.md` before starting a page. The rules below are what carried over from it.
 
 ## Shape of a page
@@ -25,7 +25,7 @@ built the same way, so read both. Read `packages/admin/src/pages/Libraries.tsx` 
 
 ## Form pages (Settings)
 
-`packages/admin/src/pages/Settings.tsx` is the reference for a page that edits values instead of listing rows. It
+`apps/app/src/admin/pages/Settings.tsx` is the reference for a page that edits values instead of listing rows. It
 is not a table page, so it has no toolbar: a title, one lead line, then `Tabs` (`components/Tabs`) drawn like the phone tab bar (a glass capsule with one lit capsule sliding under the chosen tab), one
 tab per area, kept in the `?area=` query so a reload keeps it. The open area is a label column (title and a short description, sticky on desktop) beside a `Surface` panel of
 rows; at 1100px and below the label stacks above the panel. A row is the name, moss's description, the
@@ -65,7 +65,7 @@ key and where the value comes from on the left, and the control on the right (un
 - **Refresh interval** is how often the lists and the dashboard ask moss again; it does not touch a
   running job's log, which keeps its own faster poll, or the settings list.
 - These preferences live in this browser only: `localStorage` under `kow.prefs`, handled by
-  `packages/admin/src/prefs.ts`; the Advanced switch is under `kow.settings.advanced`.
+  `apps/app/src/admin/prefs.ts`; the Advanced switch is under `kow.settings.advanced`.
 
 ### Time and schedule inputs
 
@@ -205,7 +205,7 @@ The release rules (Profiles, Formats, Sizes) follow Sonarr and Radarr:
 
 ## Apps
 
-`packages/admin/src/pages/Apps.tsx` (route `/apps`, next to Users) manages the apps that sign in through moss's OpenID Connect
+`apps/app/src/admin/pages/Apps.tsx` (route `/apps`, next to Users) manages the apps that sign in through moss's OpenID Connect
 provider. A list page: toolbar (add, then refresh, rotate signing key, table settings), `AppsTable`, and `AppDrawer` for
 add and edit.
 
@@ -244,7 +244,7 @@ Use `AppLink` and `libraryPath` from `router.tsx` for these links.
 
 ## Job pages
 
-`packages/admin/src/pages/JobPage.tsx` (route `/jobs/:id`) is the page for one job, replacing the old `JobDrawer`
+`apps/app/src/admin/pages/JobPage.tsx` (route `/jobs/:id`) is the page for one job, replacing the old `JobDrawer`
 side drawer. Opening a job from the Jobs page (a click on a row, Enter, or the row menu's "Open job")
 navigates here.
 
@@ -287,13 +287,13 @@ the mode.
 
 ## API docs
 
-`packages/admin/src/pages/ApiDocs.tsx` (route `/api-docs`) is a long reading page for the pinned moss
+`apps/app/src/admin/pages/ApiDocs.tsx` (route `/api-docs`) is a long reading page for the pinned moss
 contract: one scrolling column of sections with a sticky outline beside it. It is not a form or a
 table page, so it has no toolbar: a title, a short header band (spec title, version, servers, the
 pinned-contract note), then the reference itself.
 
-- Data comes from `packages/admin/src/api/openapi.json`, a JSON copy of `api/moss-openapi.yaml` written by
-  `npm run gen:docs` (`packages/admin/scripts/gen-openapi.mjs`, build-time `js-yaml` only). The page never
+- Data comes from `apps/app/src/admin/api/openapi.json`, a JSON copy of `api/moss-openapi.yaml` written by
+  `npm run gen:docs` (`apps/app/scripts/gen-openapi.mjs`, build-time `js-yaml` only). The page never
   hand-maintains an endpoint list; a changed spec only needs regenerating, and the JSON is committed
   like `schema.d.ts`. `resolveJsonModule` is on in `tsconfig.app.json` for that import.
 - The pure logic lives in `pages/apiDocsModel.ts` (collect, group, search, `$ref` resolution with
@@ -321,7 +321,7 @@ pinned-contract note), then the reference itself.
 
 ## Users
 
-`packages/admin/src/pages/Users.tsx` is a table page: title row, toolbar, `DataTable`. It answers one question,
+`apps/app/src/admin/pages/Users.tsx` is a table page: title row, toolbar, `DataTable`. It answers one question,
 who can sign in and what can they see, and states one finding in the toolbar's lead line: moss denies by
 default, so a new user sees nothing until given a role ("6 users · 2 admins · 1 sees nothing yet"). The same
 people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
@@ -342,7 +342,7 @@ people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
   Created leaves the card and stays in table settings.
 - **Not built yet:** the Roles tab (roles, member counts, the libraries each unlocks; `Tabs` with a `?tab=`
   query, as Settings does) and sign-in. Per-library access is edited from the Libraries drawer.
-- **Data:** real admin routes. `packages/admin/src/api/users.ts` joins the server's separate lists (users, roles, each
+- **Data:** real admin routes. `apps/app/src/admin/api/users.ts` joins the server's separate lists (users, roles, each
   user's roles, each library's access) into one `User` shape in a single shared `['directory']` query, so
   `useUsers` and `useRoles` never disagree. Create and update make a second call for roles. "Last seen" shows a
   dash until the server reports it (`MOSS-REQUESTS.md` item 15).
@@ -365,7 +365,7 @@ people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
 
 ## Issues
 
-`packages/admin/src/pages/Issues.tsx` (route `/issues`) lists the errors people sent to the admin. It is a
+`apps/app/src/admin/pages/Issues.tsx` (route `/issues`) lists the errors people sent to the admin. It is a
 table page: title row, toolbar (filter Open, Resolved, All; table settings), `DataTable`.
 
 - **Side rail:** Issues has a badge with the open count (`ShellItem.badge`), asked for every minute and on
@@ -378,7 +378,7 @@ table page: title row, toolbar (filter Open, Resolved, All; table settings), `Da
 
 ## Logs
 
-`packages/admin/src/pages/Logs.tsx` (route `/logs`) is the server log, as Sonarr and Radarr show theirs.
+`apps/app/src/admin/pages/Logs.tsx` (route `/logs`) is the server log, as Sonarr and Radarr show theirs.
 
 - A status panel: disk use of the cap, how long each kind of line is kept, the last clean-up, rows not
   stored. While debug logging is on, a banner says until when and has Stop.
@@ -417,7 +417,7 @@ autofill runs on the password form only. The behaviour contract (gate, `next`, 4
 
 ## Dashboard
 
-`packages/admin/src/pages/Dashboard.tsx` (route `/dashboard`) is the page for the server's state. It has no
+`apps/app/src/admin/pages/Dashboard.tsx` (route `/dashboard`) is the page for the server's state. It has no
 toolbar and no table: a title with the age of the data, one status band, then two columns. Its
 shape is read from `useDashboard` (`GET /api/v1/admin/dashboard`) only; every figure is moss's.
 

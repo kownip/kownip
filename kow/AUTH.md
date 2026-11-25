@@ -29,7 +29,7 @@ of the same moss endpoints; they share one implementation, `@kow/shared`, and on
 - Code, shared (`packages/shared/src`): `api/auth.tsx` (client and `AuthProvider`), `components/RequireAuth.tsx`
   (the gate; `admin` makes it admins only), `components/AuthCard.tsx`, `components/Login.tsx` (`home` is where a
   sign-in lands, `setupPath` is the first-run page, omitted where there is none) and `api/request.ts`
-  (`ApiError`, the unauthenticated hook). Admin only: `packages/admin/src/pages/Setup.tsx` and `AdminRoutes.tsx` (the admin gate).
+  (`ApiError`, the unauthenticated hook). Admin only: `apps/app/src/admin/pages/Setup.tsx` and `AdminRoutes.tsx` (the admin gate).
   The sign-in page and the route that mounts the portal are in `apps/app/src/App.tsx`.
 - Routes are hash routes under the app's path: `/app/#/login?next=...`, with the portal at `/app/#/admin/...`. `next`
   is the part after the `#`, so a signed-out visit to `#/admin/jobs/7` signs in and returns there.
@@ -49,7 +49,7 @@ when it does not apply (`#/admin/setup` sends a finished server to `#/login`).
 
 - The server enforces auth: every `/api/v1/*` route answers 401 `unauthenticated` without a session, and admin
   routes answer 403 `forbidden` to a non-admin.
-- Change password: the account menu opens `PasswordDrawer` (`packages/admin/src/components/PasswordDrawer.tsx`) for any signed-in
+- Change password: the account menu opens `PasswordDrawer` (`apps/app/src/admin/components/PasswordDrawer.tsx`) for any signed-in
   person. It posts `current_password` and `new_password` to `POST /api/v1/auth/password` after checking the new
   one (12 characters or more, matches the confirmation, differs from the current one). 401 `invalid_credentials`
   is a wrong current password and shows beside that field; wrong guesses count toward the same limit as sign-in
