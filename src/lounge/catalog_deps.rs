@@ -71,7 +71,8 @@ impl Deps for CatalogDeps {
     async fn next_item(&self, item_id: &str) -> Option<ItemFile> {
         let next = crate::playback::find_next_episode(&self.store, item_id)
             .await
-            .ok()??;
+            .ok()?
+            .next?;
         self.item_file(&next.id, None).await
     }
 

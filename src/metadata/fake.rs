@@ -340,6 +340,31 @@ impl Store for FakeStore {
         Ok(catalog::GuideStored::default())
     }
 
+    async fn ensure_guide_episodes(
+        &self,
+        _series_id: &str,
+        _seasons: &[catalog::GuideSeason],
+        _create: bool,
+    ) -> catalog::Result<Vec<catalog::GuideEpisodeRow>> {
+        Ok(Vec::new())
+    }
+
+    async fn drop_unlisted_episodes(
+        &self,
+        _series_id: &str,
+        _seasons: &[catalog::GuideSeason],
+    ) -> catalog::Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    async fn delete_guide_images(&self, _series_id: &str) -> catalog::Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    async fn delete_episodes_without_files(&self) -> catalog::Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
     async fn get_series(&self, id: &str) -> catalog::Result<Series> {
         self.with(|state| {
             if let Some(message) = state.fail_get.get(id) {
@@ -614,6 +639,9 @@ pub struct ScriptedProvider {
     pub fetches: Mutex<Vec<String>>,
     pub series_fetches: Mutex<Vec<String>>,
     pub season_fetches: Mutex<Vec<String>>,
+    /// Episode credits by (season, episode); `None` means the provider has
+    /// no per-episode credits, and an unlisted episode is not found.
+    pub episode_credits: Option<BTreeMap<(i64, i64), Vec<crate::catalog::Credit>>>,
 }
 
 impl ScriptedProvider {
@@ -706,6 +734,10 @@ impl super::Provider for ScriptedProvider {
 
 #[async_trait]
 impl SeriesProvider for ScriptedProvider {
+    fn as_episode_credits(&self) -> Option<&dyn super::EpisodeCreditsProvider> {
+        self.episode_credits.as_ref().map(|_| self as _)
+    }
+
     fn as_season_groups(&self) -> Option<&dyn super::SeasonGroupsProvider> {
         Some(self)
     }
@@ -754,6 +786,22 @@ impl SeriesProvider for ScriptedProvider {
         }
         self.seasons
             .get(&(external_id.to_string(), season_number))
+            .cloned()
+            .ok_or_else(|| Error::not_found("not found"))
+    }
+}
+
+#[async_trait]
+impl super::EpisodeCreditsProvider for ScriptedProvider {
+    async fn episode_credits(
+        &self,
+        _series_id: &str,
+        season: i64,
+        episode: i64,
+    ) -> Result<Vec<crate::catalog::Credit>> {
+        self.episode_credits
+            .as_ref()
+            .and_then(|credits| credits.get(&(season, episode)))
             .cloned()
             .ok_or_else(|| Error::not_found("not found"))
     }

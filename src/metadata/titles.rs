@@ -165,6 +165,41 @@ pub(super) async fn link_title(
 }
 
 impl Service {
+    /// Keeps the images of cached titles (no library holds them) under
+    /// `max_bytes`: deletes the least recently used titles first. 0 means no
+    /// cap. Returns how many titles it deleted.
+    pub async fn sweep_cache_size(&self, max_bytes: i64) -> Result<i64> {
+        let Some(stale) = self.store.stale() else {
+            return Ok(0);
+        };
+        if max_bytes <= 0 {
+            return Ok(0);
+        }
+        self.backfill_image_sizes().await?;
+        let mut titles = stale.cache_titles().await.map_err(Error::Catalog)?;
+        let mut total: i64 = titles.iter().map(|t| t.bytes).sum();
+        if total <= max_bytes {
+            return Ok(0);
+        }
+        titles.sort_by(|a, b| a.used_at.0.cmp(&b.used_at.0).then(a.id.cmp(&b.id)));
+        let mut drop = Vec::new();
+        for title in titles {
+            if total <= max_bytes {
+                break;
+            }
+            if title.bytes > 0 {
+                total -= title.bytes;
+                drop.push(title.id);
+            }
+        }
+        let swept = stale
+            .delete_title_metadata(&drop)
+            .await
+            .map_err(Error::Catalog)?;
+        self.remove_image_files(&swept.image_paths);
+        Ok(swept.deleted)
+    }
+
     /// Keeps `titles_metadata` within `max_age`: rows older than that are
     /// fetched again when a library item links to them, and deleted otherwise.
     pub async fn sweep_titles(

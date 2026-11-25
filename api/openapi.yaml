@@ -2144,6 +2144,74 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/series/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      operationId: deleteSeries
+      summary: Delete a series
+      description: |
+        Deletes the series in one transaction, with its seasons, episodes,
+        credits, external ids, images, watch progress, tags, removed file rows
+        and search entries. The downloaded images are removed after the commit.
+        The provider cache row of the title goes too, unless a library item of
+        another library or a request still holds it. Files on disk are never
+        touched.
+
+        Refused with 409 `title_has_files` while the series has a live file
+        (a file the last scan still found).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The series still has a live file (`title_has_files`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/movies/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      operationId: deleteMovie
+      summary: Delete a movie
+      description: |
+        Deletes the movie in one transaction with its
+        credits, external ids, images, watch progress, tags, removed file rows
+        and search entries. The downloaded images are removed after the commit.
+        The provider cache row of the title goes too, unless a library item of
+        another library or a request still holds it. Files on disk are never
+        touched.
+
+        Refused with 409 `title_has_files` while the movie has a live file
+        (a file the last scan still found).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The movie still has a live file (`title_has_files`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/images/usage:
     get:
       operationId: getImageUsage
@@ -4165,9 +4233,9 @@ paths:
         it is the first unwatched episode of the series, so an episode skipped
         earlier is not lost. With nothing watched it is the first episode. The
         key is absent when every episode is watched or the series has no
-        episodes. "Watched" is the stored flag, set by the watched threshold
-        (`items/{id}/progress`) or explicitly. An episode without a playable
-        file still counts here; check `playable` on the episode list.
+        episodes. Only an episode with a file is picked; the episodes without a
+        file that were passed over are in `skipped`. "Watched" is the stored flag, set by the watched threshold
+        (`items/{id}/progress`) or explicitly.
 
         A series in a library the user may not see answers 404 `not_found`, as
         for a missing series.
@@ -7805,6 +7873,13 @@ components:
         next_episode_id:
           type: string
           description: The episode to watch next. Absent when there is none (see the operation).
+        skipped:
+          type: array
+          description: |
+            Episodes without a file that lie before `next_episode_id`. When
+            `next_episode_id` is absent it holds the first episode without a
+            file after the last watched one, if any.
+          items: { $ref: "#/components/schemas/SkippedEpisode" }
     LoungeCreate:
       type: object
       additionalProperties: false
@@ -8176,6 +8251,7 @@ components:
         - `role_name_taken` (409): Another role has that name.
         - `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.
         - `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.
+        - `title_has_files` (409): The title still has a file; delete or remove the files first.
         - `too_many_secrets` (409): The client keeps the most secrets allowed.
         - `username_taken` (409): Another user has that username.
         - `user_in_room` (409): The user is already in a Lounge Room.
@@ -8310,6 +8386,7 @@ components:
         - role_name_taken
         - role_restricts_client
         - reauthentication_required
+        - title_has_files
         - too_many_secrets
         - username_taken
         - user_in_room
@@ -9849,6 +9926,8 @@ components:
         overview: { type: string }
         air_date: { type: string }
         poster_url: { type: string }
+        episode_count: { type: integer, description: Episodes of the season, with or without a file. }
+        available_count: { type: integer, description: Episodes of the season with a file. }
         added_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     Series:
@@ -9932,7 +10011,7 @@ components:
       type: object
       required: [series_id, season_number, number, title, availability, playable, files]
       properties:
-        id: { type: string, description: Absent unless the library holds the episode. }
+        id: { type: string, description: Absent unless the library holds the episode (a row exists, with or without a file). }
         season_id: { type: string }
         series_id: { type: string }
         season_number: { type: integer }
@@ -9946,8 +10025,8 @@ components:
           type: string
           enum: [available, missing, unaired]
           description: >
-            `available` has a file; `missing` has aired (or is owned without a
-            file) and has none; `unaired` is listed with a future or unknown date.
+            `available` has a file; `missing` has aired and has none; `unaired`
+            has none and has a future or unknown air date.
         match_status: { type: string }
         thumb_url: { type: string }
         still_url:
@@ -9960,7 +10039,7 @@ components:
         files:
           type: array
           items: { $ref: "#/components/schemas/VideoFile" }
-        added_at: { type: string, format: date-time }
+        added_at: { type: string, format: date-time, description: Absent while the episode has no file. }
     Episode:
       type: object
       required:
@@ -10000,7 +10079,10 @@ components:
             The full-size still, for the episode details. The same as
             `thumb_url` when moss has no full-size still. Omitted when there is
             no still.
-        added_at: { type: string, format: date-time }
+        added_at:
+          type: [string, "null"]
+          format: date-time
+          description: Null while the episode has no file.
         metadata_updated_at:
           type: string
           format: date-time
@@ -10134,6 +10216,21 @@ components:
         season_number: { type: integer }
         number: { type: integer }
         title: { type: string }
+        skipped:
+          type: array
+          description: |
+            Episodes without a file that lie between the episode just played and
+            this one, in watch order. Empty when this episode follows directly.
+          items: { $ref: "#/components/schemas/SkippedEpisode" }
+    SkippedEpisode:
+      type: object
+      description: An episode that the library lists but has no file for.
+      required: [id, season_number, number, title]
+      properties:
+        id: { type: string }
+        season_number: { type: integer }
+        number: { type: integer }
+        title: { type: string }
     PlaybackResponse:
       type: object
       required:
@@ -10213,6 +10310,13 @@ components:
           format: int64
         next_episode:
           $ref: "#/components/schemas/NextEpisode"
+        next_missing:
+          description: |
+            Set only when `next_episode` is null: the first episode after this
+            one that has no file. Null when no later episode exists.
+          oneOf:
+            - $ref: "#/components/schemas/SkippedEpisode"
+            - type: "null"
     ServerInfo:
       type: object
       required: [name, version, spec_version, signin, oidc_provider]
@@ -10344,8 +10448,15 @@ components:
         duration_ms: { type: integer, format: int64 }
         updated_at: { type: string, format: date-time }
         next_episode:
-          description: Null for movies and for the last episode.
+          description: Null for movies and when no later episode has a file.
           $ref: "#/components/schemas/NextEpisode"
+        next_missing:
+          description: |
+            Set only when `next_episode` is null for an episode: the first
+            episode after this one that has no file. Null otherwise.
+          oneOf:
+            - $ref: "#/components/schemas/SkippedEpisode"
+            - type: "null"
     MetricsHistory:
       description: |
         Body of `getMetricsHistory`. `samples` is evenly spaced, oldest first,

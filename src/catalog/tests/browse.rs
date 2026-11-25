@@ -2320,6 +2320,172 @@ async fn series_episodes_merge_the_guide() {
 }
 
 #[tokio::test]
+async fn episode_rows_without_a_file_are_listed_but_not_counted() {
+    let env = env().await;
+    let library = shows(&env.store).await;
+    let series = super::series(&env.store, &library, "Dark", 0).await;
+    let season = super::season(&env.store, &series, 1).await;
+    let owned = super::episode(&env.store, &season, 1, "Owned").await;
+    file_of(
+        &env.store,
+        OWNER_EPISODE,
+        &owned.id,
+        &library,
+        "dark-s01e01.mkv",
+        true,
+    )
+    .await;
+    let mut aired = super::episode(&env.store, &season, 2, "Aired").await;
+    aired.air_date = "2017-12-08".to_string();
+    aired.match_status = "matched".to_string();
+    env.store.save_episode(&mut aired).await.expect("aired");
+    let mut future = super::episode(&env.store, &season, 3, "Future").await;
+    future.air_date = "2999-01-01".to_string();
+    future.match_status = "matched".to_string();
+    env.store.save_episode(&mut future).await.expect("future");
+    // A season that holds only rows without a file.
+    let empty_season = super::season(&env.store, &series, 2).await;
+    let mut lone = super::episode(&env.store, &empty_season, 1, "Lone").await;
+    lone.air_date = "2018-01-01".to_string();
+    env.store.save_episode(&mut lone).await.expect("lone");
+
+    let reply = env
+        .get(&format!("/api/v1/series/{}/episodes", series.id))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let body = reply.json();
+    let items = body["items"].as_array().expect("items");
+    let view: Vec<(&str, &str)> = items
+        .iter()
+        .map(|i| {
+            (
+                i["title"].as_str().unwrap(),
+                i["availability"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        view,
+        [
+            ("Owned", "available"),
+            ("Aired", "missing"),
+            ("Future", "unaired"),
+            ("Lone", "missing"),
+        ]
+    );
+    assert_eq!(items[1]["id"], aired.id, "a row without a file has an id");
+    assert_eq!(items[1]["season_id"], season.id);
+    assert_eq!(items[1]["playable"], false);
+    assert!(items[0]["added_at"].is_string());
+    assert!(items[1].get("added_at").is_none(), "no file, no added_at");
+    let seasons = body["seasons"].as_array().expect("seasons");
+    assert_eq!(
+        (
+            seasons[0]["episode_count"].as_i64(),
+            seasons[0]["available_count"].as_i64()
+        ),
+        (Some(3), Some(1))
+    );
+    assert_eq!(
+        (
+            seasons[1]["episode_count"].as_i64(),
+            seasons[1]["available_count"].as_i64()
+        ),
+        (Some(1), Some(0))
+    );
+
+    // The series detail carries the same counts per season.
+    let detail = env.get(&format!("/api/v1/series/{}", series.id)).await;
+    let detail = detail.json();
+    let counts: Vec<(i64, i64)> = detail["seasons"]
+        .as_array()
+        .expect("seasons")
+        .iter()
+        .map(|s| {
+            (
+                s["episode_count"].as_i64().unwrap(),
+                s["available_count"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(counts, [(3, 1), (1, 0)]);
+
+    // The episode detail has a null added_at until a file arrives.
+    let reply = env.get(&format!("/api/v1/episodes/{}", aired.id)).await;
+    assert_eq!(reply.status, 200);
+    assert!(reply.json()["added_at"].is_null());
+    let reply = env.get(&format!("/api/v1/episodes/{}", owned.id)).await;
+    assert!(reply.json()["added_at"].is_string());
+
+    // Library counts: only episodes (and seasons, series) with a file.
+    let counts = env
+        .store
+        .library_counts_for(&library.id)
+        .await
+        .expect("counts");
+    assert_eq!((counts.series, counts.seasons, counts.episodes), (1, 1, 1));
+
+    // The guide-url image route serves the episode row's own still first.
+    env.write_file(&format!("images/{}/thumb.jpg", aired.id), b"own");
+    insert_image(
+        &env.db,
+        OWNER_EPISODE,
+        &aired.id,
+        IMAGE_THUMB,
+        &format!("images/{}/thumb.jpg", aired.id),
+    )
+    .await;
+    let got = env
+        .get(&format!("/images/series/{}/episodes/1/2/thumb", series.id))
+        .await;
+    assert_eq!((got.status, got.body.as_slice()), (200, b"own".as_slice()));
+}
+
+#[tokio::test]
+async fn title_links_leave_out_episodes_without_a_file() {
+    let env = env().await;
+    let library = shows(&env.store).await;
+    let series = super::series(&env.store, &library, "Dark", 0).await;
+    let season = super::season(&env.store, &series, 1).await;
+    let with_file = super::episode(&env.store, &season, 1, "One").await;
+    let without = super::episode(&env.store, &season, 2, "Two").await;
+    file_of(
+        &env.store,
+        OWNER_EPISODE,
+        &with_file.id,
+        &library,
+        "dark-s01e01.mkv",
+        true,
+    )
+    .await;
+    for (number, episode) in [(1, &with_file), (2, &without)] {
+        let mut title = TitleMetadata {
+            kind: TITLE_EPISODE.to_string(),
+            provider: "tmdb".to_string(),
+            provider_id: format!("ep-{number}"),
+            title: format!("Episode {number}"),
+            ..TitleMetadata::default()
+        };
+        env.store
+            .upsert_title_metadata(&mut title)
+            .await
+            .expect("title");
+        env.store
+            .link_metadata(OWNER_EPISODE, &episode.id, &title.id)
+            .await
+            .expect("link");
+        let links = env.store.title_links(&title.id).await.expect("links");
+        let ids: Vec<&str> = links.iter().map(|l| l.owner_id.as_str()).collect();
+        let want: Vec<&str> = if number == 1 {
+            vec![&with_file.id]
+        } else {
+            vec![]
+        };
+        assert_eq!(ids, want, "links of episode {number}");
+    }
+}
+
+#[tokio::test]
 async fn episode_detail() {
     let env = env().await;
     let library = shows(&env.store).await;

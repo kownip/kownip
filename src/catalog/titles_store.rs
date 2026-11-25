@@ -305,7 +305,8 @@ impl Store {
                 "SELECT 'movie' AS kind, id, library_id FROM movies WHERE metadata_id = ? \
                  UNION ALL SELECT 'series', id, library_id FROM series WHERE metadata_id = ? \
                  UNION ALL SELECT 'episode', e.id, s.library_id FROM episodes e \
-                 JOIN series s ON s.id = e.series_id WHERE e.metadata_id = ?",
+                 JOIN series s ON s.id = e.series_id \
+                 WHERE e.metadata_id = ? AND e.has_file",
             ))
             .bind(id)
             .bind(id)
@@ -511,6 +512,62 @@ impl Store {
         Ok((linked, unlinked))
     }
 
+    /// The cached titles no library holds and no request wants, with the
+    /// bytes of their stored guide images and when each was last used (the
+    /// later of its fetch and the last view of one of its images).
+    pub async fn cache_titles(&self) -> Result<Vec<CachedTitle>> {
+        let free = "t.kind IN (?, ?) AND t.parent_id IS NULL AND t.wanted = ? \
+             AND NOT EXISTS (SELECT 1 FROM movies m WHERE m.metadata_id = t.id) \
+             AND NOT EXISTS (SELECT 1 FROM series r WHERE r.metadata_id = t.id)";
+        let rows = self
+            .db
+            .query(&self.q(&format!(
+                "SELECT t.id, t.fetched_at FROM titles_metadata t WHERE {free} ORDER BY t.id"
+            )))
+            .bind(TITLE_MOVIE)
+            .bind(TITLE_SERIES)
+            .bind(false)
+            .fetch_all(&self.db)
+            .await?;
+        let mut titles = std::collections::BTreeMap::new();
+        for row in &rows {
+            let id: String = row.get("id")?;
+            titles.insert(
+                id.clone(),
+                CachedTitle {
+                    id,
+                    bytes: 0,
+                    used_at: Timestamp(row.get("fetched_at")?),
+                },
+            );
+        }
+        let rows = self
+            .db
+            .query(&self.q(&format!(
+                "SELECT g.parent_id AS title_id, i.size_bytes, i.last_viewed_at \
+                 FROM images i JOIN titles_metadata g ON g.id = i.owner_id \
+                 WHERE i.owner_kind = ? AND g.parent_id IN \
+                 (SELECT t.id FROM titles_metadata t WHERE {free})"
+            )))
+            .bind(OWNER_METADATA)
+            .bind(TITLE_MOVIE)
+            .bind(TITLE_SERIES)
+            .bind(false)
+            .fetch_all(&self.db)
+            .await?;
+        for row in &rows {
+            let id: String = row.get("title_id")?;
+            let Some(title) = titles.get_mut(&id) else {
+                continue;
+            };
+            title.bytes += row.get::<Option<i64>>("size_bytes")?.unwrap_or(0);
+            if let Some(viewed) = row.get::<Option<i64>>("last_viewed_at")? {
+                title.used_at = Timestamp(title.used_at.0.max(viewed));
+            }
+        }
+        Ok(titles.into_values().collect())
+    }
+
     /// Marks a title as wanted (or not): a request holds it even when no
     /// library does, so the sweep keeps it.
     pub async fn set_title_wanted(&self, id: &str, wanted: bool) -> Result<()> {
@@ -595,6 +652,17 @@ impl Store {
         }
         Ok(out)
     }
+}
+
+/// A cached title and what it costs, for the cache size cap.
+#[derive(Debug, Clone)]
+pub struct CachedTitle {
+    /// The `titles_metadata` id.
+    pub id: String,
+    /// Bytes of the stored images of its guide rows.
+    pub bytes: i64,
+    /// When it was last fetched or one of its images was last viewed.
+    pub used_at: Timestamp,
 }
 
 /// What [`Store::delete_title_metadata`] removed.

@@ -869,5 +869,13 @@ fn still_settings_defaults_and_environment() {
     assert_eq!(cfg.metadata_stills_max_size, 4);
     assert_eq!(cfg.metadata_stills_max_age, Duration::parse("24h").unwrap());
     assert!(load(&[("KOWNIP_METADATA_STILLS", "bogus")]).is_err());
+    assert_eq!(defaults.metadata_episodes_without_files, "keep");
+    let cfg = load(&[("KOWNIP_METADATA_EPISODES_WITHOUT_FILES", "off")]).unwrap();
+    assert_eq!(cfg.metadata_episodes_without_files, "off");
+    assert!(load(&[("KOWNIP_METADATA_EPISODES_WITHOUT_FILES", "bogus")]).is_err());
     assert!(load(&[("KOWNIP_METADATA_STILLS_MAX_SIZE", "-1")]).is_err());
+    assert_eq!(defaults.title_metadata_max_size, 0);
+    let cfg = load(&[("KOWNIP_SEARCH_METADATA_MAX_SIZE", "5")]).unwrap();
+    assert_eq!(cfg.title_metadata_max_size, 5);
+    assert!(load(&[("KOWNIP_SEARCH_METADATA_MAX_SIZE", "-1")]).is_err());
 }

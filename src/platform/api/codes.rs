@@ -162,6 +162,7 @@ codes! {
     RoleNameTaken = "role_name_taken", CONFLICT, "Another role has that name.";
     RoleRestrictsClient = "role_restricts_client", CONFLICT, "The role is the last one an app lets sign in; remove it from the app first.";
     ReauthenticationRequired = "reauthentication_required", CONFLICT, "The app asked the user to sign in again; sign in and retry.";
+    TitleHasFiles = "title_has_files", CONFLICT, "The title still has a file; delete or remove the files first.";
     TooManySecrets = "too_many_secrets", CONFLICT, "The client keeps the most secrets allowed.";
     UsernameTaken = "username_taken", CONFLICT, "Another user has that username.";
     UserInRoom = "user_in_room", CONFLICT, "The user is already in a Lounge Room.";

@@ -525,6 +525,8 @@ async fn routes() {
         "GET /api/v1/admin/issues/{id}",
         "PATCH /api/v1/admin/issues/{id}",
         "DELETE /api/v1/admin/issues/{id}",
+        "DELETE /api/v1/admin/series/{id}",
+        "DELETE /api/v1/admin/movies/{id}",
         "GET /api/v1/admin/naming",
         "PUT /api/v1/admin/naming",
         "POST /api/v1/admin/naming/test",

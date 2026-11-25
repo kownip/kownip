@@ -5,7 +5,7 @@ use async_trait::async_trait;
 
 use super::{KIND_EPISODE, KIND_MOVIE};
 use crate::catalog::{self, Store};
-use crate::playback::NextEpisode;
+use crate::playback::{NextLookup, SkippedEpisode};
 
 /// The item data continue-watching needs to render a card. For an episode it is
 /// the series title and year, because the card represents the show; the episode
@@ -37,11 +37,15 @@ pub trait Items: Send + Sync {
     /// The card data for an item.
     async fn summary(&self, kind: &str, id: &str) -> catalog::Result<Summary>;
     /// The episode that follows `episode_id`.
-    async fn next_episode(&self, episode_id: &str) -> catalog::Result<Option<NextEpisode>>;
+    async fn next_episode(&self, episode_id: &str) -> catalog::Result<NextLookup>;
     /// The ids of every episode of a series in watch order: seasons by number,
     /// then episodes by number. The bool is false when the series does not
     /// exist.
     async fn series_episodes(&self, series_id: &str) -> catalog::Result<(Vec<String>, bool)>;
+    /// The episodes of a series that have no file, in watch order.
+    async fn series_missing(&self, _series_id: &str) -> catalog::Result<Vec<SkippedEpisode>> {
+        Ok(Vec::new())
+    }
 }
 
 /// Adapts the catalog store to [`Items`].
@@ -110,7 +114,7 @@ impl Items for CatalogItems {
         }
     }
 
-    async fn next_episode(&self, episode_id: &str) -> catalog::Result<Option<NextEpisode>> {
+    async fn next_episode(&self, episode_id: &str) -> catalog::Result<NextLookup> {
         crate::playback::find_next_episode(&self.store, episode_id).await
     }
 
@@ -127,5 +131,22 @@ impl Items for CatalogItems {
             }
         }
         Ok((ids, true))
+    }
+
+    async fn series_missing(&self, series_id: &str) -> catalog::Result<Vec<SkippedEpisode>> {
+        let mut out = Vec::new();
+        for season in self.store.list_seasons(series_id).await? {
+            for episode in self.store.list_episodes(&season.id).await? {
+                if !episode.has_file {
+                    out.push(SkippedEpisode {
+                        id: episode.id,
+                        season_number: season.number,
+                        number: episode.number,
+                        title: episode.title,
+                    });
+                }
+            }
+        }
+        Ok(out)
     }
 }

@@ -557,7 +557,15 @@ impl Handler {
                     &season_poster_url(&season.id),
                 )
                 .await?;
+            let episodes = self
+                .store
+                .list_episodes_on(&mut db, &season.id)
+                .await
+                .map_err(Failure::internal)?;
+            let available_count = episodes.iter().filter(|e| e.has_file).count() as i64;
             season_items.push(SeasonJson {
+                episode_count: episodes.len() as i64,
+                available_count,
                 cast,
                 crew,
                 id: season.id,
@@ -761,10 +769,12 @@ impl Handler {
                         }
                         let file_items = files_by_episode.remove(&episode.id).unwrap_or_default();
                         let playable = file_items.iter().any(|f| f.playable);
-                        let has_files = !file_items.is_empty();
+                        let has_files = episode.has_file;
                         if has_files {
                             available += 1;
                         }
+                        let unaired =
+                            episode.air_date.is_empty() || episode.air_date.as_str() > today;
                         SeriesEpisodeItem {
                             id: Some(episode.id),
                             season_id: Some(episode.season_id),
@@ -776,13 +786,13 @@ impl Handler {
                             overview: episode.overview,
                             air_date: episode.air_date,
                             runtime_s: episode.runtime_s,
-                            availability: if has_files { "available" } else { "missing" },
+                            availability: availability(has_files, unaired),
                             match_status: Some(episode.match_status),
                             thumb_url: thumb,
                             still_url: still,
                             playable,
                             files: file_items,
-                            added_at: Some(episode.added_at),
+                            added_at: episode.has_file.then_some(episode.added_at),
                         }
                     }
                     None => {
@@ -811,7 +821,7 @@ impl Handler {
                             overview: planned.overview,
                             air_date: planned.air_date,
                             runtime_s: planned.runtime_s,
-                            availability: if unaired { "unaired" } else { "missing" },
+                            availability: availability(false, unaired),
                             match_status: None,
                             thumb_url,
                             still_url,
@@ -941,7 +951,7 @@ impl Handler {
             external_ids,
             thumb_url: thumb,
             still_url: still,
-            added_at: episode.added_at,
+            added_at: episode.has_file.then_some(episode.added_at),
             metadata_updated_at: episode.metadata_updated_at,
             files,
         };
@@ -1001,7 +1011,7 @@ impl Handler {
 
     /// GET `/images/series/{id}/episodes/{season}/{number}/thumb` (and
     /// `/still`): the small or full-size still of an episode the provider
-    /// lists, which the library may not hold.
+    /// lists. The episode row's image when it has one, else the guide row's.
     pub async fn serve_guide_image(
         &self,
         request: Request,
@@ -1017,6 +1027,21 @@ impl Handler {
         };
         self.guard_owner(None, user.as_ref(), OWNER_SERIES, &id, "image")
             .await?;
+        // An episode with a row of its own serves its own stills.
+        if let Ok(season_row) = self.store.find_season(&id, season).await {
+            if let Ok(episode) = self.store.find_episode(&season_row.id, number).await {
+                let own = self
+                    .store
+                    .list_images(OWNER_EPISODE, &episode.id)
+                    .await
+                    .map_err(Failure::internal)?;
+                if !own.is_empty() {
+                    return self
+                        .serve_image_of(request, OWNER_EPISODE, &episode.id, image_kind)
+                        .await;
+                }
+            }
+        }
         let row = self
             .store
             .guide_episode_id(&id, season, number)
@@ -1607,6 +1632,10 @@ struct SeasonJson {
     poster_url: String,
     added_at: Timestamp,
     updated_at: Timestamp,
+    /// Episodes of the season, with or without a file.
+    episode_count: i64,
+    /// Episodes of the season with a file.
+    available_count: i64,
 }
 
 #[derive(Serialize)]
@@ -1722,10 +1751,22 @@ struct EpisodeJson {
     /// The full-size still; the thumb when there is none.
     #[serde(skip_serializing_if = "String::is_empty")]
     still_url: String,
-    added_at: Timestamp,
+    /// Null until the episode has a file.
+    added_at: Option<Timestamp>,
     #[serde(skip_serializing_if = "is_zero_timestamp")]
     metadata_updated_at: Timestamp,
     files: Vec<FileJson>,
+}
+
+/// The availability of an episode: a file, else aired or not yet aired.
+fn availability(has_file: bool, unaired: bool) -> &'static str {
+    if has_file {
+        "available"
+    } else if unaired {
+        "unaired"
+    } else {
+        "missing"
+    }
 }
 
 fn title_items(rows: &[TitleListing]) -> Vec<TitleItem> {

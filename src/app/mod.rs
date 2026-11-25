@@ -594,6 +594,7 @@ impl App {
             max_bytes: cfg.metadata_stills_max_size.saturating_mul(1_000_000_000),
             max_age: cfg.metadata_stills_max_age,
         }));
+        let keep_missing = Arc::new(Live::new(cfg.metadata_episodes_without_files != "off"));
         let service = match metadata::Service::new(
             Arc::clone(&store) as Arc<dyn metadata::Store>,
             providers,
@@ -605,6 +606,7 @@ impl App {
             Ok(service) => Arc::new(
                 service
                     .with_still_policy(Arc::clone(&still_policy))
+                    .with_keep_missing(Arc::clone(&keep_missing))
                     .with_routing(Arc::clone(&routing))
                     .with_guide_provider(
                         Arc::clone(&tvdb_client) as Arc<dyn metadata::GuideProvider>
@@ -859,10 +861,12 @@ impl App {
 
         // 27. the metadata max age and the title sweep.
         let metadata_max_age = Arc::new(AtomicI64::new(cfg.title_metadata_max_age.nanos()));
+        let metadata_max_size = Arc::new(AtomicI64::new(cfg.title_metadata_max_size));
         let sweep_token = CancellationToken::new();
         let sweep = start_title_sweep(
             Arc::clone(&service),
             Arc::clone(&metadata_max_age),
+            Arc::clone(&metadata_max_size),
             Arc::clone(&schedules),
             Arc::clone(&sweep_live),
             sweep_token.clone(),
@@ -913,7 +917,9 @@ impl App {
             search: Arc::clone(&search_index),
             policy: Arc::clone(&search_policy),
             still_policy: Arc::clone(&still_policy),
+            keep_missing: Arc::clone(&keep_missing),
             max_age: Arc::clone(&metadata_max_age),
+            max_size: Arc::clone(&metadata_max_size),
             tasks: Arc::clone(&task_live),
             thresholds: Arc::clone(&thresholds),
             defaults: Arc::clone(&playback_defaults),
@@ -1322,7 +1328,9 @@ struct SettingsApplier {
     search: Arc<search::Index>,
     policy: Arc<Live<OnlinePolicy>>,
     still_policy: Arc<Live<metadata::StillPolicy>>,
+    keep_missing: Arc<Live<bool>>,
     max_age: Arc<AtomicI64>,
+    max_size: Arc<AtomicI64>,
     tasks: Arc<tasksettings::TaskSettings>,
     thresholds: Arc<progress::Thresholds>,
     defaults: Arc<selection::DefaultsHolder>,
@@ -1502,6 +1510,18 @@ impl Applier for SettingsApplier {
                     }
                 });
             }
+            "KOWNIP_METADATA_EPISODES_WITHOUT_FILES" => {
+                let keep = value.text() != "off";
+                self.keep_missing.store(keep);
+                if !keep {
+                    let service = Arc::clone(&self.metadata_service);
+                    tokio::spawn(async move {
+                        if let Err(error) = service.clean_episodes_without_files().await {
+                            tracing::warn!(%error, "metadata: episode cleanup failed");
+                        }
+                    });
+                }
+            }
             "KOWNIP_SEARCH_ONLINE_FOR_USERS" | "KOWNIP_SEARCH_ONLINE_PER_MINUTE" => {
                 let mut policy = self.policy.load().as_ref().clone();
                 if key == "KOWNIP_SEARCH_ONLINE_FOR_USERS" {
@@ -1515,6 +1535,19 @@ impl Applier for SettingsApplier {
                 if let Ok(d) = Duration::parse(value.text()) {
                     self.max_age.store(d.nanos(), Ordering::Relaxed);
                 }
+            }
+            "KOWNIP_SEARCH_METADATA_MAX_SIZE" => {
+                let gigabytes = value.integer();
+                self.max_size.store(gigabytes, Ordering::Relaxed);
+                let service = Arc::clone(&self.metadata_service);
+                tokio::spawn(async move {
+                    if let Err(error) = service
+                        .sweep_cache_size(gigabytes.saturating_mul(1_000_000_000))
+                        .await
+                    {
+                        tracing::warn!(%error, "metadata: cache size cleanup failed");
+                    }
+                });
             }
             "KOWNIP_SEARCH_ALIAS_LANGUAGES" | "KOWNIP_SEARCH_ALIAS_COUNTRIES" => {
                 let (mut languages, mut countries) = self.search.alias_filter();
@@ -1677,6 +1710,7 @@ async fn fail_engine(
 fn start_title_sweep(
     service: Arc<metadata::Service>,
     max_age: Arc<AtomicI64>,
+    max_size: Arc<AtomicI64>,
     schedules: Arc<crate::admin::schedules::Registry>,
     schedule: Arc<crate::schedule::Live>,
     token: CancellationToken,
@@ -1708,6 +1742,13 @@ fn start_title_sweep(
             first = false;
             let age = Duration(max_age.load(Ordering::Relaxed));
             let swept = service.sweep_titles(age, &token).await;
+            let gigabytes = max_size.load(Ordering::Relaxed);
+            if let Err(error) = service
+                .sweep_cache_size(gigabytes.saturating_mul(1_000_000_000))
+                .await
+            {
+                tracing::warn!(%error, "metadata: cache size cleanup failed");
+            }
             if let Err(error) = service.clean_stills().await {
                 tracing::warn!(%error, "metadata: still cleanup failed");
             }

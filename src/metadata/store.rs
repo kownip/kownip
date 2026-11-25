@@ -102,6 +102,27 @@ pub trait Store: Send + Sync {
         external_id: &str,
         seasons: &[catalog::GuideSeason],
     ) -> catalog::Result<catalog::GuideStored>;
+    /// Finds (and with `create`, creates) the season and episode rows for
+    /// every episode the guide lists.
+    async fn ensure_guide_episodes(
+        &self,
+        series_id: &str,
+        seasons: &[catalog::GuideSeason],
+        create: bool,
+    ) -> catalog::Result<Vec<catalog::GuideEpisodeRow>>;
+    /// Deletes or unmatches the episodes the guide no longer lists; returns the
+    /// image files of the deleted rows.
+    async fn drop_unlisted_episodes(
+        &self,
+        series_id: &str,
+        seasons: &[catalog::GuideSeason],
+    ) -> catalog::Result<Vec<String>>;
+    /// Deletes the `metadata` images of a library series' guide rows; returns
+    /// their files.
+    async fn delete_guide_images(&self, series_id: &str) -> catalog::Result<Vec<String>>;
+    /// Deletes the episodes that have no file in matched series; returns the
+    /// image files of the deleted rows.
+    async fn delete_episodes_without_files(&self) -> catalog::Result<Vec<String>>;
     /// One series.
     async fn get_series(&self, id: &str) -> catalog::Result<Series>;
     /// Every series of the library, ordered by sort title.
@@ -185,6 +206,8 @@ pub trait StaleStore: Send + Sync {
         &self,
         ids: &[String],
     ) -> catalog::Result<catalog::titles_store::DeletedTitles>;
+    /// The cached titles no library holds, with their image bytes.
+    async fn cache_titles(&self) -> catalog::Result<Vec<catalog::titles_store::CachedTitle>>;
 }
 
 /// The libraries that existed when credits storage was installed.
@@ -318,6 +341,31 @@ impl Store for catalog::Store {
         catalog::Store::replace_series_guide(self, series_id, provider, external_id, seasons).await
     }
 
+    async fn ensure_guide_episodes(
+        &self,
+        series_id: &str,
+        seasons: &[catalog::GuideSeason],
+        create: bool,
+    ) -> catalog::Result<Vec<catalog::GuideEpisodeRow>> {
+        catalog::Store::ensure_guide_episodes(self, series_id, seasons, create).await
+    }
+
+    async fn drop_unlisted_episodes(
+        &self,
+        series_id: &str,
+        seasons: &[catalog::GuideSeason],
+    ) -> catalog::Result<Vec<String>> {
+        catalog::Store::drop_unlisted_episodes(self, series_id, seasons).await
+    }
+
+    async fn delete_guide_images(&self, series_id: &str) -> catalog::Result<Vec<String>> {
+        catalog::Store::delete_guide_images(self, series_id).await
+    }
+
+    async fn delete_episodes_without_files(&self) -> catalog::Result<Vec<String>> {
+        catalog::Store::delete_episodes_without_files(self).await
+    }
+
     async fn get_series(&self, id: &str) -> catalog::Result<Series> {
         catalog::Store::get_series(self, id).await
     }
@@ -422,6 +470,10 @@ impl StaleStore for catalog::Store {
         ids: &[String],
     ) -> catalog::Result<catalog::titles_store::DeletedTitles> {
         catalog::Store::delete_title_metadata(self, ids).await
+    }
+
+    async fn cache_titles(&self) -> catalog::Result<Vec<catalog::titles_store::CachedTitle>> {
+        catalog::Store::cache_titles(self).await
     }
 }
 

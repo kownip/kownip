@@ -35,7 +35,8 @@ const SERIES_SELECT_COLS: &str =
 const SEASON_COLS: &str = "id, series_id, number, title, overview, air_date, added_at, updated_at";
 
 const EPISODE_COLS: &str = "id, season_id, series_id, number, absolute_number, title, overview, \
-    air_date, runtime_s, match_status, locked_fields, metadata_updated_at, added_at, updated_at";
+    air_date, runtime_s, match_status, locked_fields, metadata_updated_at, added_at, updated_at, \
+    has_file";
 
 pub(crate) const FILE_COLS: &str =
     "id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, version, \
@@ -955,7 +956,7 @@ impl Store {
             episode.updated_at = episode.added_at;
             let insert = format!(
                 "INSERT INTO episodes ({EPISODE_COLS}) VALUES ({})",
-                placeholders(14)
+                placeholders(15)
             );
             tx.execute(
                 tx.query(&insert)
@@ -972,7 +973,8 @@ impl Store {
                     .bind(list_json(&episode.locked_fields))
                     .bind(ms_or_null(episode.metadata_updated_at))
                     .bind(episode.added_at.0)
-                    .bind(episode.updated_at.0),
+                    .bind(episode.updated_at.0)
+                    .bind(false),
             )
             .await?;
         } else {
@@ -1157,6 +1159,7 @@ impl Store {
     pub async fn save_video_file(&self, file: &mut VideoFile, tracks: &mut [Track]) -> Result<()> {
         let mut tx = self.db.begin().await?;
         let mut refs: Vec<IndexRef> = Vec::new();
+        let mut old_episode: Option<String> = None;
         if file.id.is_empty() {
             file.id = new_id();
             file.added_at = Timestamp(self.now());
@@ -1197,6 +1200,9 @@ impl Store {
             let old_id: String = previous.get("owner_id")?;
             if old_kind != file.owner_kind || old_id != file.owner_id {
                 refs.extend(file_owner_refs(&old_kind, &old_id));
+                if old_kind == OWNER_EPISODE {
+                    old_episode = Some(old_id.clone());
+                }
             }
             let n = tx
                 .execute(
@@ -1255,6 +1261,12 @@ impl Store {
                 .bind(str_or_null(&track.profile)),
             )
             .await?;
+        }
+        if let Some(old) = &old_episode {
+            sync_has_file(&mut tx, old).await?;
+        }
+        if file.owner_kind == OWNER_EPISODE {
+            sync_has_file(&mut tx, &file.owner_id).await?;
         }
         refs.extend(file_owner_refs(&file.owner_kind, &file.owner_id));
         self.reindex(&mut tx, &refs).await?;
@@ -1455,6 +1467,9 @@ impl Store {
             id: owner.get::<String>("owner_id")?,
             tree: false,
         }];
+        if refs[0].kind == OWNER_EPISODE {
+            sync_has_file(&mut tx, &refs[0].id).await?;
+        }
         self.reindex(&mut tx, &refs).await?;
         tx.commit().await?;
         Ok(())
@@ -2065,6 +2080,22 @@ fn scan_season(row: &db::Row) -> Result<Season> {
     })
 }
 
+/// Sets `episodes.has_file` of episode `id` from its live files. Every write
+/// that adds, moves, removes or restores an episode file calls it in the same
+/// transaction.
+pub(crate) async fn sync_has_file(tx: &mut Tx, id: &str) -> Result<()> {
+    tx.execute(
+        tx.query(
+            "UPDATE episodes SET has_file = EXISTS (SELECT 1 FROM video_files f \
+             WHERE f.owner_kind = 'episode' AND f.owner_id = episodes.id AND f.removed_at IS NULL) \
+             WHERE id = ?",
+        )
+        .bind(id.to_string()),
+    )
+    .await?;
+    Ok(())
+}
+
 fn scan_episode(row: &db::Row) -> Result<Episode> {
     Ok(Episode {
         id: row.get("id")?,
@@ -2079,6 +2110,7 @@ fn scan_episode(row: &db::Row) -> Result<Episode> {
         match_status: row.get("match_status")?,
         locked_fields: parse_list(row, "locked_fields")?,
         metadata_updated_at: Timestamp(row.get::<Option<i64>>("metadata_updated_at")?.unwrap_or(0)),
+        has_file: row.get("has_file")?,
         added_at: Timestamp(row.get("added_at")?),
         updated_at: Timestamp(row.get("updated_at")?),
     })
@@ -2312,11 +2344,13 @@ fn file_owner_refs(owner_kind: &str, owner_id: &str) -> Vec<IndexRef> {
 
 const LIBRARY_COUNTS_SQL: &str = "SELECT l.id, \
     (SELECT COUNT(*) FROM movies m WHERE m.library_id = l.id) AS movies, \
-    (SELECT COUNT(*) FROM series sr WHERE sr.library_id = l.id) AS series, \
+    (SELECT COUNT(*) FROM series sr WHERE sr.library_id = l.id \
+        AND EXISTS (SELECT 1 FROM episodes e WHERE e.series_id = sr.id AND e.has_file)) AS series, \
     (SELECT COUNT(*) FROM seasons se JOIN series sr ON sr.id = se.series_id \
-        WHERE sr.library_id = l.id) AS seasons, \
+        WHERE sr.library_id = l.id \
+        AND EXISTS (SELECT 1 FROM episodes e WHERE e.season_id = se.id AND e.has_file)) AS seasons, \
     (SELECT COUNT(*) FROM episodes e JOIN series sr ON sr.id = e.series_id \
-        WHERE sr.library_id = l.id) AS episodes, \
+        WHERE sr.library_id = l.id AND e.has_file) AS episodes, \
     (SELECT COUNT(*) FROM video_files f \
         WHERE f.library_id = l.id AND f.removed_at IS NULL) AS files, \
     (SELECT COUNT(*) FROM video_files f \

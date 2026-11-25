@@ -83,6 +83,16 @@ async fn lib_env(
     route!("GET /api/v1/libraries/{id}", get, Level::User);
     route!("PATCH /api/v1/libraries/{id}", patch, Level::Admin);
     route!("DELETE /api/v1/libraries/{id}", delete, Level::Admin);
+    route!(
+        "DELETE /api/v1/admin/series/{id}",
+        delete_series,
+        Level::Admin
+    );
+    route!(
+        "DELETE /api/v1/admin/movies/{id}",
+        delete_movie,
+        Level::Admin
+    );
     LibEnv {
         store,
         db,
@@ -570,7 +580,7 @@ async fn library_json_counts() {
     for (key, want) in [
         ("series", 1),
         ("seasons", 1),
-        ("episodes", 2),
+        ("episodes", 1),
         ("files", 1),
         ("unprobed", 1),
         ("unmatched", 1),
@@ -588,7 +598,7 @@ async fn library_json_counts() {
     let got = reply.json();
     assert_eq!(got["counts"]["series"], 1);
     assert_eq!(got["counts"]["seasons"], 1);
-    assert_eq!(got["counts"]["episodes"], 2);
+    assert_eq!(got["counts"]["episodes"], 1);
     assert_eq!(got["size_bytes"], 100);
     let _ = film.id;
 }
@@ -931,4 +941,49 @@ async fn create_library_with_a_cron_scan_schedule() {
             assert_eq!(reply.error_code(), code, "{schedule}");
         }
     }
+}
+
+#[tokio::test]
+async fn delete_title_routes() {
+    let env = lib_env(|handler, data_dir| handler.with_data_dir(&data_dir.to_string_lossy())).await;
+    let library = show_library(&env.store).await;
+    let ser = series(&env.store, &library, "Show", 2020).await;
+    let season = season(&env.store, &ser, 1).await;
+    let ep = episode(&env.store, &season, 1, "One").await;
+    let file = episode_file(&env.store, &library, &ep, "show-1.mkv").await;
+    let still = env.data_dir.join("images/still.jpg");
+    std::fs::create_dir_all(still.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&still, b"image").expect("write");
+    insert_image(
+        &env.db,
+        OWNER_EPISODE,
+        &ep.id,
+        IMAGE_STILL,
+        "images/still.jpg",
+    )
+    .await;
+
+    let path = format!("/api/v1/admin/series/{}", ser.id);
+    let reply = env.call(Method::DELETE, &path, None).await;
+    assert_eq!(reply.status, 409, "body = {}", reply.text());
+    assert!(reply.text().contains("title_has_files"), "{}", reply.text());
+    assert!(still.exists(), "a refused delete removed a file");
+
+    env.store
+        .mark_file_removed(&file.id, Timestamp(1_000))
+        .await
+        .expect("mark");
+    let reply = env.call(Method::DELETE, &path, None).await;
+    assert_eq!(reply.status, 204, "body = {}", reply.text());
+    assert!(!still.exists(), "the still file stayed");
+    let reply = env.call(Method::DELETE, &path, None).await;
+    assert_eq!(reply.status, 404, "body = {}", reply.text());
+
+    let films = library_named(&env.store, "Films", KIND_MOVIES).await;
+    let film = movie(&env.store, &films, "Film", 0).await;
+    let path = format!("/api/v1/admin/movies/{}", film.id);
+    let reply = env.call(Method::DELETE, &path, None).await;
+    assert_eq!(reply.status, 204, "body = {}", reply.text());
+    let reply = env.call(Method::DELETE, &path, None).await;
+    assert_eq!(reply.status, 404, "body = {}", reply.text());
 }
