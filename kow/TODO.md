@@ -58,12 +58,12 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 - [ ] **Finish and verify the scheduler admin pages**: job priorities, progress and
   controls, failed-task inspection and retry, queue and live logs, library
   unprobed/failed files, automatic metadata, per-title refresh, scheduler settings.
-  The pages exist (`packages/admin/src/pages/Queue.tsx`, `JobPage.tsx`,
+  The pages exist (`apps/app/src/admin/pages/Queue.tsx`, `JobPage.tsx`,
   `SchedulerPages.test.tsx`); review and integrate the work in the tree, do not
   restart it. Gate: `npm run build && npm test && npm run lint && npm run typecheck`
   green, and a browser check at desktop and 390px of the job, queue, task detail
   and library failure flows.
-- [ ] **Regenerate `packages/admin/src/api/openapi.json`** (`npm run gen:docs` in
+- [ ] **Regenerate `apps/app/src/admin/api/openapi.json`** (`npm run gen:docs` in
   admin). It says 0.34.0; the pin (`api/PIN.md`) is 0.35.0. Own commit. Gate:
   `info.version` equals the pin and `ApiDocs.test.tsx` passes.
 

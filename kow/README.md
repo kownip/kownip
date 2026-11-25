@@ -68,7 +68,7 @@ mutes its elements. It is off by default because it hides the audio warm-up beha
 ## Project layout
 
 - `apps/app/`: the web app, served at `/app/`; it mounts the admin portal at `/app/#/admin/`
-- `packages/admin/`: the admin portal, loaded by the app as a separate chunk
+- `apps/app/src/admin/`: the admin portal, loaded by the app as a separate chunk
 - `packages/shared/`: components, tokens, styles and sign-in shared by the app and the portal
 - `api/`: the pinned kownip OpenAPI spec
 - `design/`: approved prototypes

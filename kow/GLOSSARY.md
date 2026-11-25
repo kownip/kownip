@@ -47,7 +47,7 @@ area wraps it in its own shell that supplies the nav items. Use these names in c
 | **Shell** | The shared left-rail layout (`Shell`). Never used bare by a page: a page sits in one of the shells below. | decided |
 | **App shell** | The client's frame: Back to app, Search, then Browse with its libraries underneath. `apps/app/src/AppShell.tsx`. The library pages use it. | decided |
 | **Preferences shell** | The frame of the user's preferences: Back to app, Administration (admins only), then the preference sections. `apps/app/src/preferences/PreferencesShell.tsx`. | decided |
-| **Admin shell** | The admin portal's frame: Back to Preferences, then the admin nav groups. `packages/admin/src/components/AdminShell.tsx`. | decided |
+| **Admin shell** | The admin portal's frame: Back to Preferences, then the admin nav groups. `apps/app/src/admin/components/AdminShell.tsx`. | decided |
 
 Home, the title page and the search pages use none of these: they sit under the Home **top bar** (`TopBar`).
 

@@ -21,11 +21,11 @@ An npm workspace rooted here (Node 22, npm). Install and run from the repo root.
 - `apps/app/` (`@kow/app`): React, TypeScript, Vite, plain CSS. Owns the entry point,
   `public/config.json` (runtime config: `apiBase`, default `""` for same origin), the sign-in
   page and the routes. Browse, title detail and the player are built here, never in admin.
-- `packages/admin/` (`@kow/admin`): the admin portal, consumed as source. `src/index.ts` exports
-  `AdminRoutes`, which the app mounts at `admin/*` with a dynamic `import()`. Its pages name routes
-  without the mount point (`/jobs/7`): import `Link`, `NavLink`, `Navigate`, `useNavigate` and
-  `useLocation` from `src/router.tsx`, which add and strip `/admin`. Use react-router's own for a
-  path outside the portal (the sign-in page).
+  - `apps/app/src/admin/`: the admin portal. `index.ts` exports `AdminRoutes`, which the app mounts at
+    `admin/*` through the dynamic `import()` in `adminChunk.ts`, so the portal is a chunk of its own that a
+    viewer never downloads. Its pages name routes without the mount point (`/jobs/7`): import `Link`,
+    `NavLink`, `Navigate`, `useNavigate` and `useLocation` from `apps/app/src/admin/router.tsx`, which add and
+    strip `/admin`. Use react-router's own for a path outside the portal (the sign-in page).
 - `packages/shared/` (`@kow/shared`): consumed as source. `src/index.ts` is the only public
   surface: tokens, material recipe, icons, fonts, base styles, primitive components, hooks,
   sign-in pieces and the moss request base with generated `schema.d.ts`.
@@ -39,16 +39,16 @@ The app uses the hash router and Vite `base: './'`: a route lives after the `#`
 (`/app/#/title/123`, `/app/#/admin/jobs/7`), moss serves the bundle as static files, and `dist/`
 works under any path.
 
-Boundaries (eslint `no-restricted-imports` in `eslint.config.js`, plus the package graph): the app
-reaches `@kow/admin` only through a dynamic `import()` (a static import would put the portal in the
-main bundle). Admin never imports the app. Both import shared only through `@kow/shared` (and
-`@kow/shared/styles.css`), never a file under it. Shared never imports the app or admin. Put a
+Boundaries (eslint `no-restricted-imports` in `eslint.config.js`, plus the package graph): viewer code
+reaches `src/admin/` only through that dynamic `import()` (a static import would put the portal in the
+main bundle; eslint enforces it). Both import shared only through `@kow/shared` (and
+`@kow/shared/styles.css`), never a file under it. Shared never imports the app. Put a
 component in shared when the app and admin both need it. Until then keep it where it is used.
 
 ## Build, test, run
 
 Run from the repo root (`npm install` first). Each command fans out to every workspace that has the
-script; `-w @kow/admin` (or `@kow/app`, `@kow/shared`) picks one.
+script; `-w @kow/app` (or `@kow/shared`) picks one.
 
 - Build: `npm run build` (`tsc -b && vite build`; output `dist/app/`, admin as a separate chunk)
 - Test: `npm test` (`vitest run`)
@@ -70,7 +70,7 @@ eslint-plugin-jsx-a11y do not yet support TypeScript 7 or eslint 10.
 
 The Libraries page defines how KOW pages look and behave. Before building or changing a
 page, read `PAGES.md` (the page recipe) and `TOKENS.md` (the design tokens and
-components), and open `packages/admin/src/pages/Libraries.tsx` as the reference.
+components), and open `apps/app/src/admin/pages/Libraries.tsx` as the reference.
 
 - Animation: read `MOTION.md` before writing any `transition`, `animation` or `@keyframes`.
   Timing functions and durations are the `--ease-*` and `--dur-*` tokens, never `ease`,
@@ -78,7 +78,7 @@ components), and open `packages/admin/src/pages/Libraries.tsx` as the reference.
   and slightly elastic; pick the curve from the table in `MOTION.md`. New curves are designed at
   easingwizard.com and added as tokens.
 - Reuse the shared components in `packages/shared/src/components/` (`Menu`, `Panel`, `Surface`,
-  `Drawer`, the icons in `packages/shared/src/icons/`) and, in admin, `packages/admin/src/components/`
+  `Drawer`, the icons in `packages/shared/src/icons/`) and, in admin, `apps/app/src/admin/components/`
   (`Toolbar`, `DataTable`). Do not write a one-off version of
   something that exists. If a page needs a variation, extend the shared component.
 - Style with the tokens in `packages/shared/src/tokens/kow.css` only: no raw colours, radii or font sizes. A new
@@ -90,7 +90,7 @@ components), and open `packages/admin/src/pages/Libraries.tsx` as the reference.
   file. Do not copy rules out of `Libraries.css`.
 - Toolbars are icon-only, grouped by `ToolGroup` and divided by `ToolDivider`, in the order
   given in `PAGES.md`. Selection and bulk actions work as on Libraries.
-- Admin CSS is scoped. Every stylesheet under `packages/admin/src/` is one
+- Admin CSS is scoped. Every stylesheet under `apps/app/src/admin/` is one
   `:where(html[data-app="admin"]) { ... }` block, using CSS nesting, so its rules stay off the client's
   screens (the two share one page). `useAdminRoot` sets the attribute while the portal is mounted.
   `:where` adds no specificity, so write selectors as you would unscoped. `@keyframes` go after the block (they cannot nest), and a rule on `html` or `body` is written

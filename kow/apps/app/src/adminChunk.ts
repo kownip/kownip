@@ -8,7 +8,7 @@ import { reloadForNewBuild } from './staleBuild'
 export let AdminRoutes: ComponentType | undefined
 
 export const loadAdmin = () =>
-  import('@kow/admin').then(
+  import('./admin').then(
     (m) => {
       AdminRoutes = m.AdminRoutes
       return m.AdminRoutes
