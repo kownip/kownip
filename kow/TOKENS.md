@@ -159,9 +159,11 @@ like the header, `--drawer-w` (460px) wide, `--radius-panel` corners, `--shadow-
 `h1`, with an optional `description` line under it (the dialog's accessible description). A `--surface-line` hairline
 shows under the header only while the body is scrolled (`data-scrolled`). The page behind it is dimmed by `--scrim` (black
 78%); `ConfirmDialog` uses the same scrim. Under 520px wide it fills the screen with no frame. Motion is a
-short slide and fade, off under `prefers-reduced-motion`. The centred variant (`variant="modal"`) is `--modal-w` wide;
-a form dialog sets it to `--modal-w-form` (680px). A form with section tabs at the left (`FormSections`) uses `--modal-w-form-nav` (880px) and a fixed height, `--modal-h-form-nav` (940px, up to the window), so a choice in it never resizes it. Under 520px the centred variant fades in only, because its slide
-uses the centring offset. With `back` set, a side or centred panel shows a back arrow before the title and no close
+short slide and fade, off under `prefers-reduced-motion`. `actions` puts buttons in the header before the close X (the
+episode details' Previous and Next). The centred variant (`variant="modal"`) is `--modal-w` (1240px) wide; a panel sets
+`--drawer-w` or `--modal-w` on its own class to change the width (the episode details modal uses 1040px). A form dialog
+sets it to `--modal-w-form` (680px). A form with section tabs at the left (`FormSections`) uses `--modal-w-form-nav` (880px) and a fixed height, `--modal-h-form-nav` (940px, up to the window), so a choice in it never resizes it. Under 520px the centred variant fades in only, because its slide
+uses the centring offset. Behind a modal the page dims with `--scrim`, and the page does not scroll; behind a side drawer it dims with `--scrim-stage`. With `back` set, a side or centred panel shows a back arrow before the title and no close
 button; Escape and the backdrop still call `onClose`.
 
 `Drawer`, `Preview` and a page-level `ConfirmDialog` sit in `ModalLayer` (`ModalLayer.tsx`): a full-window, transparent

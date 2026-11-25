@@ -8,7 +8,7 @@ import { SessionContext, type LoungeSession } from '../lounge/session'
 import { LoungeContext, type Lounge } from '../lounge/useLounge'
 import { expectWire, makeLounge, makeMember, makeRoom } from '../lounge/testing'
 import { TitleDetail, episodeMenu, type LoadedTitle } from './TitleDetail'
-import { loadSeriesEpisodes, loadSeriesProgress } from './api'
+import { loadEpisode, loadSeriesEpisodes, loadSeriesProgress } from './api'
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
@@ -23,6 +23,7 @@ vi.mock('./api', async (importOriginal) => ({
   loadContinue: vi.fn(async () => ({ items: [] })),
   loadLibrary: vi.fn(async () => ({ id: 'l1', name: 'Films' })),
   loadMore: vi.fn(async () => []),
+  loadEpisode: vi.fn(async () => { throw new Error('not found') }),
 }))
 
 beforeEach(() => {
@@ -180,9 +181,10 @@ test('phone: the episode sheet offers every action of the wide screen episode me
   mount(twoSeasons, null)
   fireEvent.click(await screen.findByRole('button', { name: /Pilot/ }))
   const sheet = await screen.findByRole('dialog', { name: 'S1 · E1' })
-  const expected = episodeMenu({ watched: false, playFromStart: vi.fn(), toggleWatched: vi.fn(), onInfo: vi.fn(), download: vi.fn() })
-    .flatMap((entry) => (entry !== 'separator' && 'label' in entry ? [entry.label] : []))
-  expect(expected.length).toBeGreaterThan(3)
+  // Every action except Details: the sheet shows the details itself.
+  const expected = episodeMenu({ watched: false, playFromStart: vi.fn(), toggleWatched: vi.fn(), onDetails: vi.fn(), download: vi.fn() })
+    .flatMap((entry) => (entry !== 'separator' && 'label' in entry && entry.label !== 'Details…' ? [entry.label] : []))
+  expect(expected.length).toBe(3)
   const subtitles = within(sheet).getByRole('button', { name: /^Subtitles/ })
   expect(subtitles).toHaveClass('la-act') // the same round action as Watched
   expect(within(sheet).getByRole('button', { name: 'Mark watched' })).toHaveClass('la-act')
@@ -224,10 +226,11 @@ test('phone: a part watched episode shows its time left once (in Resume) and one
   expect(sheet.textContent!.match(/left/g)).toHaveLength(1)
   expect(sheet.querySelectorAll('.td-prog')).toHaveLength(1)
   expect(within(sheet).getByRole('button', { name: 'Play from beginning' })).toHaveClass('la-side') // beside Resume
-  expect(sheet.textContent).not.toMatch(/H\.264/) // the picture format is on File info, inside More
+  // The file's facts are in the sheet's File section, not behind More.
+  expect(within(sheet).getByRole('region', { name: 'File' })).toHaveTextContent('h264')
   fireEvent.click(within(sheet).getByRole('button', { name: 'More' }))
   const menu = await screen.findByRole('menu', { name: 'More for this episode' })
-  expect(menu.textContent!.match(/H\.264/g)).toHaveLength(1)
+  expect(within(menu).queryByRole('menuitem', { name: /Details|File info/ })).toBeNull()
 })
 
 test('phone: neither the header nor the episode sheet has a Lounge action', async () => {
@@ -238,4 +241,65 @@ test('phone: neither the header nor the episode sheet has a Lounge action', asyn
   fireEvent.click(await screen.findByRole('button', { name: /Pilot/ }))
   const sheet = await screen.findByRole('dialog', { name: 'S1 · E1' })
   expect(within(sheet).queryByRole('button', { name: /Lounge/ })).toBeNull()
+})
+
+/* ---- episode details ---- */
+
+const credit = (name: string, extra: object) => ({ provider: 'tmdb', provider_id: name, credit_id: name, name, original_name: name, gender: 0, known_for_department: '', popularity: 0, profile_path: '', character: '', department: '', job: '', order: null, episode_count: 0, ...extra })
+const fullPilot = {
+  id: 'e1', title: 'Pilot', external_ids: { imdb: 'tt123' }, files: [],
+  cast: [credit('Ana Lead', { character: 'Mara', order: 0 }), credit('Gus Guest', { character: 'Visitor', order: 500 })],
+  crew: [credit('Dee Rector', { department: 'Directing', job: 'Director' }), credit('Wren Writer', { department: 'Writing', job: 'Writer' })],
+}
+
+test('wide: Details opens the panel with the credits; Next steps to the next episode; the row has no description toggle', async () => {
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  vi.mocked(loadEpisode).mockImplementation(async (id) => (id === 'e1' ? fullPilot : { ...fullPilot, id, title: 'Second', cast: [], crew: [] }) as never)
+  mount(twoSeasons, null)
+  fireEvent.click(await screen.findByRole('button', { name: 'Details for Pilot' }))
+  expect(screen.queryByRole('button', { name: /description/ })).toBeNull()
+  const panel = await screen.findByRole('dialog', { name: 'S1 · E1' })
+  expect(within(panel).getByText('It starts.')).toBeInTheDocument()
+  await waitFor(() => expect(within(panel).getByText('Directed by').nextElementSibling).toHaveTextContent('Dee Rector'))
+  expect(within(panel).getByText('Written by').nextElementSibling).toHaveTextContent('Wren Writer')
+  expect(within(within(panel).getByRole('region', { name: 'Guest stars' })).getByText('Gus Guest')).toBeInTheDocument()
+  expect(within(within(panel).getByRole('region', { name: 'Cast' })).getByText('Ana Lead')).toBeInTheDocument()
+  expect(within(panel).getByRole('link', { name: 'IMDb' })).toHaveAttribute('href', 'https://www.imdb.com/title/tt123/')
+  expect(within(panel).getByRole('button', { name: 'Previous episode' })).toBeDisabled()
+  fireEvent.click(within(panel).getByRole('button', { name: 'Next episode' }))
+  const next = await screen.findByRole('dialog', { name: 'S1 · E2' })
+  await waitFor(() => expect(within(next).getByText('No cast or crew is known for this episode.')).toBeInTheDocument())
+  expect(within(next).getByRole('button', { name: 'Next episode' })).toBeDisabled()
+})
+
+test('wide: a missing episode fetches its full details, shows the air date and Not downloaded once in its row', async () => {
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue({
+    ...guide,
+    items: [
+      ...guide.items,
+      { id: 'e9', series_id: 's1', season_number: 1, number: 9, title: 'Lost', overview: 'Gone.', air_date: '2024-02-03', runtime_s: 1800, availability: 'missing', playable: false, files: [] },
+    ],
+  } as never)
+  vi.mocked(loadEpisode).mockImplementation(async (id) => ({ ...fullPilot, id, title: 'Lost', external_ids: { imdb: 'tt999' } }) as never)
+  mount(twoSeasons, null)
+  await screen.findByRole('button', { name: 'Details for Lost' })
+  const row = document.querySelector<HTMLElement>('[data-ep="1-9"]')!
+  fireEvent.click(row.querySelector('.td-pick')!)
+  expect(within(row).getAllByText('Not downloaded')).toHaveLength(1)
+  fireEvent.click(within(row).getByRole('button', { name: 'Details for Lost' }))
+  const panel = await screen.findByRole('dialog', { name: 'S1 · E9' })
+  expect(loadEpisode).toHaveBeenCalledWith('e9')
+  await waitFor(() => expect(within(panel).getByText('Directed by').nextElementSibling).toHaveTextContent('Dee Rector'))
+  expect(within(within(panel).getByRole('region', { name: 'Guest stars' })).getByText('Gus Guest')).toBeInTheDocument()
+  expect(within(panel).getByRole('link', { name: 'IMDb' })).toHaveAttribute('href', 'https://www.imdb.com/title/tt999/')
+  expect(panel.querySelector('.td-hero-meta')).toHaveTextContent(/2024.*· 30 min · Not downloaded|Feb.*Not downloaded/)
+  expect(within(panel).queryByRole('button', { name: /Mark watched|Play/ })).toBeNull()
+})
+
+test('wide: the episode menu opens the details too', async () => {
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(twoSeasons, null)
+  fireEvent.click(await screen.findByRole('button', { name: 'Actions for Second' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: /^Details/ }))
+  expect(await screen.findByRole('dialog', { name: 'S1 · E2' })).toBeInTheDocument()
 })

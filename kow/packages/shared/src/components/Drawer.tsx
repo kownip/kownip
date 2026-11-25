@@ -30,7 +30,8 @@ interface DrawerProps {
       the left of its header; the side and modal panels show it before the title. Escape and the backdrop still call
       `onClose`: a caller that shows a view passes an `onClose` that goes back. */
   back?: { label: string; onBack: () => void }
-  /** Bottom sheet: the view's action at the right of the header (the Lounge room's Settings). */
+  /** The view's actions in the header: at the right of a bottom sheet's header (the Lounge room's Settings), before the
+      close X of a side or modal panel (the episode details' Previous and Next). */
   actions?: ReactNode
   /** Bottom sheet: "float" draws no grab bar and no header row, only a round X at the top left over the content (a
       title page in a sheet, whose picture runs to the top). The title stays the dialog's name. */
@@ -52,8 +53,8 @@ export function Drawer({ title, onClose, children, className, variant = 'side', 
   const sub = description && variant !== 'bottom' ? <p id={descId} className="drawer-sub">{description}</p> : null
   const root = useOverlayRoot()
   useSheetDrag(panel, onClose, variant === 'bottom')
-  // The page behind a bottom sheet does not scroll while it is open (nested sheets count).
-  useScrollLock(variant === 'bottom')
+  // The page behind a bottom sheet or a modal does not scroll while it is open (nested ones count).
+  useScrollLock(variant !== 'side')
   // A hairline under the title row once the body scrolls.
   const head = useRef<HTMLElement>(null)
   const onBodyScroll = (event: UIEvent<HTMLDivElement>) => head.current?.toggleAttribute('data-scrolled', event.currentTarget.scrollTop > 0)
@@ -103,9 +104,12 @@ export function Drawer({ title, onClose, children, className, variant = 'side', 
         ) : (
           <header ref={head} className="drawer-head">
             <div className="drawer-heading"><h1 id={titleId} className="drawer-title">{title}</h1>{sub}</div>
-            <button type="button" className="icon-btn drawer-close" aria-label="Close" onClick={onClose}>
-              <CloseIcon />
-            </button>
+            <span className="drawer-head-end">
+              {actions}
+              <button type="button" className="icon-btn drawer-close" aria-label="Close" onClick={onClose}>
+                <CloseIcon />
+              </button>
+            </span>
           </header>
         )}
         <div ref={bodyRef} className="drawer-body" onScroll={onBodyScroll}>{children}</div>
