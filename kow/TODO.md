@@ -11,7 +11,7 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 
 ## Modern web platform pass
 
-- [ ] Check the native dialog, popover and IME changes in Safari (Chrome is checked at desktop and 390px). Gate: in Safari, open a drawer, a drawer over a drawer, a page confirm, the keyboard shortcuts preview and a menu inside a drawer; Escape and the backdrop close only the top layer; the episode description expands (max-height fallback); with a Japanese IME, Enter that picks a candidate in the Lounge name field does not submit.
+- [ ] Check the native dialog, popover and IME changes in Safari (Chrome is checked at desktop and 390px). Gate: in Safari, open a drawer, a drawer over a drawer, a page confirm, the keyboard shortcuts preview and a menu inside a drawer; Escape and the backdrop close only the top layer; the episode details panel opens from Details and Previous and Next step through the season; with a Japanese IME, Enter that picks a candidate in the Lounge name field does not submit.
 
 ## Home progressive loading
 
