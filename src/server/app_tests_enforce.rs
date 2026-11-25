@@ -143,6 +143,7 @@ fn item_routes(f: &Fixture) -> Vec<(Method, String, Option<Value>)> {
         get(format!("/api/v1/episodes/{}", f.episode)),
         get(format!("/images/movies/{}/poster", f.movie)),
         get(format!("/images/episodes/{}/thumb", f.episode)),
+        get(format!("/images/episodes/{}/still", f.episode)),
         (
             Method::POST,
             format!("/api/v1/items/{}/playback", f.movie),
@@ -458,6 +459,7 @@ async fn admin_sees_everything_and_admin_only_routes_stay_admin_only() {
     for (method, path) in [
         (Method::GET, "/api/v1/activity"),
         (Method::GET, "/api/v1/admin/streams"),
+        (Method::GET, "/api/v1/admin/images/usage"),
         (
             Method::PATCH,
             &format!("/api/v1/libraries/{}", f.movie_lib)[..],
@@ -572,4 +574,33 @@ async fn title_lists_expose_metadata_id_within_library_access() {
         assert_item(&env, &token, &path, &item, Some(&metadata.id)).await;
         let _ = &mut env;
     }
+}
+
+#[tokio::test]
+async fn image_usage_counts_known_bytes() {
+    let env = new_env().await;
+    let f = fixture(&env).await;
+    env.app
+        .store
+        .replace_images(
+            catalog::OWNER_EPISODE,
+            &f.episode,
+            catalog::IMAGE_STILL,
+            &[catalog::Image {
+                file_path: "still.jpg".into(),
+                size_bytes: Some(123),
+                ..Default::default()
+            }],
+        )
+        .await
+        .unwrap();
+    let (status, body, _) = env
+        .call(Method::GET, "/api/v1/admin/images/usage", None)
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["total_bytes"], 123);
+    assert_eq!(
+        body["kinds"],
+        json!([{"kind":"poster","files":1,"bytes":0},{"kind":"still","files":1,"bytes":123},{"kind":"thumb","files":1,"bytes":0}])
+    );
 }

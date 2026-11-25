@@ -1000,6 +1000,10 @@ async fn refresh_series_applies_every_field() {
                     url: format!("{}/poster", server.url),
                     ..ImageRef::default()
                 }],
+                large_stills: vec![ImageRef {
+                    url: format!("{}/backdrop", server.url),
+                    ..ImageRef::default()
+                }],
                 ..EpisodeInfo::default()
             },
             // No title and no absolute number: the stored values survive.
@@ -1133,7 +1137,11 @@ async fn refresh_series_applies_every_field() {
     let thumb = kinds("ep1")[catalog::IMAGE_THUMB].clone();
     assert_eq!(thumb.owner_kind, catalog::OWNER_EPISODE);
     assert_eq!(thumb.file_path, "images/ep1/thumb.jpg");
+    let still = kinds("ep1")[catalog::IMAGE_STILL].clone();
+    assert_eq!(still.owner_kind, catalog::OWNER_EPISODE);
+    assert_eq!(still.file_path, "images/ep1/still.jpg");
     assert!(!kinds("ep2").contains_key(catalog::IMAGE_THUMB));
+    assert!(!kinds("ep2").contains_key(catalog::IMAGE_STILL));
     assert!(!kinds("ep4").contains_key(catalog::IMAGE_THUMB));
 }
 
@@ -2235,4 +2243,329 @@ async fn guide_falls_back_to_the_providers_own_list() {
     let empty = Arc::new(super::fake::ScriptedGuide::new("tvdb", Vec::new()));
     let rows = stored_guide(owned, listed, None, Some(&empty), true, &mut p).await;
     assert_eq!(episodes_of(&rows), own);
+}
+
+#[tokio::test]
+async fn still_downloads_coalesce_and_preserve_last_view() {
+    use crate::catalog::StillFetcher;
+    let server = super::fake::MediaServer::start().await;
+    let store = Arc::new(FakeStore::default());
+    let viewed = Timestamp(12345);
+    store.with(|state| {
+        state.images.insert(
+            "episode1".into(),
+            vec![catalog::Image {
+                owner_kind: catalog::OWNER_EPISODE.into(),
+                owner_id: "episode1".into(),
+                kind: catalog::IMAGE_STILL.into(),
+                source_url: format!("{}/backdrop", server.url),
+                last_viewed_at: Some(viewed),
+                ..Default::default()
+            }],
+        );
+    });
+    let service = Arc::new(new_svc(Arc::clone(&store), vec![]));
+    let fetcher = StillDownloads::new(Arc::clone(&service));
+    for _ in 0..5 {
+        fetcher.fetch(catalog::OWNER_EPISODE, "episode1");
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let row = store
+                .list_images(catalog::OWNER_EPISODE, "episode1")
+                .await
+                .unwrap()
+                .remove(0);
+            if !row.file_path.is_empty()
+                && std::path::Path::new(&service.data_dir)
+                    .join(&row.file_path)
+                    .is_file()
+            {
+                assert!(row.size_bytes.is_some_and(|size| size > 0));
+                assert_eq!(row.last_viewed_at, Some(viewed));
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("still downloaded");
+    assert_eq!(server.hits(), 1);
+}
+
+#[tokio::test]
+async fn still_downloads_respect_off_policy() {
+    use crate::catalog::StillFetcher;
+    let server = super::fake::MediaServer::start().await;
+    let store = Arc::new(FakeStore::default());
+    store.with(|state| {
+        state.images.insert(
+            "episode1".into(),
+            vec![catalog::Image {
+                owner_kind: catalog::OWNER_EPISODE.into(),
+                owner_id: "episode1".into(),
+                kind: catalog::IMAGE_STILL.into(),
+                source_url: format!("{}/backdrop", server.url),
+                ..Default::default()
+            }],
+        );
+    });
+    let service = Arc::new(
+        new_svc(Arc::clone(&store), vec![]).with_still_policy(Arc::new(crate::app::Live::new(
+            StillPolicy {
+                off: true,
+                ..Default::default()
+            },
+        ))),
+    );
+    StillDownloads::new(service).fetch(catalog::OWNER_EPISODE, "episode1");
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(server.hits(), 0);
+    assert!(store
+        .list_images(catalog::OWNER_EPISODE, "episode1")
+        .await
+        .unwrap()[0]
+        .file_path
+        .is_empty());
+}
+
+#[tokio::test]
+async fn still_cleanup_enforces_size_age_and_off() {
+    let store = Arc::new(FakeStore::default());
+    let live = Arc::new(crate::app::Live::new(StillPolicy {
+        max_bytes: 20,
+        ..Default::default()
+    }));
+    let service = new_svc(Arc::clone(&store), vec![]).with_still_policy(Arc::clone(&live));
+    for (id, viewed, created) in [
+        ("a", None, 1),
+        ("b", Some(Timestamp(2)), 2),
+        ("c", Some(Timestamp(3)), 3),
+        ("d", Some(Timestamp(4)), 4),
+    ] {
+        let path = format!("{id}.jpg");
+        std::fs::write(
+            std::path::Path::new(&service.data_dir).join(&path),
+            b"1234567890",
+        )
+        .unwrap();
+        store.with(|s| {
+            s.images.insert(
+                id.into(),
+                vec![catalog::Image {
+                    id: id.into(),
+                    owner_id: id.into(),
+                    kind: catalog::IMAGE_STILL.into(),
+                    file_path: path,
+                    size_bytes: Some(10),
+                    created_at: Timestamp(created),
+                    last_viewed_at: viewed,
+                    ..Default::default()
+                }],
+            );
+        });
+    }
+    assert_eq!(
+        service.clean_stills().await.unwrap(),
+        CleanStats {
+            evicted: 2,
+            freed_bytes: 20
+        }
+    );
+    for id in ["a", "b"] {
+        assert!(!std::path::Path::new(&service.data_dir)
+            .join(format!("{id}.jpg"))
+            .exists());
+        assert!(
+            store.list_images(catalog::OWNER_EPISODE, id).await.unwrap()[0]
+                .file_path
+                .is_empty()
+        );
+    }
+    for id in ["c", "d"] {
+        assert!(std::path::Path::new(&service.data_dir)
+            .join(format!("{id}.jpg"))
+            .exists());
+    }
+    live.store(StillPolicy {
+        max_age: crate::timestamp::Duration((fixed_now().0 - 4) * 1_000_000),
+        ..Default::default()
+    });
+    assert_eq!(service.clean_stills().await.unwrap().evicted, 1);
+    assert!(!std::path::Path::new(&service.data_dir)
+        .join("c.jpg")
+        .exists());
+    assert!(std::path::Path::new(&service.data_dir)
+        .join("d.jpg")
+        .exists());
+    live.store(StillPolicy {
+        off: true,
+        ..Default::default()
+    });
+    assert_eq!(service.clean_stills().await.unwrap().evicted, 1);
+    assert!(!std::path::Path::new(&service.data_dir)
+        .join("d.jpg")
+        .exists());
+    for id in ["a", "b", "c", "d"] {
+        assert!(store
+            .list_images(catalog::OWNER_EPISODE, id)
+            .await
+            .unwrap()
+            .is_empty());
+    }
+}
+
+#[tokio::test]
+async fn still_refresh_respects_retention_policy() {
+    let server = super::fake::MediaServer::start().await;
+    let store = Arc::new(FakeStore::default());
+    let live = Arc::new(crate::app::Live::new(StillPolicy {
+        max_age: crate::timestamp::Duration(1_000_000_000),
+        ..Default::default()
+    }));
+    let service = new_svc(Arc::clone(&store), vec![]).with_still_policy(Arc::clone(&live));
+    let kinds = || {
+        vec![super::images::ImageKinds {
+            kind: catalog::IMAGE_STILL.into(),
+            refs: vec![ImageRef {
+                url: format!("{}/backdrop", server.url),
+                ..Default::default()
+            }],
+        }]
+    };
+    service
+        .refresh_images_for(catalog::OWNER_EPISODE, "e", kinds(), &token())
+        .await
+        .unwrap();
+    let rows = store
+        .list_images(catalog::OWNER_EPISODE, "e")
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].file_path.is_empty());
+    assert_eq!(server.hits(), 0);
+    live.store(StillPolicy {
+        off: true,
+        ..Default::default()
+    });
+    service
+        .refresh_images_for(catalog::OWNER_EPISODE, "e", kinds(), &token())
+        .await
+        .unwrap();
+    assert!(store
+        .list_images(catalog::OWNER_EPISODE, "e")
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(server.hits(), 0);
+}
+
+#[tokio::test]
+async fn series_refresh_defers_or_disables_stills() {
+    let server = super::fake::MediaServer::start().await;
+    for off in [false, true] {
+        let store = Arc::new(series_store());
+        let info = SeriesInfo {
+            provider: "tmdb".into(),
+            external_id: "1399".into(),
+            title: "Game of Thrones".into(),
+            year: 2011,
+            ..Default::default()
+        };
+        let season = SeasonInfo {
+            number: 1,
+            episodes: vec![EpisodeInfo {
+                number: 1,
+                large_stills: vec![ImageRef {
+                    url: format!("{}/backdrop", server.url),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let p = tmdb_series_provider(
+            info,
+            vec![
+                (1, season),
+                (
+                    2,
+                    SeasonInfo {
+                        number: 2,
+                        ..Default::default()
+                    },
+                ),
+            ],
+        );
+        let service = new_svc(Arc::clone(&store), vec![provider(p)]).with_still_policy(Arc::new(
+            crate::app::Live::new(StillPolicy {
+                off,
+                max_age: crate::timestamp::Duration(1_000_000_000),
+                ..Default::default()
+            }),
+        ));
+        refresh_series(&service, "s1").await.unwrap();
+        let images = store
+            .list_images(catalog::OWNER_EPISODE, "ep1")
+            .await
+            .unwrap();
+        let still = images.iter().find(|i| i.kind == catalog::IMAGE_STILL);
+        if off {
+            assert!(still.is_none());
+        } else {
+            assert!(still.unwrap().file_path.is_empty());
+        }
+        assert!(!std::path::Path::new(&service.data_dir)
+            .join("images/ep1/still.jpg")
+            .exists());
+    }
+    assert_eq!(server.hits(), 0);
+}
+
+#[tokio::test]
+async fn still_cleanup_backfills_missing_sizes() {
+    let store = Arc::new(FakeStore::default());
+    let live = Arc::new(crate::app::Live::new(StillPolicy {
+        max_bytes: 15,
+        ..Default::default()
+    }));
+    let service = new_svc(Arc::clone(&store), vec![]).with_still_policy(Arc::clone(&live));
+    // Stored before sizes were recorded: no size_bytes on either row.
+    for (id, viewed) in [("old", Some(Timestamp(1))), ("new", Some(Timestamp(2)))] {
+        let path = format!("{id}.jpg");
+        std::fs::write(
+            std::path::Path::new(&service.data_dir).join(&path),
+            b"1234567890",
+        )
+        .unwrap();
+        store.with(|s| {
+            s.images.insert(
+                id.into(),
+                vec![catalog::Image {
+                    id: id.into(),
+                    owner_id: id.into(),
+                    kind: catalog::IMAGE_STILL.into(),
+                    file_path: path,
+                    created_at: Timestamp(1),
+                    last_viewed_at: viewed,
+                    ..Default::default()
+                }],
+            );
+        });
+    }
+    assert_eq!(
+        service.clean_stills().await.unwrap(),
+        CleanStats {
+            evicted: 1,
+            freed_bytes: 10
+        }
+    );
+    assert!(!std::path::Path::new(&service.data_dir)
+        .join("old.jpg")
+        .exists());
+    let kept = store
+        .list_images(catalog::OWNER_EPISODE, "new")
+        .await
+        .unwrap();
+    assert_eq!(kept[0].size_bytes, Some(10));
 }

@@ -524,6 +524,7 @@ async fn test_deps() -> DepsFixture {
         auth: auth_service,
         preferences: prefs,
         catalog: Some(Arc::clone(&store)),
+        still_fetcher: None,
         scheduler: Some(scheduler),
         metadata: Some(metadata),
         search: Some(search),
@@ -674,6 +675,7 @@ pub(super) async fn test_server_on(
         auth: auth_service,
         preferences: prefs,
         catalog: Some(Arc::new(crate::catalog::Store::new(db.db().clone()))),
+        still_fetcher: None,
         scheduler: Some(test_scheduler(db.db().clone())),
         metadata: None,
         search: None,
@@ -1240,12 +1242,15 @@ async fn server_info_needs_no_sign_in() {
     assert_eq!(info.json()["name"], "");
     assert_eq!(info.json()["version"], "test");
     assert_eq!(info.json()["spec_version"], SPEC_VERSION);
-    assert_eq!(info.json()["passkeys"], false);
+    assert_eq!(
+        info.json()["signin"]["methods"],
+        serde_json::json!(["password"])
+    );
     assert_eq!(info.json()["oidc_provider"], false);
     assert_eq!(
         info.json().as_object().expect("object").len(),
         5,
-        "want exactly name, version, spec_version, passkeys and oidc_provider: {}",
+        "want exactly name, version, spec_version, signin and oidc_provider: {}",
         String::from_utf8_lossy(&info.body)
     );
 }
@@ -1266,7 +1271,10 @@ async fn server_info_reports_public_url_features() {
     let server = test_server_on(db, false, Some(url), Some(Arc::new(provider))).await;
     let info = server.get("/api/v1/server", None).await;
     assert_eq!(info.status, 200, "{}", String::from_utf8_lossy(&info.body));
-    assert_eq!(info.json()["passkeys"], true);
+    assert_eq!(
+        info.json()["signin"]["methods"],
+        serde_json::json!(["passkey", "password"])
+    );
     assert_eq!(info.json()["oidc_provider"], true);
 }
 

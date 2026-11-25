@@ -2018,6 +2018,8 @@ async fn season_episodes() {
         first["thumb_url"],
         format!("/images/episodes/{}/thumb", episode1.id)
     );
+    // No full-size still: the thumb stands in.
+    assert_eq!(first["still_url"], first["thumb_url"]);
     assert!(first["added_at"].as_str().is_some_and(|s| !s.is_empty()));
     let files = first["files"].as_array().expect("files");
     assert_eq!(files.len(), 1);
@@ -2035,6 +2037,7 @@ async fn season_episodes() {
     assert_eq!(second["playable"], false);
     assert_eq!(second["availability"], "missing");
     assert!(second.get("thumb_url").is_none());
+    assert!(second.get("still_url").is_none());
 
     // Conditional requests must validate the complete episode response,
     // including tracks.
@@ -2248,9 +2251,62 @@ async fn series_episodes_merge_the_guide() {
         .await;
     let thumb = format!("/images/series/{}/episodes/1/2/thumb", series.id);
     assert_eq!(again.json()["items"][1]["thumb_url"], thumb);
+    assert_eq!(
+        again.json()["items"][1]["still_url"],
+        thumb,
+        "the thumb stands in"
+    );
     let still = env.get(&thumb).await;
     assert_eq!(still.status, 200);
     assert_eq!(still.body, b"still");
+
+    // A deferred still has a URL and serves the thumb while it is missing.
+    env.store
+        .replace_images(
+            OWNER_METADATA,
+            &row,
+            IMAGE_STILL,
+            &[Image {
+                source_url: "https://example.test/still.jpg".into(),
+                ..Image::default()
+            }],
+        )
+        .await
+        .unwrap();
+    let large = format!("/images/series/{}/episodes/1/2/still", series.id);
+    let deferred = env
+        .get(&format!("/api/v1/series/{}/episodes", series.id))
+        .await;
+    assert_eq!(deferred.json()["items"][1]["still_url"], large);
+    assert_eq!(env.get(&large).await.body, b"still");
+    env.store
+        .replace_images(OWNER_METADATA, &row, IMAGE_STILL, &[])
+        .await
+        .unwrap();
+
+    // A downloaded full-size still gets its own URL.
+    env.write_file(&format!("images/{row}/still.jpg"), b"large");
+    insert_image(
+        &env.db,
+        OWNER_METADATA,
+        &row,
+        IMAGE_STILL,
+        &format!("images/{row}/still.jpg"),
+    )
+    .await;
+    let large = format!("/images/series/{}/episodes/1/2/still", series.id);
+    let again = env
+        .get(&format!("/api/v1/series/{}/episodes", series.id))
+        .await;
+    assert_eq!(again.json()["items"][1]["thumb_url"], thumb);
+    assert_eq!(again.json()["items"][1]["still_url"], large);
+    let got = env.get(&large).await;
+    assert_eq!(got.status, 200);
+    assert_eq!(got.body, b"large");
+    let missing = env
+        .get(&format!("/images/series/{}/episodes/1/3/still", series.id))
+        .await;
+    assert_eq!(missing.status, 404);
     let missing = env
         .get(&format!("/images/series/{}/episodes/1/3/thumb", series.id))
         .await;
@@ -2377,6 +2433,64 @@ async fn episode_detail() {
         format!("/images/episodes/{}/thumb", episode.id)
     );
     assert_eq!(got["metadata_updated_at"], "2023-11-14T22:13:20Z");
+    assert_eq!(got["still_url"], got["thumb_url"], "the thumb stands in");
+    env.write_file(&format!("images/{}/still.jpg", episode.id), b"large");
+    insert_image(
+        &env.db,
+        OWNER_EPISODE,
+        &episode.id,
+        IMAGE_STILL,
+        &format!("images/{}/still.jpg", episode.id),
+    )
+    .await;
+    let large = format!("/images/episodes/{}/still", episode.id);
+    let with_still = env.get(&format!("/api/v1/episodes/{}", episode.id)).await;
+    assert_eq!(with_still.json()["still_url"], large);
+    let image = env.get(&large).await;
+    assert_eq!(image.status, 200);
+    assert_eq!(image.body, b"large");
+    env.write_file(&format!("images/{}/thumb.jpg", episode.id), b"small");
+    std::fs::remove_file(
+        env.data_dir
+            .join(format!("images/{}/still.jpg", episode.id)),
+    )
+    .expect("evict still");
+    let fallback = env.get(&large).await;
+    assert_eq!(fallback.status, 200);
+    assert_eq!(fallback.body, b"small");
+    env.write_file(&format!("images/{}/still.jpg", episode.id), b"large");
+    let images = env
+        .store
+        .list_images(OWNER_EPISODE, &episode.id)
+        .await
+        .expect("images");
+    let still = images
+        .iter()
+        .find(|image| image.kind == IMAGE_STILL)
+        .expect("still");
+    let first_view = still.last_viewed_at.expect("view recorded");
+    let recent = first_view.0 - 1_000;
+    env.db
+        .query("UPDATE images SET last_viewed_at = ? WHERE id = ?")
+        .bind(recent)
+        .bind(still.id.clone())
+        .execute(env.db.db())
+        .await
+        .expect("set view");
+    assert_eq!(env.get(&large).await.status, 200);
+    let images = env
+        .store
+        .list_images(OWNER_EPISODE, &episode.id)
+        .await
+        .expect("images");
+    assert_eq!(
+        images
+            .iter()
+            .find(|image| image.kind == IMAGE_STILL)
+            .unwrap()
+            .last_viewed_at,
+        Some(Timestamp(recent))
+    );
     assert!(got["added_at"].as_str().is_some_and(|s| !s.is_empty()));
     let files = got["files"].as_array().expect("files");
     assert_eq!(files.len(), 1, "want the live file only");

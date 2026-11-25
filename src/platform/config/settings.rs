@@ -757,6 +757,12 @@ fn registry() -> Vec<Setting> {
         .default_value("24h0m0s")
         .advanced()
         .writable(),
+        setting("admin.settings.metadata.stills", "Episode stills", "metadata", SettingType::Enum, "Full-size episode stills, shown in episode details. off keeps only the small ones.")
+            .default_value("all").options(&["all", "off"]).advanced().writable(),
+        setting("admin.settings.metadata.stills_max_size", "Episode still size limit", "metadata", SettingType::Integer, "The most space full-size stills may use, in GB. The least recently viewed go first. 0 means no limit.")
+            .default_value("0").advanced().writable(),
+        setting("admin.settings.metadata.stills_max_age", "Episode still age limit", "metadata", SettingType::Duration, "Full-size stills not viewed for this long are deleted, and downloaded again when someone opens them. 0 means keep them.")
+            .default_value("0s").advanced().writable(),
         setting(
             "admin.settings.jobs.prune_schedule",
             "Job history prune schedule",
@@ -1281,6 +1287,11 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
         "KOWNIP_MEDIA_DIR" => cfg.media_dir = text.to_string(),
         "KOWNIP_METADATA_CHANGES_SCHEDULE" => cfg.metadata_changes_schedule = text.to_string(),
         "KOWNIP_METADATA_SWEEP_SCHEDULE" => cfg.metadata_sweep_schedule = text.to_string(),
+        "KOWNIP_METADATA_STILLS" => cfg.metadata_stills = text.to_string(),
+        "KOWNIP_METADATA_STILLS_MAX_SIZE" => cfg.metadata_stills_max_size = int,
+        "KOWNIP_METADATA_STILLS_MAX_AGE" => {
+            cfg.metadata_stills_max_age = Duration::parse(text).unwrap_or_default()
+        }
         "KOWNIP_JOBS_PRUNE_SCHEDULE" => cfg.jobs_prune_schedule = text.to_string(),
         "KOWNIP_SERVER_TIMEZONE" => cfg.timezone = text.to_string(),
         _ => {}
@@ -1460,6 +1471,9 @@ mod tests {
             "KOWNIP_JOBS_LOG_MAX_AGE",
             "KOWNIP_METADATA_CHANGES_SCHEDULE",
             "KOWNIP_METADATA_SWEEP_SCHEDULE",
+            "KOWNIP_METADATA_STILLS",
+            "KOWNIP_METADATA_STILLS_MAX_SIZE",
+            "KOWNIP_METADATA_STILLS_MAX_AGE",
             "KOWNIP_JOBS_PRUNE_SCHEDULE",
             "KOWNIP_METADATA_TMDB_RATE",
             "KOWNIP_METADATA_TMDB_BURST",
@@ -1504,6 +1518,9 @@ mod tests {
             "KOWNIP_JOBS_LOG_MAX_AGE",
             "KOWNIP_METADATA_CHANGES_SCHEDULE",
             "KOWNIP_METADATA_SWEEP_SCHEDULE",
+            "KOWNIP_METADATA_STILLS",
+            "KOWNIP_METADATA_STILLS_MAX_SIZE",
+            "KOWNIP_METADATA_STILLS_MAX_AGE",
             "KOWNIP_JOBS_PRUNE_SCHEDULE",
             "KOWNIP_METADATA_TMDB_RATE",
             "KOWNIP_METADATA_TMDB_BURST",
@@ -1786,6 +1803,9 @@ mod tests {
             "KOWNIP_JOBS_MAX_AGE",
             "KOWNIP_JOBS_LOG_MAX_AGE",
             "KOWNIP_METADATA_SWEEP_SCHEDULE",
+            "KOWNIP_METADATA_STILLS",
+            "KOWNIP_METADATA_STILLS_MAX_SIZE",
+            "KOWNIP_METADATA_STILLS_MAX_AGE",
             "KOWNIP_JOBS_PRUNE_SCHEDULE",
             "KOWNIP_METADATA_TMDB_RATE",
             "KOWNIP_METADATA_TMDB_BURST",

@@ -2144,6 +2144,22 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/images/usage:
+    get:
+      operationId: getImageUsage
+      summary: Image storage usage
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Image storage usage.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImageUsage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/v1/admin/transcode/hardware:
     get:
       operationId: getTranscodeHardware
@@ -5050,6 +5066,53 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /images/series/{id}/episodes/{season}/{number}/still:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - name: season
+        in: path
+        required: true
+        schema: { type: integer }
+      - name: number
+        in: path
+        required: true
+        schema: { type: integer }
+    get:
+      operationId: getGuideEpisodeStill
+      summary: Full-size still of an episode the provider lists
+      description: |
+        When the full-size still is not stored, answers with the small one and downloads the full size in the background.
+        The full-size still of an episode in the series' guide, for the episode
+        details. `SeriesEpisodeItem.still_url` points here when moss has one.
+        404 when the provider has one size only (use the thumb).
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200": { $ref: "#/components/responses/Image" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /images/episodes/{id}/still:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getEpisodeStill
+      summary: Full-size episode still
+      description: |
+        When the full-size still is not stored, answers with the small one and downloads the full size in the background.
+        The episode's still at full size, for the episode details. Lists use
+        the smaller thumb. 404 when the provider has one size only.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200": { $ref: "#/components/responses/Image" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /images/signin/{slot}:
     parameters:
       - name: slot
@@ -7546,6 +7609,21 @@ components:
         image/png: { schema: { type: string, format: binary } }
         image/webp: { schema: { type: string, format: binary } }
   schemas:
+    ImageUsage:
+      type: object
+      description: Files and bytes per image kind. Images stored before sizes were recorded count as 0 bytes.
+      required: [kinds, total_bytes]
+      properties:
+        kinds:
+          type: array
+          items:
+            type: object
+            required: [kind, files, bytes]
+            properties:
+              kind: { type: string }
+              files: { type: integer, format: int64 }
+              bytes: { type: integer, format: int64 }
+        total_bytes: { type: integer, format: int64 }
     IssueSend:
       type: object
       additionalProperties: false
@@ -9883,6 +9961,12 @@ components:
             file) and has none; `unaired` is listed with a future or unknown date.
         match_status: { type: string }
         thumb_url: { type: string }
+        still_url:
+          type: string
+          description: |
+            The full-size still, for the episode details. The same as
+            `thumb_url` when moss has no full-size still. Omitted when there is
+            no still.
         playable: { type: boolean }
         files:
           type: array
@@ -9921,6 +10005,12 @@ components:
         match_status: { type: string }
         external_ids: { $ref: "#/components/schemas/ExternalIds" }
         thumb_url: { type: string }
+        still_url:
+          type: string
+          description: |
+            The full-size still, for the episode details. The same as
+            `thumb_url` when moss has no full-size still. Omitted when there is
+            no still.
         added_at: { type: string, format: date-time }
         metadata_updated_at:
           type: string

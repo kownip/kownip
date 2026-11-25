@@ -23,6 +23,11 @@ use crate::timestamp::Timestamp;
 
 pub use store::*;
 
+/// Requests a full-size still in the background.
+pub trait StillFetcher: Send + Sync {
+    fn fetch(&self, owner_kind: &str, owner_id: &str);
+}
+
 /// A row that does not exist.
 #[derive(Debug, Error)]
 pub enum Error {
@@ -84,8 +89,11 @@ pub const IMAGE_POSTER: &str = "poster";
 pub const IMAGE_BACKDROP: &str = "backdrop";
 /// A logo image.
 pub const IMAGE_LOGO: &str = "logo";
-/// A thumbnail image.
+/// A thumbnail image. For an episode, the small still that lists show.
 pub const IMAGE_THUMB: &str = "thumb";
+/// An episode's still at full size, for the episode details. Lists use the
+/// smaller [`IMAGE_THUMB`].
+pub const IMAGE_STILL: &str = "still";
 
 /// The index kind of a library.
 pub const INDEX_LIBRARY: &str = "library";
@@ -286,11 +294,22 @@ pub struct SeriesListing {
 /// What saving a guide left for the caller to do.
 #[derive(Debug, Default)]
 pub struct GuideStored {
-    /// Each episode row's id with its still URL, to download.
-    pub stills: Vec<(String, String)>,
+    /// Each episode row's id with its still URLs, to download.
+    pub stills: Vec<GuideStill>,
     /// Data-directory paths of the images of guide rows the new guide dropped;
     /// their rows are gone and the files stay until the caller removes them.
     pub removed_paths: Vec<String>,
+}
+
+/// The stills of one stored guide episode, to download.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct GuideStill {
+    /// The episode's `titles_metadata` row.
+    pub id: String,
+    /// The small still, for lists.
+    pub thumb_url: String,
+    /// The still at full size; empty when the provider has one size only.
+    pub large_url: String,
 }
 
 /// A season as the provider's guide lists it, owned or not.
@@ -327,11 +346,16 @@ pub struct GuideEpisode {
     pub runtime_s: i64,
     /// The provider's still for the episode; empty when it has none.
     pub still_url: String,
+    /// The provider's still at full size; empty when it has none or has one
+    /// size only.
+    pub large_still_url: String,
     /// The `titles_metadata` row of a stored guide episode; empty before it is
     /// saved.
     pub id: String,
     /// Whether a stored guide episode has a downloaded thumbnail.
     pub has_thumb: bool,
+    /// Whether a stored guide episode has a downloaded full-size still.
+    pub has_still: bool,
 }
 
 /// A season of a series.
@@ -397,7 +421,8 @@ pub struct Image {
     pub owner_kind: String,
     /// The owner id.
     pub owner_id: String,
-    /// [`IMAGE_POSTER`], [`IMAGE_BACKDROP`], [`IMAGE_LOGO`] or [`IMAGE_THUMB`].
+    /// [`IMAGE_POSTER`], [`IMAGE_BACKDROP`], [`IMAGE_LOGO`], [`IMAGE_THUMB`] or
+    /// [`IMAGE_STILL`].
     pub kind: String,
     /// The path relative to the data directory.
     pub file_path: String,
@@ -405,6 +430,10 @@ pub struct Image {
     pub source_url: String,
     /// When it was downloaded.
     pub created_at: Timestamp,
+    /// When the full-size image was last viewed.
+    pub last_viewed_at: Option<Timestamp>,
+    /// File length in bytes, when known.
+    pub size_bytes: Option<i64>,
 }
 
 /// One file on disk. Its id is the id handed to vod.
@@ -658,6 +687,8 @@ pub fn routes(
 #[derive(Clone, Default)]
 pub struct RouteOptions {
     /// The scan/metadata busy check (`App`).
+    pub still_fetcher: Option<std::sync::Arc<dyn StillFetcher>>,
+    /// The library busy tracker.
     pub busy: Option<std::sync::Arc<dyn libraries::Busy>>,
     /// Drops vod's cache for a deleted file (the engine).
     pub invalidator: Option<std::sync::Arc<dyn libraries::Invalidator>>,
@@ -680,7 +711,9 @@ pub fn routes_with(
     use crate::server::{add, Level};
 
     let browse = std::sync::Arc::new(
-        browse::Handler::new(std::sync::Arc::clone(&store), data_dir).with_access(access.clone()),
+        browse::Handler::new(std::sync::Arc::clone(&store), data_dir)
+            .with_access(access.clone())
+            .with_still_fetcher(options.still_fetcher),
     );
     let collections = std::sync::Arc::new(
         collections::Handler::new(std::sync::Arc::clone(&store)).with_access(access.clone()),
@@ -787,27 +820,37 @@ pub fn routes_with(
         OWNER_SEASON,
         IMAGE_POSTER
     );
-    {
-        let handler = std::sync::Arc::clone(&browse);
-        add(
-            mux,
-            "GET /images/series/{id}/episodes/{season}/{number}/thumb",
-            Level::User,
-            move |request| {
+    macro_rules! guide_image_route {
+        ($pattern:literal, $kind:path) => {{
+            let handler = std::sync::Arc::clone(&browse);
+            add(mux, $pattern, Level::User, move |request| {
                 let handler = std::sync::Arc::clone(&handler);
                 async move {
-                    match handler.serve_guide_thumb(request).await {
+                    match handler.serve_guide_image(request, $kind).await {
                         Ok(response) => response,
                         Err(failure) => crate::platform::api::write_error(failure),
                     }
                 }
-            },
-        );
+            });
+        }};
     }
+    guide_image_route!(
+        "GET /images/series/{id}/episodes/{season}/{number}/thumb",
+        IMAGE_THUMB
+    );
+    guide_image_route!(
+        "GET /images/series/{id}/episodes/{season}/{number}/still",
+        IMAGE_STILL
+    );
     image_route!(
         "GET /images/episodes/{id}/thumb",
         OWNER_EPISODE,
         IMAGE_THUMB
+    );
+    image_route!(
+        "GET /images/episodes/{id}/still",
+        OWNER_EPISODE,
+        IMAGE_STILL
     );
 
     collections_route!("GET /api/v1/collections/{id}", get);

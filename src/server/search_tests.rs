@@ -203,6 +203,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         auth: auth_service,
         preferences: prefs,
         catalog: Some(Arc::clone(&store)),
+        still_fetcher: None,
         scheduler: Some(Arc::clone(&scheduler)),
         metadata: None,
         search: Some(Arc::new(handler)),

@@ -377,6 +377,7 @@ async fn library_delete_refused_while_scan_active() {
         None,
         &env.app.config.data_dir,
         crate::catalog::RouteOptions {
+            still_fetcher: None,
             busy: Some(Arc::clone(&env.app) as Arc<dyn crate::catalog::libraries::Busy>),
             invalidator: Some(
                 Arc::new(IgnoreInvalidations) as Arc<dyn crate::catalog::libraries::Invalidator>

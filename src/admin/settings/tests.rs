@@ -1217,7 +1217,7 @@ async fn get_config_lists_every_setting() {
             .await,
     )
     .await;
-    assert_eq!(items.len(), 67, "got {} settings", items.len());
+    assert_eq!(items.len(), 70, "got {} settings", items.len());
     for key in [
         "KOWNIP_JOBS_WORKERS",
         "KOWNIP_JOBS_DISK_SLOTS",
@@ -1227,6 +1227,9 @@ async fn get_config_lists_every_setting() {
         "KOWNIP_JOBS_KEEP",
         "KOWNIP_JOBS_MAX_AGE",
         "KOWNIP_JOBS_LOG_MAX_AGE",
+        "KOWNIP_METADATA_STILLS",
+        "KOWNIP_METADATA_STILLS_MAX_SIZE",
+        "KOWNIP_METADATA_STILLS_MAX_AGE",
         "KOWNIP_METADATA_TMDB_RATE",
         "KOWNIP_METADATA_TMDB_BURST",
         "KOWNIP_METADATA_TMDB_TASK_SHARE",
@@ -1737,4 +1740,27 @@ async fn media_dir_reset_falls_back_to_env() {
     assert_eq!(got.source, Source::Env);
     assert_eq!(got.value.text(), "/media");
     assert!(!store.values().contains_key(MEDIA_DIR_KEY));
+}
+
+#[tokio::test]
+async fn still_settings_reach_the_live_applier() {
+    let store = Arc::new(FakeStore::new(None));
+    let applier = Arc::new(FakeApplier::default());
+    let svc = service(
+        test_config(),
+        store,
+        Arc::clone(&applier),
+        Options::default(),
+    );
+    svc.patch(patch(&[
+        ("KOWNIP_METADATA_STILLS", json!("off")),
+        ("KOWNIP_METADATA_STILLS_MAX_SIZE", json!(3)),
+        ("KOWNIP_METADATA_STILLS_MAX_AGE", json!("24h")),
+    ]))
+    .await
+    .unwrap();
+    let applied = applier.search.lock().unwrap();
+    assert_eq!(applied["KOWNIP_METADATA_STILLS"].text(), "off");
+    assert_eq!(applied["KOWNIP_METADATA_STILLS_MAX_SIZE"].integer(), 3);
+    assert_eq!(applied["KOWNIP_METADATA_STILLS_MAX_AGE"].text(), "24h0m0s");
 }

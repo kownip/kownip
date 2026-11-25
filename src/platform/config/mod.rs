@@ -255,6 +255,12 @@ pub struct Config {
     pub metadata_changes_schedule: String,
     /// KOWNIP_METADATA_SWEEP_SCHEDULE: an interval or cron text. Empty means the default.
     pub metadata_sweep_schedule: String,
+    /// Full-size still download mode.
+    pub metadata_stills: String,
+    /// Still storage limit in GB.
+    pub metadata_stills_max_size: i64,
+    /// Still retention since last view.
+    pub metadata_stills_max_age: Duration,
     /// KOWNIP_JOBS_PRUNE_SCHEDULE: an interval or cron text. Empty means the default.
     pub jobs_prune_schedule: String,
     /// KOWNIP_SERVER_TIMEZONE: an IANA zone name. Empty means the host's zone.
@@ -368,6 +374,9 @@ impl Default for Config {
             task_age_after: Duration::ZERO,
             metadata_changes_schedule: String::new(),
             metadata_sweep_schedule: String::new(),
+            metadata_stills: "all".into(),
+            metadata_stills_max_size: 0,
+            metadata_stills_max_age: Duration::ZERO,
             jobs_prune_schedule: String::new(),
             timezone: String::new(),
             tmdb_api_key: Secret::default(),
@@ -467,6 +476,19 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         ..Config::default()
     };
 
+    for key in [
+        "KOWNIP_METADATA_STILLS",
+        "KOWNIP_METADATA_STILLS_MAX_SIZE",
+        "KOWNIP_METADATA_STILLS_MAX_AGE",
+    ] {
+        if let Some(raw) = non_empty(env, key) {
+            let value = lookup_setting(key)
+                .expect("registered")
+                .parse(&raw)
+                .map_err(|e| Error::msg(format!("config: {e}")))?;
+            settings::apply_value(&mut cfg, key, &value);
+        }
+    }
     cfg.tmdb_api_key = tmdb_secret(env)?;
     cfg.tvdb_api_key = tvdb_secret(env)?;
 
@@ -1266,6 +1288,11 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
         }
         "KOWNIP_METADATA_CHANGES_SCHEDULE" => SettingValue::Text(cfg.changes_schedule().text()),
         "KOWNIP_METADATA_SWEEP_SCHEDULE" => SettingValue::Text(cfg.sweep_schedule().text()),
+        "KOWNIP_METADATA_STILLS" => SettingValue::Text(cfg.metadata_stills.clone()),
+        "KOWNIP_METADATA_STILLS_MAX_SIZE" => SettingValue::Integer(cfg.metadata_stills_max_size),
+        "KOWNIP_METADATA_STILLS_MAX_AGE" => {
+            SettingValue::Text(cfg.metadata_stills_max_age.to_string())
+        }
         "KOWNIP_JOBS_PRUNE_SCHEDULE" => SettingValue::Text(cfg.prune_schedule().text()),
         "KOWNIP_ACCOUNTS_SESSION_TTL" => {
             let mut ttl = cfg.auth_session_ttl;

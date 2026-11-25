@@ -850,3 +850,24 @@ fn ffmpeg_comes_from_the_environment() {
     );
     assert_eq!(default_ffmpeg(&env), "");
 }
+
+#[test]
+fn still_settings_defaults_and_environment() {
+    let home = TempDir::new().unwrap();
+    let load = |vars: &[(&str, &str)]| load_with(&test_env(vars, home.path()));
+    let defaults = load(&[]).unwrap();
+    assert_eq!(defaults.metadata_stills, "all");
+    assert_eq!(defaults.metadata_stills_max_size, 0);
+    assert_eq!(defaults.metadata_stills_max_age, Duration::ZERO);
+    let cfg = load(&[
+        ("KOWNIP_METADATA_STILLS", "off"),
+        ("KOWNIP_METADATA_STILLS_MAX_SIZE", "4"),
+        ("KOWNIP_METADATA_STILLS_MAX_AGE", "24h"),
+    ])
+    .unwrap();
+    assert_eq!(cfg.metadata_stills, "off");
+    assert_eq!(cfg.metadata_stills_max_size, 4);
+    assert_eq!(cfg.metadata_stills_max_age, Duration::parse("24h").unwrap());
+    assert!(load(&[("KOWNIP_METADATA_STILLS", "bogus")]).is_err());
+    assert!(load(&[("KOWNIP_METADATA_STILLS_MAX_SIZE", "-1")]).is_err());
+}

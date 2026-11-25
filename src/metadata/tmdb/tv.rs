@@ -11,7 +11,7 @@ use crate::metadata::{
 
 use super::client::pick_size;
 use super::movie::year_of;
-use super::{Client, BACKDROP_SIZE, POSTER_SIZE, STILL_SIZE};
+use super::{Client, BACKDROP_SIZE, POSTER_SIZE, STILL_LARGE_SIZE, STILL_SIZE};
 
 #[derive(Debug, Default, Deserialize)]
 struct NamedItem {
@@ -535,7 +535,8 @@ impl Client {
         let config = self.images().await?;
         let base = config.base_url.trim_end_matches('/').to_string();
         let size = pick_size(&config.still_sizes, STILL_SIZE);
-        let still = |path: &str| {
+        let large = pick_size(&config.still_sizes, STILL_LARGE_SIZE);
+        let still = |size: &str, path: &str| {
             if path.is_empty() {
                 String::new()
             } else {
@@ -558,7 +559,8 @@ impl Client {
                         overview: e.overview,
                         air_date: e.air_date,
                         runtime_s: e.runtime * 60,
-                        still_url: still(&e.still_path),
+                        still_url: still(&size, &e.still_path),
+                        large_still_url: still(&large, &e.still_path),
                         ..crate::catalog::GuideEpisode::default()
                     })
                     .collect();
@@ -645,9 +647,16 @@ impl Client {
                 }];
             }
             let size = pick_size(&config.still_sizes, STILL_SIZE);
+            let large = pick_size(&config.still_sizes, STILL_LARGE_SIZE);
             for episode in &mut info.episodes {
-                for still in &mut episode.stills {
-                    still.url = format!("{base}/{size}/{}", still.url.trim_start_matches('/'));
+                episode.large_stills = episode.stills.clone();
+                for (refs, size) in [
+                    (&mut episode.stills, &size),
+                    (&mut episode.large_stills, &large),
+                ] {
+                    for still in refs {
+                        still.url = format!("{base}/{size}/{}", still.url.trim_start_matches('/'));
+                    }
                 }
             }
         }

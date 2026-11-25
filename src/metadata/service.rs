@@ -24,6 +24,7 @@ pub struct Config {
 
 /// Matches movies and series to provider results and applies them.
 pub struct Service {
+    pub(super) still_policy: Arc<crate::app::Live<super::StillPolicy>>,
     pub(super) store: Arc<dyn Store>,
     pub(super) providers: Arc<Vec<Arc<dyn Provider>>>,
     /// Where the episode guide comes from when it knows the series; TMDB's
@@ -60,6 +61,7 @@ impl Service {
             .build()
             .map_err(|e| Error::Message(format!("metadata: http client: {e}")))?;
         Ok(Service {
+            still_policy: Arc::new(crate::app::Live::new(super::StillPolicy::default())),
             store,
             providers: Arc::new(providers),
             guide: None,
@@ -68,6 +70,15 @@ impl Service {
             client,
             now: cfg.now.unwrap_or_else(|| Arc::new(Timestamp::now)),
         })
+    }
+
+    /// Shares the live full-size still policy.
+    pub fn with_still_policy(
+        mut self,
+        policy: Arc<crate::app::Live<super::StillPolicy>>,
+    ) -> Service {
+        self.still_policy = policy;
+        self
     }
 
     /// Uses `guide` for a series' seasons and episodes when it has the series.

@@ -426,6 +426,9 @@ impl Service {
             | "KOWNIP_METADATA_TMDB_RATE"
             | "KOWNIP_METADATA_TMDB_BURST"
             | "KOWNIP_METADATA_TMDB_TASK_SHARE" => applier.set_task_setting(r.key(), &r.value),
+            "KOWNIP_METADATA_STILLS"
+            | "KOWNIP_METADATA_STILLS_MAX_SIZE"
+            | "KOWNIP_METADATA_STILLS_MAX_AGE" => applier.set_search_setting(r.key(), &r.value),
             key if key.starts_with("KOWNIP_SEARCH_") => {
                 applier.set_search_setting(r.key(), &r.value)
             }

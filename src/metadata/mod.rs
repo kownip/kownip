@@ -37,9 +37,21 @@ use thiserror::Error;
 use crate::catalog;
 use crate::timestamp::Timestamp;
 
+pub use images::{CleanStats, StillDownloads};
 pub use matcher::{choose_candidate, normalize_title};
 pub use routing::{Choice, Kind, Routing};
 pub use service::{Config as ServiceConfig, Service};
+
+/// Live retention and download policy for episode stills.
+#[derive(Clone, Default)]
+pub struct StillPolicy {
+    /// Disable full-size still downloads.
+    pub off: bool,
+    /// Maximum storage in bytes; zero means unlimited.
+    pub max_bytes: i64,
+    /// Maximum time since last view; zero means unlimited.
+    pub max_age: crate::timestamp::Duration,
+}
 pub use store::{CreditsBackfillStore, StaleStore, Store, TitleStore};
 pub use tasks::{
     hand_off, register, Counts, Deps, JobEnqueuer, Tasks, TitleRef, DEFAULT_TICK, JOB_KIND,
@@ -563,8 +575,11 @@ pub struct EpisodeInfo {
     pub air_date: String,
     /// The runtime in seconds.
     pub runtime_s: i64,
-    /// Candidate stills, best first.
+    /// Candidate stills, best first, small enough for lists.
     pub stills: Vec<ImageRef>,
+    /// The same stills at full size, for the episode details; empty when the
+    /// provider has one size only.
+    pub large_stills: Vec<ImageRef>,
 }
 
 /// Marks the current task as background task traffic, which a rate limiter

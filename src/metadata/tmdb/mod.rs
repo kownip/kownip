@@ -92,6 +92,8 @@ pub const FALLBACK_IMG_SIZE: &str = "original";
 pub const SEARCH_POSTER_SIZE: &str = "w185";
 /// The still size a season asks for.
 pub const STILL_SIZE: &str = "w300";
+/// The size of an episode still for the episode details.
+pub const STILL_LARGE_SIZE: &str = "original";
 
 /// Configures a [`Client`].
 #[derive(Default)]
