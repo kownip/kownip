@@ -10,13 +10,14 @@
 /* The colour wash (as Plex): a layer fixed to the sheet (the sheet's transform makes it the containing block) behind the
    content. It is the backdrop drawn at an eighth of the size, blurred and scaled up (a cheap heavy blur), then dimmed to
    about the ground's lightness. Its filter never changes. The sharp picture above fades into it over its lower part
-   (a mask), so no edge shows, also where the sharp picture scrolls away. */
+   (a mask on the picture's frame, which does not move, while the picture inside it lags the scroll), so no edge shows,
+   also where the sharp picture scrolls away. */
 @media (max-width: 760px) {
   .td-wash { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
   .td-wash-img { position: absolute; top: 0; left: 0; width: 12.5%; height: 12.5%; background-size: cover !important; background-position: center !important; transform: scale(8); transform-origin: 0 0; filter: blur(3px) saturate(1.2); }
   .td-wash::after { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--ground) 72%, transparent); }
   .td--sheet .td-ph-top, .td--sheet .td-ph-body, .td--sheet ~ *, .td--sheet main > :not(.td-ph) { position: relative; z-index: 1; }
   .td--sheet .td-ph { z-index: auto; }
-  .td--sheet .td-ph-back { -webkit-mask-image: linear-gradient(180deg, #000 40%, transparent 100%); mask-image: linear-gradient(180deg, #000 40%, transparent 100%); }
+  .td--sheet .td-ph-art { -webkit-mask-image: linear-gradient(180deg, #000 40%, transparent 100%); mask-image: linear-gradient(180deg, #000 40%, transparent 100%); }
   .td--sheet .td-ph-shade { background: linear-gradient(180deg, color-mix(in srgb, var(--ground) 45%, transparent) 0%, transparent 22%); }
 }

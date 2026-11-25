@@ -849,7 +849,8 @@ export function PhoneTitleHeader({ info, kind, children }: { info: Movie | Serie
       {inSheet && <div className="td-wash" aria-hidden="true"><div className="td-wash-img" style={{ background: art(info.id, backdrop) }} /></div>}
       {/* A card opened on a phone grows into this picture (the shared name, title/transition.ts). */}
       <div ref={top} className="td-ph-top" style={{ viewTransitionName: arrivedByCard() ? TITLE_ART : undefined }}>
-        <div className="td-ph-back" aria-hidden="true" style={{ background: art(info.id, backdrop) }} />
+        {/* The frame stays put and carries the sheet's bottom fade; the picture inside it moves with the scroll. */}
+        <div className="td-ph-art" aria-hidden="true"><div className="td-ph-back" style={{ background: art(info.id, backdrop) }} /></div>
         <div className="td-ph-shade" aria-hidden="true" />
         <h1 className="td-ph-title">{logo && !logoFailed ? <img src={logo} alt={info.title} onError={() => setLogoFailed(true)} /> : info.title}</h1>
       </div>
