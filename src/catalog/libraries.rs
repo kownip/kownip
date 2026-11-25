@@ -102,6 +102,12 @@ impl Handler {
         self
     }
 
+    /// Sets the data directory the deleted titles' image files are under.
+    pub fn with_data_dir(mut self, data_dir: &str) -> Handler {
+        self.data_dir = data_dir.to_string();
+        self
+    }
+
     /// Enables `DELETE /api/v1/libraries/{id}`.
     pub fn with_delete(
         mut self,
@@ -427,6 +433,49 @@ impl Handler {
         }
         let removed = remove_media(&library.root_path, &deleted.file_paths);
         Ok(api::write_json(StatusCode::OK, &removed))
+    }
+
+    /// DELETE `/api/v1/admin/series/{id}`.
+    pub async fn delete_series(&self, request: Request) -> R<Response> {
+        self.delete_title(request, "series").await
+    }
+
+    /// DELETE `/api/v1/admin/movies/{id}`.
+    pub async fn delete_movie(&self, request: Request) -> R<Response> {
+        self.delete_title(request, "movie").await
+    }
+
+    /// Deletes one title that has no live file; the files on disk stay.
+    async fn delete_title(&self, request: Request, kind: &'static str) -> R<Response> {
+        let id = crate::http::path_value(request.extensions(), "id")
+            .unwrap_or_default()
+            .to_string();
+        let result = if kind == "series" {
+            self.store.delete_series(&id).await
+        } else {
+            self.store.delete_movie(&id).await
+        };
+        let deleted = match result {
+            Ok(deleted) => deleted,
+            Err(Error::NotFound) => {
+                return Err(api::not_found(kind, &id, format!("{kind} not found")).into())
+            }
+            Err(Error::HasFiles) => {
+                return Err(api::conflict(
+                    api::ErrorCode::TitleHasFiles,
+                    format!("the {kind} still has a file; delete or remove the files first"),
+                )
+                .into())
+            }
+            Err(e) => return Err(Failure::internal(e)),
+        };
+        if let Some(lounges) = &self.lounges {
+            lounges.files_gone_soon(deleted.file_ids);
+        }
+        remove_images(&self.data_dir, &deleted.image_paths);
+        let mut response = Response::new(Body::empty());
+        *response.status_mut() = StatusCode::NO_CONTENT;
+        Ok(response)
     }
 }
 

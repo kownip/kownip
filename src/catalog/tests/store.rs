@@ -440,9 +440,10 @@ async fn library_counts_per_library() {
             shows.id.clone(),
             LibraryCounts {
                 library_id: shows.id.clone(),
-                series: 2,
-                seasons: 2,
-                episodes: 3,
+                // Rows without a file are not counted.
+                series: 1,
+                seasons: 1,
+                episodes: 1,
                 files: 1,
                 unprobed: 1,
                 unmatched: 1,

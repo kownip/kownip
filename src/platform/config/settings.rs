@@ -763,6 +763,8 @@ fn registry() -> Vec<Setting> {
             .default_value("0").advanced().writable(),
         setting("admin.settings.metadata.stills_max_age", "Episode still age limit", "metadata", SettingType::Duration, "Full-size stills not viewed for this long are deleted, and downloaded again when someone opens them. 0 means keep them.")
             .default_value("0s").advanced().writable(),
+        setting("admin.settings.metadata.episodes_without_files", "Episodes without files", "metadata", SettingType::Enum, "keep lists every episode the provider knows, also the ones you do not have, and shows them as missing. off lists only the episodes that have a file, and switching to off deletes the details, stills and credits of the others.")
+            .default_value("keep").options(&["keep", "off"]).writable(),
         setting(
             "admin.settings.jobs.prune_schedule",
             "Job history prune schedule",
@@ -915,6 +917,16 @@ fn registry() -> Vec<Setting> {
             "How long stored provider metadata is kept before it is fetched again, or deleted when no library holds it. TMDB allows at most 6 months (4320h); longer values are capped.",
         )
         .default_value("3600h0m0s")
+        .writable(),
+        setting(
+            "admin.settings.search.metadata_max_size",
+            "Provider data size limit",
+            "search",
+            SettingType::Integer,
+            "The most space the images of stored provider data no library holds may use, in GB. The least recently used titles go first. 0 means no limit.",
+        )
+        .default_value("0")
+        .min(0)
         .writable(),
         setting(
             "admin.settings.search.alias_languages",
@@ -1189,6 +1201,7 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
             // parse already checked it
             cfg.title_metadata_max_age = Duration::parse(text).unwrap_or_default();
         }
+        "KOWNIP_SEARCH_METADATA_MAX_SIZE" => cfg.title_metadata_max_size = int,
         "KOWNIP_SEARCH_ALIAS_COUNTRIES" => cfg.search_alias_countries = text.to_string(),
         "KOWNIP_ACQUISITION_REQUIRE_APPROVAL" => cfg.acquisition_approval_off = text != "true",
         "KOWNIP_SERVER_LOG_LEVEL" => cfg.log_level = text.to_string(),
@@ -1291,6 +1304,9 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
         "KOWNIP_METADATA_STILLS_MAX_SIZE" => cfg.metadata_stills_max_size = int,
         "KOWNIP_METADATA_STILLS_MAX_AGE" => {
             cfg.metadata_stills_max_age = Duration::parse(text).unwrap_or_default()
+        }
+        "KOWNIP_METADATA_EPISODES_WITHOUT_FILES" => {
+            cfg.metadata_episodes_without_files = text.to_string()
         }
         "KOWNIP_JOBS_PRUNE_SCHEDULE" => cfg.jobs_prune_schedule = text.to_string(),
         "KOWNIP_SERVER_TIMEZONE" => cfg.timezone = text.to_string(),
@@ -1474,6 +1490,7 @@ mod tests {
             "KOWNIP_METADATA_STILLS",
             "KOWNIP_METADATA_STILLS_MAX_SIZE",
             "KOWNIP_METADATA_STILLS_MAX_AGE",
+            "KOWNIP_METADATA_EPISODES_WITHOUT_FILES",
             "KOWNIP_JOBS_PRUNE_SCHEDULE",
             "KOWNIP_METADATA_TMDB_RATE",
             "KOWNIP_METADATA_TMDB_BURST",
@@ -1489,6 +1506,7 @@ mod tests {
             "KOWNIP_SEARCH_ONLINE_FOR_USERS",
             "KOWNIP_SEARCH_ONLINE_PER_MINUTE",
             "KOWNIP_SEARCH_METADATA_MAX_AGE",
+            "KOWNIP_SEARCH_METADATA_MAX_SIZE",
             "KOWNIP_SEARCH_ALIAS_LANGUAGES",
             "KOWNIP_SEARCH_ALIAS_COUNTRIES",
             "KOWNIP_ACQUISITION_REQUIRE_APPROVAL",
@@ -1521,6 +1539,7 @@ mod tests {
             "KOWNIP_METADATA_STILLS",
             "KOWNIP_METADATA_STILLS_MAX_SIZE",
             "KOWNIP_METADATA_STILLS_MAX_AGE",
+            "KOWNIP_METADATA_EPISODES_WITHOUT_FILES",
             "KOWNIP_JOBS_PRUNE_SCHEDULE",
             "KOWNIP_METADATA_TMDB_RATE",
             "KOWNIP_METADATA_TMDB_BURST",

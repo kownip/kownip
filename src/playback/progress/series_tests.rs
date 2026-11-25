@@ -295,3 +295,26 @@ async fn series_progress_revision() {
     let (status, _, _) = get("local", Some(deleted_tag)).await;
     assert_eq!(status, 200, "reordered episodes must change the tag");
 }
+
+#[test]
+fn pick_next_episode_skips_episodes_without_a_file() {
+    let episodes: Vec<String> = ["e1", "e2", "e3", "e4"].map(String::from).to_vec();
+    let has_file = |id: &str| id == "e1" || id == "e4";
+    let pick =
+        |watched: &[&str]| super::pick_next_episode(&episodes, watched_set(watched), has_file);
+
+    // After e1 the files-only pick is e4; e2 and e3 are named as passed over.
+    assert_eq!(
+        pick(&["e1"]),
+        ("e4".to_string(), vec!["e2".into(), "e3".into()])
+    );
+    // Nothing watched: e1 itself.
+    assert_eq!(pick(&[]), ("e1".to_string(), Vec::new()));
+    // Everything with a file is watched: no pick, the first missing one after
+    // the last watched episode.
+    assert_eq!(pick(&["e1", "e4"]), (String::new(), Vec::new()));
+    assert_eq!(pick(&["e1", "e2"]), ("e4".to_string(), vec!["e3".into()]));
+    // The last watched episode is e1 and the only unwatched file is behind it.
+    let only_missing = super::pick_next_episode(&episodes, watched_set(&["e1"]), |id| id == "e1");
+    assert_eq!(only_missing, (String::new(), vec!["e2".to_string()]));
+}

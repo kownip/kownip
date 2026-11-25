@@ -20,7 +20,7 @@ use crate::platform::api::{self, Error, Failure};
 use crate::platform::db::{Db, DbConn, DbRef};
 use crate::platform::identity;
 use crate::playback::selection::{self, ClientProfile, DefaultsHolder, Preferences};
-use crate::playback::NextEpisode;
+use crate::playback::{NextLookup, SkippedEpisode};
 use crate::timestamp::{Duration, Timestamp};
 use crate::vodengine::{MediaInfo, Target, TranscodeSpec};
 
@@ -82,13 +82,13 @@ pub trait Items: Send + Sync {
         self.item_files(item_id).await
     }
     /// The episode that follows `episode_id`, if any.
-    async fn next_episode(&self, episode_id: &str) -> catalog::Result<Option<NextEpisode>>;
+    async fn next_episode(&self, episode_id: &str) -> catalog::Result<NextLookup>;
     /// As [`Items::next_episode`], on one held connection.
     async fn next_episode_on(
         &self,
         _db: &mut DbRef<'_>,
         episode_id: &str,
-    ) -> catalog::Result<Option<NextEpisode>> {
+    ) -> catalog::Result<NextLookup> {
         self.next_episode(episode_id).await
     }
 }
@@ -139,7 +139,7 @@ impl Items for catalog::Store {
         })
     }
 
-    async fn next_episode(&self, episode_id: &str) -> catalog::Result<Option<NextEpisode>> {
+    async fn next_episode(&self, episode_id: &str) -> catalog::Result<NextLookup> {
         crate::playback::find_next_episode(self, episode_id).await
     }
 
@@ -184,7 +184,7 @@ impl Items for catalog::Store {
         &self,
         db: &mut DbRef<'_>,
         episode_id: &str,
-    ) -> catalog::Result<Option<NextEpisode>> {
+    ) -> catalog::Result<NextLookup> {
         crate::playback::find_next_episode_on(self, db, episode_id).await
     }
 }
@@ -349,7 +349,7 @@ impl Held {
         &mut self,
         items: &dyn Items,
         episode_id: &str,
-    ) -> catalog::Result<Option<NextEpisode>> {
+    ) -> catalog::Result<NextLookup> {
         match self.db() {
             Some(mut db) => items.next_episode_on(&mut db, episode_id).await,
             None => items.next_episode(episode_id).await,
@@ -993,8 +993,7 @@ impl Handler {
         };
         let next = if item.owner_kind == OWNER_EPISODE {
             match held.next_episode(self.items.as_ref(), &item_id).await {
-                Ok(Some(next)) => Some(next),
-                Ok(None) => None,
+                Ok(lookup) => lookup,
                 Err(e) => {
                     return Err(Failure::internal(StartError(format!(
                         "next episode after {item_id}: {e}"
@@ -1002,7 +1001,7 @@ impl Handler {
                 }
             }
         } else {
-            None
+            NextLookup::default()
         };
         drop(held);
         // Admission runs last, once every other answer is ready, so a refusal
@@ -1102,7 +1101,8 @@ impl Handler {
             subtitle,
             unavailable,
             resume_position_ms: resume_ms,
-            next_episode: next,
+            next_missing: next.missing(),
+            next_episode: next.next,
         };
         Ok(api::write_json(StatusCode::OK, &response))
     }
@@ -1208,7 +1208,8 @@ struct StartResponse {
     subtitle: Option<SubtitleRef>,
     unavailable: Vec<selection::UnavailableTrack>,
     resume_position_ms: Option<i64>,
-    next_episode: Option<NextEpisode>,
+    next_episode: Option<crate::playback::NextEpisode>,
+    next_missing: Option<SkippedEpisode>,
 }
 
 /// The noun used in client-facing messages.

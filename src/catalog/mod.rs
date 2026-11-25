@@ -5,9 +5,11 @@
 pub mod browse;
 pub mod collections;
 pub mod folderimport;
+mod guide_rows;
 pub mod libraries;
 pub mod metadata_store;
 pub mod signin_art;
+mod title_delete;
 pub mod titles_store;
 
 mod store;
@@ -21,7 +23,9 @@ use thiserror::Error;
 use crate::platform::db;
 use crate::timestamp::Timestamp;
 
+pub use guide_rows::GuideEpisodeRow;
 pub use store::*;
+pub use title_delete::DeletedTitle;
 
 /// Requests a full-size still in the background.
 pub trait StillFetcher: Send + Sync {
@@ -37,6 +41,9 @@ pub enum Error {
     /// A cursor that does not decode, or names another sort.
     #[error("catalog: bad cursor")]
     BadCursor,
+    /// The title still has a live file.
+    #[error("catalog: title has files")]
+    HasFiles,
     /// The database failed.
     #[error(transparent)]
     Db(#[from] db::Error),
@@ -406,6 +413,9 @@ pub struct Episode {
     pub locked_fields: Vec<String>,
     /// When metadata last refreshed the row.
     pub metadata_updated_at: Timestamp,
+    /// Whether the episode has a live file. The store keeps it in step with
+    /// the files; saving an episode never writes it.
+    pub has_file: bool,
     /// When the row was added.
     pub added_at: Timestamp,
     /// When the row last changed.
@@ -720,6 +730,7 @@ pub fn routes_with(
     );
     let mut libraries_handler = libraries::Handler::new(std::sync::Arc::clone(&store))
         .with_access(access)
+        .with_data_dir(data_dir)
         .with_lounges(options.lounges.clone());
     if options.busy.is_some() || options.invalidator.is_some() {
         libraries_handler =
@@ -872,6 +883,16 @@ pub fn routes_with(
     libraries_route!("GET /api/v1/libraries/{id}", get, Level::User);
     libraries_route!("PATCH /api/v1/libraries/{id}", patch, Level::Admin);
     libraries_route!("DELETE /api/v1/libraries/{id}", delete, Level::Admin);
+    libraries_route!(
+        "DELETE /api/v1/admin/series/{id}",
+        delete_series,
+        Level::Admin
+    );
+    libraries_route!(
+        "DELETE /api/v1/admin/movies/{id}",
+        delete_movie,
+        Level::Admin
+    );
 }
 
 /// A flat AND of title filters.

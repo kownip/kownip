@@ -513,3 +513,344 @@ async fn purge_removed_keeps_live_series_refs() {
         assert_eq!(ids.get("tmdb"), Some(id), "{kind} external id kept");
     }
 }
+
+// --- episodes.has_file -------------------------------------------------------
+
+/// Asserts that `has_file` of every episode equals "has a live file".
+async fn assert_has_file_in_step(db: &db::Db, step: &str) {
+    let bad = count(
+        db,
+        "SELECT COUNT(*) AS n FROM episodes e WHERE e.has_file <> EXISTS ( \
+         SELECT 1 FROM video_files f WHERE f.owner_kind = 'episode' AND f.owner_id = e.id \
+         AND f.removed_at IS NULL)",
+        &[],
+    )
+    .await;
+    assert_eq!(bad, 0, "has_file differs from the live files after {step}");
+}
+
+async fn has_file(store: &Store, id: &str) -> bool {
+    store.get_episode(id).await.expect("episode").has_file
+}
+
+#[tokio::test]
+async fn has_file_follows_every_file_writer() {
+    let (store, db) = store().await;
+    let lib = show_library(&store).await;
+    let ser = series(&store, &lib, "Files", 2020).await;
+    let season = season(&store, &ser, 1).await;
+    let mut one = episode(&store, &season, 1, "One").await;
+    one.match_status = MATCH_MATCHED.to_string();
+    store.save_episode(&mut one).await.expect("matched");
+    let two = episode(&store, &season, 2, "Two").await;
+    assert_has_file_in_step(db.db(), "creating episodes").await;
+    assert!(!has_file(&store, &one.id).await);
+
+    let mut file = episode_file(&store, &lib, &one, "files-1.mkv").await;
+    assert_has_file_in_step(db.db(), "insert").await;
+    assert!(has_file(&store, &one.id).await);
+
+    // A second file, then a move of the first to another episode.
+    let extra = episode_file(&store, &lib, &one, "files-1b.mkv").await;
+    file.owner_id = two.id.clone();
+    store
+        .save_video_file(&mut file, &mut [])
+        .await
+        .expect("move");
+    assert_has_file_in_step(db.db(), "move").await;
+    assert!(has_file(&store, &one.id).await, "one keeps its other file");
+    assert!(has_file(&store, &two.id).await);
+
+    store
+        .mark_file_removed(&extra.id, Timestamp(1_000))
+        .await
+        .expect("remove");
+    assert_has_file_in_step(db.db(), "mark removed").await;
+    assert!(!has_file(&store, &one.id).await);
+
+    store.mark_file_restored(&extra.id).await.expect("restore");
+    assert_has_file_in_step(db.db(), "restore").await;
+    assert!(has_file(&store, &one.id).await);
+
+    store
+        .mark_file_removed(&extra.id, Timestamp(1_000))
+        .await
+        .expect("remove again");
+    store
+        .purge_removed(&lib.id, Timestamp(9_000))
+        .await
+        .expect("purge");
+    assert_has_file_in_step(db.db(), "purge").await;
+    assert!(!has_file(&store, &one.id).await);
+
+    // A rename drops a removed duplicate of the target path.
+    let stale = episode_file(&store, &lib, &two, "files-2-old.mkv").await;
+    store
+        .mark_file_removed(&stale.id, Timestamp(1_000))
+        .await
+        .expect("remove stale");
+    assert!(store
+        .rename_video_file(&file.id, "files-1.mkv", "files-2-old.mkv")
+        .await
+        .expect("rename"));
+    assert_has_file_in_step(db.db(), "rename over a removed duplicate").await;
+    assert!(has_file(&store, &two.id).await);
+}
+
+#[tokio::test]
+async fn purge_keeps_matched_episode_without_files() {
+    let (store, db) = store().await;
+    let lib = show_library(&store).await;
+    let ser = series(&store, &lib, "Matched", 2020).await;
+    let season = season(&store, &ser, 1).await;
+    let mut ep = episode(&store, &season, 1, "One").await;
+    ep.match_status = MATCH_MATCHED.to_string();
+    store.save_episode(&mut ep).await.expect("matched");
+    let file = episode_file(&store, &lib, &ep, "matched-1.mkv").await;
+    store
+        .replace_images(
+            OWNER_EPISODE,
+            &ep.id,
+            IMAGE_POSTER,
+            &[Image {
+                file_path: "still.jpg".to_string(),
+                ..Image::default()
+            }],
+        )
+        .await
+        .expect("images");
+    db.db()
+        .query(
+            "INSERT INTO watch_progress (user_id, owner_kind, owner_id, position_ms, duration_ms, watched, updated_at) \
+             VALUES ('local', 'episode', ?, 1000, 5000, FALSE, 1)",
+        )
+        .bind(&ep.id)
+        .execute(db.db())
+        .await
+        .expect("progress");
+    store
+        .mark_file_removed(&file.id, Timestamp(1_000))
+        .await
+        .expect("mark");
+
+    let n = store
+        .purge_removed(&lib.id, Timestamp(9_000))
+        .await
+        .expect("purge");
+    assert_eq!(n, 1, "purged files");
+    assert!(!has_file(&store, &ep.id).await);
+    for (table, want) in [
+        ("episodes", 1),
+        ("seasons", 1),
+        ("series", 1),
+        ("images", 1),
+        ("watch_progress", 1),
+        ("video_files", 0),
+    ] {
+        let got = count(db.db(), &format!("SELECT COUNT(*) AS n FROM {table}"), &[]).await;
+        assert_eq!(got, want, "{table} left");
+    }
+}
+
+// --- delete a title ---------------------------------------------------------
+
+async fn cached_title(store: &Store, provider_id: &str) -> TitleMetadata {
+    let mut title = TitleMetadata {
+        kind: TITLE_SERIES.to_string(),
+        provider: "tmdb".to_string(),
+        provider_id: provider_id.to_string(),
+        title: format!("Title {provider_id}"),
+        detailed: true,
+        ..TitleMetadata::default()
+    };
+    store
+        .upsert_title_metadata(&mut title)
+        .await
+        .expect("title");
+    title
+}
+
+#[tokio::test]
+async fn delete_series_removes_everything_under_it() {
+    let (store, db) = store().await;
+    let lib = show_library(&store).await;
+    let ser = series(&store, &lib, "Doomed", 2020).await;
+    let season = season(&store, &ser, 1).await;
+    let ep = episode(&store, &season, 1, "One").await;
+    let other = series(&store, &lib, "Other", 2021).await;
+    let other_season = self::season(&store, &other, 1).await;
+    let other_ep = episode(&store, &other_season, 1, "Kept").await;
+    let title = cached_title(&store, "1").await;
+    store
+        .link_metadata(OWNER_SERIES, &ser.id, &title.id)
+        .await
+        .expect("link");
+    let gone_file = episode_file(&store, &lib, &ep, "doomed-1.mkv").await;
+    store
+        .mark_file_removed(&gone_file.id, Timestamp(1_000))
+        .await
+        .expect("mark");
+    for (kind, id) in [
+        (OWNER_SERIES, &ser.id),
+        (OWNER_SEASON, &season.id),
+        (OWNER_EPISODE, &ep.id),
+        (OWNER_EPISODE, &other_ep.id),
+    ] {
+        insert_image(&db, kind, id, IMAGE_POSTER, &format!("{id}.jpg")).await;
+        insert_external_id(&db, kind, id, "tmdb", id).await;
+    }
+    insert_watch_progress(&db, OWNER_EPISODE, &ep.id).await;
+    insert_watch_progress(&db, OWNER_EPISODE, &other_ep.id).await;
+    db.query(
+        "INSERT INTO title_tags (title_kind, title_id, tag, added_at) VALUES ('series', ?, 'x', 1)",
+    )
+    .bind(&ser.id)
+    .execute(db.db())
+    .await
+    .expect("tag");
+    let guide_image = {
+        let mut guide = cached_title(&store, "1-g").await;
+        guide.parent_id = title.id.clone();
+        guide.provider = "tmdb:guide".to_string();
+        guide.kind = TITLE_EPISODE.to_string();
+        guide.id = String::new();
+        store
+            .upsert_title_metadata(&mut guide)
+            .await
+            .expect("guide");
+        insert_image(&db, OWNER_METADATA, &guide.id, IMAGE_THUMB, "guide.jpg").await;
+        "guide.jpg".to_string()
+    };
+
+    let deleted = store.delete_series(&ser.id).await.expect("delete");
+    assert_eq!(deleted.file_ids, vec![gone_file.id.clone()]);
+    let mut paths = deleted.image_paths.clone();
+    paths.sort();
+    let mut want = vec![
+        format!("{}.jpg", ser.id),
+        format!("{}.jpg", season.id),
+        format!("{}.jpg", ep.id),
+        guide_image,
+    ];
+    want.sort();
+    assert_eq!(paths, want);
+    assert!(matches!(
+        store.get_series(&ser.id).await,
+        Err(Error::NotFound)
+    ));
+    assert!(store.get_title_metadata(&title.id).await.is_err());
+    for (table, want) in [
+        ("series", 1),
+        ("seasons", 1),
+        ("episodes", 1),
+        ("video_files", 0),
+        ("external_ids", 1),
+        ("images", 1),
+        ("watch_progress", 1),
+        ("title_tags", 0),
+    ] {
+        let got = count(db.db(), &format!("SELECT COUNT(*) AS n FROM {table}"), &[]).await;
+        assert_eq!(got, want, "{table} left");
+    }
+    store
+        .get_episode(&other_ep.id)
+        .await
+        .expect("other episode");
+    assert!(matches!(
+        store.delete_series(&ser.id).await,
+        Err(Error::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn delete_series_refuses_a_live_file_and_keeps_shared_title_rows() {
+    let (store, db) = store().await;
+    let lib = show_library(&store).await;
+    let ser = series(&store, &lib, "Live", 2020).await;
+    let season = season(&store, &ser, 1).await;
+    let ep = episode(&store, &season, 1, "One").await;
+    let file = episode_file(&store, &lib, &ep, "live-1.mkv").await;
+    insert_image(&db, OWNER_EPISODE, &ep.id, IMAGE_POSTER, "still.jpg").await;
+    assert!(matches!(
+        store.delete_series(&ser.id).await,
+        Err(Error::HasFiles)
+    ));
+    for table in ["series", "episodes", "images", "video_files"] {
+        let got = count(db.db(), &format!("SELECT COUNT(*) AS n FROM {table}"), &[]).await;
+        assert_eq!(got, 1, "{table} changed");
+    }
+
+    // Once the file is only marked removed, the delete works. Another series
+    // that links the same title row keeps it.
+    let sibling = series(&store, &lib, "Sibling", 2020).await;
+    let title = cached_title(&store, "2").await;
+    for id in [&ser.id, &sibling.id] {
+        store
+            .link_metadata(OWNER_SERIES, id, &title.id)
+            .await
+            .expect("link");
+    }
+    store
+        .mark_file_removed(&file.id, Timestamp(1_000))
+        .await
+        .expect("mark");
+    store.delete_series(&ser.id).await.expect("delete");
+    store.get_title_metadata(&title.id).await.expect("kept");
+
+    // A request that wants the title keeps it too.
+    let wanted = cached_title(&store, "3").await;
+    let lone = series(&store, &lib, "Lone", 2020).await;
+    store
+        .link_metadata(OWNER_SERIES, &lone.id, &wanted.id)
+        .await
+        .expect("link");
+    store
+        .set_title_wanted(&wanted.id, true)
+        .await
+        .expect("wanted");
+    store.delete_series(&lone.id).await.expect("delete");
+    store
+        .get_title_metadata(&wanted.id)
+        .await
+        .expect("wanted kept");
+}
+
+#[tokio::test]
+async fn delete_movie_removes_it_and_refuses_a_live_file() {
+    let (store, db) = store().await;
+    let lib = library(&store).await;
+    let doomed = movie(&store, &lib, "Doomed", 2000).await;
+    let kept = movie(&store, &lib, "Kept", 2001).await;
+    let doomed_file = file(&store, &lib, &doomed, "doomed.mkv").await;
+    file(&store, &lib, &kept, "kept.mkv").await;
+    for id in [&doomed.id, &kept.id] {
+        insert_image(&db, OWNER_MOVIE, id, IMAGE_POSTER, &format!("{id}.jpg")).await;
+        insert_external_id(&db, OWNER_MOVIE, id, "tmdb", id).await;
+        insert_watch_progress(&db, OWNER_MOVIE, id).await;
+    }
+    assert!(matches!(
+        store.delete_movie(&doomed.id).await,
+        Err(Error::HasFiles)
+    ));
+    store
+        .mark_file_removed(&doomed_file.id, Timestamp(1_000))
+        .await
+        .expect("mark");
+    let deleted = store.delete_movie(&doomed.id).await.expect("delete");
+    assert_eq!(deleted.image_paths, vec![format!("{}.jpg", doomed.id)]);
+    assert_eq!(deleted.file_ids, vec![doomed_file.id.clone()]);
+    for (table, want) in [
+        ("movies", 1),
+        ("images", 1),
+        ("external_ids", 1),
+        ("watch_progress", 1),
+        ("video_files", 1),
+    ] {
+        let got = count(db.db(), &format!("SELECT COUNT(*) AS n FROM {table}"), &[]).await;
+        assert_eq!(got, want, "{table} left");
+    }
+    assert!(matches!(
+        store.delete_movie(&doomed.id).await,
+        Err(Error::NotFound)
+    ));
+}

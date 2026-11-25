@@ -196,6 +196,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0046_image_retention",
         include_str!("../../../migrations/0046_image_retention.sql"),
     ),
+    (
+        "0047_episode_has_file",
+        include_str!("../../../migrations/0047_episode_has_file.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";

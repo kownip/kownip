@@ -1312,6 +1312,9 @@ impl Store {
                 .await?;
         }
         for (kind, id) in &owners {
+            if kind == OWNER_EPISODE {
+                super::store::sync_has_file(&mut tx, id).await?;
+            }
             let left: i64 = tx
                 .query(&self.q(
                     "SELECT COUNT(*) AS n FROM video_files WHERE owner_kind = ? AND owner_id = ?",
@@ -1343,8 +1346,10 @@ impl Store {
         }
 
         // Shows: the purged episode files hand their owner rows to the emptied
-        // chain. Episodes and their refs go first, then the season and its
-        // refs, then the series and its refs.
+        // chain. An episode goes only when it has no file row at all and no
+        // provider lists it (unmatched); matched and manual episodes stay.
+        // Episodes and their refs go first, then the season and its refs, then
+        // the series and its refs.
         let mut affected: Vec<(String, String)> = Vec::new();
         for (kind, id) in &owners {
             if kind != OWNER_EPISODE {
@@ -1373,7 +1378,8 @@ impl Store {
         for (season_id, series_id) in &affected {
             let episode_empty = "SELECT e.id FROM episodes e \
                  WHERE e.season_id = ? AND NOT EXISTS ( \
-                 SELECT 1 FROM video_files f WHERE f.owner_kind = ? AND f.owner_id = e.id)";
+                 SELECT 1 FROM video_files f WHERE f.owner_kind = ? AND f.owner_id = e.id) \
+                 AND e.match_status = 'unmatched'";
             let season_empty = "SELECT id FROM seasons WHERE id = ? AND NOT EXISTS ( \
                  SELECT 1 FROM episodes e WHERE e.season_id = seasons.id)";
             let series_empty = "SELECT id FROM series WHERE id = ? AND NOT EXISTS ( \

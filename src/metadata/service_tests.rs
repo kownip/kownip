@@ -2569,3 +2569,509 @@ async fn still_cleanup_backfills_missing_sizes() {
         .unwrap();
     assert_eq!(kept[0].size_bytes, Some(10));
 }
+
+// --- episode rows for every listed episode --------------------------------
+
+/// A scripted series with the listed episodes per season; every episode has a
+/// small and a large still on `url`.
+fn rows_provider(url: &str, listed: &[(i64, &[i64])]) -> ScriptedProvider {
+    let still = |n: i64| {
+        vec![ImageRef {
+            url: format!("{url}/poster?{n}"),
+            ..ImageRef::default()
+        }]
+    };
+    let info = SeriesInfo {
+        provider: "tmdb".into(),
+        external_id: "88".into(),
+        title: "Rows".into(),
+        year: 2020,
+        seasons: listed
+            .iter()
+            .map(|(number, _)| SeasonInfo {
+                number: *number,
+                ..SeasonInfo::default()
+            })
+            .collect(),
+        ..SeriesInfo::default()
+    };
+    let seasons = listed
+        .iter()
+        .map(|(number, episodes)| {
+            (
+                *number,
+                SeasonInfo {
+                    number: *number,
+                    episodes: episodes
+                        .iter()
+                        .map(|n| EpisodeInfo {
+                            season_number: *number,
+                            number: *n,
+                            title: format!("S{number}E{n}"),
+                            stills: still(*n),
+                            large_stills: still(*n + 100),
+                            ..EpisodeInfo::default()
+                        })
+                        .collect(),
+                    ..SeasonInfo::default()
+                },
+            )
+        })
+        .collect();
+    tmdb_series_provider(info, seasons)
+}
+
+fn rows_service(
+    cat: &Arc<catalog::Store>,
+    p: ScriptedProvider,
+    keep: bool,
+) -> (Service, Arc<crate::app::Live<bool>>) {
+    let data_dir = tempfile::tempdir().expect("data dir").keep();
+    let live = Arc::new(crate::app::Live::new(keep));
+    let service = Service::new(
+        Arc::clone(cat) as Arc<dyn MetadataStore>,
+        vec![provider(p)],
+        super::ServiceConfig {
+            data_dir: data_dir.to_string_lossy().into_owned(),
+            now: Some(Arc::new(fixed_now)),
+            ..super::ServiceConfig::default()
+        },
+    )
+    .expect("service")
+    .with_keep_missing(Arc::clone(&live));
+    (service, live)
+}
+
+async fn count_rows(db: &crate::platform::db::dbtest::TestDb, sql: &str, arg: &str) -> i64 {
+    db.query(sql)
+        .bind(arg)
+        .fetch_one(db.db())
+        .await
+        .expect("count")
+        .get("n")
+        .expect("n")
+}
+
+/// The (season, episode, has_file, match_status) of every episode row.
+async fn episode_rows(cat: &catalog::Store, series_id: &str) -> Vec<(i64, i64, bool, String)> {
+    let mut out = Vec::new();
+    for season in cat.list_seasons(series_id).await.expect("seasons") {
+        for e in cat.list_episodes(&season.id).await.expect("episodes") {
+            out.push((season.number, e.number, e.has_file, e.match_status));
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn refresh_stores_credits_for_episodes_without_a_file() {
+    use crate::platform::db::dbtest;
+    let server = super::fake::MediaServer::start().await;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let library = catalog::tests::show_library(&cat).await;
+    let series = catalog::tests::series(&cat, &library, "Rows", 2020).await;
+    let s1 = catalog::tests::season(&cat, &series, 1).await;
+    let owned = catalog::tests::episode(&cat, &s1, 1, "file one").await;
+    catalog::tests::episode_file(&cat, &library, &owned, "one.mkv").await;
+
+    let mut p = rows_provider(&server.url, &[(1, &[1, 2]), (2, &[1])]);
+    let credit = |name: &str| catalog::Credit {
+        provider: "tmdb".into(),
+        provider_id: name.into(),
+        credit_id: name.into(),
+        name: name.into(),
+        kind: "crew".into(),
+        department: "Directing".into(),
+        job: "Director".into(),
+        ..catalog::Credit::default()
+    };
+    p.episode_credits = Some(std::collections::BTreeMap::from([
+        ((1, 1), vec![credit("Owned Director")]),
+        ((1, 2), vec![credit("Missing Director")]),
+        ((2, 1), vec![credit("Later Director")]),
+    ]));
+    let (service, _) = rows_service(&cat, p, true);
+    refresh_series(&service, &series.id).await.expect("refresh");
+
+    let mut names = Vec::new();
+    for season in cat.list_seasons(&series.id).await.expect("seasons") {
+        for e in cat.list_episodes(&season.id).await.expect("episodes") {
+            let credits = cat
+                .list_credits(catalog::OWNER_EPISODE, &e.id, "crew", 10)
+                .await
+                .expect("credits");
+            assert_eq!(
+                credits.len(),
+                1,
+                "S{}E{} has credits",
+                season.number,
+                e.number
+            );
+            names.push((e.has_file, credits[0].name.clone()));
+        }
+    }
+    assert_eq!(
+        names,
+        vec![
+            (true, "Owned Director".to_string()),
+            (false, "Missing Director".to_string()),
+            (false, "Later Director".to_string()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn refresh_creates_a_row_for_every_listed_episode() {
+    use crate::platform::db::dbtest;
+    let server = super::fake::MediaServer::start().await;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let library = catalog::tests::show_library(&cat).await;
+    let series = catalog::tests::series(&cat, &library, "Rows", 2020).await;
+    let s1 = catalog::tests::season(&cat, &series, 1).await;
+    let owned = catalog::tests::episode(&cat, &s1, 1, "file one").await;
+    catalog::tests::episode_file(&cat, &library, &owned, "one.mkv").await;
+
+    let (service, _) = rows_service(
+        &cat,
+        rows_provider(&server.url, &[(1, &[1, 2]), (2, &[1])]),
+        true,
+    );
+    refresh_series(&service, &series.id).await.expect("refresh");
+
+    assert_eq!(
+        episode_rows(&cat, &series.id).await,
+        vec![
+            (1, 1, true, "matched".to_string()),
+            (1, 2, false, "matched".to_string()),
+            (2, 1, false, "matched".to_string()),
+        ]
+    );
+    let s1_rows = cat.list_episodes(&s1.id).await.expect("episodes");
+    assert_eq!(s1_rows[0].id, owned.id, "the file's row is the same row");
+    assert_eq!(s1_rows[1].title, "S1E2");
+    for episode in cat.list_seasons(&series.id).await.expect("seasons").iter() {
+        for e in cat.list_episodes(&episode.id).await.expect("episodes") {
+            let images = cat
+                .list_images(catalog::OWNER_EPISODE, &e.id)
+                .await
+                .expect("images");
+            assert!(
+                images.iter().any(|i| i.kind == catalog::IMAGE_THUMB),
+                "episode {} has its thumb",
+                e.number
+            );
+            assert!(images.iter().any(|i| i.kind == catalog::IMAGE_STILL));
+        }
+    }
+    assert_eq!(
+        count_rows(
+            &db,
+            "SELECT COUNT(*) AS n FROM images WHERE owner_kind = ?",
+            catalog::OWNER_METADATA
+        )
+        .await,
+        0,
+        "no still is owned by a guide row"
+    );
+
+    // A second refresh adds no row and downloads nothing.
+    let hits = server.hits();
+    refresh_series(&service, &series.id).await.expect("again");
+    assert_eq!(episode_rows(&cat, &series.id).await.len(), 3);
+    assert_eq!(
+        server.hits(),
+        hits,
+        "an unchanged still is not fetched again"
+    );
+}
+
+#[tokio::test]
+async fn a_scanned_file_joins_the_listed_episode_row() {
+    use crate::platform::db::dbtest;
+    let server = super::fake::MediaServer::start().await;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let library = catalog::tests::show_library(&cat).await;
+    let series = catalog::tests::series(&cat, &library, "Rows", 2020).await;
+    let (service, _) = rows_service(&cat, rows_provider(&server.url, &[(1, &[1, 2])]), true);
+    // Nothing is scanned yet; the refresh needs a season to start from.
+    catalog::tests::season(&cat, &series, 1).await;
+    refresh_series(&service, &series.id).await.expect("refresh");
+    let s1 = cat.find_season(&series.id, 1).await.expect("season");
+    let row = cat.find_episode(&s1.id, 2).await.expect("row");
+    assert!(!row.has_file);
+    let hits = server.hits();
+
+    // The scan finds the episode by number and attaches the file.
+    let found = cat.find_episode(&s1.id, 2).await.expect("found");
+    catalog::tests::episode_file(&cat, &library, &found, "two.mkv").await;
+    refresh_series(&service, &series.id).await.expect("again");
+
+    let joined = cat.find_episode(&s1.id, 2).await.expect("joined");
+    assert_eq!(joined.id, row.id);
+    assert!(joined.has_file);
+    assert_eq!(server.hits(), hits, "the file brings no second download");
+}
+
+#[tokio::test]
+async fn a_dropped_episode_goes_without_a_file_and_unmatches_with_one() {
+    use crate::platform::db::dbtest;
+    let server = super::fake::MediaServer::start().await;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let library = catalog::tests::show_library(&cat).await;
+    let series = catalog::tests::series(&cat, &library, "Rows", 2020).await;
+    catalog::tests::season(&cat, &series, 1).await;
+    let (service, _) = rows_service(
+        &cat,
+        rows_provider(&server.url, &[(1, &[1, 2, 3]), (2, &[1])]),
+        true,
+    );
+    refresh_series(&service, &series.id).await.expect("refresh");
+    let s1 = cat.find_season(&series.id, 1).await.expect("season");
+    let with_file = cat.find_episode(&s1.id, 3).await.expect("e3");
+    catalog::tests::episode_file(&cat, &library, &with_file, "three.mkv").await;
+    let gone = cat.find_episode(&s1.id, 2).await.expect("e2");
+    assert!(!cat
+        .list_images(catalog::OWNER_EPISODE, &gone.id)
+        .await
+        .expect("images")
+        .is_empty());
+
+    // The provider now lists only episode 1; season 2 is gone too.
+    let (service, _) = rows_service(&cat, rows_provider(&server.url, &[(1, &[1])]), true);
+    refresh_series(&service, &series.id).await.expect("refresh");
+
+    assert_eq!(
+        episode_rows(&cat, &series.id).await,
+        vec![
+            (1, 1, false, "matched".to_string()),
+            (1, 3, true, "unmatched".to_string()),
+        ]
+    );
+    assert!(cat
+        .list_images(catalog::OWNER_EPISODE, &gone.id)
+        .await
+        .expect("images")
+        .is_empty());
+    assert!(
+        cat.find_season(&series.id, 2).await.is_err(),
+        "the emptied season is deleted"
+    );
+}
+
+#[tokio::test]
+async fn a_provider_error_deletes_no_row() {
+    use crate::platform::db::dbtest;
+    let server = super::fake::MediaServer::start().await;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let library = catalog::tests::show_library(&cat).await;
+    let series = catalog::tests::series(&cat, &library, "Rows", 2020).await;
+    catalog::tests::season(&cat, &series, 1).await;
+    let (service, _) = rows_service(&cat, rows_provider(&server.url, &[(1, &[1, 2])]), true);
+    refresh_series(&service, &series.id).await.expect("refresh");
+    let before = episode_rows(&cat, &series.id).await;
+
+    let mut failing = rows_provider(&server.url, &[(1, &[1, 2])]);
+    failing.season_fail = Some(Failure::Unavailable);
+    let (service, _) = rows_service(&cat, failing, true);
+    assert!(refresh_series(&service, &series.id).await.is_err());
+    // A series the provider does not know leaves the rows alone as well.
+    let (service, _) = rows_service(&cat, ScriptedProvider::new("tmdb"), true);
+    let _ = refresh_series(&service, &series.id).await;
+    assert_eq!(episode_rows(&cat, &series.id).await, before);
+}
+
+#[tokio::test]
+async fn off_creates_no_rows_and_switching_to_off_deletes_them() {
+    use crate::platform::db::dbtest;
+    let server = super::fake::MediaServer::start().await;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let library = catalog::tests::show_library(&cat).await;
+
+    // Off from the start: only the episode with a file has a row.
+    let series = catalog::tests::series(&cat, &library, "Rows", 2020).await;
+    let s1 = catalog::tests::season(&cat, &series, 1).await;
+    let owned = catalog::tests::episode(&cat, &s1, 1, "file one").await;
+    catalog::tests::episode_file(&cat, &library, &owned, "one.mkv").await;
+    let (service, live) = rows_service(
+        &cat,
+        rows_provider(&server.url, &[(1, &[1, 2]), (2, &[1])]),
+        false,
+    );
+    refresh_series(&service, &series.id).await.expect("refresh");
+    assert_eq!(
+        episode_rows(&cat, &series.id).await,
+        vec![(1, 1, true, "matched".to_string())]
+    );
+
+    // Keep: rows appear. Then off: the rows without a file go, with their images.
+    live.store(true);
+    refresh_series(&service, &series.id).await.expect("keep");
+    assert_eq!(episode_rows(&cat, &series.id).await.len(), 3);
+    let s1_rows = cat.list_episodes(&s1.id).await.expect("episodes");
+    let missing = s1_rows
+        .iter()
+        .find(|e| e.number == 2)
+        .expect("e2")
+        .id
+        .clone();
+    live.store(false);
+    service.clean_episodes_without_files().await.expect("clean");
+    assert_eq!(
+        episode_rows(&cat, &series.id).await,
+        vec![(1, 1, true, "matched".to_string())]
+    );
+    assert!(cat
+        .list_images(catalog::OWNER_EPISODE, &missing)
+        .await
+        .expect("images")
+        .is_empty());
+    assert!(cat.find_season(&series.id, 2).await.is_err());
+}
+
+#[tokio::test]
+async fn a_cached_title_keeps_its_stills_on_the_guide_rows() {
+    use crate::platform::db::dbtest;
+    let server = super::fake::MediaServer::start().await;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let (service, _) = rows_service(&cat, rows_provider(&server.url, &[(1, &[1, 2])]), true);
+    let mut title = catalog::TitleMetadata {
+        kind: catalog::TITLE_SERIES.to_string(),
+        provider: "tmdb".to_string(),
+        provider_id: "88".to_string(),
+        title: "Rows".to_string(),
+        ..catalog::TitleMetadata::default()
+    };
+    cat.upsert_title_metadata(&mut title).await.expect("title");
+    service.want_title(&title.id, &token()).await.expect("want");
+    assert_eq!(
+        count_rows(
+            &db,
+            "SELECT COUNT(*) AS n FROM images WHERE owner_kind = ?",
+            catalog::OWNER_METADATA
+        )
+        .await,
+        4,
+        "a thumb and a still per episode, owned by the guide rows"
+    );
+}
+
+// --- the cache size cap ---------------------------------------------------
+
+#[tokio::test]
+async fn cache_size_cap_deletes_the_least_recently_used_titles() {
+    use crate::platform::db::dbtest;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let data_dir = tempfile::tempdir().expect("data dir").keep();
+    let service = Service::new(
+        Arc::clone(&cat) as Arc<dyn MetadataStore>,
+        vec![provider(ScriptedProvider::new("tmdb"))],
+        super::ServiceConfig {
+            data_dir: data_dir.to_string_lossy().into_owned(),
+            now: Some(Arc::new(fixed_now)),
+            ..super::ServiceConfig::default()
+        },
+    )
+    .expect("service");
+    std::fs::create_dir_all(data_dir.join("images")).expect("images dir");
+
+    // A cached title with one guide row and one 100 byte still. `viewed` is
+    // the still's last view; `size` is what the row records (None: not yet
+    // recorded, so the cap must read the file).
+    let add = |name: &'static str, viewed: i64, size: Option<i64>| {
+        let cat = Arc::clone(&cat);
+        let data_dir = data_dir.clone();
+        let db = db.db().clone();
+        async move {
+            let mut title = catalog::TitleMetadata {
+                kind: catalog::TITLE_SERIES.to_string(),
+                provider: "tmdb".to_string(),
+                provider_id: name.to_string(),
+                title: name.to_string(),
+                detailed: true,
+                fetched_at: Timestamp(1),
+                ..catalog::TitleMetadata::default()
+            };
+            cat.upsert_title_metadata(&mut title).await.expect("title");
+            let mut guide = catalog::TitleMetadata {
+                kind: catalog::TITLE_EPISODE.to_string(),
+                provider: "tmdb:guide".to_string(),
+                provider_id: format!("{name}-g"),
+                parent_id: title.id.clone(),
+                title: name.to_string(),
+                fetched_at: Timestamp(1),
+                ..catalog::TitleMetadata::default()
+            };
+            cat.upsert_title_metadata(&mut guide).await.expect("guide");
+            let rel = format!("images/{name}.jpg");
+            std::fs::write(data_dir.join(&rel), [0u8; 100]).expect("still file");
+            db.query(
+                "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, created_at, \
+                 last_viewed_at, size_bytes) VALUES (?, 'metadata', ?, 'thumb', ?, 1, ?, ?)",
+            )
+            .bind(format!("img-{name}"))
+            .bind(guide.id.clone())
+            .bind(rel)
+            .bind(viewed)
+            .bind(size)
+            .execute(&db)
+            .await
+            .expect("image");
+            title
+        }
+    };
+    let old = add("old", 10, Some(100)).await;
+    let recent = add("recent", 30, None).await;
+    let middle = add("middle", 20, Some(100)).await;
+    // A title a library holds is never deleted, whatever it costs.
+    let held = add("held", 1, Some(100)).await;
+    let mut library = catalog::Library {
+        name: "Shows".into(),
+        kind: catalog::KIND_SHOWS.into(),
+        root_path: "/media/shows".into(),
+        ..catalog::Library::default()
+    };
+    cat.create_library(&mut library).await.expect("library");
+    let mut ser = catalog::Series {
+        library_id: library.id.clone(),
+        title: "Held".into(),
+        sort_title: "held".into(),
+        ..catalog::Series::default()
+    };
+    cat.create_series(&mut ser).await.expect("series");
+    cat.link_metadata(catalog::OWNER_SERIES, &ser.id, &held.id)
+        .await
+        .expect("link");
+
+    // 300 bytes of cache (the held title does not count); no cap does nothing.
+    assert_eq!(service.sweep_cache_size(0).await.expect("sweep"), 0);
+    // A cap of 200 drops only the least recently used one.
+    assert_eq!(service.sweep_cache_size(200).await.expect("sweep"), 1);
+    assert!(cat.get_title_metadata(&old.id).await.is_err());
+    cat.get_title_metadata(&middle.id).await.expect("middle");
+    cat.get_title_metadata(&recent.id).await.expect("recent");
+    cat.get_title_metadata(&held.id).await.expect("held");
+    assert!(!data_dir.join("images/old.jpg").exists());
+    assert!(data_dir.join("images/recent.jpg").exists());
+    // The size the row did not record is read from the file now.
+    let size: i64 = db
+        .db()
+        .query("SELECT size_bytes AS n FROM images WHERE id = 'img-recent'")
+        .fetch_one(db.db())
+        .await
+        .expect("row")
+        .get("n")
+        .expect("size");
+    assert_eq!(size, 100);
+    // A cap of 1 byte drops the rest of the cache, not the held title.
+    assert_eq!(service.sweep_cache_size(1).await.expect("sweep"), 2);
+    cat.get_title_metadata(&held.id).await.expect("held");
+    assert!(data_dir.join("images/held.jpg").exists());
+}

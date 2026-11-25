@@ -19,7 +19,7 @@ use crate::catalog;
 use crate::platform::api;
 use crate::platform::db::dbtest;
 use crate::platform::identity;
-use crate::playback::NextEpisode;
+use crate::playback::{NextEpisode, NextLookup};
 use crate::timestamp::Timestamp;
 
 /// The catalog answers the handler needs, hand-built so the tests need no
@@ -85,6 +85,7 @@ impl FakeItems {
                 season_number: 1,
                 number: 2,
                 title: "Second".to_string(),
+                skipped: Vec::new(),
             },
         );
         items
@@ -155,8 +156,14 @@ impl Items for FakeItems {
             .ok_or(catalog::Error::NotFound)
     }
 
-    async fn next_episode(&self, episode_id: &str) -> catalog::Result<Option<NextEpisode>> {
-        Ok(self.next.lock().expect("next").get(episode_id).cloned())
+    async fn next_episode(&self, episode_id: &str) -> catalog::Result<NextLookup> {
+        Ok(self
+            .next
+            .lock()
+            .expect("next")
+            .get(episode_id)
+            .cloned()
+            .into())
     }
 
     async fn series_episodes(&self, series_id: &str) -> catalog::Result<(Vec<String>, bool)> {

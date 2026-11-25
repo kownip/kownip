@@ -261,6 +261,8 @@ pub struct Config {
     pub metadata_stills_max_size: i64,
     /// Still retention since last view.
     pub metadata_stills_max_age: Duration,
+    /// `keep` or `off`: rows for episodes the provider lists and no file backs.
+    pub metadata_episodes_without_files: String,
     /// KOWNIP_JOBS_PRUNE_SCHEDULE: an interval or cron text. Empty means the default.
     pub jobs_prune_schedule: String,
     /// KOWNIP_SERVER_TIMEZONE: an IANA zone name. Empty means the host's zone.
@@ -287,6 +289,8 @@ pub struct Config {
     pub acquisition_approval_off: bool,
     /// KOWNIP_SEARCH_METADATA_MAX_AGE.
     pub title_metadata_max_age: Duration,
+    /// KOWNIP_SEARCH_METADATA_MAX_SIZE in GB. 0 means no limit.
+    pub title_metadata_max_size: i64,
     /// KOWNIP_PLAYBACK_LINK_TTL ("6h").
     pub playback_link_ttl: Duration,
     /// KOWNIP_ACCOUNTS_SESSION_IDLE ("30s").
@@ -377,6 +381,7 @@ impl Default for Config {
             metadata_stills: "all".into(),
             metadata_stills_max_size: 0,
             metadata_stills_max_age: Duration::ZERO,
+            metadata_episodes_without_files: "keep".into(),
             jobs_prune_schedule: String::new(),
             timezone: String::new(),
             tmdb_api_key: Secret::default(),
@@ -389,6 +394,7 @@ impl Default for Config {
             search_alias_countries: String::new(),
             acquisition_approval_off: false,
             title_metadata_max_age: Duration::ZERO,
+            title_metadata_max_size: 0,
             playback_link_ttl: Duration::ZERO,
             session_idle: Duration::ZERO,
             session_drop: Duration::ZERO,
@@ -480,6 +486,8 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         "KOWNIP_METADATA_STILLS",
         "KOWNIP_METADATA_STILLS_MAX_SIZE",
         "KOWNIP_METADATA_STILLS_MAX_AGE",
+        "KOWNIP_METADATA_EPISODES_WITHOUT_FILES",
+        "KOWNIP_SEARCH_METADATA_MAX_SIZE",
     ] {
         if let Some(raw) = non_empty(env, key) {
             let value = lookup_setting(key)
@@ -1204,6 +1212,7 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
         "KOWNIP_SEARCH_METADATA_MAX_AGE" => {
             SettingValue::Text(cfg.title_metadata_max_age.to_string())
         }
+        "KOWNIP_SEARCH_METADATA_MAX_SIZE" => SettingValue::Integer(cfg.title_metadata_max_size),
         "KOWNIP_SEARCH_ALIAS_COUNTRIES" => SettingValue::Text(cfg.search_alias_countries.clone()),
         "KOWNIP_ACQUISITION_REQUIRE_APPROVAL" => {
             SettingValue::Text((!cfg.acquisition_approval_off).to_string())
@@ -1292,6 +1301,9 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
         "KOWNIP_METADATA_STILLS_MAX_SIZE" => SettingValue::Integer(cfg.metadata_stills_max_size),
         "KOWNIP_METADATA_STILLS_MAX_AGE" => {
             SettingValue::Text(cfg.metadata_stills_max_age.to_string())
+        }
+        "KOWNIP_METADATA_EPISODES_WITHOUT_FILES" => {
+            SettingValue::Text(cfg.metadata_episodes_without_files.clone())
         }
         "KOWNIP_JOBS_PRUNE_SCHEDULE" => SettingValue::Text(cfg.prune_schedule().text()),
         "KOWNIP_ACCOUNTS_SESSION_TTL" => {

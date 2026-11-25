@@ -12,7 +12,7 @@ use super::KIND_EPISODE;
 use crate::catalog;
 use crate::platform::api::{self, Failure, Revalidate};
 use crate::platform::identity;
-use crate::playback;
+use crate::playback::{self, SkippedEpisode};
 
 /// The progress of one episode of a series. Episodes with no progress are left
 /// out of the list.
@@ -30,6 +30,10 @@ pub(crate) struct SeriesProgressResponse {
     /// Absent when the series has no episodes or every episode is watched.
     #[serde(skip_serializing_if = "String::is_empty")]
     next_episode_id: String,
+    /// Episodes without a file that lie before `next_episode_id`. When there is
+    /// no `next_episode_id` it holds the first episode without a file after the
+    /// last watched one, if any.
+    skipped: Vec<SkippedEpisode>,
 }
 
 /// A failure the series route reports only through the log.
@@ -60,6 +64,11 @@ impl Handler {
         }
         self.guard_series(identity::user_from(request.extensions()), &id)
             .await?;
+        let missing = self
+            .items
+            .series_missing(&id)
+            .await
+            .map_err(|e| failure("missing episodes", e))?;
         let user_id = playback::user_id(request.extensions());
         // One connection for the two reads (handoff O34).
         let mut conn = self
@@ -86,12 +95,15 @@ impl Handler {
             revision: i64,
             #[serde(rename = "Episodes")]
             episodes: &'a [String],
+            #[serde(rename = "Missing")]
+            missing: Vec<&'a str>,
         }
         let version = Version {
             format: "series-progress-v1",
             user: &user_id,
             revision,
             episodes: &episodes,
+            missing: missing.iter().map(|m| m.id.as_str()).collect(),
         };
         let headers = match api::revalidate_version(&request, &version)? {
             Revalidate::NotModified(response) => return Ok(response),
@@ -119,17 +131,26 @@ impl Handler {
                 watched: entry.watched,
             });
         }
-        let next = next_episode_id(&episodes, |episode_id: &str| {
-            by_episode
-                .get(episode_id)
-                .map(|entry| entry.watched)
-                .unwrap_or(false)
-        });
+        let (next, skipped) = pick_next_episode(
+            &episodes,
+            |episode_id: &str| {
+                by_episode
+                    .get(episode_id)
+                    .map(|entry| entry.watched)
+                    .unwrap_or(false)
+            },
+            |episode_id: &str| !missing.iter().any(|m| m.id == episode_id),
+        );
+        let skipped = skipped
+            .iter()
+            .filter_map(|id| missing.iter().find(|m| &m.id == id).cloned())
+            .collect();
         let mut response = api::write_json(
             StatusCode::OK,
             &SeriesProgressResponse {
                 items,
                 next_episode_id: next,
+                skipped,
             },
         );
         response.headers_mut().extend(headers);
@@ -159,9 +180,26 @@ impl Handler {
 /// the last watched episode, it is the first unwatched episode of the series, so
 /// an episode skipped earlier is not lost. With nothing watched that is the
 /// first episode; `""` means every episode is watched.
+#[cfg(test)]
 pub(crate) fn next_episode_id<F>(episodes: &[String], watched: F) -> String
 where
     F: Fn(&str) -> bool,
+{
+    pick_next_episode(episodes, watched, |_| true).0
+}
+
+/// As [`next_episode_id`], but only an episode with a file can be picked. The
+/// second value is the ids of the episodes without a file that were passed over
+/// before the pick; with no pick it is the first such episode after the last
+/// watched one.
+pub(crate) fn pick_next_episode<F, H>(
+    episodes: &[String],
+    watched: F,
+    has_file: H,
+) -> (String, Vec<String>)
+where
+    F: Fn(&str) -> bool,
+    H: Fn(&str) -> bool,
 {
     let mut last: i64 = -1;
     for (index, id) in episodes.iter().enumerate() {
@@ -169,17 +207,29 @@ where
             last = index as i64;
         }
     }
-    for id in &episodes[(last + 1) as usize..] {
-        if !watched(id) {
-            return id.clone();
+    let start = (last + 1) as usize;
+    let mut skipped = Vec::new();
+    for id in &episodes[start..] {
+        if watched(id) {
+            continue;
         }
+        if has_file(id) {
+            return (id.clone(), skipped);
+        }
+        skipped.push(id.clone());
     }
+    let after_last_watched: Vec<String> = skipped.iter().take(1).cloned().collect();
+    let mut skipped = Vec::new();
     for id in episodes {
-        if !watched(id) {
-            return id.clone();
+        if watched(id) {
+            continue;
         }
+        if has_file(id) {
+            return (id.clone(), skipped);
+        }
+        skipped.push(id.clone());
     }
-    String::new()
+    (String::new(), after_last_watched)
 }
 
 #[cfg(test)]

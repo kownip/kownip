@@ -62,6 +62,14 @@ async fn new_show_store() -> ShowStore {
                 ..Episode::default()
             };
             store.save_episode(&mut episode).await.expect("episode");
+            crate::catalog::tests::episode_file(
+                &store,
+                &library,
+                &episode,
+                &format!("s{season_number}e{number}.mkv"),
+            )
+            .await;
+            let episode = store.get_episode(&episode.id).await.expect("episode");
             episodes.insert(season_number_name(season_number, number), episode);
         }
     }
@@ -115,10 +123,13 @@ async fn find_next_episode() {
             .await
             .expect("next episode");
         let Some(want) = want else {
-            assert!(next.is_none(), "{name}: next = {next:?}, want none");
+            assert!(next.next.is_none(), "{name}: next = {next:?}, want none");
             continue;
         };
-        let next = next.unwrap_or_else(|| panic!("{name}: next = none, want {want}"));
+        assert!(next.skipped.is_empty(), "{name}");
+        let next = next
+            .next
+            .unwrap_or_else(|| panic!("{name}: next = none, want {want}"));
         let want = episode(want);
         assert_eq!(next.id, want.id, "{name}");
         assert_eq!(next.season_id, want.season_id, "{name}");
@@ -137,5 +148,60 @@ async fn find_next_episode_unknown() {
     let next = super::find_next_episode(&fixture.store, "missing")
         .await
         .expect("next");
-    assert!(next.is_none());
+    assert!(next.next.is_none());
+    assert!(next.skipped.is_empty());
+}
+
+async fn remove_file_of(fixture: &ShowStore, key: &str) {
+    let id = &fixture.episodes[key].id;
+    for file in fixture.store.list_episode_files(id).await.expect("files") {
+        fixture
+            .store
+            .mark_file_removed(&file.id, crate::timestamp::Timestamp(1_000))
+            .await
+            .expect("remove");
+    }
+}
+
+#[tokio::test]
+async fn find_next_episode_skips_episodes_without_a_file() {
+    let fixture = new_show_store().await;
+    remove_file_of(&fixture, "1x2").await;
+    remove_file_of(&fixture, "1x3").await;
+    let lookup = super::find_next_episode(&fixture.store, &fixture.episodes["1x1"].id)
+        .await
+        .expect("next");
+    let next = lookup.next.clone().expect("next with a file");
+    assert_eq!((next.season_number, next.number), (3, 1));
+    let skipped: Vec<_> = next
+        .skipped
+        .iter()
+        .map(|s| (s.season_number, s.number, s.id.clone()))
+        .collect();
+    assert_eq!(
+        skipped,
+        vec![
+            (1, 2, fixture.episodes["1x2"].id.clone()),
+            (1, 3, fixture.episodes["1x3"].id.clone()),
+        ]
+    );
+    assert_eq!(lookup.skipped, next.skipped);
+    assert!(lookup.missing().is_none());
+}
+
+#[tokio::test]
+async fn find_next_episode_names_the_first_missing_when_no_later_file() {
+    let fixture = new_show_store().await;
+    remove_file_of(&fixture, "1x3").await;
+    remove_file_of(&fixture, "3x1").await;
+    let lookup = super::find_next_episode(&fixture.store, &fixture.episodes["1x2"].id)
+        .await
+        .expect("next");
+    assert!(lookup.next.is_none());
+    let missing = lookup.missing().expect("first missing");
+    assert_eq!(
+        (missing.season_number, missing.number, missing.id),
+        (1, 3, fixture.episodes["1x3"].id.clone())
+    );
+    assert_eq!(lookup.skipped.len(), 1);
 }

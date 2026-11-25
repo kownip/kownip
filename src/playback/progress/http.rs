@@ -15,7 +15,7 @@ use crate::catalog;
 use crate::platform::api::{self, Failure};
 use crate::platform::db;
 use crate::platform::identity;
-use crate::playback::NextEpisode;
+use crate::playback::{NextEpisode, NextLookup, SkippedEpisode};
 use crate::timestamp::Timestamp;
 
 const DEFAULT_LIMIT: i64 = 20;
@@ -334,11 +334,11 @@ impl Handler {
                         // episode the user is already watching; keep it with no
                         // continuation.
                         tracing::warn!(item_id = %entry.owner_id, error = %e, "progress: continue-watching: next episode");
-                        None
+                        NextLookup::default()
                     }
                 }
             } else {
-                None
+                NextLookup::default()
             };
             items.push(continue_item(&entry, &summary, next));
         }
@@ -429,13 +429,11 @@ pub(crate) struct ContinueItem {
     /// `None` for movies and for the last episode, matching the playback
     /// response's `next_episode`.
     next_episode: Option<NextEpisode>,
+    /// The first episode without a file when no later episode has one.
+    next_missing: Option<SkippedEpisode>,
 }
 
-fn continue_item(
-    entry: &super::Entry,
-    summary: &Summary,
-    next: Option<NextEpisode>,
-) -> ContinueItem {
+fn continue_item(entry: &super::Entry, summary: &Summary, lookup: NextLookup) -> ContinueItem {
     let episode = entry.owner_kind == KIND_EPISODE;
     ContinueItem {
         item_id: entry.owner_id.clone(),
@@ -448,7 +446,8 @@ fn continue_item(
         position_ms: entry.position_ms,
         duration_ms: entry.duration_ms,
         updated_at: entry.updated_at,
-        next_episode: next,
+        next_missing: lookup.missing(),
+        next_episode: lookup.next,
     }
 }
 

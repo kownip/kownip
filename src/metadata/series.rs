@@ -32,6 +32,37 @@ enum GuideTarget<'a> {
     Title(&'a str),
 }
 
+/// The provider and series id a guide is stored under.
+#[derive(Clone, Copy)]
+struct GuideIds<'a> {
+    provider: &'a str,
+    external_id: &'a str,
+}
+
+/// The thumb and still image kinds for two optional URLs.
+fn still_kinds(thumb_url: String, large_url: String) -> Vec<super::images::ImageKinds> {
+    let url_ref = |url: String| {
+        if url.is_empty() {
+            Vec::new()
+        } else {
+            vec![super::ImageRef {
+                url,
+                ..super::ImageRef::default()
+            }]
+        }
+    };
+    vec![
+        super::images::ImageKinds {
+            kind: catalog::IMAGE_THUMB.to_string(),
+            refs: url_ref(thumb_url),
+        },
+        super::images::ImageKinds {
+            kind: catalog::IMAGE_STILL.to_string(),
+            refs: url_ref(large_url),
+        },
+    ]
+}
+
 impl GuideTarget<'_> {
     fn id(&self) -> &str {
         match self {
@@ -366,38 +397,6 @@ impl Service {
             };
             self.apply_season(&season, &season_info, &episodes, &parent, cancel)
                 .await?;
-            if let Some(credits_provider) = sp.as_episode_credits() {
-                let available: std::collections::HashSet<i64> = season_info
-                    .episodes
-                    .iter()
-                    .map(|episode| episode.number)
-                    .collect();
-                for episode in &episodes {
-                    if !available.contains(&episode.number) {
-                        continue;
-                    }
-                    let credits = credits_provider
-                        .episode_credits(&info.external_id, season.number, episode.number)
-                        .await
-                        .map_err(|e| {
-                            Error::Message(format!(
-                                "metadata: episode {} credits: {e}",
-                                episode.number
-                            ))
-                        })?;
-                    self.store
-                        .replace_credits(
-                            catalog::OWNER_EPISODE,
-                            &episode.id,
-                            &info.provider,
-                            &credits,
-                        )
-                        .await
-                        .map_err(|e| {
-                            Error::Catalog(e).context("metadata: replace episode credits")
-                        })?;
-                }
-            }
         }
         self.save_guide(
             GuideTarget::Series(series_id),
@@ -407,7 +406,75 @@ impl Service {
             guide,
             cancel,
         )
-        .await
+        .await?;
+        self.refresh_episode_credits(series_id, sp, info, cancel)
+            .await
+    }
+
+    /// Stores the credits of every matched episode row, file or not: the
+    /// guide rows `save_guide` creates have none until now. Unmatched rows
+    /// are skipped, as the provider does not list their numbers.
+    async fn refresh_episode_credits(
+        &self,
+        series_id: &str,
+        sp: &dyn SeriesProvider,
+        info: &SeriesInfo,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        let Some(credits_provider) = sp.as_episode_credits() else {
+            return Ok(());
+        };
+        let seasons = self
+            .store
+            .list_seasons(series_id)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: list seasons"))?;
+        for season in seasons {
+            let episodes = self
+                .store
+                .list_episodes(&season.id)
+                .await
+                .map_err(|e| Error::Catalog(e).context("metadata: list episodes"))?;
+            for episode in episodes {
+                if cancel.is_cancelled() {
+                    return Err(Error::Canceled);
+                }
+                if episode.match_status == catalog::MATCH_UNMATCHED {
+                    continue;
+                }
+                let credits = match credits_provider
+                    .episode_credits(&info.external_id, season.number, episode.number)
+                    .await
+                {
+                    Ok(credits) => credits,
+                    Err(e) if e.is_not_found() => {
+                        tracing::warn!(
+                            series = series_id,
+                            season = season.number,
+                            episode = episode.number,
+                            "episode credits not found at provider"
+                        );
+                        continue;
+                    }
+                    Err(e) => {
+                        return Err(Error::Message(format!(
+                            "metadata: episode {} credits: {e}",
+                            episode.number
+                        )))
+                    }
+                };
+                self.store
+                    .replace_credits(
+                        catalog::OWNER_EPISODE,
+                        &episode.id,
+                        &info.provider,
+                        &credits,
+                    )
+                    .await
+                    .map_err(|e| Error::Catalog(e).context("metadata: replace episode credits"))?;
+            }
+        }
+        Ok(())
     }
 
     /// Writes the guide provider's details into the owned episodes the first
@@ -500,6 +567,11 @@ impl Service {
         mut guide: std::collections::BTreeMap<i64, SeasonInfo>,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
+        // `guide` holds the seasons `apply_season` already applied.
+        let handled: Vec<i64> = guide.keys().copied().collect();
+        // A season the provider failed on leaves the guide short; it must not
+        // delete the rows of the episodes it would have listed.
+        let mut complete = true;
         let listed: Vec<i64> = info.seasons.iter().map(|s| s.number).collect();
         for number in &listed {
             let number = *number;
@@ -517,6 +589,7 @@ impl Service {
                 // A season only the guide lists must not fail the refresh of
                 // the titles the library holds.
                 Err(e) if !e.is_not_configured() && !matches!(e, Error::Canceled) => {
+                    complete = false;
                     tracing::warn!(
                         series = target.id(),
                         season = number,
@@ -599,8 +672,12 @@ impl Service {
                             if let GuideTarget::Series(series_id) = target {
                                 self.apply_guide_titles(series_id, &seasons, &found).await?;
                             }
+                            let ids = GuideIds {
+                                provider: guide.name(),
+                                external_id: id,
+                            };
                             return self
-                                .store_guide(target, guide.name(), id, &found, cancel)
+                                .store_guide(target, ids, &found, &handled, complete, cancel)
                                 .await;
                         }
                         Ok(_) => {}
@@ -622,7 +699,11 @@ impl Service {
                 seasons.sort_by_key(|s| s.number);
             }
         }
-        self.store_guide(target, &info.provider, &info.external_id, &seasons, cancel)
+        let ids = GuideIds {
+            provider: &info.provider,
+            external_id: &info.external_id,
+        };
+        self.store_guide(target, ids, &seasons, &handled, complete, cancel)
             .await
     }
 
@@ -669,27 +750,32 @@ impl Service {
         .await
     }
 
-    /// Saves the guide, then downloads the still of every episode it lists, so
-    /// a series in the library has a thumbnail for each episode, owned or not.
-    /// A failed download is logged and leaves the episode without one.
+    /// Saves the guide. For a library series every listed episode gets its own
+    /// row (see [`Self::store_library_guide`]). For a cached or wanted title it
+    /// downloads the still of every listed episode to its guide row. A failed
+    /// download is logged and leaves the episode without one.
+    ///
+    /// `handled` lists the seasons `apply_season` already applied in this
+    /// refresh. `complete` is false when the guide may miss listed seasons.
     async fn store_guide(
         &self,
         target: GuideTarget<'_>,
-        provider: &str,
-        external_id: &str,
+        ids: GuideIds<'_>,
         seasons: &[catalog::GuideSeason],
+        handled: &[i64],
+        complete: bool,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
         let stored = match target {
             GuideTarget::Series(series_id) => {
                 self.store
-                    .replace_series_guide(series_id, provider, external_id, seasons)
+                    .replace_series_guide(series_id, ids.provider, ids.external_id, seasons)
                     .await
             }
             GuideTarget::Title(metadata_id) => match self.store.titles() {
                 Some(titles) => {
                     titles
-                        .replace_title_guide(metadata_id, provider, external_id, seasons)
+                        .replace_title_guide(metadata_id, ids.provider, ids.external_id, seasons)
                         .await
                 }
                 None => Ok(catalog::GuideStored::default()),
@@ -697,37 +783,116 @@ impl Service {
         }
         .map_err(|e| Error::Catalog(e).context("metadata: replace series guide"))?;
         self.remove_image_files(&stored.removed_paths);
+        if let GuideTarget::Series(series_id) = target {
+            return self
+                .store_library_guide(series_id, seasons, handled, complete, cancel)
+                .await;
+        }
         for still in stored.stills {
             if cancel.is_cancelled() {
                 return Err(Error::Canceled);
             }
-            let url_ref = |url: String| {
-                if url.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![super::ImageRef {
-                        url,
-                        ..super::ImageRef::default()
-                    }]
-                }
-            };
             self.refresh_images_for(
                 catalog::OWNER_METADATA,
                 &still.id,
-                vec![
-                    super::images::ImageKinds {
-                        kind: catalog::IMAGE_THUMB.to_string(),
-                        refs: url_ref(still.thumb_url),
-                    },
-                    super::images::ImageKinds {
-                        kind: catalog::IMAGE_STILL.to_string(),
-                        refs: url_ref(still.large_url),
-                    },
-                ],
+                still_kinds(still.thumb_url, still.large_url),
                 cancel,
             )
             .await?;
         }
+        Ok(())
+    }
+
+    /// Gives a library series a row for every episode the guide lists, with or
+    /// without a file (unless the setting is off, then only for episodes with a
+    /// file). A created row, and a row in a season `apply_season` did not
+    /// handle, takes its details and stills from the guide. Then it drops the
+    /// episodes the guide no longer lists and the `metadata` stills older
+    /// refreshes stored for the guide rows.
+    async fn store_library_guide(
+        &self,
+        series_id: &str,
+        seasons: &[catalog::GuideSeason],
+        handled: &[i64],
+        complete: bool,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        let keep = *self.keep_missing.load();
+        let old = self
+            .store
+            .delete_guide_images(series_id)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: delete guide images"))?;
+        self.remove_image_files(&old);
+        let rows = self
+            .store
+            .ensure_guide_episodes(series_id, seasons, keep)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: create guide episodes"))?;
+        for row in rows {
+            if cancel.is_cancelled() {
+                return Err(Error::Canceled);
+            }
+            if !row.created && handled.contains(&row.season_number) {
+                continue;
+            }
+            let Some(listed) = seasons
+                .iter()
+                .find(|s| s.number == row.season_number)
+                .and_then(|s| s.episodes.iter().find(|e| e.number == row.episode.number))
+            else {
+                continue;
+            };
+            let info = EpisodeInfo {
+                number: listed.number,
+                absolute_number: listed.absolute_number,
+                title: listed.title.clone(),
+                overview: listed.overview.clone(),
+                air_date: listed.air_date.clone(),
+                runtime_s: listed.runtime_s,
+                ..EpisodeInfo::default()
+            };
+            let update = build_episode_update(&row.episode, &info);
+            self.store
+                .apply_episode_metadata(&row.episode.id, &update)
+                .await
+                .map_err(|e| {
+                    Error::Catalog(e).context(&format!("metadata: apply episode {}", listed.number))
+                })?;
+            if !keep && !row.episode.has_file {
+                continue;
+            }
+            self.refresh_images_for(
+                catalog::OWNER_EPISODE,
+                &row.episode.id,
+                still_kinds(listed.still_url.clone(), listed.large_still_url.clone()),
+                cancel,
+            )
+            .await?;
+        }
+        if complete {
+            let gone = self
+                .store
+                .drop_unlisted_episodes(series_id, seasons)
+                .await
+                .map_err(|e| Error::Catalog(e).context("metadata: drop unlisted episodes"))?;
+            self.remove_image_files(&gone);
+        }
+        Ok(())
+    }
+
+    /// Deletes the episodes that have no file, with their details, stills and
+    /// credits, when the setting is off. Run when the setting changes.
+    pub async fn clean_episodes_without_files(&self) -> Result<()> {
+        if *self.keep_missing.load() {
+            return Ok(());
+        }
+        let paths = self
+            .store
+            .delete_episodes_without_files()
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: delete episodes without files"))?;
+        self.remove_image_files(&paths);
         Ok(())
     }
 

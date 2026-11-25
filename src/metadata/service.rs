@@ -25,6 +25,8 @@ pub struct Config {
 /// Matches movies and series to provider results and applies them.
 pub struct Service {
     pub(super) still_policy: Arc<crate::app::Live<super::StillPolicy>>,
+    /// Whether a series keeps rows for episodes without a file.
+    pub(super) keep_missing: Arc<crate::app::Live<bool>>,
     pub(super) store: Arc<dyn Store>,
     pub(super) providers: Arc<Vec<Arc<dyn Provider>>>,
     /// Where the episode guide comes from when it knows the series; TMDB's
@@ -62,6 +64,7 @@ impl Service {
             .map_err(|e| Error::Message(format!("metadata: http client: {e}")))?;
         Ok(Service {
             still_policy: Arc::new(crate::app::Live::new(super::StillPolicy::default())),
+            keep_missing: Arc::new(crate::app::Live::new(true)),
             store,
             providers: Arc::new(providers),
             guide: None,
@@ -78,6 +81,12 @@ impl Service {
         policy: Arc<crate::app::Live<super::StillPolicy>>,
     ) -> Service {
         self.still_policy = policy;
+        self
+    }
+
+    /// Shares the live switch for rows of episodes without a file.
+    pub fn with_keep_missing(mut self, keep: Arc<crate::app::Live<bool>>) -> Service {
+        self.keep_missing = keep;
         self
     }
 

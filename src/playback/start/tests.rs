@@ -19,6 +19,7 @@ use crate::platform::api;
 use crate::platform::identity;
 use crate::playback::selection::UnavailableTrack;
 use crate::playback::signedlink;
+use crate::playback::NextEpisode;
 use crate::timestamp::Timestamp;
 use crate::vodengine::{CapabilityEntry, Track, Verdict, VideoInfo};
 
@@ -108,8 +109,8 @@ impl Items for FakeItems {
         Err(catalog::Error::NotFound)
     }
 
-    async fn next_episode(&self, episode_id: &str) -> catalog::Result<Option<NextEpisode>> {
-        Ok(self.next.get(episode_id).cloned())
+    async fn next_episode(&self, episode_id: &str) -> catalog::Result<NextLookup> {
+        Ok(self.next.get(episode_id).cloned().into())
     }
 }
 
@@ -989,6 +990,7 @@ async fn episode_next_episode() {
         season_number: 1,
         number: 2,
         title: "Second".to_string(),
+        skipped: Vec::new(),
     };
     let harness = server(
         FakeItems {
@@ -2781,4 +2783,65 @@ async fn a_start_holds_one_connection_per_section() {
         2,
         "one connection before the engine hop and one after it"
     );
+}
+
+/// A row without a file is never played, is skipped as the next episode, and is
+/// named when nothing with a file follows.
+#[tokio::test]
+async fn episodes_without_a_file_are_skipped_and_never_played() {
+    use crate::catalog::tests::{episode, file_of, season, series, show_library};
+    use crate::platform::db::dbtest;
+
+    let db = dbtest::open_test_db().await;
+    let store = Arc::new(crate::catalog::Store::new(db.db().clone()));
+    let library = show_library(&store).await;
+    let series = series(&store, &library, "Gamma", 2000).await;
+    let season = season(&store, &series, 1).await;
+    let mut ids = Vec::new();
+    for (number, with_file) in [(1, true), (2, false), (3, true), (4, false)] {
+        let row = episode(&store, &season, number, &format!("E{number}")).await;
+        if with_file {
+            let mut file = file_of(
+                &store,
+                crate::catalog::OWNER_EPISODE,
+                &row.id,
+                &library,
+                &format!("e{number}.mkv"),
+                true,
+            )
+            .await;
+            file.media_info = test_media_info();
+            store
+                .save_video_file(&mut file, &mut [])
+                .await
+                .expect("file");
+        }
+        ids.push(row.id);
+    }
+    let handler = Arc::new(Handler::new(
+        Arc::clone(&store) as Arc<dyn Items>,
+        Arc::new(FakeEngine::default()),
+        Arc::new(FakeSigner),
+        Duration(600 * 1_000_000_000),
+    ));
+    let harness = Harness::new(handler);
+
+    let (status, _, raw) = harness.post(&ids[1], VALID_BODY).await;
+    assert_eq!(status, 409, "{}", String::from_utf8_lossy(&raw));
+    assert_eq!(error_code(&raw), "no_playable_file");
+
+    let (status, _, raw) = harness.post(&ids[0], VALID_BODY).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&raw));
+    let body: Value = serde_json::from_slice(&raw).expect("json");
+    assert_eq!(body["next_episode"]["id"], ids[2]);
+    assert_eq!(body["next_episode"]["skipped"][0]["id"], ids[1]);
+    assert_eq!(body["next_episode"]["skipped"][0]["number"], 2);
+    assert!(body["next_missing"].is_null());
+
+    let (status, _, raw) = harness.post(&ids[2], VALID_BODY).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&raw));
+    let body: Value = serde_json::from_slice(&raw).expect("json");
+    assert!(body["next_episode"].is_null());
+    assert_eq!(body["next_missing"]["id"], ids[3]);
+    assert_eq!(body["next_missing"]["number"], 4);
 }

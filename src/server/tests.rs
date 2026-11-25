@@ -2034,6 +2034,9 @@ async fn series_progress_through_the_store() {
         ..crate::catalog::Episode::default()
     };
     store.save_episode(&mut special).await.expect("special");
+    for (n, episode) in [&first, &second, &special].into_iter().enumerate() {
+        crate::catalog::tests::episode_file(&store, &library, episode, &format!("e{n}.mkv")).await;
+    }
 
     let path = format!("/api/v1/series/{}/progress", series.id);
     let response = server.get(&path, Some(&token)).await;
