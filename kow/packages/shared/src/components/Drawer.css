@@ -1,6 +1,8 @@
 /* A right-side glass panel. Component styles like Menu.css: tokens only, no page scope. Content
    styles live with the page that fills the panel. */
 .drawer-backdrop { position: fixed; inset: 0; z-index: 50; background: var(--scrim-stage); animation: drawer-fade var(--dur-fast) var(--ease-out); }
+/* A modal takes the whole task, so the page behind it goes darker than behind a side drawer. */
+.drawer-layer:has(.drawer-modal) .drawer-backdrop { background: var(--scrim); }
 /* Chrome, so heavy glass (the sheet role): a near-opaque frosted panel that floats inset from the
    window edge like the header, with the page dimmed behind it. It sits on the body (a portal), above the
    header. One hairline under the title; the body scrolls beneath it. */
@@ -12,6 +14,7 @@
 .drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; padding: 12px 12px 12px 24px; flex: none; border-bottom: 1px solid var(--surface-line); }
 .drawer-head h2 { margin: 0; font-size: var(--fs-lg); line-height: 26px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .drawer-close { flex: none; }
+.drawer-head > .drawer-head-end { display: flex; flex: none; align-items: center; gap: 4px; }
 .drawer-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 24px 28px; scrollbar-width: thin; scrollbar-color: var(--control) transparent; }
 
 /* The pinned button row under the body. */

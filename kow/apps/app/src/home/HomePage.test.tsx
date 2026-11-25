@@ -608,7 +608,7 @@ test('episode list only marks the top edge for fading when scrolled down', async
   expect(list).not.toHaveAttribute('data-top')
 })
 
-test.each([['mobile', true], ['desktop', false]])('on %s Space and the description button expand and collapse episode text', async (_device, mobile) => {
+test.each([['mobile', true], ['desktop', false]])('on %s Space on the selected episode opens its details, and Close closes them', async (_device, mobile) => {
   // The old narrow list (821px and below), not the phone layout (760px and below), which has its own rows.
   vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: mobile && query.includes('max-width') && !query.includes('760px'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
   const shelf = await home()
@@ -617,17 +617,11 @@ test.each([['mobile', true], ['desktop', false]])('on %s Space and the descripti
   const first = document.querySelector<HTMLElement>('.td-pick')!
   first.focus()
   await waitFor(() => expect(first).toHaveAttribute('aria-expanded', 'true'))
-  const row = first.closest<HTMLElement>('.td-ep')!
-  const toggle = row.querySelector<HTMLButtonElement>('.td-description-toggle')!
-  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(document.querySelector('.td-details-panel')).toBeNull()
   fireEvent.keyDown(first, { key: ' ' })
-  expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  expect(row).toHaveClass('is-description-open')
-  fireEvent.click(toggle)
-  expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  fireEvent.keyDown(first, { key: ' ' })
-  fireEvent.keyDown(first, { key: 'ArrowDown' })
-  expect(row).not.toHaveClass('is-description-open')
+  const panel = await waitFor(() => { const el = document.querySelector<HTMLElement>('.td-details-panel'); expect(el).not.toBeNull(); return el! })
+  fireEvent.click(within(panel).getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(document.querySelector('.td-details-panel')).toBeNull())
   vi.unstubAllGlobals()
 })
 

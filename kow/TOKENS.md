@@ -157,7 +157,9 @@ that base; it does not add a base token. The AA floor pairs this base with
 like the header, `--drawer-w` (460px) wide, `--radius-panel` corners, `--shadow-float`, one `--surface-line`
 hairline under the title (the body scrolls beneath it). The page behind it is dimmed by `--scrim` (black
 78%); `ConfirmDialog` uses the same scrim. Under 520px wide it fills the screen with no frame. Motion is a
-short slide and fade, off under `prefers-reduced-motion`.
+short slide and fade, off under `prefers-reduced-motion`. `actions` puts buttons in the header before the close X (the episode
+details' Previous and Next). `variant="modal"` centres it, `--modal-w` (1240px) wide. A panel sets `--drawer-w` or `--modal-w` on its own
+class to change the width (the episode details modal uses 1040px). Behind a modal the page dims with `--scrim`, and the page does not scroll; behind a side drawer it dims with `--scrim-stage`.
 
 `Drawer`, `Preview` and a page-level `ConfirmDialog` sit in `ModalLayer` (`ModalLayer.tsx`): a full-window, transparent
 native modal `<dialog>`. The browser makes the page behind inert and draws the layer above everything, so they need no
