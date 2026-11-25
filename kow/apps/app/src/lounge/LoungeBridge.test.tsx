@@ -24,13 +24,12 @@ const roomOf = (item: string | null, me = guest, o = {}): Lounge => makeLounge({
 })
 
 function Probe() {
-  const { notice, join, later } = useJoinNotice()
+  const { notice, join } = useJoinNotice()
   if (!notice) return <p>no notice</p>
   return (
     <div>
-      <p>{notice.by} started {notice.title}{notice.dismissed ? ' (later)' : ''}</p>
+      <p>{notice.by ? `${notice.by} started ${notice.title}` : `Join ${notice.title}`}</p>
       <button type="button" onClick={join}>Join</button>
-      <button type="button" onClick={later}>Not now</button>
     </div>
   )
 }
@@ -78,6 +77,24 @@ test('the host: a new title opens the player at once', async () => {
   expect(screen.getByText('no notice')).toBeTruthy()
 })
 
+test('the pill offers Join whenever this device does not show the room title: the host closed the player', async () => {
+  const play = vi.fn<PlayFn>()
+  const tree = setup(play)
+  const { rerender } = render(tree(roomOf(null, host)))
+  await act(async () => {})
+  rerender(tree(roomOf('50', host)))
+  await act(async () => { resolveCurrent({ id: 'r1', item: { id: '50', title: 'Heat' } }) })
+  expect(play).toHaveBeenCalledTimes(1)
+  expect(screen.getByText('no notice')).toBeTruthy() // opening: no Join while the player loads
+  rerender(tree(roomOf('50', host), '50'))
+  expect(screen.getByText('no notice')).toBeTruthy()
+  rerender(tree(roomOf('50', host), null)) // the player is closed
+  expect(screen.getByText('Join Heat')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Join' }))
+  expect(play).toHaveBeenCalledTimes(2)
+  expect(screen.getByText('no notice')).toBeTruthy()
+})
+
 test('a member with no player open gets the notice instead; Join opens the player', async () => {
   const play = vi.fn<PlayFn>()
   const tree = setup(play)
@@ -92,15 +109,14 @@ test('a member with no player open gets the notice instead; Join opens the playe
   expect(screen.getByText('no notice')).toBeTruthy()
 })
 
-test('Not now keeps the notice as dismissed until the title changes', async () => {
+test('a newer title replaces the notice', async () => {
   const play = vi.fn<PlayFn>()
   const tree = setup(play)
   const { rerender } = render(tree(roomOf('49')))
   await act(async () => { resolveCurrent({ item: { title: 'First' } }) }) // the join opens the first title
   rerender(tree(roomOf('50')))
   await act(async () => { resolveCurrent({ item: { title: 'Heat' } }) })
-  fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
-  expect(screen.getByText('Alex started Heat (later)')).toBeTruthy()
+  expect(screen.getByText('Alex started Heat')).toBeTruthy()
   rerender(tree(roomOf('51')))
   await act(async () => { resolveCurrent({ item: { title: 'Ronin' } }) })
   expect(screen.getByText('Alex started Ronin')).toBeTruthy()

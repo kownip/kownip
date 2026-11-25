@@ -9,10 +9,14 @@
 .format-form .format-conditions { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
 .format-form .format-conditions .settings-card { min-height: 92px; padding: 12px 14px; }
 .format-form .format-conditions .settings-card-open { font-size: var(--fs-md); }
+/* A condition view (the type list or one condition) replaces the format in the dialog, one form column wide. */
+.format-view { display: grid; gap: 16px; max-width: var(--modal-w-form); }
+.acq-cols.format-cols[hidden] { display: none; }
 .format-types { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .format-type { width: 100%; padding: 10px 14px; border: 1px solid var(--surface-line); border-radius: var(--radius-item); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-soft), background var(--dur-fast) var(--ease-soft); }
 .format-type:hover { border-color: var(--glass-edge); background: var(--active); }
 .format-type:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.list-page .format-condition-form { gap: 20px; }
 .format-condition-form .format-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .format-condition-form .format-bound { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; }
 .list-page .format-condition-form .format-bound label { display: block; color: var(--faint); font-size: var(--fs-sm); }
@@ -21,6 +25,13 @@
 
 .list-page .drawer-section.format-try { align-content: start; padding: 0; border-top: 0; }
 .format-try-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.format-try-form .kow-input { height: var(--field-h); padding: 0 14px; border: 1px solid var(--control); border-radius: var(--radius-item); background: var(--well); font-size: var(--fs-md); }
+.format-try-form .kow-input:focus-visible { outline: 0; border-color: var(--glass-edge); box-shadow: 0 0 0 2px var(--text); }
+.format-try-form .btn { height: var(--field-h); }
+/* Under the conditions (one column), "Try a release" is one more group: a hairline above it, like the groups of the form. */
+@media (max-width: 1000px) {
+  .list-page .drawer-section.format-try { margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--surface-line); }
+}
 .format-result { display: grid; gap: 4px; }
 .format-verdict { margin: 0; font-weight: 500; color: var(--muted); }
 .format-verdict[data-match] { color: var(--accent); }

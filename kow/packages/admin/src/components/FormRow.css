@@ -7,6 +7,11 @@
 .form-row-hint { margin: 0; color: var(--faint); font-size: var(--fs-sm); line-height: 21px; }
 .form-row-body .form-error { margin: 0; }
 
+/* Stacked (a dialog form): the label above the control, closer to it than rows are to each other. */
+.form-row--stacked { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.list-page .form-row--stacked .form-row-label { padding-top: 0; text-align: left; font-size: var(--fs-sm); font-weight: 500; }
+.form-row--stacked .form-row-hint { font-size: var(--fs-xs); line-height: 18px; }
+
 /* Narrow: the label sits above the control and reads left to right. */
 @media (max-width: 760px) {
   .form-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }

@@ -16,8 +16,8 @@ import { Apps } from './pages/Apps'
 import { Developer } from './pages/Developer'
 import { Issues } from './pages/Issues'
 import { Logs } from './pages/Logs'
-import { Download, DownloadSettings } from './pages/Download'
-import { ReleaseSettings } from './pages/ReleaseSettings'
+import { Download } from './pages/Download'
+import { ReleaseRules } from './pages/ReleaseSettings'
 import { Releases } from './pages/Releases'
 import { RequestSettings, Requests } from './pages/Requests'
 import { Placeholder } from './pages/Placeholder'
@@ -29,12 +29,12 @@ function ToLibrary() {
 
 /** Where each tab of the old Acquisition page lives now. */
 const ACQUISITION_MOVES: Record<string, string> = {
-  profiles: '/releases/settings/profiles',
-  formats: '/releases/settings/formats',
-  sizes: '/releases/settings/sizes',
+  profiles: '/releases/profiles',
+  formats: '/releases/formats',
+  sizes: '/releases/sizes',
   naming: '/library/settings/naming',
-  indexers: '/download/settings/indexers',
-  clients: '/download/settings/clients',
+  indexers: '/download/indexers',
+  clients: '/download/clients',
   search: '/releases',
   activity: '/download/history',
   requests: '/requests',
@@ -43,7 +43,12 @@ const ACQUISITION_MOVES: Record<string, string> = {
 /** The old Acquisition page (`/acquisition?area=…`): a link to it opens the page that has the tab now. */
 function FromAcquisition() {
   const area = useSearchParams()[0].get('area') ?? 'profiles'
-  return <Navigate to={ACQUISITION_MOVES[area] ?? '/releases/settings/profiles'} replace />
+  return <Navigate to={ACQUISITION_MOVES[area] ?? '/releases/profiles'} replace />
+}
+
+/** The old settings views of Releases and Download (`/releases/settings/<tab>`): their tabs are pages of their own now. */
+function FromOldSettings({ page, first }: { page: string; first: string }) {
+  return <Navigate to={`${page}/${useParams().area ?? first}`} replace />
 }
 
 /** The pages behind the shell, once the gate has let an admin in. */
@@ -72,13 +77,18 @@ export function AdminPages() {
         <Route path="requests/all" element={<Requests view="all" />} />
         <Route path="requests/settings" element={<RequestSettings />} />
         <Route path="releases" element={<Releases />} />
-        <Route path="releases/settings" element={<Navigate to="/releases/settings/profiles" replace />} />
-        <Route path="releases/settings/:area" element={<ReleaseSettings />} />
+        <Route path="releases/profiles" element={<ReleaseRules area="profiles" />} />
+        <Route path="releases/formats" element={<ReleaseRules area="formats" />} />
+        <Route path="releases/sizes" element={<ReleaseRules area="sizes" />} />
+        <Route path="releases/settings" element={<Navigate to="/releases/profiles" replace />} />
+        <Route path="releases/settings/:area" element={<FromOldSettings page="/releases" first="profiles" />} />
         <Route path="download" element={<Download />} />
         <Route path="download/history" element={<Download view="history" />} />
         <Route path="download/blocklist" element={<Download view="blocklist" />} />
-        <Route path="download/settings" element={<Navigate to="/download/settings/indexers" replace />} />
-        <Route path="download/settings/:area" element={<DownloadSettings />} />
+        <Route path="download/indexers" element={<Download view="indexers" />} />
+        <Route path="download/clients" element={<Download view="clients" />} />
+        <Route path="download/settings" element={<Navigate to="/download/indexers" replace />} />
+        <Route path="download/settings/:area" element={<FromOldSettings page="/download" first="indexers" />} />
         <Route path="acquisition" element={<FromAcquisition />} />
         <Route path="issues" element={<Issues />} />
         <Route path="logs" element={<Logs />} />

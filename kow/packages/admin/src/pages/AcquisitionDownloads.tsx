@@ -4,15 +4,15 @@
 import { useState, type FormEvent } from 'react'
 import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, PlayIcon, SkeletonBar, Surface, Switch, useErrorToast, useToast, EmptyState } from '@kow/shared'
 import {
-  canResume, indexerPause, kindInfo, useActOnRequest, useHistory, useLibraryProfiles, useQueue, useRemoveGrab, useSetLibraryProfile, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useDeleteMapping,
+  canResume, clientEngineName, indexerPause, kindInfo, useActOnRequest, useHistory, useLibraryProfiles, useQueue, useRemoveGrab, useSetLibraryProfile, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useDeleteMapping,
   useGrab, useIndexers, useMappings, useRequests, useResumeIndexer, useSaveMapping, useSearchReleases,
   type DownloadClient, type FoundRelease, type Grab, type Indexer, type QueueEntry, type ReleaseSearchInput, type RequestAction, type TitleRequest,
 } from '../api/acquisition'
 import { useLibraries, usePatchSettings, useSettings } from '../api/hooks'
 import { useQualityProfiles } from '../api/quality'
-import { ClientDrawer } from '../components/ClientDrawer'
+import { ClientModal } from '../components/ClientModal'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
-import { IndexerDrawer } from '../components/IndexerDrawer'
+import { IndexerModal } from '../components/IndexerModal'
 import { AddCard, SettingsCard } from '../components/SettingsCard'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { byName } from './acquisitionModel'
@@ -104,7 +104,7 @@ export function IndexersPanel() {
         <AddCard label="Add indexer" icon={<AddIcon />} onPress={() => setOpen({})} />
       </ul>
       {open && (
-        <IndexerDrawer
+        <IndexerModal
           key={open.indexer?.id ?? 'new'}
           indexer={open.indexer}
           onClose={() => setOpen(null)}
@@ -128,7 +128,7 @@ export function ClientsPanel() {
   const clients = byName(clientsQ.data?.items ?? [])
   return (
     <>
-      <ul className="acq-cards" aria-label="Download clients">
+      <ul className="acq-cards" aria-label="Download Clients">
         {clients.map((client) => {
           const info = kindInfo(client.kind)
           return (
@@ -140,7 +140,7 @@ export function ClientsPanel() {
               actions={[{ label: `Queue of ${client.name}`, icon: <DownloadIcon />, onPress: () => setQueue(client) }]}
               status={{
                 dot: client.enabled ? 'active' : 'muted',
-                segments: [info.label, `Priority ${client.priority}`, client.enabled ? null : 'Off'],
+                segments: [clientEngineName(client.kind, client.on_demand), `Priority ${client.priority}`, client.enabled ? null : 'Off'],
               }}
             >
               <span className="card-chips">
@@ -155,24 +155,24 @@ export function ClientsPanel() {
       </ul>
       <MappingsSection />
       {open && (
-        <ClientDrawer
+        <ClientModal
           key={open.client?.id ?? 'new'}
           client={open.client}
           onClose={() => setOpen(null)}
           onSaved={(message) => { setOpen(null); toast(message) }}
         />
       )}
-      {queue && <QueueDrawer client={queue} onClose={() => setQueue(undefined)} />}
+      {queue && <QueueModal client={queue} onClose={() => setQueue(undefined)} />}
     </>
   )
 }
 
 /** One client's downloads in kownip's category, read live from the client. */
-function QueueDrawer({ client, onClose }: { client: DownloadClient; onClose: () => void }) {
+function QueueModal({ client, onClose }: { client: DownloadClient; onClose: () => void }) {
   const itemsQ = useClientItems(client.id)
   const items = itemsQ.data?.items ?? []
   return (
-    <Drawer title={`Queue of ${client.name}`} onClose={onClose}>
+    <Drawer title={`Queue of ${client.name}`} onClose={onClose} variant="modal" className="acq-form-modal">
       {itemsQ.isPending ? (
         <SkeletonBar width="80%" />
       ) : itemsQ.isError ? (

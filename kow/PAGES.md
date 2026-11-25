@@ -78,17 +78,23 @@ key and where the value comes from on the left, and the control on the right (un
 
 ## Requests, Releases and Download
 
-Three pages that find and fetch releases. Each is a useful page, and keeps its settings behind a **Settings** button on
-the title row, as Library does (`components/SettingsToggle.tsx`; the button is lit on the settings view and goes back).
+Three pages that find and fetch releases. Settings are for how a page behaves; the things a page manages (profiles,
+formats, sizes, indexers, clients) are pages of their own, not settings. Requests keeps a **Settings** button on the
+title row, as Library does (`components/SettingsToggle.tsx`; the button is lit on the settings view and goes back).
+Releases and Download have no settings view yet.
 While you are on one of these pages (or Library), a list unfolds under its side rail item
-(`components/SettingsNav.tsx`): first the page's other pages (All; History and Blocklist), then Settings. The side rail
-item itself opens the page (Waiting; the queue). Every item has an icon, sized from the label's text (0.95em; the chevron 0.85em): the other pages
-(`HistoryIcon`, `BlocklistIcon`, `CardsIcon`), Settings (`SlidersIcon`, its chevron at the end) and each settings tab
-(General `SettingsIcon`, Metadata `MetadataIcon`, Naming `PencilIcon`, Profiles `LayersIcon`, Formats `RosetteIcon`, Sizes
-`RulerIcon`, Indexers `RadarIcon`, Download clients `ServerIcon`). No two icons in the side rail are the same or look alike. The settings tabs line up under Settings' label. While its tabs are unfolded, Settings takes the current page's colour (`--accent`). Settings
+(`components/SettingsNav.tsx`): first the page's other pages, then Settings when the page has one. The side rail
+item itself opens the page (Waiting; the search; the queue). Every item has an icon, sized from the label's text (0.95em; the chevron 0.85em): the other pages
+(`HistoryIcon`, `BlocklistIcon`, `CardsIcon`, Profiles `LayersIcon`, Formats `RosetteIcon`, Sizes `RulerIcon`, Indexers
+`RadarIcon`, Download Clients `ServerIcon`), Settings (`SlidersIcon`, its chevron at the end) and each settings tab
+(General `SettingsIcon`, Metadata `MetadataIcon`, Naming `PencilIcon`). No two icons in the side rail are the same or look alike. The settings tabs line up under Settings' label. While its tabs are unfolded, Settings takes the current page's colour (`--accent`). Settings
 opens the settings view, and its tabs unfold under it (a chevron turns down, `Collapse`) while the view is open; a page
-tab folds them again. Requests' Settings is a plain link, as its settings view has no tabs.
-The panels are in `pages/AcquisitionDownloads.tsx`. The old `/acquisition?area=…` links open the page that has the tab now.
+tab folds them again. Requests' Settings is a plain link, as its settings view has no tabs. Pages that share a tab strip
+(History · Blocklist · Indexers · Download Clients; Profiles · Formats · Sizes) count as one page in `SystemShell`
+(`tabGroups`), so the strip's capsule slides between them. At phone width the tab strip is hidden and the page selector
+under the title (`SectionNav`) lists every page of the section.
+The panels are in `pages/AcquisitionDownloads.tsx`. The old `/acquisition?area=…` links open the page that has the tab
+now, and the old `/releases/settings/<tab>` and `/download/settings/<tab>` links open the matching page.
 
 - **Requests** (`pages/Requests.tsx`, `/requests`): the requests that wait for approval, with Approve and Decline;
   the lead says how many. **All** (`/requests/all`) lists every request, its state, the last search result, Search now
@@ -96,20 +102,32 @@ The panels are in `pages/AcquisitionDownloads.tsx`. The old `/acquisition?area=�
   badge. Settings (`/requests/settings`, no tabs): the "Requests need approval" switch (the server setting
   `KOWNIP_ACQUISITION_REQUIRE_APPROVAL`, kept off the Settings page) and a default quality profile for each library.
 - **Releases** (`pages/Releases.tsx`, `/releases`): the release search. Every release shows its rank or why it was
-  refused, and Grab sends it to a client. Settings (`pages/ReleaseSettings.tsx`, `/releases/settings/<tab>`): the
-  rules moss uses to pick a release, as tabs Profiles, Formats and Sizes (below).
+  refused, and Grab sends it to a client. **Profiles**, **Formats** and **Sizes** (`pages/ReleaseSettings.tsx`,
+  `ReleaseRules`, `/releases/profiles|formats|sizes`) are the rules moss uses to pick a release (below), under one tab
+  strip.
 - **Download** (`pages/Download.tsx`, `/download`): the queue, with no tab strip: the open downloads with the client's
   status, progress and time left, polled every 10 seconds; Remove asks first and can add the release to the
   blocklist. **History** (`/download/history`: imported, failed, lost and removed downloads, newest first; "Show
-  older downloads" loads the next page) and **Blocklist** (`/download/blocklist`) are pages of their own, under one
-  tab strip (History · Blocklist) that the title row's History button opens. Settings
-  (`/download/settings/<tab>`): Indexers and Download clients (with remote path mappings). The built-in engines'
-  settings will join it.
-- A page's other pages (All; History, which holds Blocklist too) are buttons on its title row beside Settings (`PageToggle` in
-  `components/SettingsToggle.tsx`): pressed, a button opens its page; pressed again, it goes back. Old `?tab=` links
+  older downloads" loads the next page), **Blocklist** (`/download/blocklist`), **Indexers** (`/download/indexers`) and
+  **Download Clients** (`/download/clients`, with remote path mappings) are pages of their own, under one tab strip.
+  Add and edit open a centred dialog (`IndexerModal`, `ClientModal`; `Drawer variant="modal"`,
+  `--modal-w-form` wide) with Delete at the left of the footer and Test, Cancel and Save at the right. The form is
+  titled groups (`ModalForm`). The indexer has Connection, Search (an on/off list) and Limits (folded). The client
+  dialog has two steps. First, choose Torrent or Usenet. Select an engine under **NATIVE**, **EXTERNAL TORRENT
+  ENGINES** or **EXTERNAL USENET ENGINES**. The details show its icon, features, setup requirements and website when
+  available. The icon and heading link to the client's homepage. Users install and run external clients themselves.
+  The details scroll inside the dialog. Next opens the first settings section. The Engine
+  card stays above the section list. Its gear returns to engine selection. The name field uses the engine name
+  as its default and placeholder. A custom name stays when the engine changes. Edit opens on the settings.
+  The settings list (`FormSections`) selects one section: Connection (Folders for a blackhole, absent for the
+  built-in torrent engine), Downloads or Cleanup. Below 720px of body width, the list becomes a row of tabs.
+  The dialog has a fixed size (880 by 940px, limited by the window), and the body scrolls when needed. A refusal
+  opens the section with the field error. A test result shows above the footer buttons. A client's queue opens
+  the same kind of dialog.
+- A page's other pages are only in the side rail (and the phone selector), not on the title row. Old `?tab=` links
   open the page.
 
-The rules on the Releases settings view follow Sonarr and Radarr:
+The release rules (Profiles, Formats, Sizes) follow Sonarr and Radarr:
 
 - **Profiles**: a grid of `SettingsCard`s (`components/SettingsCard.tsx`), A to Z by name, then a dashed "Add profile"
   card (`AddCard`). A card shows the name, a Clone button (`CloneIcon`), a status line (a dot, "Upgrades on" or "Upgrades
@@ -118,9 +136,10 @@ The rules on the Releases settings view follow Sonarr and Radarr:
   The whole card opens `ProfileModal` (the name button stretches over the card; Clone and the chips sit above it). Clone
   opens the same dialog as a new profile named "<name> - Copy".
   `ProfileModal` (`components/ProfileModal.tsx`) is a wide centred dialog (`Drawer variant="modal"`) with Cancel and Save pinned under
-  it, and Delete at the left when you edit. Its form uses `FormRow` (`components/FormRow.tsx`: label column at the
-  left, right-aligned and bold; the control, a hint and an error beside it). **Left column:** Name; Upgrades allowed (a
-  tick box); Upgrade until (a `Select` of the allowed qualities, the cutoff); Minimum format score; Upgrade until format
+  it, and Delete at the left when you edit. Its form is titled groups (`ModalForm`: General, Format scores, then the
+  formats and the qualities) of stacked `FormRow`s (`components/FormRow.tsx`, label above the control), with Upgrades
+  allowed as a `ToggleRow`. **Left column:** Name; Upgrades allowed (a
+  switch); Upgrade until (a `Select` of the allowed qualities, the cutoff); Minimum format score; Upgrade until format
   score (0: never stop); Minimum format score increment (1 or more); then Custom formats (a table of Custom format and Score,
   one number field for each format, empty: no score; the list re-sorts by score a second after you stop typing).
   **Right column:** Qualities, best first: a bordered row for each
@@ -147,7 +166,9 @@ The rules on the Releases settings view follow Sonarr and Radarr:
   format named "<name> - Copy". Export (`ExportDialog`, `components/FormatTransfer.tsx`) shows the format as JSON with
   Copy and Download. **Left:** Name, then Conditions as cards: the condition's name (else its value) as the card name,
   chips for the type, the value when a name is set, Negated and Required, a Clone button, then an "Add condition" card. "Add condition" opens a list of types, then
-  `ConditionEditor`, a second dialog with an optional Name (up to 100 characters; it changes no match), the type, the value (text or pattern, a pick, a number or a From/To range, by
+  `ConditionEditor`. The format's own form is two groups (General, with the rename switch; Conditions, with the rule line as its lead). Both views are inside the same dialog, not a second layer: the view replaces the dialog's body
+  and footer, a back arrow before its title (or Cancel, or Escape) returns to the format, and focus goes back to the
+  card that opened it. The editor has an optional Name (up to 100 characters; it changes no match), the type, the value (text or pattern, a pick, a number or a From/To range, by
   type), Required and Negated. It changes the format only on Add or Save; Delete shows when you edit. A new format has
   Import at the left of the footer: it takes pasted JSON (`ImportDialog`, `parseImport()` in `formatModel.ts`) and
   replaces the name and conditions. A rule line says how the conditions combine: conditions of one type are
@@ -473,7 +494,15 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
 - Quality profile editor, custom format editor, editor row, size row and settings card: `ProfileModal`, `ProfileSizeRow`, `FormatModal`, `FormRow`, `SizeRow`, `SettingsCard` (`components/`), used by Acquisition.
 - Form page sections: `FormSection` (`components/FormSection.tsx`), a title and a short line beside the content; Settings
   draws the same layout with its own `set-block` rules.
-- Drawers and confirmations: `Drawer` (`variant="modal"` makes it a wide centred dialog; `footer` pins buttons under the body), `ConfirmDialog` (page- or drawer-level; `tone="danger"` for a destructive confirm).
+- Dialog forms: `ModalForm` (`components/ModalForm.tsx`; put `className="mform"` on the form). `FormGroup` is a
+  fieldset with its title as the legend, a hairline between groups, an optional `lead` line, `fold` to hide settings
+  most people leave alone, and a grid of `columns` (2 by default) that drops to one column when the group is under
+  480px wide (a container query). `Field` puts the label above the control and ties the hint and error to it
+  (`aria-describedby`, `aria-invalid`); `wide` spans every column. `ToggleList` and `ToggleRow` are on/off settings as one
+  inset list (`Switch` with its `hint`). `FormNotice` is a status line (positive, negative, warning); in the footer it
+  takes a row above the buttons. A `FormRow` with `stacked` (label above) fits in a group and gets the same field box;
+  `wide` spans every column.
+- Drawers and confirmations: `Drawer` (`variant="modal"` makes it a wide centred dialog; `description` is a line under the `h1` title; `footer` pins buttons under the body; `back` puts a back arrow before the title in place of the close button). Admin forms use the centred dialog, not the side drawer, on the Requests, Releases and Download pages, `ConfirmDialog` (page- or drawer-level; `tone="danger"` for a destructive confirm).
 - A list page's root takes `list-page`; its shared rules (states, banner, drawer facts and
   stats, pills, progress cells) live in `components/ListPage.css`, so a new page imports
   nothing from `Libraries.css`.
@@ -641,7 +670,8 @@ change. The admin portal keeps its own frame.
   selector under the description (`SectionNav`), from `SECTION_PAGES` in `navItems.ts`, where `settings: true` marks
   the settings view. Every tab strip given `phoneMenu` (`Tabs`) becomes a selector (a bottom sheet for more than six).
   A page's lead is `PageLead`: the full description on a wide screen, the one-sentence `summary` from `PAGE_LEADS` on a
-  phone. On Settings the "Saved" stamp sits on the setting's title row at the right.
+  phone. Shared leads reserve two lines, or three on intermediate widths, so the next row has a consistent starting
+  position. The lead can grow when text wraps further. On Settings the "Saved" stamp sits on the setting's title row at the right.
 - **Header actions** (`HeaderActions`, admin components): up to three show as icon buttons; with more, the two most
   used (the first two given) stay and the rest go into a "More actions" menu; the settings button is always last.
   No page has more than three yet.

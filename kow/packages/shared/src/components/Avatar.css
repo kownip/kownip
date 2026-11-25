@@ -1,4 +1,19 @@
 .avatar-disc { display: grid; place-items: center; width: 40px; height: 40px; overflow: hidden; border-radius: 50%; border: 1px solid var(--glass-edge); background: var(--control); color: var(--text); font-size: var(--fs-md); font-weight: 600; }
 .avatar-disc img { width: 100%; height: 100%; object-fit: cover; }
-.account-btn { display: grid; place-items: center; width: 40px; height: 40px; margin-left: 4px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; transition: box-shadow var(--dur-fast) var(--ease-soft); }
-.account-btn:hover, .account-btn[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--mat-control-line); }
+/* The account button, a glass control (data-material="control") the height of the header's other pills.
+   Desktop: a pill with the avatar, the first name and a down chevron.
+   Phone (860px and below): a circle with the initials right on the glass, no inner disc. */
+.account-btn { display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box; height: 44px; margin-left: 4px; padding: 0 12px 0 5px; border-radius: var(--radius-control); color: var(--text); font: inherit; font-size: var(--fs-sm); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft); }
+.account-btn .avatar-disc { flex: none; width: 32px; height: 32px; border: 0; background: var(--accent); color: var(--surface); font-size: var(--fs-xs); letter-spacing: 0.04em; line-height: 1; transition: scale var(--dur-base) var(--ease-elastic); }
+.account-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-chev { flex: none; width: 14px; height: 14px; color: var(--muted); rotate: 90deg; transition: rotate var(--dur-base) var(--ease-elastic); }
+.account-btn:hover, .account-btn[aria-expanded="true"] { background-image: linear-gradient(var(--glass-row-hover), var(--glass-row-hover)); }
+.account-btn:hover .avatar-disc, .account-btn[aria-expanded="true"] .avatar-disc { scale: 1.06; }
+.account-btn[aria-expanded="true"] .account-chev { rotate: -90deg; }
+.account-btn:active .avatar-disc { scale: 0.94; transition-duration: var(--dur-fast); }
+@media (max-width: 860px) {
+  .account-btn { justify-content: center; width: 44px; padding: 0; }
+  .account-btn .avatar-disc { width: 100%; height: 100%; background: none; color: var(--text); }
+  .account-btn .avatar-disc:has(img) { width: 34px; height: 34px; }
+  .account-name, .account-chev { display: none; }
+}

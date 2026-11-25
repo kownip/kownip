@@ -45,7 +45,7 @@ uses `moss-gradient` until one is chosen.
 
 In the kow app the logo follows the colour scheme the person picks: see "Logo colours" in `TOKENS.md`.
 
-The kow app does not load these files. `export_react.py` writes the sign-in logo and the nav-bar name into `packages/shared/src/icons/KownipLogo.tsx` as inline SVG, so they load with the app code and need no extra request. Re-run it after a change to `build_name.py`.
+The kow app does not load the generated kit files. `export_react.py` writes the sign-in logo and the nav-bar name into `packages/shared/src/icons/KownipLogo.tsx` as inline SVG, so they load with the app code and need no extra request. Re-run it after a change to `build_name.py`.
 
 Mark scale in a square icon: 70% for Apple and web icons, 62% where a circle can
 crop it (maskable, profile picture), 56% of the 108dp box for the Android layers.
@@ -59,6 +59,7 @@ crop it (maskable, profile picture), 56% of the 108dp box for the Android layers
 
 ## Other files
 
+- `engines/`: the solid Engine and outlined DAV marks used in the download client picker. The picker uses these shapes with the active kow logo colours.
 - `logo/`, `index.html`: the eight chevron colour candidates.
 - `remixes.html`, `skip-remixes.html`: exploration sketches, not assets.
 - Earlier rounds are in `kownip-site/docs/logo-*.html`.

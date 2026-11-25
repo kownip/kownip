@@ -6,15 +6,36 @@ export const DRIFT_CONFIRM = 3000
 export const DRIFT_PROMPT = 5000
 export const STAY_STEP = 5000
 export const LAND_BUFFER = 5000
-export const MIN_LEAD = 3000
+export const MIN_LEAD = 1000
+// The lead covers the seek estimate (seek to enough buffer, learned on this device) times this, plus the margin.
+export const LEAD_FACTOR = 1.25
+export const LEAD_MARGIN = 250
 export const MAX_LEAD = 30_000
 export const READY_TOL = 500
 export const SETTLE = 40
+/** After the room pauses from play, the wait before a device seeks to the room's position. A quick pause and play
+    seeks nothing, and the correction comes after the picture stops, not with the press. */
+export const PAUSE_SETTLE = 300
 export const SYNC_CONFIRM = 2000
 export const START_TOL = 100
 export const RELAND_CONFIRM = 1000 // an offset after our own landing must last this long before it is corrected
 export const END_MARGIN = 250 // a landing stays this far before the end of the media
 export const PLAY_GRACE = 2000 // a landing that has not started playing this long after its target instant has failed
+// Small drift is corrected by playing a little faster or slower, which people do not notice (the browser keeps the
+// pitch). The rate is 1 + drift / RATE_WINDOW, at most MAX_NUDGE from 1 (proportional): the drift halves in about
+// 2.8 s and moves at most 50 ms each second. A nudge starts when the smoothed drift stays above RATE_START for
+// NUDGE_CONFIRM, and stops below RATE_STOP. After a nudge the rate stays at 1 for NUDGE_REST: the speed does not go up
+// and down all the time, and drift below RATE_START is accepted.
+export const MAX_NUDGE = 0.05
+export const RATE_WINDOW = 4000
+export const RATE_START = 100
+export const RATE_STOP = 20
+export const NUDGE_CONFIRM = 1000
+export const NUDGE_REST = 10_000
+/** The weight of a new drift reading in the smoothed drift (one reading each step). */
+export const DRIFT_SMOOTH = 0.3
+// A start error up to this is nudged away on a device that can change the rate, instead of a re-land (pause and seek).
+export const NUDGE_LIMIT = 500
 
 export interface LocalPlayer {
   positionMs: number
@@ -22,6 +43,7 @@ export interface LocalPlayer {
   canPlay: boolean // readyState >= HAVE_FUTURE_DATA
   bufferedAheadMs: number
   seeking: boolean
+  rate?: number // the element's playback rate; 1 when unset
 }
 
 export interface Input {
@@ -35,6 +57,7 @@ export interface Input {
   answer?: 'sync' | 'stay'
   startResidualMs?: number // set once per start: expected room position minus local, after a playAt start
   startTolMs?: number // the residual that is too large to keep; START_TOL when unset
+  canRate?: boolean // the element follows a playback rate, and no start error is being measured now
 }
 
 export type Effect =
@@ -44,6 +67,8 @@ export type Effect =
   | { kind: 'send'; msg: SendMsg }
   | { kind: 'prompt'; driftMs: number }
   | { kind: 'closePrompt' }
+  | { kind: 'rate'; rate: number }
+  | { kind: 'wake'; afterMs: number } // step again after this time
 
 type SendMsg =
   | { t: 'ready'; rev: number; position_ms: number }
@@ -66,7 +91,19 @@ export interface State {
   syncSince: number | null
   inSyncSent: boolean
   relanded: boolean // this landing already re-landed after a late start
+  pausedAt: number | null // local time when the room paused from play; the seek to its position waits PAUSE_SETTLE
+  nudge: Nudge
 }
+
+/** The nudge's memory. */
+export interface Nudge {
+  avg: number | null // smoothed drift (ms)
+  overSince: number | null // local time since the smoothed drift is above RATE_START
+  restUntil: number | null // no new nudge before this local time
+  now: boolean // a start error to nudge away: start at once, above RATE_STOP
+}
+
+const NO_NUDGE: Nudge = { avg: null, overSince: null, restUntil: null, now: false }
 
 export const initialState: State = {
   key: null,
@@ -79,6 +116,8 @@ export const initialState: State = {
   syncSince: null,
   inSyncSent: false,
   relanded: false,
+  pausedAt: null,
+  nudge: NO_NUDGE,
 }
 
 export function expectedPosition(room: Room, serverNow: number, durationMs?: number): number {
@@ -88,7 +127,7 @@ export function expectedPosition(room: Room, serverNow: number, durationMs?: num
 }
 
 export function landingLead(seekEstimateMs: number, extraLeadMs: number, factor = 1): number {
-  const base = Math.max(MIN_LEAD, 1.5 * seekEstimateMs) + extraLeadMs
+  const base = Math.max(MIN_LEAD, LEAD_FACTOR * seekEstimateMs + LEAD_MARGIN) + extraLeadMs
   return Math.min(MAX_LEAD, Math.max(MIN_LEAD, base * factor))
 }
 
@@ -103,7 +142,10 @@ export function step(
 
   const key = `${room.phase}|${room.position_ms}|${room.anchor}`
   if (key !== s.key) {
-    s = { ...s, key, landing: null, driftSince: null, stayBase: null, syncSince: null, relanded: false }
+    // The settle is for a picture that played: a device that was still landing seeks at once.
+    const fromPlay = (s.key?.startsWith('playing|') ?? false) && s.landing === null
+    s = { ...s, key, landing: null, driftSince: null, stayBase: null, syncSince: null, relanded: false, nudge: NO_NUDGE }
+    s.pausedAt = room.phase === 'paused' && fromPlay ? now : null
     if (s.prompt) effects.push({ kind: 'closePrompt' })
     s.prompt = null
   }
@@ -116,9 +158,50 @@ export function step(
     local.canPlay &&
     Math.abs(local.positionMs - room.position_ms) <= SETTLE
 
+  // The playback rate: 1, or a nudge toward the room (`drift` = expected minus local; above 0 the device is behind).
+  const localRate = local.rate ?? 1
+  const setRate = (rate: number): void => {
+    if (Math.abs(rate - localRate) > 0.0005) effects.push({ kind: 'rate', rate })
+  }
+  const nudge = (drift: number): void => {
+    if (!input.canRate) {
+      s.nudge = NO_NUDGE
+      setRate(1)
+      return
+    }
+    const n = { ...s.nudge }
+    n.avg = n.avg === null ? drift : n.avg + DRIFT_SMOOTH * (drift - n.avg)
+    s.nudge = n
+    const rate = Math.round((1 + Math.max(-MAX_NUDGE, Math.min(MAX_NUDGE, drift / RATE_WINDOW))) * 1000) / 1000
+    if (localRate !== 1) {
+      // Nudging: the rate follows the drift until it is below RATE_STOP, then rests.
+      if (Math.abs(drift) < RATE_STOP) {
+        s.nudge = { ...NO_NUDGE, restUntil: now + NUDGE_REST }
+        setRate(1)
+      } else setRate(rate)
+      return
+    }
+    if (n.now) {
+      n.now = false
+      if (Math.abs(drift) >= RATE_STOP) setRate(rate)
+      return
+    }
+    if (Math.abs(n.avg) <= RATE_START) { n.overSince = null; return }
+    if (n.overSince === null) n.overSince = now
+    if (now - n.overSince < NUDGE_CONFIRM || (n.restUntil !== null && now < n.restUntil)) return
+    n.overSince = null
+    setRate(rate)
+  }
+
   // Pause and move to the room position.
   const holdAtRoomPosition = (): void => {
+    setRate(1)
     if (!local.paused) effects.push({ kind: 'pause' })
+    const wait = s.pausedAt === null ? 0 : s.pausedAt + PAUSE_SETTLE - now
+    if (wait > 0) {
+      if (Math.abs(local.positionMs - room.position_ms) > SETTLE) effects.push({ kind: 'wake', afterMs: wait })
+      return
+    }
     if (!local.seeking && Math.abs(local.positionMs - room.position_ms) > SETTLE) {
       effects.push({ kind: 'seek', toMs: room.position_ms })
     }
@@ -158,6 +241,7 @@ export function step(
   const startLanding = (factor: number, relanding = false): void => {
     const leadMs = landingLead(input.seekEstimateMs, input.extraLeadMs, factor)
     const targetMs = clampTarget(expected + leadMs)
+    setRate(1)
     effects.push({ kind: 'pause' }, { kind: 'seek', toMs: targetMs })
     s.landing = { targetMs, leadMs, played: false }
     s.driftSince = null
@@ -202,9 +286,18 @@ export function step(
   }
 
   // A start that came late or early: land once more, alone, with the delay the driver has now learned.
-  if (input.startResidualMs !== undefined && !s.relanded && Math.abs(input.startResidualMs) > (input.startTolMs ?? START_TOL)) {
+  // A device that can change the rate nudges a small one away instead.
+  if (
+    input.startResidualMs !== undefined &&
+    !s.relanded &&
+    Math.abs(input.startResidualMs) > (input.startTolMs ?? START_TOL) &&
+    !(input.canRate && Math.abs(input.startResidualMs) <= NUDGE_LIMIT)
+  ) {
     startLanding(1, true)
     return { state: s, effects }
+  }
+  if (input.startResidualMs !== undefined && Math.abs(input.startResidualMs) > (input.startTolMs ?? START_TOL)) {
+    s.nudge = { ...NO_NUDGE, now: true } // a small start error: nudge it away now, with no wait and no rest
   }
 
   const drift = expected - local.positionMs
@@ -215,6 +308,7 @@ export function step(
       startLanding(1)
       return { state: s, effects }
     }
+    nudge(drift)
     if (s.syncSince === null) s.syncSince = now
     if (!s.inSyncSent && now - s.syncSince >= SYNC_CONFIRM) {
       effects.push({ kind: 'send', msg: { t: 'in_sync', position_ms: local.positionMs, at: serverNow } })
@@ -225,6 +319,7 @@ export function step(
 
   if (input.gate === 'catch_up') {
     if (abs >= HARD_SEEK) startLanding(1)
+    else nudge(drift)
     return { state: s, effects }
   }
 
@@ -254,8 +349,10 @@ export function step(
   if (abs < HARD_SEEK) {
     s.driftSince = null
     s.stayBase = null
+    nudge(drift)
     return { state: s, effects }
   }
+  setRate(1)
   // The guest did not choose this offset: its own landing missed. Land again soon, without the prompt
   // (relanded stays set, so the start check does not re-land a third time). The short confirm skips a
   // position that is wrong for a moment right after the play.

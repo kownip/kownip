@@ -29,6 +29,10 @@
   --scan: #9fd35c;
   --meta: #e6e6e6;
   --fail: #e5566f;
+  /* Lounge debug readout (opt-in, per device): the room's time and this device's gap to it, in hues that are not the
+     player's own white time */
+  --debug-room: #6cc7e8;
+  --debug-delta: #c9a2ff;
   --pill-positive-bg: #1b260e; --pill-positive-ink: #9fd35c;
   --pill-negative-bg: #2c1a20; --pill-negative-ink: #e5566f;
   --pill-warning-bg: #2b2414;  --pill-warning-ink: #e5a93b;
@@ -138,7 +142,12 @@
   --dur-wash: 900ms;   /* a colour change across the whole screen: the backdrop moving to a new scheme */
   --dur-loop: 1100ms;  /* one turn of a loading indicator, which loops while something is awaited (with --ease-in-out) */
   --control-height: 36px;
+  --control-height-sm: 28px; /* a small text button in a dense row (the Lounge Settings button) */
+  --field-h: 40px;           /* a text field or select in a form panel (ModalForm): a little taller than a control, for calm */
   --drawer-w: 460px;
+  --modal-w-form: 680px;            /* a centred form panel (Drawer variant="modal"): two columns of fields where they fit */
+  --modal-w-form-nav: 880px;        /* a form panel with section tabs (FormSections) at the left */
+  --modal-h-form-nav: 940px;        /* its fixed height (up to the window), so a choice in it never resizes it */
   --stage-inset-x: 10vw;     /* a stage panel (Preview) is 80% of the window wide and tall, so the page still shows around it */
   --stage-inset-y: 10vh;
   --drawer-inset: 10px;      /* the drawer floats this far from the window edge, like the header */

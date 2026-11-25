@@ -243,7 +243,7 @@ test('a regular user reaches Home and gets no link to the admin app', async () =
   moss({ 'GET /api/v1/auth/me': () => json(200, viewer) })
   renderAt('/')
   await openAccount()
-  expect(await screen.findByText('Bo')).toBeInTheDocument()
+  expect(within(await screen.findByRole('menu')).getByText('Bo')).toBeInTheDocument()
   expect(screen.queryByRole('menuitem', { name: 'System' })).not.toBeInTheDocument()
 })
 

@@ -60,9 +60,9 @@ async function itemTitle(id: string): Promise<string> {
 export const useItemTitle = (id: string | number | undefined) =>
   useQuery({ queryKey: ['lounge-item-title', String(id)], queryFn: () => itemTitle(String(id)), enabled: id !== undefined, staleTime: 60_000, retry: false })
 
-/** What the room's widgets show of its title: pictures to try in order (the episode still, then the show's backdrop and
-    poster), and the length of the room's file. */
-export interface RoomItem { stills: string[]; durationMs?: number }
+/** What the room's widgets show of its title: pictures to try in order, and the length of the room's file. `stills`: the
+    episode still, then the show's backdrop and poster (the Now Playing card). `posters`: the poster first (the pill). */
+export interface RoomItem { stills: string[]; posters: string[]; durationMs?: number }
 
 type Files = { files: { id: string; duration_ms?: number }[] }
 type MovieInfo = Files & { runtime_s: number; backdrop_url?: string; poster_url?: string }
@@ -79,12 +79,12 @@ async function roomItem(id: string, kind: string | undefined, fileId: string | n
   const episode = async () => {
     const e = await request<EpisodeInfo>(`/api/v1/episodes/${path}`)
     const series = `/images/series/${encodeURIComponent(e.series_id)}`
-    return { stills: pics([e.thumb_url, `${series}/backdrop`, `${series}/poster`]), durationMs: length(e) }
+    return { stills: pics([e.thumb_url, `${series}/backdrop`, `${series}/poster`]), posters: pics([`${series}/poster`, `${series}/backdrop`, e.thumb_url]), durationMs: length(e) }
   }
   if (kind === 'episode') return episode()
   try {
     const m = await request<MovieInfo>(`/api/v1/movies/${path}`)
-    return { stills: pics([m.backdrop_url, m.poster_url]), durationMs: length(m) }
+    return { stills: pics([m.backdrop_url, m.poster_url]), posters: pics([m.poster_url, m.backdrop_url]), durationMs: length(m) }
   } catch (err) {
     if (kind !== 'movie' && err instanceof ApiError && err.status === 404) return episode()
     throw err

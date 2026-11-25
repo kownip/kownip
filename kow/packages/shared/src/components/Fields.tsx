@@ -115,12 +115,17 @@ export function Checkbox({
   return label ? <label className="kow-check-row">{box}<span>{label}</span></label> : box
 }
 
-/** An on/off switch with its label. A button, so Space and Enter work natively. */
-export function Switch({ label, checked, disabled = false, onChange }: { label: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
+/** An on/off switch with its label. A button, so Space and Enter work natively. A `hint` shows under the label
+    and is the switch's description, not part of its name. */
+export function Switch({ label, hint, checked, disabled = false, onChange }: { label: string; hint?: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
+  const id = useId()
   return (
-    <button type="button" role="switch" aria-checked={checked} disabled={disabled} className="kow-switch" onClick={() => onChange(!checked)}>
+    <button type="button" role="switch" aria-checked={checked} disabled={disabled} className="kow-switch" onClick={() => onChange(!checked)}
+      aria-labelledby={hint ? `${id}-label` : undefined} aria-describedby={hint ? `${id}-hint` : undefined}>
       <span className="kow-switch-track" aria-hidden="true"><span className="kow-switch-thumb" /></span>
-      <span className="kow-switch-label">{label}</span>
+      {hint
+        ? <span className="kow-switch-text"><span id={`${id}-label`} className="kow-switch-label">{label}</span><span id={`${id}-hint`} className="kow-switch-hint">{hint}</span></span>
+        : <span className="kow-switch-label">{label}</span>}
     </button>
   )
 }

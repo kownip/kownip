@@ -1,12 +1,40 @@
 :where(html[data-app="admin"]) {
-/* The details under an expanded library row. The facts and the count wells reuse the list page's .facts and .stats. */
-.lib-details { display: grid; gap: 14px; padding: 14px 18px 18px; white-space: normal; user-select: text; -webkit-user-select: text; }
-.list-page .lib-details .facts { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 8px 24px; }
-.list-page .lib-details .facts div { grid-template-columns: 96px minmax(0, 1fr); }
-.list-page .lib-details .stats { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
-.list-page .lib-details .stats > div:last-child:nth-child(odd) { grid-column: auto; }
+/* The details under an expanded library row: counts, the library's own facts beside its schedule, then the actions. */
+.lib-details { display: grid; gap: var(--space-md); padding: 14px 18px 18px; white-space: normal; user-select: text; -webkit-user-select: text; }
+.lib-details h3 { margin: 0 0 var(--space-2xs); font-size: var(--fs-sm); font-weight: 600; }
+.lib-section { display: grid; align-content: start; gap: 8px; min-width: 0; }
+.lib-section h3 { margin: 0; }
+.lib-metrics { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; }
+.lib-metrics > div { min-width: 0; padding-inline: 12px; border-inline-start: 1px solid var(--glass-line); }
+.lib-metrics > div:first-child { padding-inline-start: 0; border-inline-start: 0; }
+.lib-metrics dt { color: var(--faint); font-size: var(--fs-sm); }
+.lib-metrics dd { margin: 0; font-size: var(--fs-title); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lib-checks { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; color: var(--faint); font-size: var(--fs-sm); }
+.lib-checks b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
 .lib-status-notes { margin: 0; padding-inline-start: 20px; color: var(--muted); font-size: var(--fs-sm); }
-.lib-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
-.lib-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lib-split { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: var(--space-md); }
+.lib-rail { padding-inline-start: var(--space-md); border-inline-start: 1px solid var(--glass-line); gap: 12px; }
+.list-page .lib-details .facts { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.list-page .lib-details .facts div { grid-template-columns: 80px minmax(0, 1fr); }
+.list-page .lib-details .facts div:first-child { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.lib-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px var(--space-md); padding-top: var(--space-md); border-top: 1px solid var(--glass-line); }
+.lib-actions-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .lib-actions .btn svg { width: var(--icon); height: var(--icon); flex: none; }
+/* The phone's bottom sheet: action tiles first, then the counts and two grouped lists. */
+.lib-sheet-body { padding: 0; }
+.lib-sheet-id { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; color: var(--muted); font-size: var(--fs-xs); }
+.lib-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.lib-tile { display: grid; justify-items: start; justify-content: stretch; align-content: start; gap: 10px; height: auto; padding: 12px 14px; border-radius: var(--radius-tile); text-align: left; }
+.lib-tile svg { width: var(--icon); height: var(--icon); flex: none; }
+.lib-tile b { display: block; font-weight: 600; }
+.lib-tile small { display: block; font-size: var(--fs-xs); font-weight: 400; opacity: 0.7; }
+.lib-cap { margin: 0 0 6px 4px; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.lib-group { list-style: none; margin: 0; padding: 0; border-radius: var(--radius-nested); overflow: hidden; }
+.lib-group > li, .lib-group > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 8px 14px; }
+.lib-group > * + * { border-top: 1px solid var(--glass-line); }
+.lib-group dt { color: var(--muted); }
+.lib-group dd { margin: 0; min-width: 0; text-align: right; }
+.lib-group .stack { display: grid; justify-content: stretch; gap: 2px; }
+.lib-group .stack dd { text-align: left; overflow-wrap: anywhere; font-size: var(--fs-xs); }
+.lib-group .schedule-input { flex: 1; max-width: none; }
 }

@@ -65,6 +65,7 @@ export function LoungeWidget({ variant = 'header' }: { variant?: 'header' | 'pla
     }
     const esc = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || document.querySelector('.confirm-layer, [role="menu"]')) return // Escape closes the menu first
+      if ((e.target as Element | null)?.closest?.('[data-own-escape]')) return // a field that uses Escape to cancel (Join with code)
       e.stopPropagation()
       setOpen(false)
       trigger.current?.focus()
@@ -109,7 +110,6 @@ export function LoungeWidget({ variant = 'header' }: { variant?: 'header' | 'pla
   return (
     <>
       <Pill trigger={trigger} label={label} open={open} prompt={prompt} onToggle={() => setOpen(!open)} />
-      {needsYou && !join.notice!.dismissed && !open && <JoinNoticeCard anchor={trigger} />}
       {body}
     </>
   )
@@ -182,22 +182,22 @@ function Pill({ trigger, label, open, prompt, onToggle }: { trigger: RefObject<H
   const marq = useRef<HTMLSpanElement>(null)
   const width = useWidth(inner)
 
-  const text = !room ? '' : needsYou ? `${join.notice!.by} started ${noticeTitle(join.notice!.title)}`
+  const text = !room ? '' : needsYou ? (join.notice!.by ? `${join.notice!.by} started ${noticeTitle(join.notice!.title)}` : noticeTitle(join.notice!.title))
     : state === 'idle' ? room.name : title.parts ? shortTitle(title.parts) : ''
   const measured = useOverflow(box, marq, text)
   const over = room && text ? measured : 0
   const people = room ? others(lounge!.members, lounge!.memberId) : []
   const shown = people.slice(0, 2)
-  const style = { width: width ?? undefined, '--lg-shift': `${-over}px`, '--lg-marquee-n': Math.max(6, Math.round(over / 10)) } as CSSProperties
+  const style = { width: width ?? undefined, '--lg-shift': `${-over}px`, '--lg-marquee-n': Math.max(8, Math.round(over / 4)) } as CSSProperties
 
   return (
-    <span className="lg-pill" data-state={state} data-needs={needsYou || undefined} data-marquee={over > 0 || undefined} style={style}>
+    <span className="lg-pill" data-material="control" data-state={state} data-needs={needsYou || undefined} data-marquee={over > 0 || undefined} style={style}>
       <span ref={inner} className="lg-pill-in">
         <button ref={trigger} type="button" className="icon-btn hm-round lg-btn" aria-label={label} aria-expanded={open} aria-haspopup="dialog"
           title={room && text ? text : undefined} data-pulse={prompt || undefined} onClick={onToggle}>
           {!room ? <span key="out" className="lg-fade"><LoungeIcon /></span> : (
             <>
-              <Still key={`still-${String(room.item_id)}`} srcs={state === 'idle' ? undefined : title.info?.stills} className="lg-still lg-fade" />
+              <Still key={`still-${String(room.item_id)}`} srcs={state === 'idle' ? undefined : title.info?.posters} className="lg-still lg-fade" />
               <span key={`state-${state}`} className="lg-status lg-fade" aria-hidden="true">
                 {state === 'playing' ? <span className="lg-bars"><i /><i /><i /></span> : state === 'paused' ? <PauseIcon /> : null}
               </span>
@@ -221,32 +221,3 @@ function Pill({ trigger, label, open, prompt, onToggle }: { trigger: RefObject<H
 
 /** "SPY x FAMILY · S1 E4" for an episode, the title for a movie. */
 const noticeTitle = (title: string): string => shortTitle(titleParts(title))
-
-/** The join notice, dropped down from the pill. It stays until it is answered or a newer title replaces it. */
-function JoinNoticeCard({ anchor }: { anchor: RefObject<HTMLButtonElement | null> }) {
-  const join = useJoinNotice()
-  const n = join.notice!
-  const [at, setAt] = useState<CSSProperties>()
-  useLayoutEffect(() => {
-    const place = () => {
-      const r = anchor.current?.getBoundingClientRect()
-      if (!r) return
-      setAt({ right: Math.max(12, innerWidth - r.right), top: r.bottom + 8 })
-    }
-    place()
-    window.addEventListener('resize', place)
-    return () => window.removeEventListener('resize', place)
-  }, [anchor])
-  return createPortal(
-    <div className="lg-notice" style={at} key={n.item}>
-      <div className="kow-glass kow-glass--toast lg-notice-glass" data-material="toast" role="region" aria-label="Lounge Room">
-        <p className="lg-notice-text" role="status"><b>{n.by}</b> started <b>{noticeTitle(n.title)}</b></p>
-        <div className="lg-actions">
-          <button type="button" className="btn primary" onClick={join.join}>Join</button>
-          <button type="button" className="btn" onClick={join.later}>Not now</button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  )
-}

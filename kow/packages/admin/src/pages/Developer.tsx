@@ -115,7 +115,7 @@ export function Developer() {
   return (
     <div className="list-page page-head dev-page">
       <div className="title-row"><h1>Developer</h1></div>
-      <PageLead id="developer" className="dev-lead" />
+      <PageLead id="developer" />
       <div className="dev-tabbar">
         <Tabs phoneMenu label="Developer areas" tabs={SECTIONS.map((s) => ({ id: s.id, label: s.title }))} value={open.id} onChange={(id) => setParams({ area: id }, { replace: true })} />
       </div>

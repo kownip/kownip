@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '../api/auth'
+import { ChevronIcon } from '../icons'
 import { ACCOUNT_ITEMS } from './accountItems'
 import { Avatar } from './Avatar'
 import { Menu, type MenuEntry } from './Menu'
@@ -35,6 +36,7 @@ export function AccountMenu({ navigate, onSettings, keyboardNavigation }: { navi
       openOnFocus={keyboardNavigation}
       returnOnFirstUp={keyboardNavigation}
       triggerClassName="account-btn"
+      triggerMaterial="control"
       triggerLabel="Account menu"
       header={
         <>
@@ -48,6 +50,9 @@ export function AccountMenu({ navigate, onSettings, keyboardNavigation }: { navi
       items={items}
     >
       <Avatar name={name} />
+      {/* Desktop shows the first name and a chevron beside the avatar; at phone width both hide (Avatar.css). */}
+      <span className="account-name">{name.split(/\s+/)[0]}</span>
+      <ChevronIcon className="account-chev" aria-hidden="true" />
     </Menu>
   )
 }

@@ -11,17 +11,17 @@ import { DownloadsButton } from './DownloadsButton'
 import { LibrarySettingsNav } from './LibrarySettingsNav'
 import { SettingsNav } from './SettingsNav'
 import {
-  DOWNLOAD_PATH, DOWNLOAD_SETTINGS, DOWNLOAD_TABS, DOWNLOAD_VIEWS, JOBS_PATH, JOBS_SETTINGS, REQUEST_VIEWS, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS, RELEASE_TABS, RELEASES_PATH, isMorePath,
-  RELEASES_SETTINGS, REQUESTS_PATH, REQUESTS_SETTINGS, SECTION_PAGES, type NavItem,
+  DOWNLOAD_PATH, DOWNLOAD_VIEWS, JOBS_PATH, JOBS_SETTINGS, REQUEST_VIEWS, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS, RELEASE_VIEWS, RELEASES_PATH, isMorePath,
+  REQUESTS_PATH, REQUESTS_SETTINGS, SECTION_PAGES, type NavItem,
 } from './navItems'
 
-/** The pages that list their settings tabs under them in the side rail, and those tabs. */
+/** The pages that list their other pages and settings under them in the side rail. */
 const SUB_NAVS: { page: string; sub: () => ReactNode }[] = [
   { page: LIBRARY_PATH, sub: () => <LibrarySettingsNav /> },
-  { page: REQUESTS_PATH, sub: () => <SettingsNav page={REQUESTS_PATH} views={REQUEST_VIEWS} settings={REQUESTS_SETTINGS} tabs={[]} /> },
-  { page: RELEASES_PATH, sub: () => <SettingsNav page={RELEASES_PATH} settings={RELEASES_SETTINGS} tabs={RELEASE_TABS} /> },
-  { page: DOWNLOAD_PATH, sub: () => <SettingsNav page={DOWNLOAD_PATH} views={DOWNLOAD_VIEWS} settings={DOWNLOAD_SETTINGS} tabs={DOWNLOAD_TABS} /> },
-  { page: JOBS_PATH, sub: () => <SettingsNav page={JOBS_PATH} settings={JOBS_SETTINGS} tabs={[]} /> },
+  { page: REQUESTS_PATH, sub: () => <SettingsNav page={REQUESTS_PATH} views={REQUEST_VIEWS} settings={REQUESTS_SETTINGS} /> },
+  { page: RELEASES_PATH, sub: () => <SettingsNav page={RELEASES_PATH} views={RELEASE_VIEWS} /> },
+  { page: DOWNLOAD_PATH, sub: () => <SettingsNav page={DOWNLOAD_PATH} views={DOWNLOAD_VIEWS} /> },
+  { page: JOBS_PATH, sub: () => <SettingsNav page={JOBS_PATH} settings={JOBS_SETTINGS} /> },
 ]
 
 const isIn = (pathname: string, page: string) => pathname === page || pathname.startsWith(`${page}/`)
@@ -51,9 +51,13 @@ const groupsFor = (pathname: string, openIssues: number, waitingRequests: number
   )
 const MORE = adminPath(MORE_PATH)
 /** A settings view's tabs are routes, but one page: moving between them slides the tab strip's capsule instead of remounting. */
-const settingsPrefixes = [LIBRARY_SETTINGS, RELEASES_SETTINGS, DOWNLOAD_SETTINGS].map(adminPath)
-/** Pages that share one tab strip, one route per tab (History and Blocklist): kept as one page for the same reason. */
-const tabGroups = [DOWNLOAD_VIEWS.map((view) => adminPath(`${DOWNLOAD_PATH}/${view.id}`))]
+const settingsPrefixes = [LIBRARY_SETTINGS].map(adminPath)
+/** Pages that share one tab strip, one route per tab (History, Blocklist, Indexers and Download Clients; Profiles,
+    Formats and Sizes): kept as one page for the same reason. */
+const tabGroups = [
+  DOWNLOAD_VIEWS.map((view) => adminPath(`${DOWNLOAD_PATH}/${view.id}`)),
+  RELEASE_VIEWS.map((view) => adminPath(`${RELEASES_PATH}/${view.id}`)),
+]
 const pageKey = (pathname: string) =>
   settingsPrefixes.find((prefix) => pathname.startsWith(`${prefix}/`)) ?? tabGroups.find((group) => group.includes(pathname))?.[0] ?? pathname
 

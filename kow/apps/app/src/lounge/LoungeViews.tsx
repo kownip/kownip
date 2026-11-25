@@ -1,15 +1,18 @@
 // The views inside the Lounge widget: rooms to join, the room, its settings and the invite picker.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
-import { ApiError, Avatar, BackIcon, CheckIcon, CloneIcon, ConfirmDialog, CrownIcon, InviteIcon, LinkIcon, Menu, MovieIcon, OpenPlayerIcon, PowerIcon, SettingGroup, SettingRow, SettingStepperRow, SettingSwitchRow, SettingValueRow, SignOutIcon, SlidersIcon, TextInput, isCommitEnter } from '@kow/shared'
+import { AddIcon, ApiError, Avatar, BackIcon, CheckIcon, CloneIcon, ConfirmDialog, CrownIcon, InviteIcon, JoinIcon, LinkIcon, LockIcon, LoungeIcon, Menu, MovieIcon, OpenPlayerIcon, PowerIcon, SettingGroup, SettingRow, SettingStepperRow, SettingSwitchRow, SettingValueRow, SearchIcon, SignOutIcon, SlidersIcon, TextInput, isCommitEnter } from '@kow/shared'
 import { useRawPlay } from '../player/context'
-import { useCurrentLounge, useInvitable, useLoungeList, previewLounge, type LoungeInvitable, type LoungeListEntry } from './api'
-import { isActing, isHost, isHostLike, findMe, hostOf, joinErrorText, markOf, MARK_LABEL, noTitle, positionNow, sameId, stateLine, successor, type MarkKind } from './roster'
+import { useCurrentLounge, useInvitable, useLoungeList, useRoomItem, previewLounge, type LoungeInvitable, type LoungeListEntry } from './api'
+import { isActing, isHost, isHostLike, findMe, hostOf, joinErrorText, markOf, MARK_LABEL, noTitle, positionNow, sameId, shortTitle, stateLine, successor, titleParts, type MarkKind } from './roster'
 import { Still, useRoomTitle } from './roomTitle'
 import { stamp } from '../player/time'
-import { StartLoungeDialog } from './StartLounge'
+import { CreateRoomField, StartLoungeDialog } from './StartLounge'
+import { FieldRow } from './FieldRow'
 import type { Member, Settings } from './protocol'
 import { useLoungeSession } from './session'
 import { useLounge } from './useLounge'
+import { setLoungePrefs, useLoungePrefs } from './prefs'
+import { RoomClock } from './RoomClock'
 
 type View = 'main' | 'settings' | 'invite'
 
@@ -78,9 +81,51 @@ function Joining() {
   )
 }
 
-function mark(e: LoungeListEntry): string {
-  const part = e.join === 'open' ? 'Open' : e.join === 'invited' ? 'Closed · invited' : 'Closed · locked'
-  return e.full ? `${part} · Full` : part
+/** How the room lets this person in, when it is not simply open. */
+function access(e: LoungeListEntry): { text: string; lock?: boolean } | undefined {
+  if (e.full) return { text: 'Full' }
+  if (e.join === 'locked') return { text: 'Code needed', lock: true }
+  if (e.join === 'invited') return { text: 'Invited' }
+  return undefined
+}
+
+/** One room to join: a picture of its title, the name, the title, the host and the size, and a Join button. A locked
+    room asks for its code under the card. */
+function RoomCard({ e, asking, onJoin, children }: { e: LoungeListEntry; asking: boolean; onJoin: () => void; children?: ReactNode }) {
+  const art = useRoomItem(e.item?.id ?? null, e.item?.kind, null).data
+  const title = e.item ? shortTitle(titleParts(e.item.title)) : undefined
+  const how = access(e)
+  return (
+    <li className="lg-room" data-material="well" data-full={e.full || undefined}>
+      <div className="lg-room-row">
+        <Still srcs={art?.stills} className="lg-room-art" />
+        <span className="lg-main">
+          <b>{e.name}</b>
+          <span className="lg-room-title" data-none={title ? undefined : ''}>{title ?? 'No title yet'}</span>
+        </span>
+        <button type="button" className="btn lg-room-join" data-material="control" disabled={e.full} onClick={onJoin}
+          aria-label={`Join ${e.name}${how ? ` (${how.text})` : ''}`} title={e.full ? 'This room is full' : undefined}
+          aria-expanded={e.join === 'locked' ? asking : undefined}><JoinIcon />Join</button>
+      </div>
+      <div className="lg-room-meta">
+        <Faces e={e} />
+        <span className="lg-room-who">{e.host.name} · {e.member_count} {e.member_count === 1 ? 'member' : 'members'}</span>
+        {how && <span className="lg-room-tag">{how.lock && <LockIcon />}{how.text}</span>}
+      </div>
+      {children}
+    </li>
+  )
+}
+
+/** The host's face with a crown, in front, and up to 3 other members behind it. */
+function Faces({ e }: { e: LoungeListEntry }) {
+  const others = e.members.filter((m) => !sameId(m.id, e.host.id)).slice(0, 3)
+  return (
+    <span className="lg-faces" aria-hidden="true">
+      <span className="lg-face" data-host=""><CrownIcon className="lg-face-crown" /><Avatar name={e.host.name} /></span>
+      {others.map((m) => <span key={m.id} className="lg-face"><Avatar name={m.name} /></span>)}
+    </span>
+  )
 }
 
 /** The open rooms to join. A locked room asks for its code in place. The room this person is in is not listed again. */
@@ -97,41 +142,40 @@ export function RoomList() {
   const ownListed = !!session.entered && !!list.data && rooms!.length < list.data.length
   return (
     <>
-      <ul className="lg-list" aria-label="Rooms">
-        {rooms?.map((e) => (
-          <li key={e.id}>
-            <button type="button" className="lg-room" data-material="well" disabled={e.full} onClick={() => join(e)} aria-label={`${e.name}, ${mark(e)}`} aria-expanded={e.join === 'locked' ? asking === e.id : undefined}>
-              <span className="lg-main">
-                <b>{e.name}</b>
-                <span>{e.host.name} · {e.member_count} {e.member_count === 1 ? 'member' : 'members'}</span>
-                <span className="lg-title">{e.item?.title ?? 'No title yet'}</span>
-              </span>
-              <span className="lg-mark">{mark(e)}</span>
-            </button>
-            {asking === e.id && (
-              <form className="lg-inline" onSubmit={(ev) => { ev.preventDefault(); if (code.trim()) session.enter({ id: e.id, code: code.trim() }) }}>
-                <TextInput aria-label={`Code for ${e.name}`} placeholder="Room code" value={code} autoComplete="off" data-autofocus onChange={(ev) => setCode(ev.target.value)} />
-                <button type="submit" className="btn primary" disabled={!code.trim()}>Join</button>
-              </form>
-            )}
-          </li>
-        ))}
-      </ul>
-      {list.isSuccess && rooms!.length === 0 && !ownListed && <p className="lg-note">No rooms to join right now.</p>}
+      {!!rooms?.length && (
+        <ul className="lg-list" aria-label="Rooms">
+          {rooms.map((e) => (
+            <RoomCard key={e.id} e={e} asking={asking === e.id} onJoin={() => join(e)}>
+              {asking === e.id && (
+                <form className="lg-inline lg-room-code" onSubmit={(ev) => { ev.preventDefault(); if (code.trim()) session.enter({ id: e.id, code: code.trim() }) }}>
+                  <TextInput aria-label={`Code for ${e.name}`} placeholder="Room code" value={code} autoComplete="off" data-autofocus onChange={(ev) => setCode(ev.target.value)} />
+                  <button type="submit" className="btn primary" disabled={!code.trim()}>Join</button>
+                </form>
+              )}
+            </RoomCard>
+          ))}
+        </ul>
+      )}
+      {list.isSuccess && rooms!.length === 0 && !ownListed && (
+        <div className="lg-empty" data-material="well">
+          <span className="lg-empty-icon"><LoungeIcon /></span>
+          <b>No rooms to join right now.</b>
+          <span className="lg-note-small">Start one, or join with a code.</span>
+        </div>
+      )}
       {list.isError && <p className="lg-note" role="alert">Could not load the rooms.</p>}
     </>
   )
 }
 
-/** The "Join with a code" field and its Join button. */
-export function JoinWithCode() {
+/** The "Join with a code" field and its Join button. With `onCancel` it is the popover's version (see `FieldRow`). */
+export function JoinWithCode({ onCancel }: { onCancel?: () => void } = {}) {
   const session = useLoungeSession()
   const [typed, setTyped] = useState('')
   const [problem, setProblem] = useState<string>()
   const [busy, setBusy] = useState(false)
   const byCode = async () => {
     const value = typed.trim()
-    if (!value) return
     setBusy(true)
     setProblem(undefined)
     try {
@@ -144,13 +188,8 @@ export function JoinWithCode() {
     }
   }
   return (
-    <>
-      <form className="lg-inline" onSubmit={(ev) => { ev.preventDefault(); void byCode() }}>
-        <TextInput aria-label="Join with a code" placeholder="Join with a code" value={typed} autoComplete="off" onChange={(ev) => { setTyped(ev.target.value); setProblem(undefined) }} />
-        <button type="submit" className="btn" disabled={busy || !typed.trim()}>Join</button>
-      </form>
-      {problem && <p className="lg-note" role="alert">{problem}</p>}
-    </>
+    <FieldRow from="join" label="Join with a code" placeholder="Join with a code" value={typed} onChange={(v) => { setTyped(v); setProblem(undefined) }}
+      canSubmit={!busy && !!typed.trim()} submitLabel="Join" icon={<JoinIcon />} onSubmit={() => void byCode()} onCancel={onCancel} problem={problem} />
   )
 }
 
@@ -159,7 +198,7 @@ export function StartRoom() {
   const [starting, setStarting] = useState(false)
   return (
     <>
-      <div className="lg-actions"><button type="button" className="btn primary" aria-haspopup="dialog" onClick={() => setStarting(true)}>Start a Lounge Room</button></div>
+      <button type="button" className="btn primary lg-start" aria-haspopup="dialog" onClick={() => setStarting(true)}><AddIcon />Start a Lounge Room</button>
       {starting && <StartLoungeDialog onClose={() => setStarting(false)} />}
     </>
   )
@@ -172,14 +211,35 @@ export function Farewell() {
   return <p className="lg-note" role="status">{session.farewell} <button type="button" className="lg-link" onClick={session.clearFarewell}>OK</button></p>
 }
 
+/** The popover's two actions side by side. Each opens its field in their place: Join with code asks for a code, Create
+    room for an optional name. Cancel brings the two buttons back, with focus on the one that was used. */
+export function BrowseActions() {
+  const [open, setOpen] = useState<'join' | 'create' | null>(null)
+  const [back, setBack] = useState<'join' | 'create' | null>(null)
+  const pair = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (!open && back) pair.current?.querySelector<HTMLButtonElement>(`[data-act="${back}"]`)?.focus() }, [open, back])
+  const cancel = () => { setBack(open); setOpen(null) }
+  return (
+    <div className="lg-browse-foot">
+      {open === 'join' && <JoinWithCode onCancel={cancel} />}
+      {open === 'create' && <CreateRoomField onCancel={cancel} />}
+      {!open && (
+        <div className="lg-pair" ref={pair} data-back={back ?? undefined}>
+          <button type="button" className="btn lg-start" data-material="control" data-act="join" onClick={() => setOpen('join')}><JoinIcon />Join with code</button>
+          <button type="button" className="btn primary lg-start" data-act="create" onClick={() => setOpen('create')}><AddIcon />Create room</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Browse() {
   return (
     <section className="lg-view" aria-label="Lounge Rooms">
       <Head title="Lounge Rooms" />
       <Farewell />
       <RoomList />
-      <JoinWithCode />
-      <StartRoom />
+      <BrowseActions />
     </section>
   )
 }
@@ -262,8 +322,8 @@ function useServerNow(): number {
 const PHASE_WORD = { playing: 'Playing', paused: 'Paused', waiting: 'Waiting', ended: 'Ended', idle: 'No title' } as const
 
 /** An icon button of the panel: its name is the tooltip and the accessible name. */
-function IconAct({ label, onClick, tone, children, ref }: { label: string; onClick: () => void; tone?: 'danger'; children: ReactNode; ref?: Ref<HTMLButtonElement> }) {
-  return <button ref={ref} type="button" className="icon-btn lg-act" data-tone={tone} aria-label={label} title={label} onClick={onClick}>{children}</button>
+function IconAct({ label, onClick, tone, disabled, children, ref }: { label: string; onClick: () => void; tone?: 'danger'; disabled?: boolean; children: ReactNode; ref?: Ref<HTMLButtonElement> }) {
+  return <button ref={ref} type="button" className="icon-btn lg-act" data-tone={tone} aria-label={label} title={label} disabled={disabled} onClick={onClick}>{children}</button>
 }
 
 export function NowPlaying({ onOpen }: { onOpen?: () => void }) {
@@ -308,34 +368,47 @@ export function NoTitle({ hostLike }: { hostLike: boolean }) {
   )
 }
 
-/** Leave and End (host only), with their confirmations: the host is asked before leaving (someone else becomes host)
-    and before ending. `done` runs after either (the drawer closes). `form` is the drawer's icon buttons or the page's
-    full-width buttons. */
-export function RoomExit({ done, form }: { done: () => void; form: 'icons' | 'buttons' }) {
+type ExitAsk = 'leave' | 'end'
+
+/** Leave and End for this person. The host must confirm before ending, and before leaving when someone else becomes host
+    (`heir`). `done` runs after either (the panel closes). */
+function useExit(done: () => void) {
   const lounge = useLounge()!
   const session = useLoungeSession()
   const room = lounge.room!
   const me = findMe(lounge.members, lounge.memberId)
   const imHost = !!me && isHost(room, me)
   const heir = imHost ? successor(room, lounge.members, me) : undefined
+  const leave = () => { lounge.send({ t: 'leave' }); session.exit(); done() }
+  const end = () => { lounge.send({ t: 'end' }); done() }
+  return { imHost, heir, leave, end }
+}
+
+/** Leave and End (host only). `form` is the panel's icon buttons or the page's full-width buttons. The page asks in a
+    dialog (Leave only when someone else becomes host). The panel calls `onAsk`, and its bottom row changes to the
+    question (ExitConfirm). `focus` puts focus back on the
+    button that asked, after Cancel. */
+export function RoomExit({ done, form, onAsk, focus }: { done: () => void; form: 'icons' | 'buttons'; onAsk?: (ask: ExitAsk) => void; focus?: ExitAsk }) {
+  const { imHost, heir, leave, end } = useExit(done)
   const [confirm, setConfirm] = useState(false)
   const [confirmEnd, setConfirmEnd] = useState(false)
   const leaveRef = useRef<HTMLButtonElement>(null)
   const endRef = useRef<HTMLButtonElement>(null)
-  const leave = () => { lounge.send({ t: 'leave' }); session.exit(); done() }
-  const end = () => { lounge.send({ t: 'end' }); done() }
-  const askLeave = () => (heir ? setConfirm(true) : leave())
+  useEffect(() => { (focus === 'end' ? endRef : focus === 'leave' ? leaveRef : null)?.current?.focus() }, [focus])
+  // The panel asks everyone before leaving. The page asks only the host who hands over the room.
+  const askLeave = () => (onAsk ? onAsk('leave') : heir ? setConfirm(true) : leave())
+  const askEnd = () => (onAsk ? onAsk('end') : setConfirmEnd(true))
   return (
     <>
       {form === 'icons' ? (
         <>
           <IconAct ref={leaveRef} label="Leave room" onClick={askLeave}><SignOutIcon /></IconAct>
-          {imHost && <IconAct ref={endRef} label="End room" tone="danger" onClick={() => setConfirmEnd(true)}><PowerIcon /></IconAct>}
+          {imHost && <IconAct ref={endRef} label="End room" tone="danger" onClick={askEnd}><PowerIcon /></IconAct>}
         </>
       ) : (
         <div className="lgp-exit">
           <button ref={leaveRef} type="button" className="btn lgp-wide" onClick={askLeave}><SignOutIcon />Leave room</button>
-          {imHost && <button ref={endRef} type="button" className="btn lgp-wide lgp-danger" onClick={() => setConfirmEnd(true)}><PowerIcon />End room</button>}
+          {imHost && <button ref={endRef} type="button" className="btn lgp-wide lgp-danger" onClick={askEnd}><PowerIcon />End room</button>}
         </div>
       )}
       {confirmEnd && (
@@ -351,6 +424,30 @@ export function RoomExit({ done, form }: { done: () => void; form: 'icons' | 'bu
         </ConfirmDialog>
       )}
     </>
+  )
+}
+
+/** The panel's bottom row while it asks to end or leave: the question, Cancel and the red confirm button, in place of the
+    row's buttons (the same swap as "Join with code"). Focus starts on Cancel. Esc or Cancel goes back. */
+function ExitConfirm({ ask, heir, onCancel, onConfirm }: { ask: ExitAsk; heir?: string; onCancel: () => void; onConfirm: () => void }) {
+  const row = useRef<HTMLDivElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
+  const latest = useRef(onCancel)
+  useLayoutEffect(() => { latest.current = onCancel })
+  useEffect(() => {
+    cancel.current?.focus()
+    const el = row.current
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); latest.current() } }
+    el?.addEventListener('keydown', esc)
+    return () => el?.removeEventListener('keydown', esc)
+  }, [])
+  const end = ask === 'end'
+  return (
+    <div ref={row} className="lg-bar lg-ask" role="group" aria-label={end ? 'End the room' : 'Leave the room'} data-own-escape="">
+      <span className="lg-ask-text">{end ? 'End for everyone?' : heir ? `Leave? ${heir} becomes host.` : 'Leave the room?'}</span>
+      <button ref={cancel} type="button" className="btn lg-ask-btn" data-material="control" onClick={onCancel}>Cancel</button>
+      <button type="button" className="btn danger lg-ask-btn" onClick={onConfirm}>{end ? <><PowerIcon />End room</> : <><SignOutIcon />Leave</>}</button>
+    </div>
   )
 }
 
@@ -390,27 +487,37 @@ function RoomView({ onView, onClose, variant }: { onView: (v: View) => void; onC
   const play = useRawPlay()
   const current = useCurrentLounge()
   const room = lounge.room!
-  const like = isHostLike(room, findMe(lounge.members, lounge.memberId))
   const openPlayer = () => {
     play({ id: String(room.item_id), title: current.data?.item?.title ?? '' })
     onClose()
   }
   const openSettings = useCallback(() => onView('settings'), [onView])
   // In the phone drawer the room's name and Settings go in the drawer's header.
-  const inSheet = useSheetHead({ title: room.name, settings: like ? openSettings : undefined })
+  // Every member opens Settings: the device's own settings are there (the room's are read-only for a guest).
+  const inSheet = useSheetHead({ title: room.name, settings: openSettings })
+  // End and Leave ask in the bottom row. `back` marks the row that comes back after Cancel.
+  const exit = useExit(onClose)
+  const [ask, setAsk] = useState<ExitAsk | null>(null)
+  const [back, setBack] = useState<ExitAsk>()
 
   return (
     <section className="lg-view" aria-label={room.name}>
-      <div className="lg-top">
-        <RoomNow onOpen={variant === 'header' ? openPlayer : undefined} />
-        {like && !inSheet && <span className="lg-top-gear"><IconAct label="Settings" onClick={openSettings}><SlidersIcon /></IconAct></span>}
-      </div>
+      <RoomNow onOpen={variant === 'header' ? openPlayer : undefined} />
+      <RoomClock place="menu" />
       <MemberList />
-      <div className="lg-bar">
-        <IconAct label="Invite" onClick={() => onView('invite')}><InviteIcon /></IconAct>
-        <span className="lg-bar-gap" />
-        <RoomExit done={onClose} form="icons" />
-      </div>
+      {ask ? (
+        <ExitConfirm ask={ask} heir={exit.heir?.name} onCancel={() => { setBack(ask); setAsk(null) }} onConfirm={ask === 'end' ? exit.end : exit.leave} />
+      ) : (
+        <div className="lg-bar" data-back={back}>
+          <span className="lg-bar-side">
+            <IconAct label="Invite" onClick={() => onView('invite')}><InviteIcon /></IconAct>
+          </span>
+          {!inSheet && <button type="button" className="btn lg-bar-settings" onClick={openSettings}><SlidersIcon />Settings</button>}
+          <span className="lg-bar-side lg-bar-end">
+            <RoomExit done={onClose} form="icons" onAsk={setAsk} focus={back} />
+          </span>
+        </div>
+      )}
     </section>
   )
 }
@@ -463,7 +570,8 @@ export function SettingsFields() {
 
   return (
     <div className="lg-settings">
-      {!like && <p className="lg-hint">Only the host can change these.</p>}
+      <DeviceSettings />
+      {!like && <p className="lg-hint">Only the host can change the room settings.</p>}
       <SettingGroup title="Room">
         <SettingRow label="Name">
           <TextInput className="lg-name-input" aria-label="Name" value={name} maxLength={40} readOnly={!like} onChange={(e) => setName(e.target.value)} onBlur={saveName} onKeyDown={(e) => { if (isCommitEnter(e)) saveName() }} />
@@ -482,6 +590,25 @@ export function SettingsFields() {
         <SettingValueRow label="Wait for slow members" value={String(wait)} choices={waits} disabled={!like} onChange={(v) => set({ gate_timeout_ms: Number(v) * 1000 })} />
       </SettingGroup>
     </div>
+  )
+}
+
+const PLACES = [{ value: 'player', label: 'Player' }, { value: 'menu', label: 'Lounge menu' }] as const
+
+/** This device's own Lounge settings: any member changes them, and they stay on this device. */
+function DeviceSettings() {
+  const p = useLoungePrefs()
+  return (
+    <>
+      <SettingGroup title="This device" footer="Small gaps to the room close without a seek: the video plays up to 5% faster or slower. Off: a seek closes them.">
+        <SettingSwitchRow label="Speed up or slow down to catch up" checked={p.nudge} onChange={(v) => setLoungePrefs({ nudge: v })} />
+      </SettingGroup>
+      <SettingGroup title="Debug" footer="The gap is this device against the room: + is ahead, − is behind.">
+        <SettingSwitchRow label="Show Lounge Room time" checked={p.showRoomTime} onChange={(v) => setLoungePrefs({ showRoomTime: v })} />
+        <SettingSwitchRow label="Show time gap" checked={p.showDelta} onChange={(v) => setLoungePrefs({ showDelta: v })} />
+        <SettingValueRow label="Show them in" value={p.timePlace} choices={PLACES} disabled={!p.showRoomTime && !p.showDelta} onChange={(v) => setLoungePrefs({ timePlace: v })} />
+      </SettingGroup>
+    </>
   )
 }
 
@@ -505,7 +632,8 @@ function InviteView({ onBack }: { onBack: () => void }) {
   )
 }
 
-/** Copy invite link, the code with its copy button, and (for the host or acting host) the people to invite. */
+/** Find people to invite (the host or acting host; moss refuses anyone else), then the code with Copy invite link and
+    Copy code. A guest sees the field turned off, and shares the link or the code. */
 export function InviteBody() {
   const lounge = useLounge()!
   const session = useLoungeSession()
@@ -538,35 +666,40 @@ export function InviteBody() {
   }
   return (
     <>
-      <button type="button" className="btn primary lg-copy-link" disabled={!code} onClick={() => copy('link')}>
-        <LinkIcon />{copied === 'link' ? 'Copied' : 'Copy invite link'}
-      </button>
-      {code && (
-        <div className="lg-code" data-material="well">
-          <span>Code</span><b>{code}</b>
-          <IconAct label={copied === 'code' ? 'Copied' : 'Copy code'} onClick={() => copy('code')}>{copied === 'code' ? <CheckIcon /> : <CloneIcon />}</IconAct>
-        </div>
-      )}
+      <div className="lg-find">
+        <SearchIcon />
+        <TextInput aria-label="Find people to invite" placeholder={like ? 'Find people to invite' : 'Only the host can invite people'} disabled={!like}
+          value={find} autoComplete="off" onChange={(e) => setFind(e.target.value)} />
+      </div>
       {like && (
         <>
-          <h3 className="lg-sub">People</h3>
-          <TextInput aria-label="Find a person" placeholder="Find a person" value={find} autoComplete="off" onChange={(e) => setFind(e.target.value)} />
-          <ul className="lg-members" aria-label="People">
-            {shown.map((u) => (
-              <li key={u.id} className="lg-member">
-                <span className="lg-avatar"><Avatar name={u.name} /></span>
-                <span className="lg-name">{u.name}</span>
-                {!u.own_access && <span className="lg-mark" data-mark="cant_play">No access</span>}
-                {sent.includes(u.id)
-                  ? <button type="button" className="btn" aria-label={`Uninvite ${u.name}`} onClick={() => uninvite(u)}>Uninvite</button>
-                  : <button type="button" className="btn" aria-label={`Invite ${u.name}`} onClick={() => (u.own_access ? invite(u, false) : setAsk(u))}>Invite</button>}
-              </li>
-            ))}
+          <ul className="lg-people" aria-label="People">
+            {shown.map((u) => {
+              const on = sent.includes(u.id)
+              return (
+                <li key={u.id} className="lg-person" data-sent={on || undefined}>
+                  <span className="lg-avatar"><Avatar name={u.name} /></span>
+                  <span className="lg-main">
+                    <b>{u.name}</b>
+                    {on ? <span>Invited</span> : !u.own_access && <span className="lg-person-warn">Can't open this title</span>}
+                  </span>
+                  <button type="button" className="icon-btn lg-join" data-material="control" data-on={on || undefined}
+                    aria-label={on ? `Uninvite ${u.name}` : `Invite ${u.name}`} title={on ? 'Uninvite' : 'Invite'}
+                    onClick={() => (on ? uninvite(u) : u.own_access ? invite(u, false) : setAsk(u))}>{on ? <CheckIcon /> : <AddIcon />}</button>
+                </li>
+              )
+            })}
           </ul>
           {people.isSuccess && shown.length === 0 && <p className="lg-note">No one to invite.</p>}
           {people.isError && <p className="lg-note" role="alert">Could not load the people.</p>}
         </>
       )}
+      <h3 className="lg-sub">Share</h3>
+      <div className="lg-code" data-material="well">
+        <span className="lg-code-text"><span>Room code</span><b>{code ?? '…'}</b></span>
+        <IconAct label={copied === 'link' ? 'Copied' : 'Copy invite link'} disabled={!code} onClick={() => copy('link')}>{copied === 'link' ? <CheckIcon /> : <LinkIcon />}</IconAct>
+        <IconAct label={copied === 'code' ? 'Copied' : 'Copy code'} disabled={!code} onClick={() => copy('code')}>{copied === 'code' ? <CheckIcon /> : <CloneIcon />}</IconAct>
+      </div>
       {ask && (
         <ConfirmDialog layer="page" title="Share this title?" confirmLabel="Share" onCancel={() => setAsk(null)} onConfirm={() => invite(ask, true)}>
           {ask.name} can't access this title. Share it for this room?

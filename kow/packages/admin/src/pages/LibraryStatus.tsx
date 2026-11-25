@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { Job } from '../api/client'
 import {
   StateCanceledIcon,
+  StateCheckIcon,
   StateDotIcon,
   StateRingIcon,
   StateRunningIcon,
@@ -29,6 +30,7 @@ export function statusLabel(kind: StatusKind, job: Job | undefined): string {
   if (kind === 'running') return job?.kind === 'metadata' ? 'Matching metadata' : 'Scanning'
   if (kind === 'new') return 'Not scanned yet'
   if (kind === 'failed') return 'Failed files'
+  if (kind === 'healthy') return 'Healthy'
   return 'Scanned'
 }
 
@@ -47,6 +49,14 @@ export function StatusPill({ kind, job }: { kind: StatusKind; job: Job | undefin
     return (
       <span className="pill neg">
         <StateTriangleIcon />
+        <span className="pill-label">{statusLabel(kind, job)}</span>
+      </span>
+    )
+  }
+  if (kind === 'healthy') {
+    return (
+      <span className="pill">
+        <StateCheckIcon />
         <span className="pill-label">{statusLabel(kind, job)}</span>
       </span>
     )

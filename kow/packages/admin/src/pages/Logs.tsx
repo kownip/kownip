@@ -55,7 +55,7 @@ export function Logs() {
   return (
     <div className="list-page page-head logs-page">
       <div className="title-row"><h1>Logs</h1></div>
-      <PageLead id="logs" className="logs-lead" />
+      <PageLead id="logs" />
       <LogStatusPanel />
       <div className="logs-tabbar">
         <Tabs phoneMenu

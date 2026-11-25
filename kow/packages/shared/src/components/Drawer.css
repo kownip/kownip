@@ -12,7 +12,12 @@
 .drawer[data-material="sheet"] { --mat-sheet-fill: var(--glass-stage); --mat-sheet-base: var(--glass-stage-base); }
 .drawer:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
 .drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; padding: 12px 12px 12px 24px; flex: none; border-bottom: 1px solid var(--surface-line); }
-.drawer-head h2 { margin: 0; font-size: var(--fs-lg); line-height: 26px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.drawer-title { margin: 0; font-size: var(--fs-lg); line-height: 26px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+/* The title and the short line under it. */
+.drawer-heading { display: grid; gap: 2px; min-width: 0; }
+.drawer-sub { margin: 0; color: var(--faint); font-size: var(--fs-sm); line-height: 21px; }
+/* A view inside the drawer: the back arrow, then the title, at the left. */
+.drawer-head--back { justify-content: flex-start; padding-left: 12px; }
 .drawer-close { flex: none; }
 .drawer-head > .drawer-head-end { display: flex; flex: none; align-items: center; gap: 4px; }
 .drawer-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 24px 28px; scrollbar-width: thin; scrollbar-color: var(--control) transparent; }
@@ -24,11 +29,24 @@
 /* The modal variant: wide, in the middle of the window, as tall as its content up to the window. */
 .drawer-modal { top: 50%; left: 50%; right: auto; bottom: auto; width: min(var(--modal-w, 1240px), calc(100vw - 2 * var(--drawer-inset))); max-height: calc(100vh - 2 * var(--drawer-inset)); transform: translate(-50%, -50%); animation: modal-in var(--dur-base) var(--ease-out); }
 
+/* The modal panel has more room: wider margins, a header with no line until the body scrolls under it. */
+.drawer-modal .drawer-head { min-height: 72px; padding: 18px 16px 14px 28px; border-bottom-color: transparent; transition: border-color var(--dur-fast) var(--ease-soft); }
+.drawer-modal .drawer-head[data-scrolled] { border-bottom-color: var(--surface-line); }
+.drawer-modal .drawer-head--back { padding-left: 16px; }
+.drawer-modal .drawer-head .drawer-close { align-self: flex-start; }
+.drawer-modal .drawer-body { padding: 4px 28px 32px; }
+.drawer-modal .drawer-foot { padding: 14px 28px; }
+
 /* A phone has no room to float: the drawer fills the screen and drops its frame. */
 @media (max-width: 520px) {
   .drawer { inset: 0; width: 100vw; }
-  .drawer-modal { top: 0; left: 0; transform: none; max-height: none; height: 100%; }
+  /* It fades in: the desktop entry starts from the centring transform, which a phone does not use. */
+  .drawer-modal { top: 0; left: 0; transform: none; max-height: none; height: 100%; animation-name: drawer-fade; }
   .drawer[data-material="sheet"] { border-radius: 0; border-width: 0; }
+  .drawer-modal .drawer-head { padding: 12px 8px 10px 20px; }
+  .drawer-modal .drawer-head--back { padding-left: 8px; }
+  .drawer-modal .drawer-body { padding: 4px 20px 28px; }
+  .drawer-modal .drawer-foot { padding: 12px 20px calc(12px + env(safe-area-inset-bottom, 0px)); }
 }
 
 @keyframes drawer-in { from { transform: translateX(24px); opacity: 0; } }
@@ -58,7 +76,7 @@
 .drawer-tall .drawer-body { padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
 .drawer-bottom .drawer-head--sheet { display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px; align-items: center; gap: 4px; min-height: 48px; padding: 0 4px; border-bottom: 1px solid transparent; touch-action: none; transition: border-color var(--dur-fast) var(--ease-soft); }
 .drawer-bottom .drawer-head--sheet[data-scrolled] { border-bottom-color: var(--surface-line); }
-.drawer-bottom .drawer-head--sheet h2 { overflow: hidden; font-size: var(--fs-md); line-height: 1.3; font-weight: 600; text-align: center; white-space: nowrap; text-overflow: ellipsis; }
+.drawer-bottom .drawer-head--sheet .drawer-title { overflow: hidden; font-size: var(--fs-md); line-height: 1.3; font-weight: 600; text-align: center; white-space: nowrap; text-overflow: ellipsis; }
 .drawer-head-side { display: flex; align-items: center; justify-content: flex-start; min-width: 0; }
 .drawer-head-end { justify-content: flex-end; }
 .drawer-head-side .icon-btn { width: 40px; height: 40px; margin: 0; }

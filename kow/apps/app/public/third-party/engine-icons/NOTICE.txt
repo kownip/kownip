@@ -1,0 +1,30 @@
+Download engine icon credits
+
+These icons identify programs that kownip can connect to.
+
+qBittorrent
+Copyright the qBittorrent contributors. GPL version 2 or later.
+Source: https://github.com/qbittorrent/qBittorrent/blob/e6b69eb4b532146b34177b405734d36ff7624762/dist/unix/menuicons/scalable/apps/qbittorrent.svg
+Notice: https://github.com/qbittorrent/qBittorrent/blob/e6b69eb4b532146b34177b405734d36ff7624762/COPYING
+
+Transmission
+Copyright the Transmission authors. Distributed here under GPL version 2.
+Source: https://github.com/transmission/transmission/blob/e024d47a5004152739e0e714cde4d9d3eba907bf/icons/hicolor_apps_scalable_transmission.svg
+Notice: https://github.com/transmission/transmission/blob/e024d47a5004152739e0e714cde4d9d3eba907bf/COPYING
+
+Deluge
+Copyright Calum Lind. GPL version 3.
+Source: https://github.com/deluge-torrent/deluge/blob/75e0c6e5982fe6655071d57c9291ffe3ac050110/deluge/ui/web/icons/deluge-192.png
+Notice: https://github.com/deluge-torrent/deluge/blob/75e0c6e5982fe6655071d57c9291ffe3ac050110/AUTHORS
+
+SABnzbd
+The name and icons are copyright The SABnzbd Team. Used under the team's
+permission for applications that connect to the SABnzbd API.
+Source: https://github.com/sabnzbd/sabnzbd/blob/730e90bc9f99a49082a6b46b10e9cd1d818ac948/interfaces/Config/templates/staticcfg/ico/favicon.svg
+Permission: https://sabnzbd.org/wiki/contact#copyrights
+
+NZBGet
+Copyright the NZBGet contributors. GPL version 2. The NZBGet changelog
+credits dogzipp for the project logo.
+Source: https://github.com/nzbgetcom/nzbget/blob/b15409f6c1072695bf6640ac7ab7b2aaff054ed0/platforms/linux/flatpak/com.nzbget.nzbget.svg
+Notice: https://github.com/nzbgetcom/nzbget/blob/b15409f6c1072695bf6640ac7ab7b2aaff054ed0/COPYING

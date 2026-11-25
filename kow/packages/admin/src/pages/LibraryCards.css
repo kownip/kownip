@@ -91,6 +91,5 @@
   .library-card-state .pill { height: auto; padding: 0; border: 0; background: none; box-shadow: none; font-size: var(--fs-xs); }
   .library-card-state .pill svg { width: 10px; height: 10px; }
   .library-card-progress { padding: 0 14px 8px; }
-  .library-sheet-path { margin: 0 0 12px; overflow-wrap: anywhere; color: var(--muted); font-size: var(--fs-xs); }
 }
 }

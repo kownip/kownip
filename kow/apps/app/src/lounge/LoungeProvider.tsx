@@ -40,6 +40,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, onUnauth
   const [closed, setClosed] = useState<Lounge['closed']>(null)
   const [mutedFallback, setMutedFallback] = useState(false)
   const [cannotSync, setCannotSync] = useState(false)
+  const [inPlace, setInPlace] = useState(false)
   const [connected, setConnected] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
@@ -78,6 +79,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, onUnauth
       onPrompt: setDrift,
       onMutedFallback: () => setMutedFallback(true),
       onCannotSync: () => setCannotSync(true),
+      onInPlace: setInPlace,
       onMessage: (msg) => {
         if (msg.t === 'welcome') { joined.current = true; setPending(false); setMemberId(msg.member_id); last = { ...last, me: msg.member_id }; seeRoom(msg.room) }
         else if (msg.t === 'state') seeRoom(msg.room)
@@ -114,6 +116,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, onUnauth
       setClosed(null)
       setMutedFallback(false)
       setCannotSync(false)
+      setInPlace(false)
       setConnected(false)
       setError(null)
       setPending(false)
@@ -127,8 +130,9 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, onUnauth
   const joinPrompt = useMemo(() => resolveJoinPrompt(joinIds, members), [joinIds, members])
   const passOnly = passOnlyProp ?? members.find((m) => m.id === memberId)?.own_access === false
   const value = useMemo<Lounge | null>(() => (!url ? null : {
-    room, members, memberId, drift, joinPrompt, sharePrompt, closed, mutedFallback, cannotSync, passOnly, connected, error, problem, pending, stoppedBy, send,
+    room, members, memberId, drift, joinPrompt, sharePrompt, closed, mutedFallback, cannotSync, inPlace, passOnly, connected, error, problem, pending, stoppedBy, send,
     answerPrompt: (a) => driver?.answerPrompt(a),
+    syncSample: () => driver?.syncSample() ?? null,
     dismissJoinPrompt: () => setJoinIds([]),
     dismissSharePrompt: () => setSharePrompt(null),
     userGesture: () => {
@@ -138,7 +142,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, onUnauth
     },
     reportFailure: (reason) => driver?.reportFailure(reason),
     serverNow: () => driver?.serverNow() ?? now(),
-  }), [url, room, members, memberId, drift, joinPrompt, sharePrompt, closed, mutedFallback, cannotSync, passOnly, connected, error, problem, pending, stoppedBy, send, driver])
+  }), [url, room, members, memberId, drift, joinPrompt, sharePrompt, closed, mutedFallback, cannotSync, inPlace, passOnly, connected, error, problem, pending, stoppedBy, send, driver])
 
   return (
     <LoungeContext.Provider value={value}>
