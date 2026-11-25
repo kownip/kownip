@@ -161,8 +161,7 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
       {running && <div className="library-card-progress"><Progress job={running} library={lib.name} /></div>}
       {phone ? open && (
         <Drawer variant="bottom" size="tall" title={lib.name} onClose={onToggle} className="library-sheet">
-          <p className="library-sheet-path mono">{lib.root_path}</p>
-          <LibraryDetails row={row} counts={counts} jobs={jobs} now={now}
+          <LibraryDetails sheet row={row} counts={counts} jobs={jobs} now={now}
             onOpen={actions.onOpen} onScan={actions.onScan} onRefreshMetadata={actions.onRefreshMetadata} onEdit={actions.onEdit}
           />
         </Drawer>

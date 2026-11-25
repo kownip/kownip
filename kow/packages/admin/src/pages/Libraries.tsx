@@ -71,12 +71,13 @@ const FILTER_LABEL: Record<FilterId, string> = {
   running: 'Running',
   failed: 'Failed files',
   new: 'Not scanned',
+  healthy: 'Healthy',
   ok: 'Scanned',
 }
 const FILTER_GROUPS: FilterId[][] = [
   ['all'],
   ['movies', 'shows'],
-  ['running', 'failed', 'new', 'ok'],
+  ['running', 'failed', 'new', 'healthy', 'ok'],
 ]
 
 const libraryCount = (n: number) => `${n} ${n === 1 ? 'library' : 'libraries'}`
@@ -123,14 +124,14 @@ export function Libraries() {
   /** Where focus lands after a bulk remove, whose opener unmounts with the selection. */
   const selectAll = useRef<HTMLButtonElement>(null)
 
-  const rows: LibraryRow[] = libs.map((lib, i) => {
-    const last = lastFinishedScan(lib.id, scansQ[i]?.data, jobs)
-    return { lib, kind: statusOf(lib, jobs, last), running: runningJob(lib.id, jobs), scan: last }
-  })
   const counts = useMemo(
     () => new Map((dashQ.data?.library_counts ?? []).map((c) => [c.library_id, c])),
     [dashQ.data],
   )
+  const rows: LibraryRow[] = libs.map((lib, i) => {
+    const last = lastFinishedScan(lib.id, scansQ[i]?.data, jobs)
+    return { lib, kind: statusOf(lib, jobs, last, counts.get(lib.id)), running: runningJob(lib.id, jobs), scan: last }
+  })
   const q = query.trim().toLowerCase()
   const matchesSearch = (r: LibraryRow) =>
     !q || `${r.lib.name} ${r.lib.root_path}`.toLowerCase().includes(q)

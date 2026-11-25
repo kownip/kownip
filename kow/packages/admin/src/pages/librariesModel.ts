@@ -1,8 +1,8 @@
-import type { Job, Library } from '../api/client'
+import type { Job, Library, LibraryCounts } from '../api/client'
 
 export type ScanResult = Extract<NonNullable<Job['result']>, { added: number }>
 export type MetadataResult = Extract<NonNullable<Job['result']>, { matched: number }>
-export type StatusKind = 'running' | 'new' | 'failed' | 'ok'
+export type StatusKind = 'running' | 'new' | 'failed' | 'healthy' | 'ok'
 
 /** One row of the live libraries table: the library, its state and the jobs that decide them. */
 export interface LibraryRow {
@@ -93,10 +93,18 @@ export function runningJob(libraryId: string, jobs: Job[]): Job | undefined {
   return jobs.find((j) => j.key === libraryId && j.state === 'running')
 }
 
-export function statusOf(lib: Library, jobs: Job[], scan: Job | undefined): StatusKind {
+/** The library's state. `healthy` needs known counts: with none, a scanned library stays `ok`. */
+export function statusOf(
+  lib: Library,
+  jobs: Job[],
+  scan: Job | undefined,
+  counts?: Pick<LibraryCounts, 'unmatched' | 'unprobed'>,
+): StatusKind {
   if (runningJob(lib.id, jobs)) return 'running'
   if (!lib.last_scan_at) return 'new'
   const r = scan?.result
   if (isScanResult(r) && r.failed.length) return 'failed'
+  const waiting = jobs.some((j) => j.key === lib.id && j.kind !== 'reindex' && ['queued', 'running', 'paused'].includes(j.state))
+  if (counts && !waiting && counts.unmatched === 0 && counts.unprobed === 0) return 'healthy'
   return 'ok'
 }

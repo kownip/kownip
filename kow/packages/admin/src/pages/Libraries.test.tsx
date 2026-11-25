@@ -137,6 +137,28 @@ test('library cards show the kind icon, path, count, and scan state in name orde
   expect(screen.queryByRole('table', { name: 'Libraries' })).toBeNull()
 })
 
+test('a scanned library with clean counts is Healthy, and one with open items stays Scanned', async () => {
+  stub({
+    '/api/v1/libraries': () => json({ items: [
+      lib('a', 'Films', { last_scan_at: hoursAgo(1.9) }),
+      lib('b', 'Series', { kind: 'shows', last_scan_at: hoursAgo(1.9) }),
+    ] }),
+    '/api/v1/jobs': () => json({ items: [scanJob('a', okResult), scanJob('b', okResult)] }),
+    '/api/v1/admin/dashboard': () => json(dashboard([
+      countOf('a', { movies: 4, files: 4 }),
+      countOf('b', { series: 1, episodes: 3, files: 3, unmatched: 1 }),
+    ])),
+  })
+  renderLibraries()
+  await screen.findByText('Films')
+
+  await waitFor(() => expect(within(rowOf('Films')).getByText('Healthy')).toBeInTheDocument())
+  expect(within(rowOf('Series')).getByText('Scanned')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Filter libraries' }))
+  expect(screen.getByRole('menuitemradio', { name: /^Healthy \(1\)/ })).toBeInTheDocument()
+  expect(screen.getByRole('menuitemradio', { name: /^Scanned \(1\)/ })).toBeInTheDocument()
+})
+
 test('the filter icon narrows by kind or state and shows the active filter', async () => {
   standard()
   renderLibraries()
@@ -212,7 +234,7 @@ test('expanded details show facts, library counts, and status notes', async () =
   expect(details.closest('li')).toBe(rowOf('Series').closest('li'))
   expect(details.closest('li')).not.toBe(rowOf('Films').closest('li'))
   for (const text of [
-    'Shows', '/media/b', 'Added', 'Storage', 'local', '142', '9,870', '9,900', '7', '5', '11', '1.5 TB',
+    'In this library', 'Library details', 'Folder', '/media/b', 'Added', 'Storage', 'local', 'Last scan', '142', '9,870', '9,900', '11', '1.5 TB',
     'The last scan failed to process 1 file.', '7 items have no metadata match.', '5 files need probing.',
   ]) {
     expect(within(details).getByText(text)).toBeInTheDocument()
@@ -255,7 +277,7 @@ test('changes in expanded details save and the row actions target that library',
     '/api/v1/libraries/a/scan', '/api/v1/libraries/a/metadata/refresh',
   ]))
 
-  fireEvent.click(details.getByRole('button', { name: 'Edit Films' }))
+  fireEvent.click(details.getByRole('button', { name: 'Edit library' }))
   const drawer = await screen.findByRole('dialog', { name: 'Edit Films' })
   fireEvent.keyDown(drawer, { key: 'Escape' })
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
