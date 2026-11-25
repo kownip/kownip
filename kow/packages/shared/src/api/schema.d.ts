@@ -1277,6 +1277,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/series/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a series
+         * @description Deletes the series in one transaction, with its seasons, episodes,
+         *     credits, external ids, images, watch progress, tags, removed file rows
+         *     and search entries. The downloaded images are removed after the commit.
+         *     The provider cache row of the title goes too, unless a library item of
+         *     another library or a request still holds it. Files on disk are never
+         *     touched.
+         *
+         *     Refused with 409 `title_has_files` while the series has a live file
+         *     (a file the last scan still found).
+         */
+        delete: operations["deleteSeries"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/movies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a movie
+         * @description Deletes the movie in one transaction with its
+         *     credits, external ids, images, watch progress, tags, removed file rows
+         *     and search entries. The downloaded images are removed after the commit.
+         *     The provider cache row of the title goes too, unless a library item of
+         *     another library or a request still holds it. Files on disk are never
+         *     touched.
+         *
+         *     Refused with 409 `title_has_files` while the movie has a live file
+         *     (a file the last scan still found).
+         */
+        delete: operations["deleteMovie"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/images/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Image storage usage */
+        get: operations["getImageUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/transcode/hardware": {
         parameters: {
             query?: never;
@@ -2531,9 +2608,9 @@ export interface paths {
          *     it is the first unwatched episode of the series, so an episode skipped
          *     earlier is not lost. With nothing watched it is the first episode. The
          *     key is absent when every episode is watched or the series has no
-         *     episodes. "Watched" is the stored flag, set by the watched threshold
-         *     (`items/{id}/progress`) or explicitly. An episode without a playable
-         *     file still counts here; check `playable` on the episode list.
+         *     episodes. Only an episode with a file is picked; the episodes without a
+         *     file that were passed over are in `skipped`. "Watched" is the stored flag, set by the watched threshold
+         *     (`items/{id}/progress`) or explicitly.
          *
          *     A series in a library the user may not see answers 404 `not_found`, as
          *     for a missing series.
@@ -2593,7 +2670,9 @@ export interface paths {
          *
          *     Order: `tier` (`exact` title, `title_prefix`, `word_prefix` of the
          *     title, then `other` fields), then movies and series before
-         *     episodes, then a matching year, then relevance, then sort title.
+         *     episodes, then a matching year, then relevance. For equally ranked
+         *     exact or title-prefix matches to movies and series, stored TMDB popularity
+         *     breaks the tie when all tied results have a score. Remaining ties use sort title.
          *     Libraries always come after every title. Relevance statistics are
          *     computed over the whole index, including titles the caller cannot
          *     see; this affects order only.
@@ -2696,6 +2775,10 @@ export interface paths {
          *     library the caller can see come back as that library's hit; the rest
          *     are `discovery` hits, which `search` finds afterwards without asking
          *     the providers again.
+         *
+         *     A TMDB search across movies and series without a year uses TMDB's
+         *     mixed search order. Other searches group results by provider and kind,
+         *     then sort each group by popularity.
          *
          *     The same query (per provider, kind and year) is answered from memory
          *     for 10 minutes. Users who are not administrators need online search
@@ -3215,6 +3298,57 @@ export interface paths {
         };
         /** Episode thumbnail */
         get: operations["getEpisodeThumb"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/images/series/{id}/episodes/{season}/{number}/still": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                season: number;
+                number: number;
+            };
+            cookie?: never;
+        };
+        /**
+         * Full-size still of an episode the provider lists
+         * @description When the full-size still is not stored, answers with the small one and downloads the full size in the background.
+         *     The full-size still of an episode in the series' guide, for the episode
+         *     details. `SeriesEpisodeItem.still_url` points here when moss has one.
+         *     404 when the provider has one size only (use the thumb).
+         */
+        get: operations["getGuideEpisodeStill"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/images/episodes/{id}/still": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Full-size episode still
+         * @description When the full-size still is not stored, answers with the small one and downloads the full size in the background.
+         *     The episode's still at full size, for the episode details. Lists use
+         *     the smaller thumb. 404 when the provider has one size only.
+         */
+        get: operations["getEpisodeStill"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4546,6 +4680,18 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Files and bytes per image kind. Images stored before sizes were recorded count as 0 bytes. */
+        ImageUsage: {
+            kinds: {
+                kind: string;
+                /** Format: int64 */
+                files: number;
+                /** Format: int64 */
+                bytes: number;
+            }[];
+            /** Format: int64 */
+            total_bytes: number;
+        };
         IssueSend: {
             request_id: string;
             note?: string;
@@ -4711,6 +4857,12 @@ export interface components {
             }[];
             /** @description The episode to watch next. Absent when there is none (see the operation). */
             next_episode_id?: string;
+            /**
+             * @description Episodes without a file that lie before `next_episode_id`. When
+             *     `next_episode_id` is absent it holds the first episode without a
+             *     file after the last watched one, if any.
+             */
+            skipped?: components["schemas"]["SkippedEpisode"][];
         };
         LoungeCreate: {
             /** @description The title to play; the room starts with no title (phase `idle`) when omitted. */
@@ -4742,6 +4894,8 @@ export interface components {
             name: string;
             host: components["schemas"]["LoungeUserRef"];
             member_count: number;
+            /** @description Up to 3 other users in the room, in join order. The host is not in it. */
+            members: components["schemas"]["LoungeUserRef"][];
             /** @enum {string} */
             join: "open" | "invited" | "locked";
             /** @description The room has reached `max_members`. */
@@ -5034,6 +5188,7 @@ export interface components {
          *     - `role_name_taken` (409): Another role has that name.
          *     - `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.
          *     - `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.
+         *     - `title_has_files` (409): The title still has a file; delete or remove the files first.
          *     - `too_many_secrets` (409): The client keeps the most secrets allowed.
          *     - `username_taken` (409): Another user has that username.
          *     - `user_in_room` (409): The user is already in a Lounge Room.
@@ -5056,7 +5211,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "grab_closed" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "grab_closed" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "title_has_files" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -6436,6 +6591,10 @@ export interface components {
             overview: string;
             air_date: string;
             poster_url?: string;
+            /** @description Episodes of the season */
+            episode_count?: number;
+            /** @description Episodes of the season with a file. */
+            available_count?: number;
             /** Format: date-time */
             added_at: string;
             /** Format: date-time */
@@ -6493,7 +6652,7 @@ export interface components {
             available_count: number;
         };
         SeriesEpisodeItem: {
-            /** @description Absent unless the library holds the episode. */
+            /** @description Absent unless the library holds the episode (a row exists */
             id?: string;
             season_id?: string;
             series_id: string;
@@ -6505,15 +6664,24 @@ export interface components {
             air_date?: string;
             runtime_s?: number;
             /**
-             * @description `available` has a file; `missing` has aired (or is owned without a file) and has none; `unaired` is listed with a future or unknown date.
+             * @description `available` has a file; `missing` has aired and has none; `unaired` has none and has a future or unknown air date.
              * @enum {string}
              */
             availability: "available" | "missing" | "unaired";
             match_status?: string;
             thumb_url?: string;
+            /**
+             * @description The full-size still, for the episode details. The same as
+             *     `thumb_url` when moss has no full-size still. Omitted when there is
+             *     no still.
+             */
+            still_url?: string;
             playable: boolean;
             files: components["schemas"]["VideoFile"][];
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description Absent while the episode has no file.
+             */
             added_at?: string;
         };
         Episode: {
@@ -6532,8 +6700,17 @@ export interface components {
             match_status: string;
             external_ids: components["schemas"]["ExternalIds"];
             thumb_url?: string;
-            /** Format: date-time */
-            added_at: string;
+            /**
+             * @description The full-size still, for the episode details. The same as
+             *     `thumb_url` when moss has no full-size still. Omitted when there is
+             *     no still.
+             */
+            still_url?: string;
+            /**
+             * Format: date-time
+             * @description Null while the episode has no file.
+             */
+            added_at: string | null;
             /**
              * Format: date-time
              * @description Omitted until metadata has been fetched.
@@ -6634,7 +6811,19 @@ export interface components {
             season_number: number;
             number: number;
             title: string;
+            /**
+             * @description Episodes without a file that lie between the episode just played and
+             *     this one, in watch order. Empty when this episode follows directly.
+             */
+            skipped?: components["schemas"]["SkippedEpisode"][];
         } | null;
+        /** @description An episode that the library lists but has no file for. */
+        SkippedEpisode: {
+            id: string;
+            season_number: number;
+            number: number;
+            title: string;
+        };
         PlaybackResponse: {
             /** @description Processing of selected tracks; a field is omitted when no track of that type is selected. */
             processing: {
@@ -6697,6 +6886,11 @@ export interface components {
             /** Format: int64 */
             resume_position_ms: number | null;
             next_episode: components["schemas"]["NextEpisode"];
+            /**
+             * @description Set only when `next_episode` is null: the first episode after this
+             *     one that has no file. Null when no later episode exists.
+             */
+            next_missing?: components["schemas"]["SkippedEpisode"] | null;
         };
         ServerInfo: {
             /** @description The `KOWNIP_SERVER_NAME` setting; empty when unset. */
@@ -6801,8 +6995,13 @@ export interface components {
             duration_ms: number;
             /** Format: date-time */
             updated_at: string;
-            /** @description Null for movies and for the last episode. */
+            /** @description Null for movies and when no later episode has a file. */
             next_episode: components["schemas"]["NextEpisode"];
+            /**
+             * @description Set only when `next_episode` is null for an episode: the first
+             *     episode after this one that has no file. Null otherwise.
+             */
+            next_missing?: components["schemas"]["SkippedEpisode"] | null;
         };
         /**
          * @description Body of `getMetricsHistory`. `samples` is evenly spaced, oldest first,
@@ -10195,6 +10394,92 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    deleteSeries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The series still has a live file (`title_has_files`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteMovie: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The movie still has a live file (`title_has_files`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getImageUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Image storage usage. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageUsage"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     getTranscodeHardware: {
         parameters: {
             query?: never;
@@ -12219,7 +12504,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The providers' results, most popular first. */
+            /** @description The providers' ranked results. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -12751,6 +13036,40 @@ export interface operations {
         };
     };
     getEpisodeThumb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Image"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getGuideEpisodeStill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                season: number;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Image"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getEpisodeStill: {
         parameters: {
             query?: never;
             header?: never;
