@@ -1152,7 +1152,8 @@ mod request_flow {
     use crate::acquisition::import::{Libraries, LibraryRoot};
     use crate::acquisition::poll::GrabEvents;
     use crate::acquisition::requests::{
-        state, Actor, NewRequest, RequestError, RequestStore, Requests, TitleFacts, Titles,
+        state, Actor, NewRequest, RequestError, RequestStore, Requests, TitleDetails, TitleFacts,
+        Titles,
     };
     use crate::admin::acquisition::model::ClientSettings;
     use async_trait::async_trait;
@@ -1160,12 +1161,38 @@ mod request_flow {
     #[derive(Default)]
     struct FakeTitles {
         wanted: Mutex<HashMap<String, bool>>,
+        /// The search hits whose details were fetched; the bool is whether
+        /// the provider gave the ids.
+        fetched: Mutex<HashMap<String, bool>>,
     }
 
     #[async_trait]
     impl Titles for FakeTitles {
         async fn title(&self, id: &str) -> Result<Option<TitleFacts>, String> {
+            let fetched = self.fetched.lock().unwrap().get(id).copied();
+            let with_ids = fetched == Some(true);
             Ok(match id {
+                // Search hits: a TMDB id and a title until the details come.
+                "t_hit" => Some(TitleFacts {
+                    kind: "movie".into(),
+                    title: "The Movie".into(),
+                    year: Some(2021),
+                    tmdb_id: Some(603),
+                    runtime_minutes: with_ids.then_some(100.0),
+                    imdb_id: with_ids.then(|| "tt0133093".into()),
+                    tvdb_id: None,
+                    detailed: fetched.is_some(),
+                }),
+                "t_hit_show" => Some(TitleFacts {
+                    kind: "series".into(),
+                    title: "The Show".into(),
+                    year: Some(2008),
+                    tmdb_id: Some(1396),
+                    runtime_minutes: None,
+                    imdb_id: with_ids.then(|| "tt0903747".into()),
+                    tvdb_id: with_ids.then_some(81189),
+                    detailed: fetched.is_some(),
+                }),
                 "t_movie" => Some(TitleFacts {
                     kind: "movie".into(),
                     title: "The Movie".into(),
@@ -1174,6 +1201,7 @@ mod request_flow {
                     runtime_minutes: Some(100.0),
                     imdb_id: None,
                     tvdb_id: None,
+                    detailed: true,
                 }),
                 "t_show" => Some(TitleFacts {
                     kind: "series".into(),
@@ -1183,6 +1211,7 @@ mod request_flow {
                     runtime_minutes: Some(45.0),
                     imdb_id: None,
                     tvdb_id: None,
+                    detailed: true,
                 }),
                 "t_episode" => Some(TitleFacts {
                     kind: "episode".into(),
@@ -1192,6 +1221,7 @@ mod request_flow {
                     runtime_minutes: None,
                     imdb_id: None,
                     tvdb_id: None,
+                    detailed: true,
                 }),
                 _ => None,
             })
@@ -1199,6 +1229,45 @@ mod request_flow {
 
         async fn set_wanted(&self, id: &str, wanted: bool) -> Result<(), String> {
             self.wanted.lock().unwrap().insert(id.to_string(), wanted);
+            Ok(())
+        }
+    }
+
+    /// What the fake provider does when asked for details.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Provider {
+        /// Gives the details with the ids.
+        Ids,
+        /// Gives the details without the ids.
+        NoIds,
+        /// Fails.
+        Down,
+    }
+
+    struct FakeDetails {
+        titles: Arc<FakeTitles>,
+        provider: Provider,
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl FakeDetails {
+        fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait]
+    impl TitleDetails for FakeDetails {
+        async fn fetch_details(&self, id: &str) -> Result<(), String> {
+            self.asked.lock().unwrap().push(id.to_string());
+            if self.provider == Provider::Down {
+                return Err("tmdb: unavailable".into());
+            }
+            self.titles
+                .fetched
+                .lock()
+                .unwrap()
+                .insert(id.to_string(), self.provider == Provider::Ids);
             Ok(())
         }
     }
@@ -1222,14 +1291,38 @@ mod request_flow {
         }
     }
 
+    /// NZBgeek's caps: a film is searched by text or IMDb id, not TMDB id.
+    const NZBGEEK_CAPS: &str = r#"<caps><limits max="100"/><searching>
+      <search available="yes" supportedParams="q"/>
+      <movie-search available="yes" supportedParams="q,imdbid,genre"/>
+      <tv-search available="yes" supportedParams="q,tvdbid,imdbid,season,ep"/>
+    </searching></caps>"#;
+
     /// The indexer (`/api?t=...`, `/get/...`) and SABnzbd (`/api?mode=...`)
     /// in one fake.
     fn responder(seen: &Seen) -> crate::mock::http::Reply {
+        indexer(seen, CAPS)
+    }
+
+    /// Like NZBgeek: a text-only film or show search finds nothing.
+    fn nzbgeek(seen: &Seen) -> crate::mock::http::Reply {
+        let by_text = match seen.q("t") {
+            "movie" => seen.q("imdbid").is_empty(),
+            "tvsearch" => seen.q("tvdbid").is_empty() && seen.q("imdbid").is_empty(),
+            _ => false,
+        };
+        if by_text {
+            return ok(r#"<rss><channel></channel></rss>"#);
+        }
+        indexer(seen, NZBGEEK_CAPS)
+    }
+
+    fn indexer(seen: &Seen, caps: &str) -> crate::mock::http::Reply {
         if seen.path.starts_with("/get/") {
             return ok(r#"<?xml version="1.0"?><nzb></nzb>"#);
         }
         match (seen.q("t"), seen.q("mode")) {
-            ("caps", _) => ok(CAPS),
+            ("caps", _) => ok(caps.to_string()),
             ("movie", _) | ("search", _) | ("tvsearch", _) => ok(format!(
                 r#"<rss xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel>
                 <item><title>The.Movie.2021.1080p.WEB-DL.H.264-BEST</title><guid>g1</guid>
@@ -1252,8 +1345,19 @@ mod request_flow {
         titles: Arc<FakeTitles>,
         grabs: GrabStore,
         blocklist: Blocklist,
-        _fake: FakeHttp,
+        fake: FakeHttp,
         _db: dbtest::TestDb,
+    }
+
+    impl R {
+        /// The indexer searches seen so far (`t` is not caps).
+        fn searches(&self) -> Vec<Seen> {
+            self.fake
+                .seen()
+                .into_iter()
+                .filter(|s| s.path.ends_with("/api") && !matches!(s.q("t"), "" | "caps"))
+                .collect()
+        }
     }
 
     const ADMIN: Actor = Actor {
@@ -1269,6 +1373,36 @@ mod request_flow {
     }
 
     async fn setup(profile_json: serde_json::Value) -> R {
+        setup_with(profile_json, responder, None).await
+    }
+
+    /// A setup against an NZBgeek-like indexer, with a provider that does
+    /// `provider` when asked for a title's details.
+    async fn setup_nzbgeek(provider: Option<Provider>) -> (R, Option<Arc<FakeDetails>>) {
+        let titles = Arc::new(FakeTitles::default());
+        let details = provider.map(|provider| {
+            Arc::new(FakeDetails {
+                titles: Arc::clone(&titles),
+                provider,
+                asked: Mutex::new(Vec::new()),
+            })
+        });
+        let r = setup_with(
+            profile_json(),
+            nzbgeek,
+            details
+                .clone()
+                .map(|d| (titles, d as Arc<dyn TitleDetails>)),
+        )
+        .await;
+        (r, details)
+    }
+
+    async fn setup_with(
+        profile_json: serde_json::Value,
+        responder: fn(&Seen) -> crate::mock::http::Reply,
+        details: Option<(Arc<FakeTitles>, Arc<dyn TitleDetails>)>,
+    ) -> R {
         let fake = FakeHttp::start(responder).await;
         let db = dbtest::open_test_db().await;
         let quality = QualityStore::new(db.db().clone());
@@ -1319,8 +1453,11 @@ mod request_flow {
             .await
             .unwrap();
         let grabs = GrabStore::new(db.db().clone());
-        let titles = Arc::new(FakeTitles::default());
-        let requests = Arc::new(Requests::new(
+        let (titles, details) = match details {
+            Some((titles, details)) => (titles, Some(details)),
+            None => (Arc::new(FakeTitles::default()), None),
+        };
+        let mut requests = Requests::new(
             RequestStore::new(db.db().clone()),
             Arc::clone(&titles) as Arc<dyn Titles>,
             Arc::new(Libs),
@@ -1331,13 +1468,16 @@ mod request_flow {
                 crate::indexer::client::http_client(),
             ),
             Grabber::new(clients, grabs.clone()),
-        ));
+        );
+        if let Some(details) = details {
+            requests = requests.with_title_details(details);
+        }
         R {
-            requests,
+            requests: Arc::new(requests),
             titles,
             grabs,
             blocklist: Blocklist::new(db.db().clone()),
-            _fake: fake,
+            fake,
             _db: db,
         }
     }
@@ -1539,6 +1679,130 @@ mod request_flow {
         let again = r.requests.search_now(&req.id).await.unwrap();
         assert_eq!(again.state, state::WANTED);
         assert_eq!(r.requests.sweep_once().await, 0, "searched just now");
+    }
+
+    fn search_hit() -> NewRequest {
+        NewRequest {
+            metadata_id: "t_hit".into(),
+            ..film()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_search_hit_fetches_its_details_and_searches_by_imdb_id() {
+        let (r, details) = setup_nzbgeek(Some(Provider::Ids)).await;
+        let details = details.unwrap();
+        let req = r.requests.create(&ADMIN, search_hit()).await.unwrap();
+        assert_eq!(req.state, state::GRABBED, "{:?}", req.reason);
+        assert_eq!(details.asked(), ["t_hit"]);
+        let searches = r.searches();
+        assert_eq!(searches.len(), 1, "{searches:?}");
+        assert_eq!(searches[0].q("t"), "movie");
+        assert_eq!(searches[0].q("imdbid"), "0133093");
+        assert_eq!(searches[0].q("q"), "", "an id search, not a text search");
+        let facts = r.titles.title("t_hit").await.unwrap().unwrap();
+        assert_eq!(facts.runtime_minutes, Some(100.0));
+        assert!(!facts.needs_details());
+
+        // A second search does not fetch the details again.
+        r.requests
+            .removed(req.grab_id.as_deref().unwrap(), true)
+            .await;
+        assert_eq!(details.asked(), ["t_hit"]);
+    }
+
+    #[tokio::test]
+    async fn details_without_the_ids_are_fetched_once() {
+        let (r, details) = setup_nzbgeek(Some(Provider::NoIds)).await;
+        let details = details.unwrap();
+        let req = r.requests.create(&ADMIN, search_hit()).await.unwrap();
+        assert_eq!(req.state, state::WANTED);
+        r.requests.search_now(&req.id).await.unwrap();
+        assert_eq!(details.asked(), ["t_hit"], "once per title");
+        assert_eq!(r.searches().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_search_hit_show_fetches_its_details_and_searches_by_tvdb_id() {
+        let (r, details) = setup_nzbgeek(Some(Provider::Ids)).await;
+        let details = details.unwrap();
+        let show = NewRequest {
+            metadata_id: "t_hit_show".into(),
+            library_id: "ls".into(),
+            profile_id: None,
+            season: Some(1),
+            episodes: vec![2],
+        };
+        r.requests.create(&ADMIN, show).await.unwrap();
+        assert_eq!(details.asked(), ["t_hit_show"]);
+        let searches = r.searches();
+        assert_eq!(searches.len(), 1, "{searches:?}");
+        assert_eq!(searches[0].q("t"), "tvsearch");
+        assert_eq!(searches[0].q("tvdbid"), "81189");
+        assert_eq!(searches[0].q("season"), "1");
+        assert_eq!(searches[0].q("ep"), "2");
+    }
+
+    #[tokio::test]
+    async fn a_provider_failure_still_searches() {
+        let (r, details) = setup_nzbgeek(Some(Provider::Down)).await;
+        let details = details.unwrap();
+        let req = r.requests.create(&ADMIN, search_hit()).await.unwrap();
+        assert_eq!(details.asked(), ["t_hit"]);
+        let searches = r.searches();
+        assert_eq!(searches.len(), 1, "searched with what is known");
+        assert_eq!(searches[0].q("t"), "movie");
+        assert_eq!(searches[0].q("q"), "The Movie 2021");
+        assert_eq!(req.state, state::WANTED);
+        assert_eq!(req.reason.as_deref(), Some("no releases were found"));
+
+        // A failed fetch is tried again on the next search.
+        r.requests.search_now(&req.id).await.unwrap();
+        assert_eq!(details.asked(), ["t_hit", "t_hit"]);
+    }
+
+    #[tokio::test]
+    async fn no_results_say_no_releases_were_found() {
+        let (r, _) = setup_nzbgeek(None).await;
+        let req = r.requests.create(&ADMIN, search_hit()).await.unwrap();
+        assert_eq!(req.state, state::WANTED);
+        assert_eq!(req.reason.as_deref(), Some("no releases were found"));
+    }
+
+    /// An indexer that answers its caps and fails every search.
+    fn broken(seen: &Seen) -> crate::mock::http::Reply {
+        match seen.q("t") {
+            "caps" => ok(CAPS),
+            _ => crate::mock::http::status(http::StatusCode::INTERNAL_SERVER_ERROR),
+        }
+    }
+
+    #[tokio::test]
+    async fn every_indexer_failing_says_why() {
+        let r = setup_with(profile_json(), broken, None).await;
+        let req = r.requests.create(&ADMIN, film()).await.unwrap();
+        assert_eq!(req.state, state::WANTED);
+        let reason = req.reason.unwrap();
+        assert!(
+            reason.starts_with("every indexer failed: ") && reason.len() > 22,
+            "{reason}"
+        );
+
+        // One indexer answers with nothing, another fails: nothing was found.
+        let (r, _) = setup_nzbgeek(None).await;
+        let other = FakeHttp::start(broken).await;
+        IndexerStore::new(r._db.db().clone())
+            .create_indexer(
+                "i2",
+                &settings("Broken", "newznab", &other.url()),
+                &Secret::new("k"),
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        let req = r.requests.create(&ADMIN, search_hit()).await.unwrap();
+        assert_eq!(req.reason.as_deref(), Some("no releases were found"));
+        assert!(other.seen().iter().any(|s| s.q("t") == "movie"));
     }
 
     #[tokio::test]
@@ -1744,6 +2008,7 @@ mod request_settings {
                 runtime_minutes: Some(100.0),
                 imdb_id: Some("tt0133093".into()),
                 tvdb_id: None,
+                detailed: true,
             }))
         }
         async fn set_wanted(&self, _: &str, _: bool) -> Result<(), String> {
