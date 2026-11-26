@@ -729,6 +729,27 @@ impl Service {
             .set_title_wanted(metadata_id, true)
             .await
             .map_err(|e| Error::Catalog(e).context("metadata: mark title wanted"))?;
+        self.fetch_title_guide(metadata_id, cancel).await
+    }
+
+    /// Fetches and stores the guide (seasons and episodes) of the series
+    /// titles_metadata row `metadata_id`, without marking it wanted. The
+    /// request options read the seasons from it.
+    pub async fn fetch_title_guide(
+        &self,
+        metadata_id: &str,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        let Some(titles) = self.store.titles() else {
+            return Ok(());
+        };
+        let title = titles
+            .get_title_metadata(metadata_id)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: get title"))?;
+        if title.kind != catalog::TITLE_SERIES {
+            return Err(Error::message("metadata: only a series has a guide"));
+        }
         let Some(provider) = self.providers.iter().find(|p| p.name() == title.provider) else {
             return Err(Error::message(format!(
                 "metadata: provider {} is not configured",

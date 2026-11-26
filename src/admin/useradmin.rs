@@ -10,8 +10,9 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::access;
+use crate::accounts::permissions;
 use crate::accounts::users::{self, User};
-use crate::platform::api::{self, Failure, Query};
+use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
 use crate::server::{add, Level};
 use crate::timestamp::Timestamp;
 
@@ -25,6 +26,21 @@ pub struct Handler {
     users: Arc<users::Service>,
     access: Arc<access::Service>,
     lounges: Option<crate::lounge::registry::Registry>,
+    permissions: Option<permissions::Store>,
+}
+
+/// Checks a list of permission names: each must be known.
+fn check_permissions(list: &[String]) -> Result<(), Failure> {
+    match list.iter().find(|p| !permissions::known(p)) {
+        None => Ok(()),
+        Some(p) => Err(Invalid::new("permissions", Expected::OneOf, Got::Unknown)
+            .allowed(permissions::ALL.iter().copied())
+            .error(
+                ErrorCode::InvalidRequest,
+                format!("{p:?} is not a permission"),
+            )
+            .into()),
+    }
 }
 
 impl Handler {
@@ -34,7 +50,22 @@ impl Handler {
             users,
             access: grants,
             lounges: None,
+            permissions: None,
         }
+    }
+
+    /// Reads and sets users' permissions in `store`.
+    pub fn with_permissions(mut self, store: permissions::Store) -> Handler {
+        self.permissions = Some(store);
+        self
+    }
+
+    /// Stores `list` as the permissions of `user_id`.
+    async fn set_permissions(&self, user_id: &str, list: &[String]) -> Result<(), Failure> {
+        let Some(store) = &self.permissions else {
+            return Err(api::error(ErrorCode::Internal, "permissions are not wired").into());
+        };
+        store.set(user_id, list).await.map_err(Failure::internal)
     }
 
     /// Has the Lounge Rooms check their members again after a user changes.
@@ -94,9 +125,16 @@ impl Handler {
     async fn bodies(&self, us: &[User]) -> Result<Vec<UserBody>, Failure> {
         let grants = self.access.all_grants().await.map_err(Failure::internal)?;
         let seen = self.users.last_seen().await.map_err(Failure::internal)?;
+        let mut held = match &self.permissions {
+            Some(store) => store.all().await.map_err(Failure::internal)?,
+            None => Default::default(),
+        };
         let mut out = Vec::with_capacity(us.len());
         for user in us {
-            out.push(user_body(user, &grants, &seen));
+            let mut body = user_body(user, &grants, &seen);
+            body.permissions =
+                permissions::effective(user.is_admin, held.remove(&user.id).unwrap_or_default());
+            out.push(body);
         }
         Ok(out)
     }
@@ -167,6 +205,11 @@ impl Handler {
             Ok(body) => body,
             Err(failure) => return api::write_error(failure),
         };
+        if let Some(list) = &body.permissions {
+            if let Err(failure) = check_permissions(list) {
+                return api::write_error(failure);
+            }
+        }
         let user = match self
             .users
             .create_with_email(
@@ -181,6 +224,11 @@ impl Handler {
             Ok(user) => user,
             Err(e) => return api::write_error(map_error(e, None)),
         };
+        if let Some(list) = &body.permissions {
+            if let Err(failure) = self.set_permissions(&user.id, list).await {
+                return api::write_error(failure);
+            }
+        }
         match self.body(&user).await {
             Ok(out) => api::write_json(StatusCode::CREATED, &out),
             Err(failure) => api::write_error(failure),
@@ -209,6 +257,11 @@ impl Handler {
             Ok(body) => body,
             Err(failure) => return api::write_error(failure),
         };
+        if let Some(list) = &body.permissions {
+            if let Err(failure) = check_permissions(list) {
+                return api::write_error(failure);
+            }
+        }
         let user = match self
             .users
             .update(
@@ -227,6 +280,11 @@ impl Handler {
             Ok(user) => user,
             Err(e) => return api::write_error(map_error(e, Some(&id))),
         };
+        if let Some(list) = &body.permissions {
+            if let Err(failure) = self.set_permissions(&user.id, list).await {
+                return api::write_error(failure);
+            }
+        }
         if let Some(lounges) = &self.lounges {
             lounges.recheck_soon();
         }
@@ -266,6 +324,8 @@ pub struct UserBody {
     pub role_ids: Vec<String>,
     /// The libraries granted to the user directly.
     pub library_ids: Vec<String>,
+    /// The permissions the user has; an administrator has them all.
+    pub permissions: Vec<String>,
 }
 
 fn user_body(
@@ -286,6 +346,7 @@ fn user_body(
         last_seen_at: seen.get(&user.id).copied(),
         role_ids: or_empty(grants.user_roles.get(&user.id)),
         library_ids: or_empty(grants.user_libraries.get(&user.id)),
+        permissions: Vec::new(),
     }
 }
 
@@ -312,6 +373,9 @@ struct CreateRequest {
     is_admin: bool,
     #[serde(default)]
     email: Option<String>,
+    /// The permissions to give; absent gives none.
+    #[serde(default)]
+    permissions: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -324,6 +388,8 @@ struct PatchRequest {
     email: Option<Option<String>>,
     email_verified: Option<bool>,
     password: Option<String>,
+    /// Replaces the user's permissions; absent leaves them alone.
+    permissions: Option<Vec<String>>,
 }
 
 /// Reads a field that is present, null or a value into `Some(None)` or

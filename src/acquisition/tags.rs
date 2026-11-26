@@ -110,10 +110,20 @@ pub async fn of_title(db: &Db, title_kind: &str, id: &str) -> Result<Vec<String>
 }
 
 /// The tags of the library titles a grab target names (see
-/// [`history::targets`]), sorted. A target whose title is not in the
-/// library yet has no tags.
+/// [`history::targets`]), with the tags a request put on the target
+/// (`tags`), sorted. A target whose title is not in the library yet has
+/// only the request's tags.
 pub async fn of_target(db: &Db, target: &Json) -> Result<Vec<String>, db::Error> {
-    let mut out = Vec::new();
+    let mut out: Vec<String> = target
+        .get("tags")
+        .and_then(Json::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(Json::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
     let mut seen = Vec::new();
     for title in history::targets(db, target).await? {
         if seen.contains(&(title.kind.clone(), title.id.clone())) {

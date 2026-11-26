@@ -674,10 +674,56 @@ mod imports {
             year: Some(2021),
             imdb_id: Some("tt0133093".into()),
             tmdb_id: Some(603),
+            folder: None,
+            tags: Vec::new(),
+            client_id: None,
         }
     }
 
     const MOVIE_RELEASE: &str = "The.Movie.2021.1080p.WEB-DL.H.264-GRP";
+
+    #[tokio::test]
+    async fn a_requested_folder_names_the_title_folder() {
+        let i = setup().await;
+        let job = i.downloads.path().join(MOVIE_RELEASE);
+        write(&job.join("abc123.mkv"), 4000);
+        let mut target = movie_target();
+        if let Target::Movie { folder, .. } = &mut target {
+            *folder = Some("My Pick".into());
+        }
+        i.importer
+            .import(
+                Some(&target),
+                job.to_str().unwrap(),
+                MOVIE_RELEASE,
+                Protocol::Usenet,
+            )
+            .await
+            .unwrap();
+        let files = files_under(i.movies.path());
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(
+            files[0].starts_with("My Pick/The Movie (2021)"),
+            "{files:?}"
+        );
+
+        // A bad name stored on a request is refused at import.
+        let job = i.downloads.path().join("again");
+        write(&job.join("abc123.mkv"), 4000);
+        if let Target::Movie { folder, .. } = &mut target {
+            *folder = Some("..".into());
+        }
+        assert!(i
+            .importer
+            .import(
+                Some(&target),
+                job.to_str().unwrap(),
+                MOVIE_RELEASE,
+                Protocol::Usenet
+            )
+            .await
+            .is_err());
+    }
 
     #[tokio::test]
     async fn a_film_is_moved_into_its_folder_and_scanned() {
@@ -762,6 +808,9 @@ mod imports {
                 number: 2,
                 title: "Second".into(),
             }],
+            folder: None,
+            tags: Vec::new(),
+            client_id: None,
         };
         i.importer
             .import(
@@ -1074,6 +1123,9 @@ mod imports {
             year: Some(2021),
             imdb_id: None,
             tmdb_id: Some(603),
+            folder: None,
+            tags: Vec::new(),
+            client_id: None,
         };
         importer
             .import_grab(
@@ -1154,11 +1206,12 @@ mod request_flow {
     use super::*;
     use crate::acquisition::blocklist::Blocklist;
     use crate::acquisition::grab::{GrabStore, Grabber};
+    use crate::acquisition::import::LibraryInfo;
     use crate::acquisition::import::{Libraries, LibraryRoot};
     use crate::acquisition::poll::GrabEvents;
     use crate::acquisition::requests::{
-        state, Actor, NewRequest, RequestError, RequestStore, Requests, TitleDetails, TitleFacts,
-        Titles,
+        state, Actor, NewRequest, RequestError, RequestStore, Requests, SeasonFacts, TitleDetails,
+        TitleFacts, TitleOptions, Titles,
     };
     use crate::admin::acquisition::model::ClientSettings;
     use async_trait::async_trait;
@@ -1236,6 +1289,23 @@ mod request_flow {
             self.wanted.lock().unwrap().insert(id.to_string(), wanted);
             Ok(())
         }
+
+        async fn seasons(&self, id: &str) -> Result<Vec<SeasonFacts>, String> {
+            let season = |number: u32, episode_count: u32| SeasonFacts {
+                number,
+                name: if number == 0 {
+                    "Specials".into()
+                } else {
+                    format!("Season {number}")
+                },
+                episode_count,
+                air_date: (number > 0).then(|| format!("200{number}-01-20")),
+            };
+            Ok(match id {
+                "t_show" => vec![season(0, 2), season(1, 7), season(2, 13)],
+                _ => Vec::new(),
+            })
+        }
     }
 
     /// What the fake provider does when asked for details.
@@ -1277,22 +1347,56 @@ mod request_flow {
         }
     }
 
-    struct Libs;
+    /// A film library `lm` over a real folder, and two show libraries:
+    /// `ls` ("Shows") and `lz` ("Zoo shows").
+    struct Libs {
+        films: String,
+    }
 
     #[async_trait]
     impl Libraries for Libs {
         async fn library_root(&self, id: &str) -> Result<Option<LibraryRoot>, String> {
             Ok(match id {
                 "lm" => Some(LibraryRoot {
-                    root_path: "/films".into(),
+                    root_path: self.films.clone(),
                     kind: "movies".into(),
                 }),
                 "ls" => Some(LibraryRoot {
                     root_path: "/shows".into(),
                     kind: "shows".into(),
                 }),
+                "lz" => Some(LibraryRoot {
+                    root_path: "/zoo".into(),
+                    kind: "shows".into(),
+                }),
                 _ => None,
             })
+        }
+
+        async fn libraries(&self) -> Result<Vec<LibraryInfo>, String> {
+            let info = |id: &str, name: &str, kind: &str| LibraryInfo {
+                id: id.into(),
+                name: name.into(),
+                kind: kind.into(),
+            };
+            Ok(vec![
+                info("lm", "Films", "movies"),
+                info("lz", "Zoo shows", "shows"),
+                info("ls", "Shows", "shows"),
+            ])
+        }
+    }
+
+    /// Lets every user see only `lz` and `lm`.
+    struct ZooAccess;
+
+    #[async_trait]
+    impl crate::platform::identity::Access for ZooAccess {
+        async fn libraries(
+            &self,
+            _: &str,
+        ) -> Result<Vec<String>, crate::platform::identity::Error> {
+            Ok(vec!["lz".into(), "lm".into()])
         }
     }
 
@@ -1351,6 +1455,7 @@ mod request_flow {
         grabs: GrabStore,
         blocklist: Blocklist,
         fake: FakeHttp,
+        films: tempfile::TempDir,
         _db: dbtest::TestDb,
     }
 
@@ -1408,6 +1513,21 @@ mod request_flow {
         responder: fn(&Seen) -> crate::mock::http::Reply,
         details: Option<(Arc<FakeTitles>, Arc<dyn TitleDetails>)>,
     ) -> R {
+        setup_full(profile_json, responder, details, false).await
+    }
+
+    /// A setup whose users see only `lz` and `lm` (administrators see all).
+    async fn setup_zoo() -> R {
+        setup_full(profile_json(), responder, None, true).await
+    }
+
+    async fn setup_full(
+        profile_json: serde_json::Value,
+        responder: fn(&Seen) -> crate::mock::http::Reply,
+        details: Option<(Arc<FakeTitles>, Arc<dyn TitleDetails>)>,
+        zoo: bool,
+    ) -> R {
+        let films = tempfile::tempdir().unwrap();
         let fake = FakeHttp::start(responder).await;
         let db = dbtest::open_test_db().await;
         let quality = QualityStore::new(db.db().clone());
@@ -1466,7 +1586,9 @@ mod request_flow {
         let mut requests = Requests::new(
             RequestStore::new(db.db().clone()),
             Arc::clone(&titles) as Arc<dyn Titles>,
-            Arc::new(Libs),
+            Arc::new(Libs {
+                films: films.path().to_str().unwrap().into(),
+            }),
             quality.clone(),
             Searcher::new(
                 clients.clone(),
@@ -1478,12 +1600,16 @@ mod request_flow {
         if let Some(details) = details {
             requests = requests.with_title_details(details);
         }
+        if zoo {
+            requests = requests.with_access(Arc::new(ZooAccess));
+        }
         R {
             requests: Arc::new(requests),
             titles,
             grabs,
             blocklist: Blocklist::new(db.db().clone()),
             fake,
+            films,
             _db: db,
         }
     }
@@ -1495,6 +1621,7 @@ mod request_flow {
             profile_id: None,
             season: None,
             episodes: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -1738,6 +1865,7 @@ mod request_flow {
             profile_id: None,
             season: Some(1),
             episodes: vec![2],
+            ..Default::default()
         };
         r.requests.create(&ADMIN, show).await.unwrap();
         assert_eq!(details.asked(), ["t_hit_show"]);
@@ -1832,10 +1960,14 @@ mod request_flow {
             profile_id: None,
             season: None,
             episodes: vec![],
+            ..Default::default()
         };
+        // A show with no season and no known seasons cannot pick them.
+        let mut unknown_seasons = show.clone();
+        unknown_seasons.metadata_id = "t_hit_show".into();
         assert!(matches!(
-            r.requests.create(&ADMIN, show.clone()).await,
-            Err(RequestError::Mismatch(_))
+            r.requests.create(&ADMIN, unknown_seasons).await,
+            Err(RequestError::Invalid("seasons", _))
         ));
         let mut episode = show.clone();
         episode.metadata_id = "t_episode".into();
@@ -1964,6 +2096,466 @@ mod request_flow {
         let req = r.requests.search_now(&req.id).await.unwrap();
         assert_eq!(req.state, state::GRABBED, "{:?}", req.reason);
     }
+
+    // --- T8: request options -------------------------------------------------
+
+    fn quick(metadata_id: &str) -> NewRequest {
+        NewRequest {
+            metadata_id: metadata_id.into(),
+            ..Default::default()
+        }
+    }
+
+    fn with_options(mut new: NewRequest, options: TitleOptions) -> NewRequest {
+        new.options = options;
+        new
+    }
+
+    /// Adds a SABnzbd client on the fake with `priority` and `tags`.
+    async fn add_client(r: &R, id: &str, priority: u8, tags: &[&str]) {
+        IndexerStore::new(r._db.db().clone())
+            .create_client(
+                id,
+                &ClientSettings {
+                    name: format!("SAB {id}"),
+                    kind: "sabnzbd".into(),
+                    host: "127.0.0.1".into(),
+                    port: r.fake.port,
+                    use_tls: false,
+                    url_base: String::new(),
+                    username: String::new(),
+                    category: "kownip".into(),
+                    priority,
+                    enabled: true,
+                    remove_completed: true,
+                    remove_failed: true,
+                    watch_folder: String::new(),
+                    completed_folder: String::new(),
+                    on_demand: false,
+                    seed_ratio: None,
+                    seed_minutes: None,
+                    connections: None,
+                    tags: tags.iter().map(|t| t.to_string()).collect(),
+                },
+                &Secret::new("k"),
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn options_for_an_administrator_list_every_choice_with_the_defaults() {
+        let r = setup_zoo().await;
+        add_client(&r, "c2", 5, &["anime"]).await;
+        let o = r.requests.options(&ADMIN, true, "t_show").await.unwrap();
+        assert!(o.advanced);
+        assert_eq!(o.kind, "series");
+        let libraries: Vec<(&str, bool)> = o
+            .libraries
+            .iter()
+            .map(|l| (l.id.as_str(), l.default))
+            .collect();
+        assert_eq!(
+            libraries,
+            [("ls", true), ("lz", false)],
+            "show libraries by name"
+        );
+        assert_eq!(o.libraries[0].profile_id.as_deref(), Some("p1"));
+        let profiles: Vec<(&str, &str, bool)> = o
+            .profiles
+            .iter()
+            .map(|p| (p.id.as_str(), p.name.as_str(), p.default))
+            .collect();
+        assert_eq!(profiles.len(), 1);
+        assert_eq!((profiles[0].0, profiles[0].2), ("p1", true));
+        // c2 is tagged `anime`; the untagged show may not use it.
+        let clients: Vec<(&str, &str, bool)> = o
+            .clients
+            .iter()
+            .map(|c| (c.id.as_str(), c.protocol.as_str(), c.default))
+            .collect();
+        assert_eq!(clients, [("c1", "usenet", true)]);
+        assert_eq!(o.tags, ["anime"]);
+        let seasons: Vec<(u32, u32)> = o
+            .seasons
+            .iter()
+            .map(|s| (s.number, s.episode_count))
+            .collect();
+        assert_eq!(seasons, [(0, 2), (1, 7), (2, 13)]);
+        let d = &o.defaults;
+        assert_eq!(d.library_id.as_deref(), Some("ls"));
+        assert_eq!(d.profile_id.as_deref(), Some("p1"));
+        assert_eq!(d.client_id, None);
+        assert!(d.search);
+        assert_eq!(d.monitor.as_deref(), Some("all"));
+        assert_eq!(d.monitor_new_seasons.as_deref(), Some("all"));
+        assert_eq!(d.series_type.as_deref(), Some("standard"));
+        assert_eq!(d.minimum_availability, None);
+        assert_eq!(d.seasons, [1, 2], "every season but the specials");
+
+        let o = r.requests.options(&ADMIN, true, "t_movie").await.unwrap();
+        assert_eq!(o.kind, "movie");
+        assert_eq!(o.libraries.len(), 1);
+        assert_eq!(o.libraries[0].id, "lm");
+        assert!(o.seasons.is_empty() && o.defaults.seasons.is_empty());
+        assert_eq!(o.defaults.minimum_availability.as_deref(), Some("released"));
+        assert_eq!(o.defaults.monitor, None);
+    }
+
+    #[tokio::test]
+    async fn options_for_a_basic_user_list_only_libraries_and_seasons() {
+        let r = setup_zoo().await;
+        let o = r
+            .requests
+            .options(&user("u1"), false, "t_show")
+            .await
+            .unwrap();
+        assert!(!o.advanced);
+        let libraries: Vec<(&str, bool)> = o
+            .libraries
+            .iter()
+            .map(|l| (l.id.as_str(), l.default))
+            .collect();
+        assert_eq!(
+            libraries,
+            [("lz", true)],
+            "only the libraries the user sees"
+        );
+        assert!(o.profiles.is_empty() && o.clients.is_empty() && o.tags.is_empty());
+        assert_eq!(o.seasons.len(), 3);
+        assert_eq!(o.defaults.library_id.as_deref(), Some("lz"));
+        assert_eq!(o.defaults.seasons, [1, 2]);
+        assert_eq!(
+            r.requests
+                .options(&user("u1"), false, "nope")
+                .await
+                .unwrap_err(),
+            RequestError::NoTitle
+        );
+    }
+
+    #[tokio::test]
+    async fn a_request_with_only_the_title_takes_every_default() {
+        let r = setup_zoo().await;
+        let film = r.requests.create(&ADMIN, quick("t_movie")).await.unwrap();
+        assert_eq!(film.library_id, "lm");
+        assert_eq!(film.profile_id, "p1");
+        assert_eq!(film.options, TitleOptions::default());
+        assert_eq!(
+            film.state,
+            state::GRABBED,
+            "searched at once: {:?}",
+            film.reason
+        );
+        let grab = r
+            .grabs
+            .get(film.grab_id.as_deref().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(grab.client_id.as_deref(), Some("c1"));
+
+        let shows = r
+            .requests
+            .create_all(&ADMIN, quick("t_show"))
+            .await
+            .unwrap();
+        let got: Vec<(Option<u32>, &str)> = shows
+            .iter()
+            .map(|s| (s.season, s.library_id.as_str()))
+            .collect();
+        assert_eq!(got, [(Some(1), "ls"), (Some(2), "ls")]);
+        assert!(shows.iter().all(|s| s.episodes.is_empty()));
+
+        // A user's quick request goes into the library they see.
+        let mine = r
+            .requests
+            .create_all(&user("u1"), quick("t_show"))
+            .await
+            .unwrap();
+        assert!(mine.iter().all(|s| s.library_id == "lz"));
+        let mut elsewhere = quick("t_show");
+        elsewhere.library_id = "ls".into();
+        assert_eq!(
+            r.requests.create(&user("u1"), elsewhere).await.unwrap_err(),
+            RequestError::NoLibrary
+        );
+    }
+
+    #[tokio::test]
+    async fn several_seasons_make_one_request_each() {
+        let r = setup(profile_json()).await;
+        let mut new = quick("t_show");
+        new.seasons = vec![2, 1, 2];
+        let got = r.requests.create_all(&ADMIN, new).await.unwrap();
+        let seasons: Vec<Option<u32>> = got.iter().map(|s| s.season).collect();
+        assert_eq!(seasons, [Some(1), Some(2)]);
+
+        let mut both = quick("t_show");
+        both.season = Some(1);
+        both.seasons = vec![2];
+        assert!(matches!(
+            r.requests.create(&ADMIN, both).await,
+            Err(RequestError::Invalid("seasons", _))
+        ));
+    }
+
+    #[tokio::test]
+    async fn fields_that_do_not_fit_the_kind_are_refused() {
+        let r = setup(profile_json()).await;
+        for (field, options) in [
+            (
+                "monitor",
+                TitleOptions {
+                    monitor: Some("all".into()),
+                    ..Default::default()
+                },
+            ),
+            (
+                "series_type",
+                TitleOptions {
+                    series_type: Some("anime".into()),
+                    ..Default::default()
+                },
+            ),
+            (
+                "monitor_new_seasons",
+                TitleOptions {
+                    monitor_new_seasons: Some("none".into()),
+                    ..Default::default()
+                },
+            ),
+        ] {
+            let err = r
+                .requests
+                .create(&ADMIN, with_options(quick("t_movie"), options))
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(err, RequestError::Invalid(f, _) if f == field),
+                "{field}: {err:?}"
+            );
+        }
+        let err = r
+            .requests
+            .create(
+                &ADMIN,
+                with_options(
+                    quick("t_show"),
+                    TitleOptions {
+                        minimum_availability: Some("released".into()),
+                        ..Default::default()
+                    },
+                ),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, RequestError::Invalid("minimum_availability", _)),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn search_false_runs_no_search() {
+        let r = setup(profile_json()).await;
+        let req = r
+            .requests
+            .create(
+                &ADMIN,
+                with_options(
+                    film(),
+                    TitleOptions {
+                        search: false,
+                        ..Default::default()
+                    },
+                ),
+            )
+            .await
+            .unwrap();
+        assert_eq!(req.state, state::WANTED);
+        assert!(req.searched_at.is_none());
+        assert!(!req.options.search);
+        assert!(r.searches().is_empty(), "no search at creation");
+        // The periodic search leaves it until its retry interval passed.
+        r.requests.sweep_once().await;
+        assert!(r.searches().is_empty(), "no search on the next sweep");
+
+        // A user's request with search off is not searched at approval.
+        r.requests.set_approval(true);
+        let pending = r
+            .requests
+            .create(
+                &user("u1"),
+                with_options(
+                    film(),
+                    TitleOptions {
+                        search: false,
+                        ..Default::default()
+                    },
+                ),
+            )
+            .await
+            .unwrap();
+        assert_eq!(pending.state, state::PENDING);
+        let approved = r.requests.approve(&ADMIN, &pending.id).await.unwrap();
+        assert_eq!(approved.state, state::WANTED);
+        assert!(r.searches().is_empty(), "no search at approval");
+    }
+
+    #[tokio::test]
+    async fn the_grab_uses_the_pinned_client() {
+        let r = setup(profile_json()).await;
+        // c2 ranks below c1: only the pin makes the grab use it.
+        add_client(&r, "c2", 9, &[]).await;
+        let req = r
+            .requests
+            .create(
+                &ADMIN,
+                with_options(
+                    film(),
+                    TitleOptions {
+                        client_id: Some("c2".into()),
+                        ..Default::default()
+                    },
+                ),
+            )
+            .await
+            .unwrap();
+        assert_eq!(req.state, state::GRABBED, "{:?}", req.reason);
+        let grab = r
+            .grabs
+            .get(req.grab_id.as_deref().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(grab.client_id.as_deref(), Some("c2"));
+        assert_eq!(grab.target.as_ref().unwrap()["client_id"], "c2");
+    }
+
+    #[tokio::test]
+    async fn a_pin_the_tag_rule_refuses_is_refused_when_requested() {
+        let r = setup(profile_json()).await;
+        add_client(&r, "c3", 9, &["anime"]).await;
+        let pin = |tags: Vec<String>, client: &str| TitleOptions {
+            client_id: Some(client.into()),
+            tags,
+            ..Default::default()
+        };
+        // The untagged film may not use the `anime` client.
+        let err = r
+            .requests
+            .create(&ADMIN, with_options(film(), pin(Vec::new(), "c3")))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, RequestError::Invalid("client_id", _)),
+            "{err:?}"
+        );
+        let err = r
+            .requests
+            .create(&ADMIN, with_options(film(), pin(Vec::new(), "nope")))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, RequestError::Invalid("client_id", _)),
+            "{err:?}"
+        );
+        assert!(r.requests.store().list(None).await.unwrap().is_empty());
+
+        // The request's own tag lets it, and the grab goes there.
+        let req = r
+            .requests
+            .create(
+                &ADMIN,
+                with_options(film(), pin(vec!["anime".into()], "c3")),
+            )
+            .await
+            .unwrap();
+        assert_eq!(req.state, state::GRABBED, "{:?}", req.reason);
+        let grab = r
+            .grabs
+            .get(req.grab_id.as_deref().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(grab.client_id.as_deref(), Some("c3"));
+        assert_eq!(
+            grab.target.as_ref().unwrap()["tags"],
+            serde_json::json!(["anime"])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_folder_the_library_holds_is_taken() {
+        let r = setup(profile_json()).await;
+        let root = r.films.path();
+        std::fs::create_dir_all(root.join("Taken")).unwrap();
+        std::fs::write(root.join("Taken/old.mkv"), b"x").unwrap();
+        std::fs::write(root.join("A file"), b"x").unwrap();
+        std::fs::create_dir_all(root.join("Empty")).unwrap();
+        let folder = |name: &str| TitleOptions {
+            folder: Some(name.into()),
+            search: false,
+            ..Default::default()
+        };
+        for taken in ["Taken", "A file"] {
+            assert_eq!(
+                r.requests
+                    .create(&ADMIN, with_options(film(), folder(taken)))
+                    .await
+                    .unwrap_err(),
+                RequestError::FolderTaken(taken.into()),
+                "{taken}"
+            );
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("Empty"), root.join("Link")).unwrap();
+            assert_eq!(
+                r.requests
+                    .create(&ADMIN, with_options(film(), folder("Link")))
+                    .await
+                    .unwrap_err(),
+                RequestError::FolderTaken("Link".into()),
+            );
+        }
+        for free in ["Empty", "New Name"] {
+            let req = r
+                .requests
+                .create(&ADMIN, with_options(film(), folder(free)))
+                .await
+                .unwrap();
+            assert_eq!(req.options.folder.as_deref(), Some(free));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_grab_target_carries_the_folder() {
+        let r = setup(profile_json()).await;
+        let req = r
+            .requests
+            .create(
+                &ADMIN,
+                with_options(
+                    film(),
+                    TitleOptions {
+                        folder: Some("My Film".into()),
+                        ..Default::default()
+                    },
+                ),
+            )
+            .await
+            .unwrap();
+        let grab = r
+            .grabs
+            .get(req.grab_id.as_deref().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(grab.target.as_ref().unwrap()["folder"], "My Film");
+    }
 }
 
 // --- on-demand imports -----------------------------------------------------
@@ -2030,6 +2622,9 @@ mod on_demand {
             year: Some(2021),
             imdb_id: None,
             tmdb_id: None,
+            folder: None,
+            tags: Vec::new(),
+            client_id: None,
         };
         let imported = importer
             .import(
@@ -2171,6 +2766,7 @@ mod request_settings {
             profile_id: None,
             season: None,
             episodes: vec![],
+            ..Default::default()
         };
         let first = requests.create(&user, new()).await.unwrap();
         assert_eq!(first.state, state::PENDING);

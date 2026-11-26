@@ -802,6 +802,9 @@ impl App {
             crate::acquisition::requests::Requests::from_db(database.clone(), Arc::clone(&store))
                 .with_title_details(
                     Arc::clone(&service) as Arc<dyn crate::acquisition::requests::TitleDetails>
+                )
+                .with_access(
+                    Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>
                 ),
         );
         requests.set_approval(!cfg.acquisition_approval_off);

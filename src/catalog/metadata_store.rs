@@ -1075,6 +1075,48 @@ impl Store {
         Ok(out)
     }
 
+    /// The seasons of the guide stored under the series titles_metadata row
+    /// `metadata_id` (by a refresh or [`crate::metadata::Service::fetch_title_guide`]),
+    /// in number order, each as (number, name, episode count, air date).
+    /// Empty when no guide is stored.
+    pub async fn title_guide_seasons(
+        &self,
+        metadata_id: &str,
+    ) -> Result<Vec<(i64, String, i64, String)>> {
+        let rows = self
+            .db
+            .query(&self.q(
+                "SELECT kind, season_number, title, date FROM titles_metadata \
+                 WHERE parent_id = ? AND provider LIKE '%:guide' AND kind IN (?, ?) \
+                 ORDER BY season_number, episode_number",
+            ))
+            .bind(metadata_id.to_string())
+            .bind(TITLE_SEASON)
+            .bind(TITLE_EPISODE)
+            .fetch_all(&self.db)
+            .await?;
+        let mut out: Vec<(i64, String, i64, String)> = Vec::new();
+        for row in &rows {
+            let kind: String = row.get("kind")?;
+            let number = row.get::<Option<i64>>("season_number")?.unwrap_or(0);
+            let at = match out.iter().position(|s| s.0 == number) {
+                Some(i) => i,
+                None => {
+                    out.push((number, String::new(), 0, String::new()));
+                    out.len() - 1
+                }
+            };
+            if kind == TITLE_SEASON {
+                out[at].1 = row.get::<Option<String>>("title")?.unwrap_or_default();
+                out[at].3 = row.get::<Option<String>>("date")?.unwrap_or_default();
+            } else {
+                out[at].2 += 1;
+            }
+        }
+        out.sort_by_key(|s| s.0);
+        Ok(out)
+    }
+
     /// The `titles_metadata` row of a guide episode, when the series has one.
     pub async fn guide_episode_id(
         &self,
