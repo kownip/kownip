@@ -194,6 +194,16 @@ fn an_error_document_is_an_indexer_error() {
     assert!(err.is_auth());
     let err = parse_caps(r#"<error code="300" description="Missing parameter"/>"#).unwrap_err();
     assert!(!err.is_auth());
+    for code in [101, 102] {
+        let err = parse_results(&format!(r#"<error code="{code}" description="x"/>"#)).unwrap_err();
+        assert!(err.is_auth(), "code {code}");
+    }
+    let err = parse_results(r#"<error code="109" description="Invalid User Agent"/>"#).unwrap_err();
+    assert!(!err.is_auth());
+    assert_eq!(
+        FetchError::from(err).to_string(),
+        "indexer: error 109: Invalid User Agent"
+    );
 }
 
 #[test]
@@ -363,4 +373,27 @@ fn url_details() {
             "{bad}"
         );
     }
+}
+
+#[tokio::test]
+async fn indexer_calls_send_the_kownip_user_agent() {
+    let server = crate::mock::http::FakeHttp::start(|_| {
+        crate::mock::http::ok(r#"<error code="109" description="Invalid User Agent"/>"#)
+    })
+    .await;
+    let feed = Feed {
+        base_url: server.url(),
+        ..feed()
+    };
+    let err = fetch_caps(&client::http_client(), &feed).await.unwrap_err();
+    assert_eq!(err.to_string(), "indexer: error 109: Invalid User Agent");
+    let seen = server.seen();
+    assert_eq!(
+        seen[0]
+            .headers
+            .get("user-agent")
+            .and_then(|v| v.to_str().ok()),
+        Some(crate::USER_AGENT)
+    );
+    assert!(crate::USER_AGENT.starts_with("kownip/"));
 }
