@@ -45,7 +45,7 @@ pub fn parse_all_with_metadata(
 mod window_stream;
 pub use window_stream::WindowReader;
 mod demuxer;
-pub use demuxer::{Demuxer, MemoryReader, MkvBaseMetadata};
+pub use demuxer::{CueIndex, CueWindow, Demuxer, MemoryReader, MkvBaseMetadata};
 pub use reader::MetadataReader;
 mod extras;
 #[cfg(test)]

@@ -183,7 +183,7 @@ impl Engine {
             src_height: video.media_info.video.as_ref().unwrap().height as i64,
             segment_ms: seg_ms,
             duration_ms: total_ms,
-            source_start_ms: super::presentation_origin_millis(&asset.tracks),
+            source_start_ms: super::asset_presentation_origin_millis(asset),
             source_cut: asset.tracks.iter().any(|t| t.edit_cut),
             fmp4: container == crate::hls::ContainerFormat::Fmp4,
             hdr,
@@ -267,7 +267,7 @@ impl Engine {
             burn_pos: -1,
             segment_ms: seg_ms,
             duration_ms: total_ms,
-            source_start_ms: super::presentation_origin_millis(&asset.tracks),
+            source_start_ms: super::asset_presentation_origin_millis(asset),
             source_cut: asset.tracks.iter().any(|t| t.edit_cut),
             fmp4: true,
             ..Default::default()

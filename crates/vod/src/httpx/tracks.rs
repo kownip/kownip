@@ -8,6 +8,18 @@ pub fn rescale_track(track: &mut media::Track, new_timescale: u32, pts_delay: u3
     let mut scaled_dts = media::rescale_time(dts, cur, new_timescale);
     let clip_start = scaled_dts;
     track.first_frame_time_offset = scaled_dts;
+    // A frameless skeleton (a Cues load, `cues.rs`) keeps its declared length.
+    let skeleton = track.frames.is_empty()
+        && matches!(
+            track.media_info.media_type,
+            media::MediaType::Video | media::MediaType::Audio
+        );
+    let declared = media::rescale_time(
+        dts.wrapping_add(track.total_frames_duration),
+        cur,
+        new_timescale,
+    )
+    .wrapping_sub(clip_start);
     track.total_frames_duration = 0;
     for frame in &mut track.frames {
         let pts = dts.wrapping_add(frame.pts_delay as u64);
@@ -20,7 +32,11 @@ pub fn rescale_track(track: &mut media::Track, new_timescale: u32, pts_delay: u3
         frame.duration = next.wrapping_sub(scaled_dts) as u32;
         scaled_dts = next;
     }
-    track.total_frames_duration = scaled_dts.wrapping_sub(clip_start);
+    track.total_frames_duration = if skeleton {
+        declared
+    } else {
+        scaled_dts.wrapping_sub(clip_start)
+    };
     let info = &mut track.media_info;
     info.duration = media::rescale_time(info.duration, cur, new_timescale);
     info.full_duration = media::rescale_time(info.full_duration, cur, new_timescale);

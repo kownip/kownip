@@ -554,6 +554,7 @@ impl Reader<'_> {
                 tracks: Some(present),
                 tracks_detail,
             },
+            mkv_lazy: None,
         })
     }
 }
@@ -662,6 +663,7 @@ mod tests {
             subtitle: None,
             subtitle_docs: HashMap::new(),
             index_presence: Default::default(),
+            mkv_lazy: None,
         };
         let good = encode_index(&asset).unwrap();
         assert_eq!(decode_index(&good).unwrap().id, "a");

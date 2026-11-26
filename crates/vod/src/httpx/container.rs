@@ -17,6 +17,8 @@ pub struct ContainerTracks {
     pub tracks: media::TrackArray,
     pub duration_millis: u64,
     pub subtitle_docs: std::collections::HashMap<usize, crate::subtitles::Doc>,
+    /// Set when the file loaded through its Cues (`cues.rs`).
+    pub mkv_lazy: Option<std::sync::Arc<super::MkvLazy>>,
 }
 
 /// Parsed file content before it is placed in the engine cache.
@@ -39,6 +41,7 @@ pub fn load_file(
     id: &Id,
     max_metadata_size: u64,
     ignore_edit_list: bool,
+    mkv_cues_min_size: u64,
 ) -> Result<LoadedFile> {
     let head = counters.read_head(file, id)?;
     if let Some(container) = load_container_tracks(
@@ -49,6 +52,7 @@ pub fn load_file(
         &head,
         max_metadata_size,
         ignore_edit_list,
+        mkv_cues_min_size,
     )? {
         return Ok(LoadedFile::Container(Box::new(container)));
     }
@@ -112,6 +116,7 @@ pub fn load_container_tracks(
     head: &[u8],
     max_metadata_size: u64,
     ignore_edit_list: bool,
+    mkv_cues_min_size: u64,
 ) -> Result<Option<ContainerTracks>> {
     let Some((format, mut reader)) = identify_container(head, max_metadata_size)? else {
         return Ok(None);
@@ -141,6 +146,32 @@ pub fn load_container_tracks(
     let base = demuxer
         .parse_metadata(&params, &parts)
         .map_err(map_demuxer_error)?;
+    if is_mkv && file.size().max(0) as u64 >= mkv_cues_min_size {
+        if let Some(cues) = mkv.cue_index(base.as_ref()) {
+            let meta = base.tracks();
+            let mut array = media::TrackArray {
+                total_track_count: meta.len() as u32,
+                ..Default::default()
+            };
+            for t in &meta {
+                array.track_count[t.media_info.media_type.0 as usize] += 1;
+            }
+            array.tracks = meta;
+            let (tracks, lazy) =
+                super::load_lazy(counters, logger, file, base, cues, array, ignore_edit_list)?;
+            let duration_millis = asset_total_duration(&tracks.tracks);
+            return Ok(Some(ContainerTracks {
+                format,
+                doc_type,
+                moov: Vec::new(),
+                has_stss: false,
+                tracks,
+                duration_millis,
+                subtitle_docs: Default::default(),
+                mkv_lazy: Some(std::sync::Arc::new(lazy)),
+            }));
+        }
+    }
     let (mut tracks, req, status) = demuxer.read_frames(
         &params,
         base.as_ref(),
@@ -212,6 +243,7 @@ pub fn load_container_tracks(
         tracks,
         duration_millis,
         subtitle_docs,
+        mkv_lazy: None,
     }))
 }
 

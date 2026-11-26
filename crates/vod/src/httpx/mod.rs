@@ -15,6 +15,8 @@ pub use reads::*;
 
 mod container;
 pub use container::*;
+mod cues;
+pub use cues::*;
 
 mod samples;
 pub use samples::*;
@@ -78,3 +80,6 @@ mod index_tests;
 
 #[cfg(test)]
 mod race_tests;
+
+#[cfg(test)]
+mod cues_tests;

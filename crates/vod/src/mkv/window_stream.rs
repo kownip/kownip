@@ -103,11 +103,28 @@ pub(super) fn parse_frame_window_stream(
     size: u64,
     chunk: u64,
 ) -> Result<(), Error> {
+    parse_frame_window_stream_with(md, reader, offset, size, chunk, None, false).map(|_| ())
+}
+
+/// The streamed window parse with the cue-window options of [`FrameParser`]
+/// (`pinned_min`, `raw`). Returns the per-track minimum presentation delays
+/// the window used.
+pub(super) fn parse_frame_window_stream_with(
+    md: &mut BaseMetadata,
+    reader: &mut dyn WindowReader,
+    offset: u64,
+    size: u64,
+    chunk: u64,
+    pinned_min: Option<Vec<i64>>,
+    raw: bool,
+) -> Result<Vec<i64>, Error> {
     if size == 0 {
         return Err(bad("mkv_read_frames: empty frame data"));
     }
     let mut parser = FrameParser::new(md);
     parser.buf_base = offset;
+    parser.pinned_min = pinned_min;
+    parser.raw = raw;
     let mut stream = WindowStream::new(reader, offset, size, chunk);
     let mut pos = stream.start;
     while pos < stream.end {
@@ -124,8 +141,9 @@ pub(super) fn parse_frame_window_stream(
         pos = payload + size;
     }
     parser.finish_tracks(&md.default_durs);
+    let mins = parser.min_pts_delays();
     parser.apply_to(md);
-    Ok(())
+    Ok(mins)
 }
 fn parse_cluster_stream(
     parser: &mut FrameParser,

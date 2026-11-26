@@ -493,6 +493,13 @@ pub(super) struct FrameParser {
     pub end_time: u64,
     pub max_frames: u32,
     pub cluster_tcs: Vec<u64>,
+    /// Cue-window mode (see `Demuxer::read_cue_window`): per-track minimum
+    /// presentation delays fixed for the whole file, used instead of the
+    /// window's own so a window's `pts_delay`s match the full parse.
+    pub pinned_min: Option<Vec<i64>>,
+    /// Cue-window mode: `apply_to` leaves the raw cluster timeline (no
+    /// `shift_tracks`); the caller applies the file's fixed offsets.
+    pub raw: bool,
 }
 fn frame_bad(s: &str) -> Error {
     Error::wrap(format!("{s}: {}", *ERR_BAD_DATA), &ERR_BAD_DATA)
@@ -733,6 +740,8 @@ impl FrameParser {
             end_time: md.end_time,
             max_frames: md.max_frame_count,
             cluster_tcs: vec![],
+            pinned_min: None,
+            raw: false,
         }
     }
     pub(super) fn parse_block_group(
@@ -826,6 +835,12 @@ impl FrameParser {
                 update_frame_timestamps(tc);
             }
             retime_presentations(tc);
+            if let Some(pinned) = &self.pinned_min {
+                // Never above the window's own minimum: a delay below the
+                // subtracted value would wrap.
+                let fixed = pinned.get(i).copied().unwrap_or(0);
+                tc.min_pts_delay = tc.min_pts_delay.min(fixed);
+            }
             if tc.min_pts_delay != 0 {
                 for frame in &mut tc.frames {
                     frame.pts_delay =
@@ -882,6 +897,13 @@ impl FrameParser {
         self.finish_tracks(default_durs);
         Ok(())
     }
+    /// Per-track minimum presentation delay the window used (0 for subtitles).
+    pub fn min_pts_delays(&self) -> Vec<i64> {
+        self.contexts
+            .iter()
+            .map(|tc| if tc.subtitle { 0 } else { tc.min_pts_delay })
+            .collect()
+    }
     pub fn apply_to(self, md: &mut BaseMetadata) {
         for (i, tc) in self.contexts.iter().enumerate() {
             let t = &mut md.tracks[i];
@@ -899,6 +921,9 @@ impl FrameParser {
                 t.total_frames_duration = tc.total_duration;
                 t.first_frame_time_offset = tc.first_timecode;
             }
+        }
+        if self.raw {
+            return;
         }
         // The demuxer raised every presentation time by the largest negative
         // delay; the timestamps move back by it (see `media::shift_tracks`).

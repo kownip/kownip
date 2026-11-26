@@ -172,6 +172,135 @@ impl Demuxer {
     }
 }
 
+/// What a Cues-driven load needs from the Matroska metadata alone: the Info
+/// duration and the cue points, with no cluster read.
+#[derive(Clone, Debug, Default)]
+pub struct CueIndex {
+    /// Ticks per second of every track's timeline.
+    pub timescale: u32,
+    /// The Info duration, in `timescale` ticks.
+    pub duration: u64,
+    /// The Segment payload size (the clusters plus the metadata sections).
+    pub segment_size: u64,
+    /// Cue times of the first video track (or of every track when no video
+    /// track has cues), sorted and deduplicated, in `timescale` ticks.
+    pub key_times: Vec<u64>,
+    /// Every cue time, sorted and deduplicated.
+    pub times: Vec<u64>,
+}
+
+/// One planned and parsed cue window (see [`Demuxer::read_cue_window`]).
+#[derive(Clone, Debug, Default)]
+pub struct CueWindow {
+    /// Every track of the file, in metadata order; only frames inside the
+    /// window are present.
+    pub tracks: Vec<media::Track>,
+    /// The minimum presentation delay each track's window used.
+    pub min_pts_delays: Vec<i64>,
+    /// The byte range read.
+    pub offset: u64,
+    pub size: u64,
+}
+
+impl Demuxer {
+    /// The cue points and duration of a parsed metadata set. `None` when the
+    /// file has no Cues, its duration is unknown, or its Segment size is
+    /// unknown: such a file can only be served from a whole-file scan.
+    pub fn cue_index(&self, base: &dyn media::BaseMetadata) -> Option<CueIndex> {
+        let base = base.as_any().downcast_ref::<MkvBaseMetadata>()?;
+        let md = base.inner.lock().unwrap();
+        if md.cues.is_empty() || md.duration_unknown || md.layout.segment_size == 0 {
+            return None;
+        }
+        let video = md
+            .tracks
+            .iter()
+            .filter(|t| t.media_info.media_type == media::MediaType::Video)
+            .map(|t| t.media_info.track_id as u64)
+            .find(|id| md.cues.iter().any(|c| c.track == *id));
+        let mut times: Vec<u64> = md.cues.iter().map(|c| c.time).collect();
+        times.sort_unstable();
+        times.dedup();
+        let key_times = match video {
+            Some(id) => {
+                let mut v: Vec<u64> = md
+                    .cues
+                    .iter()
+                    .filter(|c| c.track == id)
+                    .map(|c| c.time)
+                    .collect();
+                v.sort_unstable();
+                v.dedup();
+                v
+            }
+            None => times.clone(),
+        };
+        Some(CueIndex {
+            timescale: md.timescale,
+            duration: md.duration,
+            segment_size: md.layout.segment_size,
+            key_times,
+            times,
+        })
+    }
+
+    /// Plan a frame window for `[start, end)` (source ticks) through the Cues,
+    /// as nginx-vod-module's `mkv_get_read_frames_request` does, and parse
+    /// only those clusters. The window starts at the first cue at or after
+    /// `start` and stops at the first key frame of the first track at or
+    /// after the first cue at or after `end`.
+    ///
+    /// `pinned_min` replaces each track's window-local minimum presentation
+    /// delay (when it is not lower); `raw` leaves the cluster timeline
+    /// unshifted. With neither, the window is parsed exactly as the
+    /// whole-file path parses its (single) window. `base` is not modified.
+    pub fn read_cue_window(
+        &self,
+        base: &dyn media::BaseMetadata,
+        r: &mut dyn window_stream::WindowReader,
+        start: u64,
+        end: u64,
+        file_size: u64,
+        pinned_min: Option<Vec<i64>>,
+        raw: bool,
+    ) -> Result<CueWindow, Error> {
+        let base = base
+            .as_any()
+            .downcast_ref::<MkvBaseMetadata>()
+            .ok_or_else(|| err_bad("mkv_read_frames: bad base metadata", &ERR_BAD_DATA))?;
+        let mut md = base.inner.lock().unwrap().clone();
+        md.frame_window = Vec::new();
+        for t in &mut md.tracks {
+            t.frames.clear();
+            t.subtitle_blocks.clear();
+        }
+        md.max_frame_count = 1 << 20;
+        md.parse_frames = true;
+        let req = frames::get_read_frames_request(&md, start, end)?;
+        if !req.has_frames || req.offset >= file_size {
+            return Ok(CueWindow {
+                tracks: md.tracks,
+                min_pts_delays: Vec::new(),
+                offset: req.offset,
+                size: 0,
+            });
+        }
+        let size = req.size.min(file_size - req.offset);
+        md.start_time = req.start_time;
+        md.end_time = req.end_time;
+        md.read_offset = req.offset;
+        let mins = window_stream::parse_frame_window_stream_with(
+            &mut md, r, req.offset, size, 0, pinned_min, raw,
+        )?;
+        Ok(CueWindow {
+            tracks: md.tracks,
+            min_pts_delays: mins,
+            offset: req.offset,
+            size,
+        })
+    }
+}
+
 pub struct MemoryReader<'a> {
     buf: &'a [u8],
     base: u64,
