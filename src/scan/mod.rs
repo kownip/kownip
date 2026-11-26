@@ -63,6 +63,8 @@ pub struct Scanner {
     /// The Lounge Rooms, told when a scan removes files. Set once, after the
     /// rooms exist (they probe through this scanner).
     lounges: std::sync::OnceLock<crate::lounge::registry::Registry>,
+    /// The probes running now, one per file version; a second caller joins.
+    flights: Arc<probe::Flights>,
 }
 
 impl std::fmt::Debug for Scanner {
@@ -81,6 +83,7 @@ impl Scanner {
             now: Arc::new(Timestamp::now),
             after_dir: None,
             lounges: std::sync::OnceLock::new(),
+            flights: Arc::default(),
         }
     }
 

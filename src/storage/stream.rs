@@ -105,12 +105,45 @@ pub fn opener() -> Option<Arc<dyn Opener>> {
     OPENER.get().cloned()
 }
 
+thread_local! {
+    /// The cancellation of the engine call running on this thread, if any.
+    static READ_CANCEL: std::cell::RefCell<Option<tokio_util::sync::CancellationToken>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` (a blocking engine call) with `cancel` as the cancellation of
+/// every on-demand file it opens on this thread. vod opens its source on the
+/// calling thread, and its own context does not reach the source (vod opens
+/// detached), so this is how a cancelled probe stops a download mid-read.
+pub fn with_read_cancel<R>(
+    cancel: tokio_util::sync::CancellationToken,
+    f: impl FnOnce() -> R,
+) -> R {
+    struct Restore(Option<tokio_util::sync::CancellationToken>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            READ_CANCEL.with(|slot| *slot.borrow_mut() = previous);
+        }
+    }
+    let previous = READ_CANCEL.with(|slot| slot.borrow_mut().replace(cancel));
+    let _restore = Restore(previous);
+    f()
+}
+
+/// The cancellation [`with_read_cancel`] set for this thread.
+pub fn read_cancel() -> Option<tokio_util::sync::CancellationToken> {
+    READ_CANCEL.with(|slot| slot.borrow().clone())
+}
+
 /// A blocking reader over an async stream, for vod's `read_at`.
 pub struct BlockingReader {
     stream: Arc<tokio::sync::Mutex<Pin<Box<dyn Stream>>>>,
     runtime: tokio::runtime::Handle,
     size: u64,
     timeout: Duration,
+    /// Once cancelled, a running read stops and later reads fail at once.
+    cancel: Option<tokio_util::sync::CancellationToken>,
 }
 
 impl BlockingReader {
@@ -125,7 +158,17 @@ impl BlockingReader {
             runtime,
             size,
             timeout: READ_TIMEOUT,
+            cancel: None,
         }
+    }
+
+    /// Stops reading when `cancel` fires.
+    pub fn with_cancel(
+        mut self,
+        cancel: Option<tokio_util::sync::CancellationToken>,
+    ) -> BlockingReader {
+        self.cancel = cancel;
+        self
     }
 
     /// Sets the read timeout.
@@ -145,25 +188,31 @@ impl BlockingReader {
         if offset >= self.size {
             return Ok(0);
         }
+        let cancel = self.cancel.clone().unwrap_or_default();
+        if cancel.is_cancelled() {
+            return Err(read_cancelled());
+        }
         let want = buf.len().min((self.size - offset) as usize);
         let stream = Arc::clone(&self.stream);
         let timeout = self.timeout;
         let (tx, rx) = std::sync::mpsc::channel();
         self.runtime.spawn(async move {
-            let result = tokio::time::timeout(timeout, async move {
+            let read = tokio::time::timeout(timeout, async move {
                 let mut s = stream.lock().await;
                 s.seek(SeekFrom::Start(offset)).await?;
                 let mut out = vec![0u8; want];
                 s.read_exact(&mut out).await?;
                 Ok::<Vec<u8>, std::io::Error>(out)
-            })
-            .await
-            .unwrap_or_else(|_| {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "the download did not deliver the bytes in time",
-                ))
             });
+            let result = tokio::select! {
+                read = read => read.unwrap_or_else(|_| {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "the download did not deliver the bytes in time",
+                    ))
+                }),
+                _ = cancel.cancelled() => Err(read_cancelled()),
+            };
             let _ = tx.send(result);
         });
         let bytes = rx
@@ -174,6 +223,10 @@ impl BlockingReader {
         buf[..bytes.len()].copy_from_slice(&bytes);
         Ok(bytes.len())
     }
+}
+
+fn read_cancelled() -> std::io::Error {
+    std::io::Error::other("the read was cancelled")
 }
 
 #[cfg(test)]
