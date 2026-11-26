@@ -15,6 +15,7 @@ import { UpNextPrompt } from './UpNextPrompt'
 import { clampBox, heightOf, sizeIndex, sizes, type Box } from './mini'
 import { luminance, scrimFor } from './scrim'
 import { attachPlayback } from './engine'
+import { PREPARING_TEXT, PrepareAborted, PrepareTimeout, startWhenPrepared } from './preparing'
 import { mediaFailure, type PlaybackFailure } from './mediaError'
 import { Subtitles } from './subtitles/Subtitles'
 import { ManifestSubtitles } from './subtitles/ManifestSubtitles'
@@ -322,6 +323,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const src = demo ? './demo/sample.webm' : fetched?.url
   const [failed, setFailed] = useState<PlaybackFailure>()
   const [tries, setTries] = useState(0)
+  const [preparing, setPreparing] = useState(false) // moss answered `preparing`: the file's first probe still runs
   const [playing, setPlaying] = useState(false)
   const [waiting, setWaiting] = useState(true)
   const [seeking, setSeeking] = useState(false) // a seek is under way: the picture holds its last frame, with the ring over it, until the new place plays
@@ -448,9 +450,17 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     const was = applied.current
     if (demo || !initialPick || (was && was.quality === quality && was.audio === audioPick && JSON.stringify(was.sent) === JSON.stringify(sent) && (was.wireless === wireless || !wireless))) return
     let live = true
-    requestPlayback(session.id, { quality, subtitle: sent, audio: audioPick })
+    const stop = new AbortController()
+    let told = false
+    const choice = { quality, subtitle: sent, audio: audioPick }
+    startWhenPrepared(() => requestPlayback(session.id, choice), stop.signal, () => {
+      setPreparing(true)
+      if (was && !told) setToast(PREPARING_TEXT) // a stream already plays: the loading screen is not up
+      told = true
+    })
       .then((res) => {
         if (!live) return
+        setPreparing(false)
         const el = video.current
         // A new quality or a burned-in track is a new picture; a text document only swaps subtitles.
         const burnOf = (p: SubtitlePick | undefined) => (p && 'burn' in p ? p.burn : undefined)
@@ -476,7 +486,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         if (restream) { setFailed(undefined); setFetched({ url: `${getConfig().apiBase}${res.url}` }) } // a new stream supersedes the error on the old one
       })
       .catch((err) => {
-        if (!live) return
+        if (!live || err instanceof PrepareAborted) return
+        setPreparing(false)
         if (!was) {
           const code = err instanceof ApiError ? err.code : undefined
           // Moss declined the file as it is: start a converted stream instead, and stop offering Original. If that is declined too, the
@@ -486,8 +497,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
             setQuality('1080p')
             return
           }
-          const message = code === 'probe_failed' ? 'Failed to probe this file. Try again.'
-            : code === 'probe_timeout' ? 'Probing this file is taking too long. Try again in a moment.'
+          const message = err instanceof PrepareTimeout ? err.message
+            : code === 'probe_failed' ? 'Failed to probe this file. Try again.'
             : err instanceof ApiError && code === 'cannot_play' ? err.message
             : "The server didn't start the stream. Check that it is reachable."
           setFailed({ message })
@@ -501,7 +512,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         setToast(was.quality !== quality ? "Couldn't change the quality" : was.audio !== audioPick ? "Couldn't change the audio" : "Couldn't change the subtitles")
 
       })
-    return () => { live = false }
+    return () => { live = false; stop.abort(); setPreparing(false) }
   }, [session.id, tries, demo, quality, sent, audioPick, wireless, initialPick]) // eslint-disable-line react-hooks/exhaustive-deps -- `sub` and `activeSub` only shape `sent`
 
   const save = useCallback(() => {
@@ -787,7 +798,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           {full && (intro || !started) && (
             <div className="pl-load-text">
               <div className="pl-load-name">{session.sub && <span>{session.sub}</span>}<b>{session.title || 'Playing'}</b></div>
-              {!started && <p className="pl-load-note">{src ? 'Buffering…' : 'Starting the stream…'}</p>}
+              {!started && <p className="pl-load-note">{preparing ? PREPARING_TEXT : src ? 'Buffering…' : 'Starting the stream…'}</p>}
               {started && settled && holding && <p className="pl-load-note">Getting in sync with the room…</p>}
             </div>
           )}
