@@ -276,10 +276,23 @@ impl<T: crate::vodengine::Engine> Engine for T {
 pub trait Prober: Send + Sync {
     /// Probes one file.
     async fn probe_now(&self, file_id: &str) -> catalog::Result<VideoFile>;
+
+    /// Keeps the running probe of `file_id` going for at most `max` after
+    /// the caller stops waiting for it. Called while the caller's
+    /// `probe_now` is still waiting, so the probe is never left without a
+    /// waiter.
+    async fn probe_in_background(&self, file_id: &str, max: Duration);
 }
 
 /// How long a start waits for an on-demand probe.
 pub const DEFAULT_PROBE_TIMEOUT: Duration = Duration(30 * 1_000_000_000);
+
+/// How long a probe goes on in the background after a start gave up waiting:
+/// as long as the scan's probe task may run.
+pub const DEFAULT_PROBE_HAND_OFF: Duration = crate::scan::PROBE_TIMEOUT;
+
+/// The `Retry-After` of a `preparing` answer, in seconds.
+const PREPARING_RETRY_AFTER: i64 = 5;
 
 /// Issues one signed URL path segment per playback.
 pub trait Signer: Send + Sync {
@@ -555,6 +568,7 @@ pub struct Handler {
     sessions: Option<Arc<dyn Sessions>>,
     prober: Option<Arc<dyn Prober>>,
     probe_timeout: Duration,
+    probe_hand_off: Duration,
     access: Option<Arc<dyn identity::Access>>,
     owners: Option<Arc<dyn OwnerLibraries>>,
     ttl_provider: Option<Arc<dyn Fn() -> Duration + Send + Sync>>,
@@ -588,6 +602,7 @@ impl Handler {
             sessions: None,
             prober: None,
             probe_timeout: DEFAULT_PROBE_TIMEOUT,
+            probe_hand_off: DEFAULT_PROBE_HAND_OFF,
             access: None,
             owners: None,
             ttl_provider: None,
@@ -638,14 +653,21 @@ impl Handler {
     }
 
     /// Lets a start probe an un-probed file on demand instead of answering 409
-    /// `not_probed`. Every start of such a file probes again, so a file whose
-    /// probe failed gets a fresh attempt each time. A timeout of zero or less
-    /// means [`DEFAULT_PROBE_TIMEOUT`].
+    /// `not_probed`. A probe that outlives `timeout` goes on in the
+    /// background and the start answers 503 `preparing`. A timeout of zero or
+    /// less means [`DEFAULT_PROBE_TIMEOUT`].
     pub fn with_prober(mut self, prober: Arc<dyn Prober>, timeout: Duration) -> Handler {
         self.prober = Some(prober);
         if timeout.nanos() > 0 {
             self.probe_timeout = timeout;
         }
+        self
+    }
+
+    /// Sets how long a probe goes on in the background after the start gave
+    /// up waiting (default [`DEFAULT_PROBE_HAND_OFF`]).
+    pub fn with_probe_hand_off(mut self, max: Duration) -> Handler {
+        self.probe_hand_off = max;
         self
     }
 
@@ -1108,17 +1130,32 @@ impl Handler {
     }
 
     /// Probes `file` and returns the saved row. It waits at most the probe
-    /// timeout. A failure is reported as 422 `probe_failed` and a timeout as 503
-    /// `probe_timeout`; the cause goes to the log, not to the client.
+    /// timeout. A failure is reported as 422 `probe_failed`; the cause goes to
+    /// the log, not to the client. On a timeout the probe goes on in the
+    /// background and the answer is 503 `preparing` with a `Retry-After`.
     async fn probe_now(&self, file: &VideoFile) -> Result<VideoFile, Failure> {
         // Cannot fail: probe_now is only reached from a handler built with
         // with_prober (choose_file refuses an unprobed file otherwise).
         let prober = self.prober.as_ref().expect("caller checks");
-        let budget = self.probe_timeout.std();
-        let probed_row = tokio::time::timeout(budget, prober.probe_now(&file.id)).await;
+        let probe = prober.probe_now(&file.id);
+        tokio::pin!(probe);
+        let probed_row = tokio::select! {
+            got = &mut probe => got,
+            _ = tokio::time::sleep(self.probe_timeout.std()) => {
+                // Hand the probe over while this start still waits for it,
+                // so it never runs without a waiter.
+                prober.probe_in_background(&file.id, self.probe_hand_off).await;
+                return Err(api::error(
+                    api::ErrorCode::Preparing,
+                    format!("file {} is being prepared; retry shortly", file.id),
+                )
+                .with_retry_after(PREPARING_RETRY_AFTER)
+                .into());
+            }
+        };
         match probed_row {
-            Ok(Ok(got)) if probed(&got) => Ok(got),
-            Ok(Ok(_)) | Ok(Err(_)) => {
+            Ok(got) if probed(&got) => Ok(got),
+            Ok(_) | Err(_) => {
                 tracing::warn!(file = %file.id, "start: probe failed");
                 Err(api::error(
                     api::ErrorCode::ProbeFailed,
@@ -1126,11 +1163,6 @@ impl Handler {
                 )
                 .into())
             }
-            Err(_elapsed) => Err(api::error(
-                api::ErrorCode::ProbeTimeout,
-                format!("probing file {} took too long; try again", file.id),
-            )
-            .into()),
         }
     }
 }

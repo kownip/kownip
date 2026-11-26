@@ -190,7 +190,7 @@ codes! {
     ProviderError = "provider_error", BAD_GATEWAY, "No metadata provider answered.";
     // 503
     NoProviders = "no_providers", SERVICE_UNAVAILABLE, "No metadata provider is configured.";
-    ProbeTimeout = "probe_timeout", SERVICE_UNAVAILABLE, "Probing the file took too long.";
+    Preparing = "preparing", SERVICE_UNAVAILABLE, "The file is being prepared for its first play; retry after Retry-After.";
     TranscodeBusy = "transcode_busy", SERVICE_UNAVAILABLE, "Transcoding is at capacity.";
     Unhealthy = "unhealthy", SERVICE_UNAVAILABLE, "The database is unreachable.";
 }

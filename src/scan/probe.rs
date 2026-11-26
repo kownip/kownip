@@ -2,7 +2,7 @@
 //! `internal/catalog/scan/probe.go`.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -68,7 +68,7 @@ pub(crate) async fn probe(
     {
         return Ok(());
     }
-    match join_probe(scanner, file, cancel).await {
+    match join_probe(scanner, file, cancel, false).await {
         Ok(_) => Ok(()),
         Err(ProbeError::UnsupportedFormat(message)) => Err(TaskFailure::permanent(message)),
         Err(ProbeError::BadMediaInfo(message)) => Err(TaskFailure::permanent(message)),
@@ -83,6 +83,31 @@ pub(crate) enum ProbeError {
     BadMediaInfo(String),
     Other(String),
 }
+
+impl ProbeError {
+    fn message(&self) -> &str {
+        match self {
+            ProbeError::UnsupportedFormat(m)
+            | ProbeError::BadMediaInfo(m)
+            | ProbeError::Other(m) => m,
+        }
+    }
+}
+
+/// Keeps the running probe of `file_id` going in the background for at most
+/// `max` after the caller stops waiting. The caller still waits while this
+/// runs, so the probe never loses its last waiter in between. Does nothing
+/// when no probe of the file's current version runs.
+pub async fn probe_in_background(scanner: &Scanner, file_id: &str, max: std::time::Duration) {
+    let Ok(file) = scanner.store.get_video_file(file_id).await else {
+        return;
+    };
+    let key = format!("{}@{}", file.id, file.version);
+    scanner.flights.hold(key, max);
+}
+
+/// How long a failed probe is remembered for the playback start.
+const FAILURE_MEMORY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// Probes one file right away and returns the saved row. It skips the queue,
 /// for a person who asked to play a file the scan has not reached yet.
@@ -103,15 +128,17 @@ pub async fn probe_now(scanner: &Scanner, file_id: &str) -> catalog::Result<Vide
     if !file.probed_at.is_zero() && !file.media_info.is_empty() {
         return Ok(file);
     }
+    // A probe of this version that failed lately answers again without a
+    // new attempt.
+    let key = format!("{}@{}", file.id, file.version);
+    if let Some(failure) = scanner.flights.failure(&key) {
+        return Err(catalog::Error::Message(failure.message().to_string()));
+    }
     // The playback start gives up by dropping this future; the flight's
     // guard then cancels the probe if nobody else waits for it.
-    join_probe(scanner, file, &CancellationToken::new())
+    join_probe(scanner, file, &CancellationToken::new(), true)
         .await
-        .map_err(|e| match e {
-            ProbeError::UnsupportedFormat(m)
-            | ProbeError::BadMediaInfo(m)
-            | ProbeError::Other(m) => catalog::Error::Message(m),
-        })
+        .map_err(|e| catalog::Error::Message(e.message().to_string()))
 }
 
 /// The result every caller of one flight gets.
@@ -122,10 +149,16 @@ type Outcome = Result<VideoFile, ProbeError>;
 /// probe runs in its own task, so no caller owns it: it ends when it finishes
 /// or when the last caller stops waiting (a timeout, a dropped request, a
 /// cancelled task), and then its token stops the engine's reads.
+///
+/// A probe a playback start waited for that fails (not one that was
+/// cancelled) is remembered under its key for [`FAILURE_MEMORY`], so the start
+/// answers at once instead of probing a broken file on every play. A failure
+/// of the scan's own probe task is not: the task has its own back-off.
 #[derive(Default)]
 pub(crate) struct Flights {
     running: Mutex<HashMap<String, Flight>>,
     next: AtomicU64,
+    failed: Mutex<HashMap<String, (tokio::time::Instant, ProbeError)>>,
 }
 
 struct Flight {
@@ -134,16 +167,20 @@ struct Flight {
     cancel: CancellationToken,
     outcome: tokio::sync::watch::Receiver<Option<Outcome>>,
     waiters: usize,
+    /// Set once a playback start joins: a failure is then remembered.
+    remember: Arc<AtomicBool>,
 }
 
 impl Flights {
     /// Waits for the probe under `key`, starting it with `start` if none
     /// runs. Returns early with an error when `cancel` fires or the returned
     /// future is dropped; the probe is cancelled when no caller is left.
+    /// `remember` keeps the probe's failure (see [`Flights`]).
     pub(crate) async fn join<F>(
         self: &Arc<Self>,
         key: String,
         cancel: &CancellationToken,
+        remember: bool,
         start: impl FnOnce(CancellationToken) -> F,
     ) -> Outcome
     where
@@ -153,6 +190,9 @@ impl Flights {
             let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(flight) = running.get_mut(&key) {
                 flight.waiters += 1;
+                if remember {
+                    flight.remember.store(true, Ordering::Relaxed);
+                }
                 (flight.seq, flight.outcome.clone())
             } else {
                 let seq = self.next.fetch_add(1, Ordering::Relaxed);
@@ -162,11 +202,16 @@ impl Flights {
                 let flights = Arc::clone(self);
                 let stop = token.clone();
                 let finished = key.clone();
+                let keep = Arc::new(AtomicBool::new(remember));
+                let keep_failure = Arc::clone(&keep);
                 tokio::spawn(async move {
                     let result = tokio::select! {
                         result = work => result,
                         _ = stop.cancelled() => Err(cancelled()),
                     };
+                    if !stop.is_cancelled() && keep_failure.load(Ordering::Relaxed) {
+                        flights.remember(&finished, &result);
+                    }
                     flights.forget(&finished, seq);
                     let _ = tx.send(Some(result));
                 });
@@ -177,6 +222,7 @@ impl Flights {
                         cancel: token,
                         outcome: rx.clone(),
                         waiters: 1,
+                        remember: keep,
                     },
                 );
                 (seq, rx)
@@ -194,6 +240,60 @@ impl Flights {
             },
             _ = cancel.cancelled() => Err(cancelled()),
         }
+    }
+
+    /// Joins the probe running under `key` from a spawned task that waits for
+    /// it at most `max`, so the probe outlives the callers waiting now. The
+    /// waiter is counted before this returns. Returns false when no probe runs
+    /// under `key`.
+    pub(crate) fn hold(self: &Arc<Self>, key: String, max: std::time::Duration) -> bool {
+        let (seq, mut outcome) = {
+            let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(flight) = running.get_mut(&key) else {
+                return false;
+            };
+            flight.waiters += 1;
+            flight.remember.store(true, Ordering::Relaxed);
+            (flight.seq, flight.outcome.clone())
+        };
+        let flights = Arc::clone(self);
+        tokio::spawn(async move {
+            let _leave = Leave {
+                flights: &flights,
+                key: &key,
+                seq,
+            };
+            let _ = tokio::time::timeout(max, outcome.wait_for(Option::is_some)).await;
+        });
+        true
+    }
+
+    /// Remembers a failed outcome under `key`, or forgets an earlier failure
+    /// when the probe succeeded.
+    fn remember(&self, key: &str, outcome: &Outcome) {
+        let mut failed = self.failed.lock().unwrap_or_else(|e| e.into_inner());
+        match outcome {
+            Ok(_) => {
+                failed.remove(key);
+            }
+            Err(e) => {
+                failed.insert(key.to_string(), (tokio::time::Instant::now(), e.clone()));
+            }
+        }
+    }
+
+    /// The failure of a probe under `key` within the last [`FAILURE_MEMORY`].
+    /// Older entries are dropped on the way.
+    pub(crate) fn failure(&self, key: &str) -> Option<ProbeError> {
+        let mut failed = self.failed.lock().unwrap_or_else(|e| e.into_inner());
+        failed.retain(|_, (at, _)| at.elapsed() < FAILURE_MEMORY);
+        failed.get(key).map(|(_, e)| e.clone())
+    }
+
+    /// Forgets every remembered failure, as if their time ran out (for tests).
+    #[cfg(test)]
+    pub(crate) fn forget_failures(&self) {
+        self.failed.lock().map(|mut f| f.clear()).unwrap_or(());
     }
 
     /// Drops a finished flight, unless a later one took its key.
@@ -252,7 +352,14 @@ struct Parts {
 }
 
 /// Probes `file`, joining a probe of the same file version that already runs.
-async fn join_probe(scanner: &Scanner, file: VideoFile, cancel: &CancellationToken) -> Outcome {
+/// `remember` marks the probe as one a playback start waits for, so its
+/// failure is remembered.
+async fn join_probe(
+    scanner: &Scanner,
+    file: VideoFile,
+    cancel: &CancellationToken,
+    remember: bool,
+) -> Outcome {
     let key = format!("{}@{}", file.id, file.version);
     let parts = Parts {
         store: Arc::clone(&scanner.store),
@@ -261,7 +368,7 @@ async fn join_probe(scanner: &Scanner, file: VideoFile, cancel: &CancellationTok
     };
     scanner
         .flights
-        .join(key, cancel, move |token| async move {
+        .join(key, cancel, remember, move |token| async move {
             probe_and_save(&parts, file, token).await
         })
         .await
