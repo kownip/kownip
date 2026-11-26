@@ -6309,8 +6309,10 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "422":
           description: |
-            The file could not be probed (`probe_failed`); the next request
-            tries again. Or: nothing the client can play (`cannot_play`).
+            The file could not be probed (`probe_failed`). A failed probe is
+            remembered for 10 minutes, during which a request answers this at
+            once; after that the next request tries again. Or: nothing the
+            client can play (`cannot_play`).
             `details.reasons` is a list of `UnavailableTrack`. When the
             selected video or audio codec is outside the client's profile and
             the server cannot convert it, the stream is refused rather than
@@ -6324,12 +6326,13 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "503":
           description: |
-            Transcoding is at capacity (`transcode_busy`), or the on-demand
-            probe took longer than 30 seconds (`probe_timeout`; the probe
-            carries on in the background and a retry may find it done).
-            `transcode_busy` carries a suggested wait in `details.retry_after_s`,
-            in seconds, also sent as the `Retry-After` header; a remux is
-            never refused for capacity.
+            Transcoding is at capacity (`transcode_busy`), or the file is
+            being prepared for its first play (`preparing`): the on-demand
+            probe took longer than 30 seconds and carries on in the background
+            for up to 5 minutes. `preparing` sends `Retry-After: 5`; retry the
+            same request. `transcode_busy` carries a suggested wait in
+            `details.retry_after_s`, in seconds, also sent as the `Retry-After`
+            header; a remux is never refused for capacity.
           headers:
             Retry-After:
               description: Suggested wait before retrying, in seconds.
@@ -9547,7 +9550,7 @@ components:
         - `indexer_error` (502): The indexer failed or could not be reached.
         - `provider_error` (502): No metadata provider answered.
         - `no_providers` (503): No metadata provider is configured.
-        - `probe_timeout` (503): Probing the file took too long.
+        - `preparing` (503): The file is being prepared for its first play; retry after Retry-After.
         - `transcode_busy` (503): Transcoding is at capacity.
         - `unhealthy` (503): The database is unreachable.
       enum:
@@ -9685,7 +9688,7 @@ components:
         - indexer_error
         - provider_error
         - no_providers
-        - probe_timeout
+        - preparing
         - transcode_busy
         - unhealthy
     # END generated ErrorCode

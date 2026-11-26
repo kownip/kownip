@@ -1700,7 +1700,8 @@ async fn probe_rechecks_before_running() {
 
 /// `probe_now` probes a file the scan left unprobed and saves the result; a
 /// file that already has one is returned without asking the engine; a failure
-/// leaves the row unprobed so the next play tries again.
+/// leaves the row unprobed and is remembered for a while, after which the next
+/// play tries again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn probe_now() {
     let f = Fixture::movies().await;
@@ -1719,8 +1720,20 @@ async fn probe_now() {
         "ProbeNow of a file the engine refuses returned no error"
     );
     assert!(f.file("Broken (2000).mkv").await.probed_at.is_zero());
+    assert!(
+        super::probe::probe_now(&f.scanner, &broken.id)
+            .await
+            .is_err(),
+        "the remembered failure was not returned"
+    );
+    assert_eq!(
+        f.engine.probes() - before,
+        1,
+        "the failure was probed again"
+    );
 
     f.engine.unfail("Broken (2000).mkv");
+    f.scanner.flights.forget_failures();
     let got = super::probe::probe_now(&f.scanner, &broken.id)
         .await
         .expect("probe now");
@@ -3234,5 +3247,197 @@ async fn a_follower_outlives_the_caller_that_started_the_probe() {
         .expect("follower probe");
     assert!(!got.probed_at.is_zero());
     assert_eq!(f.engine.probes() - before, 1);
+    f.stop().await;
+}
+
+// --- the playback start's hand-off -------------------------------------
+
+/// A playback start over `file` that probes through `f`'s scanner: it waits
+/// `timeout` for a probe and then hands it off for at most `hand_off`.
+fn start_over(
+    f: &Fixture,
+    file: &catalog::VideoFile,
+    timeout: StdDuration,
+    hand_off: StdDuration,
+) -> crate::playback::start::tests::Harness {
+    use crate::playback::start::{self, tests as st};
+    let items = st::FakeItems {
+        files: std::collections::BTreeMap::from([("m1".to_string(), vec![file.clone()])]),
+        ..st::FakeItems::default()
+    };
+    let handler = st::handler(items, st::FakeEngine::default())
+        .with_prober(
+            Arc::clone(&f.scanner) as Arc<dyn start::Prober>,
+            Duration(timeout.as_nanos() as i64),
+        )
+        .with_probe_hand_off(Duration(hand_off.as_nanos() as i64));
+    st::Harness::new(Arc::new(handler))
+}
+
+/// A file the scan left unprobed, with the engine's probes held at a gate.
+async fn gated_file(f: &Fixture) -> (catalog::VideoFile, CancellationToken) {
+    f.write("Dune (2021).mkv", "aa");
+    f.engine.fail("Dune (2021).mkv");
+    f.scan().await;
+    f.engine.unfail("Dune (2021).mkv");
+    let file = f.file("Dune (2021).mkv").await;
+    assert!(file.probed_at.is_zero());
+    (file, f.engine.gate_probes())
+}
+
+/// Asserts a start answered 503 `preparing` with `Retry-After: 5`.
+fn assert_preparing(status: u16, headers: &http::HeaderMap, raw: &[u8]) {
+    assert_eq!(status, 503, "body = {}", String::from_utf8_lossy(raw));
+    assert_eq!(crate::playback::start::tests::error_code(raw), "preparing");
+    assert_eq!(
+        headers
+            .get(http::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok()),
+        Some("5")
+    );
+}
+
+/// A start whose probe outlives its wait answers `preparing`; the probe goes
+/// on in the background, and a later start gets the probed file without a
+/// second probe.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn slow_first_play_hands_the_probe_off() {
+    let f = Fixture::movies().await;
+    let (file, gate) = gated_file(&f).await;
+    let before = f.engine.probes();
+    let harness = start_over(
+        &f,
+        &file,
+        StdDuration::from_millis(50),
+        StdDuration::from_secs(60),
+    );
+    let body = crate::playback::start::tests::VALID_BODY;
+
+    let (status, headers, raw) = harness.post("m1", body).await;
+    assert_preparing(status, &headers, &raw);
+    tokio::time::sleep(StdDuration::from_millis(100)).await;
+    assert_eq!(f.scanner.flights.len(), 1, "the probe stopped");
+
+    gate.cancel();
+    wait_async("the probe to finish", || async {
+        f.scanner.flights.len() == 0
+    })
+    .await;
+    assert!(!f.file("Dune (2021).mkv").await.probed_at.is_zero());
+    let (status, _, raw) = harness.post("m1", body).await;
+    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+    let got: crate::playback::start::tests::DecodedResponse =
+        serde_json::from_slice(&raw).expect("decode");
+    assert_eq!(got.file_id, file.id);
+    assert_eq!(f.engine.probes() - before, 1, "the probe ran once");
+    f.stop().await;
+}
+
+/// The background waiter gives up at its limit and the probe is cancelled.
+/// The cancelled probe is not remembered as a failure.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hand_off_stops_at_its_limit() {
+    let f = Fixture::movies().await;
+    let (file, gate) = gated_file(&f).await;
+    let before = f.engine.probes();
+    let harness = start_over(
+        &f,
+        &file,
+        StdDuration::from_millis(50),
+        StdDuration::from_millis(300),
+    );
+    let (status, headers, raw) = harness
+        .post("m1", crate::playback::start::tests::VALID_BODY)
+        .await;
+    assert_preparing(status, &headers, &raw);
+    assert_eq!(f.scanner.flights.len(), 1, "the probe stopped at once");
+    wait_async("the hand-off to end", || async {
+        f.scanner.flights.len() == 0
+    })
+    .await;
+
+    gate.cancel();
+    let got = super::probe::probe_now(&f.scanner, &file.id)
+        .await
+        .expect("a fresh probe after the cancelled one");
+    assert!(!got.probed_at.is_zero());
+    assert_eq!(f.engine.probes() - before, 2);
+    f.stop().await;
+}
+
+/// Two starts during one preparation share one probe.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_starts_share_one_preparation() {
+    let f = Fixture::movies().await;
+    let (file, gate) = gated_file(&f).await;
+    let before = f.engine.probes();
+    let harness = Arc::new(start_over(
+        &f,
+        &file,
+        StdDuration::from_millis(100),
+        StdDuration::from_secs(60),
+    ));
+    let body = crate::playback::start::tests::VALID_BODY;
+    let spawn = |harness: Arc<crate::playback::start::tests::Harness>| {
+        tokio::spawn(async move { harness.post("m1", body).await })
+    };
+    let first = spawn(Arc::clone(&harness));
+    let second = spawn(Arc::clone(&harness));
+    for answer in [first, second] {
+        let (status, headers, raw) = answer.await.expect("join");
+        assert_preparing(status, &headers, &raw);
+    }
+    assert_eq!(f.scanner.flights.len(), 1);
+    gate.cancel();
+    wait_async("the probe to finish", || async {
+        f.scanner.flights.len() == 0
+    })
+    .await;
+    let (status, _, raw) = harness.post("m1", body).await;
+    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+    assert_eq!(f.engine.probes() - before, 1, "one probe for every start");
+    f.stop().await;
+}
+
+/// A failed probe answers the next start with `probe_failed` without a new
+/// probe; the scan's probe task still tries.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_probe_is_remembered_for_playback() {
+    let f = Fixture::movies().await;
+    f.write("Broken (2000).mkv", "xx");
+    f.engine.fail("Broken (2000).mkv");
+    f.scan().await;
+    let file = f.file("Broken (2000).mkv").await;
+    let before = f.engine.probes();
+    let harness = start_over(
+        &f,
+        &file,
+        StdDuration::from_secs(5),
+        StdDuration::from_secs(60),
+    );
+    let body = crate::playback::start::tests::VALID_BODY;
+    for attempt in 0..2 {
+        let (status, _, raw) = harness.post("m1", body).await;
+        assert_eq!(
+            status,
+            422,
+            "attempt {attempt}: {}",
+            String::from_utf8_lossy(&raw)
+        );
+        assert_eq!(
+            crate::playback::start::tests::error_code(&raw),
+            "probe_failed"
+        );
+    }
+    assert_eq!(
+        f.engine.probes() - before,
+        1,
+        "the failure was probed again"
+    );
+
+    let task = f.probe_task_of("Broken (2000).mkv").await;
+    let got = super::probe::probe(&f.scanner, task, &CancellationToken::new()).await;
+    assert!(got.is_err());
+    assert_eq!(f.engine.probes() - before, 2, "the task did not probe");
     f.stop().await;
 }

@@ -26,7 +26,7 @@ pub use parse::{
     has_episode_marker, is_season_dir, is_video_file, parse_movie, parse_show, sort_title,
     EpisodeRef, ParsedMovie, ParsedShow,
 };
-pub use probe::probe_now;
+pub use probe::{probe_in_background, probe_now};
 pub use tasks::{
     failed_probes, job_result, register, start_job, FailedProbe, Starter, JOB_KIND, KIND_PROBE,
     KIND_WALK,
@@ -279,5 +279,9 @@ pub(crate) const PROBE_BACKOFF_SECOND: Duration = Duration(10 * crate::timestamp
 impl crate::playback::start::Prober for Scanner {
     async fn probe_now(&self, file_id: &str) -> crate::catalog::Result<crate::catalog::VideoFile> {
         probe::probe_now(self, file_id).await
+    }
+
+    async fn probe_in_background(&self, file_id: &str, max: Duration) {
+        probe::probe_in_background(self, file_id, max.std()).await
     }
 }

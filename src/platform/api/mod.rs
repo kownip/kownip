@@ -41,7 +41,7 @@ pub struct Error {
     /// Raw JSON so the bytes keep the order they were serialised in, as Go's
     /// `Details any` does for a struct.
     pub details: Option<Box<serde_json::value::RawValue>>,
-    /// Whole seconds for a `Retry-After` header, for 429 answers.
+    /// Whole seconds for a `Retry-After` header, written for any status.
     pub retry_after: Option<i64>,
 }
 

@@ -234,13 +234,15 @@ impl FakeAdmission {
     }
 }
 
-/// Answers `probe_now` with a fixed result and records the calls.
+/// Answers `probe_now` with a fixed result and records the calls, and the
+/// hand-offs to the background with their limit.
 #[derive(Default)]
 pub(crate) struct FakeProber {
     pub(crate) file: Option<VideoFile>,
     pub(crate) err: Option<catalog::Error>,
     pub(crate) block: bool,
     pub(crate) calls: Mutex<Vec<String>>,
+    pub(crate) hand_offs: Mutex<Vec<(String, Duration)>>,
 }
 
 #[async_trait]
@@ -255,6 +257,13 @@ impl Prober for FakeProber {
             Some(_) => Err(catalog::Error::Message("moov atom not found".to_string())),
             None => Ok(self.file.clone().unwrap_or_default()),
         }
+    }
+
+    async fn probe_in_background(&self, file_id: &str, max: Duration) {
+        self.hand_offs
+            .lock()
+            .expect("hand-offs")
+            .push((file_id.to_string(), max));
     }
 }
 
@@ -718,8 +727,10 @@ async fn probe_failed_every_attempt() {
     );
 }
 
+/// A probe that outlives the timeout is handed to the background and the
+/// start answers 503 `preparing` with `Retry-After: 5`.
 #[tokio::test]
-async fn probe_timeout() {
+async fn slow_probe_answers_preparing() {
     let prober = Arc::new(FakeProber {
         block: true,
         ..FakeProber::default()
@@ -731,11 +742,22 @@ async fn probe_timeout() {
         },
         FakeEngine::default(),
     )
-    .with_prober(prober, Duration(20_000_000));
+    .with_prober(prober.clone(), Duration(20_000_000))
+    .with_probe_hand_off(secs(7));
     let harness = Harness::new(Arc::new(handler));
-    let (status, raw) = post(&harness, "m1").await;
+    let (status, headers, raw) = harness.post("m1", VALID_BODY).await;
     assert_eq!(status, 503, "body = {}", String::from_utf8_lossy(&raw));
-    assert_eq!(error_code(&raw), "probe_timeout");
+    assert_eq!(error_code(&raw), "preparing");
+    assert_eq!(
+        headers
+            .get(http::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok()),
+        Some("5")
+    );
+    assert_eq!(
+        *prober.hand_offs.lock().expect("hand-offs"),
+        vec![("f1".to_string(), secs(7))]
+    );
 }
 
 #[tokio::test]
