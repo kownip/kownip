@@ -95,7 +95,7 @@
       "get": {
         "operationId": "getServerInfo",
         "summary": "Server name, version and spec version",
-        "description": "What a client shows before anyone signs in. `name` is the\n`KOWNIP_SERVER_NAME` setting, an empty string when it is unset; a client\nthen shows `kownip`. `version` is the kownip build and `spec_version` the\nversion of this spec the server serves. Read-only: it says nothing\nabout libraries, users or the admin dashboard. It needs no credentials,\nsigned in or not. `passkeys` and `oidc_provider` say which sign-in features\nare on now, so a client can hide what it cannot use. They follow the\npublic URL (`KOWNIP_SERVER_PUBLIC_URL`) and the passkeys switch\n(`KOWNIP_ACCOUNTS_PASSKEYS`); a change to either shows at once.\n",
+        "description": "What a client shows before anyone signs in. `name` is the\n`KOWNIP_SERVER_NAME` setting, an empty string when it is unset; a client\nthen shows `kownip`. `version` is the kownip build and `spec_version` the\nversion of this spec the server serves. Read-only: it says nothing\nabout libraries, users or the admin dashboard. It needs no credentials,\nsigned in or not. `signin` and `oidc_provider` say which sign-in features\nare on now and what the sign-in page shows, so a client can hide what it\ncannot use. They follow the public URL (`KOWNIP_SERVER_PUBLIC_URL`),\n`KOWNIP_ACCOUNTS_SIGNIN_METHODS` and `KOWNIP_SIGNIN_ARTWORK`; a change\nshows at once.\n",
         "tags": [
           "admin",
           "user"
@@ -2892,7 +2892,7 @@
       "post": {
         "operationId": "createRequest",
         "summary": "Ask for a film or episodes",
-        "description": "Asks for a film (`metadata_id` of a film) or for episodes of one season\nof a series (`metadata_id` of a series, `season`, and `episodes`; no\n`episodes` asks for the whole season). An administrator's request is\napproved at once and searched before this answers (`state` is then\n`grabbed` or `wanted` with a `reason`); another user's waits as\n`pending` unless the setting \"Requests need approval\" is off.\n`profile_id` defaults to the library's default profile, else the first\nquality profile by name. A bad body or unknown title, library or profile is\n`invalid_request` (`error.details.field` names it).\n",
+        "description": "Asks for a film (`metadata_id` of a film) or for episodes of one season\nof a series (`metadata_id` of a series, `season`, and `episodes`; no\n`episodes` asks for the whole season). An administrator's request is\napproved at once and searched before this answers (`state` is then\n`grabbed` or `wanted` with a `reason`); another user's waits as\n`pending` unless the setting \"Requests need approval\" is off.\n`profile_id` defaults to the library's default profile, else the first\nquality profile by name. A bad body or unknown title, library or profile is\n`invalid_request` (`error.details.field` names it).\n\nAn approved request monitors what it asks for in its library: the\nfilm, or the series, the season and the asked episodes (the whole\nseason when none is named). Rows already in the library are\nmonitored at approval. Rows that come later are monitored when they\narrive, while the request is `wanted`, `grabbed` or `available`:\nwhen the scan or refresh links the film or series to its title, and\nwhen it adds an episode of the asked season. Such a new episode is\nmonitored when the request asks for the whole season or lists it.\nAn unlisted one that aired before the series was added (the first\nguide fill) stays off; an unlisted one that is undated or airs on\nor after that day takes its season's flag, so an administrator's\nseason setting wins for new airings.\n",
         "tags": [
           "user"
         ],
@@ -3357,6 +3357,1624 @@
         "responses": {
           "204": {
             "description": "Cleared."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/series/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "delete": {
+        "operationId": "deleteSeries",
+        "summary": "Delete a series",
+        "description": "Deletes the series in one transaction with its seasons, episodes,\ncredits, external\nids, images, watch progress, tags, history, file rows and search\nentries. The downloaded images are removed after the commit. The\nprovider cache row of the title goes too, unless a library item of\nanother library or a request still holds it. No history is written;\nthe delete is logged.\n\nWith `delete_files=true`, the files go first:\n- The title folder is removed with everything in it, but only a\n  folder strictly inside the library root that holds no other\n  title's file, no video file the scan does not know, and no\n  symbolic link on its path. Otherwise each of the title's live\n  files is deleted alone and the rest of the folder stays.\n- A library root that kownip cannot write is refused with 403\n  `files_not_writable` before anything is deleted.\n- When a file cannot be deleted, the title is kept: the files that\n  are gone are marked removed, and the answer is 500\n  `files_not_deleted` with `details.failed` (`path`, `reason`) and\n  `details.removed_file_ids`. A retry finishes the job.\n\nWith `delete_files=false` (the default), files on disk are not\ntouched, also when the series still has live files. With\n`exclude=true` (the default) the title folder, or each loose file,\ngoes into the library's scan exclusions, so a rescan does not add\nthe title again. `exclude` is ignored with `delete_files=true`.\n",
+        "tags": [
+          "admin"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeleteFiles"
+          },
+          {
+            "$ref": "#/components/parameters/ExcludeFromScan"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "400": {
+            "description": "`delete_files` or `exclude` is not `true` or `false` (`invalid_query_string`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "Not an administrator (`forbidden`), or `delete_files=true` and the\nlibrary root is read-only (`files_not_writable`).\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "description": "Some files could not be deleted (`files_not_deleted`); the title\nis kept. Or an internal error.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/movies/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "delete": {
+        "operationId": "deleteMovie",
+        "summary": "Delete a movie",
+        "description": "Deletes the movie in one transaction with its credits, external\nids, images, watch progress, tags, history, file rows and search\nentries. The downloaded images are removed after the commit. The\nprovider cache row of the title goes too, unless a library item of\nanother library or a request still holds it. No history is written;\nthe delete is logged.\n\nWith `delete_files=true`, the files go first:\n- The title folder is removed with everything in it, but only a\n  folder strictly inside the library root that holds no other\n  title's file, no video file the scan does not know, and no\n  symbolic link on its path. Otherwise each of the title's live\n  files is deleted alone and the rest of the folder stays.\n- A library root that kownip cannot write is refused with 403\n  `files_not_writable` before anything is deleted.\n- When a file cannot be deleted, the title is kept: the files that\n  are gone are marked removed, and the answer is 500\n  `files_not_deleted` with `details.failed` (`path`, `reason`) and\n  `details.removed_file_ids`. A retry finishes the job.\n\nWith `delete_files=false` (the default), files on disk are not\ntouched, also when the movie still has live files. With\n`exclude=true` (the default) the title folder, or each loose file,\ngoes into the library's scan exclusions, so a rescan does not add\nthe title again. `exclude` is ignored with `delete_files=true`.\n",
+        "tags": [
+          "admin"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeleteFiles"
+          },
+          {
+            "$ref": "#/components/parameters/ExcludeFromScan"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "400": {
+            "description": "`delete_files` or `exclude` is not `true` or `false` (`invalid_query_string`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "Not an administrator (`forbidden`), or `delete_files=true` and the\nlibrary root is read-only (`files_not_writable`).\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "description": "Some files could not be deleted (`files_not_deleted`); the title\nis kept. Or an internal error.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/series/{id}/settings": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getSeriesSettings",
+        "summary": "A series' management settings",
+        "description": "The monitored flag, quality profile, tags, folder and series\noptions of the series. `tags` are read from the title's tags.\n`path` is the series folder relative to the library root: the\ncommon parent folder of the series' live files, without a trailing\nseason folder (`Season 1`, `Specials`, `S01`). It is `\"\"` when the\nfiles are in the library root and null when the series has no live\nfile.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateSeriesSettings",
+        "summary": "Change a series' management settings",
+        "description": "Changes the fields that are present; absent fields stay. A null\n`profile_id` returns the series to its library's default profile.\nChanging the flag here does not change any season or episode flag\n(use `setSeriesMonitoring` for that).\n\nRefused with 400 `invalid_request`:\n\n- a `series_type` or `monitor_new_seasons` outside its enum (the\n  details list the allowed values);\n- a `profile_id` that names no quality profile, or is empty;\n- a `library_id` that names no library, or a library of the other\n  kind (field `library_id`);\n- a `path` that is not a plain relative folder (empty, absolute\n  after trimming the slashes, `..`, or reaching outside the root\n  through a link), a folder inside the current one or holding it,\n  a `path` on a title with no live file, or a null `path` while the\n  title has files (field `path`);\n- `tags` that differ from the current tags (compared trimmed,\n  lowercased and sorted): editing tags is not built yet.\n\n`minimum_availability` is a movie field and is refused as an unknown\nfield (400 `invalid_json`).\n\n**Moving.** A `path` or `library_id` that differs from the current\none moves the title: the other fields are saved, then a\n`title-move` job starts (key `series:<id>` or `movie:<id>`) and the\nanswer is 202 with the job. Sending back the current values is no\nmove (200). The job moves each video file on disk (a rename, or a\ncopy then delete across file systems), then points its record at\nthe new place in one step, writes `file_moved` history and tells\nthe player. Sidecars of each file move with it; when the old folder\nholds only this title, the rest of it (images, NFO, extras) follows\nand the empty folder is removed. The first file that cannot move\nstops the job (state `failed`): moved files point at the new place,\nthe rest at the old one, and the title keeps its library until\nevery file moved. Sending the same change again finishes the move.\nThe result is a `TitleMoveJobResult`.\n\nChecked before anything changes: 409 `library_busy` while either\nlibrary has a scan, metadata refresh or another move queued,\nrunning or paused; 403 `files_not_writable` when either root is\nread-only; 409 `folder_taken` when the target folder exists, is not\nempty and holds anything but this title's files (`details.path`).\n501 `not_implemented` when the server has no catalog or scheduler.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeriesSettingsPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The settings after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesSettings"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "A move started; the other fields were saved.",
+            "headers": {
+              "Location": {
+                "description": "URL of the job.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStarted"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "Not an administrator (`forbidden`), or a library root is read-only (`files_not_writable`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "A library is busy (`library_busy`), or the target folder holds other files (`folder_taken`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Moving needs the catalog and the scheduler (`not_implemented`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/series/{id}/monitoring": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getSeriesMonitoring",
+        "summary": "The monitored flags of a series",
+        "description": "The series flag, each season's flag and each episode's flag, as stored.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The flags.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesMonitoring"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "post": {
+        "operationId": "setSeriesMonitoring",
+        "summary": "Apply a monitoring preset to a series",
+        "description": "Sets the episode flags of the series from a preset, in one\ntransaction. As in Sonarr, specials (season 0) are left out of every\npreset except `monitor_specials` and `unmonitor_specials`: the\nother presets neither clear nor set a season 0 flag. Every preset\nexcept the two specials presets first turns every episode outside\nseason 0 off, then turns on, outside season 0:\n\n- `all`: every episode;\n- `future`: episodes with no air date or an air date after today;\n- `missing`: episodes with no file, aired or not (Sonarr's meaning);\n- `existing`: episodes with a file;\n- `recent`: episodes with no air date or an air date in the last 90\n  days or later;\n- `pilot`: episode 1 of season 1;\n- `first_season`: every episode of season 1;\n- `last_season`: every episode of the highest-numbered season;\n- `none`: nothing.\n\n`monitor_specials` and `unmonitor_specials` turn the season 0\nepisodes on or off and leave every other episode alone.\n\nAfter the episodes, a season is monitored when one of its episodes\nis, for the seasons the preset touched (season 0 for the specials\npresets, every other season otherwise). The series flag is\nturned on, except by `none`, which leaves it as it was.\n\nAn unknown preset is 400 `invalid_request` (the details list the\nallowed values).\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "preset"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "preset": {
+                    "type": "string",
+                    "enum": [
+                      "all",
+                      "future",
+                      "missing",
+                      "existing",
+                      "recent",
+                      "pilot",
+                      "first_season",
+                      "last_season",
+                      "monitor_specials",
+                      "unmonitor_specials",
+                      "none"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The flags after the preset.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesMonitoring"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/movies/{id}/settings": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getMovieSettings",
+        "summary": "A movie's management settings",
+        "description": "The monitored flag, quality profile, tags, folder and minimum\navailability of the movie. `path` is the common parent folder of the\nmovie's live files relative to the library root, `\"\"` for the\nlibrary root and null when the movie has no live file.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MovieSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateMovieSettings",
+        "summary": "Change a movie's management settings",
+        "description": "Changes the fields that are present; absent fields stay. A null\n`profile_id` returns the movie to its library's default profile.\nThe refusals and the move (a `path` or `library_id` change, 202 with\na `title-move` job) are those of `updateSeriesSettings`, with\n`minimum_availability` in place of the series enums. A film that\nchanges library leaves its collection. `series_type`\nand `monitor_new_seasons` are refused as unknown fields\n(400 `invalid_json`).\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MovieSettingsPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The settings after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MovieSettings"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "A move started; the other fields were saved.",
+            "headers": {
+              "Location": {
+                "description": "URL of the job.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStarted"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "Not an administrator (`forbidden`), or a library root is read-only (`files_not_writable`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "A library is busy (`library_busy`), or the target folder holds other files (`folder_taken`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Moving needs the catalog and the scheduler (`not_implemented`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/seasons/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "patch": {
+        "operationId": "setSeasonMonitored",
+        "summary": "Set a season's monitored flag",
+        "description": "Sets the season flag only. The flags of its episodes do not change,\nso turning a season off and on again brings back the episodes that\nwere monitored. Search treats an episode as wanted only when the\nseries, the season and the episode are all monitored.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MonitoredFlag"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The season flag.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonMonitoring"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/episodes/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "patch": {
+        "operationId": "setEpisodeMonitored",
+        "summary": "Set an episode's monitored flag",
+        "description": "Sets the episode flag only. The flag of its season does not change,\neven when this turns on an episode of an unmonitored season.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MonitoredFlag"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The episode flag.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodeMonitoring"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/episodes/monitored": {
+      "put": {
+        "operationId": "setEpisodesMonitored",
+        "summary": "Set the monitored flag of many episodes",
+        "description": "Sets the flag of every listed episode in one transaction; season\nflags do not change. `ids` holds 1 to 1000 episode ids; repeats are\nignored. When an id names no episode, nothing changes and the answer\nis 400 `invalid_request` with the unknown ids in\n`error.details.unknown_ids`.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ids",
+                  "monitored"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 1000,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "monitored": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The flags of the listed episodes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EpisodeMonitoring"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/series/{id}/files": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "listSeriesFiles",
+        "summary": "The files of a series",
+        "description": "The series's live files (removed files are left out), by season, episode and path.\n`quality`, `languages` and `release_group` come from the grabbed\nrelease name (`quality_source` `release`), from the file name\n(`name`, the parent folder's name when the file name gives no\nquality), or from an administrator (`manual`, never overwritten).\nThey are null on a file the scan has not filled yet.\n\n`custom_format_score` and `custom_formats` score the file name as a\nrelease title under the profile in effect: the series's\n`profile_id`, else the library's default profile, else the first\nquality profile by name. With no profile at all the score is null.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The files.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TitleFile"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/movies/{id}/files": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "listMovieFiles",
+        "summary": "The files of a movie",
+        "description": "The movie's live files (removed files are left out), by path.\n`quality`, `languages` and `release_group` come from the grabbed\nrelease name (`quality_source` `release`), from the file name\n(`name`, the parent folder's name when the file name gives no\nquality), or from an administrator (`manual`, never overwritten).\nThey are null on a file the scan has not filled yet.\n\n`custom_format_score` and `custom_formats` score the file name as a\nrelease title under the profile in effect: the movie's\n`profile_id`, else the library's default profile, else the first\nquality profile by name. With no profile at all the score is null.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The files.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TitleFile"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/files/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "patch": {
+        "operationId": "updateFile",
+        "summary": "Set a file's quality, languages and release group",
+        "description": "Sets the fields that are present and marks the file's values\n`manual`, so no scan or import overwrites them. `quality` is a\nquality key (as `listQualities` gives); `languages` are language\nnames as the release parser gives them (`English`, `French`,\n`Portuguese (Brazil)`, ...; matched without case, repeats dropped);\na null or empty `release_group` clears it. An empty body, an\nunknown quality or an unknown language is 400 `invalid_request`\n(the details list the allowed values). A file that is removed or\nunknown is 404.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "quality": {
+                    "type": "string"
+                  },
+                  "languages": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "release_group": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The file after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleFile"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/files/delete": {
+      "post": {
+        "operationId": "deleteFiles",
+        "summary": "Delete files from disk",
+        "description": "Deletes each listed file from disk, then marks its row removed (the\nepisode loses its file when it has no other) and writes\n`file_deleted` history. `ids` holds 1 to 500 file ids; repeats are\nignored. Nothing is deleted when an id names no live file (404,\n`error.details.unknown_ids`) or when the server cannot write to a\nfile's library folder (403 `files_not_writable`). A file already\ngone from disk is still marked removed and listed in `missing`. A\nfile that cannot be deleted keeps its row and is listed in `failed`\nwith the reason. Empty folders are left in place.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "ids"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 500,
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What happened to each file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "deleted",
+                    "missing",
+                    "failed"
+                  ],
+                  "properties": {
+                    "deleted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "missing": {
+                      "type": "array",
+                      "description": "Files that were not on disk; their rows are removed too.",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "failed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "reason"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "Not an administrator (`forbidden`), or a library folder is read-only (`files_not_writable`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/series/{id}/history": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "listSeriesHistory",
+        "summary": "The history of a series",
+        "description": "What happened to the series, newest first, a page at a time\n(`next_cursor` is null on the last page). Events: `grabbed`\n(`data`: indexer, indexer_id, client, size, guid, and `manual: true`\nfor a release an administrator picked), `imported` (path, file_id),\n`upgraded` (an import added a file while the item had one;\nold_quality, old_path, old_file_id, path, and `old_deleted`: whether\nthe import deleted the old file, which stays on a read-only library\nor when the delete fails), `download_failed`\n(reason, and `manual: true` when an administrator marked it or\nremoved it with the blocklist), `file_deleted` (path, file_id),\n`file_renamed` (old_path, new_path, file_id) and `file_moved`\n(old_path, new_path, old_library_id, new_library_id, file_id). A grab writes one row\nper listed episode in the library, or one row with no episode for a\nwhole season; a grab whose title is not in its library writes none.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "episode_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only the rows about this episode."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "next_cursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/HistoryEntry"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "Null on the last page."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/movies/{id}/history": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "listMovieHistory",
+        "summary": "The history of a movie",
+        "description": "What happened to the movie, newest first, a page at a time\n(`next_cursor` is null on the last page). Events: `grabbed`\n(`data`: indexer, indexer_id, client, size, guid, and `manual: true`\nfor a release an administrator picked), `imported` (path, file_id),\n`upgraded` (an import added a file while the item had one;\nold_quality, old_path, old_file_id, path, and `old_deleted`: whether\nthe import deleted the old file, which stays on a read-only library\nor when the delete fails), `download_failed`\n(reason, and `manual: true` when an administrator marked it or\nremoved it with the blocklist), `file_deleted` (path, file_id),\n`file_renamed` (old_path, new_path, file_id) and `file_moved`\n(old_path, new_path, old_library_id, new_library_id, file_id). A grab writes one row\nper listed episode in the library, or one row with no episode for a\nwhole season; a grab whose title is not in its library writes none.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "next_cursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/HistoryEntry"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "Null on the last page."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/series/{id}/search": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "searchSeries",
+        "summary": "Search every wanted episode of a series",
+        "description": "Starts a `title-search` job (key `series:<id>`) at priority\n`requested` and returns at once; a search already active for the\nseries is raised and returned with `promoted: true`.\n\nThe job searches every wanted episode: the episode, its season and\nthe series are monitored, it has aired (an air date not after\ntoday), and it has no live file, or its best file is below the\ncutoff of a profile that allows upgrades. A season (not specials)\nwith 3 or more wanted episodes is searched as a season pack first;\nwhen a pack is grabbed its episodes are not searched again. Each\nsearch grabs the best accepted release (an item with a file needs an\nupgrade under the profile's upgrade rules) and writes `grabbed`\nhistory without `manual`. Every episode searched gets `searched_at`.\nThe job uses only indexers enabled for automatic search. The job\nresult is a `TitleSearchJobResult`; `progress` has the same shape.\n\nThe profile in effect is the series profile, else the library\ndefault, else the first profile by name. No quality profile at all\nis 409 `no_profile`, checked before the job starts.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Search started, or the active search raised.",
+            "headers": {
+              "Location": {
+                "description": "URL of the job.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "No quality profile exists (`no_profile`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "$ref": "#/components/responses/TitleSearchUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/movies/{id}/search": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "searchMovie",
+        "summary": "Search for a film",
+        "description": "The film page's Automatic Search. Starts a `title-search` job (key\n`movie:<id>`) as `searchSeries` does. The search is by hand, as\nRadarr's Search Movie: the film is searched whatever its monitored\nflag and when it was last searched (`wanted` is always 1). When it\nhas a live file, only an upgrade under the profile's rules can be\ngrabbed; with the cutoff met and upgrades off the job ends with\n`nothing_accepted`. It grabs the best accepted release, writes\n`grabbed` history without `manual`, and sets `searched_at`. No\nquality profile at all is 409 `no_profile`, checked before the job\nstarts.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Search started, or the active search raised.",
+            "headers": {
+              "Location": {
+                "description": "URL of the job.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "No quality profile exists (`no_profile`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "$ref": "#/components/responses/TitleSearchUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/episodes/{id}/search": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "searchEpisode",
+        "summary": "Search for one episode now",
+        "description": "Searches the episode now and waits for the answer. Its monitored\nflags (and those of its season and series) and when it was last\nsearched do not matter. It uses the indexers enabled for automatic\nsearch; a release must name the episode (season and number, or the\nabsolute number of an anime). When the episode has a file, a grab\nmust be an upgrade under the profile's rules. The best accepted\nrelease is grabbed and `grabbed` history is written without\n`manual`. Sets `searched_at`.\n\n`outcome` is `grabbed` (with `grab`), `nothing_accepted` (with the\ntop 5 `reasons` and how many releases each refused) or `no_results`.\nWhen releases were accepted but every grab failed, the answer is the\nerror of the last grab, as for `createGrab`. No quality profile at\nall is 409 `no_profile`.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What came of the search.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpisodeSearchResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "No quality profile exists (`no_profile`), or every accepted\nrelease was refused by its client or indexer\n(`no_download_client`, `indexer_limit_reached`).\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "$ref": "#/components/responses/TitleSearchUnavailable"
+          },
+          "502": {
+            "$ref": "#/components/responses/GrabFailed"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/episodes/{id}/release-search": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "searchEpisodeReleases",
+        "summary": "Interactive release search for an episode",
+        "description": "`searchReleases` with the input filled from the episode: kind\n`episode`, the profile in effect (the series profile, else the\nlibrary default, else the first by name), the series title and\nyear, its TVDB, TMDB and IMDb ids, the season and episode number,\nthe episode runtime (else the series runtime), and `anime` from the\nseries type, with the absolute episode number. The episode's best\nlive file is passed as the held file, so a release that is not an\nupgrade under the profile's rules is shown refused with its reason.\nNothing is grabbed. No quality profile at all is 409 `no_profile`.\n`refresh` asks every indexer again, even one with cached results.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "Optional. A missing or empty body is `{\"refresh\": false}`.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TitleReleaseSearchInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The releases and the indexers that failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseSearchResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is malformed or has an unknown field (`invalid_json`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "No quality profile exists (`no_profile`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "$ref": "#/components/responses/TitleSearchUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/movies/{id}/release-search": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "searchMovieReleases",
+        "summary": "Interactive release search for a film",
+        "description": "`searchReleases` with the input filled from the film: kind `movie`,\nthe profile in effect, the title and year, the TMDB and IMDb ids and\nthe runtime. The film's best live file is passed as the held file,\nso a release that is not an upgrade under the profile's rules is\nshown refused with its reason. Nothing is grabbed. No quality\nprofile at all is 409 `no_profile`. `refresh` asks every indexer\nagain, even one with cached results.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "Optional. A missing or empty body is `{\"refresh\": false}`.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TitleReleaseSearchInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The releases and the indexers that failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseSearchResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is malformed or has an unknown field (`invalid_json`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "No quality profile exists (`no_profile`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "501": {
+            "$ref": "#/components/responses/TitleSearchUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/history/{id}/failed": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "markHistoryFailed",
+        "summary": "Mark a download failed",
+        "description": "For a `grabbed` or `imported` row of a download: puts the release on\nthe blocklist, sets the grab `failed`, writes `download_failed`\nhistory with `data.manual = true`, and sends the request that made\nthe grab back to `wanted`, which searches again. Imported files stay\non disk. Any other row, a row with no grab, a grab that is gone or\nalready failed is 409 `history_not_failable` (`details.event`).\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Marked failed."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The row cannot be marked failed (`history_not_failable`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/images/usage": {
+      "get": {
+        "operationId": "getImageUsage",
+        "summary": "Image storage usage",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Image storage usage.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageUsage"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
@@ -6672,7 +8290,7 @@
       "get": {
         "operationId": "getSeriesProgress",
         "summary": "The signed-in user's progress for every episode of a series",
-        "description": "One call for a series page: the progress of each episode the user has\nany progress on, in season then episode order (`items`), and the episode\nto watch next (`next_episode_id`). Episodes with no progress are left\nout of `items`, so an empty list means nothing has been watched.\n\n`next_episode_id` is the first unwatched episode after the last watched\none, in the same order. When nothing follows the last watched episode,\nit is the first unwatched episode of the series, so an episode skipped\nearlier is not lost. With nothing watched it is the first episode. The\nkey is absent when every episode is watched or the series has no\nepisodes. \"Watched\" is the stored flag, set by the watched threshold\n(`items/{id}/progress`) or explicitly. An episode without a playable\nfile still counts here; check `playable` on the episode list.\n\nA series in a library the user may not see answers 404 `not_found`, as\nfor a missing series.\n",
+        "description": "One call for a series page: the progress of each episode the user has\nany progress on, in season then episode order (`items`), and the episode\nto watch next (`next_episode_id`). Episodes with no progress are left\nout of `items`, so an empty list means nothing has been watched.\n\n`next_episode_id` is the first unwatched episode after the last watched\none, in the same order. When nothing follows the last watched episode,\nit is the first unwatched episode of the series, so an episode skipped\nearlier is not lost. With nothing watched it is the first episode. The\nkey is absent when every episode is watched or the series has no\nepisodes. Only an episode with a file is picked; the episodes without a\nfile that were passed over are in `skipped`. \"Watched\" is the stored flag, set by the watched threshold\n(`items/{id}/progress`) or explicitly.\n\nA series in a library the user may not see answers 404 `not_found`, as\nfor a missing series.\n",
         "tags": [
           "user",
           "admin"
@@ -6750,7 +8368,7 @@
       "get": {
         "operationId": "search",
         "summary": "Search titles, episodes and libraries",
-        "description": "Type-ahead and results-page search over what the caller may see:\nmovies, series and episodes that have been scanned and matched to\nmetadata and still have a file, plus libraries. Hits from libraries\nthe caller cannot see never appear, and neither cursors nor anything\nelse counts them. There are no totals; page with `next_cursor`.\n\nMatching is by word prefix, folded for case and accents (`amelie`\nfinds Amélie, `bat` finds Batman but `atma` does not), and a title's\nhyphenated or dotted words also match written together (`spiderman`\nfinds Spider-Man). Every word of `q` must match. Text is plain: no\noperators, and quotes or symbols are ignored. `S02E03` (any case,\noptional space) restricts the hits to that episode number, and the\nremaining words then also match the series title. A 4-digit year in\n`q` ranks titles of that year first. Typos are not tolerated.\nCJK and Thai text matches only at the start of a run of characters.\n\nOrder: `tier` (`exact` title, `title_prefix`, `word_prefix` of the\ntitle, then `other` fields), then movies and series before\nepisodes, then a matching year, then relevance, then sort title.\nLibraries always come after every title. Relevance statistics are\ncomputed over the whole index, including titles the caller cannot\nsee; this affects order only.\n\nStored metadata of titles no library holds (from `searchOnline`) is\nsearched too, as `discovery` hits after the owned hits of each tier. A\ntitle held by a library the caller can see appears once, as that\nlibrary's hit; one held only by hidden libraries is a plain discovery\nhit. `library_id` returns owned hits only.\n\nSettings come last, as `kind: setting`, matched on name and label, then\ndescription, with typos tolerated. They are the caller's own user\nsettings (`listUserSettings`, ids `user.settings.*`) and, for an\nadministrator, the server settings (ids `admin.settings.*`). The scope\nis the first part of `id`, and the subtitle starts with `Settings` or\n`Server settings`. Values are never searched. A query with a dot\nsearches by area: `playback.` lists the area, `playback.link` matches\nthe words inside it (typos allowed there, not in the area, which is an\nexact or prefix match), and `user.` or `admin.` limit the scope. The\nword `settings` is not typed. A leading `kownip` word is ignored, so\n`KOWNIP_PLAYBACK_LINK_TTL` and `playback link ttl` find the same\nsetting. Areas and keys for suggestions: `listSettingAreas`.\n\nBuild links from `kind` and `id` (and `parent.id` for an episode):\n`getMovie`, `getSeries`, `getEpisode`, `getLibrary`,\n`getTitleMetadata` for discovery hits.\n",
+        "description": "Type-ahead and results-page search over what the caller may see:\nmovies, series and episodes that have been scanned and matched to\nmetadata and still have a file, plus libraries. Hits from libraries\nthe caller cannot see never appear, and neither cursors nor anything\nelse counts them. There are no totals; page with `next_cursor`.\n\nMatching is by word prefix, folded for case and accents (`amelie`\nfinds Amélie, `bat` finds Batman but `atma` does not), and a title's\nhyphenated or dotted words also match written together (`spiderman`\nfinds Spider-Man). Every word of `q` must match. Text is plain: no\noperators, and quotes or symbols are ignored. `S02E03` (any case,\noptional space) restricts the hits to that episode number, and the\nremaining words then also match the series title. A 4-digit year in\n`q` ranks titles of that year first. Typos are not tolerated.\nCJK and Thai text matches only at the start of a run of characters.\n\nOrder: `tier` (`exact` title, `title_prefix`, `word_prefix` of the\ntitle, then `other` fields), then movies and series before\nepisodes, then a matching year, then relevance. For equally ranked\nexact or title-prefix matches to movies and series, stored TMDB popularity\nbreaks the tie when all tied results have a score. Remaining ties use sort title.\nLibraries always come after every title. Relevance statistics are\ncomputed over the whole index, including titles the caller cannot\nsee; this affects order only.\n\nStored metadata of titles no library holds (from `searchOnline`) is\nsearched too, as `discovery` hits after the owned hits of each tier. A\ntitle held by a library the caller can see appears once, as that\nlibrary's hit; one held only by hidden libraries is a plain discovery\nhit. `library_id` returns owned hits only.\n\nSettings come last, as `kind: setting`, matched on name and label, then\ndescription, with typos tolerated. They are the caller's own user\nsettings (`listUserSettings`, ids `user.settings.*`) and, for an\nadministrator, the server settings (ids `admin.settings.*`). The scope\nis the first part of `id`, and the subtitle starts with `Settings` or\n`Server settings`. Values are never searched. A query with a dot\nsearches by area: `playback.` lists the area, `playback.link` matches\nthe words inside it (typos allowed there, not in the area, which is an\nexact or prefix match), and `user.` or `admin.` limit the scope. The\nword `settings` is not typed. A leading `kownip` word is ignored, so\n`KOWNIP_PLAYBACK_LINK_TTL` and `playback link ttl` find the same\nsetting. Areas and keys for suggestions: `listSettingAreas`.\n\nBuild links from `kind` and `id` (and `parent.id` for an episode):\n`getMovie`, `getSeries`, `getEpisode`, `getLibrary`,\n`getTitleMetadata` for discovery hits.\n",
         "tags": [
           "user",
           "admin"
@@ -6998,7 +8616,7 @@
       "get": {
         "operationId": "searchOnline",
         "summary": "Search the metadata providers",
-        "description": "Asks the metadata provider the administrator chose (TMDB, TVDB, or both under `hybrid`, which uses TMDB for movies and TVDB for series; `KOWNIP_METADATA_PROVIDER`) for `q`, stores\nevery result as a `titles_metadata` row, and answers once all of them\nhave replied. Type-ahead (`search`) never calls the providers; this\nruns only when a user asks to search online. Results already held by a\nlibrary the caller can see come back as that library's hit; the rest\nare `discovery` hits, which `search` finds afterwards without asking\nthe providers again.\n\nThe same query (per provider, kind and year) is answered from memory\nfor 10 minutes. Users who are not administrators need online search\nallowed (`admin.settings.search.online_for_users`, on by default) and\nare limited to `admin.settings.search.online_per_minute` provider\nrequests a minute; answers from memory do not count.\n",
+        "description": "Asks the metadata provider the administrator chose (TMDB, TVDB, or both under `hybrid`, which uses TMDB for movies and TVDB for series; `KOWNIP_METADATA_PROVIDER`) for `q`, stores\nevery result as a `titles_metadata` row, and answers once all of them\nhave replied. Type-ahead (`search`) never calls the providers; this\nruns only when a user asks to search online. Results already held by a\nlibrary the caller can see come back as that library's hit; the rest\nare `discovery` hits, which `search` finds afterwards without asking\nthe providers again.\n\nA TMDB search across movies and series without a year uses TMDB's\nmixed search order. Other searches group results by provider and kind,\nthen sort each group by popularity.\n\nThe same query (per provider, kind and year) is answered from memory\nfor 10 minutes. Users who are not administrators need online search\nallowed (`admin.settings.search.online_for_users`, on by default) and\nare limited to `admin.settings.search.online_per_minute` provider\nrequests a minute; answers from memory do not count.\n\nA provider answers only when every word of `q` is in a title, so one\nwrong word (\"was\" for \"got\") hides the title. When every provider\nanswered and none found anything, shorter queries are tried in turn\n(`q` without filler words such as \"the\" or \"was\", then, for 3 to 8\nwords, `q` without one other word at a time), at most 4 of them. The\nfirst that finds something is the answer, and `retried_query` names it.\nEach retry counts against the per-user limit; a retry over the limit\nends the retries with the empty answer.\n",
         "tags": [
           "user",
           "admin"
@@ -7051,7 +8669,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The providers' results, most popular first.",
+            "description": "The providers' ranked results.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7072,6 +8690,10 @@
                       "items": {
                         "$ref": "#/components/schemas/ProviderStatus"
                       }
+                    },
+                    "retried_query": {
+                      "type": "string",
+                      "description": "Present only when `q` found nothing and a shorter query\nfound `items`: that query, as sent to the providers.\nClients show it (\"Showing results for ...\").\n"
                     }
                   }
                 }
@@ -7225,7 +8847,7 @@
       "post": {
         "operationId": "createLounge",
         "summary": "Create a Lounge Room",
-        "description": "Creates a room that plays `item_id` and makes the caller its host. A\nuser is in at most one room at a time. Without `name` the server picks\none. `file_id` picks a file the way `startPlayback` does.\nThe caller needs access to the item, the same rule as `startPlayback`.\n",
+        "description": "Creates a room that plays `item_id` and makes the caller its host. A\nuser is in at most one room at a time. Without `name` the server picks\none. `file_id` picks a file the way `startPlayback` does.\nThe caller needs access to the item, the same rule as `startPlayback`.\nWithout `item_id` the room has no title: its `item_id` and `file_id`\nare null and its phase is `idle` until the host sends `set_item` on\nthe socket. The response is the same.\n",
         "tags": [
           "user"
         ],
@@ -7299,7 +8921,7 @@
       "get": {
         "operationId": "listLounges",
         "summary": "List the rooms the caller may join",
-        "description": "A room is listed only to a user who can see its item. `join` says how\nthe entry appears to the caller: `open`, `invited` (a closed or hidden\nroom the caller is invited to or is a member of) or `locked` (closed,\nneeds the code). `item` is present only for `open` and `invited`\nentries. Hidden rooms are listed only to members and invitees. Order:\n`invited`, `open`, `locked`, then by name.\n",
+        "description": "A room with a title is listed only to a user who can see its item. A\nroom with no title is listed by its access mode alone (open: every\nuser; closed: `locked`, or `invited`; hidden: invited users and\nmembers only) and has no `item`. `join` says how\nthe entry appears to the caller: `open`, `invited` (a closed or hidden\nroom the caller is invited to or is a member of) or `locked` (closed,\nneeds the code). `item` is present only for `open` and `invited`\nentries. Hidden rooms are listed only to members and invitees. Order:\n`invited`, `open`, `locked`, then by name.\n",
         "tags": [
           "user"
         ],
@@ -7521,7 +9143,7 @@
       "get": {
         "operationId": "connectLounge",
         "summary": "The room socket (WebSocket)",
-        "description": "Upgrades to a WebSocket. Optional query `code` is the join code.\nBefore the upgrade: a request with an `Origin` header must carry the\nhost and port of the request's own `Host` (case-insensitive, scheme\nignored, default ports 80 and 443 ignored), else 403\n`forbidden_origin`; a client without `Origin` (not a browser) is allowed.\nAn unknown room is 404 and a wrong `code` counts toward the 5 per\nminute limit of `getLoungeByCode` (429 `rate_limited`).\n\nFrames are JSON text, `{\"t\": \"<type>\", ...}`, snake_case keys. Times\nare epoch milliseconds of the server clock, positions are\nmilliseconds, `c0` is echoed untouched. The first client frame must\nbe `hello` within 10 s, else `error {code: \"bad_hello\"}` and close. The\nmember id is `{user_id}:{device_id}`.\n\nClient to server: `hello {device_id, caps:{rate}, engine}`,\n`ping {c0}`, `play {seen_rev}`, `pause {seen_rev}`,\n`seek {position_ms}`, `ready {rev, position_ms}`,\n`buffering {position_ms}`, `buffered {position_ms}`,\n`in_sync {position_ms, at}`, `restarting {}`, `cant_play {reason}`,\n`rejoin_gate {}`, `report {position_ms, at}`, `wait_for {member}`,\n`resume_now {}`, `next_now {}`, `cancel_next {}`,\n`next_decision {choice: share|without|stop}`, `share {user_ids}`,\n`share_decision {user_id, allow}`, `invite {user_ids}`,\n`uninvite {user_id}`, `kick {member}`, `transfer {member}`,\n`transfer_acting {member}`, `leave {}`,\n`set_settings {name?, control?, stall_policy?, auto_next?, access?,\nmax_members?, gate_timeout_ms?}`.\n\nServer to client: `welcome {member_id, server_now, room}` (first frame\nof a joined socket), `pong {c0, s1, s2}` (`s1` when the ping arrived,\n`s2` when the pong left), `state {room}` after every revision,\n`members {members}`, `resync {}`, `error {code}`,\n`join_prompt {members}`, `share_prompt {kind: join|next, users:\n[{user_id, name}], item_id, shareable}`, `pending {reason: \"approval\"}`,\n`removed {reason}`, `ended {reason}`. `room` is `LoungeRoom` and each\nmember is `LoungeMember`.\n\nA user without access who joins with a valid code gets `pending` and\nwaits for the host (`share_decision`); then `welcome`, or\n`error {code: \"need_share\"}` and a close. Join errors are\n`error {code}` then a close: `need_code`, `need_share`, `full`,\n`refused`, `bad_hello`, `rate_limited`. A frame that does not parse or\nis unknown gets `error {code: \"bad_message\"}` and the socket stays\nopen. `removed` and `ended` are followed by a close.\n\nLimits: text frames only (a binary frame closes with 1003), 4 KiB\nper message (more closes with 1009), 20 messages per second (more\nsends `error {code: \"rate_limited\"}` and closes with 1008). The server\nsends a WebSocket Ping frame every 20 s and closes a connection that\nhas been silent for 45 s. When the socket closes the member goes\noffline but stays in the room.\n",
+        "description": "Upgrades to a WebSocket. Optional query `code` is the join code.\nBefore the upgrade: a request with an `Origin` header must carry the\nhost and port of the request's own `Host` (case-insensitive, scheme\nignored, default ports 80 and 443 ignored), else 403\n`forbidden_origin`; a client without `Origin` (not a browser) is allowed.\nAn unknown room is 404 and a wrong `code` counts toward the 5 per\nminute limit of `getLoungeByCode` (429 `rate_limited`).\n\nFrames are JSON text, `{\"t\": \"<type>\", ...}`, snake_case keys. Times\nare epoch milliseconds of the server clock, positions are\nmilliseconds, `c0` is echoed untouched. The first client frame must\nbe `hello` within 10 s, else `error {code: \"bad_hello\"}` and close. The\nmember id is `{user_id}:{device_id}`.\n\nClient to server: `hello {device_id, caps:{rate}, engine}`,\n`ping {c0}`, `play {seen_rev}`, `pause {seen_rev}`,\n`seek {position_ms}`, `ready {rev, position_ms}`,\n`buffering {position_ms}`, `buffered {position_ms}`,\n`in_sync {position_ms, at}`, `restarting {}`, `cant_play {reason}`,\n`rejoin_gate {}`, `report {position_ms, at}`, `wait_for {member}`,\n`resume_now {}`, `set_item {item_id, file_id?}`, `clear_item {}`,\n`here {}`, `away {}`, `next_now {}`, `cancel_next {}`,\n`next_decision {choice: share|without|stop}`, `share {user_ids}`,\n`share_decision {user_id, allow}`, `invite {user_ids}`,\n`uninvite {user_id}`, `kick {member}`, `transfer {member}`,\n`transfer_acting {member}`, `leave {}`,\n`set_settings {name?, control?, stall_policy?, auto_next?, access?,\nmax_members?, gate_timeout_ms?}`.\n\nServer to client: `welcome {member_id, server_now, room}` (first frame\nof a joined socket), `pong {c0, s1, s2}` (`s1` when the ping arrived,\n`s2` when the pong left), `state {room}` after every revision,\n`members {members}`, `resync {}`, `error {code}`,\n`join_prompt {members}`, `share_prompt {kind: join|next|item, users:\n[{user_id, name}], item_id, shareable}`, `pending {reason: \"approval\"}`,\n`removed {reason}`, `ended {reason}`. `room` is `LoungeRoom` and each\nmember is `LoungeMember`.\n\nA room with no title has phase `idle` and null `item_id` and\n`file_id`. In `idle`, `play`, `pause`, `seek`, `next_now` and\n`cancel_next` get `error {code: \"no_title\"}`; joining needs no access\ncheck, and settings, invites, kick, transfer and end work as usual.\n`set_item` (the host, or the acting host while the host is away) works\nin every phase of a room that has not ended: the sender needs their own\naccess to the item (else `error {code: \"not_allowed\"}`), an unknown\nitem or an item with no playable file is `error {code: \"no_file\"}`,\nand the same item and file again changes nothing. When members lack\naccess to the new item the host gets `share_prompt {kind: \"item\"}` and\nanswers with `next_decision` (`share` gives room passes, `without`\nremoves them with `removed {reason: \"no_access\"}`, `stop` cancels); no\nanswer in 60 s counts as `stop`, and the room keeps its state while\nthe question is open. Applying the change ends the room's old passes,\ncancels up next, and sets position 0 with phase `waiting` (`resume`\nfalse), then `paused`; `changed_by` is the sender.\n\n`clear_item {}` (the host, or the acting host while the host is away;\nanyone else gets `error {code: \"not_allowed\"}`) stops the title for\neveryone: the room goes to phase `idle` with null `item_id` and\n`file_id`, `rev` goes up and `state` is broadcast, `changed_by` is\nthe sender. The gate, `waiting_on`, joining and catch-up states, the\njoin prompt, up next, a pending `share_prompt {kind: \"item\"}` or\nnext-episode question, and the room passes end. Waiting join requests\nare let in. Members, invites and settings stay. On an `idle` room it\ndoes nothing and is not an error.\n\nWatching: `here {}` says this device shows the room's player, `away\n{}` that it no longer does. A device starts not watching, and every\nreconnect starts not watching again. A device that is not watching is\nleft out of every gate and the ready check: it is never in\n`waiting_on`, never moves to `catch_up`, and its `ready`, `buffering`\nand `in_sync` are ignored. It still gets `state`, `members` and the\nprompts. `here` in a room with a title makes the device a late joiner\n(gate `joining`; the host gets `join_prompt` while the room plays,\nexcept for a device that was watching and reconnected within 30 s);\nin an `idle` room it only sets the flag. `away` stops any gate from\nwaiting on the device. When the last watching device stops watching\n(by `away` or a disconnect) while the room plays, the room pauses at\nits current position. The acting-host handoff follows the connection\nonly, not watching; among the members who qualify, one with a\nwatching device is picked first.\n\nA user without access who joins with a valid code gets `pending` and\nwaits for the host (`share_decision`); then `welcome`, or\n`error {code: \"need_share\"}` and a close. Join errors are\n`error {code}` then a close: `need_code`, `need_share`, `full`,\n`refused`, `bad_hello`, `rate_limited`. A frame that does not parse or\nis unknown gets `error {code: \"bad_message\"}` and the socket stays\nopen. `removed` and `ended` are followed by a close.\n\nThe socket belongs to the sign-in session it opened with. When that\nsession ends (sign-out, OIDC logout, an admin revoking it or\ndisabling or demoting the user, a password reset or change, expiry),\nthe socket gets `error {code: \"unauthenticated\"}` and closes with\n1008. The user stays a member: the device goes offline like for any\ndisconnect, and other sessions of the user stay connected.\n\nLimits: text frames only (a binary frame closes with 1003), 4 KiB\nper message (more closes with 1009), 20 messages per second (more\nsends `error {code: \"rate_limited\"}` and closes with 1008). The server\nsends a WebSocket Ping frame every 20 s and closes a connection that\nhas been silent for 45 s. When the socket closes the member goes\noffline but stays in the room.\n",
         "tags": [
           "user"
         ],
@@ -8055,6 +9677,125 @@
         }
       }
     },
+    "/images/series/{id}/episodes/{season}/{number}/still": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "name": "season",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        },
+        {
+          "name": "number",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getGuideEpisodeStill",
+        "summary": "Full-size still of an episode the provider lists",
+        "description": "When the full-size still is not stored, answers with the small one and downloads the full size in the background.\nThe full-size still of an episode in the series' guide, for the episode\ndetails. `SeriesEpisodeItem.still_url` points here when moss has one.\n404 when the provider has one size only (use the thumb).\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Image"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/images/episodes/{id}/still": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getEpisodeStill",
+        "summary": "Full-size episode still",
+        "description": "When the full-size still is not stored, answers with the small one and downloads the full size in the background.\nThe episode's still at full size, for the episode details. Lists use\nthe smaller thumb. 404 when the provider has one size only.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Image"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/images/signin/{slot}": {
+      "parameters": [
+        {
+          "name": "slot",
+          "in": "path",
+          "required": true,
+          "description": "The position in `ServerInfo.signin.backdrops`, 0 to 4.",
+          "schema": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getSigninBackdrop",
+        "summary": "A sign-in page backdrop",
+        "description": "One of the backdrops that `getServerInfo` lists in `signin.backdrops`.\nIt needs no credentials. moss picks up to 5 movies and series with a\nbackdrop at random and keeps the pick for an hour. The `v` query\nparameter in the listed paths changes with each pick; the server\nignores it. 404 when `KOWNIP_SIGNIN_ARTWORK` is not `backdrops`, when\nthe pick has fewer than 3 backdrops, or for an empty slot, so no other\nartwork is public.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Image"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/api/v1/items/{id}/playback": {
       "parameters": [
         {
@@ -8125,7 +9866,7 @@
             }
           },
           "422": {
-            "description": "The file could not be probed (`probe_failed`); the next request\ntries again. Or: nothing the client can play (`cannot_play`).\n`details.reasons` is a list of `UnavailableTrack`. When the\nselected video or audio codec is outside the client's profile and\nthe server cannot convert it, the stream is refused rather than\nremuxed, and `message` names the codec. A requested `burn_subtitle`\nthat cannot\nbe served (transcoding disabled, or the engine cannot burn that\ntrack) is refused here with the burned track's reason; there is no\nfallback to playback without it.\n",
+            "description": "The file could not be probed (`probe_failed`). A failed probe is\nremembered for 10 minutes, during which a request answers this at\nonce; after that the next request tries again. Or: nothing the\nclient can play (`cannot_play`).\n`details.reasons` is a list of `UnavailableTrack`. When the\nselected video or audio codec is outside the client's profile and\nthe server cannot convert it, the stream is refused rather than\nremuxed, and `message` names the codec. A requested `burn_subtitle`\nthat cannot\nbe served (transcoding disabled, or the engine cannot burn that\ntrack) is refused here with the burned track's reason; there is no\nfallback to playback without it.\n",
             "content": {
               "application/json": {
                 "schema": {
@@ -8135,7 +9876,7 @@
             }
           },
           "503": {
-            "description": "Transcoding is at capacity (`transcode_busy`), or the on-demand\nprobe took longer than 30 seconds (`probe_timeout`; the probe\ncarries on in the background and a retry may find it done).\n`transcode_busy` carries a suggested wait in `details.retry_after_s`,\nin seconds, also sent as the `Retry-After` header; a remux is\nnever refused for capacity.\n",
+            "description": "Transcoding is at capacity (`transcode_busy`), or the file is\nbeing prepared for its first play (`preparing`): the on-demand\nprobe took longer than 30 seconds and carries on in the background\nfor up to 5 minutes. `preparing` sends `Retry-After: 5`; retry the\nsame request. `transcode_busy` carries a suggested wait in\n`details.retry_after_s`, in seconds, also sent as the `Retry-After`\nheader; a remux is never refused for capacity.\n",
             "headers": {
               "Retry-After": {
                 "description": "Suggested wait before retrying, in seconds.",
@@ -8502,7 +10243,7 @@
       "post": {
         "operationId": "login",
         "summary": "Sign in with a username and password",
-        "description": "Returns a session token and sets the `moss_session` cookie. Every\nfailure, including an unknown user and a disabled account, answers the\nsame 401 body. After ten consecutive failures a username answers 429\nfor a while, even with the right password.\n",
+        "description": "Returns a session token and sets the `moss_session` cookie. Every\nfailure, including an unknown user and a disabled account, answers the\nsame 401 body. After ten consecutive failures a username answers 429\nfor a while, even with the right password. When\n`KOWNIP_ACCOUNTS_SIGNIN_METHODS` is `passkey` and passkeys work, every\nrequest answers `403 password_signin_off`; one-time login codes still\nwork. `getServerInfo` lists `password` in `signin.methods` exactly when\nthis endpoint takes a password.\n",
         "tags": [
           "admin",
           "user"
@@ -8547,6 +10288,16 @@
           },
           "401": {
             "$ref": "#/components/responses/InvalidCredentials"
+          },
+          "403": {
+            "description": "Password sign-in is off (`password_signin_off`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyAttempts"
@@ -8835,7 +10586,7 @@
             "$ref": "#/components/responses/Unauthenticated"
           },
           "409": {
-            "description": "Passkeys are off: `KOWNIP_ACCOUNTS_PASSKEYS` is false, or the server has no https public URL with a host name (`passkeys_unavailable`).",
+            "description": "Passkeys are off: `KOWNIP_ACCOUNTS_SIGNIN_METHODS` is `password`, or the server has no https public URL with a host name (`passkeys_unavailable`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -8947,7 +10698,7 @@
             }
           },
           "409": {
-            "description": "Passkeys are off: `KOWNIP_ACCOUNTS_PASSKEYS` is false, or the server has no https public URL with a host name (`passkeys_unavailable`).",
+            "description": "Passkeys are off: `KOWNIP_ACCOUNTS_SIGNIN_METHODS` is `password`, or the server has no https public URL with a host name (`passkeys_unavailable`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -9013,7 +10764,7 @@
             "$ref": "#/components/responses/InvalidCredentials"
           },
           "409": {
-            "description": "Passkeys are off: `KOWNIP_ACCOUNTS_PASSKEYS` is false, or the server has no https public URL with a host name (`passkeys_unavailable`).",
+            "description": "Passkeys are off: `KOWNIP_ACCOUNTS_SIGNIN_METHODS` is `password`, or the server has no https public URL with a host name (`passkeys_unavailable`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -11912,6 +13663,24 @@
           "type": "string"
         }
       },
+      "DeleteFiles": {
+        "name": "delete_files",
+        "in": "query",
+        "description": "Also delete the title's files from disk.",
+        "schema": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "ExcludeFromScan": {
+        "name": "exclude",
+        "in": "query",
+        "description": "Without `delete_files`: add the title's folder (or loose files) to the\nlibrary's scan exclusions so a rescan does not add it again.\n",
+        "schema": {
+          "type": "boolean",
+          "default": true
+        }
+      },
       "Limit": {
         "name": "limit",
         "in": "query",
@@ -12023,6 +13792,16 @@
       }
     },
     "responses": {
+      "TitleSearchUnavailable": {
+        "description": "Title searches are not configured on this server (`not_implemented`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "BadRequest": {
         "description": "The request is invalid. Codes seen: `invalid_json`, `invalid_username`, `invalid_password`, `invalid_limit`,\n`invalid_cursor`, `invalid_query`, `invalid_query_string`, and the\nfield codes of the operation (`invalid_name`, `invalid_kind`, ...).\n",
         "content": {
@@ -12288,6 +14067,44 @@
       }
     },
     "schemas": {
+      "ImageUsage": {
+        "type": "object",
+        "description": "Files and bytes per image kind. Images stored before sizes were recorded count as 0 bytes.",
+        "required": [
+          "kinds",
+          "total_bytes"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "files",
+                "bytes"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "files": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              }
+            }
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "IssueSend": {
         "type": "object",
         "additionalProperties": false,
@@ -12782,22 +14599,27 @@
           "next_episode_id": {
             "type": "string",
             "description": "The episode to watch next. Absent when there is none (see the operation)."
+          },
+          "skipped": {
+            "type": "array",
+            "description": "Episodes without a file that lie before `next_episode_id`. When\n`next_episode_id` is absent it holds the first episode without a\nfile after the last watched one, if any.\n",
+            "items": {
+              "$ref": "#/components/schemas/SkippedEpisode"
+            }
           }
         }
       },
       "LoungeCreate": {
         "type": "object",
-        "required": [
-          "item_id"
-        ],
         "additionalProperties": false,
         "properties": {
           "item_id": {
-            "type": "string"
+            "type": "string",
+            "description": "The title to play; the room starts with no title (phase `idle`) when omitted."
           },
           "file_id": {
             "type": "string",
-            "description": "A file of the item; the default file when omitted."
+            "description": "A file of the item; the default file when omitted. Ignored without `item_id`."
           },
           "name": {
             "type": "string",
@@ -12871,6 +14693,7 @@
           "name",
           "host",
           "member_count",
+          "members",
           "join",
           "full"
         ],
@@ -12887,6 +14710,14 @@
           "member_count": {
             "type": "integer"
           },
+          "members": {
+            "type": "array",
+            "maxItems": 3,
+            "description": "Up to 3 other users in the room, in join order. The host is not in it.",
+            "items": {
+              "$ref": "#/components/schemas/LoungeUserRef"
+            }
+          },
           "join": {
             "type": "string",
             "enum": [
@@ -12901,7 +14732,7 @@
           },
           "item": {
             "$ref": "#/components/schemas/LoungeItemRef",
-            "description": "Present for `open` and `invited` entries only."
+            "description": "Present for `open` and `invited` entries of a room with a title."
           }
         }
       },
@@ -12911,8 +14742,7 @@
           "id",
           "name",
           "host",
-          "member_count",
-          "item"
+          "member_count"
         ],
         "properties": {
           "id": {
@@ -12928,7 +14758,8 @@
             "type": "integer"
           },
           "item": {
-            "$ref": "#/components/schemas/LoungeItemRef"
+            "$ref": "#/components/schemas/LoungeItemRef",
+            "description": "Absent while the room has no title."
           }
         }
       },
@@ -12937,8 +14768,7 @@
         "required": [
           "id",
           "code",
-          "name",
-          "item"
+          "name"
         ],
         "properties": {
           "id": {
@@ -12951,7 +14781,8 @@
             "type": "string"
           },
           "item": {
-            "$ref": "#/components/schemas/LoungeItemRef"
+            "$ref": "#/components/schemas/LoungeItemRef",
+            "description": "Absent while the room has no title."
           }
         }
       },
@@ -12971,7 +14802,7 @@
           },
           "own_access": {
             "type": "boolean",
-            "description": "The user can see the room's current item through their own grants."
+            "description": "The user can see the room's current item through their own grants. Always true while the room has no title."
           }
         }
       },
@@ -13001,7 +14832,9 @@
             "$ref": "#/components/schemas/LoungeUserRef"
           },
           "item_id": {
-            "type": "string"
+            "type": "string",
+            "nullable": true,
+            "description": "Null while the room has no title."
           },
           "access": {
             "type": "string",
@@ -13014,6 +14847,7 @@
           "phase": {
             "type": "string",
             "enum": [
+              "idle",
               "paused",
               "playing",
               "waiting",
@@ -13117,14 +14951,19 @@
             "type": "string"
           },
           "item_id": {
-            "type": "string"
+            "type": "string",
+            "nullable": true,
+            "description": "Null while the room has no title."
           },
           "file_id": {
-            "type": "string"
+            "type": "string",
+            "nullable": true,
+            "description": "Null while the room has no title."
           },
           "phase": {
             "type": "string",
             "enum": [
+              "idle",
               "paused",
               "playing",
               "waiting",
@@ -13191,6 +15030,7 @@
           "user_id",
           "name",
           "connected",
+          "watching",
           "gate",
           "stalled",
           "own_access"
@@ -13208,6 +15048,10 @@
           "connected": {
             "type": "boolean"
           },
+          "watching": {
+            "type": "boolean",
+            "description": "The device is connected and has sent `here` (and no `away` since)."
+          },
           "gate": {
             "type": "string",
             "enum": [
@@ -13224,6 +15068,468 @@
           },
           "cant_play": {
             "type": "string"
+          }
+        }
+      },
+      "MonitoredFlag": {
+        "type": "object",
+        "required": [
+          "monitored"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "monitored": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SeasonMonitoring": {
+        "type": "object",
+        "required": [
+          "id",
+          "series_id",
+          "number",
+          "monitored"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "series_id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "description": "0 is specials."
+          },
+          "monitored": {
+            "type": "boolean"
+          }
+        }
+      },
+      "EpisodeMonitoring": {
+        "type": "object",
+        "required": [
+          "id",
+          "series_id",
+          "season_id",
+          "season",
+          "number",
+          "monitored"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "series_id": {
+            "type": "string"
+          },
+          "season_id": {
+            "type": "string"
+          },
+          "season": {
+            "type": "integer",
+            "description": "The season number."
+          },
+          "number": {
+            "type": "integer"
+          },
+          "monitored": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TitleFile": {
+        "type": "object",
+        "required": [
+          "id",
+          "library_id",
+          "rel_path",
+          "size",
+          "quality",
+          "languages",
+          "release_group",
+          "quality_source",
+          "episodes",
+          "custom_format_score",
+          "custom_formats"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "library_id": {
+            "type": "string"
+          },
+          "rel_path": {
+            "type": "string",
+            "description": "The path relative to the library root."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "quality": {
+            "type": "object",
+            "nullable": true,
+            "required": [
+              "key",
+              "name"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "release_group": {
+            "type": "string",
+            "nullable": true
+          },
+          "quality_source": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "release",
+              "name",
+              "manual"
+            ]
+          },
+          "episodes": {
+            "type": "array",
+            "description": "The episode a series file holds; empty for a movie.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "season",
+                "number"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "season": {
+                  "type": "integer"
+                },
+                "number": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "custom_format_score": {
+            "type": "integer",
+            "nullable": true
+          },
+          "custom_formats": {
+            "type": "array",
+            "description": "The names of the custom formats the file name matches.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "HistoryEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "event",
+          "episode",
+          "source_title",
+          "quality",
+          "grab_id",
+          "data",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "grabbed",
+              "imported",
+              "upgraded",
+              "download_failed",
+              "file_deleted",
+              "file_renamed",
+              "file_moved"
+            ]
+          },
+          "episode": {
+            "type": "object",
+            "nullable": true,
+            "required": [
+              "id",
+              "season",
+              "number"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "season": {
+                "type": "integer",
+                "nullable": true,
+                "description": "Null when the episode is gone."
+              },
+              "number": {
+                "type": "integer",
+                "nullable": true
+              }
+            }
+          },
+          "source_title": {
+            "type": "string",
+            "nullable": true,
+            "description": "The release or file name."
+          },
+          "quality": {
+            "type": "string",
+            "nullable": true,
+            "description": "A quality key."
+          },
+          "grab_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SeriesMonitoring": {
+        "type": "object",
+        "required": [
+          "id",
+          "monitored",
+          "seasons",
+          "episodes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "monitored": {
+            "type": "boolean",
+            "description": "The series flag."
+          },
+          "seasons": {
+            "type": "array",
+            "description": "Every season, by number.",
+            "items": {
+              "$ref": "#/components/schemas/SeasonMonitoring"
+            }
+          },
+          "episodes": {
+            "type": "array",
+            "description": "Every episode, by season and number.",
+            "items": {
+              "$ref": "#/components/schemas/EpisodeMonitoring"
+            }
+          }
+        }
+      },
+      "SeriesSettings": {
+        "type": "object",
+        "required": [
+          "id",
+          "library_id",
+          "monitored",
+          "profile_id",
+          "tags",
+          "path",
+          "series_type",
+          "monitor_new_seasons"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "library_id": {
+            "type": "string"
+          },
+          "monitored": {
+            "type": "boolean"
+          },
+          "profile_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "The quality profile; null uses the library's default."
+          },
+          "tags": {
+            "type": "array",
+            "description": "Sorted.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "path": {
+            "type": "string",
+            "nullable": true,
+            "description": "The series folder relative to the library root; null without a live file."
+          },
+          "series_type": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "daily",
+              "anime"
+            ]
+          },
+          "monitor_new_seasons": {
+            "type": "string",
+            "enum": [
+              "all",
+              "none"
+            ],
+            "description": "Whether a season a scan or refresh adds is monitored. With `all`\na new season is monitored when the series is and the season is\nnew: it has no air date, or airs on or after the day the series\nwas added (so the first guide fill does not monitor the seasons\nthat aired before). With `none` it is not. A new season 0\n(specials) is never monitored on its own. A new episode takes its\nseason's flag, except that an open request for its season\nmonitors it when asked for and holds back an unlisted episode\nthat aired before the series was added (see `createRequest`).\n"
+          }
+        }
+      },
+      "SeriesSettingsPatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "monitored": {
+            "type": "boolean"
+          },
+          "profile_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "tags": {
+            "type": "array",
+            "description": "Accepted only when equal to the current tags.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "library_id": {
+            "type": "string",
+            "description": "A library of the same kind; a change moves the title (202, `title-move` job)."
+          },
+          "path": {
+            "type": "string",
+            "nullable": true,
+            "description": "The title folder relative to the library root; a change moves the files (202, `title-move` job). Null only for a title with no live file."
+          },
+          "series_type": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "daily",
+              "anime"
+            ]
+          },
+          "monitor_new_seasons": {
+            "type": "string",
+            "enum": [
+              "all",
+              "none"
+            ]
+          }
+        }
+      },
+      "MovieSettings": {
+        "type": "object",
+        "required": [
+          "id",
+          "library_id",
+          "monitored",
+          "profile_id",
+          "tags",
+          "path",
+          "minimum_availability"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "library_id": {
+            "type": "string"
+          },
+          "monitored": {
+            "type": "boolean"
+          },
+          "profile_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "The quality profile; null uses the library's default."
+          },
+          "tags": {
+            "type": "array",
+            "description": "Sorted.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "path": {
+            "type": "string",
+            "nullable": true,
+            "description": "The movie folder relative to the library root; null without a live file."
+          },
+          "minimum_availability": {
+            "type": "string",
+            "enum": [
+              "announced",
+              "in_cinemas",
+              "released"
+            ]
+          }
+        }
+      },
+      "MovieSettingsPatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "monitored": {
+            "type": "boolean"
+          },
+          "profile_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "tags": {
+            "type": "array",
+            "description": "Accepted only when equal to the current tags.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "library_id": {
+            "type": "string",
+            "description": "A library of the same kind; a change moves the title (202, `title-move` job)."
+          },
+          "path": {
+            "type": "string",
+            "nullable": true,
+            "description": "The title folder relative to the library root; a change moves the files (202, `title-move` job). Null only for a title with no live file."
+          },
+          "minimum_availability": {
+            "type": "string",
+            "enum": [
+              "announced",
+              "in_cinemas",
+              "released"
+            ]
           }
         }
       },
@@ -13324,7 +15630,7 @@
       },
       "ErrorCode": {
         "type": "string",
-        "description": "Every `error.code` the server sends, with the status it comes with.\nGenerated from `src/platform/api/codes.rs`.\n\n- `empty_patch` (400): The patch sets no field.\n- `invalid_access` (400): A replace request left out a required list.\n- `invalid_after` (400): The `after` value is not a non-negative integer.\n- `invalid_client` (400): A field of the client info is too long.\n- `invalid_client_name` (400): The client name is too long.\n- `invalid_client_field` (400): A client field is invalid; the message names it.\n- `invalid_collection_id` (400): The collection filter is too long.\n- `invalid_cursor` (400): The pagination cursor is malformed.\n- `invalid_download_client` (400): The download client settings are invalid.\n- `invalid_email` (400): The email address is not valid.\n- `invalid_format` (400): The custom format is invalid.\n- `invalid_genre` (400): The genre filter is too long.\n- `invalid_grab` (400): The release to grab is invalid.\n- `invalid_id` (400): The id in the body does not match the path.\n- `invalid_indexer` (400): The indexer settings are invalid.\n- `invalid_items` (400): The import holds too few or too many folders.\n- `invalid_json` (400): The JSON body is malformed or has unknown fields.\n- `invalid_kind` (400): The kind is not one of the allowed values.\n- `invalid_last_event_id` (400): Last-Event-ID is not a non-negative integer.\n- `invalid_level` (400): The log level is not one of the allowed values.\n- `invalid_library_id` (400): The library filter is invalid.\n- `invalid_limit` (400): The page size is out of range.\n- `invalid_min_items` (400): min_items is out of range.\n- `invalid_name` (400): The name is empty or too long.\n- `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.\n- `invalid_note` (400): The note is too long.\n- `invalid_passkey_name` (400): The passkey name must be 1 to 64 characters.\n- `invalid_password` (400): The new password does not meet the rules.\n- `invalid_path` (400): The path is missing or invalid.\n- `invalid_path_mapping` (400): The remote path mapping is invalid.\n- `invalid_position` (400): The position is out of range.\n- `invalid_preference` (400): The preference value is invalid.\n- `invalid_preferences` (400): The preferences document is invalid.\n- `invalid_priority` (400): The priority is not one of the allowed values.\n- `invalid_profile` (400): The quality profile is invalid.\n- `invalid_quality` (400): The quality definition is invalid.\n- `invalid_query` (400): The search query is invalid.\n- `invalid_query_string` (400): The query string is malformed.\n- `invalid_release_name` (400): The release name is empty or too long.\n- `invalid_report` (400): The report names neither a request nor a job.\n- `invalid_request` (400): The request for a title is invalid; `details.field` names the field.\n- `invalid_role` (400): The role is invalid.\n- `invalid_root_path` (400): The library root path is invalid.\n- `invalid_scan_interval` (400): The scan interval is out of range.\n- `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.\n- `invalid_schedule` (400): The schedule is not a valid interval or cron pattern.\n- `invalid_season` (400): The season is not a number.\n- `invalid_setting` (400): The settings request is invalid.\n- `invalid_size_limits` (400): The size limits are invalid.\n- `invalid_sort` (400): The sort order is not one of the allowed values.\n- `invalid_state` (400): The state filter is not one of the allowed values.\n- `invalid_step` (400): The step is not one of the allowed values.\n- `invalid_subtitle` (400): The subtitle track is invalid.\n- `invalid_tag` (400): The tag filter is too long.\n- `invalid_time` (400): A time is not an RFC 3339 time, or a needed time window is missing.\n- `invalid_title` (400): The title is too long.\n- `invalid_ttl` (400): ttl_minutes must be 1 to 10080.\n- `invalid_user` (400): A user field is invalid.\n- `invalid_username` (400): The username does not meet the rules.\n- `invalid_value` (400): A setting value is invalid.\n- `invalid_window` (400): The time window is not a positive duration.\n- `invalid_year` (400): The year is not a four-digit year.\n- `not_a_directory` (400): The path is not a directory.\n- `passkey_rejected` (400): The authenticator response was not accepted.\n- `too_many_shortcuts` (400): The user keeps the most shortcuts allowed.\n- `unknown_format` (400): A score names a custom format that does not exist.\n- `unsafe_root` (400): Files are not deleted from the top of a disk.\n- `invalid_credentials` (401): The username or password is wrong.\n- `invalid_login_code` (401): The login code is invalid, used or expired.\n- `unauthenticated` (401): No valid session was sent.\n- `files_not_writable` (403): The server cannot write to the library folder.\n- `forbidden` (403): The operation needs an administrator.\n- `forbidden_origin` (403): The page origin may not open a Lounge Room socket.\n- `loopback_only` (403): The operation is open only from a loopback address.\n- `online_search_disabled` (403): Online search is turned off for users.\n- `permission_denied` (403): The server may not read the path.\n- `file_not_found` (404): The file does not belong to the item.\n- `no_preference` (404): Nothing is stored for the preference.\n- `no_progress` (404): No progress is stored for the item.\n- `not_found` (404): The resource does not exist; `details` names it.\n- `path_not_found` (404): The directory does not exist.\n- `unknown_preference` (404): No preference has that name.\n- `already_running` (409): The same job is already running.\n- `already_set_up` (409): An administrator already exists.\n- `client_is_public` (409): A public client has no secrets.\n- `download_client_name_taken` (409): Another download client has that name.\n- `email_taken` (409): Another user has this email address.\n- `format_name_taken` (409): Another custom format has that name.\n- `grab_closed` (409): The download is over; only an open download can be removed.\n- `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.\n- `indexer_name_taken` (409): Another indexer has that name.\n- `job_inactive` (409): The task's job was canceled or failed.\n- `last_admin` (409): The change would leave no enabled administrator.\n- `last_sign_in_method` (409): The change would leave the account with no way to sign in.\n- `library_busy` (409): A scan or metadata refresh holds the library.\n- `library_exists` (409): Another library uses this root path.\n- `no_download_client` (409): No enabled download client takes the release's protocol.\n- `no_playable_file` (409): The item has no file to play.\n- `not_failed` (409): The task is not failed.\n- `not_in_library` (409): No library holds the title.\n- `not_paused` (409): The job is not paused.\n- `not_probed` (409): The file has not been probed.\n- `not_running` (409): The job is no longer active.\n- `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.\n- `passkey_exists` (409): The passkey is already registered.\n- `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_PASSKEYS true and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.\n- `path_mapping_taken` (409): Another mapping has that host and remote folder.\n- `profile_name_taken` (409): Another profile has that name.\n- `request_state` (409): The request is not in a state that allows this.\n- `role_name_taken` (409): Another role has that name.\n- `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.\n- `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.\n- `too_many_secrets` (409): The client keeps the most secrets allowed.\n- `username_taken` (409): Another user has that username.\n- `user_in_room` (409): The user is already in a Lounge Room.\n- `body_too_large` (413): The request body is too large.\n- `bad_name` (422): The Lounge Room name is invalid.\n- `cannot_play` (422): No playback plan fits the file and client.\n- `no_file` (422): The item has no playable file for a Lounge Room.\n- `probe_failed` (422): The file could not be probed.\n- `issues_full` (429): The issue list is full until an admin resolves or deletes issues.\n- `rate_limited` (429): Too many requests; wait for Retry-After.\n- `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.\n- `internal` (500): An internal error; the cause is in the server log.\n- `not_implemented` (501): The feature is not configured on this server.\n- `download_client_error` (502): The download client failed or could not be reached.\n- `indexer_error` (502): The indexer failed or could not be reached.\n- `provider_error` (502): No metadata provider answered.\n- `no_providers` (503): No metadata provider is configured.\n- `probe_timeout` (503): Probing the file took too long.\n- `transcode_busy` (503): Transcoding is at capacity.\n- `unhealthy` (503): The database is unreachable.\n",
+        "description": "Every `error.code` the server sends, with the status it comes with.\nGenerated from `src/platform/api/codes.rs`.\n\n- `empty_patch` (400): The patch sets no field.\n- `invalid_access` (400): A replace request left out a required list.\n- `invalid_after` (400): The `after` value is not a non-negative integer.\n- `invalid_client` (400): A field of the client info is too long.\n- `invalid_client_name` (400): The client name is too long.\n- `invalid_client_field` (400): A client field is invalid; the message names it.\n- `invalid_collection_id` (400): The collection filter is too long.\n- `invalid_cursor` (400): The pagination cursor is malformed.\n- `invalid_download_client` (400): The download client settings are invalid.\n- `invalid_email` (400): The email address is not valid.\n- `invalid_format` (400): The custom format is invalid.\n- `invalid_genre` (400): The genre filter is too long.\n- `invalid_grab` (400): The release to grab is invalid.\n- `invalid_id` (400): The id in the body does not match the path.\n- `invalid_indexer` (400): The indexer settings are invalid.\n- `invalid_items` (400): The import holds too few or too many folders.\n- `invalid_json` (400): The JSON body is malformed or has unknown fields.\n- `invalid_kind` (400): The kind is not one of the allowed values.\n- `invalid_last_event_id` (400): Last-Event-ID is not a non-negative integer.\n- `invalid_level` (400): The log level is not one of the allowed values.\n- `invalid_library_id` (400): The library filter is invalid.\n- `invalid_limit` (400): The page size is out of range.\n- `invalid_min_items` (400): min_items is out of range.\n- `invalid_name` (400): The name is empty or too long.\n- `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.\n- `invalid_note` (400): The note is too long.\n- `invalid_passkey_name` (400): The passkey name must be 1 to 64 characters.\n- `invalid_password` (400): The new password does not meet the rules.\n- `invalid_path` (400): The path is missing or invalid.\n- `invalid_path_mapping` (400): The remote path mapping is invalid.\n- `invalid_position` (400): The position is out of range.\n- `invalid_preference` (400): The preference value is invalid.\n- `invalid_preferences` (400): The preferences document is invalid.\n- `invalid_priority` (400): The priority is not one of the allowed values.\n- `invalid_profile` (400): The quality profile is invalid.\n- `invalid_quality` (400): The quality definition is invalid.\n- `invalid_query` (400): The search query is invalid.\n- `invalid_query_string` (400): The query string is malformed.\n- `invalid_release_name` (400): The release name is empty or too long.\n- `invalid_report` (400): The report names neither a request nor a job.\n- `invalid_request` (400): The request for a title is invalid; `details.field` names the field.\n- `invalid_role` (400): The role is invalid.\n- `invalid_root_path` (400): The library root path is invalid.\n- `invalid_scan_interval` (400): The scan interval is out of range.\n- `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.\n- `invalid_schedule` (400): The schedule is not a valid interval or cron pattern.\n- `invalid_season` (400): The season is not a number.\n- `invalid_setting` (400): The settings request is invalid.\n- `invalid_size_limits` (400): The size limits are invalid.\n- `invalid_sort` (400): The sort order is not one of the allowed values.\n- `invalid_state` (400): The state filter is not one of the allowed values.\n- `invalid_step` (400): The step is not one of the allowed values.\n- `invalid_subtitle` (400): The subtitle track is invalid.\n- `invalid_tag` (400): The tag filter is too long.\n- `invalid_time` (400): A time is not an RFC 3339 time, or a needed time window is missing.\n- `invalid_title` (400): The title is too long.\n- `invalid_ttl` (400): ttl_minutes must be 1 to 10080.\n- `invalid_user` (400): A user field is invalid.\n- `invalid_username` (400): The username does not meet the rules.\n- `invalid_value` (400): A setting value is invalid.\n- `invalid_window` (400): The time window is not a positive duration.\n- `invalid_year` (400): The year is not a four-digit year.\n- `not_a_directory` (400): The path is not a directory.\n- `passkey_rejected` (400): The authenticator response was not accepted.\n- `too_many_shortcuts` (400): The user keeps the most shortcuts allowed.\n- `unknown_format` (400): A score names a custom format that does not exist.\n- `unsafe_root` (400): Files are not deleted from the top of a disk.\n- `invalid_credentials` (401): The username or password is wrong.\n- `invalid_login_code` (401): The login code is invalid, used or expired.\n- `unauthenticated` (401): No valid session was sent.\n- `files_not_writable` (403): The server cannot write to the library folder.\n- `forbidden` (403): The operation needs an administrator.\n- `forbidden_origin` (403): The page origin may not open a Lounge Room socket.\n- `loopback_only` (403): The operation is open only from a loopback address.\n- `online_search_disabled` (403): Online search is turned off for users.\n- `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.\n- `permission_denied` (403): The server may not read the path.\n- `file_not_found` (404): The file does not belong to the item.\n- `no_preference` (404): Nothing is stored for the preference.\n- `no_progress` (404): No progress is stored for the item.\n- `not_found` (404): The resource does not exist; `details` names it.\n- `path_not_found` (404): The directory does not exist.\n- `unknown_preference` (404): No preference has that name.\n- `already_running` (409): The same job is already running.\n- `already_set_up` (409): An administrator already exists.\n- `client_is_public` (409): A public client has no secrets.\n- `download_client_name_taken` (409): Another download client has that name.\n- `email_taken` (409): Another user has this email address.\n- `format_name_taken` (409): Another custom format has that name.\n- `grab_closed` (409): The download is over; only an open download can be removed.\n- `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.\n- `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.\n- `indexer_name_taken` (409): Another indexer has that name.\n- `job_inactive` (409): The task's job was canceled or failed.\n- `last_admin` (409): The change would leave no enabled administrator.\n- `last_sign_in_method` (409): The change would leave the account with no way to sign in.\n- `folder_taken` (409): The target folder already holds files that are not the title's.\n- `library_busy` (409): A scan, metadata refresh or title move holds the library.\n- `library_exists` (409): Another library uses this root path.\n- `no_download_client` (409): No enabled download client takes the release's protocol.\n- `no_profile` (409): No quality profile exists to judge releases.\n- `no_playable_file` (409): The item has no file to play.\n- `not_failed` (409): The task is not failed.\n- `not_in_library` (409): No library holds the title.\n- `not_paused` (409): The job is not paused.\n- `not_probed` (409): The file has not been probed.\n- `not_running` (409): The job is no longer active.\n- `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.\n- `passkey_exists` (409): The passkey is already registered.\n- `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.\n- `path_mapping_taken` (409): Another mapping has that host and remote folder.\n- `profile_name_taken` (409): Another profile has that name.\n- `request_state` (409): The request is not in a state that allows this.\n- `role_name_taken` (409): Another role has that name.\n- `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.\n- `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.\n- `too_many_secrets` (409): The client keeps the most secrets allowed.\n- `username_taken` (409): Another user has that username.\n- `user_in_room` (409): The user is already in a Lounge Room.\n- `body_too_large` (413): The request body is too large.\n- `bad_name` (422): The Lounge Room name is invalid.\n- `cannot_play` (422): No playback plan fits the file and client.\n- `no_file` (422): The item has no playable file for a Lounge Room.\n- `probe_failed` (422): The file could not be probed.\n- `issues_full` (429): The issue list is full until an admin resolves or deletes issues.\n- `rate_limited` (429): Too many requests; wait for Retry-After.\n- `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.\n- `files_not_deleted` (500): Some files could not be deleted from disk; the title is kept and `details.failed` lists them.\n- `internal` (500): An internal error; the cause is in the server log.\n- `not_implemented` (501): The feature is not configured on this server.\n- `download_client_error` (502): The download client failed or could not be reached.\n- `indexer_error` (502): The indexer failed or could not be reached.\n- `provider_error` (502): No metadata provider answered.\n- `no_providers` (503): No metadata provider is configured.\n- `preparing` (503): The file is being prepared for its first play; retry after Retry-After.\n- `transcode_busy` (503): Transcoding is at capacity.\n- `unhealthy` (503): The database is unreachable.\n",
         "enum": [
           "empty_patch",
           "invalid_access",
@@ -13401,6 +15707,7 @@
           "forbidden_origin",
           "loopback_only",
           "online_search_disabled",
+          "password_signin_off",
           "permission_denied",
           "file_not_found",
           "no_preference",
@@ -13415,14 +15722,17 @@
           "email_taken",
           "format_name_taken",
           "grab_closed",
+          "history_not_failable",
           "indexer_limit_reached",
           "indexer_name_taken",
           "job_inactive",
           "last_admin",
           "last_sign_in_method",
+          "folder_taken",
           "library_busy",
           "library_exists",
           "no_download_client",
+          "no_profile",
           "no_playable_file",
           "not_failed",
           "not_in_library",
@@ -13449,13 +15759,14 @@
           "issues_full",
           "rate_limited",
           "too_many_attempts",
+          "files_not_deleted",
           "internal",
           "not_implemented",
           "download_client_error",
           "indexer_error",
           "provider_error",
           "no_providers",
-          "probe_timeout",
+          "preparing",
           "transcode_busy",
           "unhealthy"
         ]
@@ -14754,11 +17065,17 @@
               },
               {
                 "$ref": "#/components/schemas/MetadataProgress"
+              },
+              {
+                "$ref": "#/components/schemas/TitleSearchJobResult"
+              },
+              {
+                "$ref": "#/components/schemas/TitleMoveJobResult"
               }
             ]
           },
           "result": {
-            "description": "Kept even when the job failed.",
+            "description": "Kept even when the job failed. A `title-search` job's result is a\n`TitleSearchJobResult`; a `title-move` job's is a\n`TitleMoveJobResult`.\n",
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ScanResult"
@@ -14768,6 +17085,12 @@
               },
               {
                 "$ref": "#/components/schemas/MetadataProgress"
+              },
+              {
+                "$ref": "#/components/schemas/TitleSearchJobResult"
+              },
+              {
+                "$ref": "#/components/schemas/TitleMoveJobResult"
               }
             ]
           },
@@ -16996,6 +19319,15 @@
           "poster_url": {
             "type": "string"
           },
+          "episode_count": {
+            "type": "integer",
+            "description": "Episodes of the season",
+            "with or without a file.": null
+          },
+          "available_count": {
+            "type": "integer",
+            "description": "Episodes of the season with a file."
+          },
           "added_at": {
             "type": "string",
             "format": "date-time"
@@ -17197,7 +19529,8 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Absent unless the library holds the episode."
+            "description": "Absent unless the library holds the episode (a row exists",
+            "with or without a file).": null
           },
           "season_id": {
             "type": "string"
@@ -17233,13 +19566,17 @@
               "missing",
               "unaired"
             ],
-            "description": "`available` has a file; `missing` has aired (or is owned without a file) and has none; `unaired` is listed with a future or unknown date.\n"
+            "description": "`available` has a file; `missing` has aired and has none; `unaired` has none and has a future or unknown air date.\n"
           },
           "match_status": {
             "type": "string"
           },
           "thumb_url": {
             "type": "string"
+          },
+          "still_url": {
+            "type": "string",
+            "description": "The full-size still, for the episode details. The same as\n`thumb_url` when moss has no full-size still. Omitted when there is\nno still.\n"
           },
           "playable": {
             "type": "boolean"
@@ -17252,7 +19589,8 @@
           },
           "added_at": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "Absent while the episode has no file."
           }
         }
       },
@@ -17328,9 +19666,17 @@
           "thumb_url": {
             "type": "string"
           },
-          "added_at": {
+          "still_url": {
             "type": "string",
-            "format": "date-time"
+            "description": "The full-size still, for the episode details. The same as\n`thumb_url` when moss has no full-size still. Omitted when there is\nno still.\n"
+          },
+          "added_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Null while the episode has no file."
           },
           "metadata_updated_at": {
             "type": "string",
@@ -17535,6 +19881,37 @@
           },
           "title": {
             "type": "string"
+          },
+          "skipped": {
+            "type": "array",
+            "description": "Episodes without a file that lie between the episode just played and\nthis one, in watch order. Empty when this episode follows directly.\n",
+            "items": {
+              "$ref": "#/components/schemas/SkippedEpisode"
+            }
+          }
+        }
+      },
+      "SkippedEpisode": {
+        "type": "object",
+        "description": "An episode that the library lists but has no file for.",
+        "required": [
+          "id",
+          "season_number",
+          "number",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "season_number": {
+            "type": "integer"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -17689,6 +20066,17 @@
           },
           "next_episode": {
             "$ref": "#/components/schemas/NextEpisode"
+          },
+          "next_missing": {
+            "description": "Set only when `next_episode` is null: the first episode after this\none that has no file. Null when no later episode exists.\n",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SkippedEpisode"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -17698,7 +20086,7 @@
           "name",
           "version",
           "spec_version",
-          "passkeys",
+          "signin",
           "oidc_provider"
         ],
         "properties": {
@@ -17714,13 +20102,48 @@
             "type": "string",
             "description": "info.version of the spec this server serves."
           },
-          "passkeys": {
-            "type": "boolean",
-            "description": "Whether passkey sign-in can be offered. True when `KOWNIP_ACCOUNTS_PASSKEYS` is true (the default) and `KOWNIP_SERVER_PUBLIC_URL` is an https address (or localhost) whose host is a name, not an IP address."
+          "signin": {
+            "$ref": "#/components/schemas/SigninInfo"
           },
           "oidc_provider": {
             "type": "boolean",
             "description": "Whether other apps can sign in through this server (OpenID Connect). True when `KOWNIP_SERVER_PUBLIC_URL` is an https address (or a loopback address) and the signing keys could be opened."
+          }
+        }
+      },
+      "SigninInfo": {
+        "type": "object",
+        "description": "What the sign-in page offers and shows.",
+        "required": [
+          "methods",
+          "artwork"
+        ],
+        "properties": {
+          "methods": {
+            "type": "array",
+            "description": "The ways to sign in that work now, in display order. `passkey` is\nlisted when `KOWNIP_ACCOUNTS_SIGNIN_METHODS` is `both` or `passkey`\nand `KOWNIP_SERVER_PUBLIC_URL` is an https address (or localhost)\nwhose host is a name, not an IP address. `password` is listed unless\nthe setting is `passkey` and passkeys work, so the list is never\nempty. One-time login codes work in every case and are not listed.\n",
+            "items": {
+              "type": "string",
+              "enum": [
+                "passkey",
+                "password"
+              ]
+            }
+          },
+          "artwork": {
+            "type": "string",
+            "enum": [
+              "forest",
+              "backdrops"
+            ],
+            "description": "The picture beside the sign-in form: `forest`, the photo that ships\nwith the web app, or `backdrops`, the images in `backdrops`. It is\n`forest` when `KOWNIP_SIGNIN_ARTWORK` is `backdrops` but the\nlibraries hold fewer than 3 backdrops.\n"
+          },
+          "backdrops": {
+            "type": "array",
+            "description": "With `artwork: backdrops`, 3 to 5 image paths under\n`/images/signin/{slot}`, relative to the server. Absent otherwise.\n",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -17904,8 +20327,19 @@
             "format": "date-time"
           },
           "next_episode": {
-            "description": "Null for movies and for the last episode.",
+            "description": "Null for movies and when no later episode has a file.",
             "$ref": "#/components/schemas/NextEpisode"
+          },
+          "next_missing": {
+            "description": "Set only when `next_episode` is null for an episode: the first\nepisode after this one that has no file. Null otherwise.\n",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SkippedEpisode"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -18836,7 +21270,7 @@
       },
       "DownloadClientInput": {
         "type": "object",
-        "description": "A download client to add, replace or test. Unknown fields are refused.\nA blackhole needs `watch_folder` and `completed_folder` and no host.\n`torrent` is moss's own torrent engine: no host; with `on_demand`\nit streams files into the library instead of downloading them.\n`usenet` is moss's own Usenet engine: `host`, `port`, `use_tls`,\n`username` and `secret` are the Usenet provider's; `on_demand` works\nas for `torrent`.\nEvery other kind needs `host`.\n",
+        "description": "A download client to add, replace or test. Unknown fields are refused.\nA blackhole needs `watch_folder` and `completed_folder` and no host.\n`torrent` is moss's own torrent engine: no host; with `on_demand`\nit streams files into the library instead of downloading them.\n`usenet` is moss's own Usenet engine: `host`, `port`, `use_tls`,\n`username` and `secret` are the Usenet provider's; `on_demand` works\nas for `torrent`. `connections` is for `usenet` only.\nEvery other kind needs `host`.\n",
         "required": [
           "name",
           "kind"
@@ -18948,6 +21382,12 @@
             "minimum": 0,
             "maximum": 5256000,
             "description": "`torrent` only: stop seeding this many minutes after the download finished. Unset seeds on."
+          },
+          "connections": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "`usenet` only: connections the engine opens to the provider. Left\nout, 8. Match your provider's plan. A change applies to the running\nengine. Any other kind refuses it.\n"
           }
         }
       },
@@ -18972,6 +21412,7 @@
           "watch_folder",
           "completed_folder",
           "on_demand",
+          "connections",
           "created_at",
           "updated_at"
         ],
@@ -19052,6 +21493,11 @@
           "seed_minutes": {
             "type": "integer",
             "nullable": true
+          },
+          "connections": {
+            "type": "integer",
+            "nullable": true,
+            "description": "`usenet`: connections to the provider. Null for other kinds."
           },
           "created_at": {
             "type": "string",
@@ -19235,6 +21681,285 @@
           }
         }
       },
+      "EpisodeSearchResult": {
+        "type": "object",
+        "required": [
+          "outcome",
+          "reasons",
+          "releases_found",
+          "indexers_asked"
+        ],
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/TitleSearchOutcome"
+          },
+          "grab": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Grab"
+              }
+            ],
+            "description": "The grab, when `outcome` is `grabbed`."
+          },
+          "reasons": {
+            "type": "array",
+            "maxItems": 5,
+            "description": "When nothing was accepted, the most common reasons, most first; else empty.",
+            "items": {
+              "$ref": "#/components/schemas/TitleSearchReason"
+            }
+          },
+          "releases_found": {
+            "type": "integer",
+            "description": "Releases the indexers listed."
+          },
+          "indexers_asked": {
+            "type": "integer"
+          }
+        }
+      },
+      "TitleSearchOutcome": {
+        "type": "string",
+        "enum": [
+          "grabbed",
+          "nothing_accepted",
+          "no_results",
+          "grab_failed"
+        ],
+        "description": "`grabbed`: a release went to a download client. `nothing_accepted`:\nreleases were found, none was accepted. `no_results`: no indexer\nlisted anything (or none is enabled for automatic search).\n`grab_failed` (job only): releases were accepted but every grab\nfailed.\n"
+      },
+      "TitleSearchReason": {
+        "type": "object",
+        "required": [
+          "code",
+          "text",
+          "count"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "A refusal code of `FoundRelease`, or `wrong_item` for a release\nthat is for another episode, or is not the season pack asked for.\n"
+          },
+          "text": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Releases it refused."
+          }
+        }
+      },
+      "TitleSearchJobResult": {
+        "type": "object",
+        "description": "The `result` (and `progress`) of a `title-search` job. Counts are of\nitems (films or episodes); once done, `grabbed + nothing_found +\nfailed = wanted`.\n",
+        "required": [
+          "wanted",
+          "searched",
+          "grabbed",
+          "nothing_found",
+          "failed",
+          "searches"
+        ],
+        "properties": {
+          "wanted": {
+            "type": "integer",
+            "description": "Items wanted when the job started."
+          },
+          "searched": {
+            "type": "integer",
+            "description": "Items searched so far."
+          },
+          "grabbed": {
+            "type": "integer",
+            "description": "Items a grab covers; each episode of a grabbed pack counts."
+          },
+          "nothing_found": {
+            "type": "integer",
+            "description": "Items with nothing accepted or no results."
+          },
+          "failed": {
+            "type": "integer",
+            "description": "Items whose accepted releases all failed to grab."
+          },
+          "searches": {
+            "type": "array",
+            "description": "Every search in order, season packs first.",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "outcome"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "movie",
+                    "episode",
+                    "season"
+                  ]
+                },
+                "id": {
+                  "type": "string",
+                  "description": "The film or episode; absent for a season pack."
+                },
+                "season": {
+                  "type": "integer"
+                },
+                "episode": {
+                  "type": "integer"
+                },
+                "episode_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The episodes it was for; absent for a film."
+                },
+                "outcome": {
+                  "$ref": "#/components/schemas/TitleSearchOutcome"
+                },
+                "grab_id": {
+                  "type": "string"
+                },
+                "release_title": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string",
+                  "description": "Why the grab failed."
+                }
+              }
+            }
+          }
+        }
+      },
+      "TitleMoveJobResult": {
+        "type": "object",
+        "description": "The `result` (and `progress`) of a `title-move` job. Once done,\n`moved + unchanged + failed` plus the `not_moved` entries is `total`.\n",
+        "required": [
+          "kind",
+          "title_id",
+          "from_library_id",
+          "to_library_id",
+          "from_path",
+          "to_path",
+          "total",
+          "moved",
+          "unchanged",
+          "failed",
+          "sidecars_moved",
+          "folder_removed",
+          "files"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "series",
+              "movie"
+            ]
+          },
+          "title_id": {
+            "type": "string"
+          },
+          "from_library_id": {
+            "type": "string"
+          },
+          "to_library_id": {
+            "type": "string",
+            "description": "The same as `from_library_id` for a move inside a library."
+          },
+          "from_path": {
+            "type": "string",
+            "nullable": true,
+            "description": "The old title folder; null for a title with no live file."
+          },
+          "to_path": {
+            "type": "string",
+            "nullable": true,
+            "description": "The new title folder; null for a title with no live file."
+          },
+          "total": {
+            "type": "integer",
+            "description": "The title's live video files."
+          },
+          "moved": {
+            "type": "integer",
+            "description": "Files this job moved."
+          },
+          "unchanged": {
+            "type": "integer",
+            "description": "Files already in place (an earlier move got them there)."
+          },
+          "failed": {
+            "type": "integer",
+            "description": "Files that could not move; at most 1",
+            "the job stops there.": null
+          },
+          "sidecars_moved": {
+            "type": "integer",
+            "description": "Other files that moved with the videos (subtitles",
+            "images": null,
+            "NFO": null,
+            "extras).": null
+          },
+          "folder_removed": {
+            "type": "boolean",
+            "description": "The old folder was emptied and removed."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "file_id",
+                "from",
+                "to",
+                "result"
+              ],
+              "properties": {
+                "file_id": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string",
+                  "description": "Relative to the old library root."
+                },
+                "to": {
+                  "type": "string",
+                  "description": "Relative to the new library root."
+                },
+                "result": {
+                  "type": "string",
+                  "enum": [
+                    "moved",
+                    "unchanged",
+                    "failed",
+                    "not_moved"
+                  ]
+                },
+                "error": {
+                  "type": "string",
+                  "description": "Why it failed."
+                }
+              }
+            }
+          }
+        }
+      },
+      "TitleReleaseSearchInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The optional body of `searchEpisodeReleases` and `searchMovieReleases`.",
+        "properties": {
+          "refresh": {
+            "type": "boolean",
+            "default": false,
+            "description": "Ask every indexer again, even one whose results are cached."
+          }
+        }
+      },
       "ReleaseSearchInput": {
         "type": "object",
         "required": [
@@ -19279,6 +22004,11 @@
           "episode": {
             "type": "integer",
             "description": "Needs `season`."
+          },
+          "absolute_episode": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The show-wide episode number of an anime episode. A text search\n(an indexer with no TV search, or no ids) sends it (`Title 05`) in\nplace of `S01E05`.\n"
           },
           "runtime_minutes": {
             "type": "number",
@@ -19443,7 +22173,9 @@
           "score",
           "accepted",
           "rank",
-          "rejections"
+          "rejections",
+          "languages",
+          "custom_formats"
         ],
         "properties": {
           "indexer_id": {
@@ -19550,6 +22282,32 @@
                 },
                 "text": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The audio languages named in the release name (`French`,\n`German`, ...), as the parser read them; the list custom format\nlanguage conditions test. Empty when none is named.\n"
+          },
+          "custom_formats": {
+            "type": "array",
+            "description": "The custom formats the release matches, each with its score under\nthe profile (0 when the profile gives it none). `score` is their\nsum.\n",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "score"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "score": {
+                  "type": "integer"
                 }
               }
             }
