@@ -15,7 +15,7 @@ pub enum ParseError {
     #[error("indexer: the answer is not XML: {0}")]
     Xml(String),
     /// The indexer answered with an error document (`<error code=...>`).
-    /// Codes 100 to 199 are account problems (wrong key, suspended).
+    /// Codes 100 to 102 are account problems (wrong key, suspended).
     #[error("indexer: error {code}: {description}")]
     Indexer {
         /// The Newznab error code.
@@ -29,9 +29,12 @@ pub enum ParseError {
 }
 
 impl ParseError {
-    /// Whether the indexer refused the API key or the account.
+    /// Whether the indexer refused the API key or the account: Newznab
+    /// errors 100 (wrong credentials), 101 (account suspended) and 102 (no
+    /// permission). Other codes in the 100s are not about the key (NZBgeek
+    /// answers 109 "Invalid User Agent"), so their text is shown as is.
     pub fn is_auth(&self) -> bool {
-        matches!(self, ParseError::Indexer { code, .. } if (100..200).contains(code))
+        matches!(self, ParseError::Indexer { code, .. } if (100..=102).contains(code))
     }
 
     /// Whether the indexer says a request or download limit is used up

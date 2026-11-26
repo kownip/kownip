@@ -393,6 +393,7 @@ pub fn fetch_client() -> reqwest::Client {
     });
     reqwest::Client::builder()
         .timeout(FETCH_TIMEOUT)
+        .user_agent(crate::USER_AGENT)
         .redirect(policy)
         .build()
         .unwrap_or_default()

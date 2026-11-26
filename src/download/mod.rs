@@ -370,6 +370,7 @@ pub trait DownloadClient: Send + Sync {
 pub fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(REQUEST_TIMEOUT)
+        .user_agent(crate::USER_AGENT)
         .build()
         .unwrap_or_default()
 }
