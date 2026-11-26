@@ -12,7 +12,6 @@ import {
 } from '@kow/shared'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
-import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import { UserDrawer } from './UserDrawer'
 import { USER_COLUMNS, UsersTable } from './UsersTable'
 import {
@@ -40,7 +39,6 @@ type Ask = { kind: 'disable' | 'demote'; id: string } | null
 
 export function Users() {
   const toast = useToast()
-  const { query } = useGlobalSearch()
   const now = useNow()
   const me = useMe()
   const usersQ = useUsers()
@@ -54,9 +52,7 @@ export function Users() {
   const users = useMemo(() => usersQ.data ?? [], [usersQ.data])
   const roles = useMemo(() => rolesQ.data ?? [], [rolesQ.data])
   const rows: UserRow[] = users.map((user) => ({ user, access: accessOf(user, roles) }))
-  const q = query.trim().toLowerCase()
-  const searched = rows.filter((r) => !q || `${r.user.display_name} ${r.user.username}`.toLowerCase().includes(q))
-  const shown = searched.filter((r) => matchesFilter(r, filter))
+  const shown = rows.filter((r) => matchesFilter(r, filter))
 
   // Access depends on the roles, so a table drawn before they arrive would call everyone "No access".
   const loading = usersQ.isPending || rolesQ.isPending
@@ -91,14 +87,14 @@ export function Users() {
     else change(ask.id, { is_admin: false }, 'You are no longer an admin.', () => setAsk(null))
   }
 
-  const filterCount = (id: FilterId) => searched.filter((r) => matchesFilter(r, id)).length
+  const filterCount = (id: FilterId) => rows.filter((r) => matchesFilter(r, id)).length
   const filterItems: MenuEntry[] = FILTER_ORDER.map((id) => ({
     label: `${FILTER_LABEL[id]} (${filterCount(id)})`,
     onSelect: () => setFilter(id),
     checked: filter === id,
   }))
   const filterLabel = filter === 'all' ? 'Filter users' : `Filter: ${FILTER_LABEL[filter]}`
-  const lead = loading || failed ? '' : filter === 'all' ? leadLine(shown) : `${shown.length} of ${searched.length} · ${FILTER_LABEL[filter]}`
+  const lead = loading || failed ? '' : filter === 'all' ? leadLine(shown) : `${shown.length} of ${rows.length} · ${FILTER_LABEL[filter]}`
 
   const columnChoices = USER_COLUMNS.filter((column) => column.hideable !== false)
   const hiddenColumns = columnChoices.filter((column) => tablePrefs.isHidden(column.id)).length

@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { HashRouter, Route, Routes, matchPath, useLocation, useNavigate, type Location } from 'react-router'
-import { AuthPending, AuthProvider, Backdrop, ErrorBoundary, Login, PhoneBarActions, RequireAuth, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks } from '@kow/shared'
-import { AppLayout } from './AppShell'
+import { AuthPending, AuthProvider, Backdrop, ErrorBoundary, Login, PhoneBarActions, RequireAuth, ShellBar, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks } from '@kow/shared'
+import { AppLayout, SYSTEM_BAR } from './AppShell'
 import { HomePage } from './home/HomePage'
 import { PreferencesPage } from './preferences/PreferencesPage'
 import { DiscoverPage, SearchPage } from './search/SearchPages'
@@ -171,8 +171,8 @@ export function App() {
         <HashRouter useTransitions={false}>
           <LoungeRoot>
             <PlayerProvider>
-              {/* The phone top bar's right slot, for the app and the admin portal alike. */}
-              <PhoneBarActions.Provider value={<LoungeWidget />}><LoungeBridge><AppRoutes /></LoungeBridge></PhoneBarActions.Provider>
+              {/* The phone top bar's right slot and the header's middle and actions, for the app and the admin portal alike. */}
+              <PhoneBarActions.Provider value={<LoungeWidget />}><ShellBar.Provider value={SYSTEM_BAR}><LoungeBridge><AppRoutes /></LoungeBridge></ShellBar.Provider></PhoneBarActions.Provider>
               <KeyboardTip />
             </PlayerProvider>
           </LoungeRoot>
