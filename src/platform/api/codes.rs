@@ -148,7 +148,7 @@ codes! {
     FolderTaken = "folder_taken", CONFLICT, "The target folder already holds files that are not the title's.";
     LibraryBusy = "library_busy", CONFLICT, "A scan, metadata refresh or title move holds the library.";
     LibraryExists = "library_exists", CONFLICT, "Another library uses this root path.";
-    NoDownloadClient = "no_download_client", CONFLICT, "No enabled download client takes the release's protocol.";
+    NoDownloadClient = "no_download_client", CONFLICT, "No enabled download client takes the release's protocol, or none the title's tags allow.";
     NoProfile = "no_profile", CONFLICT, "No quality profile exists to judge releases.";
     NoPlayableFile = "no_playable_file", CONFLICT, "The item has no file to play.";
     NotFailed = "not_failed", CONFLICT, "The task is not failed.";

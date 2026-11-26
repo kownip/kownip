@@ -150,6 +150,8 @@ pub struct Change {
     pub monitor_new_seasons: Option<String>,
     /// Films only.
     pub minimum_availability: Option<String>,
+    /// The new tag list, checked and normalized; it replaces the old one.
+    pub tags: Option<Vec<String>>,
 }
 
 /// A monitoring preset for a series (design section 2). As in Sonarr,
@@ -510,13 +512,49 @@ impl Store {
                 sets.join(", ")
             )
         };
-        let mut query = self.db.query(&sql);
+        let mut tx = self.db.begin().await?;
+        let mut query = tx.query(&sql);
         for value in values {
             query = query.bind(value);
         }
-        if query.bind(id).execute(&self.db).await? == 0 {
+        if query.bind(id).execute_tx(&mut tx).await? == 0 {
             return Err(Error::NotFound);
         }
+        if let Some(tags) = &change.tags {
+            let current: Vec<String> = tx
+                .query("SELECT tag FROM title_tags WHERE title_kind = ? AND title_id = ?")
+                .bind(kind.title_kind())
+                .bind(id)
+                .fetch_all_tx(&mut tx)
+                .await?
+                .iter()
+                .map(|r| r.get("tag"))
+                .collect::<std::result::Result<_, _>>()?;
+            // Kept tags keep their `added_at`.
+            for tag in current.iter().filter(|t| !tags.contains(t)) {
+                tx.query(
+                    "DELETE FROM title_tags WHERE title_kind = ? AND title_id = ? AND tag = ?",
+                )
+                .bind(kind.title_kind())
+                .bind(id)
+                .bind(tag.as_str())
+                .execute_tx(&mut tx)
+                .await?;
+            }
+            let now = crate::timestamp::Timestamp::now().0;
+            for tag in tags.iter().filter(|t| !current.contains(t)) {
+                tx.query(
+                    "INSERT INTO title_tags (title_kind, title_id, tag, added_at) VALUES (?, ?, ?, ?)",
+                )
+                .bind(kind.title_kind())
+                .bind(id)
+                .bind(tag.as_str())
+                .bind(now)
+                .execute_tx(&mut tx)
+                .await?;
+            }
+        }
+        tx.commit().await?;
         Ok(())
     }
 

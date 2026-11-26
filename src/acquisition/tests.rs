@@ -103,6 +103,7 @@ fn settings(name: &str, kind: &str, url: &str) -> IndexerSettings {
         // sees the change; the cache tests turn it on.
         cache_minutes: 0,
         download_client_id: None,
+        tags: Vec::new(),
     }
 }
 
@@ -145,6 +146,7 @@ fn movie_input() -> SearchInput {
         interactive: true,
         refresh: false,
         held: None,
+        tags: None,
         blocklist: vec![Blocked {
             title: "The.Movie.2021.1080p.WEB-DL.H.264-BAD".into(),
             info_hash: None,
@@ -360,6 +362,7 @@ mod grabs {
             seed_ratio: None,
             seed_minutes: None,
             connections: None,
+            tags: Vec::new(),
         }
     }
 
@@ -856,6 +859,7 @@ mod imports {
             seed_ratio: None,
             seed_minutes: None,
             connections: None,
+            tags: Vec::new(),
         }
     }
 
@@ -1446,6 +1450,7 @@ mod request_flow {
                     seed_ratio: None,
                     seed_minutes: None,
                     connections: None,
+                    tags: Vec::new(),
                 },
                 &Secret::new("k"),
                 Timestamp::now(),
@@ -1878,6 +1883,86 @@ mod request_flow {
             "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
         })
     }
+
+    #[tokio::test]
+    async fn a_request_uses_only_what_its_titles_tags_allow() {
+        let r = setup(profile_json()).await;
+        let store = IndexerStore::new(r._db.db().clone());
+        let mut indexer = store.get_indexer("i1").await.unwrap().row.settings;
+        indexer.tags = vec!["kids".into()];
+        store
+            .update_indexer("i1", &indexer, None, Timestamp::now())
+            .await
+            .unwrap();
+        // The film is not in the library yet: it has no tags, so the tagged
+        // indexer is not asked.
+        let req = r.requests.create(&ADMIN, film()).await.unwrap();
+        assert_eq!(req.state, state::WANTED);
+        assert!(
+            req.reason.as_deref().unwrap_or("").contains("tags"),
+            "{:?}",
+            req.reason
+        );
+        assert!(r.searches().is_empty());
+
+        // The film in library `lm`, tagged `kids`: the indexer is asked, but
+        // the only client is tagged `4k`, so nothing is grabbed.
+        let catalog = crate::catalog::Store::new(r._db.db().clone());
+        let mut library = crate::catalog::Library {
+            id: "lm".into(),
+            name: "Films".into(),
+            kind: crate::catalog::KIND_MOVIES.into(),
+            root_path: "/films".into(),
+            ..Default::default()
+        };
+        catalog.create_library(&mut library).await.unwrap();
+        let mut movie = crate::catalog::Movie {
+            library_id: "lm".into(),
+            title: "The Movie".into(),
+            sort_title: "The Movie".into(),
+            year: 2021,
+            ..Default::default()
+        };
+        catalog.create_movie(&mut movie).await.unwrap();
+        for sql in [
+            "INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) VALUES ('movie', ?, 'tmdb', '603')",
+            "INSERT INTO title_tags (title_kind, title_id, tag, added_at) VALUES ('movie', ?, 'kids', 1)",
+        ] {
+            r._db
+                .db()
+                .query(sql)
+                .bind(movie.id.as_str())
+                .execute(r._db.db())
+                .await
+                .unwrap();
+        }
+        let mut client = store.get_client("c1").await.unwrap().settings;
+        client.tags = vec!["4k".into()];
+        store
+            .update_client("c1", &client, None, Timestamp::now())
+            .await
+            .unwrap();
+        let req = r.requests.search_now(&req.id).await.unwrap();
+        assert_eq!(req.state, state::WANTED);
+        assert!(
+            req.reason
+                .as_deref()
+                .unwrap_or("")
+                .contains("matches the title's tags"),
+            "{:?}",
+            req.reason
+        );
+        assert_eq!(r.searches().len(), 1);
+
+        // The client shares the tag: the grab goes through.
+        client.tags = vec!["4k".into(), "kids".into()];
+        store
+            .update_client("c1", &client, None, Timestamp::now())
+            .await
+            .unwrap();
+        let req = r.requests.search_now(&req.id).await.unwrap();
+        assert_eq!(req.state, state::GRABBED, "{:?}", req.reason);
+    }
 }
 
 // --- on-demand imports -----------------------------------------------------
@@ -2101,7 +2186,7 @@ mod request_settings {
         );
         assert_eq!(
             second.reason.as_deref(),
-            Some("no indexer is enabled for automatic search")
+            Some("no indexer is enabled for automatic search and allowed by the title's tags")
         );
     }
 }

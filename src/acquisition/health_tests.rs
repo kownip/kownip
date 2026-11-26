@@ -131,6 +131,7 @@ fn settings(url: &str) -> IndexerSettings {
         search_pages: 3,
         cache_minutes: 0,
         download_client_id: None,
+        tags: Vec::new(),
     }
 }
 
@@ -154,6 +155,7 @@ fn client(name: &str, port: u16, priority: u8, enabled: bool) -> ClientSettings 
         seed_ratio: None,
         seed_minutes: None,
         connections: None,
+        tags: Vec::new(),
     }
 }
 
@@ -222,6 +224,7 @@ fn input(interactive: bool) -> SearchInput {
         blocklist: vec![],
         refresh: false,
         held: None,
+        tags: None,
     }
 }
 

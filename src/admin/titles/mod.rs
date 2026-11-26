@@ -5,8 +5,9 @@
 //! - `GET`, `PATCH /api/v1/admin/series/{id}/settings` and
 //!   `/api/v1/admin/movies/{id}/settings`: monitored, quality profile, tags,
 //!   path, and the series or film fields. A different path or library
-//!   starts a `title-move` job (`moving.rs`); editing tags is not built yet
-//!   and is refused.
+//!   starts a `title-move` job (`moving.rs`). `tags` replaces the title's
+//!   tag list (`acquisition::tags` checks it).
+//! - `GET /api/v1/admin/tags`: every tag in use, with counts (`tags.rs`).
 //! - `GET /api/v1/admin/series/{id}/monitoring`: the series, season and
 //!   episode flags. `POST` applies a preset and answers the flags.
 //! - `PATCH /api/v1/admin/seasons/{id}`, `PATCH /api/v1/admin/episodes/{id}`:
@@ -23,6 +24,7 @@ mod files;
 pub mod moving;
 mod search;
 pub mod store;
+mod tags;
 
 #[cfg(test)]
 mod files_tests;
@@ -144,14 +146,6 @@ fn normal_path(path: &str) -> String {
         .filter(|p| !p.is_empty())
         .collect::<Vec<_>>()
         .join("/")
-}
-
-/// A tag list as stored: trimmed, lower case, sorted, without repeats.
-fn normal_tags(tags: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = tags.iter().map(|t| t.trim().to_lowercase()).collect();
-    out.sort();
-    out.dedup();
-    out
 }
 
 fn not_found(kind: &'static str, id: &str) -> Failure {
@@ -288,6 +282,7 @@ impl Handler {
         route!("PATCH /api/v1/admin/seasons/{id}", patch_season);
         route!("PATCH /api/v1/admin/episodes/{id}", patch_episode);
         route!("PUT /api/v1/admin/episodes/monitored", put_episodes);
+        route!("GET /api/v1/admin/tags", list_tags);
         if handler.catalog.is_some() {
             route!(
                 "GET /api/v1/admin/series/{id}/files",
@@ -398,13 +393,9 @@ impl Handler {
             .await
             .map_err(store_error(kind.resource(), &id))?;
         if let Some(tags) = &common.tags {
-            if normal_tags(tags) != current.tags {
-                return Err(Invalid::new("tags", Expected::List, Got::Invalid)
-                    .error(
-                        ErrorCode::InvalidRequest,
-                        "editing tags is not built yet; send the current tags or leave tags out",
-                    )
-                    .into());
+            let tags = crate::acquisition::tags::check(ErrorCode::InvalidRequest, "tags", tags)?;
+            if tags != current.tags {
+                change.tags = Some(tags);
             }
         }
         if let Some(profile) = &common.profile_id {
