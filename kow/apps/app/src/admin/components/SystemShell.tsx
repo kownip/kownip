@@ -1,12 +1,10 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate as useAppNavigate } from 'react-router'
-import { AccountMenu, NavIcon, PhoneTopBar, Shell, usePhoneLayout, ToastProvider, originLabel, originPath, originTarget, goToOrigin, slideTo, type ShellItem } from '@kow/shared'
+import { AccountMenu, NavIcon, PhoneBarActions, PhoneTopBar, Shell, usePhoneLayout, ToastProvider, originLabel, originPath, originTarget, goToOrigin, slideTo, type ShellItem } from '@kow/shared'
 import { useRequests } from '../api/acquisition'
 import { useIssueSummary } from '../api/diagnostics'
-import { GlobalSearchProvider } from '../hooks/useGlobalSearch'
 import { useNavPrimary } from '../hooks/useNavPrimary'
 import { adminPath, useLocation, useNavigate } from '../router'
-import { useHeaderSearch } from './Header'
 import { DownloadsButton } from './DownloadsButton'
 import { LibrarySettingsNav } from './LibrarySettingsNav'
 import { SettingsNav } from './SettingsNav'
@@ -65,7 +63,8 @@ function Frame() {
   const navPrimary = useNavPrimary()
   const navigate = useNavigate()
   const appNavigate = useAppNavigate() // outside the portal: Home, search, browse and preferences belong to the app
-  const search = useHeaderSearch()
+  // The app's phone bar buttons (the Lounge button), before the download queue.
+  const phoneActions = useContext(PhoneBarActions)
   const { pathname } = useLocation()
   // Only which page you are on matters for the folds, not which of its routes.
   const section = SUB_NAVS.find((nav) => isIn(pathname, nav.page))?.page ?? ''
@@ -106,12 +105,9 @@ function Frame() {
       pageKey={pageKey}
       brandHref="#/"
       brandLabel={originLabel()}
-      barClassName={search.searching ? 'searching' : undefined}
       primary={adminPrimary}
       morePath={MORE}
-      phoneBar={(hidden) => phone && <PhoneTopBar hidden={hidden} onBack={back?.go} backLabel={back?.label} actions={<DownloadsButton />} />}
-      middle={search.middle}
-      actions={search.actions}
+      phoneBar={(hidden) => phone && <PhoneTopBar hidden={hidden} onBack={back?.go} backLabel={back?.label} actions={<>{phoneActions}<DownloadsButton /></>} />}
       account={
         <AccountMenu
           navigate={appNavigate}
@@ -124,10 +120,8 @@ function Frame() {
 
 export function SystemShell() {
   return (
-    <GlobalSearchProvider>
-      <ToastProvider>
-        <Frame />
-      </ToastProvider>
-    </GlobalSearchProvider>
+    <ToastProvider>
+      <Frame />
+    </ToastProvider>
   )
 }

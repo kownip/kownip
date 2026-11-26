@@ -9,6 +9,7 @@ import {EmptyState,
 import { ChromeProvider, useChrome, type Chrome } from './chrome'
 import { useHeroIntent } from './heroIntent'
 import { useCatalogSearch } from './useCatalogSearch'
+import { adminHitPath, useAdminSearch } from './adminHits'
 import { SlashTip } from './SlashTip'
 import { fetchDeferredRow, useContinueWatching, useDeferredRows, useHomeRows, useLibraries, usePinnedShortcuts, type DeferredRow, type HomeRow } from './useHomeRows'
 import { cacheRow, prioritizeRow, readCachedRow, scheduleRow } from './deferredRows'
@@ -303,6 +304,9 @@ function isTyping(target: EventTarget | null) {
 }
 
 const CHIPS = ['All', 'Titles', 'Libraries', 'My requests', 'Settings'] as const
+/** The filter an admin also gets: the admin portal's pages, settings, users and jobs. */
+const SYSTEM_CHIP = 'System'
+type Chip = (typeof CHIPS)[number] | typeof SYSTEM_CHIP
 const SETTINGS = ['Shortcuts and pins', 'Card size', 'Subtitles', 'Playback quality']
 
 /** One moss search hit: artwork, title, the second line moss composed, and the matched words of a field other
@@ -328,11 +332,15 @@ function Finder({ close }: { close: () => void }) {
   const [q, setQ] = useState('')
   const field = useRef<HTMLInputElement>(null)
   useEffect(() => { field.current?.focus() }, [])
-  const [chip, setChip] = useState<(typeof CHIPS)[number]>('All')
+  const [chip, setChip] = useState<Chip>('All')
+  const { state } = useAuth()
+  const admin = state.status === 'signedIn' && state.user.is_admin
+  const chips: readonly Chip[] = admin ? [...CHIPS, SYSTEM_CHIP] : CHIPS
   const needle = q.trim().toLowerCase()
   const navigate = useNavigate()
   // Titles, libraries and user settings come from moss; the client's own pages are listed here.
   const found = useCatalogSearch(q)
+  const system = useAdminSearch(q, admin)
   const pages = SETTINGS.filter((s) => needle && s.toLowerCase().includes(needle))
   // A query with a dot is the settings form (`playback.`, `user.`): moss lists the areas and keys it may search.
   const areas = useQuery({ queryKey: ['setting-areas'], queryFn: listSettingAreas, enabled: needle.includes('.'), staleTime: 5 * 60_000, retry: false })
@@ -526,7 +534,7 @@ function Finder({ close }: { close: () => void }) {
         <button type="button" className="hm-go" aria-label="Open search page" title="Open search page" onClick={toSearch}><SearchIcon /></button>
       </div>
       <div className="hm-chips" role="group" aria-label="Filter results">
-        {CHIPS.map((c) => <button key={c} type="button" aria-pressed={chip === c} onClick={() => setChip(c)}>{c}</button>)}
+        {chips.map((c) => <button key={c} type="button" aria-pressed={chip === c} onClick={() => setChip(c)}>{c}</button>)}
       </div>
       <div className="hm-results" onScroll={scrolled}>
         {!needle && recents.length > 0 && <p className="hm-lab hm-lab--row">Recent searches <button type="button" className="hm-clear" onClick={() => { clearRecentSearches(); setRecents([]) }}>Clear</button></p>}
@@ -561,6 +569,10 @@ function Finder({ close }: { close: () => void }) {
         ))}
         {(chip === 'All' || chip === 'Settings') && pages.slice(0, chip === 'All' ? 2 : 4).map((s) => (
           <button key={s} type="button" className="hm-hit" onClick={() => { rememberSearch(q); navigate('/preferences'); close() }}><span className="hm-mini hm-mini--glyph"><SettingsIcon /></span><span className="hm-ht"><b>{s}</b><span>Page</span></span></button>
+        ))}
+        {(chip === 'All' || chip === SYSTEM_CHIP) && needle && (system.hits.length > 0 || system.failed) && <p className="hm-lab">System <span>{system.failed ? 'unavailable' : system.hits.length}</span></p>}
+        {(chip === 'All' || chip === SYSTEM_CHIP) && system.hits.slice(0, chip === 'All' ? 3 : 5).map((h) => (
+          <button key={`${h.kind}:${h.id}`} type="button" className="hm-hit" onClick={() => { rememberSearch(q); navigate(adminHitPath(h)); close() }}><span className="hm-mini hm-mini--glyph"><SettingsIcon /></span><span className="hm-ht"><b>{h.title}</b><span>{h.subtitle}</span></span></button>
         ))}
         {chip === 'My requests' && <p className="hm-lab">No requests in this mock</p>}
       </div>

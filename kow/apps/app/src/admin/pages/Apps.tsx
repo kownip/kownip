@@ -8,7 +8,6 @@ import {
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { Link } from '../router'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
-import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import { AppDrawer } from './AppDrawer'
 import { AppSecret } from './AppSecret'
 import { APP_COLUMNS, AppsTable } from './AppsTable'
@@ -39,7 +38,6 @@ function ProviderOff() {
 
 export function Apps() {
   const toast = useToast()
-  const { query } = useGlobalSearch()
   const provider = useProviderOn()
   const clientsQ = useOidcClients(provider.on)
   const rolesQ = useOidcRoles()
@@ -55,8 +53,7 @@ export function Apps() {
   const clients = useMemo(() => clientsQ.data ?? [], [clientsQ.data])
   const roles = useMemo(() => rolesQ.data ?? [], [rolesQ.data])
   const off = provider.known && (!provider.on || isProviderOff(clientsQ.error))
-  const q = query.trim().toLowerCase()
-  const rows = clients.filter((c) => !q || `${c.name} ${c.id}`.toLowerCase().includes(q))
+  const rows = clients
   const loading = !off && (!provider.known || clientsQ.isPending || rolesQ.isPending)
   const failed = !off && !loading && clientsQ.isError
   const editing = open?.id ? clients.find((c) => c.id === open.id) : undefined

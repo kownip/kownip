@@ -39,7 +39,6 @@ import {
 } from '@kow/shared'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { Pagination } from '../components/Pagination'
-import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import { CreateLibraryWizard } from './CreateLibraryWizard'
 import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
 import { SectionGear } from '../components/SectionNav'
@@ -84,7 +83,6 @@ const libraryCount = (n: number) => `${n} ${n === 1 ? 'library' : 'libraries'}`
 
 export function Libraries() {
   const toast = useToast()
-  const { query } = useGlobalSearch()
   const now = useNow()
   const libsQ = useLibraries()
   const jobsQ = useJobs()
@@ -132,14 +130,10 @@ export function Libraries() {
     const last = lastFinishedScan(lib.id, scansQ[i]?.data, jobs)
     return { lib, kind: statusOf(lib, jobs, last, counts.get(lib.id)), running: runningJob(lib.id, jobs), scan: last }
   })
-  const q = query.trim().toLowerCase()
-  const matchesSearch = (r: LibraryRow) =>
-    !q || `${r.lib.name} ${r.lib.root_path}`.toLowerCase().includes(q)
-  const searched = rows.filter(matchesSearch)
   const matchesFilter = (r: LibraryRow) =>
     filter === 'all' ||
     (filter === 'movies' || filter === 'shows' ? r.lib.kind === filter : r.kind === filter)
-  const shown = searched.filter(matchesFilter).sort((a, b) => a.lib.name.toLowerCase().localeCompare(b.lib.name.toLowerCase()))
+  const shown = rows.filter(matchesFilter).sort((a, b) => a.lib.name.toLowerCase().localeCompare(b.lib.name.toLowerCase()))
   const pages = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(shown.length / pageSize))
   const here = Math.min(page, pages - 1)
   const pageRows = pageSize === 'all' ? shown : shown.slice(here * pageSize, (here + 1) * pageSize)
@@ -147,7 +141,7 @@ export function Libraries() {
   const editing = libs.find((lib) => lib.id === editId)
   const renaming = libs.find((lib) => lib.id === renameId)
 
-  // Search and filters remove hidden cards from the selection before the new view appears.
+  // Filters remove hidden cards from the selection before the new view appears.
   const visibleKey = shown.map((r) => r.lib.id).join('\u0001')
   const [view, setView] = useState(visibleKey)
   if (view !== visibleKey) {
@@ -229,7 +223,7 @@ export function Libraries() {
   }, [])
 
   // Escape leaves select mode, unless a menu or dialog is open (each closes itself) or the press
-  // belongs to a field such as the header search. Capture phase, and the press is marked handled, so the shell's
+  // belongs to a text field. Capture phase, and the press is marked handled, so the shell's
   // Escape-to-leave does not also fire.
   useEffect(() => {
     if (!selecting) return
@@ -308,10 +302,10 @@ export function Libraries() {
   const lastGood = libsQ.dataUpdatedAt ? new Date(libsQ.dataUpdatedAt) : undefined
   const count = (id: FilterId) =>
     id === 'all'
-      ? searched.length
+      ? rows.length
       : id === 'movies' || id === 'shows'
-        ? searched.filter((r) => r.lib.kind === id).length
-        : searched.filter((r) => r.kind === id).length
+        ? rows.filter((r) => r.lib.kind === id).length
+        : rows.filter((r) => r.kind === id).length
   const filterItems: MenuEntry[] = []
   FILTER_GROUPS.forEach((group, index) => {
     if (index > 0) filterItems.push('separator')
@@ -326,7 +320,7 @@ export function Libraries() {
   const resultCount =
     filter === 'all'
       ? libraryCount(shown.length)
-      : `${shown.length} of ${searched.length} ${searched.length === 1 ? 'library' : 'libraries'}`
+      : `${shown.length} of ${rows.length} ${rows.length === 1 ? 'library' : 'libraries'}`
   const filterLabel = filter === 'all' ? 'Filter libraries' : `Filter: ${FILTER_LABEL[filter]}`
 
   const selectedWord = `${selectedCount} ${selectedCount === 1 ? 'selected library' : 'selected libraries'}`

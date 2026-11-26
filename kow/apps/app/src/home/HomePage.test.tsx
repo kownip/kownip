@@ -14,6 +14,9 @@ afterEach(() => {
   for (const key of Object.keys(localStorage)) if (key.startsWith('kow.home.rows.v1:')) localStorage.removeItem(key)
 })
 
+/** Whether `home()` signs in an admin (who also gets admin hits in Search). */
+let asAdmin = false
+
 function Where() {
   const { pathname, search } = useLocation()
   return <output data-testid="where">{pathname + search}</output>
@@ -43,7 +46,8 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
     if (path.includes('/api/v1/search/areas')) return json({ items: [{ area: 'playback', keys: [{ id: 'user.settings.playback.audio_language', key: 'audio_language', label: 'Default audio language', scope: 'user' }] }] })
     if (path.includes('/api/v1/search?')) return json({ items: [], next_cursor: null })
     if (path.includes('/api/v1/me/shortcuts')) return json({ items: [{ id: 's1', name: 'Documentaries', filter: { genre: 'Documentary' }, pinned: true, position: 0 }] })
-    return json({ id: 'u2', username: 'bo', display_name: 'Bo', is_admin: false })
+    if (path.includes('/api/v1/admin/search?')) return json({ items: [{ kind: 'job', id: 'j1', title: 'Scan · Films', subtitle: 'Job · completed', matched: 'name' }] })
+    return json({ id: 'u2', username: 'bo', display_name: 'Bo', is_admin: asAdmin })
   }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const container = withCanvas ? document.body.appendChild(Object.assign(document.createElement('main'), { className: 'canvas' })) : undefined
@@ -802,6 +806,34 @@ test('triple-clicking the search panel\'s grip puts it back where it was, and ne
   expect(panel).toHaveAttribute('data-glide') // the reset glides
   await new Promise((r) => setTimeout(r, 450)) // longer than the wait for a third click
   expect(panel.style.getPropertyValue('--finder-w')).toBe('620px')
+})
+
+test('an admin also finds admin hits in Search, under a System filter, and they open in the admin portal', async () => {
+  asAdmin = true
+  try {
+    await home()
+    await screen.findByRole('button', { name: 'Search' })
+    fireEvent.keyDown(document.body, { key: '/' })
+    const field = await screen.findByRole('searchbox', { name: 'Search' })
+    expect(screen.getByRole('button', { name: 'System' })).toBeInTheDocument()
+    fireEvent.change(field, { target: { value: 'scan' } })
+    fireEvent.click(await screen.findByRole('button', { name: /Scan · Films/ }))
+    await waitFor(() => expect(where()).toBe('/admin/jobs/j1'))
+  } finally {
+    asAdmin = false
+  }
+})
+
+test('a viewer gets no System filter and asks moss for no admin hits', async () => {
+  await home()
+  await screen.findByRole('button', { name: 'Search' })
+  fireEvent.keyDown(document.body, { key: '/' })
+  const field = await screen.findByRole('searchbox', { name: 'Search' })
+  expect(screen.queryByRole('button', { name: 'System' })).toBeNull()
+  fireEvent.change(field, { target: { value: 'scan' } })
+  await new Promise((r) => setTimeout(r, 250)) // longer than the type-ahead pause
+  const calls = (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls
+  expect(calls.some(([url]) => String(url).includes('/api/v1/admin/search'))).toBe(false)
 })
 
 test('search leaves Tab to the browser and supports arrows within results', async () => {
