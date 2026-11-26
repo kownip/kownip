@@ -353,6 +353,57 @@ fn codec_media_type(c: crate::media::CodecId) -> crate::media::MediaType {
         _ => M::None,
     }
 }
+/// The channels, sample rate and bit depth of an audio track.
+///
+/// A Matroska Audio element may omit a field that has its spec default
+/// (Channels = 1, SamplingFrequency = 8000; BitDepth has none), and a parsed
+/// value of 0 is out of range, so 0 means "absent" here. nginx-vod-module
+/// serves the absent values as 0, which a browser rejects (a 0 channel count in
+/// the fLaC entry disagrees with dfLa). Order of trust:
+///
+/// - FLAC: the CodecPrivate STREAMINFO, which the decoder uses, over Tracks.
+/// - Other codecs: the Tracks value; when absent, the CodecPrivate value if
+///   the codec carries one (AAC AudioSpecificConfig, Opus OpusHead), then the
+///   spec default.
+/// - DTS: absent values stay 0, `derive_dts` fills them from the first frame.
+fn audio_params(codec: crate::media::CodecId, t: &RawTrack) -> (u16, u32, u16) {
+    use crate::media::CodecId as C;
+    let bits = t.bit_depth as u16;
+    if codec == C::FLAC {
+        if let Some(si) = crate::codec::parse_flac_streaminfo(&t.codec_private) {
+            return (si.channels, si.sample_rate, si.bits_per_sample);
+        }
+    }
+    let declared_rate = if t.sample_rate > 0.0 {
+        t.sample_rate as u32
+    } else {
+        0
+    };
+    if codec == C::DTS {
+        return (t.channels as u16, declared_rate, bits);
+    }
+    let (private_channels, private_rate) = match codec {
+        C::AAC => crate::codec::parse_audio_specific_config(&t.codec_private)
+            .map_or((0, 0), |asc| (asc.channels, asc.sample_rate)),
+        C::Opus if t.codec_private.len() >= 19 && t.codec_private.starts_with(b"OpusHead") => {
+            (u16::from(t.codec_private[9]), 48000)
+        }
+        C::Opus => (0, 48000),
+        _ => (0, 0),
+    };
+    let channels = match t.channels as u16 {
+        0 if private_channels > 0 => private_channels,
+        0 => 1,
+        n => n,
+    };
+    let rate = match declared_rate {
+        0 if private_rate > 0 => private_rate,
+        0 => 8000,
+        n => n,
+    };
+    (channels, rate, bits)
+}
+
 pub(super) fn build_tracks(
     raw: &[RawTrack],
     timescale: u32,
@@ -428,10 +479,11 @@ pub(super) fn build_tracks(
                 ..Default::default()
             }));
         } else if typ == M::Audio {
+            let (channels, sample_rate, bits_per_sample) = audio_params(codec.codec, t);
             let mut audio = media::AudioInfo {
-                bits_per_sample: t.bit_depth as u16,
-                channels: t.channels as u16,
-                sample_rate: t.sample_rate as u32,
+                bits_per_sample,
+                channels,
+                sample_rate,
                 ..Default::default()
             };
             audio.object_type_id = match codec.codec {
@@ -538,6 +590,107 @@ mod tests {
             ..Default::default()
         };
         assert!(build_tracks(&[video], 1000, 12000, &params, &SourceTags::default()).is_err());
+    }
+
+    /// One audio TrackEntry: number 1, `codec`, `private`, Audio `audio`.
+    fn audio_entry(codec: &[u8], private: &[u8], audio: &[u8]) -> Vec<u8> {
+        let mut body = vec![0xd7, 0x81, 0x01, 0x83, 0x81, 0x02];
+        body.extend_from_slice(&[0x86, 0x80 | codec.len() as u8]);
+        body.extend_from_slice(codec);
+        if !private.is_empty() {
+            body.extend_from_slice(&[0x63, 0xa2, 0x80 | private.len() as u8]);
+            body.extend_from_slice(private);
+        }
+        body.extend_from_slice(&[0xe1, 0x80 | audio.len() as u8]);
+        body.extend_from_slice(audio);
+        let mut entry = vec![0xae, 0x80 | body.len() as u8];
+        entry.extend_from_slice(&body);
+        entry
+    }
+
+    /// (channels, sample rate, bits per sample) of the one audio track.
+    fn audio_of(entry: &[u8]) -> (u16, u32, u16) {
+        let params = media::ParseParams {
+            codecs_mask: u64::MAX,
+            ..Default::default()
+        };
+        let raw = parse_tracks(entry).unwrap();
+        let tracks = build_tracks(&raw, 1000, 12000, &params, &SourceTags::default()).unwrap();
+        let a = tracks[0].media_info.audio.as_ref().unwrap();
+        (a.channels, a.sample_rate, a.bits_per_sample)
+    }
+
+    /// FLAC CodecPrivate: magic, STREAMINFO block header, then STREAMINFO.
+    fn flac_private(rate: u32, channels: u8, bits: u8) -> Vec<u8> {
+        let mut out = b"fLaC".to_vec();
+        out.extend_from_slice(&[0x80, 0, 0, 34]);
+        let mut si = [0u8; 34];
+        si[..4].copy_from_slice(&[0x10, 0, 0x10, 0]);
+        si[10] = (rate >> 12) as u8;
+        si[11] = (rate >> 4) as u8;
+        si[12] = ((rate & 0xf) as u8) << 4 | (channels - 1) << 1 | (bits - 1) >> 4;
+        si[13] = ((bits - 1) & 0xf) << 4;
+        out.extend_from_slice(&si);
+        out
+    }
+
+    const FLOAT_48K: [u8; 10] = [0xb5, 0x88, 0x40, 0xe7, 0x70, 0, 0, 0, 0, 0];
+
+    // An Audio element may omit fields that have a spec default: Channels 1,
+    // SamplingFrequency 8000. BitDepth has none and stays unknown (0).
+    #[test]
+    fn audio_element_defaults() {
+        assert_eq!(audio_of(&audio_entry(b"A_AC3", &[], &[])), (1, 8000, 0));
+        let mut declared = vec![0x9f, 0x81, 0x06, 0x62, 0x64, 0x81, 0x18];
+        declared.extend_from_slice(&FLOAT_48K);
+        assert_eq!(
+            audio_of(&audio_entry(b"A_EAC3", &[], &declared)),
+            (6, 48000, 24)
+        );
+        // AAC and Opus fill an absent value from their CodecPrivate.
+        let asc = [0x11, 0x90]; // AAC-LC, 48 kHz, 2 channels
+        assert_eq!(audio_of(&audio_entry(b"A_AAC", &asc, &[])), (2, 48000, 0));
+        assert_eq!(
+            audio_of(&audio_entry(b"A_AAC", &asc, &[0x9f, 0x81, 0x01])),
+            (1, 48000, 0),
+            "a declared value wins over the AudioSpecificConfig"
+        );
+        let head = b"OpusHead\x01\x06\x38\x01\x80\xbb\x00\x00\x00\x00\x01";
+        assert_eq!(audio_of(&audio_entry(b"A_OPUS", head, &[])), (6, 48000, 0));
+        // DTS keeps absent values at 0 for derive_dts (first frame).
+        assert_eq!(audio_of(&audio_entry(b"A_DTS", &[], &[])), (0, 0, 0));
+    }
+
+    // FLAC: the STREAMINFO in CodecPrivate wins over omitted or disagreeing
+    // Tracks values (a 0 channel count made Chrome refuse the fLaC entry).
+    #[test]
+    fn flac_streaminfo_wins() {
+        let private = flac_private(48000, 1, 24);
+        assert_eq!(
+            audio_of(&audio_entry(b"A_FLAC", &private, &[])),
+            (1, 48000, 24)
+        );
+        let mut wrong = vec![0x9f, 0x81, 0x06, 0x62, 0x64, 0x81, 0x10];
+        wrong.extend_from_slice(&FLOAT_48K);
+        let private = flac_private(96000, 2, 24);
+        assert_eq!(
+            audio_of(&audio_entry(b"A_FLAC", &private, &wrong)),
+            (2, 96000, 24)
+        );
+        // Without a usable STREAMINFO the Tracks values and defaults apply.
+        assert_eq!(
+            audio_of(&audio_entry(b"A_FLAC", b"fLaC\x80\x00\x00\x10", &[])),
+            (1, 8000, 0)
+        );
+        assert_eq!(
+            crate::codec::parse_flac_streaminfo(&private[4..]),
+            Some(crate::codec::FlacStreamInfo {
+                sample_rate: 96000,
+                channels: 2,
+                bits_per_sample: 24
+            }),
+            "STREAMINFO without the magic (a dfLa payload)"
+        );
     }
 }
 

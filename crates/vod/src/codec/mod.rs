@@ -697,6 +697,39 @@ impl<'a> EsdsReader<'a> {
     }
 }
 
+/// The audio parameters of a FLAC STREAMINFO block.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FlacStreamInfo {
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub bits_per_sample: u16,
+}
+
+/// Parses the STREAMINFO block at the start of a FLAC header: the Matroska
+/// `A_FLAC` CodecPrivate (`fLaC` followed by the metadata blocks) or the same
+/// blocks without the magic. Returns None when the first block is not a
+/// complete STREAMINFO or its sample rate is 0.
+pub fn parse_flac_streaminfo(data: &[u8]) -> Option<FlacStreamInfo> {
+    let blocks = data.strip_prefix(b"fLaC").unwrap_or(data);
+    let (header, rest) = blocks.split_at_checked(4)?;
+    let len = u32::from_be_bytes([0, header[1], header[2], header[3]]) as usize;
+    if header[0] & 0x7f != 0 || len < 34 || rest.len() < 34 {
+        return None;
+    }
+    // 16+16 block sizes, 24+24 frame sizes, then 20 bits rate, 3 bits
+    // channels-1, 5 bits bits-per-sample-1.
+    let b = &rest[10..14];
+    let sample_rate = (u32::from(b[0]) << 12) | (u32::from(b[1]) << 4) | (u32::from(b[2]) >> 4);
+    if sample_rate == 0 {
+        return None;
+    }
+    Some(FlacStreamInfo {
+        sample_rate,
+        channels: u16::from((b[2] >> 1) & 7) + 1,
+        bits_per_sample: (u16::from(b[2] & 1) << 4 | u16::from(b[3] >> 4)) + 1,
+    })
+}
+
 /// Walks an esds box payload (mp4_parser_parse_audio_atoms,
 /// mp4_parser.c:2235-2311, itself from ffmpeg's ff_mp4_read_dec_config_descr):
 /// skip version/flags, optional ES descriptor (tag 3, with its
