@@ -41,6 +41,11 @@ pub struct SearchInput {
     /// upgrade rules of `src/release` refuse the rest). `None` for an item
     /// with no file, and for an administrator's search.
     pub held: Option<Held>,
+    /// The tags of the title searched for: only indexers with no tags or a
+    /// shared tag are asked (`super::tags::applies`; a title with no tags
+    /// asks only untagged indexers). `None` for a search made for no title
+    /// (`POST /admin/release-searches`), which asks every indexer.
+    pub tags: Option<Vec<String>>,
 }
 
 /// One refusal, from the engine or from this module.
@@ -311,7 +316,8 @@ impl Searcher {
         Reply::Fresh(result)
     }
 
-    /// Runs `input` against every enabled indexer and judges what they list.
+    /// Runs `input` against every enabled indexer the title's tags allow
+    /// and judges what they list.
     pub async fn search(&self, input: &SearchInput) -> Result<Outcome, Error> {
         let stored = match self.quality.get_profile(&input.profile_id).await {
             Ok(p) => p,
@@ -370,11 +376,16 @@ impl Searcher {
             .into_iter()
             .filter(|i| {
                 let s = &i.row.settings;
-                if input.interactive {
+                let enabled = if input.interactive {
                     s.enable_interactive_search
                 } else {
                     s.enable_automatic_search
-                }
+                };
+                enabled
+                    && input
+                        .tags
+                        .as_ref()
+                        .is_none_or(|t| super::tags::applies(t, &s.tags))
             })
             .collect();
         let asked = indexers.len();

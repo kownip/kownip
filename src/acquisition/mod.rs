@@ -10,6 +10,8 @@
 //!   the [`blocklist`].
 //! - [`requests`]: someone asks for a title; search, grab and follow it
 //!   (routes in [`http`]).
+//! - [`tags`]: tag checks and the rule that limits a title's indexers and
+//!   clients.
 //! - [`titles`]: search a film or episode of the library and grab the best
 //!   release (title page searches and the `title-search` job).
 
@@ -22,6 +24,7 @@ pub mod poll;
 pub mod requests;
 pub mod search;
 pub mod streams;
+pub mod tags;
 pub mod titles;
 
 #[cfg(test)]

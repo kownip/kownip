@@ -209,9 +209,8 @@ struct Title {
     profile_id: String,
     profile: Profile,
     formats: FormatSet,
-    /// The title's tags. T5 hook: pass them to the search so only indexers
-    /// (and clients) with no tags or a shared tag are used.
-    #[allow(dead_code)]
+    /// The title's tags: only indexers with no tags or a shared tag are
+    /// asked (the grab applies the same rule to clients, from the target).
     tags: Vec<String>,
 }
 
@@ -551,16 +550,7 @@ impl TitleSearch {
                 _ => {}
             }
         }
-        let tags = self
-            .db
-            .query("SELECT tag FROM title_tags WHERE title_kind = ? AND title_id = ? ORDER BY tag")
-            .bind(title_kind)
-            .bind(id)
-            .fetch_all(&self.db)
-            .await?
-            .iter()
-            .map(|r| r.get::<String>("tag"))
-            .collect::<Result<Vec<_>, _>>()?;
+        let tags = super::tags::of_title(&self.db, title_kind, id).await?;
         let (profile_id, profile) = self.profile(&library_id, profile_id.as_deref()).await?;
         let formats = self.quality.list_formats().await.map_err(store_err)?;
         Ok(Title {
@@ -734,7 +724,6 @@ impl TitleSearch {
         held: Option<Held>,
         pack: bool,
     ) -> SearchInput {
-        // T5 hook: `title.tags` limits the indexers here once tags exist.
         SearchInput {
             query: Self::query(title, item, pack),
             profile_id: title.profile_id.clone(),
@@ -744,6 +733,7 @@ impl TitleSearch {
             blocklist: Vec::new(),
             refresh: false,
             held,
+            tags: Some(title.tags.clone()),
         }
     }
 

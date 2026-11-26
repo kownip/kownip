@@ -453,7 +453,10 @@ async fn settings_refusals() {
         ),
         (json!({"profile_id": "nope"}), "profile_id"),
         (json!({"profile_id": " "}), "profile_id"),
-        (json!({"tags": ["new"]}), "tags"),
+        (json!({"tags": ["a b"]}), "tags"),
+        (json!({"tags": [""]}), "tags"),
+        (json!({"tags": ["a".repeat(41)]}), "tags"),
+        (json!({"tags": ["ok", "no_underscores"]}), "tags"),
         (json!({"monitored": "yes"}), "body"),
     ];
     for (patch, want) in cases {
@@ -476,6 +479,7 @@ async fn settings_refusals() {
     let (_, body) = call(&env.app, Method::GET, &uri, None, ADMIN).await;
     assert_eq!(body["series_type"], "standard");
     assert_eq!(body["monitored"], false);
+    assert_eq!(body["tags"], json!([]));
 
     let (status, _) = call(
         &env.app,
@@ -486,6 +490,192 @@ async fn settings_refusals() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn settings_tags_replace_the_list() {
+    let env = env().await;
+    let show = show(&env.catalog).await;
+    let uri = format!("/api/v1/admin/series/{}/settings", show.series.id);
+    let tags_of = |body: &Value| body["tags"].clone();
+
+    // Trimmed, lower-cased, repeats dropped, sorted.
+    let (status, body) = call(
+        &env.app,
+        Method::PATCH,
+        &uri,
+        Some(json!({"tags": [" Kids ", "kids", "Anime"]})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(tags_of(&body), json!(["anime", "kids"]));
+    let (_, again) = call(&env.app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(tags_of(&again), json!(["anime", "kids"]));
+
+    // The new list replaces the old one; a kept tag keeps its added_at.
+    env.db
+        .query("UPDATE title_tags SET added_at = 7 WHERE tag = 'kids'")
+        .execute(env.db.db())
+        .await
+        .unwrap();
+    let (status, body) = call(
+        &env.app,
+        Method::PATCH,
+        &uri,
+        Some(json!({"tags": ["kids", "4k"]})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(tags_of(&body), json!(["4k", "kids"]));
+    let row = env
+        .db
+        .query("SELECT added_at FROM title_tags WHERE tag = 'kids'")
+        .fetch_one(env.db.db())
+        .await
+        .unwrap();
+    assert_eq!(row.get::<i64>("added_at").unwrap(), 7);
+
+    // Absent leaves them; an empty list clears them.
+    let (_, body) = call(
+        &env.app,
+        Method::PATCH,
+        &uri,
+        Some(json!({"monitored": true})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(tags_of(&body), json!(["4k", "kids"]));
+    let (status, body) = call(
+        &env.app,
+        Method::PATCH,
+        &uri,
+        Some(json!({"tags": []})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(tags_of(&body), json!([]));
+    let (_, again) = call(&env.app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(tags_of(&again), json!([]));
+}
+
+#[tokio::test]
+async fn the_tags_route_counts_every_use() {
+    use crate::admin::acquisition::model::{ClientSettings, IndexerSettings};
+    use crate::platform::secrets::Secret;
+    let env = env().await;
+    let show = show(&env.catalog).await;
+    let library = library(&env.catalog, KIND_MOVIES).await;
+    let mut movie = Movie {
+        library_id: library.id.clone(),
+        title: "Film".into(),
+        sort_title: "Film".into(),
+        year: 2020,
+        ..Movie::default()
+    };
+    env.catalog.create_movie(&mut movie).await.unwrap();
+
+    let (status, body) = call(&env.app, Method::GET, "/api/v1/admin/tags", None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"items": []}));
+
+    for (uri, tags) in [
+        (
+            format!("/api/v1/admin/series/{}/settings", show.series.id),
+            json!(["kids", "anime"]),
+        ),
+        (
+            format!("/api/v1/admin/movies/{}/settings", movie.id),
+            json!(["kids"]),
+        ),
+    ] {
+        let (status, body) = call(
+            &env.app,
+            Method::PATCH,
+            &uri,
+            Some(json!({"tags": tags})),
+            ADMIN,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let acq = crate::admin::acquisition::store::Store::new(env.db.db().clone());
+    let indexer = IndexerSettings {
+        name: "Feed".into(),
+        kind: "newznab".into(),
+        base_url: "http://127.0.0.1:1".into(),
+        api_path: "/api".into(),
+        categories: vec![2000],
+        extra_query: String::new(),
+        priority: 25,
+        enable_automatic_search: true,
+        enable_interactive_search: true,
+        minimum_seeders: 1,
+        query_limit: None,
+        grab_limit: None,
+        limit_period: Default::default(),
+        search_pages: 1,
+        cache_minutes: 0,
+        download_client_id: None,
+        tags: vec!["anime".into(), "4k".into()],
+    };
+    acq.create_indexer("i1", &indexer, &Secret::new("k"), Timestamp::now())
+        .await
+        .unwrap();
+    let client = ClientSettings {
+        name: "SAB".into(),
+        kind: "sabnzbd".into(),
+        host: "127.0.0.1".into(),
+        port: 1,
+        use_tls: false,
+        url_base: String::new(),
+        username: String::new(),
+        category: "kownip".into(),
+        priority: 1,
+        enabled: true,
+        remove_completed: true,
+        remove_failed: true,
+        watch_folder: String::new(),
+        completed_folder: String::new(),
+        on_demand: false,
+        seed_ratio: None,
+        seed_minutes: None,
+        connections: None,
+        tags: vec!["4k".into()],
+    };
+    acq.create_client("c1", &client, &Secret::new("k"), Timestamp::now())
+        .await
+        .unwrap();
+    let mut other = client.clone();
+    other.name = "SAB 2".into();
+    acq.create_client("c2", &other, &Secret::new("k"), Timestamp::now())
+        .await
+        .unwrap();
+
+    let (status, body) = call(&env.app, Method::GET, "/api/v1/admin/tags", None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({"items": [
+            {"name": "4k", "titles": 0, "indexers": 1, "download_clients": 2},
+            {"name": "anime", "titles": 1, "indexers": 1, "download_clients": 0},
+            {"name": "kids", "titles": 2, "indexers": 0, "download_clients": 0},
+        ]})
+    );
+
+    let (status, _) = call(
+        &env.app,
+        Method::GET,
+        "/api/v1/admin/tags",
+        None,
+        Some(false),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = call(&env.app, Method::GET, "/api/v1/admin/tags", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 // --- presets ---------------------------------------------------------------

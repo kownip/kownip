@@ -53,6 +53,15 @@ pub(crate) fn grab_failure(e: GrabError, protocol: Protocol) -> Failure {
         )
         .with_details(json!({ "protocol": protocol_key(p) }))
         .into(),
+        GrabError::NoTaggedClient(p) => api::conflict(
+            ErrorCode::NoDownloadClient,
+            format!(
+                "no enabled download client for {} releases matches the title's tags",
+                protocol_key(p)
+            ),
+        )
+        .with_details(json!({ "protocol": protocol_key(p), "reason": "tags" }))
+        .into(),
         e @ GrabError::Limited { until, .. } => {
             api::conflict(ErrorCode::IndexerLimitReached, e.to_string())
                 .with_details(json!({ "until": until }))

@@ -139,6 +139,13 @@ pub enum GrabError {
     /// No enabled client downloads this protocol.
     #[error("grab: no enabled download client for {}", protocol_key(*.0))]
     NoClient(Protocol),
+    /// Enabled clients download this protocol, but the title's tags allow
+    /// none of them (each has tags and shares none with the title).
+    #[error(
+        "grab: no enabled download client for {} matches the title's tags",
+        protocol_key(*.0)
+    )]
+    NoTaggedClient(Protocol),
     /// The release has no link moss can use.
     #[error("grab: {0}")]
     BadRelease(String),
@@ -434,18 +441,28 @@ impl Grabber {
     }
 
     /// The enabled client that takes `protocol`: the lowest priority number,
-    /// then the name.
+    /// then the name. With `tags` (a grab for a title), only clients those
+    /// tags allow (`super::tags::applies`) are picked; there is no fall back
+    /// to the others.
     pub async fn client_for(
         &self,
         protocol: Protocol,
+        tags: Option<&[String]>,
     ) -> Result<Stored<ClientSettings>, GrabError> {
-        let mut clients: Vec<Stored<ClientSettings>> = self
+        let enabled: Vec<Stored<ClientSettings>> = self
             .clients
             .list_clients()
             .await
             .map_err(|e| GrabError::Store(e.to_string()))?
             .into_iter()
             .filter(|c| c.settings.enabled && c.settings.client_kind().protocol() == protocol)
+            .collect();
+        if enabled.is_empty() {
+            return Err(GrabError::NoClient(protocol));
+        }
+        let mut clients: Vec<Stored<ClientSettings>> = enabled
+            .into_iter()
+            .filter(|c| tags.is_none_or(|t| super::tags::applies(t, &c.settings.tags)))
             .collect();
         clients.sort_by(|a, b| {
             a.settings.priority.cmp(&b.settings.priority).then_with(|| {
@@ -458,7 +475,7 @@ impl Grabber {
         clients
             .into_iter()
             .next()
-            .ok_or(GrabError::NoClient(protocol))
+            .ok_or(GrabError::NoTaggedClient(protocol))
     }
 
     /// Fetches the release's file, or its magnet link.
@@ -544,11 +561,13 @@ impl Grabber {
     }
 
     /// The client a grab from `indexer` goes to: the one the indexer names,
-    /// else the first enabled one of the protocol.
+    /// else the first enabled one of the protocol. `tags` (a grab for a
+    /// title) must allow the client, the pinned one too.
     async fn client_of(
         &self,
         indexer: Option<&crate::admin::acquisition::store::StoredIndexer>,
         protocol: Protocol,
+        tags: Option<&[String]>,
     ) -> Result<Stored<ClientSettings>, GrabError> {
         let Some((name, pinned)) = indexer.and_then(|i| {
             let s = &i.row.settings;
@@ -556,7 +575,7 @@ impl Grabber {
                 .as_deref()
                 .map(|c| (s.name.as_str(), c))
         }) else {
-            return self.client_for(protocol).await;
+            return self.client_for(protocol, tags).await;
         };
         let client = match self.clients.get_client(pinned).await {
             Ok(c) => c,
@@ -580,11 +599,21 @@ impl Grabber {
                 protocol_key(protocol)
             )));
         }
+        if let Some(tags) = tags {
+            if !super::tags::applies(tags, &client.settings.tags) {
+                return Err(GrabError::PinnedClient(format!(
+                    "{}, the download client set for {name}, does not match the title's tags",
+                    client.settings.name
+                )));
+            }
+        }
         Ok(client)
     }
 
     /// Sends `req` to a client and records the grab: the indexer's client
-    /// when it names one, else the first enabled client of the protocol. A
+    /// when it names one, else the first enabled client of the protocol.
+    /// A grab with a target is for a title: the title's tags (none when it
+    /// is not in the library yet) must allow the client. A
     /// grab from an indexer whose grab limit is used up, or that said its
     /// download limit is reached, is refused before anything is fetched.
     pub async fn grab(&self, req: &GrabRequest) -> Result<GrabRecord, GrabError> {
@@ -626,7 +655,17 @@ impl Grabber {
                 }
             }
         }
-        let client = self.client_of(indexer.as_ref(), req.protocol).await?;
+        let tags = match &req.target {
+            Some(target) => Some(
+                super::tags::of_target(&self.clients.db(), target)
+                    .await
+                    .map_err(|e| GrabError::Store(e.to_string()))?,
+            ),
+            None => None,
+        };
+        let client = self
+            .client_of(indexer.as_ref(), req.protocol, tags.as_deref())
+            .await?;
         let fetches = req
             .download_url
             .as_deref()

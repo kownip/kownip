@@ -117,6 +117,10 @@ pub struct IndexerSettings {
     /// of the protocol.
     #[serde(default)]
     pub download_client_id: Option<String>,
+    /// Tags: a title uses the indexer only when it has none or shares one
+    /// with the title (`acquisition::tags`).
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 impl IndexerSettings {
@@ -183,6 +187,10 @@ pub struct ClientSettings {
     /// The built-in Usenet engine: connections to open to the provider.
     #[serde(default)]
     pub connections: Option<u32>,
+    /// Tags: a title's grabs go to the client only when it has none or
+    /// shares one with the title (`acquisition::tags`).
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 impl ClientSettings {
@@ -265,6 +273,8 @@ pub struct IndexerInput {
     cache_minutes: Option<i64>,
     #[serde(default)]
     download_client_id: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 /// The body of a client create, replace or test.
@@ -313,6 +323,8 @@ pub struct ClientInput {
     seed_minutes: Option<i64>,
     #[serde(default)]
     connections: Option<i64>,
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 fn text_error(code: ErrorCode, field: &'static str, got: Got, max: usize) -> api::Error {
@@ -523,6 +535,7 @@ impl IndexerInput {
             search_pages,
             cache_minutes,
             download_client_id: (!download_client_id.is_empty()).then_some(download_client_id),
+            tags: crate::acquisition::tags::check(CODE, "tags", &self.tags)?,
         };
         Ok((settings, secret(CODE, "api_key", self.api_key.as_deref())?))
     }
@@ -647,6 +660,7 @@ impl ClientInput {
             seed_ratio,
             seed_minutes,
             connections,
+            tags: crate::acquisition::tags::check(CODE, "tags", &self.tags)?,
         };
         Ok((settings, secret(CODE, "secret", self.secret.as_deref())?))
     }

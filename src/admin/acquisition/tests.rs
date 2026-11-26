@@ -1628,3 +1628,63 @@ async fn a_found_release_lists_its_languages_and_custom_formats() {
     );
     assert_eq!(release["score"], 25);
 }
+
+#[tokio::test]
+async fn indexer_and_client_tags_round_trip() {
+    let (app, _db) = app().await;
+    for (collection, mut body, code_want) in [
+        (
+            "/api/v1/admin/indexers",
+            indexer("Tagged", "https://indexer.example"),
+            "invalid_indexer",
+        ),
+        (
+            "/api/v1/admin/download-clients",
+            sab("Tagged", 8080),
+            "invalid_download_client",
+        ),
+    ] {
+        // No tags: an empty list.
+        let (status, created) =
+            call(&app, Method::POST, collection, Some(body.clone()), ADMIN).await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        assert_eq!(created["tags"], json!([]), "{collection}");
+        let id = created["id"].as_str().unwrap().to_string();
+        let uri = format!("{collection}/{id}");
+
+        // Normalized on write, returned on read.
+        body["tags"] = json!([" Anime", "4K", "anime"]);
+        let (status, changed) = call(&app, Method::PUT, &uri, Some(body.clone()), ADMIN).await;
+        assert_eq!(status, StatusCode::OK, "{changed}");
+        assert_eq!(changed["tags"], json!(["4k", "anime"]), "{collection}");
+        let (_, read) = call(&app, Method::GET, &uri, None, ADMIN).await;
+        assert_eq!(read["tags"], json!(["4k", "anime"]), "{collection}");
+        let (_, list) = call(&app, Method::GET, collection, None, ADMIN).await;
+        assert_eq!(
+            list["items"][0]["tags"],
+            json!(["4k", "anime"]),
+            "{collection}"
+        );
+
+        // A bad tag is refused on create and update, and nothing changes.
+        for bad in [json!(["a b"]), json!([""]), json!(["x".repeat(41)])] {
+            body["tags"] = bad.clone();
+            for (method, path) in [
+                (Method::POST, collection.to_string()),
+                (Method::PUT, uri.clone()),
+            ] {
+                let (status, refused) =
+                    call(&app, method.clone(), &path, Some(body.clone()), ADMIN).await;
+                assert_eq!(
+                    status,
+                    StatusCode::BAD_REQUEST,
+                    "{method} {path} {bad}: {refused}"
+                );
+                assert_eq!(code(&refused), code_want);
+                assert_eq!(refused["error"]["details"]["field"], "tags");
+            }
+        }
+        let (_, read) = call(&app, Method::GET, &uri, None, ADMIN).await;
+        assert_eq!(read["tags"], json!(["4k", "anime"]), "{collection}");
+    }
+}

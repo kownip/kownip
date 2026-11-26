@@ -301,6 +301,8 @@ impl SearchBody {
             blocklist: Vec::new(),
             refresh: self.refresh,
             held: None,
+            // A search made for no title asks every indexer.
+            tags: None,
         })
     }
 }

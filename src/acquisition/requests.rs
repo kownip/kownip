@@ -221,8 +221,7 @@ pub struct RequestStore {
 }
 
 impl RequestStore {
-    /// The database, for tests that set up rows beside it.
-    #[cfg(test)]
+    /// The database (tests also set up rows beside it).
     pub fn db(&self) -> Db {
         self.db.clone()
     }
@@ -911,6 +910,12 @@ impl Requests {
                 },
             )
         };
+        let target = serde_json::to_value(&target).expect("a target is JSON");
+        // The library title's tags limit the indexers (and, in the grab,
+        // the clients); a title not in the library yet has none.
+        let tags = super::tags::of_target(&self.store.db(), &target)
+            .await
+            .map_err(|e| e.to_string())?;
         let input = SearchInput {
             query,
             profile_id: r.profile_id.clone(),
@@ -920,6 +925,7 @@ impl Requests {
             blocklist: Vec::new(),
             refresh: false,
             held: None,
+            tags: Some(tags),
         };
         let outcome = self
             .searcher
@@ -927,7 +933,9 @@ impl Requests {
             .await
             .map_err(|e| e.to_string())?;
         if outcome.asked == 0 {
-            return Err("no indexer is enabled for automatic search".into());
+            return Err(
+                "no indexer is enabled for automatic search and allowed by the title's tags".into(),
+            );
         }
         if outcome.found.is_empty() {
             // No indexer answered at all: say why, from the first one.
@@ -941,7 +949,6 @@ impl Requests {
             }
             return Err("no releases were found".into());
         }
-        let target = serde_json::to_value(&target).expect("a target is JSON");
         match super::titles::grab_best(&self.grabber, outcome.found.iter(), &target, false).await {
             Ok(Some(record)) => Ok(record.id),
             Ok(None) => Err("no release was accepted".into()),

@@ -536,6 +536,7 @@ async fn routes() {
         "PATCH /api/v1/admin/seasons/{id}",
         "PATCH /api/v1/admin/episodes/{id}",
         "PUT /api/v1/admin/episodes/monitored",
+        "GET /api/v1/admin/tags",
         "GET /api/v1/admin/series/{id}/files",
         "GET /api/v1/admin/movies/{id}/files",
         "PATCH /api/v1/admin/files/{id}",

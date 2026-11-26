@@ -163,6 +163,7 @@ async fn env() -> Env {
             search_pages: 1,
             cache_minutes: 0,
             download_client_id: None,
+            tags: Vec::new(),
         },
         &Secret::new("k"),
         Timestamp::now(),
@@ -190,6 +191,7 @@ async fn env() -> Env {
             seed_ratio: None,
             seed_minutes: None,
             connections: None,
+            tags: Vec::new(),
         },
         &Secret::new("k"),
         Timestamp::now(),
@@ -1189,4 +1191,197 @@ async fn the_job_routes_need_a_scheduler() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body}");
+}
+
+// --- tags (T5) ---------------------------------------------------------------
+
+impl Env {
+    async fn tag_indexer(&self, tags: &[&str]) {
+        let mut s = self.acq.get_indexer("i1").await.unwrap().row.settings;
+        s.tags = tags.iter().map(|t| t.to_string()).collect();
+        self.acq
+            .update_indexer("i1", &s, None, Timestamp::now())
+            .await
+            .unwrap();
+    }
+
+    async fn tag_client(&self, id: &str, tags: &[&str]) {
+        let mut s = self.acq.get_client(id).await.unwrap().settings;
+        s.tags = tags.iter().map(|t| t.to_string()).collect();
+        self.acq
+            .update_client(id, &s, None, Timestamp::now())
+            .await
+            .unwrap();
+    }
+
+    /// A second SABnzbd client `c2` named "SAB 2", after `c1` by priority.
+    async fn second_client(&self) {
+        let mut s = self.acq.get_client("c1").await.unwrap().settings;
+        s.name = "SAB 2".into();
+        s.priority = 2;
+        self.acq
+            .create_client("c2", &s, &Secret::new("k"), Timestamp::now())
+            .await
+            .unwrap();
+    }
+
+    async fn tag_title(&self, kind: &str, id: &str, tag: &str) {
+        self.exec(
+            "INSERT INTO title_tags (title_kind, title_id, tag, added_at) VALUES (?, ?, ?, 1)",
+            &[kind, id, tag],
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_title_search_skips_an_indexer_whose_tags_do_not_match() {
+    let mut env = env().await;
+    let shows = env.library(KIND_SHOWS).await;
+    let (series, eps) = env.series(&shows, &[(1, 1)]).await;
+    env.list(&["Show.S01E01.720p.WEB-DL.H.264-GRP"]);
+    env.tag_indexer(&["anime"]).await;
+    let search = format!("/api/v1/admin/episodes/{}/search", eps["1.1"].id);
+    let release_search = format!("/api/v1/admin/episodes/{}/release-search", eps["1.1"].id);
+
+    // An untagged title skips a tagged indexer.
+    let (status, body) = call(&env.app, Method::POST, &search, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["outcome"], "no_results");
+    assert_eq!(body["indexers_asked"], 0);
+    let (status, body) = call(&env.app, Method::POST, &release_search, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["indexers_asked"], 0, "{body}");
+
+    // A tag the indexer does not have changes nothing.
+    env.tag_title(TITLE_SERIES, &series.id, "kids").await;
+    let (_, body) = call(&env.app, Method::POST, &search, ADMIN).await;
+    assert_eq!(body["indexers_asked"], 0, "{body}");
+    assert!(env.searches().is_empty(), "the indexer was never asked");
+
+    // A shared tag lets the indexer in.
+    env.tag_title(TITLE_SERIES, &series.id, "anime").await;
+    let (status, body) = call(&env.app, Method::POST, &release_search, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["indexers_asked"], 1, "{body}");
+    let (_, body) = call(&env.app, Method::POST, &search, ADMIN).await;
+    assert_eq!(body["outcome"], "grabbed", "{body}");
+    assert_eq!(env.searches().len(), 2);
+
+    // A search made for no title still asks every indexer.
+    let mut mux = api::Mux::new();
+    crate::admin::acquisition::Handler::new(env.acq.clone(), env.quality.clone()).routes(&mut mux);
+    let (status, body) = call_with(
+        &mux.router(),
+        Method::POST,
+        "/api/v1/admin/release-searches",
+        ADMIN,
+        &json!({"kind": "text", "title": "Show", "profile_id": "pa"}).to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["indexers_asked"], 1, "{body}");
+}
+
+#[tokio::test]
+async fn a_title_grab_picks_only_a_client_its_tags_allow() {
+    let mut env = env().await;
+    let shows = env.library(KIND_SHOWS).await;
+    let (series, eps) = env.series(&shows, &[(1, 1), (1, 2)]).await;
+    env.list(&[
+        "Show.S01E01.720p.WEB-DL.H.264-GRP",
+        "Show.S01E02.720p.WEB-DL.H.264-GRP",
+    ]);
+    env.second_client().await;
+    env.tag_client("c1", &["kids"]).await;
+    let search = |key: &str| format!("/api/v1/admin/episodes/{}/search", eps[key].id);
+
+    // An untagged title passes over the first client (tagged) for the
+    // untagged second one.
+    let (status, body) = call(&env.app, Method::POST, &search("1.1"), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["outcome"], "grabbed", "{body}");
+    assert_eq!(body["grab"]["client_name"], "SAB 2");
+
+    // No client matches: the grab fails and does not fall back.
+    env.tag_client("c2", &["4k"]).await;
+    let sent = env.grabs_sent();
+    let (status, body) = call(&env.app, Method::POST, &search("1.2"), ADMIN).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["code"], "no_download_client");
+    assert_eq!(body["error"]["details"]["reason"], "tags");
+    assert_eq!(env.grabs_sent(), sent);
+
+    // The title takes the first client's tag: the grab goes there.
+    env.tag_title(TITLE_SERIES, &series.id, "kids").await;
+    let (status, body) = call(&env.app, Method::POST, &search("1.2"), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["grab"]["client_name"], "SAB");
+}
+
+#[tokio::test]
+async fn a_manual_grab_for_a_title_needs_a_client_its_tags_allow() {
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES).await;
+    env.movie(&films).await;
+    env.tag_client("c1", &["kids"]).await;
+    let mut mux = api::Mux::new();
+    crate::admin::acquisition::Handler::new(env.acq.clone(), env.quality.clone()).routes(&mut mux);
+    let app = mux.router();
+    let grab = |target: Option<Value>| {
+        let mut body = json!({
+            "indexer_id": "i1",
+            "title": "The.Movie.2021.1080p.WEB-DL.H.264-GRP",
+            "guid": "g-manual",
+            "protocol": "usenet",
+            "download_url": format!("{}/get/0", env.fake.url()),
+        });
+        if let Some(t) = target {
+            body["target"] = t;
+        }
+        body.to_string()
+    };
+    let target = json!({"kind": "movie", "library_id": films.id, "title": "The Movie", "year": 2021, "tmdb_id": 603});
+    // For the untagged film: the only client is tagged.
+    let (status, body) = call_with(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs",
+        ADMIN,
+        &grab(Some(target.clone())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["code"], "no_download_client");
+
+    // The indexer pins the client: still refused for the untagged film.
+    let mut s = env.acq.get_indexer("i1").await.unwrap().row.settings;
+    s.download_client_id = Some("c1".into());
+    env.acq
+        .update_indexer("i1", &s, None, Timestamp::now())
+        .await
+        .unwrap();
+    let (status, body) = call_with(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs",
+        ADMIN,
+        &grab(Some(target)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["code"], "no_download_client");
+    assert_eq!(body["error"]["details"]["reason"], "indexer_client");
+
+    // With no target the grab is for no title: tags do not apply.
+    let (status, body) = call_with(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs",
+        ADMIN,
+        &grab(None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["client_name"], "SAB");
 }
