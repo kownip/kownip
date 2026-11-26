@@ -100,7 +100,7 @@ function Page({ t, current, wrap, onPlay }: { t: Title; current: boolean; wrap?:
   const overview = ready?.detail?.overview
   const [logoFailed, setLogoFailed] = useState(false)
   const logo = ready?.logo && !logoFailed ? ready.logo : undefined
-  const backdrop = ready?.backdrop ? `url("${ready.backdrop}")` : art(t, true)
+  const backdrop = ready?.backdrop ? `url("${ready.backdrop}")` : art()
   const Heading = current ? 'h1' : 'p'
   return (
     <div className="ph-page" data-current={current || undefined} data-wrap={wrap || undefined} aria-hidden={!current || undefined} inert={!current}>

@@ -281,9 +281,10 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .td-ep .td-more-in { transition: none; } }
 
-/* Monitoring, for an administrator: a row whose series, season or episode is not monitored is dimmed. The Monitoring
-   dialog (MonitoringDialog.tsx) changes the flags. */
-.td-ep.is-unmonitored > *, .td-pep.is-unmonitored .td-pep-btn { opacity: 0.5; }
+/* Monitoring, for an administrator: a missing episode whose series, season or episode is not monitored (so it will
+   not be fetched) is dimmed a little more than a missing one. An episode that is there stays at full strength: the
+   flag changes nothing about watching it. The Monitoring dialog (MonitoringDialog.tsx) changes the flags. */
+.td-ep.is-unmonitored.is-missing > *, .td-pep.is-unmonitored.is-missing .td-pep-btn { opacity: 0.7; }
 
 /* The episode details (EpisodeDetails, a modal Drawer in the middle of the window). */
 .td-details-panel { --modal-w: 1040px; }
@@ -389,6 +390,11 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
     .td-ph-back { will-change: transform, opacity; animation: bd-lag linear both, bd-dim linear both; animation-timeline: scroll(nearest), scroll(nearest); animation-range: 0 var(--bd-h), 0 calc(var(--bd-h) / 2); }
   }
   .td-ph-shade { position: absolute; inset: 0; background: linear-gradient(180deg, color-mix(in srgb, var(--ground) 50%, transparent) 0%, transparent 22%, transparent 45%, color-mix(in srgb, var(--ground) 60%, transparent) 72%, var(--ground) 100%); }
+  /* The opening card's poster while the backdrop loads: soft and dimmed (it is small, and only a stand-in), over-sized so
+     the blur has no light edge, then it fades into the backdrop. */
+  .td-ph-peek { position: absolute; inset: -24px; filter: blur(14px) brightness(0.8); transition: opacity var(--dur-slow) var(--ease-soft); }
+  .td-ph-peek > .td-ph-back { background-size: cover !important; background-position: center 20% !important; }
+  .td-ph-peek[data-gone] { opacity: 0; }
   .td-ph-title { position: relative; display: grid; place-items: end center; width: min(70vw, 440px); max-height: 90px; margin: 0 0 8px; overflow: hidden; font-size: var(--fs-title); line-height: 1.1; font-weight: 700; text-align: center; overflow-wrap: anywhere; }
   .td-ph-title img { display: block; max-width: 100%; max-height: 90px; object-fit: contain; }
   .td-ph-body { display: grid; gap: 4px; padding: 0 var(--gap); text-align: center; }
@@ -400,6 +406,12 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
   .td-ph-lede span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
   .td-ph-lede[data-open] span { display: block; }
   .td-ph-lede:focus-visible { outline: 2px solid var(--text); outline-offset: 4px; border-radius: var(--radius-item); }
+  /* The loading header (PhoneTitleSkeleton): bars at the size of what they stand for. */
+  .td-sk-ph-title { height: 28px; border-radius: var(--radius-item); }
+  .td-sk-ph-small { height: 10px; }
+  .td-sk-ph-play { display: block; flex: 1; height: var(--phone-action); border-radius: var(--radius-control); }
+  .td-sk-ph-disc { width: var(--phone-action); height: var(--phone-action); border-radius: 50%; }
+  .td-sk-ph-lede { display: grid; gap: 9px; padding-top: 4px; }
 
   /* The season chips: small pills in one row that scrolls sideways, right above the episodes. Not sticky. */
   .td--phone .td-lhead { flex-direction: column; align-items: stretch; gap: 6px; margin-bottom: 4px; }
@@ -433,8 +445,14 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 
 /* The episode sheet (EpisodeSheet, a bottom Drawer). */
 .td-sheet { --ef-bleed: var(--gap); }
-.td-sheet .td-sheet-still { position: relative; aspect-ratio: 16 / 9; margin: 0 calc(-1 * var(--gap)) 10px; overflow: hidden; background-size: cover !important; background-position: center !important; border-radius: 0; }
-.td-sheet-title { display: -webkit-box; margin: 0 0 2px; overflow: hidden; font-size: var(--fs-lg); line-height: 1.25; font-weight: 600; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+/* The hero (head="float": no header row, only the round X over it): the still runs to the sheet's top edge and fades out
+   into the sheet, and the season and episode, the title and the facts sit over its faded foot, as on the title page. */
+.td-sheet.drawer-float .drawer-body { padding: 0 var(--gap) calc(20px + env(safe-area-inset-bottom, 0px)); }
+.td-sheet-hero { position: relative; display: grid; margin: 0 calc(-1 * var(--gap)) 14px; }
+.td-sheet-still { grid-area: 1 / 1; aspect-ratio: 16 / 10; background-size: cover !important; background-position: center !important; -webkit-mask-image: linear-gradient(180deg, #000 0, #000 45%, rgba(0, 0, 0, 0.55) 72%, transparent 100%); mask-image: linear-gradient(180deg, #000 0, #000 45%, rgba(0, 0, 0, 0.55) 72%, transparent 100%); }
+.td-sheet-copy { position: relative; display: grid; gap: 2px; margin-top: -72px; padding: 0 var(--gap); text-shadow: 0 1px 12px var(--scrim); }
+.td-sheet-place { margin: 0; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.04em; }
+.td-sheet-title { display: -webkit-box; margin: 0; overflow: hidden; font-size: var(--fs-lg); line-height: 1.25; font-weight: 600; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .td-sheet-meta { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 .td-sheet-d { display: block; width: 100%; margin: 0; padding: 0; border: 0; background: none; color: var(--meta); font: inherit; font-size: var(--fs-sm); line-height: 1.45; text-align: left; cursor: pointer; }
 .td-sheet-d span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }

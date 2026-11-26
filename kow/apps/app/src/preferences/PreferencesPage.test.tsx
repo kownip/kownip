@@ -159,3 +159,14 @@ test('a link from search opens the tab and points a Spotlight at the named row',
   expect(document.querySelector('[data-setting="audio-lang"][data-spot-target]')).toBeTruthy()
   expect(spot.querySelector('.spot-ring')).toBeNull()
 })
+
+test('General: the swipe actions show their defaults and a choice is saved on this device', async () => {
+  renderAt('/preferences/general')
+  expect(screen.getByRole('heading', { name: 'Swipe actions' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Short swipe right: Play or resume' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Long swipe left: Automatic Search (administrators)' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Short swipe left: Mark watched or unwatched' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Nothing' }))
+  await waitFor(() => expect(JSON.parse(localStorage.getItem('kow-swipe-actions')!)['left-short']).toBe('none'))
+  expect(screen.getByRole('button', { name: 'Short swipe left: Nothing' })).toBeInTheDocument()
+})

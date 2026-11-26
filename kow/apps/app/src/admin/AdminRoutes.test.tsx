@@ -13,6 +13,7 @@ function renderAt(path: string) {
       <MemoryRouter initialEntries={[adminPath(path)]}>
         <Routes>
           <Route path="admin/*" element={<AdminPages />} />
+          <Route path="more/system" element={<p>System list</p>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -126,29 +127,19 @@ test('the libraries route serves the live page by default', () => {
 
 const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
 
-test('the More screen lists every page without a tab from the nav data, then Preferences and Sign out; More is current', () => {
-  phoneWidth()
-  renderAt('/more')
-  expect(screen.getByRole('heading', { name: 'More' })).toBeInTheDocument()
-  const main = screen.getByRole('main')
-  for (const name of ['Library', 'Requests', 'Releases', 'Download', 'Users', 'Apps', 'Playback', 'Settings', 'Jobs', 'Issues', 'Logs', 'Developer', 'Preferences']) {
-    expect(within(main).getByRole('button', { name })).toBeInTheDocument()
-  }
-  expect(within(main).queryByRole('button', { name: 'Dashboard' })).toBeNull()
-  expect(within(main).queryByRole('button', { name: /Back to kownip/ })).toBeNull()
-  const groups = within(main).getAllByRole('region').map((r) => r.getAttribute('aria-label'))
-  expect(groups.at(-1)).toBe('Account')
-  expect(within(main).getByRole('button', { name: 'Sign out' })).toHaveAttribute('data-tone', 'danger')
-  const nav = screen.getByRole('navigation', { name: 'Main' })
-  expect(within(nav).getByRole('link', { name: 'More' })).toHaveAttribute('aria-current', 'page')
-})
+/** The app's tab strip, which the portal wears at phone width: [label, current]. */
+const appTabs = () => [...document.querySelectorAll<HTMLAnchorElement>('.ph-rail .side-rail-list a')].map((a) => [a.textContent, a.getAttribute('aria-current') === 'page'])
 
-test('the phone tab bar is exactly Dashboard and More', () => {
+test('at phone width the portal has the app\'s tab strip (Home, Library) with no tab current', () => {
   phoneWidth()
   renderAt('/dashboard')
-  const nav = screen.getByRole('navigation', { name: 'Main' })
-  const tabs = [...nav.querySelectorAll<HTMLAnchorElement>('.side-rail-list > li:not(.secondary):not(.exit):not(.gap) > a')].map((a) => a.getAttribute('aria-label'))
-  expect(tabs).toEqual(['Dashboard', 'More'])
+  expect(appTabs()).toEqual([['Home', false], ['Library', false]])
+})
+
+test('at phone width the portal\'s own More screen gives way to the app\'s More → System list', async () => {
+  phoneWidth()
+  renderAt('/more')
+  expect(await screen.findByText('System list')).toBeInTheDocument()
 })
 
 /** 800px: the older 860px phone rules apply, the 760px phone layout does not. */
@@ -166,42 +157,20 @@ test('at 800px the tab bar is as on main: Dashboard, Library, Requests, Download
   expect(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'More' })).toHaveAttribute('aria-current', 'page')
 })
 
-test('at phone width the header is the shared phone top bar: the mark goes to the app', () => {
-  phoneWidth()
-  renderAt('/dashboard')
-  const bar = document.querySelector<HTMLElement>('header.ph-bar')!
-  expect(bar).not.toBeNull()
-  expect(within(bar).getByRole('link', { name: 'kownip home' })).toHaveAttribute('href', '/')
-})
+const backButton = () => within(document.querySelector<HTMLElement>('header.ph-bar')!).getByRole('button', { name: /^Back to/ })
 
-const visibleTabs = () => [...screen.getByRole('navigation', { name: 'Main' }).querySelectorAll<HTMLAnchorElement>('.side-rail-list > li:not(.secondary):not(.exit):not(.gap) > a')]
-  .map((a) => [a.getAttribute('aria-label'), a.getAttribute('aria-current') === 'page'])
-
-test('a page opened from More becomes the middle tab, stays on Dashboard, and is replaced by the next one; a sub-page keeps it', async () => {
-  phoneWidth()
-  renderAt('/more')
-  expect(visibleTabs()).toEqual([['Dashboard', false], ['More', true]])
-  fireEvent.click(screen.getByRole('button', { name: 'Jobs' }))
-  expect(visibleTabs()).toEqual([['Dashboard', false], ['Jobs', true], ['More', false]])
-  expect(within(document.querySelector<HTMLElement>('header.ph-bar')!).getByRole('link', { name: 'kownip home' })).toBeInTheDocument()
-  fireEvent.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Dashboard' }))
-  await waitFor(() => expect(visibleTabs()).toEqual([['Dashboard', true], ['Jobs', false], ['More', false]]))
-  fireEvent.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'More' }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Users' }))
-  await waitFor(() => expect(visibleTabs()).toEqual([['Dashboard', false], ['Users', true], ['More', false]]))
-  cleanup()
-  renderAt('/jobs/7') // a sub-page: the tab is current, and Back goes up to Jobs
-  expect(visibleTabs()).toEqual([['Dashboard', false], ['Jobs', true], ['More', false]])
-  expect(within(document.querySelector<HTMLElement>('header.ph-bar')!).getByRole('button', { name: 'Back to Jobs' })).toBeInTheDocument()
-})
-
-test('coming back to the portal starts with Dashboard and More again', () => {
+test('at phone width Back on a System page slides to the System list; deeper in it goes up to the page', async () => {
   phoneWidth()
   renderAt('/users')
-  expect(visibleTabs()).toHaveLength(3)
+  expect(backButton()).toHaveAccessibleName('Back to System')
+  fireEvent.click(backButton())
+  expect(await screen.findByText('System list')).toBeInTheDocument()
   cleanup()
-  renderAt('/dashboard')
-  expect(visibleTabs()).toEqual([['Dashboard', true], ['More', false]])
+  renderAt('/download/history') // one of Download's own views: still the list
+  expect(backButton()).toHaveAccessibleName('Back to System')
+  cleanup()
+  renderAt('/jobs/7') // a job: up to Jobs
+  expect(backButton()).toHaveAccessibleName('Back to Jobs')
 })
 
 test('the side rail starts with a way back to where you came from', () => {
@@ -342,7 +311,7 @@ test('at phone width a page without pages has no selector and no gear', () => {
   expect(document.querySelector('.section-nav, .section-gear')).toBeNull()
 })
 
-test('at phone width the admin top bar has Downloads (no Lounge): a count, the queue in a sheet, and See all', async () => {
+test('at phone width the admin top bar has the Downloads pill (no Lounge): count and percent, the queue in a sheet, and See all', async () => {
   phoneWidth()
   const entry = (id: string, status: string) => ({ id, client_id: 'c', client_name: 'SAB', client_item_id: id, protocol: 'usenet', indexer_id: null, release_title: `Release ${id}`, guid: id, info_hash: null, size: 1, quality: '1080p', target: null, state: 'downloading', message: null, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', live: { status, total_bytes: 100, remaining_bytes: 40, eta_seconds: 120 } })
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => String(url).includes('/download-queue')
@@ -352,7 +321,12 @@ test('at phone width the admin top bar has Downloads (no Lounge): a count, the q
   const bar = document.querySelector<HTMLElement>('header.ph-bar')!
   expect(within(bar).queryByRole('button', { name: /^Lounge/ })).toBeNull()
   const button = within(bar).getByRole('button', { name: 'Downloads' })
-  await waitFor(() => expect(button.querySelector('.dl-badge')).toHaveTextContent('2'))
+  expect(button.closest('.dl-pill')).toHaveAttribute('data-state', 'idle')
+  // Two downloading, each 60 of 100 bytes in: the pill widens to "2 · 60%" round a ring at 60%.
+  await waitFor(() => expect(button.querySelector('.dl-txt')).toHaveTextContent('2 · 60%'))
+  expect(button.closest('.dl-pill')).toHaveAttribute('data-state', 'active')
+  expect(button.closest<HTMLElement>('.dl-pill')!.style.getPropertyValue('--dl-p')).toBe('0.6')
+  expect(button).toHaveAttribute('title', 'Downloads, 2 downloading, 60%')
   fireEvent.click(button)
   const sheet = await screen.findByRole('dialog', { name: 'Downloads' })
   expect(within(sheet).getAllByRole('listitem')).toHaveLength(3)

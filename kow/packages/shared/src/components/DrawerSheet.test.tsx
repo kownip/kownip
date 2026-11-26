@@ -21,6 +21,13 @@ test('the bottom sheet is a named dialog with a grab bar and a close button', ()
   expect(onClose).toHaveBeenCalled()
 })
 
+test('the floating head has a grab pill too, and no header row', () => {
+  render(<Drawer variant="bottom" head="float" title="Pilot" onClose={() => {}}><p>Body</p></Drawer>)
+  const dialog = screen.getByRole('dialog', { name: 'Pilot' })
+  expect(dialog.querySelector('.drawer-float > .drawer-grab')).not.toBeNull()
+  expect(dialog.querySelector('.drawer-head--sheet')).toBeNull()
+})
+
 test('the body drags the sheet only downwards from its top; the grab bar always does', () => {
   expect(sheetTakesDrag(true, 300, -20)).toBe(true)
   expect(sheetTakesDrag(false, 0, 20)).toBe(true)

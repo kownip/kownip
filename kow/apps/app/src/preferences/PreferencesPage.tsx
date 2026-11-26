@@ -11,6 +11,7 @@ import { SettingsSection, SettingsTabs } from './SettingsTabs'
 import { Passkeys } from './Passkeys'
 import { ConnectedApps } from './ConnectedApps'
 import { SettingPreview } from './SettingPreview'
+import { SwipeSetting } from './SwipeSettings'
 import { useHelpButton } from '../help/helpButton'
 import { MAX_PINNED_SHORTCUTS, shortcuts as mockShortcuts } from '../home/mock'
 import './Preferences.css'
@@ -35,6 +36,7 @@ function Appearance() {
 function General() {
   const help = useHelpButton()
   return (
+    <>
     <SettingsSection standalone tab={{
       id: 'keyboard-tips',
       label: 'Keyboard tips',
@@ -51,6 +53,22 @@ function General() {
         </div>,
       }] }],
     }} />
+    <SettingsSection standalone tab={{
+      id: 'swipe-actions',
+      label: 'Swipe actions',
+      about: 'What a swipe across an episode does on a touch screen. A short swipe runs one action; pull further for the second. Saved on this device.',
+      groups: [
+        { title: 'Swipe left', rows: [
+          { id: 'swipe-left-short', name: 'Short swipe', desc: 'Pull an episode a little to the left.', control: <SwipeSetting slot="left-short" name="Short swipe left" /> },
+          { id: 'swipe-left-long', name: 'Long swipe', desc: 'Pull an episode most of the way to the left.', control: <SwipeSetting slot="left-long" name="Long swipe left" /> },
+        ] },
+        { title: 'Swipe right', rows: [
+          { id: 'swipe-right-short', name: 'Short swipe', desc: 'Pull an episode a little to the right.', control: <SwipeSetting slot="right-short" name="Short swipe right" /> },
+          { id: 'swipe-right-long', name: 'Long swipe', desc: 'Pull an episode most of the way to the right.', control: <SwipeSetting slot="right-long" name="Long swipe right" /> },
+        ] },
+      ],
+    }} />
+    </>
   )
 }
 

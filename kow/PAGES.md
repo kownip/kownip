@@ -625,7 +625,7 @@ change. The admin portal keeps its own frame.
   turn by themselves every 8 seconds on the same track (paused while a finger is down, off under reduced motion, where
   a turn is instant). A bar per page shows where you are. No arrows. A poster tap opens its title at once.
 - **Title page as a sheet** (`title/TitleSheet.tsx`): `#/title/:id` is a near full-height bottom sheet (`Drawer
-  variant="bottom" size="tall" head="float"`) over the page it was opened from. That page keeps rendering underneath
+  variant="bottom" head="float"`) over the page it was opened from. That page keeps rendering underneath
   (App.tsx renders the routes at the background location: the last page that was not a title in this visit), so
   closing finds it at its scroll position. A direct load or a reload has Home underneath. The sheet covers the top bar
   and the tab strip; its only chrome is a round X at the top left over the picture. It closes by the X, a swipe down
@@ -650,7 +650,7 @@ change. The admin portal keeps its own frame.
   Mark failed, file delete and the path move ask first (`ConfirmDialog`).
 - **Library tab**: the libraries as a grouped list (the servers first when there are several). A library page has a
   three-column poster grid and one Sort and filter chip that opens a bottom sheet.
-- **Bottom sheets**: `Drawer variant="bottom"` (`size="tall"` opens under the top safe area). A grab bar, then a header
+- **Bottom sheets**: `Drawer variant="bottom"`, which always opens to just under the top safe area (every bottom sheet is as tall as the title sheet). A grab bar, then a header
   with the X (or `back`) on the left, the title in the middle and `actions` on the right (`head="float"`: no grab bar
   and no header row, only a round X over the content). Drag down by the grab bar, the header or the body at its top:
   past 30% of the height or a fast flick closes it, otherwise it springs back. Only a tap that starts and ends on the

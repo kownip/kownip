@@ -1,16 +1,19 @@
-import { useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, type ReactNode } from 'react'
 import { useNavigate as useAppNavigate } from 'react-router'
-import { AccountMenu, NavIcon, PhoneBarActions, PhoneTopBar, Shell, usePhoneLayout, ToastProvider, originLabel, originPath, originTarget, goToOrigin, slideTo, type ShellItem } from '@kow/shared'
+import { AccountMenu, NavIcon, PhoneTopBar, Shell, usePhoneLayout, ToastProvider, originLabel, originPath, originTarget, goToOrigin, slideTo, type ShellItem } from '@kow/shared'
 import { useRequests } from '../api/acquisition'
 import { useIssueSummary } from '../api/diagnostics'
 import { useNavPrimary } from '../hooks/useNavPrimary'
 import { adminPath, useLocation, useNavigate } from '../router'
 import { DownloadsButton } from './DownloadsButton'
+import { MORE_SYSTEM } from '../../phone/MorePage'
+import { PhoneAccount } from '../../phone/PhoneAccount'
+import { PhoneTabs } from '../../phone/PhoneChrome'
 import { LibrarySettingsNav } from './LibrarySettingsNav'
 import { SettingsNav } from './SettingsNav'
 import {
-  DOWNLOAD_PATH, DOWNLOAD_VIEWS, JOBS_PATH, JOBS_SETTINGS, REQUEST_VIEWS, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS, RELEASE_VIEWS, RELEASES_PATH, isMorePath,
-  REQUESTS_PATH, REQUESTS_SETTINGS, SECTION_PAGES, type NavItem,
+  DOWNLOAD_PATH, DOWNLOAD_VIEWS, JOBS_PATH, JOBS_SETTINGS, REQUEST_VIEWS, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS, RELEASE_VIEWS, RELEASES_PATH,
+  REQUESTS_PATH, REQUESTS_SETTINGS, SECTION_PAGES,
 } from './navItems'
 
 /** The pages that list their other pages and settings under them in the side rail. */
@@ -63,8 +66,6 @@ function Frame() {
   const navPrimary = useNavPrimary()
   const navigate = useNavigate()
   const appNavigate = useAppNavigate() // outside the portal: Home, search, browse and preferences belong to the app
-  // The app's phone bar buttons (the Lounge button), before the download queue.
-  const phoneActions = useContext(PhoneBarActions)
   const { pathname } = useLocation()
   // Only which page you are on matters for the folds, not which of its routes.
   const section = SUB_NAVS.find((nav) => isIn(pathname, nav.page))?.page ?? ''
@@ -76,23 +77,16 @@ function Frame() {
   // Requests that wait for approval; the list is asked for every 30 seconds.
   const waitingRequests = (useRequests().data?.items ?? []).filter((r) => r.state === 'pending').length
   const groups = useMemo(() => groupsFor(section, openIssues, waitingRequests), [section, openIssues, waitingRequests])
-  // The phone's middle tab: the last page opened from More (Dashboard, <that page>, More). It lives as long as this shell,
-  // so leaving the portal clears it, and moving to another More page replaces it.
-  // Above 760px there is no middle tab: the rail is the four defaults and More.
+  const adminPrimary = useMemo(() => new Set([...navPrimary].map(adminPath)), [navPrimary])
+  // At 760px and below the portal wears the app's phone chrome: the top bar and the app's tab strip (Home, Library),
+  // with no tab current. The System pages are one step in from More → System (`#/more/system`): on a page itself (or one of
+  // its own views or settings) Back goes to that list; deeper in (a job of Jobs) Back goes up to the page.
   const phone = usePhoneLayout()
-  const opened = phone ? NAV_GROUPS.flat().find((item) => !navPrimary.has(item.to) && isIn(pathname, item.to)) : undefined
-  const [middle, setMiddle] = useState<NavItem | undefined>(opened)
-  if (opened && opened.to !== middle?.to) setMiddle(opened)
-  const primary = useMemo(() => (phone && middle ? new Set([...navPrimary, middle.to]) : navPrimary), [phone, navPrimary, middle])
-  const adminPrimary = useMemo(() => new Set([...primary].map(adminPath)), [primary])
-  // At 760px and below the header is the app's phone top bar (the mark leaves for the app's Home). A page opened from
-  // More gets a Back button to More there.
-  const fromMore = pathname !== MORE_PATH && isMorePath(pathname, primary)
-  // Inside the middle tab's page (a job of Jobs), Back goes up to the page itself; on its root the mark shows.
-  // A page the section lists itself (its settings, a view) has the selector and the gear instead, so no Back.
-  const ownPage = !!middle && (SECTION_PAGES[middle.to] ?? []).some((page) => page.to !== middle.to && isIn(pathname, page.to))
-  const upTo = phone && middle && pathname.startsWith(`${middle.to}/`) && !ownPage ? middle : undefined
-  const back = fromMore ? { label: 'Back to More', go: () => navigate(MORE_PATH) } : upTo ? { label: `Back to ${upTo.label}`, go: () => navigate(upTo.to) } : undefined
+  const page = NAV_GROUPS.flat().find((item) => isIn(pathname, item.to))
+  const ownView = !!page && (pathname === page.to || (SECTION_PAGES[page.to] ?? []).some((p) => p.to !== page.to && isIn(pathname, p.to)) || tabGroups.some((group) => group.includes(adminPath(pathname))))
+  const back = page && !ownView
+    ? { label: `Back to ${page.label}`, go: () => navigate(page.to) }
+    : { label: 'Back to System', go: () => void appNavigate(MORE_SYSTEM) }
   return (
     <Shell
       groups={groups}
@@ -107,7 +101,8 @@ function Frame() {
       brandLabel={originLabel()}
       primary={adminPrimary}
       morePath={MORE}
-      phoneBar={(hidden) => phone && <PhoneTopBar hidden={hidden} onBack={back?.go} backLabel={back?.label} actions={<>{phoneActions}<DownloadsButton /></>} />}
+      // The Downloads chip takes the Lounge chip's place; the account menu stays.
+      phone={(hidden) => phone && <><PhoneTopBar hidden={hidden} onBack={back.go} backLabel={back.label} actions={<><DownloadsButton /><PhoneAccount /></>} /><PhoneTabs hidden={hidden} /></>}
       account={
         <AccountMenu
           navigate={appNavigate}

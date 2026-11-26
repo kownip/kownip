@@ -1,9 +1,28 @@
 :where(html[data-app="admin"]) {
 /* The admin phone top bar's Downloads button and its sheet (DownloadsButton.tsx). The rows sit on the `panel` role. */
-.dl-btn { position: relative; width: 40px; height: 40px; margin: 0; }
-.dl-btn svg { width: var(--icon); height: var(--icon); }
-.dl-badge { position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--radius-control); background: var(--accent); color: var(--ground); font-size: var(--fs-2xs); font-weight: 600; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+/* The chip is the Lounge pill's twin (LoungeWidget.css, phone size): a glass control 38px tall plus its 1px border. Idle it
+   is a circle with the icon; while downloading the same button widens (the width eases to the measured content) to a
+   progress ring round the icon and the count and percent. A download that needs a look tints it amber, like a Lounge prompt. */
+.dl-pill { position: relative; display: inline-block; flex: none; box-sizing: content-box; height: 38px; overflow: hidden; border-radius: var(--radius-control); vertical-align: middle; transition: width var(--dur-slow) var(--ease-elastic), background-color var(--dur-fast) var(--ease-soft); }
+.dl-pill[data-needs] { background-image: linear-gradient(var(--notice-tint), var(--notice-tint)); border-color: var(--notice-line); }
+.dl-pill-in { display: inline-flex; align-items: center; width: max-content; height: 100%; }
+/* The whole pill is the button; the lit state is drawn on the pill. */
+.dl-pill .dl-btn, .dl-pill .dl-btn:hover, .dl-pill .dl-btn[aria-expanded="true"] { position: static; display: flex; align-items: center; gap: 6px; width: auto; height: 100%; margin: 0; padding: 0 11px 0 4px; border-radius: var(--radius-control); background: none; box-shadow: none; color: var(--text); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.dl-pill[data-state="idle"] .dl-btn { justify-content: center; width: 38px; padding: 0; }
+.dl-pill .dl-btn::before { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.dl-pill:has(.dl-btn:hover, .dl-btn[aria-expanded="true"]) { background-image: linear-gradient(var(--glass-row-hover), var(--glass-row-hover)); }
+.dl-ring { position: relative; display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; }
+.dl-ring svg { width: 18px; height: 18px; }
+/* The ring: the share downloaded, in the accent, on a faint track. */
+.dl-ring[data-progress]::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(var(--accent) calc(var(--dl-p) * 1turn), var(--glass-line) 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px)); }
+.dl-pill[data-state="active"] .dl-ring svg { animation: dl-drop var(--dur-loop) var(--ease-in-out) infinite alternate; }
+.dl-txt { color: var(--text); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dl-fade { animation: dl-fade-in var(--dur-base) var(--ease-soft); }
 .dl-dot { position: absolute; top: 4px; left: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); box-shadow: 0 0 0 2px var(--ground); }
+@media (prefers-reduced-motion: reduce) {
+  .dl-pill { transition: none; }
+  .dl-pill[data-state="active"] .dl-ring svg { animation: none; }
+}
 .dl-note { margin: 8px 4px; color: var(--muted); font-size: var(--fs-sm); }
 .dl-list { list-style: none; margin: 4px 0 0; padding: 0 4px 0 14px; border-radius: var(--radius-panel); }
 .dl-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; }
@@ -17,3 +36,5 @@
 .dl-all { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 48px; margin-top: 12px; padding: 0 12px 0 14px; border: 0; border-radius: var(--radius-panel); background: var(--active); color: var(--text); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .dl-all svg { width: 18px; height: 18px; color: var(--muted); fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 }
+@keyframes dl-drop { from { translate: 0 -1.5px; } to { translate: 0 1.5px; } }
+@keyframes dl-fade-in { from { opacity: 0; } }

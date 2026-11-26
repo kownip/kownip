@@ -27,5 +27,6 @@
 .kow-more-row[data-tone="danger"] { justify-content: center; color: var(--pill-negative-ink); font-weight: 600; }
 .kow-more-row[data-tone="danger"] .kow-more-icon { color: inherit; }
 .kow-more-row[data-tone="danger"] .kow-more-label { flex: none; }
+.kow-more-row:disabled { opacity: 0.6; cursor: progress; }
 
 @media (prefers-reduced-motion: reduce) { .kow-more-row { transition: none; } }

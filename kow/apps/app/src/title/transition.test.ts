@@ -187,3 +187,20 @@ test('closing the title sheet photographs only the sheet: the root is marked unt
     Reflect.deleteProperty(document, 'startViewTransition')
   }
 })
+
+test('a phone opens the title sheet at once; a wide screen waits for the title (up to a limit)', () => {
+  const pending = new Promise<void>(() => {}) // the title never arrives in this test
+  Object.defineProperty(document, 'startViewTransition', { configurable: true, value: vi.fn((update: () => unknown) => { void update(); return { finished: Promise.resolve() } }) })
+  try {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width: 760px'), media: query })))
+    const phone = vi.fn() as unknown as NavigateFunction
+    openTitle(phone, card(), '/title/t1', { shelf: 'Just added', id: 't1' }, pending)
+    expect(phone).toHaveBeenCalledWith('/title/t1')
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: false, media: query })))
+    const wide = vi.fn() as unknown as NavigateFunction
+    openTitle(wide, card(), '/title/t1', { shelf: 'Just added', id: 't1' }, pending)
+    expect(wide).not.toHaveBeenCalled()
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition')
+  }
+})

@@ -18,9 +18,6 @@ interface DrawerProps {
       the left, the title in the middle, `actions` on the right. It closes when it is dragged down: by its grab bar, its
       header, an element marked `data-drawer-grab`, or its body while the body is scrolled to the top. */
   variant?: 'side' | 'modal' | 'bottom'
-  /** For "bottom": "content" (the default) is as tall as its content up to 85% of the window; "tall" opens to just under
-      the top safe area, as an iOS sheet does, and its body scrolls. */
-  size?: 'content' | 'tall'
   /** A short line under the title that says what the panel is for (side and modal panels). It also describes the
       dialog to a screen reader. */
   description?: ReactNode
@@ -33,7 +30,7 @@ interface DrawerProps {
   /** The view's actions in the header: at the right of a bottom sheet's header (the Lounge room's Settings), before the
       close X of a side or modal panel (the episode details' Previous and Next). */
   actions?: ReactNode
-  /** Bottom sheet: "float" draws no grab bar and no header row, only a round X at the top left over the content (a
+  /** Bottom sheet: "float" draws no header row: a grab pill over the top of the content and a round X at its top left (a
       title page in a sheet, whose picture runs to the top). The title stays the dialog's name. */
   head?: 'row' | 'float'
   /** False: the sheet is in place at once, with no slide in (a picture that grows into it supplies the motion). */
@@ -45,7 +42,7 @@ interface DrawerProps {
 /** A glass panel on the right, or with `variant="modal"` a wide one in the middle. It is a native modal dialog: the page
     behind is inert and focus stays inside. Escape and the backdrop close it; focus goes in on open and back to whatever
     opened it on close. */
-export function Drawer({ title, onClose, children, className, variant = 'side', size = 'content', description, footer, back, actions, head: headKind = 'row', enter = true, bodyRef }: DrawerProps) {
+export function Drawer({ title, onClose, children, className, variant = 'side', description, footer, back, actions, head: headKind = 'row', enter = true, bodyRef }: DrawerProps) {
   const panel = useRef<HTMLDivElement>(null)
   const press = useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const titleId = useId()
@@ -75,12 +72,12 @@ export function Drawer({ title, onClose, children, className, variant = 'side', 
         onClick={() => { const p = press.current; press.current = null; if (p && !p.moved) onClose() }} />
       <div
         ref={panel}
-        className={`drawer list-page${variant === 'modal' ? ' drawer-modal' : ''}${variant === 'bottom' ? ` drawer-bottom${size === 'tall' ? ' drawer-tall' : ''}${headKind === 'float' ? ' drawer-float' : ''}` : ''}${className ? ` ${className}` : ''}`}
+        className={`drawer list-page${variant === 'modal' ? ' drawer-modal' : ''}${variant === 'bottom' ? ` drawer-bottom${headKind === 'float' ? ' drawer-float' : ''}` : ''}${className ? ` ${className}` : ''}`}
         data-enter={enter ? undefined : 'none'}
         tabIndex={-1}
         data-material="sheet"
       >
-        {variant === 'bottom' && headKind === 'row' && <div className="drawer-grab" aria-hidden="true"><i /></div>}
+        {variant === 'bottom' && <div className="drawer-grab" aria-hidden="true"><i /></div>}
         {variant === 'bottom' && headKind === 'float' ? (
           <header ref={head} className="drawer-head--float">
             <button type="button" className="icon-btn drawer-close drawer-float-x" data-material="control" aria-label="Close" onClick={onClose}><CloseIcon /></button>

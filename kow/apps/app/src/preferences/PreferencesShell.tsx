@@ -22,7 +22,8 @@ export function PreferencesShell({ sections, children }: { sections: ShellItem[]
         exitOnEscape
         brandHref="#/"
         brandLabel={originLabel()}
-        phone={(hidden) => <PhoneChrome hidden={hidden} />}
+        // On a phone the preference pages are one step in from More → Preferences: Back slides there.
+        phone={(hidden) => <PhoneChrome hidden={hidden} onBack={() => void navigate('/more/preferences')} />}
         account={<AccountMenu navigate={(to) => void slideTo(navigate, to, 'fade')} onSettings={admin ? () => void slideTo(navigate, '/admin/dashboard', 'fade', loadAdmin) : undefined} />}
       >
         {children}

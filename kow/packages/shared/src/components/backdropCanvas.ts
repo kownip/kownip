@@ -6,10 +6,23 @@ const FIELD = { k: 3.2, peak: 0.62 }
 type Rgba = [number, number, number, number]
 type Blob = { cx: number; cy: number; rx: number; ry: number }
 
-/** First four numbers in a CSS colour string, 0-255 channels and a 0-1 alpha. */
-function parseColor(text: string): Rgba {
-  const n = (text.match(/[\d.]+/g) ?? []).map(Number)
-  const scale = text.trim().startsWith('color(') ? 255 : 1
+/**
+ * A CSS colour string as 0-255 channels and a 0-1 alpha. Reads hex (#rgb, #rgba, #rrggbb, #rrggbbaa),
+ * rgb() and rgba(), and color(srgb ...). The production build minifies the --backdrop-* tokens from
+ * rgba() to 8-digit hex, so hex must be read too.
+ */
+export function parseColor(text: string): Rgba {
+  const t = text.trim()
+  const hex = /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.exec(t)?.[1]
+  if (hex) {
+    const pairs = hex.length <= 4 ? [...hex].map((c) => c + c) : (hex.match(/../g) ?? [])
+    const [r = 0, g = 0, b = 0, a = 255] = pairs.map((p) => parseInt(p, 16))
+    return [r, g, b, a / 255]
+  }
+  const n = (t.replace(/^color\(\s*srgb/i, '').match(/[\d.]+%?/g) ?? []).map((s) =>
+    s.endsWith('%') ? parseFloat(s) / 100 : parseFloat(s),
+  )
+  const scale = t.startsWith('color(') ? 255 : 1
   return [(n[0] ?? 0) * scale, (n[1] ?? 0) * scale, (n[2] ?? 0) * scale, n[3] ?? 1]
 }
 

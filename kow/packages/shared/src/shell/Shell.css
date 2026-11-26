@@ -164,9 +164,10 @@
 }
 @media (max-width: 860px) and (prefers-reduced-motion: reduce) { .side-rail { transition: none !important; } }
 
-/* A real phone: the same bar a step smaller. Wider mobile widths keep the sizes above. */
+/* A real phone: the same bar a step smaller. Wider mobile widths keep the sizes above. It sits low, part way into the
+   home indicator's safe area (as the system tab bar does): 22px from the edge on an iPhone, 10px where there is none. */
 @media (max-width: 480px) {
-  .side-rail { left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); height: 60px; padding: 5px; }
+  .side-rail { left: 10px; right: 10px; bottom: max(10px, calc(env(safe-area-inset-bottom, 0px) - 12px)); height: 60px; padding: 5px; }
   .side-rail[data-material="side-rail"] { border-radius: 30px; }
   .app .side-rail-list a, .app[data-side-rail="open"] .side-rail-list a, .ph-rail .side-rail-list a { height: 48px; padding-bottom: 2px; border-radius: 24px; gap: 2px; }
   .side-rail-pill { top: 5px; height: 48px; border-radius: 24px; }
@@ -275,3 +276,21 @@
 @keyframes swipe-out { to { transform: translateX(calc(var(--slide, 1) * -100%)); } }
 @keyframes swipe-in { from { transform: translateX(calc(var(--slide, 1) * 100%)); } }
 :root[data-slide='back'] { --slide: -1; } /* forward pushes the side rail left (into Administration), back pushes it right */
+
+/* The phone account button (`revealFrom`): More comes in from the right like a drawer and fills the screen
+   (`data-reveal="open"`), and goes back out to the right on close (`close`). Both start fast and settle (the same
+   curve). The phone top bar and tab bar are the same on both screens, so they stay in place: each is its own part,
+   which swaps in place. The rest of the screen is one snapshot. The screen underneath stays still. */
+:root[data-reveal] :is(.topbar, .canvas > .page, .hero) { view-transition-name: none !important; }
+:root[data-reveal] .ph-bar { view-transition-name: reveal-bar; }
+:root[data-reveal] .side-rail { view-transition-name: reveal-rail; }
+:root[data-reveal]::view-transition-group(reveal-bar), :root[data-reveal]::view-transition-group(reveal-rail) { z-index: 2; animation-duration: var(--dur-slow); animation-timing-function: var(--ease-out); }
+/* No crossfade (two half-faded copies of the same bar look dim): the old bar stays until the end, when the live one
+   takes over. Not the new one: WebKit leaves the new image of a fixed bar empty. */
+:root[data-reveal]::view-transition-old(reveal-bar), :root[data-reveal]::view-transition-old(reveal-rail) { animation: none; opacity: 1; }
+:root[data-reveal]::view-transition-new(reveal-bar), :root[data-reveal]::view-transition-new(reveal-rail) { animation: none; opacity: 0; }
+:root[data-reveal]::view-transition-old(root), :root[data-reveal]::view-transition-new(root) { mix-blend-mode: normal; opacity: 1; animation: none; }
+:root[data-reveal='open']::view-transition-new(root) { animation: reveal-in var(--dur-slow) var(--ease-out) both; }
+:root[data-reveal='close']::view-transition-old(root) { z-index: 1; animation: reveal-out var(--dur-slow) var(--ease-out) both; }
+@keyframes reveal-in { from { translate: 100% 0; } to { translate: 0 0; } }
+@keyframes reveal-out { from { translate: 0 0; } to { translate: 100% 0; } }

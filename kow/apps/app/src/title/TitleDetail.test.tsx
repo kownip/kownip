@@ -175,8 +175,9 @@ test('phone: a row opens the episode sheet; Play plays that episode and closes i
   fireEvent.click(await screen.findByRole('button', { name: /Pilot/ }))
   const sheet = await screen.findByRole('dialog', { name: 'S1 · E1' })
   expect(sheet).toHaveTextContent('Pilot')
-  const head = sheet.querySelector('.drawer-head')!
-  expect(head.querySelector('button')).toHaveAccessibleName('Close') // the X is the first control in the header
+  // No header row: the round X floats over the still, which runs to the top edge.
+  expect(sheet.querySelector('.drawer-head--float button')).toHaveAccessibleName('Close')
+  expect(sheet.querySelector('.td-sheet-hero .td-sheet-still')).not.toBeNull()
   expect(sheet).toHaveTextContent('It starts.')
   fireEvent.click(within(sheet).getByRole('button', { name: 'Play' }))
   expect(play).toHaveBeenCalledWith(expect.objectContaining({ id: 'e1', startMs: 0 }))
@@ -240,16 +241,18 @@ test('phone: the title header has the Play row, then labelled round actions in o
   expect(within(row).getByRole('button', { name: 'More' })).toBeInTheDocument()
 })
 
-test('phone: a part watched episode shows its time left once (in Resume) and one progress bar', async () => {
+test('phone: a part watched episode shows its progress and time left once, inside Resume', async () => {
   phoneWidth()
   vi.mocked(loadSeriesEpisodes).mockResolvedValue({ ...guide, items: guide.items.map((e) => e.id === 'e1' ? { ...e, files: [{ id: 'f1', playable: true, tracks: [{ type: 'video', codec: 'h264', width: 3840, height: 2160 }, { type: 'audio', codec: 'aac', channels: 2, default: true }] }] } : e) } as never)
   vi.mocked(loadSeriesProgress).mockResolvedValueOnce({ items: [{ episode_id: 'e1', position_ms: 1_200_000, duration_ms: 2_700_000, watched: false }], next_episode_id: 'e1' } as never)
   mount(twoSeasons, null)
   fireEvent.click(await screen.findByRole('button', { name: /Pilot/ }))
   const sheet = await screen.findByRole('dialog', { name: 'S1 · E1' })
-  await waitFor(() => expect(within(sheet).getByRole('button', { name: /^Resume · / })).toBeInTheDocument())
+  await waitFor(() => expect(within(sheet).getByRole('button', { name: 'Resume 25 min left' })).toBeInTheDocument())
   expect(sheet.textContent!.match(/left/g)).toHaveLength(1)
-  expect(sheet.querySelectorAll('.td-prog')).toHaveLength(1)
+  expect(sheet.querySelectorAll('.td-prog')).toHaveLength(0) // no bar of its own: the one in Resume
+  const bar = within(sheet).getByRole('button', { name: /^Resume/ }).querySelector<HTMLElement>('.la-bar > i')
+  expect(bar?.style.width).toBe(`${(1_200_000 / 2_700_000) * 100}%`)
   expect(within(sheet).getByRole('button', { name: 'Play from beginning' })).toHaveClass('la-side') // beside Resume
   // The file's facts are in the sheet's File section, not behind More.
   expect(within(sheet).getByRole('region', { name: 'File' })).toHaveTextContent('h264')
