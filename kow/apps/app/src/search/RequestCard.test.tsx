@@ -1,0 +1,300 @@
+// The quick info card and the Request dialog: the card's states, the quick request body, the dialog's body per kind,
+// the single-server dropdown, the advanced fields only with `request_advanced`, and moss's refusals.
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router'
+import { AuthProvider, ToastProvider, type SearchHit } from '@kow/shared'
+import { RequestCard } from './RequestCard'
+import { RequestDialog } from './RequestDialog'
+import { draftFrom, folderProblem, requestBody, type RequestOptions } from './requests'
+
+beforeEach(() => { vi.stubGlobal('scrollTo', vi.fn()) })
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+const FILM_HIT: SearchHit = { kind: 'movie', id: 'm1', title: 'Night Train', subtitle: '2020', tier: 'exact', matched: 'title', discovery: true, year: 2020 }
+const SERIES_HIT: SearchHit = { kind: 'series', id: 's1', title: 'Ashfall', subtitle: '2019', tier: 'exact', matched: 'title', discovery: true, year: 2019 }
+
+const meta = (id: string, kind: 'movie' | 'series', libraryItems: unknown[] = []) => ({
+  id, kind, provider: 'tmdb', provider_id: '1', title: kind === 'movie' ? 'Night Train' : 'Ashfall', year: kind === 'movie' ? 2020 : 2019,
+  runtime_s: 8100, content_rating: 'PG-13', overview: 'A train at night.', genres: ['Drama', 'Mystery'], keywords: [], production_companies: [],
+  networks: [], detailed: true, fetched_at: '2026-11-01T00:00:00Z', aliases: [], library_items: libraryItems,
+})
+
+const DEFAULTS = { library_id: 'tv', profile_id: 'p1', client_id: null, tags: [], folder: null, search: true }
+const SERIES_OPTIONS = (advanced: boolean): RequestOptions => ({
+  metadata_id: 's1', kind: 'series', advanced,
+  libraries: [{ id: 'tv', name: 'TV', profile_id: 'p1', default: true }, { id: 'anime', name: 'Anime', profile_id: 'p2', default: false }],
+  profiles: advanced ? [{ id: 'p1', name: 'HD-1080p', default: true }, { id: 'p2', name: 'Ultra-HD', default: false }] : [],
+  clients: advanced ? [{ id: 'c1', name: 'SABnzbd', protocol: 'usenet', default: true }] : [],
+  tags: advanced ? ['anime', 'kids'] : [],
+  seasons: [
+    { number: 0, name: 'Specials', episode_count: 2, air_date: null },
+    { number: 1, name: 'Season 1', episode_count: 10, air_date: '2019-04-01' },
+    { number: 2, name: 'Season 2', episode_count: 8, air_date: '2021-04-01' },
+  ],
+  defaults: { ...DEFAULTS, monitor: 'all', monitor_new_seasons: 'all', series_type: 'standard', minimum_availability: null, seasons: [1, 2] },
+})
+const FILM_OPTIONS = (advanced: boolean): RequestOptions => ({
+  metadata_id: 'm1', kind: 'movie', advanced,
+  libraries: [{ id: 'films', name: 'Films', profile_id: 'p1', default: true }],
+  profiles: advanced ? [{ id: 'p1', name: 'HD-1080p', default: true }, { id: 'p2', name: 'Ultra-HD', default: false }] : [],
+  clients: advanced ? [{ id: 'c1', name: 'SABnzbd', protocol: 'usenet', default: true }] : [],
+  tags: [],
+  seasons: [],
+  defaults: { ...DEFAULTS, library_id: 'films', monitor: null, monitor_new_seasons: null, series_type: null, minimum_availability: 'released', seasons: [] },
+})
+
+const created = (state: string) => ({
+  id: 'r1', user_id: 'u1', requested_by: 'Ada', metadata_id: 'm1', title: 'Night Train', year: 2020, kind: 'movie', library_id: 'films',
+  profile_id: 'p1', season: null, episodes: [], state, reason: null, grab_id: null, approved_by: null, searched_at: null,
+  created_at: '2026-11-26T10:00:00Z', updated_at: '2026-11-26T10:00:00Z', options: {},
+})
+
+type Call = { method: string; path: string; query: string; body?: unknown }
+type Answer = [number, unknown?]
+function server(answers: Record<string, Answer> = {}) {
+  const calls: Call[] = []
+  const fixed: Record<string, Answer> = {
+    'GET /api/v1/auth/me': [200, { id: 'u1', username: 'ada', display_name: 'Ada', is_admin: true }],
+    'GET /api/v1/metadata/m1': [200, meta('m1', 'movie')],
+    'GET /api/v1/metadata/s1': [200, meta('s1', 'series')],
+    'GET /api/v1/requests': [200, { items: [] }],
+    'POST /api/v1/requests': [201, created('pending')],
+  }
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const [path = '', query = ''] = String(url).split('?')
+    const method = init?.method ?? 'GET'
+    calls.push({ method, path, query, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+    const answer = answers[`${method} ${path}`] ?? fixed[`${method} ${path}`] ?? [404, { error: { code: 'not_found', message: 'no' } }]
+    return new Response(JSON.stringify(answer[1] ?? {}), { status: answer[0] })
+  }))
+  return { posts: () => calls.filter((c) => c.method === 'POST').map((c) => c.body) }
+}
+const refuse = (status: number, code: string, message: string, details?: unknown): Answer => [status, { error: { code, message, details } }]
+
+function mount(node: React.ReactNode) {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AuthProvider><MemoryRouter><ToastProvider>{node}</ToastProvider></MemoryRouter></AuthProvider>
+    </QueryClientProvider>,
+  )
+}
+const foot = () => document.querySelector<HTMLElement>('.drawer.tdlg .drawer-foot')!
+const footButton = (name: string | RegExp) => within(foot()).getByRole('button', { name })
+
+/* ---- the card ---- */
+
+test('card, not requested: shows the facts and both request actions', async () => {
+  server()
+  mount(<RequestCard hit={FILM_HIT} onClose={vi.fn()} />)
+  expect(await screen.findByText('A train at night.')).toBeInTheDocument()
+  expect(screen.getByText('2020 · Movie · PG-13 · 2h 15m')).toBeInTheDocument()
+  expect(screen.getByText('Drama, Mystery')).toBeInTheDocument()
+  expect(screen.getByRole('status')).toHaveTextContent('Not in your library. Not requested.')
+  await waitFor(() => expect(footButton('Quick request')).toBeEnabled())
+  expect(footButton('Request…')).toBeEnabled()
+})
+
+test('card, available: links to the title and has no request actions', async () => {
+  server({ 'GET /api/v1/metadata/m1': [200, meta('m1', 'movie', [{ kind: 'movie', id: 't9', library_id: 'films' }])] })
+  mount(<RequestCard hit={FILM_HIT} onClose={vi.fn()} />)
+  expect(await screen.findByText('In your library.')).toBeInTheDocument()
+  expect(within(foot()).getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/title/t9')
+  expect(within(foot()).queryByRole('button', { name: 'Quick request' })).toBeNull()
+  expect(within(foot()).queryByRole('button', { name: 'Request…' })).toBeNull()
+})
+
+test('card, requested: shows the status and has no request actions', async () => {
+  server({ 'GET /api/v1/requests': [200, { items: [created('wanted')] }] })
+  mount(<RequestCard hit={FILM_HIT} onClose={vi.fn()} />)
+  expect(await screen.findByText('Requested. kownip is looking for a release.')).toBeInTheDocument()
+  expect(within(foot()).queryByRole('button', { name: 'Quick request' })).toBeNull()
+  expect(within(foot()).queryByRole('button', { name: 'Request…' })).toBeNull()
+})
+
+test('card: a declined request does not block a new one', async () => {
+  server({ 'GET /api/v1/requests': [200, { items: [created('declined')] }] })
+  mount(<RequestCard hit={FILM_HIT} onClose={vi.fn()} />)
+  await waitFor(() => expect(footButton('Quick request')).toBeEnabled())
+})
+
+test('quick request sends only the metadata id, then shows the request state', async () => {
+  const moss = server()
+  mount(<RequestCard hit={SERIES_HIT} onClose={vi.fn()} />)
+  await waitFor(() => expect(footButton('Quick request')).toBeEnabled())
+  fireEvent.click(footButton('Quick request'))
+  await waitFor(() => expect(moss.posts()).toEqual([{ metadata_id: 's1' }]))
+  expect(await screen.findAllByText('Requested. An administrator must approve it.')).not.toHaveLength(0)
+})
+
+test('quick request: a refusal shows in the footer', async () => {
+  server({ 'POST /api/v1/requests': refuse(400, 'invalid_request', 'No library can hold this title.') })
+  mount(<RequestCard hit={FILM_HIT} onClose={vi.fn()} />)
+  await waitFor(() => expect(footButton('Quick request')).toBeEnabled())
+  fireEvent.click(footButton('Quick request'))
+  expect(await within(foot()).findByRole('alert')).toHaveTextContent('No library can hold this title.')
+})
+
+test('Request… opens the Request dialog in place of the card', async () => {
+  server({ 'GET /api/v1/requests/options': [200, FILM_OPTIONS(false)] })
+  mount(<RequestCard hit={FILM_HIT} onClose={vi.fn()} />)
+  await waitFor(() => expect(footButton('Request…')).toBeEnabled())
+  fireEvent.click(footButton('Request…'))
+  expect(await screen.findByRole('dialog', { name: 'Request' })).toBeInTheDocument()
+  expect(await screen.findByRole('group', { name: 'Library: Films' })).toBeInTheDocument()
+})
+
+/* ---- the dialog ---- */
+
+test('dialog: the server dropdown shows the one server and is disabled', async () => {
+  server({ 'GET /api/v1/requests/options': [200, FILM_OPTIONS(true)] })
+  mount(<RequestDialog metadataId="m1" title="Night Train" onClose={vi.fn()} />)
+  const serverPick = await screen.findByRole('group', { name: /^Server: / })
+  expect(serverPick).toHaveAttribute('aria-disabled', 'true')
+  expect(screen.getByText('kownip knows one server.')).toBeInTheDocument()
+})
+
+test('dialog without request_advanced: only the library and the seasons, and the body has only those', async () => {
+  const moss = server({ 'GET /api/v1/requests/options': [200, SERIES_OPTIONS(false)] })
+  mount(<RequestDialog metadataId="s1" title="Ashfall" onClose={vi.fn()} />)
+  expect(await screen.findByRole('button', { name: 'Library: TV' })).toBeInTheDocument()
+  for (const name of [/^Quality profile/, /^Download client/, /^Monitor/, /^Series type/]) expect(screen.queryByRole('button', { name })).toBeNull()
+  expect(screen.queryByLabelText('Tags')).toBeNull()
+  expect(screen.queryByLabelText('Folder name')).toBeNull()
+  expect(screen.queryByRole('switch', { name: 'Search now' })).toBeNull()
+  // Specials are not picked by default; seasons 1 and 2 are.
+  expect(screen.getByRole('checkbox', { name: 'Specials' })).not.toBeChecked()
+  expect(screen.getByRole('checkbox', { name: 'Season 1' })).toBeChecked()
+  expect(screen.getByText('10 episodes · 2019')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Season 2' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Library: TV' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Anime' }))
+  fireEvent.click(footButton('Request'))
+  await waitFor(() => expect(moss.posts()).toEqual([{ metadata_id: 's1', library_id: 'anime', seasons: [1] }]))
+})
+
+test('dialog: a series with no season picked cannot be requested', async () => {
+  server({ 'GET /api/v1/requests/options': [200, SERIES_OPTIONS(false)] })
+  mount(<RequestDialog metadataId="s1" title="Ashfall" onClose={vi.fn()} />)
+  // Partly picked (no specials): the first click picks every season, the second clears them.
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'All seasons' }))
+  expect(screen.getByRole('checkbox', { name: 'Specials' })).toBeChecked()
+  fireEvent.click(screen.getByRole('checkbox', { name: 'All seasons' }))
+  expect(screen.getByText('Select one or more seasons.')).toBeInTheDocument()
+  expect(footButton('Request')).toBeDisabled()
+})
+
+test('dialog, series with request_advanced: the body has the changed advanced fields', async () => {
+  const moss = server({ 'GET /api/v1/requests/options': [200, SERIES_OPTIONS(true)] })
+  mount(<RequestDialog metadataId="s1" title="Ashfall" onClose={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Quality profile: HD-1080p' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Ultra-HD' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Download client: Automatic' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'SABnzbd (Usenet)' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Monitor: All Episodes' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Future Episodes' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Monitor new seasons: All Seasons' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'None' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Series type: Standard' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Anime' }))
+  fireEvent.change(screen.getByLabelText('Tags'), { target: { value: 'kids' } })
+  fireEvent.change(screen.getByLabelText('Folder name'), { target: { value: 'Ashfall (2019)' } })
+  fireEvent.click(screen.getByRole('switch', { name: 'Search now' }))
+  expect(screen.queryByRole('button', { name: /^Minimum availability/ })).toBeNull()
+  fireEvent.click(footButton('Request'))
+  await waitFor(() => expect(moss.posts()).toEqual([{
+    metadata_id: 's1', library_id: 'tv', seasons: [1, 2], profile_id: 'p2', client_id: 'c1', tags: ['kids'], folder: 'Ashfall (2019)',
+    search: false, monitor: 'future', monitor_new_seasons: 'none', series_type: 'anime',
+  }]))
+})
+
+test('dialog, film with request_advanced: minimum availability and no series fields', async () => {
+  const moss = server({ 'GET /api/v1/requests/options': [200, FILM_OPTIONS(true)] })
+  mount(<RequestDialog metadataId="m1" title="Night Train" onClose={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Minimum availability: Released' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'In Cinemas' }))
+  expect(screen.queryByRole('button', { name: /^Monitor/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Series type/ })).toBeNull()
+  expect(screen.queryByRole('group', { name: 'Seasons' })).toBeNull()
+  fireEvent.click(footButton('Request'))
+  await waitFor(() => expect(moss.posts()).toEqual([{ metadata_id: 'm1', library_id: 'films', minimum_availability: 'in_cinemas' }]))
+})
+
+test('dialog: a bad folder name is refused before it is sent', async () => {
+  const moss = server({ 'GET /api/v1/requests/options': [200, FILM_OPTIONS(true)] })
+  mount(<RequestDialog metadataId="m1" title="Night Train" onClose={vi.fn()} />)
+  fireEvent.change(await screen.findByLabelText('Folder name'), { target: { value: 'Films/Night Train' } })
+  expect(screen.getByRole('alert')).toHaveTextContent('cannot contain "/"')
+  expect(footButton('Request')).toBeDisabled()
+  expect(moss.posts()).toEqual([])
+})
+
+test('dialog: folder_taken shows under the folder field', async () => {
+  server({
+    'GET /api/v1/requests/options': [200, FILM_OPTIONS(true)],
+    'POST /api/v1/requests': refuse(409, 'folder_taken', 'taken', { field: 'folder', path: 'Night Train (2020)' }),
+  })
+  mount(<RequestDialog metadataId="m1" title="Night Train" onClose={vi.fn()} />)
+  fireEvent.change(await screen.findByLabelText('Folder name'), { target: { value: 'Night Train (2020)' } })
+  fireEvent.click(footButton('Request'))
+  expect(await screen.findByText('The folder "Night Train (2020)" holds other files. Choose another folder.')).toBeInTheDocument()
+})
+
+test('dialog: an invalid client shows under the client field', async () => {
+  server({
+    'GET /api/v1/requests/options': [200, FILM_OPTIONS(true)],
+    'POST /api/v1/requests': refuse(400, 'invalid_request', 'The download client cannot take this title.', { field: 'client_id' }),
+  })
+  mount(<RequestDialog metadataId="m1" title="Night Train" onClose={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Download client: Automatic' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'SABnzbd (Usenet)' }))
+  fireEvent.click(footButton('Request'))
+  expect(await screen.findByText('The download client cannot take this title.')).toBeInTheDocument()
+  expect(within(foot()).queryByRole('alert')).toBeNull()
+})
+
+test('dialog: missing_permission names the field in the footer', async () => {
+  server({
+    'GET /api/v1/requests/options': [200, FILM_OPTIONS(true)],
+    'POST /api/v1/requests': refuse(403, 'missing_permission', 'no', { permission: 'request_advanced', field: 'minimum_availability' }),
+  })
+  mount(<RequestDialog metadataId="m1" title="Night Train" onClose={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Minimum availability: Released' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Announced' }))
+  fireEvent.click(footButton('Request'))
+  expect(await within(foot()).findByRole('alert')).toHaveTextContent('You do not have permission to set the minimum availability.')
+})
+
+test('dialog: options that cannot load show the reason', async () => {
+  server({ 'GET /api/v1/requests/options': refuse(400, 'invalid_request', 'Unknown title.') })
+  mount(<RequestDialog metadataId="m1" title="Night Train" onClose={vi.fn()} />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('Unknown title.')
+  expect(footButton('Request')).toBeDisabled()
+})
+
+/* ---- the body and the folder rule ---- */
+
+test('requestBody: the defaults give the library and seasons only', () => {
+  const o = SERIES_OPTIONS(true)
+  expect(requestBody(o, draftFrom(o))).toEqual({ metadata_id: 's1', library_id: 'tv', seasons: [1, 2] })
+  const f = FILM_OPTIONS(true)
+  expect(requestBody(f, draftFrom(f))).toEqual({ metadata_id: 'm1', library_id: 'films' })
+})
+
+test('requestBody: the library profile is not sent as a pick, and advanced fields never go without the permission', () => {
+  const o = SERIES_OPTIONS(true)
+  expect(requestBody(o, { ...draftFrom(o), library_id: 'anime', profile_id: 'p2' })).toEqual({ metadata_id: 's1', library_id: 'anime', seasons: [1, 2] })
+  const basic = SERIES_OPTIONS(false)
+  expect(requestBody(basic, { ...draftFrom(basic), search: false, monitor: 'none', folder: 'X' })).toEqual({ metadata_id: 's1', library_id: 'tv', seasons: [1, 2] })
+})
+
+test('folderProblem: one path segment', () => {
+  expect(folderProblem('')).toBeNull()
+  expect(folderProblem('Night Train (2020)')).toBeNull()
+  expect(folderProblem('.')).toMatch(/"\."/)
+  expect(folderProblem('..')).toMatch(/"\.\."/)
+  expect(folderProblem('a\\b')).toMatch(/cannot contain/)
+  expect(folderProblem('a\u0001b')).toMatch(/control/)
+  expect(folderProblem('é'.repeat(128))).toMatch(/too long/)
+})

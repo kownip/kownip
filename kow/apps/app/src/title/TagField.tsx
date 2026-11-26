@@ -1,5 +1,6 @@
 // The tags of a title as chips, with a text field to add one. The tags already in use (GET /admin/tags) that match
-// the typed text show under the field as buttons. A typed tag is checked by moss's rule before it is added.
+// the typed text show under the field as buttons (or the `known` tags, when the caller has them). A typed tag is checked
+// by moss's rule before it is added.
 import { useId, useState, type KeyboardEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { CloseIcon, TextInput } from '@kow/shared'
@@ -8,7 +9,7 @@ import { MAX_TAGS, TAGS_KEY, loadTags, normalizeTag, tagProblem } from './titleA
 /** The most suggestions shown at one time. */
 const SUGGESTIONS = 8
 
-export function TagField({ label, value, onChange, text, onText, error }: {
+export function TagField({ label, value, onChange, text, onText, error, known: given }: {
   label: string
   value: string[]
   onChange: (tags: string[]) => void
@@ -17,13 +18,14 @@ export function TagField({ label, value, onChange, text, onText, error }: {
   onText: (text: string) => void
   /** A refusal from moss for the field. */
   error?: string
+  /** The tags to suggest. Without it the field reads the tags in use from moss (an admin route). */
+  known?: string[]
 }) {
   const uid = useId()
   const [problem, setProblem] = useState<string | null>(null)
-  const known = useQuery({ queryKey: TAGS_KEY, queryFn: loadTags, retry: false, staleTime: 30_000 })
+  const inUse = useQuery({ queryKey: TAGS_KEY, queryFn: loadTags, retry: false, staleTime: 30_000, enabled: !given })
   const typed = normalizeTag(text)
-  const suggestions = (known.data?.items ?? [])
-    .map((t) => t.name)
+  const suggestions = (given ?? inUse.data?.items.map((t) => t.name) ?? [])
     .filter((name) => !value.includes(name) && name.includes(typed))
     .slice(0, SUGGESTIONS)
 
