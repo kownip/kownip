@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `fa640a19e3a6a536832809b57025676510a129c4` (`fix(playback): keep a slow first probe running and answer preparing`)
+- moss commit: `e5cde78519b917a1c18554259716caf87a014fac` (`feat(acquisition): tags on titles, indexers and download clients`)
 - Copied: 2026-11-26, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

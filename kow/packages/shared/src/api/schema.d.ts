@@ -1004,9 +1004,13 @@ export interface paths {
          *     indexer names in `download_client_id`, else to the enabled client of
          *     its protocol with the lowest priority number. moss fetches the
          *     `.nzb` or `.torrent` itself and uploads it; a link that redirects to a
-         *     magnet link is sent as that link. A bad body is `invalid_grab`; no
+         *     magnet link is sent as that link. With a `target`, only a client
+         *     the target title's tags allow is used (see `listTags`; a title not in
+         *     the library counts as untagged). A bad body is `invalid_grab`; no
          *     enabled client for the protocol, or an indexer client that is gone,
-         *     disabled or of the other protocol, is `no_download_client` (409); an
+         *     disabled, of the other protocol or not allowed by the title's tags,
+         *     is `no_download_client` (409; `details.reason` is `tags` when
+         *     enabled clients exist but none matches the tags); an
          *     indexer whose `grab_limit` is used up, or that said its download limit
          *     is reached, is `indexer_limit_reached` (409, `details.until`); a link
          *     that fails is `indexer_error` (502); a client that refuses or fails is
@@ -1383,6 +1387,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every tag in use
+         * @description Every tag on a title, an indexer or a download client, with how many
+         *     of each carry it, sorted by name. A tag no longer used is gone.
+         *
+         *     Tags pick what a title may use (Sonarr's rule): a title searches
+         *     an indexer, and grabs to a download client, that has no tags or
+         *     shares at least one tag with the title. A title with no tags uses
+         *     only indexers and clients with no tags. The rule applies to every
+         *     search and grab made for a title (title searches, requests, and
+         *     `createGrab` with a `target`), not to `searchReleases` without a
+         *     title. When no enabled client matches, the grab fails with
+         *     `no_download_client` (`details.reason` `tags`); it never falls back
+         *     to a client the tags do not allow.
+         */
+        get: operations["listTags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/series/{id}/settings": {
         parameters: {
             query?: never;
@@ -1427,8 +1462,13 @@ export interface paths {
          *       through a link), a folder inside the current one or holding it,
          *       a `path` on a title with no live file, or a null `path` while the
          *       title has files (field `path`);
-         *     - `tags` that differ from the current tags (compared trimmed,
-         *       lowercased and sorted): editing tags is not built yet.
+         *     - a tag that is empty, longer than 40 characters or holds a
+         *       character outside `a-z`, `0-9` and `-` after trimming and
+         *       lower-casing, or more than 50 distinct tags (field `tags`).
+         *
+         *     `tags` replaces the title's whole list (trimmed, lower-cased,
+         *     repeats dropped); `[]` clears it. Tags pick the indexers and download
+         *     clients the title's searches and grabs may use (see `listTags`).
          *
          *     `minimum_availability` is a movie field and is refused as an unknown
          *     field (400 `invalid_json`).
@@ -5738,14 +5778,25 @@ export interface components {
             /** @description Every episode, by season and number. */
             episodes: components["schemas"]["EpisodeMonitoring"][];
         };
+        /**
+         * @description Tags, sorted. On write each tag is trimmed and lower-cased, then must
+         *     be 1 to 40 characters of `a-z`, `0-9` and `-`; repeats are dropped.
+         */
+        TagList: string[];
+        TagUse: {
+            name: string;
+            /** @description Films and series with the tag. */
+            titles: number;
+            indexers: number;
+            download_clients: number;
+        };
         SeriesSettings: {
             id: string;
             library_id: string;
             monitored: boolean;
             /** @description The quality profile; null uses the library's default. */
             profile_id: string | null;
-            /** @description Sorted. */
-            tags: string[];
+            tags: components["schemas"]["TagList"];
             /** @description The series folder relative to the library root; null without a live file. */
             path: string | null;
             /** @enum {string} */
@@ -5767,8 +5818,7 @@ export interface components {
         SeriesSettingsPatch: {
             monitored?: boolean;
             profile_id?: string | null;
-            /** @description Accepted only when equal to the current tags. */
-            tags?: string[];
+            tags?: components["schemas"]["TagList"];
             /** @description A library of the same kind; a change moves the title (202, `title-move` job). */
             library_id?: string;
             /** @description The title folder relative to the library root; a change moves the files (202, `title-move` job). Null only for a title with no live file. */
@@ -5784,8 +5834,7 @@ export interface components {
             monitored: boolean;
             /** @description The quality profile; null uses the library's default. */
             profile_id: string | null;
-            /** @description Sorted. */
-            tags: string[];
+            tags: components["schemas"]["TagList"];
             /** @description The movie folder relative to the library root; null without a live file. */
             path: string | null;
             /** @enum {string} */
@@ -5794,8 +5843,7 @@ export interface components {
         MovieSettingsPatch: {
             monitored?: boolean;
             profile_id?: string | null;
-            /** @description Accepted only when equal to the current tags. */
-            tags?: string[];
+            tags?: components["schemas"]["TagList"];
             /** @description A library of the same kind; a change moves the title (202, `title-move` job). */
             library_id?: string;
             /** @description The title folder relative to the library root; a change moves the files (202, `title-move` job). Null only for a title with no live file. */
@@ -5979,7 +6027,7 @@ export interface components {
          *     - `folder_taken` (409): The target folder already holds files that are not the title's.
          *     - `library_busy` (409): A scan, metadata refresh or title move holds the library.
          *     - `library_exists` (409): Another library uses this root path.
-         *     - `no_download_client` (409): No enabled download client takes the release's protocol.
+         *     - `no_download_client` (409): No enabled download client takes the release's protocol, or none the title's tags allow.
          *     - `no_profile` (409): No quality profile exists to judge releases.
          *     - `no_playable_file` (409): The item has no file to play.
          *     - `not_failed` (409): The task is not failed.
@@ -8050,6 +8098,11 @@ export interface components {
              *     (`invalid_indexer`). Empty or left out: none.
              */
             download_client_id?: string;
+            /**
+             * @description The titles that may search this indexer (see `listTags`). Left
+             *     out: none. A bad tag is `invalid_indexer`, field `tags`.
+             */
+            tags?: components["schemas"]["TagList"];
         };
         Indexer: {
             id: string;
@@ -8077,6 +8130,7 @@ export interface components {
             cache_minutes: number;
             /** @description Left out when grabs go to the first client of the protocol. */
             download_client_id?: string;
+            tags: components["schemas"]["TagList"];
             status: components["schemas"]["IndexerStatus"];
             /** @description The last caps a test read for this indexer; null before one. */
             caps: components["schemas"]["IndexerCaps"] | null;
@@ -8220,6 +8274,11 @@ export interface components {
              *     engine. Any other kind refuses it.
              */
             connections?: number;
+            /**
+             * @description The titles whose grabs may use this client (see `listTags`). Left
+             *     out: none. A bad tag is `invalid_download_client`, field `tags`.
+             */
+            tags?: components["schemas"]["TagList"];
         };
         DownloadClient: {
             id: string;
@@ -8246,6 +8305,7 @@ export interface components {
             seed_minutes?: number | null;
             /** @description `usenet`: connections to the provider. Null for other kinds. */
             connections: number | null;
+            tags: components["schemas"]["TagList"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -9335,8 +9395,9 @@ export interface components {
             };
         };
         /**
-         * @description No enabled download client takes the release (`no_download_client`),
-         *     or the indexer takes no more grabs for now (`indexer_limit_reached`,
+         * @description No enabled download client takes the release (`no_download_client`;
+         *     `error.details.reason` is `tags` when clients exist but the title's
+         *     tags allow none of them), or the indexer takes no more grabs for now (`indexer_limit_reached`,
          *     `error.details.until` says when it frees up, if known).
          */
         GrabRefused: {
@@ -9347,7 +9408,11 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description No enabled download client takes the release's protocol (`no_download_client`). */
+        /**
+         * @description No enabled download client takes the release's protocol, or none the
+         *     title's tags allow (`no_download_client`; `error.details.reason` is
+         *     `tags` then).
+         */
         NoDownloadClient: {
             headers: {
                 [name: string]: unknown;
@@ -11484,6 +11549,30 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    listTags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tags. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["TagUse"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     getSeriesSettings: {

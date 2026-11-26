@@ -641,6 +641,13 @@ change. The admin portal keeps its own frame.
   Resume across the width; for Resume a round Play from beginning beside it, as tall), then round 44px actions in equal
   columns, each with a short muted label under it (Watchlist, Watched, Subtitles, Audio, More). 16px above the Play
   row and above the icon row, 6px between an icon and its label, 24px under the icon row.
+- **Title editing dialogs** (administrators; More… on a title): Manage files (`ManageFilesDialog`), History
+  (`HistoryDialog`), Monitoring (`MonitoringDialog`), Edit (`EditTitleDialog`) and Delete (`DeleteTitleDialog`), each
+  in `TitleDialog`: a centred modal on a wide screen, a bottom sheet at phone width. The title page has no monitor
+  toggles; series monitoring is edited only in Monitoring (preset plus the season and episode tree, saved together).
+  Edit sends only the changed fields; tags are chips with suggestions from `GET /admin/tags` and moss's rule
+  (`titleAdmin.ts`, `tagProblem`); a new path asks to move the files first. Delete stays off until the name is typed.
+  Mark failed, file delete and the path move ask first (`ConfirmDialog`).
 - **Library tab**: the libraries as a grouped list (the servers first when there are several). A library page has a
   three-column poster grid and one Sort and filter chip that opens a bottom sheet.
 - **Bottom sheets**: `Drawer variant="bottom"` (`size="tall"` opens under the top safe area). A grab bar, then a header

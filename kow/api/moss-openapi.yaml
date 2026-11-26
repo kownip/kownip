@@ -1703,9 +1703,13 @@ paths:
         indexer names in `download_client_id`, else to the enabled client of
         its protocol with the lowest priority number. moss fetches the
         `.nzb` or `.torrent` itself and uploads it; a link that redirects to a
-        magnet link is sent as that link. A bad body is `invalid_grab`; no
+        magnet link is sent as that link. With a `target`, only a client
+        the target title's tags allow is used (see `listTags`; a title not in
+        the library counts as untagged). A bad body is `invalid_grab`; no
         enabled client for the protocol, or an indexer client that is gone,
-        disabled or of the other protocol, is `no_download_client` (409); an
+        disabled, of the other protocol or not allowed by the title's tags,
+        is `no_download_client` (409; `details.reason` is `tags` when
+        enabled clients exist but none matches the tags); an
         indexer whose `grab_limit` is used up, or that said its download limit
         is reached, is `indexer_limit_reached` (409, `details.until`); a link
         that fails is `indexer_error` (502); a client that refuses or fails is
@@ -2288,6 +2292,43 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/tags:
+    get:
+      operationId: listTags
+      summary: Every tag in use
+      description: |
+        Every tag on a title, an indexer or a download client, with how many
+        of each carry it, sorted by name. A tag no longer used is gone.
+
+        Tags pick what a title may use (Sonarr's rule): a title searches
+        an indexer, and grabs to a download client, that has no tags or
+        shares at least one tag with the title. A title with no tags uses
+        only indexers and clients with no tags. The rule applies to every
+        search and grab made for a title (title searches, requests, and
+        `createGrab` with a `target`), not to `searchReleases` without a
+        title. When no enabled client matches, the grab fails with
+        `no_download_client` (`details.reason` `tags`); it never falls back
+        to a client the tags do not allow.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The tags.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/TagUse" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/admin/series/{id}/settings:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -2339,8 +2380,13 @@ paths:
           through a link), a folder inside the current one or holding it,
           a `path` on a title with no live file, or a null `path` while the
           title has files (field `path`);
-        - `tags` that differ from the current tags (compared trimmed,
-          lowercased and sorted): editing tags is not built yet.
+        - a tag that is empty, longer than 40 characters or holds a
+          character outside `a-z`, `0-9` and `-` after trimming and
+          lower-casing, or more than 50 distinct tags (field `tags`).
+
+        `tags` replaces the title's whole list (trimmed, lower-cased,
+        repeats dropped); `[]` clears it. Tags pick the indexers and download
+        clients the title's searches and grabs may use (see `listTags`).
 
         `minimum_availability` is a movie field and is refused as an unknown
         field (400 `invalid_json`).
@@ -8667,14 +8713,18 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     GrabRefused:
       description: |
-        No enabled download client takes the release (`no_download_client`),
-        or the indexer takes no more grabs for now (`indexer_limit_reached`,
+        No enabled download client takes the release (`no_download_client`;
+        `error.details.reason` is `tags` when clients exist but the title's
+        tags allow none of them), or the indexer takes no more grabs for now (`indexer_limit_reached`,
         `error.details.until` says when it frees up, if known).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     NoDownloadClient:
-      description: No enabled download client takes the release's protocol (`no_download_client`).
+      description: |
+        No enabled download client takes the release's protocol, or none the
+        title's tags allow (`no_download_client`; `error.details.reason` is
+        `tags` then).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -9235,6 +9285,21 @@ components:
           type: array
           description: Every episode, by season and number.
           items: { $ref: "#/components/schemas/EpisodeMonitoring" }
+    TagList:
+      type: array
+      maxItems: 50
+      description: |
+        Tags, sorted. On write each tag is trimmed and lower-cased, then must
+        be 1 to 40 characters of `a-z`, `0-9` and `-`; repeats are dropped.
+      items: { type: string, minLength: 1, maxLength: 40, pattern: "^[a-z0-9-]+$" }
+    TagUse:
+      type: object
+      required: [name, titles, indexers, download_clients]
+      properties:
+        name: { type: string }
+        titles: { type: integer, description: Films and series with the tag. }
+        indexers: { type: integer }
+        download_clients: { type: integer }
     SeriesSettings:
       type: object
       required: [id, library_id, monitored, profile_id, tags, path, series_type, monitor_new_seasons]
@@ -9247,9 +9312,7 @@ components:
           nullable: true
           description: The quality profile; null uses the library's default.
         tags:
-          type: array
-          description: Sorted.
-          items: { type: string }
+          $ref: "#/components/schemas/TagList"
         path:
           type: string
           nullable: true
@@ -9277,9 +9340,7 @@ components:
         monitored: { type: boolean }
         profile_id: { type: string, nullable: true }
         tags:
-          type: array
-          description: Accepted only when equal to the current tags.
-          items: { type: string }
+          $ref: "#/components/schemas/TagList"
         library_id: { type: string, description: "A library of the same kind; a change moves the title (202, `title-move` job)." }
         path:
           type: string
@@ -9303,9 +9364,7 @@ components:
           nullable: true
           description: The quality profile; null uses the library's default.
         tags:
-          type: array
-          description: Sorted.
-          items: { type: string }
+          $ref: "#/components/schemas/TagList"
         path:
           type: string
           nullable: true
@@ -9320,9 +9379,7 @@ components:
         monitored: { type: boolean }
         profile_id: { type: string, nullable: true }
         tags:
-          type: array
-          description: Accepted only when equal to the current tags.
-          items: { type: string }
+          $ref: "#/components/schemas/TagList"
         library_id: { type: string, description: "A library of the same kind; a change moves the title (202, `title-move` job)." }
         path:
           type: string
@@ -9515,7 +9572,7 @@ components:
         - `folder_taken` (409): The target folder already holds files that are not the title's.
         - `library_busy` (409): A scan, metadata refresh or title move holds the library.
         - `library_exists` (409): Another library uses this root path.
-        - `no_download_client` (409): No enabled download client takes the release's protocol.
+        - `no_download_client` (409): No enabled download client takes the release's protocol, or none the title's tags allow.
         - `no_profile` (409): No quality profile exists to judge releases.
         - `no_playable_file` (409): The item has no file to play.
         - `not_failed` (409): The task is not failed.
@@ -12009,11 +12066,17 @@ components:
             Grabs from this indexer go to this client instead of the first one
             of the protocol. Must name a client of the indexer's protocol
             (`invalid_indexer`). Empty or left out: none.
+        tags:
+          allOf:
+            - $ref: "#/components/schemas/TagList"
+          description: |
+            The titles that may search this indexer (see `listTags`). Left
+            out: none. A bad tag is `invalid_indexer`, field `tags`.
     Indexer:
       type: object
       required: [id, name, kind, protocol, base_url, api_path, api_key_set, categories, extra_query,
                  priority, enable_automatic_search, enable_interactive_search, minimum_seeders,
-                 limit_period, search_pages, cache_minutes, caps, status, created_at, updated_at]
+                 limit_period, search_pages, cache_minutes, tags, caps, status, created_at, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
@@ -12034,6 +12097,7 @@ components:
         search_pages: { type: integer }
         cache_minutes: { type: integer }
         download_client_id: { type: string, description: Left out when grabs go to the first client of the protocol. }
+        tags: { $ref: "#/components/schemas/TagList" }
         status: { $ref: "#/components/schemas/IndexerStatus" }
         caps:
           nullable: true
@@ -12185,11 +12249,17 @@ components:
             `usenet` only: connections the engine opens to the provider. Left
             out, 8. Match your provider's plan. A change applies to the running
             engine. Any other kind refuses it.
+        tags:
+          allOf:
+            - $ref: "#/components/schemas/TagList"
+          description: |
+            The titles whose grabs may use this client (see `listTags`). Left
+            out: none. A bad tag is `invalid_download_client`, field `tags`.
     DownloadClient:
       type: object
       required: [id, name, kind, protocol, host, port, use_tls, url_base, username, secret_set,
                  category, priority, enabled, remove_completed, remove_failed, watch_folder,
-                 completed_folder, on_demand, connections, created_at, updated_at]
+                 completed_folder, on_demand, connections, tags, created_at, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
@@ -12214,6 +12284,7 @@ components:
         seed_ratio: { type: number, nullable: true }
         seed_minutes: { type: integer, nullable: true }
         connections: { type: integer, nullable: true, description: "`usenet`: connections to the provider. Null for other kinds." }
+        tags: { $ref: "#/components/schemas/TagList" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     DownloadClientTestResult:
