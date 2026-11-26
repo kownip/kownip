@@ -9,7 +9,6 @@
 //! - `POST /api/v1/admin/history/{id}/failed`: mark a download failed.
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use axum::extract::Request;
 use axum::response::Response;
@@ -22,6 +21,7 @@ use super::store::{FileRow, Kind};
 use super::{id_param, not_found, present, store_error, Handler};
 use crate::acquisition::grab::state as grab_state;
 use crate::catalog::history::{self, event, Record};
+use crate::catalog::libraries::{remove_file, Removed};
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
 use crate::release::{score_of, FormatSet, Protocol, Quality, Release, LANGUAGES};
 use crate::timestamp::Timestamp;
@@ -547,34 +547,5 @@ impl Handler {
         let mut response = Response::new(axum::body::Body::empty());
         *response.status_mut() = StatusCode::NO_CONTENT;
         Ok(response)
-    }
-}
-
-/// What deleting one file did.
-enum Removed {
-    Deleted,
-    Missing,
-    Failed(String),
-}
-
-/// Deletes `rel` below `root`. A file (or folder) that is not there is
-/// `Missing`; a path that leaves the root is refused.
-fn remove_file(root: &str, rel: &str) -> Removed {
-    use crate::catalog::libraries::{media_path, MediaPath};
-    let real_root = match std::fs::canonicalize(root) {
-        Ok(path) => path,
-        Err(e) => return Removed::Failed(format!("the library folder cannot be read: {e}")),
-    };
-    let path = match media_path(&real_root, rel) {
-        Ok(path) => path,
-        Err(MediaPath::Gone) => return Removed::Missing,
-        Err(MediaPath::Outside) => {
-            return Removed::Failed("the file path leaves the library folder".into())
-        }
-    };
-    match std::fs::remove_file(Path::new(&path)) {
-        Ok(()) => Removed::Deleted,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Removed::Missing,
-        Err(e) => Removed::Failed(e.to_string()),
     }
 }

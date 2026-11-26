@@ -10,6 +10,8 @@
 //!   episode flags. `POST` applies a preset and answers the flags.
 //! - `PATCH /api/v1/admin/seasons/{id}`, `PATCH /api/v1/admin/episodes/{id}`:
 //!   one flag. `PUT /api/v1/admin/episodes/monitored`: many episodes.
+//! - Files and history (`files.rs`), and searches from the title page
+//!   (`search.rs`, section 6).
 //!
 //! Hierarchy: an episode is searched only when it, its season and its series
 //! are all monitored. Turning a season or the series off leaves the episode
@@ -17,10 +19,13 @@
 //! makes season flags follow their episodes.
 
 mod files;
+mod search;
 pub mod store;
 
 #[cfg(test)]
 mod files_tests;
+#[cfg(test)]
+mod search_tests;
 #[cfg(test)]
 mod tests;
 
@@ -182,6 +187,8 @@ pub struct Handler {
     catalog: Option<Arc<crate::catalog::Store>>,
     invalidator: Option<Arc<dyn crate::catalog::libraries::Invalidator>>,
     events: Option<Arc<dyn crate::acquisition::poll::GrabEvents>>,
+    search: Option<Arc<crate::acquisition::titles::TitleSearch>>,
+    starter: Option<crate::acquisition::titles::Starter>,
 }
 
 impl Handler {
@@ -197,6 +204,8 @@ impl Handler {
             catalog: None,
             invalidator: None,
             events: None,
+            search: None,
+            starter: None,
         }
     }
 
@@ -219,6 +228,18 @@ impl Handler {
     /// again.
     pub fn with_events(mut self, events: Arc<dyn crate::acquisition::poll::GrabEvents>) -> Handler {
         self.events = Some(events);
+        self
+    }
+
+    /// Serves the search routes with `search`; the series and film search
+    /// jobs also need `starter` (without it they answer 501).
+    pub fn with_search(
+        mut self,
+        search: Arc<crate::acquisition::titles::TitleSearch>,
+        starter: Option<crate::acquisition::titles::Starter>,
+    ) -> Handler {
+        self.search = Some(search);
+        self.starter = starter;
         self
     }
 
@@ -284,6 +305,30 @@ impl Handler {
             Kind::Movie
         );
         route!("POST /api/v1/admin/history/{id}/failed", mark_failed);
+        if handler.search.is_some() {
+            use crate::acquisition::titles::TitleKind;
+            route!(
+                "POST /api/v1/admin/series/{id}/search",
+                start_search,
+                TitleKind::Series
+            );
+            route!(
+                "POST /api/v1/admin/movies/{id}/search",
+                start_search,
+                TitleKind::Movie
+            );
+            route!("POST /api/v1/admin/episodes/{id}/search", search_episode);
+            route!(
+                "POST /api/v1/admin/episodes/{id}/release-search",
+                release_search,
+                TitleKind::Series
+            );
+            route!(
+                "POST /api/v1/admin/movies/{id}/release-search",
+                release_search,
+                TitleKind::Movie
+            );
+        }
     }
 
     // --- settings --------------------------------------------------------

@@ -6,7 +6,7 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::{indexer_problem, protocol_key, Handler, Problem};
-use crate::acquisition::search::{Error as SearchError, Found, SearchInput};
+use crate::acquisition::search::{Error as SearchError, Found, SearchInput, Searcher};
 use crate::indexer::Query;
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
 use crate::timestamp::Timestamp;
@@ -39,6 +39,9 @@ pub(super) struct SearchBody {
     season: Option<u32>,
     #[serde(default)]
     episode: Option<u32>,
+    /// The show-wide episode number of an anime episode.
+    #[serde(default)]
+    absolute_episode: Option<u32>,
     /// The runtime of the film or one episode, for the size limits.
     #[serde(default)]
     runtime_minutes: Option<f64>,
@@ -230,6 +233,16 @@ impl SearchBody {
                         "an episode search needs a title or an id",
                     ));
                 }
+                if self.absolute_episode == Some(0) {
+                    return Err(Invalid::new(
+                        "absolute_episode",
+                        Expected::Integer,
+                        Got::OutOfRange,
+                    )
+                    .range(1, i64::from(u32::MAX))
+                    .error(ErrorCode::InvalidQuery, "absolute_episode starts at 1")
+                    .into());
+                }
                 if self.episode.is_some() && self.season.is_none() {
                     return Err(query_error(
                         "season",
@@ -244,6 +257,7 @@ impl SearchBody {
                     imdb_id,
                     season: self.season,
                     episode: self.episode,
+                    absolute: self.absolute_episode,
                 }
             }
             other => {
@@ -269,6 +283,7 @@ impl SearchBody {
             interactive: true,
             blocklist: Vec::new(),
             refresh: self.refresh,
+            held: None,
         })
     }
 }
@@ -277,54 +292,62 @@ impl Handler {
     pub(super) async fn release_search(&self, request: Request) -> Result<Response, Failure> {
         let body: SearchBody = api::decode_json(request).await?;
         let input = body.check()?;
-        let outcome = match self.searcher.search(&input).await {
-            Ok(outcome) => outcome,
-            Err(SearchError::ProfileNotFound) => {
-                return Err(
-                    api::not_found("profile", &input.profile_id, "profile not found").into(),
-                )
-            }
-            Err(e) => return Err(Failure::internal(e)),
-        };
-        let releases: Vec<ReleaseBody> = outcome.found.iter().map(release_body).collect();
-        let failures: Vec<FailureBody> = outcome
-            .failures
-            .iter()
-            .map(|f| FailureBody {
-                indexer_id: &f.indexer_id,
-                indexer_name: &f.indexer_name,
-                problem: indexer_problem(&f.error),
-            })
-            .collect();
-        let skipped: Vec<SkippedBody> = outcome
-            .skipped
-            .iter()
-            .map(|s| SkippedBody {
-                indexer_id: &s.indexer_id,
-                indexer_name: &s.indexer_name,
-                reason: s.reason.key(),
-                message: s.reason.text(),
-                until: s.until,
-            })
-            .collect();
-        let cached: Vec<CachedBody> = outcome
-            .cached
-            .iter()
-            .map(|c| CachedBody {
-                indexer_id: &c.indexer_id,
-                indexer_name: &c.indexer_name,
-                fetched_at: c.fetched_at,
-            })
-            .collect();
-        Ok(api::write_json(
-            StatusCode::OK,
-            &serde_json::json!({
-                "indexers_asked": outcome.asked,
-                "releases": releases,
-                "indexer_errors": failures,
-                "indexers_skipped": skipped,
-                "indexers_cached": cached,
-            }),
-        ))
+        release_search_response(&self.searcher, &input).await
     }
+}
+
+/// Runs `input` and answers with a `ReleaseSearchResult`: the path of
+/// `searchReleases`, shared with the title routes that fill the input from a
+/// title. A profile that is gone is a 404.
+pub(crate) async fn release_search_response(
+    searcher: &Searcher,
+    input: &SearchInput,
+) -> Result<Response, Failure> {
+    let outcome = match searcher.search(input).await {
+        Ok(outcome) => outcome,
+        Err(SearchError::ProfileNotFound) => {
+            return Err(api::not_found("profile", &input.profile_id, "profile not found").into())
+        }
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    let releases: Vec<ReleaseBody> = outcome.found.iter().map(release_body).collect();
+    let failures: Vec<FailureBody> = outcome
+        .failures
+        .iter()
+        .map(|f| FailureBody {
+            indexer_id: &f.indexer_id,
+            indexer_name: &f.indexer_name,
+            problem: indexer_problem(&f.error),
+        })
+        .collect();
+    let skipped: Vec<SkippedBody> = outcome
+        .skipped
+        .iter()
+        .map(|s| SkippedBody {
+            indexer_id: &s.indexer_id,
+            indexer_name: &s.indexer_name,
+            reason: s.reason.key(),
+            message: s.reason.text(),
+            until: s.until,
+        })
+        .collect();
+    let cached: Vec<CachedBody> = outcome
+        .cached
+        .iter()
+        .map(|c| CachedBody {
+            indexer_id: &c.indexer_id,
+            indexer_name: &c.indexer_name,
+            fetched_at: c.fetched_at,
+        })
+        .collect();
+    Ok(api::write_json(
+        StatusCode::OK,
+        &serde_json::json!({
+            "indexers_asked": outcome.asked,
+            "releases": releases,
+            "indexer_errors": failures,
+            "indexers_skipped": skipped,
+            "indexers_cached": cached,
+        }),
+    ))
 }

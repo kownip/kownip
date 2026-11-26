@@ -221,6 +221,7 @@ fn input(interactive: bool) -> SearchInput {
         interactive,
         blocklist: vec![],
         refresh: false,
+        held: None,
     }
 }
 

@@ -618,6 +618,16 @@ impl Server {
             if let Some(requests) = deps.requests.clone() {
                 titles = titles.with_events(requests);
             }
+            // The `title-search` job kind is registered in `app` (step 20);
+            // the routes only start jobs of it.
+            titles = titles.with_search(
+                Arc::new(crate::acquisition::titles::TitleSearch::from_db(
+                    deps.db.clone(),
+                )),
+                deps.scheduler
+                    .clone()
+                    .map(crate::acquisition::titles::Starter::new),
+            );
             titles.routes(&mut mux);
         }
         if let Some(catalog) = deps.catalog.clone() {

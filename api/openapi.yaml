@@ -2764,7 +2764,9 @@ paths:
         (`data`: indexer, indexer_id, client, size, guid, and `manual: true`
         for a release an administrator picked), `imported` (path, file_id),
         `upgraded` (an import added a file while the item had one;
-        old_quality, old_path, old_file_id, path), `download_failed`
+        old_quality, old_path, old_file_id, path, and `old_deleted`: whether
+        the import deleted the old file, which stays on a read-only library
+        or when the delete fails), `download_failed`
         (reason, and `manual: true` when an administrator marked it or
         removed it with the blocklist), `file_deleted` (path, file_id) and
         `file_renamed` (old_path, new_path, file_id). A grab writes one row
@@ -2816,7 +2818,9 @@ paths:
         (`data`: indexer, indexer_id, client, size, guid, and `manual: true`
         for a release an administrator picked), `imported` (path, file_id),
         `upgraded` (an import added a file while the item had one;
-        old_quality, old_path, old_file_id, path), `download_failed`
+        old_quality, old_path, old_file_id, path, and `old_deleted`: whether
+        the import deleted the old file, which stays on a read-only library
+        or when the delete fails), `download_failed`
         (reason, and `manual: true` when an administrator marked it or
         removed it with the blocklist), `file_deleted` (path, file_id) and
         `file_renamed` (old_path, new_path, file_id). A grab writes one row
@@ -2852,6 +2856,227 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/admin/series/{id}/search:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: searchSeries
+      summary: Search every wanted episode of a series
+      description: |
+        Starts a `title-search` job (key `series:<id>`) at priority
+        `requested` and returns at once; a search already active for the
+        series is raised and returned with `promoted: true`.
+
+        The job searches every wanted episode: the episode, its season and
+        the series are monitored, it has aired (an air date not after
+        today), and it has no live file, or its best file is below the
+        cutoff of a profile that allows upgrades. A season (not specials)
+        with 3 or more wanted episodes is searched as a season pack first;
+        when a pack is grabbed its episodes are not searched again. Each
+        search grabs the best accepted release (an item with a file needs an
+        upgrade under the profile's upgrade rules) and writes `grabbed`
+        history without `manual`. Every episode searched gets `searched_at`.
+        The job uses only indexers enabled for automatic search. The job
+        result is a `TitleSearchJobResult`; `progress` has the same shape.
+
+        The profile in effect is the series profile, else the library
+        default, else the first profile by name. No quality profile at all
+        is 409 `no_profile`, checked before the job starts.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "202":
+          description: Search started, or the active search raised.
+          headers:
+            Location:
+              description: URL of the job.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobStarted" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: No quality profile exists (`no_profile`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "501":
+          $ref: "#/components/responses/TitleSearchUnavailable"
+  /api/v1/admin/movies/{id}/search:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: searchMovie
+      summary: Search for a film
+      description: |
+        The film page's Automatic Search. Starts a `title-search` job (key
+        `movie:<id>`) as `searchSeries` does. The search is by hand, as
+        Radarr's Search Movie: the film is searched whatever its monitored
+        flag and when it was last searched (`wanted` is always 1). When it
+        has a live file, only an upgrade under the profile's rules can be
+        grabbed; with the cutoff met and upgrades off the job ends with
+        `nothing_accepted`. It grabs the best accepted release, writes
+        `grabbed` history without `manual`, and sets `searched_at`. No
+        quality profile at all is 409 `no_profile`, checked before the job
+        starts.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "202":
+          description: Search started, or the active search raised.
+          headers:
+            Location:
+              description: URL of the job.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobStarted" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: No quality profile exists (`no_profile`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "501":
+          $ref: "#/components/responses/TitleSearchUnavailable"
+  /api/v1/admin/episodes/{id}/search:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: searchEpisode
+      summary: Search for one episode now
+      description: |
+        Searches the episode now and waits for the answer. Its monitored
+        flags (and those of its season and series) and when it was last
+        searched do not matter. It uses the indexers enabled for automatic
+        search; a release must name the episode (season and number, or the
+        absolute number of an anime). When the episode has a file, a grab
+        must be an upgrade under the profile's rules. The best accepted
+        release is grabbed and `grabbed` history is written without
+        `manual`. Sets `searched_at`.
+
+        `outcome` is `grabbed` (with `grab`), `nothing_accepted` (with the
+        top 5 `reasons` and how many releases each refused) or `no_results`.
+        When releases were accepted but every grab failed, the answer is the
+        error of the last grab, as for `createGrab`. No quality profile at
+        all is 409 `no_profile`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: What came of the search.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EpisodeSearchResult" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            No quality profile exists (`no_profile`), or every accepted
+            release was refused by its client or indexer
+            (`no_download_client`, `indexer_limit_reached`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          $ref: "#/components/responses/GrabFailed"
+        "501":
+          $ref: "#/components/responses/TitleSearchUnavailable"
+  /api/v1/admin/episodes/{id}/release-search:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: searchEpisodeReleases
+      summary: Interactive release search for an episode
+      description: |
+        `searchReleases` with the input filled from the episode: kind
+        `episode`, the profile in effect (the series profile, else the
+        library default, else the first by name), the series title and
+        year, its TVDB, TMDB and IMDb ids, the season and episode number,
+        the episode runtime (else the series runtime), and `anime` from the
+        series type, with the absolute episode number. The episode's best
+        live file is passed as the held file, so a release that is not an
+        upgrade under the profile's rules is shown refused with its reason.
+        Nothing is grabbed. No quality profile at all is 409 `no_profile`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The releases and the indexers that failed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReleaseSearchResult" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: No quality profile exists (`no_profile`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "501":
+          $ref: "#/components/responses/TitleSearchUnavailable"
+  /api/v1/admin/movies/{id}/release-search:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: searchMovieReleases
+      summary: Interactive release search for a film
+      description: |
+        `searchReleases` with the input filled from the film: kind `movie`,
+        the profile in effect, the title and year, the TMDB and IMDb ids and
+        the runtime. The film's best live file is passed as the held file,
+        so a release that is not an upgrade under the profile's rules is
+        shown refused with its reason. Nothing is grabbed. No quality
+        profile at all is 409 `no_profile`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The releases and the indexers that failed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReleaseSearchResult" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: No quality profile exists (`no_profile`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "501":
+          $ref: "#/components/responses/TitleSearchUnavailable"
   /api/v1/admin/history/{id}/failed:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -8196,6 +8421,11 @@ components:
         `client_request_id`).
       schema: { type: string, pattern: "^[0-9a-f]{32}$" }
   responses:
+    TitleSearchUnavailable:
+      description: Title searches are not configured on this server (`not_implemented`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     BadRequest:
       description: |
         The request is invalid. Codes seen: `invalid_json`, `invalid_username`, `invalid_password`, `invalid_limit`,
@@ -9103,6 +9333,7 @@ components:
         - `library_busy` (409): A scan or metadata refresh holds the library.
         - `library_exists` (409): Another library uses this root path.
         - `no_download_client` (409): No enabled download client takes the release's protocol.
+        - `no_profile` (409): No quality profile exists to judge releases.
         - `no_playable_file` (409): The item has no file to play.
         - `not_failed` (409): The task is not failed.
         - `not_in_library` (409): No library holds the title.
@@ -9239,6 +9470,7 @@ components:
         - library_busy
         - library_exists
         - no_download_client
+        - no_profile
         - no_playable_file
         - not_failed
         - not_in_library
@@ -11845,6 +12077,73 @@ components:
         local_path: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    EpisodeSearchResult:
+      type: object
+      required: [outcome, reasons, releases_found, indexers_asked]
+      properties:
+        outcome: { $ref: "#/components/schemas/TitleSearchOutcome" }
+        grab:
+          allOf: [{ $ref: "#/components/schemas/Grab" }]
+          description: The grab, when `outcome` is `grabbed`.
+        reasons:
+          type: array
+          maxItems: 5
+          description: When nothing was accepted, the most common reasons, most first; else empty.
+          items: { $ref: "#/components/schemas/TitleSearchReason" }
+        releases_found: { type: integer, description: Releases the indexers listed. }
+        indexers_asked: { type: integer }
+    TitleSearchOutcome:
+      type: string
+      enum: [grabbed, nothing_accepted, no_results, grab_failed]
+      description: |
+        `grabbed`: a release went to a download client. `nothing_accepted`:
+        releases were found, none was accepted. `no_results`: no indexer
+        listed anything (or none is enabled for automatic search).
+        `grab_failed` (job only): releases were accepted but every grab
+        failed.
+    TitleSearchReason:
+      type: object
+      required: [code, text, count]
+      properties:
+        code:
+          type: string
+          description: |
+            A refusal code of `FoundRelease`, or `wrong_item` for a release
+            that is for another episode, or is not the season pack asked for.
+        text: { type: string }
+        count: { type: integer, description: Releases it refused. }
+    TitleSearchJobResult:
+      type: object
+      description: |
+        The `result` (and `progress`) of a `title-search` job. Counts are of
+        items (films or episodes); once done, `grabbed + nothing_found +
+        failed = wanted`.
+      required: [wanted, searched, grabbed, nothing_found, failed, searches]
+      properties:
+        wanted: { type: integer, description: Items wanted when the job started. }
+        searched: { type: integer, description: Items searched so far. }
+        grabbed: { type: integer, description: Items a grab covers; each episode of a grabbed pack counts. }
+        nothing_found: { type: integer, description: Items with nothing accepted or no results. }
+        failed: { type: integer, description: Items whose accepted releases all failed to grab. }
+        searches:
+          type: array
+          description: Every search in order, season packs first.
+          items:
+            type: object
+            required: [kind, outcome]
+            properties:
+              kind: { type: string, enum: [movie, episode, season] }
+              id: { type: string, description: The film or episode; absent for a season pack. }
+              season: { type: integer }
+              episode: { type: integer }
+              episode_ids:
+                type: array
+                items: { type: string }
+                description: The episodes it was for; absent for a film.
+              outcome: { $ref: "#/components/schemas/TitleSearchOutcome" }
+              grab_id: { type: string }
+              release_title: { type: string }
+              message: { type: string, description: Why the grab failed. }
     ReleaseSearchInput:
       type: object
       required: [kind, profile_id]
@@ -11862,6 +12161,13 @@ components:
         tvdb_id: { type: integer }
         season: { type: integer }
         episode: { type: integer, description: Needs `season`. }
+        absolute_episode:
+          type: integer
+          minimum: 1
+          description: |
+            The show-wide episode number of an anime episode. A text search
+            (an indexer with no TV search, or no ids) sends it (`Title 05`) in
+            place of `S01E05`.
         runtime_minutes:
           type: number
           minimum: 1

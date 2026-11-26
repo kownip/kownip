@@ -364,8 +364,16 @@ pub async fn imported(db: &Db, file: &FileFacts, release_title: &str, grab_id: O
 }
 
 /// `upgraded`: an import added `file` while `old` was the item's file. The
-/// data holds the old file's quality, path and id.
-pub async fn upgraded(db: &Db, file: &FileFacts, old: &FileFacts, grab_id: Option<&str>) {
+/// data holds the old file's quality, path and id, and `old_deleted`:
+/// whether the import deleted the old file (it stays on a read-only library
+/// or when the delete fails).
+pub async fn upgraded(
+    db: &Db,
+    file: &FileFacts,
+    old: &FileFacts,
+    grab_id: Option<&str>,
+    old_deleted: bool,
+) {
     let mut entry = file_entry(
         file,
         event::UPGRADED,
@@ -374,6 +382,7 @@ pub async fn upgraded(db: &Db, file: &FileFacts, old: &FileFacts, grab_id: Optio
             "old_path": old.rel_path,
             "old_file_id": old.id,
             "path": file.rel_path,
+            "old_deleted": old_deleted,
         }),
     );
     entry.grab_id = grab_id.map(str::to_string);

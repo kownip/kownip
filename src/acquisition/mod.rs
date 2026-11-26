@@ -10,6 +10,8 @@
 //!   the [`blocklist`].
 //! - [`requests`]: someone asks for a title; search, grab and follow it
 //!   (routes in [`http`]).
+//! - [`titles`]: search a film or episode of the library and grab the best
+//!   release (title page searches and the `title-search` job).
 
 pub mod blocklist;
 pub mod grab;
@@ -20,6 +22,7 @@ pub mod poll;
 pub mod requests;
 pub mod search;
 pub mod streams;
+pub mod titles;
 
 #[cfg(test)]
 mod health_tests;

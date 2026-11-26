@@ -9,7 +9,7 @@ use crate::admin::acquisition::store::{Store as IndexerStore, StoredIndexer};
 use crate::admin::quality::store::{Error as QualityError, Store as QualityStore};
 use crate::indexer::{self, Caps, FetchError, IndexerRelease, Query};
 use crate::release::{
-    decide, rank, Blocked, Context, Decided, Decision, FormatSet, Propers, Protocol, Quality,
+    decide, rank, Blocked, Context, Decided, Decision, FormatSet, Held, Propers, Protocol, Quality,
     Release, SizeLimits, TermSet,
 };
 use crate::timestamp::{Duration, Timestamp, MINUTE};
@@ -37,6 +37,10 @@ pub struct SearchInput {
     /// Ask every indexer even when it has cached results for the query (the
     /// fresh answer is cached).
     pub refresh: bool,
+    /// The file the item has, when a grab must be an upgrade over it (the
+    /// upgrade rules of `src/release` refuse the rest). `None` for an item
+    /// with no file, and for an administrator's search.
+    pub held: Option<Held>,
 }
 
 /// One refusal, from the engine or from this module.
@@ -339,7 +343,7 @@ impl Searcher {
             limits: &limits,
             runtime_minutes: input.runtime_minutes,
             blocklist: &blocked,
-            held: None,
+            held: input.held,
             propers: Propers::default(),
             preferred_protocol: None,
             prefer_indexer_flags: false,

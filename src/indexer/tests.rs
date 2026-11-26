@@ -318,6 +318,7 @@ fn an_episode_search_sends_season_and_episode() {
         imdb_id: Some("tt0903747".into()),
         season: Some(1),
         episode: Some(2),
+        absolute: None,
     };
     let url = search_url(&feed(), &caps, &query, 0).unwrap();
     assert!(
@@ -337,9 +338,23 @@ fn an_episode_search_sends_season_and_episode() {
         imdb_id: None,
         season: Some(3),
         episode: None,
+        absolute: None,
     };
     let url = search_url(&feed(), &caps, &season, 0).unwrap();
     assert!(url.contains("t=tvsearch&q=The%20Show&season=3&"), "{url}");
+
+    // An anime episode's text search names the absolute number.
+    let anime = Query::Episode {
+        title: "The Show".into(),
+        tvdb_id: None,
+        tmdb_id: None,
+        imdb_id: None,
+        season: Some(1),
+        episode: Some(5),
+        absolute: Some(5),
+    };
+    let url = search_url(&feed(), &text_only, &anime, 0).unwrap();
+    assert!(url.contains("t=search&q=The%20Show%2005&"), "{url}");
 }
 
 #[test]
