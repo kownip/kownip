@@ -1205,16 +1205,16 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   }
   const ref = { kind: title.kind, id: info.id, title: info.title }
   const closeDialog = () => setDialog(null)
-  const more: MenuEntry[] = title.kind === 'movie'
-    ? [
-        { label: 'File info…', icon: <InfoIcon />, onSelect: () => setShowInfo(true) }, { label: 'Download', icon: <DownloadIcon />, onSelect: () => toast(mockMessage('Download')) },
-        // An administrator's searches for the film: Automatic Search runs the movie search job, as Search Movie does.
-        ...(admin ? withSeparator(searchEntries(onSearchMonitored, () => setManualMovie(true))) : []),
-      ]
+  const baseMore: MenuEntry[] = title.kind === 'movie'
+    ? [{ label: 'File info…', icon: <InfoIcon />, onSelect: () => setShowInfo(true) }, { label: 'Download', icon: <DownloadIcon />, onSelect: () => toast(mockMessage('Download')) }]
     : [{ label: 'Mark all watched', icon: <CheckIcon />, onSelect: () => toast(mockMessage('Mark all watched')) }, { label: 'Refresh metadata', icon: <RefreshIcon />, onSelect: () => toast(mockMessage('Refresh metadata')) }]
-  // The phone has no nine-dot button: an administrator finds its actions at the end of More.
-  const adminMenu = useTitleActionEntries({ kind: title.kind, onSearchMonitored, wanted, open: openAction })
-  const phoneMore = [...more, ...adminMenu.entries]
+  const [automaticMovie, manualMovieEntry] = searchEntries(onSearchMonitored, () => setManualMovie(true))
+  // An administrator's searches for the film: Automatic Search runs the movie search job, as Search Movie does.
+  const more: MenuEntry[] = title.kind === 'movie' && admin ? [...baseMore, 'separator', automaticMovie!, manualMovieEntry!] : baseMore
+  // The phone has no nine-dot button: an administrator finds its actions at the end of More. Search Movie there is the
+  // film's one automatic search (no Automatic Search too), with Manual Search after it.
+  const adminMenu = useTitleActionEntries({ kind: title.kind, onSearchMonitored, wanted, open: openAction, searchExtras: title.kind === 'movie' ? [manualMovieEntry!] : [] })
+  const phoneMore = [...baseMore, ...adminMenu.entries]
 
   const playFrom = (at: number) => {
     if (!itemId) return

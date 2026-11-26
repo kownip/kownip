@@ -22,8 +22,8 @@ vi.mock('./upNext', () => ({ findNext: vi.fn(async () => null) }))
 vi.mock('../title/playback', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../title/playback')>()),
   requestPlayback: vi.fn(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } })),
-  loadSubtitle: vi.fn(async () => null as never), // react-query rejects `undefined`
-  loadItemAudio: vi.fn(async () => null as never),
+  loadSubtitle: vi.fn(async () => null),
+  loadItemAudio: vi.fn(async () => null),
   saveProgress: vi.fn(async () => ({})),
 }))
 

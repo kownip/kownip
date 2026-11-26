@@ -77,14 +77,16 @@ function useTitleActionChoice({ kind, onAction, open, onSearchMonitored, wanted 
 }
 
 /** The same actions as the nine-dot button, as entries for the phone's More menu: after a divider, with a divider between
-    groups. For an administrator only: anyone else gets no entries. Render `dialogs` beside the menu. */
-export function useTitleActionEntries(props: Pick<TitleActionsProps, 'kind' | 'onAction' | 'open' | 'onSearchMonitored' | 'wanted'>): { entries: MenuEntry[]; dialogs: ReactNode } {
+    groups. For an administrator only: anyone else gets no entries. Render `dialogs` beside the menu. `searchExtras` go
+    in the search group, after Search Monitored or Search Movie (a film's Manual Search). */
+export function useTitleActionEntries({ searchExtras = [], ...props }: Pick<TitleActionsProps, 'kind' | 'onAction' | 'open' | 'onSearchMonitored' | 'wanted'> & { searchExtras?: MenuEntry[] }): { entries: MenuEntry[]; dialogs: ReactNode } {
   const admin = useIsAdmin()
   const { choose, dialogs } = useTitleActionChoice(props)
   if (!admin) return { entries: [], dialogs: null }
   const entries = titleActionGroups(props.kind).flatMap((group): MenuEntry[] => [
     'separator',
     ...group.map((entry) => ({ label: entry.label, icon: entry.icon, onSelect: () => choose(entry) })),
+    ...(group.some((entry) => entry.id === 'search') ? searchExtras : []),
   ])
   return { entries, dialogs }
 }
