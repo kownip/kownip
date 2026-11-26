@@ -20,7 +20,7 @@ use async_trait::async_trait;
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
-use super::grab::{GrabRequest, Grabber};
+use super::grab::Grabber;
 use super::import::{Libraries, Target, TargetEpisode};
 use super::poll::GrabEvents;
 use super::search::{SearchInput, Searcher};
@@ -808,6 +808,7 @@ impl Requests {
                     imdb_id: title.imdb_id.clone(),
                     season: Some(season),
                     episode: (r.episodes.len() == 1).then(|| r.episodes[0]),
+                    absolute: None,
                 },
                 Target::Episode {
                     library_id: r.library_id.clone(),
@@ -836,6 +837,7 @@ impl Requests {
             interactive: false,
             blocklist: Vec::new(),
             refresh: false,
+            held: None,
         };
         let outcome = self
             .searcher
@@ -845,29 +847,12 @@ impl Requests {
         if outcome.asked == 0 {
             return Err("no indexer is enabled for automatic search".into());
         }
-        // Try the accepted releases best first; a link that fails moves on.
-        let mut last = String::from("no release was accepted");
-        for found in outcome.found.iter().filter(|f| f.accepted()) {
-            let grab = GrabRequest {
-                indexer_id: Some(found.indexer_id.clone()),
-                title: found.item.title.clone(),
-                guid: found.item.guid.clone(),
-                protocol: found.protocol,
-                download_url: found.item.download_url.clone(),
-                magnet_url: found.item.magnet_url.clone(),
-                info_hash: found.item.info_hash.clone(),
-                size: found.item.size,
-                quality: Some(found.decision.quality.key().to_string()),
-                target: Some(serde_json::to_value(&target).expect("a target is JSON")),
-            };
-            // A release of a protocol with no client, or a link that fails:
-            // try the next one.
-            match self.grabber.grab(&grab).await {
-                Ok(record) => return Ok(record.id),
-                Err(e) => last = e.to_string(),
-            }
+        let target = serde_json::to_value(&target).expect("a target is JSON");
+        match super::titles::grab_best(&self.grabber, outcome.found.iter(), &target, false).await {
+            Ok(Some(record)) => Ok(record.id),
+            Ok(None) => Err("no release was accepted".into()),
+            Err((e, _)) => Err(e.to_string()),
         }
-        Err(last)
     }
 
     /// Searches every wanted request not searched for [`RESEARCH_AFTER`].

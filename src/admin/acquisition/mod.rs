@@ -29,6 +29,9 @@ mod queue;
 mod searches;
 pub mod store;
 
+pub(crate) use grabs::{grab_failure, grab_view, GrabView};
+pub(crate) use searches::release_search_response;
+
 use std::sync::Arc;
 
 use axum::extract::Request;

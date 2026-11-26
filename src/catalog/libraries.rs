@@ -680,6 +680,37 @@ pub(crate) fn can_delete_files(root: &str) -> bool {
         .is_ok()
 }
 
+/// What deleting one media file did.
+pub(crate) enum Removed {
+    /// It was deleted.
+    Deleted,
+    /// It was not there.
+    Missing,
+    /// It could not be deleted, and why.
+    Failed(String),
+}
+
+/// Deletes `rel` below `root`. A file (or folder) that is not there is
+/// `Missing`; a path that leaves the root is refused.
+pub(crate) fn remove_file(root: &str, rel: &str) -> Removed {
+    let real_root = match std::fs::canonicalize(root) {
+        Ok(path) => path,
+        Err(e) => return Removed::Failed(format!("the library folder cannot be read: {e}")),
+    };
+    let path = match media_path(&real_root, rel) {
+        Ok(path) => path,
+        Err(MediaPath::Gone) => return Removed::Missing,
+        Err(MediaPath::Outside) => {
+            return Removed::Failed("the file path leaves the library folder".into())
+        }
+    };
+    match std::fs::remove_file(Path::new(&path)) {
+        Ok(()) => Removed::Deleted,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Removed::Missing,
+        Err(e) => Removed::Failed(e.to_string()),
+    }
+}
+
 pub(crate) fn safe_root(root: &str) -> bool {
     let path = clean_path(Path::new(root));
     path.is_absolute() && path.parent().is_some()

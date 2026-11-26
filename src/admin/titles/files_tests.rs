@@ -1094,9 +1094,126 @@ async fn an_import_over_a_file_writes_imported_and_upgraded() {
             "old_path": "Film.2021.720p.HDTV-OLD.mkv",
             "old_file_id": old.id,
             "path": "Film (2021) WEBDL-1080p.mkv",
+            "old_deleted": true,
         })
     );
     assert_eq!(quality_source(&env.db, &new.id).await, "release");
+}
+
+/// Imports `new` over the film's file `old` (both under the library root)
+/// and answers the `upgraded` row and whether `old` is still live.
+async fn import_over(
+    env: &mut Env,
+    films: &Library,
+    movie: &Movie,
+    old: &VideoFile,
+    new: &str,
+) -> (Value, bool) {
+    put_import_mark(
+        env.db.db(),
+        &films.id,
+        new,
+        "Film.2021.1080p.WEB-DL-NEW",
+        Some("g1"),
+    )
+    .await
+    .unwrap();
+    env.file(films, OWNER_MOVIE, &movie.id, new, true).await;
+    let rows = env.history(TITLE_MOVIE, &movie.id).await;
+    let upgraded = rows
+        .iter()
+        .find(|r| r.event == history::event::UPGRADED)
+        .expect("an upgraded row");
+    let live = env
+        .db
+        .db()
+        .query("SELECT removed_at FROM video_files WHERE id = ?")
+        .bind(old.id.as_str())
+        .fetch_one(env.db.db())
+        .await
+        .unwrap()
+        .get::<Option<i64>>("removed_at")
+        .unwrap()
+        .is_none();
+    (upgraded.data.clone(), live)
+}
+
+#[tokio::test]
+async fn an_upgrade_import_deletes_the_replaced_file() {
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES).await;
+    let movie = env.movie(&films, "Film").await;
+    let old_rel = "Old/Film.2021.720p.HDTV-OLD.mkv";
+    let old = env
+        .file(&films, OWNER_MOVIE, &movie.id, old_rel, true)
+        .await;
+    let (data, live) = import_over(
+        &mut env,
+        &films,
+        &movie,
+        &old,
+        "Film (2021) WEBDL-1080p.mkv",
+    )
+    .await;
+    assert_eq!(data["old_deleted"], json!(true));
+    assert!(!live, "the old file is marked removed");
+    let root = std::path::Path::new(&films.root_path);
+    assert!(!root.join(old_rel).exists(), "the old file is gone");
+    assert!(root.join("Old").is_dir(), "the empty folder stays");
+    assert!(root.join("Film (2021) WEBDL-1080p.mkv").exists());
+}
+
+#[tokio::test]
+async fn an_upgrade_import_keeps_the_file_on_a_read_only_library() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES).await;
+    let movie = env.movie(&films, "Film").await;
+    let old_rel = "Film.2021.720p.HDTV-OLD.mkv";
+    let old = env
+        .file(&films, OWNER_MOVIE, &movie.id, old_rel, true)
+        .await;
+    let new_rel = "Film (2021) WEBDL-1080p.mkv";
+    // The new file is written before the root turns read-only, as an import
+    // through another path (a mount the server cannot write) would leave it.
+    let root = std::path::PathBuf::from(&films.root_path);
+    std::fs::write(root.join(new_rel), b"video").unwrap();
+    let mode = |m| std::fs::set_permissions(&root, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o555);
+    put_import_mark(
+        env.db.db(),
+        &films.id,
+        new_rel,
+        "Film.2021.1080p.WEB-DL-NEW",
+        Some("g1"),
+    )
+    .await
+    .unwrap();
+    env.file(&films, OWNER_MOVIE, &movie.id, new_rel, false)
+        .await;
+    mode(0o755);
+    let rows = env.history(TITLE_MOVIE, &movie.id).await;
+    let upgraded = rows
+        .iter()
+        .find(|r| r.event == history::event::UPGRADED)
+        .expect("an upgraded row");
+    assert_eq!(upgraded.data["old_deleted"], json!(false));
+    assert!(
+        rows.iter().any(|r| r.event == history::event::IMPORTED),
+        "the import still happens"
+    );
+    assert!(root.join(old_rel).exists(), "the old file stays");
+    let removed: Option<i64> = env
+        .db
+        .db()
+        .query("SELECT removed_at FROM video_files WHERE id = ?")
+        .bind(old.id.as_str())
+        .fetch_one(env.db.db())
+        .await
+        .unwrap()
+        .get("removed_at")
+        .unwrap();
+    assert_eq!(removed, None, "the old file stays live");
 }
 
 #[tokio::test]

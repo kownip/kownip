@@ -148,6 +148,7 @@ codes! {
     LibraryBusy = "library_busy", CONFLICT, "A scan or metadata refresh holds the library.";
     LibraryExists = "library_exists", CONFLICT, "Another library uses this root path.";
     NoDownloadClient = "no_download_client", CONFLICT, "No enabled download client takes the release's protocol.";
+    NoProfile = "no_profile", CONFLICT, "No quality profile exists to judge releases.";
     NoPlayableFile = "no_playable_file", CONFLICT, "The item has no file to play.";
     NotFailed = "not_failed", CONFLICT, "The task is not failed.";
     NotInLibrary = "not_in_library", CONFLICT, "No library holds the title.";

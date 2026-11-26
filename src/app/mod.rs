@@ -661,6 +661,16 @@ impl App {
                 fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
             );
         }
+        if let Err(e) = crate::acquisition::titles::register(
+            &scheduler,
+            &Arc::new(crate::acquisition::titles::TitleSearch::from_db(
+                database.clone(),
+            )),
+        ) {
+            return Err(
+                fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+            );
+        }
 
         // 21. start the scheduler.
         let scheduler_token = CancellationToken::new();

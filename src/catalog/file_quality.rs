@@ -5,7 +5,8 @@
 //!   (library, path, release name, grab) for each file it writes; when the
 //!   scan adds the file it takes the values from the mark, deletes it and
 //!   writes the `imported` history row (and `upgraded` when the item already
-//!   had a live file).
+//!   had a live file). An upgrade deletes the file it replaced (not on a
+//!   read-only library, and never the same path); see `delete_replaced`.
 //! - `name`: the file name, parsed as a release name (the parent folder's
 //!   name when the file name gives no quality). Refreshed whenever the scan
 //!   saves the file or a rename moves it.
@@ -201,12 +202,12 @@ impl Store {
         let grab_id: Option<String> = mark.get("grab_id")?;
         // The item's other live files, before this one takes over.
         let before = history::file_facts(&self.db, file_id).await?;
-        let mut others: Vec<FileFacts> = Vec::new();
+        let mut others: Vec<(FileFacts, String)> = Vec::new();
         if let Some(file) = &before {
             let rows = self
                 .db
                 .query(
-                    "SELECT o.id FROM video_files o JOIN video_files f ON f.id = ? \
+                    "SELECT o.id, o.library_id FROM video_files o JOIN video_files f ON f.id = ? \
                      WHERE o.owner_kind = f.owner_kind AND o.owner_id = f.owner_id \
                      AND o.removed_at IS NULL AND o.id <> f.id ORDER BY o.added_at, o.id",
                 )
@@ -215,8 +216,9 @@ impl Store {
                 .await?;
             for row in rows {
                 let id: String = row.get("id")?;
+                let library: String = row.get("library_id")?;
                 if let Some(other) = history::file_facts(&self.db, &id).await? {
-                    others.push(other);
+                    others.push((other, library));
                 }
             }
         }
@@ -242,11 +244,49 @@ impl Store {
             .await?;
         if let Some(file) = history::file_facts(&self.db, file_id).await? {
             history::imported(&self.db, &file, &release_title, grab_id.as_deref()).await;
-            for old in &others {
-                history::upgraded(&self.db, &file, old, grab_id.as_deref()).await;
+            for (old, old_library) in &others {
+                // The new file replaces the old one: delete it, unless it is
+                // the same path (an import over the old file).
+                let same = old_library == library_id && old.rel_path == rel_path;
+                let deleted = !same && self.delete_replaced(old_library, old).await;
+                history::upgraded(&self.db, &file, old, grab_id.as_deref(), deleted).await;
             }
         }
         Ok(())
+    }
+
+    /// Deletes `old`, a live file of `library_id` an upgrade replaced, and
+    /// marks it removed (also when it is already gone from disk). A
+    /// read-only library or a delete that fails keeps the file and logs a
+    /// warning; the import goes on either way. Empty folders stay.
+    async fn delete_replaced(&self, library_id: &str, old: &FileFacts) -> bool {
+        let root = match self.get_library(library_id).await {
+            Ok(library) => library.root_path,
+            Err(e) => {
+                tracing::warn!(file = %old.id, error = %e, "catalog: cannot delete the replaced file: no library");
+                return false;
+            }
+        };
+        if !libraries::can_delete_files(&root) {
+            tracing::warn!(file = %old.id, path = %old.rel_path, "catalog: the library is read-only; the replaced file stays");
+            return false;
+        }
+        let rel = old.rel_path.clone();
+        let removed = tokio::task::spawn_blocking(move || libraries::remove_file(&root, &rel))
+            .await
+            .unwrap_or_else(|e| libraries::Removed::Failed(e.to_string()));
+        match removed {
+            libraries::Removed::Deleted | libraries::Removed::Missing => {
+                if let Err(e) = self.mark_file_removed(&old.id, Timestamp::now()).await {
+                    tracing::warn!(file = %old.id, error = %e, "catalog: cannot mark the replaced file removed");
+                }
+                true
+            }
+            libraries::Removed::Failed(reason) => {
+                tracing::warn!(file = %old.id, path = %old.rel_path, error = %reason, "catalog: cannot delete the replaced file; it stays");
+                false
+            }
+        }
     }
 
     /// Fills the quality fields of the live files of `library_id` that have

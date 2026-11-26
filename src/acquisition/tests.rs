@@ -144,6 +144,7 @@ fn movie_input() -> SearchInput {
         anime: false,
         interactive: true,
         refresh: false,
+        held: None,
         blocklist: vec![Blocked {
             title: "The.Movie.2021.1080p.WEB-DL.H.264-BAD".into(),
             info_hash: None,
