@@ -2850,6 +2850,94 @@ async fn scan_refreshes_name_quality_but_keeps_release_and_manual() {
     );
 }
 
+/// The `imported` history rows of the file at `rel`, oldest first, as
+/// `(source_title, grab_id)`.
+async fn imported_rows(f: &Fixture, rel: &str) -> Vec<(Option<String>, Option<String>)> {
+    let id = f.file(rel).await.id;
+    f.db.query(
+        "SELECT source_title, grab_id FROM title_history WHERE event = 'imported' \
+         AND data LIKE ? ORDER BY created_at, id",
+    )
+    .bind(format!("%\"file_id\":\"{id}\"%"))
+    .fetch_all(f.db.db())
+    .await
+    .expect("history")
+    .iter()
+    .map(|r| (r.get("source_title").unwrap(), r.get("grab_id").unwrap()))
+    .collect()
+}
+
+/// A second import of the same file (the same stream marker or bytes at
+/// the same path) leaves the file unchanged on disk, so the scan does not
+/// save it; the end of the scan still takes the import mark, writes the
+/// `imported` row and keeps the release name on the file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reimport_of_an_unchanged_file_writes_the_imported_row() {
+    let f = Fixture::movies().await;
+    let rel = "Arrival (2016)/Arrival (2016) WEBDL-2160p.mkv";
+    let release = "Arrival.2016.2160p.WEB-DL.DDP5.1-REL";
+    let mark = |grab: &'static str| {
+        let db = f.db.db().clone();
+        let lib = f.lib.id.clone();
+        async move {
+            crate::catalog::file_quality::put_import_mark(&db, &lib, rel, release, Some(grab))
+                .await
+                .expect("mark");
+        }
+    };
+    mark("g1").await;
+    f.write(rel, "bb");
+    let (result, _) = f.scan().await;
+    assert_eq!(result.added, 1, "first scan");
+    assert_eq!(
+        imported_rows(&f, rel).await,
+        vec![(Some(release.to_string()), Some("g1".to_string()))]
+    );
+
+    // The same file is imported again: nothing changes on disk.
+    mark("g2").await;
+    let (result, _) = f.scan().await;
+    assert_eq!(result.unchanged, 1, "second scan");
+    assert_eq!(
+        imported_rows(&f, rel).await,
+        vec![
+            (Some(release.to_string()), Some("g1".to_string())),
+            (Some(release.to_string()), Some("g2".to_string())),
+        ]
+    );
+    let left: i64 =
+        f.db.query("SELECT COUNT(*) AS n FROM import_marks")
+            .fetch_one(f.db.db())
+            .await
+            .expect("marks")
+            .get("n")
+            .expect("n");
+    assert_eq!(left, 0, "the mark is taken");
+    let row = f
+        .db
+        .query("SELECT release_title, quality, quality_source FROM video_files WHERE rel_path = ?")
+        .bind(rel)
+        .fetch_one(f.db.db())
+        .await
+        .expect("file");
+    assert_eq!(
+        (
+            row.get::<Option<String>>("release_title").unwrap(),
+            row.get::<Option<String>>("quality").unwrap(),
+            row.get::<Option<String>>("quality_source").unwrap(),
+        ),
+        (
+            Some(release.to_string()),
+            Some("webdl-2160p".to_string()),
+            Some("release".to_string())
+        )
+    );
+    // A later scan with no new import writes nothing more.
+    f.scan().await;
+    assert_eq!(imported_rows(&f, rel).await.len(), 2);
+    f.stop().await;
+}
+
 // --- scan exclusions (title delete) ---------------------------------------
 
 async fn remove(f: &Fixture, kind: catalog::title_remove::TitleKind, id: &str, exclude: bool) {

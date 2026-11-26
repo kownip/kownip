@@ -5,7 +5,12 @@
 //!   (library, path, release name, grab) for each file it writes; when the
 //!   scan adds the file it takes the values from the mark, deletes it and
 //!   writes the `imported` history row (and `upgraded` when the item already
-//!   had a live file). An upgrade deletes the file it replaced (not on a
+//!   had a live file). The release name stays on the file
+//!   (`video_files.release_title`): the upgrade rules score the held file by
+//!   it, as a renamed file or a stream marker lost the group and tags. A
+//!   mark for a file the scan finds unchanged (a re-import of the same file
+//!   or marker) is taken at the end of the scan ([`Store::fill_file_quality`]),
+//!   so every import writes its `imported` row. An upgrade deletes the file it replaced (not on a
 //!   read-only library, and never the same path); see `delete_replaced`.
 //! - `name`: the file name, parsed as a release name (the parent folder's
 //!   name when the file name gives no quality). Refreshed whenever the scan
@@ -236,6 +241,13 @@ impl Store {
             .bind(source::MANUAL)
             .execute(&self.db)
             .await?;
+        // Kept also under manual values: it names what the file is.
+        self.db
+            .query("UPDATE video_files SET release_title = ? WHERE id = ?")
+            .bind(release_title.clone())
+            .bind(file_id)
+            .execute(&self.db)
+            .await?;
         self.db
             .query("DELETE FROM import_marks WHERE library_id = ? AND rel_path = ?")
             .bind(library_id)
@@ -290,8 +302,10 @@ impl Store {
     }
 
     /// Fills the quality fields of the live files of `library_id` that have
-    /// none (files from before quality was kept, or whose fill failed), and
-    /// drops stale import marks. Logs and goes on when it fails.
+    /// none (files from before quality was kept, or whose fill failed) or
+    /// that have an import mark (a file the scan found unchanged, so it did
+    /// not save it: an import of the same file again), and drops stale
+    /// import marks. Logs and goes on when it fails.
     pub async fn fill_file_quality(&self, library_id: &str) {
         let cutoff = self.now() - MARK_TTL_MS;
         if let Err(e) = self
@@ -307,8 +321,10 @@ impl Store {
         let rows = match self
             .db
             .query(
-                "SELECT id, rel_path FROM video_files \
-                 WHERE library_id = ? AND removed_at IS NULL AND quality_source IS NULL ORDER BY id",
+                "SELECT f.id, f.rel_path FROM video_files f \
+                 WHERE f.library_id = ? AND f.removed_at IS NULL AND (f.quality_source IS NULL \
+                 OR EXISTS (SELECT 1 FROM import_marks m \
+                 WHERE m.library_id = f.library_id AND m.rel_path = f.rel_path)) ORDER BY f.id",
             )
             .bind(library_id)
             .fetch_all(&self.db)

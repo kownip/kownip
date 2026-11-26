@@ -118,6 +118,7 @@ fn indexer(name: &str, url: &str, rss: bool) -> IndexerSettings {
 
 struct Env {
     catalog: Arc<crate::catalog::Store>,
+    search: Arc<TitleSearch>,
     wanted: Arc<Wanted>,
     acq: AcqStore,
     feed: Feed,
@@ -198,6 +199,7 @@ async fn env() -> Env {
     wanted::register(&scheduler, &wanted).unwrap();
     Env {
         catalog,
+        search,
         wanted,
         acq,
         feed,
@@ -374,6 +376,28 @@ impl Env {
             .save_video_file(&mut file, &mut [])
             .await
             .unwrap();
+    }
+
+    /// A file an import wrote at `rel` from the release `release`: the
+    /// import mark, then the scan's save (which takes the mark).
+    async fn imported_file(
+        &self,
+        library: &Library,
+        owner_kind: &str,
+        owner_id: &str,
+        rel: &str,
+        release: &str,
+    ) {
+        crate::catalog::file_quality::put_import_mark(
+            self.db.db(),
+            &library.id,
+            rel,
+            release,
+            None,
+        )
+        .await
+        .unwrap();
+        self.file(library, owner_kind, owner_id, rel).await;
     }
 
     async fn searched_at(&self, table: &str, id: &str) -> Option<i64> {
@@ -1090,4 +1114,164 @@ async fn a_job_already_active_is_not_started_again() {
         .await
         .unwrap();
     assert!(second.is_none());
+}
+
+// --- a held file (D19) ------------------------------------------------------
+
+/// The group `GRP` scores 100; profile `fm` (720p and 1080p WEB-DL, cutoff
+/// 1080p, upgrades on) stops at a format score of `format_cutoff`.
+async fn group_scored_profile(env: &Env, id: &str, format_cutoff: i32) {
+    let quality = QualityStore::new(env.db.db().clone());
+    if quality.list_formats().await.unwrap().is_empty() {
+        let format: crate::release::CustomFormat = serde_json::from_value(json!({
+            "name": "Good group",
+            "conditions": [{"type": "group", "pattern": "GRP"}],
+        }))
+        .unwrap();
+        quality
+            .create_format("grp", &format, Timestamp::now())
+            .await
+            .unwrap();
+    }
+    let profile: Profile = serde_json::from_value(json!({
+        "name": format!("Formats {id}"),
+        "items": [
+            {"qualities": ["webdl-720p"], "allowed": true},
+            {"qualities": ["webdl-1080p"], "allowed": true},
+        ],
+        "cutoff": 1,
+        "upgrade_allowed": true,
+        "formats": {"min": 0, "cutoff": format_cutoff, "min_upgrade": 1},
+        "scores": [{"format": "grp", "score": 100}],
+    }))
+    .unwrap();
+    quality
+        .create_profile(id, &profile, Timestamp::now())
+        .await
+        .unwrap();
+}
+
+const SAME: &str = "The.Movie.2021.1080p.WEB-DL.H.264-GRP";
+
+/// The manual search of film `id`: every release is refused, the one the
+/// file came from as not an upgrade.
+async fn assert_manual_search_refuses_all(env: &Env, id: &str) {
+    use crate::release::{Reason, RejectionCode};
+    let input = env.search.movie_input(id).await.unwrap();
+    assert!(input.held.is_some(), "the held file reaches the search");
+    let outcome = env.search.searcher().search(&input).await.unwrap();
+    assert!(!outcome.found.is_empty());
+    for found in &outcome.found {
+        assert!(
+            !found.decision.accepted(),
+            "{} was accepted",
+            found.item.title
+        );
+    }
+    let same = outcome
+        .found
+        .iter()
+        .find(|f| f.item.title == SAME)
+        .expect("the same release is listed");
+    assert_eq!(same.decision.upgrade, Some(Reason::FormatScoreNotHigher));
+    assert!(same
+        .decision
+        .rejections
+        .iter()
+        .any(|r| r.code == RejectionCode::Upgrade(Reason::FormatScoreNotHigher)));
+}
+
+/// A film whose file (a stream marker or a renamed video file) meets the
+/// quality and format cutoffs is wanted by no job, its title search grabs
+/// nothing, and a manual search refuses every release. The file name lost
+/// the group, so the release the file came from must give its score.
+#[tokio::test]
+async fn a_held_file_at_the_cutoff_is_not_wanted_and_grabs_nothing() {
+    for rel in [
+        "The Movie (2021)/The Movie (2021) WEBDL-1080p.kownip-stream",
+        "The Movie (2021)/The Movie (2021) WEBDL-1080p.mkv",
+    ] {
+        let mut env = env().await;
+        group_scored_profile(&env, "fm", 100).await;
+        let films = env.library(KIND_MOVIES, "fm").await;
+        let movie = env.movie(&films).await;
+        env.imported_file(&films, OWNER_MOVIE, &movie.id, rel, SAME)
+            .await;
+        env.list(&[SAME, "The.Movie.2021.1080p.WEB-DL.H.264-OTHER"]);
+
+        assert_eq!(env.missing().await.wanted, 0, "{rel}");
+        assert_eq!(env.cutoff().await.wanted, 0, "{rel}");
+        assert_eq!(env.rss().await.grabbed, 0, "{rel}");
+        assert_eq!(env.grabs_sent(), 0, "{rel}");
+
+        let result = env
+            .search
+            .search_title(super::titles::TitleKind::Movie, &movie.id, &quiet)
+            .await
+            .unwrap();
+        assert_eq!(result.wanted, 1, "a film is searched by hand: {rel}");
+        assert_eq!(result.grabbed, 0, "{rel}");
+        assert_eq!(result.nothing_found, 1, "{rel}");
+        assert_eq!(env.grabs_sent(), 0, "{rel}");
+
+        assert_manual_search_refuses_all(&env, &movie.id).await;
+    }
+}
+
+/// The live case: the format cutoff is out of reach, so the file is below
+/// the cutoff and the cutoff job searches it, but the release the file came
+/// from is never an upgrade over it.
+#[tokio::test]
+async fn the_release_a_held_file_came_from_is_never_an_upgrade() {
+    let mut env = env().await;
+    group_scored_profile(&env, "fx", 10_000).await;
+    let films = env.library(KIND_MOVIES, "fx").await;
+    let movie = env.movie(&films).await;
+    env.imported_file(
+        &films,
+        OWNER_MOVIE,
+        &movie.id,
+        "The Movie (2021)/The Movie (2021) WEBDL-1080p.kownip-stream",
+        SAME,
+    )
+    .await;
+    env.list(&[SAME]);
+    assert_eq!(env.missing().await.wanted, 0);
+    let result = env.cutoff().await;
+    assert_eq!(result.wanted, 1);
+    assert_eq!(result.grabbed, 0);
+    assert_eq!(result.nothing_found, 1);
+    let result = env
+        .search
+        .search_title(super::titles::TitleKind::Movie, &movie.id, &quiet)
+        .await
+        .unwrap();
+    assert_eq!(result.grabbed, 0);
+    assert_eq!(env.grabs_sent(), 0);
+    assert_manual_search_refuses_all(&env, &movie.id).await;
+}
+
+/// A stream marker below the cutoff, upgrades on: only the cutoff job
+/// searches it, and it grabs the better quality.
+#[tokio::test]
+async fn a_held_file_below_the_cutoff_is_searched_only_by_the_cutoff_job() {
+    let mut env = env().await;
+    group_scored_profile(&env, "fm", 100).await;
+    let films = env.library(KIND_MOVIES, "fm").await;
+    let movie = env.movie(&films).await;
+    env.imported_file(
+        &films,
+        OWNER_MOVIE,
+        &movie.id,
+        "The Movie (2021)/The Movie (2021) WEBDL-720p.kownip-stream",
+        "The.Movie.2021.720p.WEB-DL.H.264-GRP",
+    )
+    .await;
+    env.list(&[SAME]);
+    assert_eq!(env.missing().await.wanted, 0);
+    assert!(env.searches().is_empty());
+    let result = env.cutoff().await;
+    assert_eq!(result.wanted, 1);
+    assert_eq!(result.grabbed, 1);
+    assert_eq!(env.grabs_sent(), 1);
 }
