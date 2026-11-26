@@ -21,6 +21,11 @@ fn mkv(len: usize) -> Vec<u8> {
 
 /// An NZB for one posted file, segment sizes padded like yEnc overhead.
 fn nzb(name: &str, articles: &[Article], len: usize) -> Vec<u8> {
+    nzb_sized(name, articles, len, ARTICLE)
+}
+
+/// [`nzb`] for articles of `article` bytes.
+fn nzb_sized(name: &str, articles: &[Article], len: usize, article: usize) -> Vec<u8> {
     let mut xml = String::from("<?xml version=\"1.0\"?>\n<nzb>\n");
     write!(
         xml,
@@ -28,7 +33,7 @@ fn nzb(name: &str, articles: &[Article], len: usize) -> Vec<u8> {
     )
     .unwrap();
     for (i, a) in articles.iter().enumerate() {
-        let payload = ARTICLE.min(len - i * ARTICLE);
+        let payload = article.min(len - i * article);
         let bytes = payload + payload / 50 + 1;
         write!(
             xml,
@@ -109,7 +114,7 @@ async fn a_post_is_downloaded_or_read_on_demand() {
     let files = engine.files(&id).unwrap();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].1, data.len() as u64);
-    let mut reader = engine.open_blob(&files[0].2).unwrap();
+    let mut reader = engine.open_blob(&files[0].2, &files[0].0).unwrap();
     reader.seek(std::io::SeekFrom::Start(40_000)).await.unwrap();
     let mut buf = vec![0u8; 30_000];
     reader.read_exact(&mut buf).await.unwrap();
@@ -161,7 +166,7 @@ async fn jobs_survive_a_restart() {
         .expect("the job is back");
     assert_eq!(item.status, ItemStatus::Completed);
     let files = second.files(&id).unwrap();
-    let mut reader = second.open_blob(&files[0].2).unwrap();
+    let mut reader = second.open_blob(&files[0].2, &files[0].0).unwrap();
     let mut buf = vec![0u8; 1000];
     reader.read_exact(&mut buf).await.unwrap();
     assert_eq!(buf, data[..1000]);
@@ -220,4 +225,47 @@ fn server_of_uses_the_set_connections() {
     assert_eq!(Server::of(&c).connections, DEFAULT_CONNECTIONS);
     c.connections = Some(30);
     assert_eq!(Server::of(&c).connections, 30);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_playback_read_keeps_the_window_in_flight() {
+    // 8 MiB in 256 KiB articles.
+    let article = 256 << 10;
+    let data = mkv(8 << 20);
+    let articles = post("w", "movie.mkv", &data, article);
+    let xml = nzb_sized("movie.mkv", &articles, data.len(), article);
+
+    // Import on one provider; read the kept layout through another that
+    // answers each BODY after 20 ms and counts its connections.
+    let import = LoopbackServer::start(articles.clone()).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let first = UsenetEngine::start(&server(import.addr().port()), folder.path().to_path_buf())
+        .await
+        .unwrap();
+    let id = first.add(&xml, "Window", "kownip", true).unwrap();
+    assert_eq!(wait_done(&first, &id).await.status, ItemStatus::Completed);
+    let files = first.files(&id).unwrap();
+
+    let impairment = infinidysk_testkit::Impairment {
+        response_delay: Duration::from_millis(20),
+        ..Default::default()
+    };
+    let nntp = LoopbackServer::start_impaired(articles, impairment)
+        .await
+        .unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let reading = Server {
+        connections: 16,
+        ..server(nntp.addr().port())
+    };
+    let engine = UsenetEngine::start(&reading, other.path().to_path_buf())
+        .await
+        .unwrap();
+    let mut reader = engine.open_blob(&files[0].2, &files[0].0).unwrap();
+    let mut got = Vec::new();
+    reader.read_to_end(&mut got).await.unwrap();
+    assert!(got == data, "the bytes read back as posted");
+    // The analysis reader held exactly 2 articles in flight, so 2 sockets.
+    let peak = nntp.peak_connections();
+    assert!(peak > 2, "{peak} connections at most");
 }

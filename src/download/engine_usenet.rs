@@ -550,6 +550,8 @@ impl UsenetEngine {
             if let Some(parent) = target.parent() {
                 tokio::fs::create_dir_all(parent).await.map_err(err)?;
             }
+            // The strict reader: a missing article fails the job instead of
+            // writing filler into the file.
             let mut reader = self.vfs.open_meta(meta).map_err(err)?;
             let tmp = target.with_extension("kownip-partial");
             let mut out = tokio::fs::File::create(&tmp).await.map_err(err)?;
@@ -628,14 +630,16 @@ impl UsenetEngine {
             .collect()
     }
 
-    /// A seekable reader over a file whose layout is `blob` (from
-    /// [`UsenetEngine::files`]).
-    pub fn open_blob(&self, blob: &str) -> Result<Pin<Box<dyn Stream>>, Error> {
+    /// A seekable playback reader over the file `name` whose layout is
+    /// `blob` (from [`UsenetEngine::files`]): stream priority, [`READ_AHEAD`]
+    /// in flight within the shared budget, prewarm and hedging. `name`
+    /// picks the filler for a missing article (TS null packets for `.ts`).
+    pub fn open_blob(&self, blob: &str, name: &str) -> Result<Pin<Box<dyn Stream>>, Error> {
         let raw = base64::engine::general_purpose::STANDARD
             .decode(blob)
             .map_err(err)?;
         let meta = infinidysk_core::blob::decode_meta(&raw).map_err(err)?;
-        let reader = self.vfs.open_meta(&meta).map_err(err)?;
+        let reader = self.vfs.open_meta_stream(&meta, name).map_err(err)?;
         Ok(Box::pin(reader))
     }
 

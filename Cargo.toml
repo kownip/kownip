@@ -91,6 +91,19 @@ openidconnect = { version = "4", default-features = false }
 # Lets tests/, benches/ and examples/ use src/mock/ without a feature flag.
 moss = { path = ".", features = ["mock"] }
 
+# Our InfiniDysk fork (branch `kownip` of ../infinidysk), on top of the pinned rev
+# above: it adds `Vfs::open_meta_stream`. Offer it upstream, then drop this.
+[patch."https://github.com/infinidysk/infinidysk"]
+infinidysk-archive = { path = "../infinidysk/crates/archive" }
+infinidysk-core = { path = "../infinidysk/crates/core" }
+infinidysk-db = { path = "../infinidysk/crates/db" }
+infinidysk-nntp = { path = "../infinidysk/crates/nntp" }
+infinidysk-queue = { path = "../infinidysk/crates/queue" }
+infinidysk-stream = { path = "../infinidysk/crates/stream" }
+infinidysk-testkit = { path = "../infinidysk/crates/testkit" }
+infinidysk-vfs = { path = "../infinidysk/crates/vfs" }
+infinidysk-yenc = { path = "../infinidysk/crates/yenc" }
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

@@ -321,11 +321,14 @@ impl Options {
 type FilterHandle = reload::Handle<Targets, Registry>;
 
 /// The level filter of the stored log: `moss=<level>,warn`, plus request
-/// spans at every level.
+/// spans at every level. The Usenet engine's `infinidysk_*` targets are named
+/// so their warnings (provider errors, slow segments) stay in `moss.log`
+/// whatever the default becomes.
 pub fn store_targets(level: Level) -> Targets {
     Targets::new()
         .with_default(LevelFilter::WARN)
         .with_target("moss", LevelFilter::from_level(level.tracing()))
+        .with_target("infinidysk", LevelFilter::WARN)
         .with_target(REQUEST_TARGET, LevelFilter::TRACE)
 }
 

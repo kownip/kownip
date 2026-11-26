@@ -107,7 +107,12 @@ impl Opener for EngineOpener {
                             .await
                             .map_err(|e| e.to_string())
                     }
-                    Marker::Usenet { server, layout, .. } => {
+                    Marker::Usenet {
+                        server,
+                        layout,
+                        name,
+                        ..
+                    } => {
                         let engine = match engine_usenet::running(&server).await {
                             Some(e) => e,
                             None => {
@@ -136,7 +141,7 @@ impl Opener for EngineOpener {
                                 .map_err(|e| e.to_string())?
                             }
                         };
-                        engine.open_blob(&layout).map_err(|e| e.to_string())
+                        engine.open_blob(&layout, &name).map_err(|e| e.to_string())
                     }
                 }
             }
