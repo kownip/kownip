@@ -358,6 +358,8 @@ people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
   route changes. A page needs no boundary of its own.
 - A failed action shows `useErrorToast()(err, "Couldn't save …")`: a toast with a "Details" button. The toast
   stays while the pointer or focus is on it.
+- Work that is still running (a search job) shows `toast(text, { sticky: true })`: the toast stays until the next
+  toast replaces it, so the result toast must always follow.
 - Details opens `ErrorDialog`: code, status, request id (click to copy), time, "View report" (a preview with
   Copy and Download; an admin's report adds the server log for the request) and "Send to admin" ("Save as
   issue" for an admin). Send is off when the error has no request id.

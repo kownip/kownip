@@ -33,6 +33,8 @@ interface TitleActionsProps {
   onAction?: (action: TitleAction) => void
   /** Called when the person confirms the search (Search Monitored, or Search Movie for a film). */
   onSearchMonitored?: () => void
+  /** A series: how many episodes Search Monitored would look for, shown in its confirm. Leave unset while unknown. */
+  wanted?: number
 }
 
 const useIsAdmin = () => {
@@ -42,7 +44,7 @@ const useIsAdmin = () => {
 
 /** What a chosen action does: Search asks first, an action with no handler opens a placeholder dialog. `dialogs` must be
     rendered outside any element whose events should not see the dialog's (React events from a portal bubble up). */
-function useTitleActionChoice({ kind, onAction, onSearchMonitored }: Pick<TitleActionsProps, 'kind' | 'onAction' | 'onSearchMonitored'>) {
+function useTitleActionChoice({ kind, onAction, onSearchMonitored, wanted }: Pick<TitleActionsProps, 'kind' | 'onAction' | 'onSearchMonitored' | 'wanted'>) {
   const [stub, setStub] = useState<string>()
   const [askSearch, setAskSearch] = useState(false)
   const choose = (entry: Entry) => {
@@ -60,7 +62,10 @@ function useTitleActionChoice({ kind, onAction, onSearchMonitored }: Pick<TitleA
       {askSearch && (
         <ConfirmDialog layer="page" title={kind === 'series' ? 'Search Monitored' : 'Search Movie'} confirmLabel="Search"
           onConfirm={() => { setAskSearch(false); onSearchMonitored?.() }} onCancel={() => setAskSearch(false)}>
-          {kind === 'series' ? 'Search for all the episodes that are monitored?' : 'Search for this movie?'}
+          {kind === 'series' ? <>
+            <p>Search for all the episodes that are monitored?</p>
+            {wanted !== undefined && <p className="ta-count">{wanted === 1 ? '1 episode is wanted.' : `${wanted} episodes are wanted.`}</p>}
+          </> : 'Search for this movie?'}
         </ConfirmDialog>
       )}
     </>
@@ -70,7 +75,7 @@ function useTitleActionChoice({ kind, onAction, onSearchMonitored }: Pick<TitleA
 
 /** The same actions as the nine-dot button, as entries for the phone's More menu: after a divider, with a divider between
     groups. For an administrator only: anyone else gets no entries. Render `dialogs` beside the menu. */
-export function useTitleActionEntries(props: Pick<TitleActionsProps, 'kind' | 'onAction' | 'onSearchMonitored'>): { entries: MenuEntry[]; dialogs: ReactNode } {
+export function useTitleActionEntries(props: Pick<TitleActionsProps, 'kind' | 'onAction' | 'onSearchMonitored' | 'wanted'>): { entries: MenuEntry[]; dialogs: ReactNode } {
   const admin = useIsAdmin()
   const { choose, dialogs } = useTitleActionChoice(props)
   if (!admin) return { entries: [], dialogs: null }
@@ -87,10 +92,10 @@ export function TitleActions(props: TitleActionsProps) {
   return <TitleActionsMenu {...props} />
 }
 
-function TitleActionsMenu({ kind, mode, onAction, onSearchMonitored }: TitleActionsProps) {
+function TitleActionsMenu({ kind, mode, onAction, onSearchMonitored, wanted }: TitleActionsProps) {
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
-  const { choose: run, dialogs } = useTitleActionChoice({ kind, onAction, onSearchMonitored })
+  const { choose: run, dialogs } = useTitleActionChoice({ kind, onAction, onSearchMonitored, wanted })
   const wrap = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const items = useRef<Array<HTMLButtonElement | null>>([])

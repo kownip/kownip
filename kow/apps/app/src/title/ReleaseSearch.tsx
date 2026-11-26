@@ -1,0 +1,288 @@
+// Manual Search: the releases the indexers have for one episode or a film, as moss judged them, to grab one by hand.
+// A native table with sortable column headers (the admin DataTable lives in the admin chunk, which this page may not
+// load); each refused release explains itself in a popover, and grabbing one asks first.
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { CheckIcon, ConfirmDialog, Drawer, ErrorIcon, RefreshIcon, Segmented, useErrorToast, useToast } from '@kow/shared'
+import { sendGrab, type FoundRelease, type GrabTarget, type ReleaseSearchResult } from './searches'
+import './ReleaseSearch.css'
+
+type SortKey = 'verdict' | 'source' | 'title' | 'quality' | 'languages' | 'score' | 'size' | 'age' | 'peers'
+type Sort = { key: SortKey; dir: 'ascending' | 'descending' }
+type Filter = 'all' | 'accepted'
+
+const COLUMNS: Array<{ key: SortKey; label: string; numeric?: boolean }> = [
+  { key: 'verdict', label: 'Verdict' },
+  { key: 'source', label: 'Source' },
+  { key: 'title', label: 'Release' },
+  { key: 'quality', label: 'Quality' },
+  { key: 'languages', label: 'Languages' },
+  { key: 'score', label: 'Score', numeric: true },
+  { key: 'size', label: 'Size', numeric: true },
+  { key: 'age', label: 'Age', numeric: true },
+  { key: 'peers', label: 'Peers', numeric: true },
+]
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+/** A score with its sign: +10, -5, 0. */
+const signed = new Intl.NumberFormat(undefined, { signDisplay: 'exceptZero' })
+const languageList = (r: FoundRelease) => r.languages.join(', ')
+const protocolName = (p: FoundRelease['protocol']) => (p === 'torrent' ? 'Torrent' : 'Usenet')
+
+/** The release's age in minutes: moss gives it for usenet, and a publish date for both. */
+export function ageMinutes(r: FoundRelease, now = Date.now()): number | null {
+  if (r.age_minutes != null) return r.age_minutes
+  if (!r.published) return null
+  const at = Date.parse(r.published)
+  return Number.isNaN(at) ? null : Math.max(0, Math.round((now - at) / 60_000))
+}
+
+export function formatAge(minutes: number | null): string {
+  if (minutes == null) return '—'
+  if (minutes < 60) return `${minutes} min`
+  if (minutes < 60 * 24) return `${Math.floor(minutes / 60)} h`
+  const days = Math.floor(minutes / (60 * 24))
+  return days < 365 ? `${days} d` : `${(days / 365).toFixed(1)} y`
+}
+
+export function formatSize(bytes: number | null): string {
+  if (bytes == null) return '—'
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`
+  return `${Math.max(1, Math.round(bytes / 1e6))} MB`
+}
+
+/** What a column sorts by. A missing value is null and goes last whichever way the column sorts. */
+function sortValue(r: FoundRelease, key: SortKey): string | number | null {
+  switch (key) {
+    case 'verdict': return r.accepted ? (r.rank ?? 0) : Number.MAX_SAFE_INTEGER
+    case 'source': return `${r.protocol} ${r.indexer_name}`
+    case 'title': return r.title
+    case 'quality': return r.quality
+    case 'languages': return languageList(r) || null
+    case 'score': return r.score
+    case 'size': return r.size
+    case 'age': return ageMinutes(r)
+    case 'peers': return r.protocol === 'torrent' ? r.seeders : null
+  }
+}
+
+/** The releases in the order asked for; with no sort, moss's order (best first). */
+export function sortReleases(releases: FoundRelease[], sort: Sort | null): FoundRelease[] {
+  if (!sort) return releases
+  const sign = sort.dir === 'ascending' ? 1 : -1
+  return releases.toSorted((a, b) => {
+    const x = sortValue(a, sort.key)
+    const y = sortValue(b, sort.key)
+    if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1
+    return sign * (typeof x === 'number' && typeof y === 'number' ? x - y : collator.compare(String(x), String(y)))
+  })
+}
+
+/** How old the oldest cached answer is, in minutes, or null when every indexer was asked now. */
+export function cachedMinutes(result: ReleaseSearchResult, now = Date.now()): number | null {
+  const times = result.indexers_cached.map((c) => Date.parse(c.fetched_at)).filter((t) => !Number.isNaN(t))
+  if (!times.length) return null
+  return Math.max(1, Math.round((now - Math.min(...times)) / 60_000))
+}
+
+/** Escape with a reasons or custom format popover open closes only the popover. The modal also hears the key and would close, so
+    the key is marked as taken before the modal sees it (the modal then stays) and the popover is closed here. */
+function useEscapeClosesPopover() {
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      let open: HTMLElement | null = null
+      try { open = document.querySelector<HTMLElement>('.rs-pop:popover-open') } catch { return }
+      if (!open) return
+      event.preventDefault()
+      open.hidePopover()
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [])
+}
+
+const releaseKey = (r: FoundRelease) => `${r.indexer_id}\u0000${r.guid}`
+
+interface ReleaseSearchProps {
+  /** What the releases are for, under the title: "S1 · E4 Pilot", or the film's name. */
+  what: string
+  /** A key for the search (the episode or film id), so a second open of the same modal asks moss again. */
+  queryKey: readonly unknown[]
+  /** Runs the search; `refresh` true asks every indexer again instead of moss's cache (Search again, Try again). */
+  load: (refresh: boolean) => Promise<ReleaseSearchResult>
+  /** Where moss files a grab: the episode or film it is for. */
+  target: GrabTarget
+  onClose: () => void
+}
+
+export function ReleaseSearch({ what, queryKey, load, target, onClose }: ReleaseSearchProps) {
+  // The next run skips moss's cache: Search again and Try again set this, the first open does not.
+  const refreshNext = useRef(false)
+  useEscapeClosesPopover()
+  const search = useQuery({
+    queryKey: ['release-search', ...queryKey], retry: false, staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false,
+    queryFn: () => {
+      const refresh = refreshNext.current
+      refreshNext.current = false
+      return load(refresh)
+    },
+  })
+  const searchAgain = () => {
+    refreshNext.current = true
+    void search.refetch()
+  }
+  const [sort, setSort] = useState<Sort | null>(null)
+  const [filter, setFilter] = useState<Filter>('all')
+  const [grabbed, setGrabbed] = useState<ReadonlySet<string>>(() => new Set())
+  const [pending, setPending] = useState<string>()
+  const [confirm, setConfirm] = useState<FoundRelease>()
+  const toast = useToast()
+  const showError = useErrorToast()
+  const captionId = useId()
+  const popId = useId()
+
+  const grab = async (release: FoundRelease) => {
+    const key = releaseKey(release)
+    setPending(key)
+    try {
+      const made = await sendGrab(release, target)
+      setGrabbed((s) => new Set(s).add(key))
+      toast(`Sent ${made.release_title} to ${made.client_name}`)
+    } catch (err) {
+      showError(err, "Couldn't grab the release")
+    } finally {
+      setPending(undefined)
+    }
+  }
+
+  const sortBy = (key: SortKey) => setSort((s) => (s?.key === key ? { key, dir: s.dir === 'ascending' ? 'descending' : 'ascending' } : { key, dir: 'ascending' }))
+  const sortedLabel = sort && `Sorted by ${COLUMNS.find((c) => c.key === sort.key)?.label}, ${sort.dir}`
+
+  const result = search.data
+  const all = result?.releases ?? []
+  const accepted = all.filter((r) => r.accepted).length
+  const shown = sortReleases(filter === 'accepted' ? all.filter((r) => r.accepted) : all, sort)
+  const summary = result && `${all.length} ${all.length === 1 ? 'release' : 'releases'} from ${result.indexers_asked} ${result.indexers_asked === 1 ? 'indexer' : 'indexers'} · ${accepted} accepted`
+
+  const cached = result ? cachedMinutes(result) : null
+  const again = search.isFetching && !search.isPending
+  const failure = search.error instanceof Error ? search.error.message : ''
+  const actions = (
+    <div className="rs-again">
+      {cached != null && <span className="rs-cached">Cached results from {formatAge(cached)} ago</span>}
+      <button type="button" className="btn rs-again-btn" data-material="control" disabled={search.isFetching} aria-busy={again || undefined} onClick={searchAgain}>
+        <RefreshIcon />{again ? 'Searching…' : 'Search again'}
+      </button>
+    </div>
+  )
+
+  return (
+    <Drawer variant="modal" title="Manual Search" description={what} onClose={onClose} className="rs" actions={actions}>
+      {search.isPending && <p className="rs-state" role="status">Searching the indexers…</p>}
+      {search.isError && !result && (
+        <div className="rs-state" role="alert">
+          <p>The search failed. {failure}</p>
+          <button type="button" className="btn" onClick={searchAgain}><RefreshIcon />Try again</button>
+        </div>
+      )}
+      {search.isError && result && <p className="rs-failures" role="alert">Search again failed. {failure} These are the results from before.</p>}
+      {result && (
+        <>
+          <div className="rs-bar">
+            <p id={captionId} className="rs-summary">{summary}</p>
+            {all.length > 0 && <Segmented label="Show" options={['all', 'accepted']} labels={{ all: 'All', accepted: 'Accepted only' }} value={filter} onChange={(v) => setFilter(v as Filter)} />}
+          </div>
+          {(result.indexer_errors.length > 0 || result.indexers_skipped.length > 0) && (
+            <ul className="rs-failures" aria-label="Indexer problems">
+              {result.indexer_errors.map((e) => <li key={`e-${e.indexer_id}`}><b>{e.indexer_name}</b> failed: {e.message}</li>)}
+              {result.indexers_skipped.map((s) => <li key={`s-${s.indexer_id}`}><b>{s.indexer_name}</b> was skipped: {s.message}</li>)}
+            </ul>
+          )}
+          {all.length === 0 && <p className="rs-state">No releases found.</p>}
+          {all.length > 0 && shown.length === 0 && <p className="rs-state">No release is accepted. Choose All to see the refused releases.</p>}
+          {shown.length > 0 && (
+            // The region scrolls sideways on a narrow screen; it takes focus so the keyboard can scroll it too.
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrolling region must be reachable by keyboard
+            <div className="rs-scroll" role="region" aria-labelledby={captionId} tabIndex={0}>
+              <table className="rs-table">
+                <thead>
+                  <tr>
+                    {COLUMNS.map((c) => (
+                      <th key={c.key} scope="col" className={c.numeric ? 'rs-num' : undefined} aria-sort={sort?.key === c.key ? sort.dir : undefined}>
+                        <button type="button" className="rs-sort" onClick={() => sortBy(c.key)}>
+                          {c.label}<span className="rs-arrow" aria-hidden="true" data-dir={sort?.key === c.key ? sort.dir : undefined} />
+                        </button>
+                      </th>
+                    ))}
+                    <th scope="col" className="rs-grab-col"><span className="sr">Grab</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((r, i) => {
+                    const key = releaseKey(r)
+                    const done = grabbed.has(key)
+                    const pop = `${popId}-${i}`
+                    const anchor = { anchorName: `--rs-${i}` } as CSSProperties
+                    const anchored = { positionAnchor: `--rs-${i}` } as CSSProperties
+                    const cfPop = `${popId}-cf-${i}`
+                    const cfAnchor = { anchorName: `--rs-cf-${i}` } as CSSProperties
+                    const cfAnchored = { positionAnchor: `--rs-cf-${i}` } as CSSProperties
+                    const cfCount = r.custom_formats.length
+                    return (
+                      <tr key={key} data-refused={!r.accepted || undefined} data-grabbed={done || undefined}>
+                        <td className="rs-verdict">
+                          {r.accepted
+                            ? <span className="rs-ok" role="img" aria-label={r.rank ? `Accepted, rank ${r.rank}` : 'Accepted'}><CheckIcon /></span>
+                            : <>
+                                <button type="button" className="rs-why" popoverTarget={pop} aria-label={`Refused: ${r.rejections.length} ${r.rejections.length === 1 ? 'reason' : 'reasons'}`} style={anchor}><ErrorIcon /></button>
+                                <div id={pop} popover="auto" className="rs-pop" data-material="menu" style={anchored}>
+                                  <p className="rs-pop-head">Refused</p>
+                                  <ul>{r.rejections.map((x) => <li key={x.code + x.text}>{x.text}</li>)}</ul>
+                                </div>
+                              </>}
+                        </td>
+                        <td className="rs-source"><span>{protocolName(r.protocol)}</span><span className="rs-dim">{r.indexer_name}</span></td>
+                        <td className="rs-title">{r.info_url ? <a href={r.info_url} target="_blank" rel="noreferrer noopener">{r.title}</a> : r.title}</td>
+                        <td>{r.quality}</td>
+                        <td>{languageList(r) || '—'}</td>
+                        <td className="rs-num">
+                          <button type="button" className="rs-cf" popoverTarget={cfPop} style={cfAnchor}
+                            aria-label={`Score ${signed.format(r.score)}: ${cfCount} custom ${cfCount === 1 ? 'format' : 'formats'}`}>{r.score}</button>
+                          <div id={cfPop} popover="auto" className="rs-pop rs-cf-pop" data-material="menu" style={cfAnchored}>
+                            <p className="rs-pop-head">Custom formats</p>
+                            {cfCount === 0
+                              ? <p className="rs-cf-none">No custom formats</p>
+                              : <ul>{r.custom_formats.map((cf) => <li key={cf.name}><span>{cf.name}</span><span className="rs-cf-score">{signed.format(cf.score)}</span></li>)}</ul>}
+                          </div>
+                        </td>
+                        <td className="rs-num">{formatSize(r.size)}</td>
+                        <td className="rs-num">{formatAge(ageMinutes(r))}</td>
+                        <td className="rs-num">{r.protocol === 'torrent' ? `${r.seeders ?? '—'} / ${r.peers ?? '—'}` : '—'}</td>
+                        <td className="rs-grab-col">
+                          <button type="button" className="btn rs-grab" data-material="control" disabled={done || pending === key}
+                            aria-label={done ? `Grabbed ${r.title}` : `Grab ${r.title}`}
+                            onClick={() => (r.accepted ? void grab(r) : setConfirm(r))}>
+                            {done ? 'Grabbed' : pending === key ? 'Grabbing…' : 'Grab'}
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="sr" role="status">{sortedLabel}</p>
+        </>
+      )}
+      {confirm && (
+        <ConfirmDialog layer="page" title="Grab anyway?" confirmLabel="Grab"
+          onConfirm={() => { const r = confirm; setConfirm(undefined); void grab(r) }} onCancel={() => setConfirm(undefined)}>
+          <p>This release is refused:</p>
+          <ul className="rs-reasons">{confirm.rejections.map((x) => <li key={x.code + x.text}>{x.text}</li>)}</ul>
+        </ConfirmDialog>
+      )}
+    </Drawer>
+  )
+}
