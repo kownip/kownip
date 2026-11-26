@@ -2049,7 +2049,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-archive"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "hmac 0.13.0",
  "infinidysk-core",
@@ -2063,7 +2062,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-core"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "aes",
  "postcard",
@@ -2076,7 +2074,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-db"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "futures-util",
  "infinidysk-core",
@@ -2090,7 +2087,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-nntp"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "bytes",
  "infinidysk-core",
@@ -2111,7 +2107,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-par2"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "infinidysk-yenc",
  "md-5",
@@ -2121,7 +2116,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-queue"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "bytes",
  "flate2",
@@ -2143,7 +2137,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-stream"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "bytes",
  "crc32fast",
@@ -2160,7 +2153,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-testkit"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "infinidysk-yenc",
  "rcgen",
@@ -2172,7 +2164,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-vfs"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "infinidysk-core",
  "infinidysk-db",
@@ -2187,7 +2178,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-yenc"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "cmake",
 ]
