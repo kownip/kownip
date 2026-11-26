@@ -453,9 +453,6 @@ async fn settings_refusals() {
         ),
         (json!({"profile_id": "nope"}), "profile_id"),
         (json!({"profile_id": " "}), "profile_id"),
-        (json!({"path": "Elsewhere"}), "path"),
-        (json!({"path": null}), "path"),
-        (json!({"library_id": "other"}), "library_id"),
         (json!({"tags": ["new"]}), "tags"),
         (json!({"monitored": "yes"}), "body"),
     ];
@@ -464,22 +461,17 @@ async fn settings_refusals() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{patch}: {body}");
         assert_eq!(field(&body), *want, "{patch}: {body}");
     }
-    let (_, body) = call(
-        &env.app,
-        Method::PATCH,
-        &uri,
-        Some(json!({"path": "Elsewhere"})),
-        ADMIN,
-    )
-    .await;
-    assert_eq!(code(&body), "invalid_request");
-    assert!(
-        body["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("not built yet"),
-        "{body}"
-    );
+    // A move needs the catalog and a scheduler (`moving_tests.rs`); without
+    // them it is 501 and nothing changes.
+    for patch in [
+        json!({"path": "Elsewhere", "series_type": "anime"}),
+        json!({"path": null}),
+        json!({"library_id": "other"}),
+    ] {
+        let (status, body) = call(&env.app, Method::PATCH, &uri, Some(patch.clone()), ADMIN).await;
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{patch}: {body}");
+        assert_eq!(code(&body), "not_implemented");
+    }
     // Nothing changed.
     let (_, body) = call(&env.app, Method::GET, &uri, None, ADMIN).await;
     assert_eq!(body["series_type"], "standard");

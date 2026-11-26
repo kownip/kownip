@@ -319,7 +319,11 @@ fn delete_folder(root: &str, folder: &str, rels: &[String]) -> FolderDelete {
 
 /// Whether `dir` (below `real_root`) holds, at any depth, a video file that
 /// is not one of `rels`. Symlinks are not followed.
-fn foreign_video(real_root: &Path, dir: &Path, rels: &[String]) -> std::io::Result<bool> {
+pub(crate) fn foreign_video(
+    real_root: &Path,
+    dir: &Path,
+    rels: &[String],
+) -> std::io::Result<bool> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let kind = entry.file_type()?;
