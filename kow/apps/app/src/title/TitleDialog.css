@@ -1,0 +1,4 @@
+/* The title's editing dialogs (TitleDialog.tsx): a form-width modal, or a bottom sheet up to 90% of the window. */
+.drawer.tdlg { --modal-w: var(--modal-w-form); }
+.drawer.drawer-bottom.tdlg { max-height: min(90dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 24px)); }
+.drawer-bottom.tdlg .drawer-foot { padding: 12px var(--gap); }
