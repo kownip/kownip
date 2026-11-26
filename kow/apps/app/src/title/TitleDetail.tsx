@@ -23,6 +23,10 @@ import { SeriesLanguages } from './SeriesLanguages'
 import { TitleActions, useTitleActionEntries, type TitleAction } from './TitleActions'
 import { useSeriesMonitoring, type Monitoring } from './Monitoring'
 import { MovieMonitoringDialog, SeriesMonitoringDialog } from './MonitoringDialog'
+import { ManageFilesDialog } from './ManageFilesDialog'
+import { HistoryDialog } from './HistoryDialog'
+import { EditTitleDialog } from './EditTitleDialog'
+import { DeleteTitleDialog } from './DeleteTitleDialog'
 import { episodeTarget, movieTarget, searchEpisodeReleases, searchMovieReleases, useEpisodeSearch, useTitleSearch, useWantedCount } from './searches'
 import { ReleaseSearch } from './ReleaseSearch'
 import { EpisodeFacts, fileRows } from './EpisodeFacts'
@@ -1077,8 +1081,13 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const onSearchMonitored = () => void startSearch(title.kind, info.id)
   const wanted = useWantedCount(title.kind === 'series' ? info.id : undefined)
   const [manualMovie, setManualMovie] = useState(false)
-  const [editMonitoring, setEditMonitoring] = useState(false)
-  const openAction: TitleActionHandlers = { monitoring: () => setEditMonitoring(true) }
+  // The title editing dialog that is open (TitleActions: Manage files, History, Monitoring, Edit, Delete).
+  const [dialog, setDialog] = useState<TitleAction | null>(null)
+  const openAction: TitleActionHandlers = {
+    files: () => setDialog('files'), history: () => setDialog('history'), monitoring: () => setDialog('monitoring'), edit: () => setDialog('edit'), delete: () => setDialog('delete'),
+  }
+  const ref = { kind: title.kind, id: info.id, title: info.title }
+  const closeDialog = () => setDialog(null)
   const more: MenuEntry[] = title.kind === 'movie'
     ? [
         { label: 'File info…', icon: <InfoIcon />, onSelect: () => setShowInfo(true) }, { label: 'Download', icon: <DownloadIcon />, onSelect: () => toast(mockMessage('Download')) },
@@ -1164,9 +1173,13 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
                 load={(refresh) => searchMovieReleases(title.movie.id, refresh)} target={movieTarget(title.movie)} onClose={() => setManualMovie(false)} />}
             </>
           )}
-          {editMonitoring && (title.kind === 'series'
-            ? <SeriesMonitoringDialog series={title.series} onClose={() => setEditMonitoring(false)} />
-            : <MovieMonitoringDialog movie={title.movie} onClose={() => setEditMonitoring(false)} />)}
+          {dialog === 'monitoring' && (title.kind === 'series'
+            ? <SeriesMonitoringDialog series={title.series} onClose={closeDialog} />
+            : <MovieMonitoringDialog movie={title.movie} onClose={closeDialog} />)}
+          {dialog === 'files' && <ManageFilesDialog title={ref} onClose={closeDialog} />}
+          {dialog === 'history' && <HistoryDialog title={ref} onClose={closeDialog} />}
+          {dialog === 'edit' && <EditTitleDialog title={ref} onClose={closeDialog} />}
+          {dialog === 'delete' && <DeleteTitleDialog title={ref} onClose={closeDialog} onDeleted={() => { closeDialog(); closeTitle(navigate) }} />}
           {title.kind === 'series' && <SeasonList series={title.series} progress={progressById} progressPending={seriesProgress.isPending} play={play} onCurrent={onCurrent} focus={focus} reveal={reveal} fillViewport={heroCollapsed} />}
         </main>
       </div>

@@ -1,0 +1,357 @@
+// The title editing dialogs Manage files, History, Edit and Delete: what each one sends, how it shows moss's refusals,
+// and that each is a centred modal on a wide screen and a bottom drawer at phone width.
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import type { ReactNode } from 'react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router'
+import { AuthProvider, ToastProvider } from '@kow/shared'
+import { ManageFilesDialog } from './ManageFilesDialog'
+import { HistoryDialog } from './HistoryDialog'
+import { EditTitleDialog, settingsPatch } from './EditTitleDialog'
+import { DeleteTitleDialog } from './DeleteTitleDialog'
+import { tagProblem, type TitleRef } from './titleAdmin'
+
+beforeEach(() => { vi.stubGlobal('scrollTo', vi.fn()) })
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+const SERIES: TitleRef = { kind: 'series', id: 's1', title: 'Ashfall' }
+const MOVIE: TitleRef = { kind: 'movie', id: 'm1', title: 'Night Train' }
+
+const file = (id: string, rel_path: string, episode?: [number, number]) => ({
+  id, library_id: 'l1', rel_path, size: 1_500_000_000, quality: { key: 'webdl-1080p', name: 'WEBDL-1080p' }, languages: ['English'],
+  release_group: 'GRP', quality_source: 'name', episodes: episode ? [{ id: `e${id}`, season: episode[0], number: episode[1] }] : [],
+  custom_format_score: 10, custom_formats: [],
+})
+const SERIES_SETTINGS = { id: 's1', library_id: 'l1', monitored: true, profile_id: null, tags: ['anime'], path: 'Ashfall', series_type: 'standard', monitor_new_seasons: 'all' }
+const MOVIE_SETTINGS = { id: 'm1', library_id: 'l2', monitored: true, profile_id: 'p1', tags: [], path: null, minimum_availability: 'released' }
+
+type Call = { method: string; path: string; query: string; body?: unknown }
+type Answer = [number, unknown?]
+/** A fake moss. `answers` replaces the answer to "METHOD /path" (the path without the query). */
+function server(answers: Record<string, Answer> = {}) {
+  const calls: Call[] = []
+  const json = (status: number, body?: unknown) => (status === 204 ? new Response(null, { status }) : new Response(JSON.stringify(body ?? {}), { status }))
+  const fixed: Record<string, Answer> = {
+    'GET /api/v1/auth/me': [200, { id: 'u1', username: 'ada', display_name: 'Ada', is_admin: true }],
+    'GET /api/v1/admin/series/s1/files': [200, { items: [file('f1', 'Ashfall/Season 1/Ashfall S01E01.mkv', [1, 1]), file('f2', 'Ashfall/Season 1/Ashfall S01E02.mkv', [1, 2])] }],
+    'GET /api/v1/admin/movies/m1/files': [200, { items: [file('f9', 'Night Train (2020)/Night Train.mkv')] }],
+    'GET /api/v1/admin/qualities': [200, { items: [{ key: 'webdl-1080p', name: 'WEBDL-1080p' }, { key: 'bluray-1080p', name: 'Bluray-1080p' }] }],
+    'POST /api/v1/admin/files/delete': [200, { deleted: ['f1'], missing: [], failed: [] }],
+    'PATCH /api/v1/admin/files/f1': [200, file('f1', 'x')],
+    'GET /api/v1/admin/series/s1/history': [200, { items: [
+      { id: 'h1', event: 'grabbed', episode: { id: 'e1', season: 1, number: 1 }, source_title: 'Ashfall.S01E01.1080p-GRP', quality: 'webdl-1080p', grab_id: 'g1', data: {}, created_at: '2026-11-01T10:00:00Z' },
+      { id: 'h2', event: 'file_deleted', episode: null, source_title: 'old.mkv', quality: null, grab_id: null, data: {}, created_at: '2026-10-01T10:00:00Z' },
+    ], next_cursor: 'c2' }],
+    'GET /api/v1/admin/movies/m1/history': [200, { items: [], next_cursor: null }],
+    'POST /api/v1/admin/history/h1/failed': [204],
+    'GET /api/v1/admin/series/s1/settings': [200, SERIES_SETTINGS],
+    'GET /api/v1/admin/movies/m1/settings': [200, MOVIE_SETTINGS],
+    'PATCH /api/v1/admin/series/s1/settings': [200, SERIES_SETTINGS],
+    'PATCH /api/v1/admin/movies/m1/settings': [200, MOVIE_SETTINGS],
+    'GET /api/v1/admin/quality-profiles': [200, { items: [{ id: 'p1', name: 'HD-1080p' }, { id: 'p2', name: 'Ultra-HD' }] }],
+    'GET /api/v1/admin/tags': [200, { items: [{ name: 'anime', titles: 3, indexers: 1, download_clients: 0 }, { name: 'kids', titles: 1, indexers: 0, download_clients: 1 }] }],
+    'DELETE /api/v1/admin/series/s1': [204],
+    'DELETE /api/v1/admin/movies/m1': [204],
+  }
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const [path = '', query = ''] = String(url).split('?')
+    const method = init?.method ?? 'GET'
+    calls.push({ method, path, query, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+    const answer = answers[`${method} ${path}`] ?? fixed[`${method} ${path}`] ?? [404, { error: { code: 'not_found', message: 'no' } }]
+    return json(answer[0], answer[1])
+  }))
+  return { calls, writes: () => calls.filter((c) => c.method !== 'GET') }
+}
+const refuse = (code: string, message: string, details?: unknown): Answer => [code === 'library_busy' ? 409 : code === 'files_not_writable' ? 403 : code === 'files_not_deleted' ? 500 : 400, { error: { code, message, details } }]
+
+const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+
+function mount(node: ReactNode) {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AuthProvider><MemoryRouter><ToastProvider>{node}</ToastProvider></MemoryRouter></AuthProvider>
+    </QueryClientProvider>,
+  )
+}
+const foot = () => document.querySelector<HTMLElement>('.drawer.tdlg .drawer-foot')!
+const footButton = (name: string | RegExp) => within(foot()).getByRole('button', { name })
+const confirmDialog = () => screen.findByRole('alertdialog')
+
+/* ---- Manage files ---- */
+
+test('manage files: lists the files and deletes the chosen ones after a confirm', async () => {
+  const moss = server()
+  mount(<ManageFilesDialog title={SERIES} onClose={vi.fn()} />)
+  expect(await screen.findByText('Ashfall S01E01.mkv')).toBeInTheDocument()
+  expect(screen.getAllByText(/WEBDL-1080p · English · GRP · 1.5 GB · Score 10/)).toHaveLength(2)
+  expect(footButton('Delete')).toBeDisabled()
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Ashfall S01E01.mkv' }))
+  fireEvent.click(footButton('Delete 1'))
+  const ask = await confirmDialog()
+  expect(ask).toHaveTextContent('Ashfall/Season 1/Ashfall S01E01.mkv')
+  expect(moss.writes()).toHaveLength(0)
+  fireEvent.click(within(ask).getByRole('button', { name: 'Delete' }))
+  await waitFor(() => expect(moss.writes()).toEqual([{ method: 'POST', path: '/api/v1/admin/files/delete', query: '', body: { ids: ['f1'] } }]))
+})
+
+test('manage files: shows the files moss could not delete, and a read-only library', async () => {
+  server({ 'POST /api/v1/admin/files/delete': [200, { deleted: [], missing: [], failed: [{ id: 'f2', reason: 'permission denied' }] }] })
+  mount(<ManageFilesDialog title={SERIES} onClose={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Select all files' }))
+  fireEvent.click(footButton('Delete 2'))
+  fireEvent.click(within(await confirmDialog()).getByRole('button', { name: 'Delete' }))
+  const alert = await within(foot()).findByRole('alert')
+  expect(alert).toHaveTextContent('1 file could not be deleted.')
+  expect(alert).toHaveTextContent('Ashfall/Season 1/Ashfall S01E02.mkv: permission denied')
+  cleanup()
+
+  server({ 'POST /api/v1/admin/files/delete': refuse('files_not_writable', 'read-only') })
+  mount(<ManageFilesDialog title={MOVIE} onClose={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Night Train.mkv' }))
+  fireEvent.click(footButton('Delete 1'))
+  fireEvent.click(within(await confirmDialog()).getByRole('button', { name: 'Delete' }))
+  expect(await within(foot()).findByRole('alert')).toHaveTextContent('kownip cannot write to the library folder')
+})
+
+test('manage files: Edit sends only the changed quality, languages and release group', async () => {
+  const moss = server()
+  mount(<ManageFilesDialog title={SERIES} onClose={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Ashfall S01E01.mkv' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Quality: WEBDL-1080p' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Bluray-1080p' }))
+  fireEvent.change(screen.getByLabelText('Languages'), { target: { value: 'English, French' } })
+  fireEvent.change(screen.getByLabelText('Release group'), { target: { value: '' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(moss.writes()).toEqual([
+    { method: 'PATCH', path: '/api/v1/admin/files/f1', query: '', body: { quality: 'bluray-1080p', languages: ['English', 'French'], release_group: null } },
+  ]))
+})
+
+test('manage files: a refused edit shows moss\'s message', async () => {
+  server({ 'PATCH /api/v1/admin/files/f1': refuse('invalid_request', 'Unknown language: Klingon.') })
+  mount(<ManageFilesDialog title={SERIES} onClose={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Ashfall S01E01.mkv' }))
+  fireEvent.change(screen.getByLabelText('Languages'), { target: { value: 'Klingon' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(await screen.findByText('Unknown language: Klingon.')).toBeInTheDocument()
+})
+
+/* ---- History ---- */
+
+test('history: lists the events; Mark failed asks, then posts for the row', async () => {
+  const moss = server()
+  mount(<HistoryDialog title={SERIES} onClose={vi.fn()} />)
+  expect(await screen.findByText('Ashfall.S01E01.1080p-GRP')).toBeInTheDocument()
+  expect(screen.getByText('Grabbed')).toBeInTheDocument()
+  expect(screen.getByText('S01E01')).toBeInTheDocument()
+  expect(screen.getByText('File deleted')).toBeInTheDocument()
+  // Only the grab can be marked failed.
+  expect(screen.getAllByRole('button', { name: 'Mark failed' })).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Mark failed' }))
+  fireEvent.click(within(await confirmDialog()).getByRole('button', { name: 'Mark failed' }))
+  await waitFor(() => expect(moss.writes()).toEqual([{ method: 'POST', path: '/api/v1/admin/history/h1/failed', query: '', body: undefined }]))
+})
+
+test('history: Load more asks for the next page with the cursor', async () => {
+  const moss = server()
+  mount(<HistoryDialog title={SERIES} onClose={vi.fn()} />)
+  await screen.findByText('Grabbed')
+  fireEvent.click(footButton('Load more'))
+  await waitFor(() => expect(moss.calls.some((c) => c.path === '/api/v1/admin/series/s1/history' && c.query.includes('cursor=c2'))).toBe(true))
+})
+
+test('history: a refusal to mark failed is shown', async () => {
+  server({ 'POST /api/v1/admin/history/h1/failed': [409, { error: { code: 'history_not_failable', message: 'no', details: { event: 'grabbed' } } }] })
+  mount(<HistoryDialog title={SERIES} onClose={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Mark failed' }))
+  fireEvent.click(within(await confirmDialog()).getByRole('button', { name: 'Mark failed' }))
+  expect(await within(foot()).findByRole('alert')).toHaveTextContent('This entry cannot be marked failed.')
+})
+
+test('history: a film with no history says so', async () => {
+  server()
+  mount(<HistoryDialog title={MOVIE} onClose={vi.fn()} />)
+  expect(await screen.findByText('Nothing has happened to this title yet.')).toBeInTheDocument()
+})
+
+/* ---- Edit ---- */
+
+test('edit: the tag rule is moss\'s', () => {
+  expect(tagProblem('4k-hdr')).toBeNull()
+  expect(tagProblem('')).toMatch(/empty/)
+  expect(tagProblem('a'.repeat(41))).toMatch(/40/)
+  expect(tagProblem('no spaces')).toMatch(/a to z/)
+  expect(tagProblem('Ünï')).toMatch(/a to z/)
+})
+
+test('edit: the patch holds only the changed fields, with the path trimmed', () => {
+  const base = { monitored: true, profile_id: null, tags: ['a'], path: 'Show', series_type: 'standard' as const, monitor_new_seasons: 'all' as const }
+  expect(settingsPatch(base, { ...base })).toEqual({})
+  expect(settingsPatch(base, { ...base, path: '/Show/' })).toEqual({})
+  expect(settingsPatch(base, { ...base, monitored: false, tags: ['a', 'b'], series_type: 'anime', path: 'New/' })).toEqual({ monitored: false, tags: ['a', 'b'], series_type: 'anime', path: 'New' })
+})
+
+test('edit: a series sends the changed profile, type, new-season rule and tags', async () => {
+  const moss = server()
+  const onClose = vi.fn()
+  mount(<EditTitleDialog title={SERIES} onClose={onClose} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Quality profile: Library default' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Ultra-HD' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Series type: Standard' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Anime' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Monitor new seasons: All Seasons' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'None' }))
+  // A tag in use is offered; a new one is typed (trimmed and lower-cased); a chip can be removed.
+  fireEvent.click(await screen.findByRole('button', { name: 'kids' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Remove tag anime' }))
+  const tags = screen.getByLabelText('Tags')
+  fireEvent.change(tags, { target: { value: '  HDR-10 ' } })
+  fireEvent.keyDown(tags, { key: 'Enter' })
+  expect(screen.getByRole('list', { name: 'Tags, chosen' })).toHaveTextContent(/hdr-10.*kids/)
+  fireEvent.click(footButton('Save'))
+  await waitFor(() => expect(moss.writes()).toEqual([{
+    method: 'PATCH', path: '/api/v1/admin/series/s1/settings', query: '',
+    body: { profile_id: 'p2', tags: ['hdr-10', 'kids'], series_type: 'anime', monitor_new_seasons: 'none' },
+  }]))
+  await waitFor(() => expect(onClose).toHaveBeenCalled())
+})
+
+test('edit: a bad tag is refused before anything is sent', async () => {
+  const moss = server()
+  mount(<EditTitleDialog title={SERIES} onClose={vi.fn()} />)
+  const tags = await screen.findByLabelText('Tags')
+  fireEvent.change(tags, { target: { value: 'two words' } })
+  fireEvent.keyDown(tags, { key: 'Enter' })
+  expect(await screen.findByRole('alert')).toHaveTextContent('use only the letters a to z')
+  expect(tags).toHaveAttribute('aria-invalid', 'true')
+  // Save with the bad text still in the field sends nothing.
+  fireEvent.click(screen.getByRole('switch', { name: 'Monitored' }))
+  fireEvent.click(footButton('Save'))
+  expect(moss.writes()).toHaveLength(0)
+})
+
+test('edit: moss\'s refusal of the tags shows under the field', async () => {
+  server({ 'PATCH /api/v1/admin/series/s1/settings': refuse('invalid_request', 'Too many tags.', { field: 'tags' }) })
+  mount(<EditTitleDialog title={SERIES} onClose={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'kids' }))
+  fireEvent.click(footButton('Save'))
+  expect(await screen.findByText('Too many tags.')).toBeInTheDocument()
+  expect(screen.getByLabelText('Tags')).toHaveAttribute('aria-invalid', 'true')
+})
+
+test('edit: a new path asks to move the files first, then sends it; a started move closes the dialog', async () => {
+  const moss = server({ 'PATCH /api/v1/admin/series/s1/settings': [202, { id: 'j1', kind: 'title-move', promoted: false }] })
+  const onClose = vi.fn()
+  mount(<EditTitleDialog title={SERIES} onClose={onClose} />)
+  fireEvent.change(await screen.findByLabelText('Path'), { target: { value: 'Ashfall (2024)/' } })
+  fireEvent.click(footButton('Save'))
+  const ask = await confirmDialog()
+  expect(ask).toHaveTextContent('from "Ashfall" to "Ashfall (2024)"')
+  expect(moss.writes()).toHaveLength(0)
+  fireEvent.click(within(ask).getByRole('button', { name: 'Move' }))
+  await waitFor(() => expect(moss.writes()).toEqual([{ method: 'PATCH', path: '/api/v1/admin/series/s1/settings', query: '', body: { path: 'Ashfall (2024)' } }]))
+  await waitFor(() => expect(onClose).toHaveBeenCalled())
+})
+
+test('edit: a busy library and a taken folder are shown', async () => {
+  server({ 'PATCH /api/v1/admin/series/s1/settings': refuse('library_busy', 'busy') })
+  mount(<EditTitleDialog title={SERIES} onClose={vi.fn()} />)
+  fireEvent.change(await screen.findByLabelText('Path'), { target: { value: 'Other' } })
+  fireEvent.click(footButton('Save'))
+  fireEvent.click(within(await confirmDialog()).getByRole('button', { name: 'Move' }))
+  expect(await within(foot()).findByRole('alert')).toHaveTextContent('The library is busy')
+  cleanup()
+
+  server({ 'PATCH /api/v1/admin/series/s1/settings': [409, { error: { code: 'folder_taken', message: 'taken', details: { path: 'Other' } } }] })
+  mount(<EditTitleDialog title={SERIES} onClose={vi.fn()} />)
+  fireEvent.change(await screen.findByLabelText('Path'), { target: { value: 'Other' } })
+  fireEvent.click(footButton('Save'))
+  fireEvent.click(within(await confirmDialog()).getByRole('button', { name: 'Move' }))
+  expect(await within(foot()).findByRole('alert')).toHaveTextContent('The folder "Other" holds other files.')
+})
+
+test('edit: a film has minimum availability, no series fields, and no path to move without files', async () => {
+  const moss = server()
+  mount(<EditTitleDialog title={MOVIE} onClose={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Minimum availability: Released' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'In Cinemas' }))
+  expect(screen.queryByRole('button', { name: /^Series type/ })).toBeNull()
+  expect(screen.getByLabelText('Path')).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Quality profile: HD-1080p' })).toBeInTheDocument()
+  fireEvent.click(footButton('Save'))
+  await waitFor(() => expect(moss.writes()).toEqual([{ method: 'PATCH', path: '/api/v1/admin/movies/m1/settings', query: '', body: { minimum_availability: 'in_cinemas' } }]))
+})
+
+/* ---- Delete ---- */
+
+test('delete: Delete stays off until the name is typed; the choices go in the query', async () => {
+  const moss = server()
+  const onDeleted = vi.fn()
+  mount(<DeleteTitleDialog title={SERIES} onClose={vi.fn()} onDeleted={onDeleted} />)
+  const del = footButton('Delete')
+  expect(del).toBeDisabled()
+  expect(screen.getByRole('checkbox', { name: 'Exclude from scans' })).toBeChecked()
+  fireEvent.change(screen.getByLabelText('Type the name to confirm'), { target: { value: 'ashfall' } })
+  expect(del).toBeDisabled()
+  fireEvent.change(screen.getByLabelText('Type the name to confirm'), { target: { value: 'Ashfall' } })
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Exclude from scans' }))
+  fireEvent.click(del)
+  await waitFor(() => expect(moss.writes()).toEqual([{ method: 'DELETE', path: '/api/v1/admin/series/s1', query: 'delete_files=false&exclude=false', body: undefined }]))
+  await waitFor(() => expect(onDeleted).toHaveBeenCalled())
+})
+
+test('delete: with the files, exclusion is off and the query asks for the files', async () => {
+  const moss = server()
+  mount(<DeleteTitleDialog title={MOVIE} onClose={vi.fn()} onDeleted={vi.fn()} />)
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Delete the movie folder and its files' }))
+  expect(screen.getByRole('checkbox', { name: 'Exclude from scans' })).toBeDisabled()
+  fireEvent.change(screen.getByLabelText('Type the name to confirm'), { target: { value: 'Night Train' } })
+  fireEvent.click(footButton('Delete'))
+  await waitFor(() => expect(moss.writes()).toEqual([{ method: 'DELETE', path: '/api/v1/admin/movies/m1', query: 'delete_files=true&exclude=false', body: undefined }]))
+})
+
+test('delete: files moss could not delete are listed, and a read-only library is said', async () => {
+  server({ 'DELETE /api/v1/admin/movies/m1': refuse('files_not_deleted', 'x', { failed: [{ path: 'Night Train (2020)/Night Train.mkv', reason: 'busy' }], removed_file_ids: [] }) })
+  const onDeleted = vi.fn()
+  mount(<DeleteTitleDialog title={MOVIE} onClose={vi.fn()} onDeleted={onDeleted} />)
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Delete the movie folder and its files' }))
+  fireEvent.change(screen.getByLabelText('Type the name to confirm'), { target: { value: 'Night Train' } })
+  fireEvent.click(footButton('Delete'))
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('Some files could not be deleted, so the movie is kept.')
+  expect(alert).toHaveTextContent('Night Train (2020)/Night Train.mkv: busy')
+  expect(onDeleted).not.toHaveBeenCalled()
+  cleanup()
+
+  server({ 'DELETE /api/v1/admin/movies/m1': refuse('files_not_writable', 'ro') })
+  mount(<DeleteTitleDialog title={MOVIE} onClose={vi.fn()} onDeleted={vi.fn()} />)
+  fireEvent.change(screen.getByLabelText('Type the name to confirm'), { target: { value: 'Night Train' } })
+  fireEvent.click(footButton('Delete'))
+  expect(await screen.findByRole('alert')).toHaveTextContent('kownip cannot write to the library folder')
+})
+
+/* ---- phone width ---- */
+
+const DIALOGS: Array<[string, () => ReactNode]> = [
+  ['Manage Episodes', () => <ManageFilesDialog title={SERIES} onClose={vi.fn()} />],
+  ['History', () => <HistoryDialog title={SERIES} onClose={vi.fn()} />],
+  ['Edit', () => <EditTitleDialog title={MOVIE} onClose={vi.fn()} />],
+  ['Delete Movie', () => <DeleteTitleDialog title={MOVIE} onClose={vi.fn()} onDeleted={vi.fn()} />],
+]
+
+test.each(DIALOGS)('%s is a centred modal on a wide screen and a bottom drawer with a grab bar at phone width', async (name, dialog) => {
+  server()
+  mount(dialog())
+  const wide = await screen.findByRole('dialog', { name })
+  expect(wide.querySelector('.drawer')).toHaveClass('drawer-modal')
+  cleanup()
+
+  phoneWidth()
+  server()
+  mount(dialog())
+  const sheet = (await screen.findByRole('dialog', { name })).querySelector('.drawer')!
+  expect(sheet).toHaveClass('drawer-bottom')
+  expect(sheet).not.toHaveClass('drawer-modal')
+  expect(sheet.querySelector('.drawer-grab')).toBeTruthy()
+})
