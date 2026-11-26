@@ -176,6 +176,52 @@ fn cues_load_reads_metadata_and_segment_reads_its_clusters() {
     );
 }
 
+/// The extras read (moss always asks for them) must not walk the Clusters
+/// either: avc_aac.mkv's SeekHead lists no Chapters or Attachments, which
+/// once sent the search through every top-level header to the end of the
+/// file (one seek each on a remote source). Only the head and the tail from
+/// the Cues are read; the same holds for the attachment lookup.
+#[test]
+fn cues_probe_extras_skip_the_clusters() {
+    let Some(root) = corpus() else { return };
+    let name = "avc_aac.mkv";
+    let size = std::fs::metadata(format!("{root}/{name}")).unwrap().len();
+    let cluster_start = SEGMENT_DATA + CUE_CLUSTERS[0];
+    let check = |what: &str, reads: &[(u64, u64)]| {
+        for &(off, n) in reads {
+            assert!(
+                off + n <= HEAD || off <= cluster_start || off >= CUES_AT,
+                "{what} read [{off},+{n}) lands in the clusters"
+            );
+        }
+        assert!(
+            total(reads) <= HEAD + (size - CUES_AT) + 4096,
+            "{what} read {} bytes in {} reads",
+            total(reads),
+            reads.len()
+        );
+    };
+
+    let (lazy, reads) = engine(&root, 0);
+    let (_, _, extra) = lazy
+        .probe_asset_extra(&Context::background(), name, true)
+        .unwrap();
+    let extra = extra.expect("MKV extras");
+    assert!(!extra.tags.is_empty(), "the Tags before the Clusters");
+    let probe = take(&reads);
+    check("probe", &probe);
+
+    assert!(lazy
+        .read_attachment(&Context::background(), name, 0)
+        .is_err());
+    check("read_attachment", &take(&reads));
+    eprintln!(
+        "{name} ({size} B): probe with extras {} reads / {} B",
+        probe.len(),
+        total(&probe)
+    );
+}
+
 fn segment_count(engine: &Arc<Engine>, path: &str) -> usize {
     let body = get(engine, path).body;
     String::from_utf8_lossy(&body)
