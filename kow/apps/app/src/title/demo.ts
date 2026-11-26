@@ -49,7 +49,7 @@ const base = (t: Title) => ({
 export function demoTitle(id: string): (LoadedTitle & { art: string }) | undefined {
   const t = byId[id]
   if (!t) return undefined
-  const picture = art(t, true)
+  const picture = art()
   if (t.kind === 'movie') return { kind: 'movie', movie: { ...base(t), release_date: '2025-04-18', runtime_s: movieMinutes(t) * 60, collection_name: '', production_companies: ['Valley Light Pictures'], production_countries: ['United States'], spoken_languages: ['en'], keywords: ['harvest', 'debt', 'small town'], files: [FILE] } as Movie, art: picture }
   const seasons: Season[] = Array.from({ length: seasonCount(t) }, (_, i) => ({ id: `${t.id}-s${i + 1}`, series_id: t.id, number: i + 1, title: '', overview: '', air_date: '', added_at: '', updated_at: '' }))
   return { kind: 'series', series: { ...base(t), first_air_date: '', networks: [], seasons } as Series, art: picture }
@@ -103,7 +103,7 @@ export function demoSeriesProgress(id: string): components['schemas']['SeriesPro
 }
 
 /** The other invented titles in the same invented library. */
-export const demoMore = (libraryId: string) => titles.filter((t) => t.lib === libraryId).map((t) => ({ id: t.id, title: t.title, year: t.year, kind: t.kind, art: art(t) }))
+export const demoMore = (libraryId: string) => titles.filter((t) => t.lib === libraryId).map((t) => ({ id: t.id, title: t.title, year: t.year, kind: t.kind, art: art() }))
 export const demoLibrary = (id: string) => ({ id, name: libraries.find((l) => l.id === id)?.name ?? 'Library' }) as components['schemas']['Library']
 export const demoContinue = (tid: string) => {
   const at = resumeEpisode(byId[tid]!)

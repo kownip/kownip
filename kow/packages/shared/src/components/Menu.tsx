@@ -31,6 +31,12 @@ export type MenuEntry =
       checked?: boolean
       /** `danger`: an action that removes or ends something, in the danger colour. */
       tone?: 'danger'
+      /** The entry cannot be chosen (it is busy). */
+      disabled?: boolean
+      /** Choosing it keeps the menu open, so the entry can show its own progress (Sign out). */
+      keepOpen?: boolean
+      /** A stable identity for an entry whose label changes. Defaults to the label. */
+      key?: string
     }
 
 /**
@@ -289,11 +295,12 @@ export function Menu({
     }
   }
 
-  const choose = (event: ReactMouseEvent<HTMLButtonElement>, entry: { label: string; onSelect: () => void }) => {
-    if (closeOnSelect) close(true)
+  const choose = (event: ReactMouseEvent<HTMLButtonElement>, entry: { onSelect: () => void; keepOpen?: boolean }) => {
+    const keep = !closeOnSelect || entry.keepOpen === true
+    if (!keep) close(true)
     entry.onSelect()
-    // A keep-open checklist re-renders in place: keep keyboard focus on the item just toggled.
-    if (!closeOnSelect) event.currentTarget.focus()
+    // A keep-open entry re-renders in place: keep keyboard focus on the item just chosen.
+    if (keep) event.currentTarget.focus()
   }
 
   return (
@@ -371,8 +378,9 @@ export function Menu({
             const selected = entry.checked === true
             return (
               <button
-                key={`${role}-${entry.label}`}
+                key={`${role}-${entry.key ?? entry.label}`}
                 type="button"
+                disabled={entry.disabled}
                 className={[selected && 'selected', entry.icon && 'has-icon'].filter(Boolean).join(' ') || undefined}
                 data-tone={entry.tone}
                 role={role}

@@ -1420,14 +1420,40 @@ export interface paths {
          *     - a `series_type` or `monitor_new_seasons` outside its enum (the
          *       details list the allowed values);
          *     - a `profile_id` that names no quality profile, or is empty;
-         *     - a `library_id` or `path` that differs from the current one:
-         *       moving a title to another folder or library is not built yet. The
-         *       current values are accepted, so a client can send back what it read;
+         *     - a `library_id` that names no library, or a library of the other
+         *       kind (field `library_id`);
+         *     - a `path` that is not a plain relative folder (empty, absolute
+         *       after trimming the slashes, `..`, or reaching outside the root
+         *       through a link), a folder inside the current one or holding it,
+         *       a `path` on a title with no live file, or a null `path` while the
+         *       title has files (field `path`);
          *     - `tags` that differ from the current tags (compared trimmed,
          *       lowercased and sorted): editing tags is not built yet.
          *
          *     `minimum_availability` is a movie field and is refused as an unknown
          *     field (400 `invalid_json`).
+         *
+         *     **Moving.** A `path` or `library_id` that differs from the current
+         *     one moves the title: the other fields are saved, then a
+         *     `title-move` job starts (key `series:<id>` or `movie:<id>`) and the
+         *     answer is 202 with the job. Sending back the current values is no
+         *     move (200). The job moves each video file on disk (a rename, or a
+         *     copy then delete across file systems), then points its record at
+         *     the new place in one step, writes `file_moved` history and tells
+         *     the player. Sidecars of each file move with it; when the old folder
+         *     holds only this title, the rest of it (images, NFO, extras) follows
+         *     and the empty folder is removed. The first file that cannot move
+         *     stops the job (state `failed`): moved files point at the new place,
+         *     the rest at the old one, and the title keeps its library until
+         *     every file moved. Sending the same change again finishes the move.
+         *     The result is a `TitleMoveJobResult`.
+         *
+         *     Checked before anything changes: 409 `library_busy` while either
+         *     library has a scan, metadata refresh or another move queued,
+         *     running or paused; 403 `files_not_writable` when either root is
+         *     read-only; 409 `folder_taken` when the target folder exists, is not
+         *     empty and holds anything but this title's files (`details.path`).
+         *     501 `not_implemented` when the server has no catalog or scheduler.
          */
         patch: operations["updateSeriesSettings"];
         trace?: never;
@@ -1511,8 +1537,10 @@ export interface paths {
          * Change a movie's management settings
          * @description Changes the fields that are present; absent fields stay. A null
          *     `profile_id` returns the movie to its library's default profile.
-         *     The refusals are those of `updateSeriesSettings`, with
-         *     `minimum_availability` in place of the series enums. `series_type`
+         *     The refusals and the move (a `path` or `library_id` change, 202 with
+         *     a `title-move` job) are those of `updateSeriesSettings`, with
+         *     `minimum_availability` in place of the series enums. A film that
+         *     changes library leaves its collection. `series_type`
          *     and `monitor_new_seasons` are refused as unknown fields
          *     (400 `invalid_json`).
          */
@@ -1733,8 +1761,9 @@ export interface paths {
          *     the import deleted the old file, which stays on a read-only library
          *     or when the delete fails), `download_failed`
          *     (reason, and `manual: true` when an administrator marked it or
-         *     removed it with the blocklist), `file_deleted` (path, file_id) and
-         *     `file_renamed` (old_path, new_path, file_id). A grab writes one row
+         *     removed it with the blocklist), `file_deleted` (path, file_id),
+         *     `file_renamed` (old_path, new_path, file_id) and `file_moved`
+         *     (old_path, new_path, old_library_id, new_library_id, file_id). A grab writes one row
          *     per listed episode in the library, or one row with no episode for a
          *     whole season; a grab whose title is not in its library writes none.
          */
@@ -1767,8 +1796,9 @@ export interface paths {
          *     the import deleted the old file, which stays on a read-only library
          *     or when the delete fails), `download_failed`
          *     (reason, and `manual: true` when an administrator marked it or
-         *     removed it with the blocklist), `file_deleted` (path, file_id) and
-         *     `file_renamed` (old_path, new_path, file_id). A grab writes one row
+         *     removed it with the blocklist), `file_deleted` (path, file_id),
+         *     `file_renamed` (old_path, new_path, file_id) and `file_moved`
+         *     (old_path, new_path, old_library_id, new_library_id, file_id). A grab writes one row
          *     per listed episode in the library, or one row with no episode for a
          *     whole season; a grab whose title is not in its library writes none.
          */
@@ -5681,7 +5711,7 @@ export interface components {
         HistoryEntry: {
             id: string;
             /** @enum {string} */
-            event: "grabbed" | "imported" | "upgraded" | "download_failed" | "file_deleted" | "file_renamed";
+            event: "grabbed" | "imported" | "upgraded" | "download_failed" | "file_deleted" | "file_renamed" | "file_moved";
             episode: {
                 id: string;
                 /** @description Null when the episode is gone. */
@@ -5739,9 +5769,9 @@ export interface components {
             profile_id?: string | null;
             /** @description Accepted only when equal to the current tags. */
             tags?: string[];
-            /** @description Accepted only when equal to the current library. */
+            /** @description A library of the same kind; a change moves the title (202, `title-move` job). */
             library_id?: string;
-            /** @description Accepted only when equal to the current path. */
+            /** @description The title folder relative to the library root; a change moves the files (202, `title-move` job). Null only for a title with no live file. */
             path?: string | null;
             /** @enum {string} */
             series_type?: "standard" | "daily" | "anime";
@@ -5766,9 +5796,9 @@ export interface components {
             profile_id?: string | null;
             /** @description Accepted only when equal to the current tags. */
             tags?: string[];
-            /** @description Accepted only when equal to the current library. */
+            /** @description A library of the same kind; a change moves the title (202, `title-move` job). */
             library_id?: string;
-            /** @description Accepted only when equal to the current path. */
+            /** @description The title folder relative to the library root; a change moves the files (202, `title-move` job). Null only for a title with no live file. */
             path?: string | null;
             /** @enum {string} */
             minimum_availability?: "announced" | "in_cinemas" | "released";
@@ -5946,7 +5976,8 @@ export interface components {
          *     - `job_inactive` (409): The task's job was canceled or failed.
          *     - `last_admin` (409): The change would leave no enabled administrator.
          *     - `last_sign_in_method` (409): The change would leave the account with no way to sign in.
-         *     - `library_busy` (409): A scan or metadata refresh holds the library.
+         *     - `folder_taken` (409): The target folder already holds files that are not the title's.
+         *     - `library_busy` (409): A scan, metadata refresh or title move holds the library.
          *     - `library_exists` (409): Another library uses this root path.
          *     - `no_download_client` (409): No enabled download client takes the release's protocol.
          *     - `no_profile` (409): No quality profile exists to judge releases.
@@ -5988,7 +6019,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "grab_closed" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "grab_closed" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -6514,12 +6545,13 @@ export interface components {
             finished_at?: string;
             tasks: components["schemas"]["JobTasks"];
             /** @description Latest snapshot. Omitted until the job reports. */
-            progress?: components["schemas"]["ScanProgress"] | components["schemas"]["MetadataProgress"] | components["schemas"]["TitleSearchJobResult"];
+            progress?: components["schemas"]["ScanProgress"] | components["schemas"]["MetadataProgress"] | components["schemas"]["TitleSearchJobResult"] | components["schemas"]["TitleMoveJobResult"];
             /**
              * @description Kept even when the job failed. A `title-search` job's result is a
-             *     `TitleSearchJobResult`.
+             *     `TitleSearchJobResult`; a `title-move` job's is a
+             *     `TitleMoveJobResult`.
              */
-            result?: components["schemas"]["ScanResult"] | components["schemas"]["MetadataResult"] | components["schemas"]["MetadataProgress"] | components["schemas"]["TitleSearchJobResult"];
+            result?: components["schemas"]["ScanResult"] | components["schemas"]["MetadataResult"] | components["schemas"]["MetadataProgress"] | components["schemas"]["TitleSearchJobResult"] | components["schemas"]["TitleMoveJobResult"];
             /** @description Things the job noticed that did not stop it. Omitted when none. */
             warnings?: string[];
             /** @description Set when `state` is `failed`. */
@@ -7361,9 +7393,8 @@ export interface components {
             /** Format: date-time */
             added_at: string;
         };
+        /** @description A season inside `getSeries`. It carries no cast or crew; the episodes carry their own. */
         Season: {
-            cast?: components["schemas"]["Credit"][];
-            crew?: components["schemas"]["Credit"][];
             id: string;
             series_id: string;
             number: number;
@@ -7750,11 +7781,24 @@ export interface components {
         };
         /**
          * @description One card of `listContinueWatching`. `kind` names the catalog route for
-         *     `item_id`; the episode fields are null for movies, so a client can draw
-         *     the card without calling `getEpisode`.
+         *     `item_id`; the episode fields are null for movies. The card and image
+         *     fields let a client draw the card (and a hero) without calling
+         *     `getMovie`, `getEpisode` or `getSeries`.
          */
         ContinueItem: {
             item_id: string;
+            /** @description The library of the movie, or of the episode's series. */
+            library_id: string;
+            /** @description The movie's genres, or the series' genres for an episode. */
+            genres: string[];
+            /** @description The movie or series poster. Omitted when there is none. */
+            poster_url?: string;
+            /** @description The episode's thumbnail. Omitted for movies and when there is none. */
+            still_url?: string;
+            /** @description The movie or series backdrop. Omitted when there is none. */
+            backdrop_url?: string;
+            /** @description The movie or series logo. Omitted when there is none. */
+            logo_url?: string;
             /**
              * @description Which catalog route `item_id` belongs to (`getMovie` or `getEpisode`).
              * @enum {string}
@@ -8328,6 +8372,45 @@ export interface components {
                 release_title?: string;
                 /** @description Why the grab failed. */
                 message?: string;
+            }[];
+        };
+        /**
+         * @description The `result` (and `progress`) of a `title-move` job. Once done,
+         *     `moved + unchanged + failed` plus the `not_moved` entries is `total`.
+         */
+        TitleMoveJobResult: {
+            /** @enum {string} */
+            kind: "series" | "movie";
+            title_id: string;
+            from_library_id: string;
+            /** @description The same as `from_library_id` for a move inside a library. */
+            to_library_id: string;
+            /** @description The old title folder; null for a title with no live file. */
+            from_path: string | null;
+            /** @description The new title folder; null for a title with no live file. */
+            to_path: string | null;
+            /** @description The title's live video files. */
+            total: number;
+            /** @description Files this job moved. */
+            moved: number;
+            /** @description Files already in place (an earlier move got them there). */
+            unchanged: number;
+            /** @description Files that could not move; at most 1 */
+            failed: number;
+            /** @description Other files that moved with the videos (subtitles */
+            sidecars_moved: number;
+            /** @description The old folder was emptied and removed. */
+            folder_removed: boolean;
+            files: {
+                file_id: string;
+                /** @description Relative to the old library root. */
+                from: string;
+                /** @description Relative to the new library root. */
+                to: string;
+                /** @enum {string} */
+                result: "moved" | "unchanged" | "failed" | "not_moved";
+                /** @description Why it failed. */
+                error?: string;
             }[];
         };
         /** @description The optional body of `searchEpisodeReleases` and `searchMovieReleases`. */
@@ -11464,10 +11547,47 @@ export interface operations {
                     "application/json": components["schemas"]["SeriesSettings"];
                 };
             };
+            /** @description A move started; the other fields were saved. */
+            202: {
+                headers: {
+                    /** @description URL of the job. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStarted"];
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            /** @description Not an administrator (`forbidden`), or a library root is read-only (`files_not_writable`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             404: components["responses"]["NotFound"];
+            /** @description A library is busy (`library_busy`), or the target folder holds other files (`folder_taken`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Moving needs the catalog and the scheduler (`not_implemented`). */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getSeriesMonitoring: {
@@ -11577,10 +11697,47 @@ export interface operations {
                     "application/json": components["schemas"]["MovieSettings"];
                 };
             };
+            /** @description A move started; the other fields were saved. */
+            202: {
+                headers: {
+                    /** @description URL of the job. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStarted"];
+                };
+            };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            /** @description Not an administrator (`forbidden`), or a library root is read-only (`files_not_writable`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             404: components["responses"]["NotFound"];
+            /** @description A library is busy (`library_busy`), or the target folder holds other files (`folder_taken`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Moving needs the catalog and the scheduler (`not_implemented`). */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     setSeasonMonitored: {

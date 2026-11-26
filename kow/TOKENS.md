@@ -483,6 +483,8 @@ a 44px glass circle with the initials right on the glass in `--text`, and no nam
 - `MinusIcon`: the bar of `AddIcon`, for a stepper's Decrease.
 - The title sheet's colour wash and the floating X use existing tokens (`--ground` for the dim, the `control`
   material for the X).
+- `--grabber`: white 50%, the title sheet's grab pill over its picture (like the phone's home indicator). That sheet
+  has no top hairline.
 
 ## Logo colours
 

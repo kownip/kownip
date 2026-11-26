@@ -64,6 +64,8 @@
 
 /* An action that removes or ends something. */
 .menu [role="menuitem"][data-tone="danger"], .menu [role="menuitem"][data-tone="danger"]:hover, .menu [role="menuitem"][data-tone="danger"]:focus-visible { color: var(--negative); }
+/* A busy entry (Sign out while it signs out): dimmed, and the pointer says to wait. */
+.menu button:disabled { opacity: 0.6; cursor: progress; }
 .menu .has-icon { display: flex; align-items: center; gap: 12px; }
 .menu .has-icon svg { width: 18px; height: 18px; flex: none; color: var(--muted); }
 .menu .menu-shortcut { margin-left: auto; padding-left: 12px; color: var(--muted); font-size: var(--fs-xs); }

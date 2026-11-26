@@ -251,8 +251,13 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 @media (hover: none) { .hm-disc { opacity: 0.9; } }
 .hm-art .hm-image-loading { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 0; }
 .hm-art > .hm-image { position: absolute; inset: 0; opacity: 0; }
-.hm-art > .hm-image[data-ready] { opacity: 1; animation: hm-image-in var(--dur-slow) var(--ease-soft); }
-@keyframes hm-image-in { from { opacity: 0; } }
+.hm-art > .hm-image[data-ready] { opacity: 1; }
+/* A picture that arrives (not one from the cache) fades in and settles from a little larger; the skeleton under it fades
+   out at the same time, so there is no dark gap between the two. */
+.hm-art > .hm-image[data-ready='loaded'] { animation: hm-image-in var(--dur-slow) var(--ease-out); }
+.hm-art:has(> .hm-image[data-ready='loaded']) > .hm-image-loading { animation: hm-skeleton-out var(--dur-slow) var(--ease-soft) forwards; }
+@keyframes hm-image-in { from { opacity: 0; scale: 1.04; } }
+@keyframes hm-skeleton-out { to { opacity: 0; } }
 :root[data-sheen] .hm-card .hm-art[data-material="tile"]::after { --sheen-light: var(--sheen-rim-poster); }
 :root[data-sheen] .hm-disc[data-material="control"]::after { --sheen-light: var(--sheen-rim-poster); --sheen-edge: var(--sheen-edge-large); }
 :root[data-sheen] .hm-disc:not(:hover)::after,

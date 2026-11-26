@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { useAuth } from '../api/auth'
 import { BrowseIcon } from '../icons/BrowseIcon'
 import { SearchIcon } from '../icons/SearchIcon'
 import { SettingsIcon } from '../icons/SettingsIcon'
@@ -16,3 +18,17 @@ export const ACCOUNT_ITEMS = {
   settings: { label: 'System', icon: <SettingsIcon /> },
   signOut: { label: 'Sign out', icon: <SignOutIcon /> },
 } as const
+
+/** Sign out for a menu entry or a More row. While moss ends the session the entry is disabled and reads "Signing out…".
+    `label` is the text to show; `busy` disables the entry. */
+export function useSignOut(): { busy: boolean; label: string; signOut: () => void } {
+  const auth = useAuth()
+  const [busy, setBusy] = useState(false)
+  const signOut = () => {
+    if (busy) return
+    setBusy(true)
+    // The session is dropped here even when the call fails (AuthProvider), so a failure needs no message.
+    void auth.signOut().catch(() => undefined).finally(() => setBusy(false))
+  }
+  return { busy, label: busy ? 'Signing out…' : ACCOUNT_ITEMS.signOut.label, signOut }
+}

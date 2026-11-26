@@ -1,2 +1,30 @@
 /* The client's More page (MorePage.tsx): the page frame around the shared More list (components/MoreList.css). */
 .mo { position: relative; z-index: 1; min-height: 100svh; padding: calc(var(--phone-bar-h) + env(safe-area-inset-top, 0px) + 12px) max(var(--gap), env(safe-area-inset-right, 0px)) calc(var(--phone-tabs-h) + env(safe-area-inset-bottom, 0px) + 24px) max(var(--gap), env(safe-area-inset-left, 0px)); }
+
+/* More ↔ More › Preferences ↔ a preference page: in a forward or back slide (slideTo) the page body is the Shell's
+   `shell-page`, so it swipes as the settings pages do while the bars stay put. */
+:root:is([data-slide='forward'], [data-slide='back']) .mo-main { view-transition-name: shell-page; }
+
+/* The Lounge Rooms card (MoreLounge.tsx): the room's poster (or the Lounge icon), its name and what it plays, then the
+   people in it. The whole card is one button. In a room a small pulsing dot marks it live. */
+.mo-lg { overflow: hidden; }
+.mo-lg-btn { display: grid; gap: 14px; width: 100%; padding: 16px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color var(--dur-fast) var(--ease-soft); }
+.mo-lg-btn:active { background: var(--active); }
+.mo-lg-btn:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; border-radius: var(--radius-panel); }
+.mo-lg-top { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.mo-lg-art { display: grid; place-items: center; flex: none; width: 56px; height: 56px; overflow: hidden; border-radius: var(--radius-item); background: var(--well); color: var(--accent); }
+.mo-lg-art img { width: 100%; height: 100%; object-fit: cover; }
+.mo-lg-art svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.mo-lg-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.mo-lg-text > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mo-lg-eyebrow { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-2xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+.mo-lg-text b { font-size: var(--fs-lg); font-weight: 600; }
+.mo-lg-line { color: var(--muted); font-size: var(--fs-sm); }
+.mo-lg-chevron { flex: none; width: var(--icon); height: var(--icon); fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; color: var(--faint); }
+.mo-lg-foot { display: flex; align-items: center; gap: 10px; min-height: 26px; padding-top: 12px; border-top: 1px solid var(--surface-line); color: var(--muted); font-size: var(--fs-sm); }
+.mo-lg-quiet { color: var(--faint); }
+.mo-lg-faces .avatar-disc { box-shadow: 0 0 0 2px var(--surface-fill); }
+.mo-lg-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--positive); animation: mo-lg-live var(--dur-loop) var(--ease-in-out) infinite alternate; }
+.mo-lg[data-live] .mo-lg-eyebrow { color: var(--positive); }
+@keyframes mo-lg-live { to { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .mo-lg-btn { transition: none; } .mo-lg-dot { animation: none; } }

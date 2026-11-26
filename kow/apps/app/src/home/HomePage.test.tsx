@@ -103,7 +103,11 @@ test('reveals Home artwork when it loads and falls back if it fails', async () =
   expect(image).not.toHaveAttribute('data-ready')
   expect(card.querySelector('.hm-image-loading')).toBeInTheDocument()
   fireEvent.load(image)
-  expect(image).toHaveAttribute('data-ready')
+  expect(image).toHaveAttribute('data-ready', 'loaded')
+  expect(card.querySelector('.hm-image-loading')).toBeInTheDocument() // fades out under the picture
+  // jsdom has no AnimationEvent, so React listens for the prefixed name there.
+  fireEvent(image, new Event('webkitAnimationEnd', { bubbles: true }))
+  expect(image).toHaveAttribute('data-ready', 'shown')
   expect(card.querySelector('.hm-image-loading')).not.toBeInTheDocument()
   fireEvent.error(image)
   expect(card.querySelector('.hm-image')).not.toBeInTheDocument()

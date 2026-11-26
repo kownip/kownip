@@ -1,23 +1,37 @@
-import { useState, type CSSProperties } from 'react'
+import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { getConfig } from '../config'
 import { useServerInfo } from '../api/passkeys'
 import forest from '../assets/signin/forest.webp'
 
-/** The picture beside the pre-app screens: the forest photo, or 3 to 5 library backdrops in slanted strips, as the
-    Sign-in artwork setting says. Pure decoration, so it is hidden from screen readers. A backdrop that fails to load
-    puts the forest back. On phones CSS hides the whole panel. */
+/** The width from which the picture is a panel beside the form. Must match the media query in AuthCard.css. */
+const PANEL_QUERY = '(min-width: 960px)'
+
+/** The picture of the pre-app screens: the forest photo or library backdrops, as the Sign-in artwork setting says.
+    Backdrops show in slanted strips: from 960px 3 to 5 of them in a panel beside the form, below 960px 3 of them
+    behind the form. The pictures load only after the page has loaded and at low priority, so they never hold up the
+    form. Below 960px they load one after another, so the first strip shows soon on a slow connection. Each picture
+    wipes in from the top when it has loaded. Pure decoration, so it is hidden from screen readers. A backdrop that
+    fails to load puts the forest back. */
 export function SigninArt() {
   const info = useServerInfo()
   const [failed, setFailed] = useState(false)
+  const panel = useSyncExternalStore(subscribePanel, () => window.matchMedia?.(PANEL_QUERY).matches ?? true, () => true)
+  const pageLoaded = usePageLoaded()
   const signin = info.data?.signin
-  const backdrops = !failed && signin?.artwork === 'backdrops' ? signin.backdrops ?? [] : []
+  const backdrops = (!failed && signin?.artwork === 'backdrops' ? signin.backdrops ?? [] : []).map((path) => `${getConfig().apiBase}${path}`)
+  const ready = pageLoaded && !info.isPending
+  const strips = panel ? backdrops : backdrops.slice(0, 3)
+  // How many strips may load their picture. On phones the next one starts when the one before it is done.
+  const [started, setStarted] = useState(1)
+  const allowed = panel ? strips.length : started
+  const next = (i: number) => setStarted((n) => Math.max(n, i + 2))
   return (
     <div className="auth-art" aria-hidden="true">
-      {info.isPending ? null : backdrops.length >= 3 ? (
+      {!ready ? null : backdrops.length >= 3 ? (
         <div className="auth-strips">
-          {backdrops.map((path, i) => (
-            <div key={path} className="auth-strip" style={{ '--i': i } as CSSProperties}>
-              <Picture src={`${getConfig().apiBase}${path}`} onError={() => setFailed(true)} />
+          {strips.map((src, i) => (
+            <div key={src} className="auth-strip" style={{ '--i': panel ? i : 0 } as CSSProperties}>
+              {i < allowed && <Picture src={src} onLoad={() => next(i)} onError={() => setFailed(true)} />}
             </div>
           ))}
         </div>
@@ -28,8 +42,29 @@ export function SigninArt() {
   )
 }
 
+const subscribePanel = (notify: () => void) => {
+  const list = window.matchMedia?.(PANEL_QUERY)
+  list?.addEventListener('change', notify)
+  return () => list?.removeEventListener('change', notify)
+}
+
+/** True once the window `load` event has fired: the scripts, styles and fonts of the form are in. */
+function usePageLoaded(): boolean {
+  const [loaded, setLoaded] = useState(() => document.readyState === 'complete')
+  useEffect(() => {
+    if (loaded) return
+    const done = () => setLoaded(true)
+    window.addEventListener('load', done, { once: true })
+    return () => window.removeEventListener('load', done)
+  }, [loaded])
+  return loaded
+}
+
 /** One image that fades in once it has loaded, so a slow picture does not paint in from the top. */
-function Picture({ src, onError }: { src: string; onError?: () => void }) {
+function Picture({ src, onLoad, onError }: { src: string; onLoad?: () => void; onError?: () => void }) {
   const [loaded, setLoaded] = useState(false)
-  return <img src={src} alt="" decoding="async" data-loaded={loaded || undefined} onLoad={() => setLoaded(true)} onError={onError} />
+  return (
+    <img src={src} alt="" decoding="async" fetchPriority="low" data-loaded={loaded || undefined}
+      onLoad={() => { setLoaded(true); onLoad?.() }} onError={onError} />
+  )
 }

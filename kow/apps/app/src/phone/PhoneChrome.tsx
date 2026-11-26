@@ -1,27 +1,25 @@
 // The client's phone chrome, at 760px and below: the shared top bar (PhoneTopBar in shared: the mark, a search field, the
-// Lounge button) and the bottom tab bar (Home, Library, More). Home, a title, More and the Shell pages (Library, Search, Preferences) all use it.
+// Lounge button) and the bottom tab bar (Home, Library). More opens from the avatar in the top bar. Home, a title, More and the Shell pages (Library, Search, Preferences) all use it.
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { BrowseIcon, HomeIcon, MoreIcon, PHONE_QUERY, PhoneTopBar, placeOn, usePhoneLayout, slideTo, useHideOnScroll, useMagnifier } from '@kow/shared'
+import { BrowseIcon, HomeIcon, PHONE_QUERY, PhoneTopBar, placeOn, usePhoneLayout, slideTo, useHideOnScroll, useMagnifier } from '@kow/shared'
 import './PhoneChrome.css'
 
 export { PHONE_QUERY, PhoneTopBar, usePhoneLayout }
 
-export type PhoneTab = 'home' | 'library' | 'more'
+export type PhoneTab = 'home' | 'library'
 
-/** The tab to mark for a route: Library for `library/*`, More for `more` and `preferences/*`, Home for `/`. Other
-    pages (a title, Search) mark none. */
+/** The tab to mark for a route: Library for `library/*`, Home for `/`. Other pages (More and the pages under it, a title,
+    Search) mark none. */
 export function currentTab(pathname: string): PhoneTab | null {
   if (pathname === '/' || pathname === '') return 'home'
   if (pathname === '/library' || pathname.startsWith('/library/')) return 'library'
-  if (pathname === '/more' || pathname === '/preferences' || pathname.startsWith('/preferences/')) return 'more'
   return null
 }
 
 const TABS: { key: PhoneTab; to: string; label: string; icon: ReactNode }[] = [
   { key: 'home', to: '/', label: 'Home', icon: <HomeIcon /> },
   { key: 'library', to: '/library', label: 'Library', icon: <BrowseIcon /> },
-  { key: 'more', to: '/more', label: 'More', icon: <MoreIcon /> },
 ]
 
 /** Scrolls the page back to the top: the Shell's canvas when there is one, else the window. */
@@ -35,7 +33,7 @@ function scrollToTop() {
 const HOLD_MS = 200
 const SLOP = 8
 
-/** The bottom tab bar: Home, Library, More. It is the settings pages' phone tab bar (the Shell's side rail CSS): a floating
+/** The bottom tab bar: Home, Library. It is the settings pages' phone tab bar (the Shell's side rail CSS): a floating
     rounded bar with the current tab in one sliding capsule; press and hold, or drag along it, to scrub with the magnifier. */
 export function PhoneTabs({ hidden = false }: { hidden?: boolean } = {}) {
   const { pathname } = useLocation()

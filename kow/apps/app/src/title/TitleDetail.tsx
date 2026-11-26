@@ -12,9 +12,9 @@ import { useHomeScopes } from '../home/homeScopes'
 import { ChromeProvider } from '../home/chrome'
 import { tokensChrome } from '../home/TokensChrome'
 import { SetItemAnswers, useRoomPlay } from '../lounge/roomPlay'
-import { TITLE_ART, arrivedByCard, closeTitle, toggleTitleHero } from './transition'
+import { TITLE_ART, arrivedByCard, closeTitle, titlePeek, toggleTitleHero } from './transition'
 import { useInTitleSheet } from './TitleSheet'
-import { ActionRow, LabelledAction, LabelledMenu, PlayRow, PlaySide } from './LabelledActions'
+import { ActionRow, LabelledAction, LabelledMenu, PlayLeft, PlayRow, PlaySide } from './LabelledActions'
 import { loadContinue, loadEpisode, loadLibrary, loadMore, loadSeriesEpisodes, loadSeriesProgress } from './api'
 import { DemoError, isDemo } from './demo'
 import { clock, isPartial, loadProgress, loadSubtitle, saveSubtitle, resumeAt, setWatched, type Progress, type SubtitlePick } from './playback'
@@ -28,6 +28,8 @@ import { ReleaseSearch } from './ReleaseSearch'
 import { EpisodeFacts, fileRows } from './EpisodeFacts'
 import { usePhoneLayout } from '../phone/PhoneChrome'
 import { useBackdropScroll } from '../phone/backdropScroll'
+import { SwipeRow, type SwipeChoice, type SwipeChoices } from './SwipeRow'
+import { useSwipes, type SwipeAction, type SwipeSlot } from './swipeActions'
 import './TitleDetail.css'
 
 type Movie = components['schemas']['Movie']
@@ -51,7 +53,8 @@ let returningEpisode: { seriesId: string; season: number; episodeId: string } | 
 /* ---- small helpers ---- */
 
 const hue = (id: string) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7)
-const art = (id: string, url?: string) => (url ? `url("${url}") center / cover` : `linear-gradient(135deg, hsl(${hue(id)} 42% 24%), hsl(${(hue(id) + 40) % 360} 38% 12%))`)
+// A picture, or the plain ground colour when there is none (no drawn placeholder).
+const art = (_id: string, url?: string) => (url ? `url("${url}") center / cover` : 'var(--ground)')
 /** "Series · S1 E2", or "Series · Special 2" for season 0. */
 const episodeEyebrow = (series: string, s: Season, e: { number: number }) => `${series} · ${s.number === 0 ? `Special ${e.number}` : `S${s.number} E${e.number}`}`
 const seasonName = (s: Season) => s.title || (s.number === 0 ? 'Specials' : `Season ${s.number}`)
@@ -59,6 +62,8 @@ const left = (p: Progress) => {
   const min = Math.max(1, Math.round((p.duration_ms - p.position_ms) / 60000))
   return `${min < 60 ? `${min} min` : clock(p.duration_ms - p.position_ms)} left`
 }
+/** How far in a saved position is, 0 to 1. */
+const share = (p: Progress) => p.position_ms / p.duration_ms
 const minutes = (s?: number) => (s ? `${Math.round(s / 60)} min` : '')
 // A bare date (2025-04-18) is read as UTC midnight, so it is shown in UTC too: otherwise a western time zone shows the day before.
 const airDate = (d?: string) => (d ? new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: d.length === 10 ? 'UTC' : undefined }) : '')
@@ -424,9 +429,25 @@ function revealRow(row: HTMLElement) {
 /** "S1 · E4", or "Special 2" for season 0. */
 const episodePlace = (s: Season, n: number) => (s.number === 0 ? `Special ${n}` : `S${s.number} · E${n}`)
 
+/** What one swipe setting does to an episode, or nothing when it cannot apply (Play on an episode that is not there,
+    Automatic Search for anyone but an administrator). */
+function episodeSwipe(action: SwipeAction, ep: EpisodeListItem, progress: Progress | null | undefined, act: { start: (at: number) => void; toggleWatched: () => void; search?: () => void }): SwipeChoice | undefined {
+  const owned = isOwned(ep)
+  switch (action) {
+    case 'play': return owned ? { label: isPartial(progress) ? 'Resume' : 'Play', icon: <PlayIcon />, filled: true, tone: 'accent', run: () => act.start(resumeAt(progress ?? null)) } : undefined
+    case 'restart': return owned ? { label: 'From start', icon: <RefreshIcon />, tone: 'accent', run: () => act.start(0) } : undefined
+    case 'watched': return owned ? { label: progress?.watched ? 'Unwatched' : 'Watched', icon: <CheckIcon />, tone: 'positive', run: act.toggleWatched } : undefined
+    case 'search': return act.search && { label: 'Search', icon: <SearchIcon />, tone: 'warning', run: act.search }
+    case 'none': return undefined
+  }
+}
+
+const SWIPE_KEYS: Record<SwipeSlot, keyof SwipeChoices> = { 'left-short': 'leftShort', 'left-long': 'leftLong', 'right-short': 'rightShort', 'right-long': 'rightLong' }
+
 /** One line per episode at phone width: the still on the left (badge, progress, watched mark), then the title, the air
-    date and two lines of the overview. The whole row opens the episode's sheet. */
-export function PhoneEpisodeRow({ ep, progress, onOpen, monitor }: { ep: EpisodeListItem; progress?: Progress | null; onOpen: () => void; monitor?: RowMonitor }) {
+    date and two lines of the overview. The whole row opens the episode's sheet; a swipe runs the actions set in
+    Preferences (SwipeRow). */
+export function PhoneEpisodeRow({ ep, progress, onOpen, monitor, swipes = {} }: { ep: EpisodeListItem; progress?: Progress | null; onOpen: () => void; monitor?: RowMonitor; swipes?: SwipeChoices }) {
   const owned = isOwned(ep)
   const partial = owned && isPartial(progress)
   const watched = owned && !!progress?.watched
@@ -434,7 +455,7 @@ export function PhoneEpisodeRow({ ep, progress, onOpen, monitor }: { ep: Episode
   const status = ep.availability === 'unaired' ? (aired ? `Airs ${aired}` : 'Not aired yet') : 'Not downloaded'
   const key = owned ? ep.id : `${ep.season_number}-${ep.number}`
   return (
-    <li className={`td-pep${owned ? '' : ' is-missing'}${watched ? ' is-watched' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}`} data-ep={key}>
+    <SwipeRow className={`td-pep${owned ? '' : ' is-missing'}${watched ? ' is-watched' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}`} data-ep={key} choices={swipes}>
       <button type="button" className="td-pep-btn" aria-haspopup="dialog" onClick={onOpen}>
         <span className="td-pep-th" data-material="tile" style={{ background: art(key, posterSrc(ep.thumb_url, getConfig().apiBase)) }}>
           <span className="td-pep-badge">E{ep.number}</span>
@@ -447,12 +468,13 @@ export function PhoneEpisodeRow({ ep, progress, onOpen, monitor }: { ep: Episode
           {ep.overview && <span className="td-pep-d">{ep.overview}</span>}
         </span>
       </button>
-    </li>
+    </SwipeRow>
   )
 }
 
 /** The bottom sheet for one episode, tall (just under the top inset): the phone's episode details. Each fact appears
-    once: the still (the only progress bar on its foot), the title and "date · length", Play or "Resume · time left"
+    once: the still at the top, running to the sheet's edge and fading out, with the season and episode, the title,
+    "date · length" and the only progress bar over its foot, then Play or "Resume · time left"
     (the only time left) with Play from beginning beside it when part watched, round actions (Watched, Subtitles, More:
     the rest of the wide screen's "…" menu), the overview (four lines, a tap opens the rest), then the credits, the file
     and the links. Playing closes the sheet first, so the player is not under it. */
@@ -463,7 +485,6 @@ export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClo
 }) {
   const owned = isOwned(ep)
   const title = ep.title || `Episode ${ep.number}`
-  const partial = owned && isPartial(progress)
   const key = owned ? ep.id : `${ep.season_number}-${ep.number}`
   const [open, setOpen] = useState(false)
   const full = useEpisode(ep.id)
@@ -471,12 +492,15 @@ export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClo
     <button type="button" className="td-sheet-d" data-open={open || undefined} aria-expanded={open} onClick={() => setOpen(!open)}><span>{ep.overview}</span></button>
   )
   return (
-    <Drawer variant="bottom" size="tall" title={episodePlace(season, ep.number)} onClose={onClose} className="td-sheet">
-      <div className="td-sheet-still" data-material="tile" data-drawer-grab style={{ background: art(key, posterSrc(ep.still_url ?? ep.thumb_url, getConfig().apiBase)) }}>
-        {partial && <i className="td-prog"><i style={{ width: `${(progress.position_ms / progress.duration_ms) * 100}%` }} /></i>}
+    <Drawer variant="bottom" head="float" title={episodePlace(season, ep.number)} onClose={onClose} className="td-sheet">
+      <div className="td-sheet-hero" data-drawer-grab>
+        <div className="td-sheet-still" aria-hidden="true" style={{ background: art(key, posterSrc(ep.still_url ?? ep.thumb_url, getConfig().apiBase)) }} />
+        <div className="td-sheet-copy">
+          <p className="td-sheet-place" aria-hidden="true">{episodePlace(season, ep.number)}</p>
+          <h3 className="td-sheet-title">{title}</h3>
+          <p className="td-sheet-meta">{episodeMeta(ep, owned)}</p>
+        </div>
       </div>
-      <h3 className="td-sheet-title">{title}</h3>
-      <p className="td-sheet-meta">{episodeMeta(ep, owned)}</p>
       {owned
         ? <SheetActions ep={ep} progress={progress} title={title} eyebrow={eyebrow} play={play} onClose={onClose} rememberReturn={rememberReturn} overview={overview} searches={searches} />
         : <>
@@ -518,7 +542,7 @@ function SheetActions({ ep, progress, title, eyebrow, play, onClose, rememberRet
     <>
       <PlayRow>
         <button type="button" className="btn primary td-sheet-play" data-autofocus onClick={() => start(resumeAt(progress ?? null))}>
-          <PlayIcon />{partial ? `Resume · ${left(progress)}` : 'Play'}
+          <PlayIcon />{partial ? <><span className="td-play-label">Resume</span>{' '}<PlayLeft share={share(progress)} left={left(progress)} /></> : 'Play'}
         </button>
         {partial && <PlaySide label={fromStart!.label} icon={<RefreshIcon />} onClick={fromStart!.onSelect} />}
       </PlayRow>
@@ -607,6 +631,8 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
   const guide = useQuery({ queryKey: ['series-episodes', series.id], retry: false, queryFn: () => loadSeriesEpisodes(series.id) })
   const monitoring = useSeriesMonitoring(series.id)
   const searches = useEpisodeSearches(series, monitoring)
+  const swipeSettings = useSwipes()
+  const toggleWatched = useWatchedToggle()
   /** An administrator's dimming for a row; nothing for anyone else. */
   const monitorOf = (e: EpisodeListItem): RowMonitor | undefined =>
     monitoring.on ? { unmonitored: !monitoring.wanted(e.season_number, e.number) } : undefined
@@ -642,6 +668,23 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
   const [held, setHeld] = useState(0)
 
   useEffect(() => () => stopFollowing.current(), [])
+
+  /** A phone row's swipes, from the settings: Play and Play from beginning play as the episode's sheet does. */
+  const swipesOf = (e: EpisodeListItem): SwipeChoices => {
+    const p = isOwned(e) ? progress.get(e.id) : undefined
+    const auto = searches.entries(e)[0]
+    const act = {
+      start: (at: number) => {
+        if (!isOwned(e) || !season) return
+        play(e.id, at, e.title || `Episode ${e.number}`, episodeEyebrow(series.title, season, e), () => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: e.id } })
+      },
+      toggleWatched: () => { if (isOwned(e)) toggleWatched(e.id, p, (e.runtime_s ?? 0) * 1000, e.series_id) },
+      search: auto && auto !== 'separator' && 'onSelect' in auto ? auto.onSelect : undefined,
+    }
+    const out: SwipeChoices = {}
+    for (const slot of Object.keys(SWIPE_KEYS) as SwipeSlot[]) out[SWIPE_KEYS[slot]] = episodeSwipe(swipeSettings[slot], e, p, act)
+    return out
+  }
 
   // Reveal a restored episode after returning from playback.
   const keepFocusedVisible = () => {
@@ -759,7 +802,7 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
       </div>
       {guide.isError && <p className="tp-error" role="alert">The episodes could not be loaded.</p>}
       <ul key={season.number} ref={scroller} className="td-scroll" data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled || fillViewport ? undefined : { minHeight: held }}>
-        {phone ? items.map((e) => <PhoneEpisodeRow key={isOwned(e) ? e.id : `${e.season_number}-${e.number}`} ep={e} progress={isOwned(e) ? progress.get(e.id) : undefined} onOpen={() => setSheet(e)} monitor={monitorOf(e)} />)
+        {phone ? items.map((e) => <PhoneEpisodeRow key={isOwned(e) ? e.id : `${e.season_number}-${e.number}`} ep={e} progress={isOwned(e) ? progress.get(e.id) : undefined} onOpen={() => setSheet(e)} monitor={monitorOf(e)} swipes={swipesOf(e)} />)
         : items.map((e) => !isOwned(e) ? <MissingRow key={episodeKey(e)} ep={e} monitor={monitorOf(e)} searches={searches.entries(e)} selected={episodeKey(e) === selectedId} onSelect={() => select(episodeKey(e))} onFocus={() => { stopFollowing.current(); setPicked({ season: season.number, id: episodeKey(e) }); if (isKeyboardInput()) followFocused() }} onDetails={() => setDetails(episodeKey(e))} /> : (
           <EpisodeRow key={e.id} ep={e} monitor={monitorOf(e)} searches={searches.entries(e)} progress={progress.get(e.id)} eyebrow={episodeEyebrow(series.title, season, e)} selected={e.id === selectedId} play={play}
             onSelect={() => select(e.id)} onFocus={() => { stopFollowing.current(); setPicked({ season: season.number, id: e.id }); if (isKeyboardInput()) followFocused() }} onDetails={() => setDetails(e.id)} rememberReturn={() => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: e.id } }} />
@@ -960,6 +1003,9 @@ export function PhoneTitleHeader({ info, kind, children }: { info: Movie | Serie
   const top = useRef<HTMLDivElement>(null)
   const inSheet = useInTitleSheet()
   useBackdropScroll(top, true)
+  const peekPoster = titlePeek(info.id)?.poster
+  const backdropReady = useDecoded(peekPoster ? backdrop : undefined)
+  const [peekDone, setPeekDone] = useState(false)
   const seasonCount = kind === 'series' ? (info as Series).seasons.length : 0
   const facts = [
     info.year ? String(info.year) : undefined,
@@ -975,7 +1021,11 @@ export function PhoneTitleHeader({ info, kind, children }: { info: Movie | Serie
       {/* A card opened on a phone grows into this picture (the shared name, title/transition.ts). */}
       <div ref={top} className="td-ph-top" style={{ viewTransitionName: arrivedByCard() ? TITLE_ART : undefined }}>
         {/* The frame stays put and carries the sheet's bottom fade; the picture inside it moves with the scroll. */}
-        <div className="td-ph-art" aria-hidden="true"><div className="td-ph-back" style={{ background: art(info.id, backdrop) }} /></div>
+        <div className="td-ph-art" aria-hidden="true">
+          <div className="td-ph-back" style={{ background: art(info.id, backdrop) }} />
+          {/* The skeleton's soft card poster stays on top until the backdrop has loaded, then fades into it. */}
+          {peekPoster && !peekDone && <PeekPoster src={peekPoster} gone={backdropReady} onGone={() => setPeekDone(true)} />}
+        </div>
         <div className="td-ph-shade" aria-hidden="true" />
         <h1 className="td-ph-title">{logo && !logoFailed ? <img src={logo} alt={info.title} onError={() => setLogoFailed(true)} /> : info.title}</h1>
       </div>
@@ -993,10 +1043,77 @@ export function PhoneTitleHeader({ info, kind, children }: { info: Movie | Serie
   )
 }
 
+/** True once picture `src` is loaded and decoded (or failed: nothing better will come); false without `src`. */
+function useDecoded(src: string | undefined) {
+  const [done, setDone] = useState<string>()
+  useEffect(() => {
+    if (!src) return
+    let live = true
+    const img = new Image()
+    img.src = src
+    void img.decode().catch(() => undefined).then(() => { if (live) setDone(src) })
+    return () => { live = false }
+  }, [src])
+  return !!src && done === src
+}
+
+/** The opening card's poster, soft and dimmed, in the phone header's picture area while the real backdrop is not
+    there yet. With `gone` it fades out, then calls `onGone`. */
+function PeekPoster({ src, gone = false, onGone }: { src: string; gone?: boolean; onGone?: () => void }) {
+  return (
+    <div className="td-ph-peek" data-gone={gone || undefined} onTransitionEnd={(e) => { if (gone && e.target === e.currentTarget) onGone?.() }}>
+      <div className="td-ph-back" style={{ backgroundImage: `url("${src}")` }} />
+    </div>
+  )
+}
+
+/** PhoneTitleHeader's shape while the title loads, from the same classes, so the picture, the title, the facts, the
+    Play row, the icon row and the overview fill in where they stand. A title opened from a card (`titlePeek`) shows
+    what the card showed: its poster, soft, in the picture area, and its name and year. Bars stand for the rest. */
+function PhoneTitleSkeleton({ id }: { id: string }) {
+  const seen = titlePeek(id)
+  return (
+    <header className="td-ph" aria-label={seen ? `Loading ${seen.title}` : 'Loading title'}>
+      <div className="td-ph-top" style={{ viewTransitionName: arrivedByCard() ? TITLE_ART : undefined }}>
+        <div className="td-ph-art" aria-hidden="true">{seen?.poster && <PeekPoster src={seen.poster} />}</div>
+        <div className="td-ph-shade" aria-hidden="true" />
+        <div className="td-ph-title">{seen ? seen.title : <SkeletonBar width="min(220px, 55vw)" className="td-sk-ph-title" />}</div>
+      </div>
+      <div className="td-ph-body" aria-hidden="true">
+        <p className="td-ph-facts">{seen?.year ? <>{seen.year} · <SkeletonBar width={100} /></> : <SkeletonBar width={150} />}</p>
+        <p className="td-ph-genres"><SkeletonBar width={110} className="td-sk-ph-small" /></p>
+        <div className="td-ph-acts">
+          <div className="la-play"><SkeletonBar className="td-sk-ph-play" /></div>
+          <div className="la-row">
+            {[0, 1, 2].map((i) => (
+              <span key={i} className="la-act"><SkeletonBar className="td-sk-ph-disc" /><SkeletonBar width={44} className="td-sk-ph-small" /></span>
+            ))}
+          </div>
+        </div>
+        <div className="td-sk-ph-lede"><SkeletonBar width="100%" /><SkeletonBar width="100%" /><SkeletonBar width="70%" /></div>
+      </div>
+    </header>
+  )
+}
+
 /** The page while its title is still loading: the real page's top bar and hero frame with bars where the words will be,
     so opening a title fills in rather than flashing a different page first. */
-export function TitleLoading({ collapsed }: { collapsed: boolean }) {
+export function TitleLoading({ id = '', collapsed }: { id?: string; collapsed: boolean }) {
   const navigate = useNavigate()
+  const phone = usePhoneLayout()
+  const inSheet = useInTitleSheet()
+  const peekPoster = titlePeek(id)?.poster
+  if (phone) return (
+    <ChromeProvider value={tokensChrome}>
+      <div className={`hm td td--phone${inSheet ? ' td--sheet' : ''}`} data-skin="tokens" aria-busy="true">
+        {!inSheet && <TopBar onBack={() => closeTitle(navigate)} />}
+        {/* In the sheet: the wash layer the loaded page puts its blurred backdrop in, here the card's poster (or the
+            plain ground). */}
+        {inSheet && <div className="td-wash" aria-hidden="true"><div className="td-wash-img" style={{ background: peekPoster ? `url("${peekPoster}")` : 'var(--ground)' }} /></div>}
+        <main><PhoneTitleSkeleton id={id} /></main>
+      </div>
+    </ChromeProvider>
+  )
   return (
     <ChromeProvider value={tokensChrome}>
       <div className="hm td" data-skin="tokens" data-hero-collapsed={collapsed || undefined} aria-busy="true">
@@ -1110,8 +1227,8 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const phoneActions = <>
     {playable && itemId && (
       <PlayRow>
-        <button type="button" className="btn primary td-ph-play" aria-label={title.kind === 'series' ? label : undefined} onClick={() => playFrom(resumeAt(progress ?? null))}>
-          <PlayIcon /><span className="td-play-label">{label}</span>{title.kind === 'movie' && isPartial(progress) && <span className="td-left">{left(progress)}</span>}
+        <button type="button" className="btn primary td-ph-play" onClick={() => playFrom(resumeAt(progress ?? null))}>
+          <PlayIcon /><span className="td-play-label">{title.kind === 'movie' && isPartial(progress) ? 'Resume' : label}</span>{isPartial(progress) && <>{' '}<PlayLeft share={share(progress)} left={left(progress)} /></>}
         </button>
         {isPartial(progress) && <PlaySide label="Play from beginning" icon={<RefreshIcon />} onClick={() => playFrom(0)} />}
       </PlayRow>

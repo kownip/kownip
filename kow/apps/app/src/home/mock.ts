@@ -82,18 +82,10 @@ export const watching = { who: 'Mika', title: 'Ashfall Tapes', episode: 'S2 E3' 
 /** How many cards a row shows before it ends in the "Browse all" card. */
 export const MAX_ROW = 8
 
-/** The art is a gradient from a hue, so no image files are needed. */
-export function art(t: Pick<Title, 'hue' | 'variant'>, wide = false): string {
-  const h = t.hue, h2 = (h + 42) % 360
-  const layers: string[] = []
-  if (t.variant === 0) layers.push(`radial-gradient(circle at ${wide ? 72 : 66}% 36%, hsl(${h} 90% 66%) 0 9%, hsl(${h} 90% 66% / 0) 9.4%)`)
-  if (t.variant === 1) layers.push(`repeating-linear-gradient(115deg, hsl(${h} 70% 55% / 0.3) 0 12px, transparent 12px 34px)`)
-  if (t.variant === 2) layers.push(`linear-gradient(180deg, transparent 60%, hsl(${h2} 55% 10%) 60%)`)
-  if (t.variant === 3) layers.push(`radial-gradient(40% 55% at 30% 72%, hsl(${h} 80% 52% / 0.85), transparent 70%)`, `radial-gradient(35% 45% at 70% 30%, hsl(${h2} 80% 55% / 0.6), transparent 70%)`)
-  layers.push(`radial-gradient(70% 90% at 82% 18%, hsl(${h} 70% 46% / 0.85), transparent 62%)`)
-  layers.push(`radial-gradient(60% 70% at 12% 92%, hsl(${h2} 62% 34% / 0.85), transparent 66%)`)
-  layers.push(`linear-gradient(165deg, hsl(${h} 45% 20%), hsl(${h2} 55% 6%))`)
-  return layers.join(',')
+/** The art of a title with no picture, or while its picture loads: the plain ground colour. A drawn placeholder costs
+    paint time on every card and tells the viewer nothing. */
+export function art(): string {
+  return 'var(--ground)'
 }
 
 export function matchShortcut(h: Shortcut): Title[] {
