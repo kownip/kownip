@@ -5,6 +5,26 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
+- [ ] Mobile view work (scope set with the user as it goes). Also: the Home hero page that slides in is not inert (so nothing dims mid-swipe) and its heading is not remounted. First: the login form flickers on reload (the signed-out `getMe` 401 cleared the whole query cache, so server info and setup refetched). Gate: an auth test that a signed-out load keeps the login queries, tests for other changed components, lint and typecheck; check 390px on a real phone and desktop. Branch: feat/mobile-view, worktree: /Users/littlerandom/development/kownip-worktrees/mobile-view/kow
+- [ ] Ask moss for sized images: `srcset`/`sizes` with moss `?w=` (320, 640, 960, 1280, 1920) on sign-in strips, Home hero and shelves, title backdrops, posters and episode stills. Waits for moss "Image sizes" in the pinned spec. Gate: tests that each image picks a `w` for its layout width; check the network panel at 390px and desktop.
+- [ ] Match the Home and phone navbar logos to the Admin logo. Gate: check the logo color in each navbar stylesheet.
+
+## Title page
+
+- [ ] Show the space full-size episode stills use (moss `GET /api/v1/admin/images/usage`) beside the moss stills settings, after it is in the pinned spec. The settings themselves (`KOWNIP_METADATA_STILLS*`) show on the settings screen with no change. Gate: a test for the usage line; check that the three settings show and save; lint and typecheck; desktop and 390px in a browser.
+
+- [ ] Follow the moss item "Every listed episode is a library episode", after it is in the pinned spec. (1) A
+  "Delete title" action for an admin on the library and title pages: confirm, then call the moss delete API; it
+  removes the title, its pictures and details. (2) The up-next card: when moss lists skipped episodes, say "E4 is
+  not in your library. Up next: E5", then count down as now. When there is no next episode but a missing one, say
+  "The next episode, E4, is not in your library" and do not count down. (3) Seasons show "N of M episodes"; a
+  season with no files shows as missing. (4) An episode with no file has an `id` now: its details open from it.
+  Gate: tests for the delete confirm, both up-next texts and the season count; lint and typecheck; desktop and
+  390px in a browser.
+
+
+- [ ] **Request dialog (K5).** Clicking a search result opens a quick info card (poster, title, year, rating, runtime, genres, a short overview, and whether it is in a library or already requested) with two actions: Quick request (one click, server defaults: default library, profile and client; for a series the monitor default and all seasons; searches now) and Request… (opens the granular modal). Request… opens a request modal (like Seerr's) in place of `RequestBox`: a Server dropdown (the moss servers kow knows; disabled when there is one), then library, quality profile, download client, tags, folder name, Search now; for a series a seasons and episodes picker, monitor preset, monitor new seasons and series type; for a film minimum availability. Advanced fields show only with `request_advanced`; other users see library and seasons. Fields come from `GET /requests/options`. Waits for moss T8. Gate: tests for the card's states (available, requested, not requested), the quick request body (defaults only), the request body per kind, the disabled single-server dropdown, hidden advanced fields without the permission, and errors; lint and typecheck.
+
 ## Libraries
 
 - [ ] Refresh the server name in Libraries after Admin saves or resets it. Gate: settings test for the saved name and reset. Branch: fix/library-server-name, worktree: /Users/littlerandom/development/kownip-worktrees/library-server-name/kow
@@ -79,10 +99,6 @@ Design: mock-up in `design/admin-library-settings/` (option 4 for the rail and t
 rows). Take these in order; each step builds on the one before. moss has one `root_path` per library and no per-library
 metadata provider; only `name`, `scan_interval_s` and `auto_metadata` can be patched.
 
-- [ ] **Healthy state.** Add `healthy` to `StatusKind`: nothing queued, running or paused for the library, no failed
-  files in its last scan, and `unmatched` and `unprobed` both 0. If counts are unavailable, keep "Scanned". Add
-  `StateCheckIcon` so the shape carries the meaning. Gate: `librariesModel` tests for every
-  transition; state-pill render test; lint and typecheck.
 - [ ] **Settings box.** `SettingsBox` on the `Preview` shell: a section rail on the left (its own look, not the shell
   rail), content on the right, one Done button. Sections: **General** (name, scan interval), **Folders** (the single
   `root_path`, read-only, with a note that a change means delete and recreate) and **Metadata** (automatic metadata
@@ -97,11 +113,22 @@ metadata provider; only `name`, `scan_interval_s` and `auto_metadata` can be pat
 ## 4. Acquisition follow-ups
 
 - [ ] **Accept Sonarr and Radarr custom format JSON** in the format import dialog (`FormatTransfer.tsx`), as
-  pasted from guides: `specifications` with `fields`. Wait for moss item 10's mapping table. Gate: converter
+  pasted from guides: `specifications` with `fields`. Wait for moss importer I6 (mapping table in `moss/docs/importer.md` 5.4). Gate: converter
   tests with real exports, a report of dropped conditions in the dialog, lint and typecheck.
-- [ ] **Release profiles screen.** After moss item 9: a Release profiles tab on Acquisition, as cards and a dialog
-  (terms with scores, required and ignored terms, an "Applies to" choice of movies, shows or both), with a test field. Gate: model and page tests, lint and
+- [ ] **Release profiles screen.** After moss importer I3: a Release profiles tab on Acquisition, as cards and a dialog
+  (required and ignored terms, indexers, tags and excluded tags, an "Applies to" choice of movies, shows or both), with a test field. Gate: model and page tests, lint and
   typecheck, a browser check at desktop and 390px, `PAGES.md` and `TOKENS.md` updated.
+
+- [ ] **Acquisition settings, delay profiles, profile language and rename switch.** Screens for moss importer I1
+  (retention, minimum age, maximum size, propers, paused; rename episodes and rename movies on Naming), I2 (the
+  language field on a quality profile) and I4 (delay profiles as an ordered, draggable list with tags). After each
+  moss phase is committed and the spec re-pinned. Gate: model and page tests, lint and typecheck, a browser check at
+  desktop and 390px.
+- [ ] **Import wizard (Admin → Settings → Import).** After moss importer I8. Steps: add sources (URL and key, or a
+  backup zip; several instances), type masked secrets, review the plan (matched indexers and clients to confirm,
+  clashes to decide, dropped items with reasons), apply, then the report with the Switch over step (I10). Titles
+  step after I9. Design: `moss/docs/importer.md` section 12. Gate: a test per step and its request body, error
+  states, lint and typecheck, a browser check at desktop and 390px.
 
 ## Lounge Rooms (synchronized group watching)
 
@@ -120,3 +147,15 @@ Plan: `../moss/docs/lounge-rooms.md` (local only). L1 to L13 and the phone, pres
   playback behaviour. Gate: find which part Safari refuses (10-bit, PQ, level 150, or the master); kow probes what it
   sends with `mediaCapabilities` (profile, `transferFunction: 'pq'`, size), or moss picks a variant Safari plays;
   "The Biggest Little Farm: The Return" plays in Safari 27 and still plays as remux in Chrome.
+
+## Media segments (skip intro, recap and credits)
+
+- [ ] Add skip buttons to the player, after moss S4 (segments API) is in the pinned spec. "Skip intro" and "Skip recap"
+  while inside the segment; "Skip credits" jumps to the next scene (end of the block), not the file end; next-episode
+  autoplay waits for the `final` credits block. Gate: player tests for each kind, a credits block followed by a scene,
+  `end_ms` null, no button outside a segment; lint and typecheck; check desktop and 390px in a browser. Branch: feat/media-segments, worktree: /Users/littlerandom/development/kownip-worktrees/media-segments/kow
+- [ ] Add the admin segments screen, after moss S4 (admin code now lives in `apps/app/src/admin/`; rebase on `main` first): per item list of segments with every source's candidates, edit,
+  lock, delete, re-resolve, "detect now" on a show, season or item; Settings: the detection switch (on by default),
+  per-library mode, per-show include/exclude, quiet hours, budget, opt-in community sources; the IntroDB attribution
+  line on the About page (only when IntroDB is on).
+  Gate: tests for edit, lock and re-resolve; lint and typecheck; check desktop and 390px in a browser. Branch: feat/media-segments, worktree: /Users/littlerandom/development/kownip-worktrees/media-segments/kow
