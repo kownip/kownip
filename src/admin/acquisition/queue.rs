@@ -269,6 +269,15 @@ impl Handler {
             )
             .await
             .map_err(Failure::internal)?;
+        if block {
+            crate::catalog::history::download_failed(
+                self.grab_store.db(),
+                &grab,
+                "removed by an administrator",
+                true,
+            )
+            .await;
+        }
         if let Some(events) = &self.events {
             events.removed(&grab.id, block).await;
         }

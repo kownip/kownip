@@ -369,6 +369,11 @@ impl Store {
             .bind(owner_id.to_string())
             .execute_tx(&mut tx)
             .await?;
+        // A request made before the title was in the library monitors it
+        // now.
+        if !metadata_id.is_empty() && matches!(owner_kind, OWNER_MOVIE | OWNER_SERIES) {
+            super::monitoring::monitor_requested_tx(&mut tx, table, owner_id).await?;
+        }
         for id in [previous.as_str(), metadata_id] {
             if !id.is_empty() {
                 refs.push(IndexRef {

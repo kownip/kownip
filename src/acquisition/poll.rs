@@ -269,6 +269,7 @@ impl Poller {
             tracing::error!(grab = %grab.id, error = %e, "downloads: cannot blocklist the release");
         }
         self.set(grab, state::FAILED, Some(&reason)).await;
+        crate::catalog::history::download_failed(self.grabs.db(), grab, &reason, false).await;
         if remove {
             if let Err(e) = adapter.remove(&grab.client_item_id, true).await {
                 tracing::warn!(grab = %grab.id, error = %e, "downloads: cannot remove the failed download");
@@ -305,7 +306,13 @@ impl Poller {
             .and_then(|t| serde_json::from_value(t).ok());
         match self
             .importer
-            .import(target.as_ref(), &local, &grab.release_title, grab.protocol)
+            .import_grab(
+                target.as_ref(),
+                &local,
+                &grab.release_title,
+                grab.protocol,
+                Some(&grab.id),
+            )
             .await
         {
             Ok(imported) => {

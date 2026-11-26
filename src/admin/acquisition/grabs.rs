@@ -189,7 +189,7 @@ impl Handler {
     pub(super) async fn create_grab(&self, request: Request) -> Result<Response, Failure> {
         let body: GrabBody = api::decode_json(request).await?;
         let req = body.check()?;
-        match self.grabber.grab(&req).await {
+        match self.grabber.grab_as(&req, true).await {
             Ok(record) => Ok(api::write_json(StatusCode::CREATED, &grab_view(&record))),
             Err(GrabError::NoClient(p)) => Err(api::conflict(
                 ErrorCode::NoDownloadClient,

@@ -1892,6 +1892,19 @@ paths:
         `profile_id` defaults to the library's default profile, else the first
         quality profile by name. A bad body or unknown title, library or profile is
         `invalid_request` (`error.details.field` names it).
+
+        An approved request monitors what it asks for in its library: the
+        film, or the series, the season and the asked episodes (the whole
+        season when none is named). Rows already in the library are
+        monitored at approval. Rows that come later are monitored when they
+        arrive, while the request is `wanted`, `grabbed` or `available`:
+        when the scan or refresh links the film or series to its title, and
+        when it adds an episode of the asked season. Such a new episode is
+        monitored when the request asks for the whole season or lists it.
+        An unlisted one that aired before the series was added (the first
+        guide fill) stays off; an unlisted one that is undated or airs on
+        or after that day takes its season's flag, so an administrator's
+        season setting wins for new airings.
       tags: [user]
       security:
         - bearerAuth: []
@@ -2152,8 +2165,8 @@ paths:
       summary: Delete a series
       description: |
         Deletes the series in one transaction, with its seasons, episodes,
-        credits, external ids, images, watch progress, tags, removed file rows
-        and search entries. The downloaded images are removed after the commit.
+        credits, external ids, images, watch progress, tags, history, removed
+        file rows and search entries. The downloaded images are removed after the commit.
         The provider cache row of the title goes too, unless a library item of
         another library or a request still holds it. Files on disk are never
         touched.
@@ -2186,8 +2199,8 @@ paths:
       summary: Delete a movie
       description: |
         Deletes the movie in one transaction with its
-        credits, external ids, images, watch progress, tags, removed file rows
-        and search entries. The downloaded images are removed after the commit.
+        credits, external ids, images, watch progress, tags, history, removed
+        file rows and search entries. The downloaded images are removed after the commit.
         The provider cache row of the title goes too, unless a library item of
         another library or a request still holds it. Files on disk are never
         touched.
@@ -2209,6 +2222,664 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           description: The movie still has a live file (`title_has_files`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/series/{id}/settings:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getSeriesSettings
+      summary: A series' management settings
+      description: |
+        The monitored flag, quality profile, tags, folder and series
+        options of the series. `tags` are read from the title's tags.
+        `path` is the series folder relative to the library root: the
+        common parent folder of the series' live files, without a trailing
+        season folder (`Season 1`, `Specials`, `S01`). It is `""` when the
+        files are in the library root and null when the series has no live
+        file.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeriesSettings" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: updateSeriesSettings
+      summary: Change a series' management settings
+      description: |
+        Changes the fields that are present; absent fields stay. A null
+        `profile_id` returns the series to its library's default profile.
+        Changing the flag here does not change any season or episode flag
+        (use `setSeriesMonitoring` for that).
+
+        Refused with 400 `invalid_request`:
+
+        - a `series_type` or `monitor_new_seasons` outside its enum (the
+          details list the allowed values);
+        - a `profile_id` that names no quality profile, or is empty;
+        - a `library_id` or `path` that differs from the current one:
+          moving a title to another folder or library is not built yet. The
+          current values are accepted, so a client can send back what it read;
+        - `tags` that differ from the current tags (compared trimmed,
+          lowercased and sorted): editing tags is not built yet.
+
+        `minimum_availability` is a movie field and is refused as an unknown
+        field (400 `invalid_json`).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SeriesSettingsPatch" }
+      responses:
+        "200":
+          description: The settings after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeriesSettings" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/series/{id}/monitoring:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getSeriesMonitoring
+      summary: The monitored flags of a series
+      description: The series flag, each season's flag and each episode's flag, as stored.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The flags.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeriesMonitoring" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: setSeriesMonitoring
+      summary: Apply a monitoring preset to a series
+      description: |
+        Sets the episode flags of the series from a preset, in one
+        transaction. As in Sonarr, specials (season 0) are left out of every
+        preset except `monitor_specials` and `unmonitor_specials`: the
+        other presets neither clear nor set a season 0 flag. Every preset
+        except the two specials presets first turns every episode outside
+        season 0 off, then turns on, outside season 0:
+
+        - `all`: every episode;
+        - `future`: episodes with no air date or an air date after today;
+        - `missing`: episodes with no file, aired or not (Sonarr's meaning);
+        - `existing`: episodes with a file;
+        - `recent`: episodes with no air date or an air date in the last 90
+          days or later;
+        - `pilot`: episode 1 of season 1;
+        - `first_season`: every episode of season 1;
+        - `last_season`: every episode of the highest-numbered season;
+        - `none`: nothing.
+
+        `monitor_specials` and `unmonitor_specials` turn the season 0
+        episodes on or off and leave every other episode alone.
+
+        After the episodes, a season is monitored when one of its episodes
+        is, for the seasons the preset touched (season 0 for the specials
+        presets, every other season otherwise). The series flag is
+        turned on, except by `none`, which leaves it as it was.
+
+        An unknown preset is 400 `invalid_request` (the details list the
+        allowed values).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [preset]
+              additionalProperties: false
+              properties:
+                preset:
+                  type: string
+                  enum: [all, future, missing, existing, recent, pilot, first_season, last_season, monitor_specials, unmonitor_specials, none]
+      responses:
+        "200":
+          description: The flags after the preset.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeriesMonitoring" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/movies/{id}/settings:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getMovieSettings
+      summary: A movie's management settings
+      description: |
+        The monitored flag, quality profile, tags, folder and minimum
+        availability of the movie. `path` is the common parent folder of the
+        movie's live files relative to the library root, `""` for the
+        library root and null when the movie has no live file.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MovieSettings" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: updateMovieSettings
+      summary: Change a movie's management settings
+      description: |
+        Changes the fields that are present; absent fields stay. A null
+        `profile_id` returns the movie to its library's default profile.
+        The refusals are those of `updateSeriesSettings`, with
+        `minimum_availability` in place of the series enums. `series_type`
+        and `monitor_new_seasons` are refused as unknown fields
+        (400 `invalid_json`).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MovieSettingsPatch" }
+      responses:
+        "200":
+          description: The settings after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MovieSettings" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/seasons/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    patch:
+      operationId: setSeasonMonitored
+      summary: Set a season's monitored flag
+      description: |
+        Sets the season flag only. The flags of its episodes do not change,
+        so turning a season off and on again brings back the episodes that
+        were monitored. Search treats an episode as wanted only when the
+        series, the season and the episode are all monitored.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MonitoredFlag" }
+      responses:
+        "200":
+          description: The season flag.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeasonMonitoring" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/episodes/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    patch:
+      operationId: setEpisodeMonitored
+      summary: Set an episode's monitored flag
+      description: |
+        Sets the episode flag only. The flag of its season does not change,
+        even when this turns on an episode of an unmonitored season.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MonitoredFlag" }
+      responses:
+        "200":
+          description: The episode flag.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EpisodeMonitoring" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/episodes/monitored:
+    put:
+      operationId: setEpisodesMonitored
+      summary: Set the monitored flag of many episodes
+      description: |
+        Sets the flag of every listed episode in one transaction; season
+        flags do not change. `ids` holds 1 to 1000 episode ids; repeats are
+        ignored. When an id names no episode, nothing changes and the answer
+        is 400 `invalid_request` with the unknown ids in
+        `error.details.unknown_ids`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids, monitored]
+              additionalProperties: false
+              properties:
+                ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items: { type: string }
+                monitored: { type: boolean }
+      responses:
+        "200":
+          description: The flags of the listed episodes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/EpisodeMonitoring" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/series/{id}/files:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: listSeriesFiles
+      summary: The files of a series
+      description: |
+        The series's live files (removed files are left out), by season, episode and path.
+        `quality`, `languages` and `release_group` come from the grabbed
+        release name (`quality_source` `release`), from the file name
+        (`name`, the parent folder's name when the file name gives no
+        quality), or from an administrator (`manual`, never overwritten).
+        They are null on a file the scan has not filled yet.
+
+        `custom_format_score` and `custom_formats` score the file name as a
+        release title under the profile in effect: the series's
+        `profile_id`, else the library's default profile, else the first
+        quality profile by name. With no profile at all the score is null.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The files.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/TitleFile" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/movies/{id}/files:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: listMovieFiles
+      summary: The files of a movie
+      description: |
+        The movie's live files (removed files are left out), by path.
+        `quality`, `languages` and `release_group` come from the grabbed
+        release name (`quality_source` `release`), from the file name
+        (`name`, the parent folder's name when the file name gives no
+        quality), or from an administrator (`manual`, never overwritten).
+        They are null on a file the scan has not filled yet.
+
+        `custom_format_score` and `custom_formats` score the file name as a
+        release title under the profile in effect: the movie's
+        `profile_id`, else the library's default profile, else the first
+        quality profile by name. With no profile at all the score is null.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The files.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/TitleFile" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/files/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    patch:
+      operationId: updateFile
+      summary: Set a file's quality, languages and release group
+      description: |
+        Sets the fields that are present and marks the file's values
+        `manual`, so no scan or import overwrites them. `quality` is a
+        quality key (as `listQualities` gives); `languages` are language
+        names as the release parser gives them (`English`, `French`,
+        `Portuguese (Brazil)`, ...; matched without case, repeats dropped);
+        a null or empty `release_group` clears it. An empty body, an
+        unknown quality or an unknown language is 400 `invalid_request`
+        (the details list the allowed values). A file that is removed or
+        unknown is 404.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                quality: { type: string }
+                languages:
+                  type: array
+                  items: { type: string }
+                release_group: { type: string, nullable: true }
+      responses:
+        "200":
+          description: The file after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TitleFile" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/files/delete:
+    post:
+      operationId: deleteFiles
+      summary: Delete files from disk
+      description: |
+        Deletes each listed file from disk, then marks its row removed (the
+        episode loses its file when it has no other) and writes
+        `file_deleted` history. `ids` holds 1 to 500 file ids; repeats are
+        ignored. Nothing is deleted when an id names no live file (404,
+        `error.details.unknown_ids`) or when the server cannot write to a
+        file's library folder (403 `files_not_writable`). A file already
+        gone from disk is still marked removed and listed in `missing`. A
+        file that cannot be deleted keeps its row and is listed in `failed`
+        with the reason. Empty folders are left in place.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              additionalProperties: false
+              properties:
+                ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items: { type: string }
+      responses:
+        "200":
+          description: What happened to each file.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted, missing, failed]
+                properties:
+                  deleted:
+                    type: array
+                    items: { type: string }
+                  missing:
+                    type: array
+                    description: Files that were not on disk; their rows are removed too.
+                    items: { type: string }
+                  failed:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, reason]
+                      properties:
+                        id: { type: string }
+                        reason: { type: string }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: Not an administrator (`forbidden`), or a library folder is read-only (`files_not_writable`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/series/{id}/history:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: listSeriesHistory
+      summary: The history of a series
+      description: |
+        What happened to the series, newest first, a page at a time
+        (`next_cursor` is null on the last page). Events: `grabbed`
+        (`data`: indexer, indexer_id, client, size, guid, and `manual: true`
+        for a release an administrator picked), `imported` (path, file_id),
+        `upgraded` (an import added a file while the item had one;
+        old_quality, old_path, old_file_id, path), `download_failed`
+        (reason, and `manual: true` when an administrator marked it or
+        removed it with the blocklist), `file_deleted` (path, file_id) and
+        `file_renamed` (old_path, new_path, file_id). A grab writes one row
+        per listed episode in the library, or one row with no episode for a
+        whole season; a grab whose title is not in its library writes none.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: episode_id
+          in: query
+          schema: { type: string }
+          description: Only the rows about this episode.
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: The rows.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/HistoryEntry" }
+                  next_cursor: { type: string, nullable: true, description: Null on the last page. }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/movies/{id}/history:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: listMovieHistory
+      summary: The history of a movie
+      description: |
+        What happened to the movie, newest first, a page at a time
+        (`next_cursor` is null on the last page). Events: `grabbed`
+        (`data`: indexer, indexer_id, client, size, guid, and `manual: true`
+        for a release an administrator picked), `imported` (path, file_id),
+        `upgraded` (an import added a file while the item had one;
+        old_quality, old_path, old_file_id, path), `download_failed`
+        (reason, and `manual: true` when an administrator marked it or
+        removed it with the blocklist), `file_deleted` (path, file_id) and
+        `file_renamed` (old_path, new_path, file_id). A grab writes one row
+        per listed episode in the library, or one row with no episode for a
+        whole season; a grab whose title is not in its library writes none.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: The rows.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/HistoryEntry" }
+                  next_cursor: { type: string, nullable: true, description: Null on the last page. }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/history/{id}/failed:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: markHistoryFailed
+      summary: Mark a download failed
+      description: |
+        For a `grabbed` or `imported` row of a download: puts the release on
+        the blocklist, sets the grab `failed`, writes `download_failed`
+        history with `data.manual = true`, and sends the request that made
+        the grab back to `wanted`, which searches again. Imported files stay
+        on disk. Any other row, a row with no grab, a grab that is gone or
+        already failed is 409 `history_not_failable` (`details.event`).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Marked failed.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The row cannot be marked failed (`history_not_failable`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -8064,6 +8735,190 @@ components:
         stalled: { type: boolean }
         own_access: { type: boolean }
         cant_play: { type: string }
+    MonitoredFlag:
+      type: object
+      required: [monitored]
+      additionalProperties: false
+      properties:
+        monitored: { type: boolean }
+    SeasonMonitoring:
+      type: object
+      required: [id, series_id, number, monitored]
+      properties:
+        id: { type: string }
+        series_id: { type: string }
+        number: { type: integer, description: "0 is specials." }
+        monitored: { type: boolean }
+    EpisodeMonitoring:
+      type: object
+      required: [id, series_id, season_id, season, number, monitored]
+      properties:
+        id: { type: string }
+        series_id: { type: string }
+        season_id: { type: string }
+        season: { type: integer, description: The season number. }
+        number: { type: integer }
+        monitored: { type: boolean }
+    TitleFile:
+      type: object
+      required: [id, library_id, rel_path, size, quality, languages, release_group, quality_source, episodes, custom_format_score, custom_formats]
+      properties:
+        id: { type: string }
+        library_id: { type: string }
+        rel_path: { type: string, description: The path relative to the library root. }
+        size: { type: integer, format: int64 }
+        quality:
+          type: object
+          nullable: true
+          required: [key, name]
+          properties:
+            key: { type: string }
+            name: { type: string }
+        languages:
+          type: array
+          items: { type: string }
+        release_group: { type: string, nullable: true }
+        quality_source: { type: string, nullable: true, enum: [release, name, manual] }
+        episodes:
+          type: array
+          description: The episode a series file holds; empty for a movie.
+          items:
+            type: object
+            required: [id, season, number]
+            properties:
+              id: { type: string }
+              season: { type: integer }
+              number: { type: integer }
+        custom_format_score: { type: integer, nullable: true }
+        custom_formats:
+          type: array
+          description: The names of the custom formats the file name matches.
+          items: { type: string }
+    HistoryEntry:
+      type: object
+      required: [id, event, episode, source_title, quality, grab_id, data, created_at]
+      properties:
+        id: { type: string }
+        event:
+          type: string
+          enum: [grabbed, imported, upgraded, download_failed, file_deleted, file_renamed]
+        episode:
+          type: object
+          nullable: true
+          required: [id, season, number]
+          properties:
+            id: { type: string }
+            season: { type: integer, nullable: true, description: Null when the episode is gone. }
+            number: { type: integer, nullable: true }
+        source_title: { type: string, nullable: true, description: The release or file name. }
+        quality: { type: string, nullable: true, description: A quality key. }
+        grab_id: { type: string, nullable: true }
+        data: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+    SeriesMonitoring:
+      type: object
+      required: [id, monitored, seasons, episodes]
+      properties:
+        id: { type: string }
+        monitored: { type: boolean, description: The series flag. }
+        seasons:
+          type: array
+          description: Every season, by number.
+          items: { $ref: "#/components/schemas/SeasonMonitoring" }
+        episodes:
+          type: array
+          description: Every episode, by season and number.
+          items: { $ref: "#/components/schemas/EpisodeMonitoring" }
+    SeriesSettings:
+      type: object
+      required: [id, library_id, monitored, profile_id, tags, path, series_type, monitor_new_seasons]
+      properties:
+        id: { type: string }
+        library_id: { type: string }
+        monitored: { type: boolean }
+        profile_id:
+          type: string
+          nullable: true
+          description: The quality profile; null uses the library's default.
+        tags:
+          type: array
+          description: Sorted.
+          items: { type: string }
+        path:
+          type: string
+          nullable: true
+          description: The series folder relative to the library root; null without a live file.
+        series_type:
+          type: string
+          enum: [standard, daily, anime]
+        monitor_new_seasons:
+          type: string
+          enum: [all, none]
+          description: |
+            Whether a season a scan or refresh adds is monitored. With `all`
+            a new season is monitored when the series is and the season is
+            new: it has no air date, or airs on or after the day the series
+            was added (so the first guide fill does not monitor the seasons
+            that aired before). With `none` it is not. A new season 0
+            (specials) is never monitored on its own. A new episode takes its
+            season's flag, except that an open request for its season
+            monitors it when asked for and holds back an unlisted episode
+            that aired before the series was added (see `createRequest`).
+    SeriesSettingsPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        monitored: { type: boolean }
+        profile_id: { type: string, nullable: true }
+        tags:
+          type: array
+          description: Accepted only when equal to the current tags.
+          items: { type: string }
+        library_id: { type: string, description: Accepted only when equal to the current library. }
+        path: { type: string, nullable: true, description: Accepted only when equal to the current path. }
+        series_type:
+          type: string
+          enum: [standard, daily, anime]
+        monitor_new_seasons:
+          type: string
+          enum: [all, none]
+    MovieSettings:
+      type: object
+      required: [id, library_id, monitored, profile_id, tags, path, minimum_availability]
+      properties:
+        id: { type: string }
+        library_id: { type: string }
+        monitored: { type: boolean }
+        profile_id:
+          type: string
+          nullable: true
+          description: The quality profile; null uses the library's default.
+        tags:
+          type: array
+          description: Sorted.
+          items: { type: string }
+        path:
+          type: string
+          nullable: true
+          description: The movie folder relative to the library root; null without a live file.
+        minimum_availability:
+          type: string
+          enum: [announced, in_cinemas, released]
+    MovieSettingsPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        monitored: { type: boolean }
+        profile_id: { type: string, nullable: true }
+        tags:
+          type: array
+          description: Accepted only when equal to the current tags.
+          items: { type: string }
+        library_id: { type: string, description: Accepted only when equal to the current library. }
+        path: { type: string, nullable: true, description: Accepted only when equal to the current path. }
+        minimum_availability:
+          type: string
+          enum: [announced, in_cinemas, released]
     Error:
       description: |
         Every non-2xx JSON response. Internal errors are `internal` with a
@@ -8239,6 +9094,7 @@ components:
         - `email_taken` (409): Another user has this email address.
         - `format_name_taken` (409): Another custom format has that name.
         - `grab_closed` (409): The download is over; only an open download can be removed.
+        - `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.
         - `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.
         - `indexer_name_taken` (409): Another indexer has that name.
         - `job_inactive` (409): The task's job was canceled or failed.
@@ -8374,6 +9230,7 @@ components:
         - email_taken
         - format_name_taken
         - grab_closed
+        - history_not_failable
         - indexer_limit_reached
         - indexer_name_taken
         - job_inactive

@@ -854,16 +854,19 @@ impl Store {
         Ok(out)
     }
 
-    /// Inserts `season`, filling id and the timestamps.
+    /// Inserts `season`, filling id and the timestamps. Its monitored flag
+    /// follows the series' `monitor_new_seasons` (see
+    /// [`Self::new_season_flag`]); its episodes inherit the flag.
     pub async fn create_season(&self, season: &mut Season) -> Result<()> {
         if season.id.is_empty() {
             season.id = new_id();
         }
         season.added_at = Timestamp(self.now());
         season.updated_at = season.added_at;
+        let monitored = self.new_season_flag(season).await?;
         let insert = format!(
-            "INSERT INTO seasons ({SEASON_COLS}) VALUES ({})",
-            placeholders(8)
+            "INSERT INTO seasons ({SEASON_COLS}, monitored) VALUES ({})",
+            placeholders(9)
         );
         self.db
             .query(&insert)
@@ -875,6 +878,7 @@ impl Store {
             .bind(str_or_null(&season.air_date))
             .bind(season.added_at.0)
             .bind(season.updated_at.0)
+            .bind(monitored)
             .execute(&self.db)
             .await?;
         Ok(())
@@ -954,9 +958,18 @@ impl Store {
             }
             episode.added_at = Timestamp(self.now());
             episode.updated_at = episode.added_at;
+            // A new episode inherits its season's monitored flag, unless an
+            // open request names its season.
+            let monitored = monitoring::new_episode_flag_tx(
+                &mut tx,
+                &episode.season_id,
+                episode.number,
+                &episode.air_date,
+            )
+            .await?;
             let insert = format!(
-                "INSERT INTO episodes ({EPISODE_COLS}) VALUES ({})",
-                placeholders(15)
+                "INSERT INTO episodes ({EPISODE_COLS}, monitored) VALUES ({})",
+                placeholders(16)
             );
             tx.execute(
                 tx.query(&insert)
@@ -974,7 +987,8 @@ impl Store {
                     .bind(ms_or_null(episode.metadata_updated_at))
                     .bind(episode.added_at.0)
                     .bind(episode.updated_at.0)
-                    .bind(false),
+                    .bind(false)
+                    .bind(monitored),
             )
             .await?;
         } else {
@@ -1151,6 +1165,11 @@ impl Store {
             .execute_tx(&mut tx)
             .await?;
         tx.commit().await?;
+        if done > 0 {
+            if let Ok(file) = self.get_video_file(id).await {
+                self.apply_file_quality(id, &file.library_id, new_rel).await;
+            }
+        }
         Ok(done > 0)
     }
 
@@ -1272,6 +1291,10 @@ impl Store {
         self.reindex(&mut tx, &refs).await?;
         self.touch_library(&mut tx, &file.library_id).await?;
         tx.commit().await?;
+        if !file.removed() {
+            self.apply_file_quality(&file.id, &file.library_id, &file.rel_path)
+                .await;
+        }
         Ok(())
     }
 

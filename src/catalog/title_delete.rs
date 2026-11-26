@@ -16,8 +16,8 @@ pub struct DeletedTitle {
 
 impl Store {
     /// Deletes series `id` with its seasons, episodes, credits, external ids,
-    /// images, watch progress, removed file rows, tags and search entries.
-    /// Its provider row goes too when no other library item links to it and
+    /// images, watch progress, removed file rows, tags, history and search
+    /// entries. Its provider row goes too when no other library item links to it and
     /// no request wants it. Files on disk stay. Fails with [`Error::HasFiles`]
     /// when an episode has a live file.
     pub async fn delete_series(&self, id: &str) -> Result<DeletedTitle> {
@@ -57,7 +57,7 @@ impl Store {
     }
 
     /// Deletes movie `id` with its credits, external ids, images, watch
-    /// progress, removed file rows, tags and search entry, and its provider
+    /// progress, removed file rows, tags, history and search entry, and its provider
     /// row as [`Store::delete_series`] does. Fails with [`Error::HasFiles`]
     /// when it has a live file.
     pub async fn delete_movie(&self, id: &str) -> Result<DeletedTitle> {
@@ -159,7 +159,7 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes the title row, its tags and its search entries.
+    /// Deletes the title row, its tags, its history and its search entries.
     async fn finish_delete(
         &self,
         tx: &mut db::Tx,
@@ -168,11 +168,15 @@ impl Store {
         id: &str,
         library_id: &str,
     ) -> Result<()> {
-        tx.query(&self.q("DELETE FROM title_tags WHERE title_kind = ? AND title_id = ?"))
+        for owned in ["title_tags", "title_history"] {
+            tx.query(&self.q(&format!(
+                "DELETE FROM {owned} WHERE title_kind = ? AND title_id = ?"
+            )))
             .bind(title_kind)
             .bind(id.to_string())
             .execute_tx(tx)
             .await?;
+        }
         tx.query(&self.q(&format!("DELETE FROM {table} WHERE id = ?")))
             .bind(id.to_string())
             .execute_tx(tx)

@@ -59,6 +59,44 @@ pub(crate) enum Strength {
 
 use Strength::{Strong, Weak};
 
+/// Every language name the parser gives (`Parsed::languages`), in the order
+/// of the word list. A file's languages are stored as these names.
+pub const LANGUAGES: &[&str] = &[
+    "English",
+    "French",
+    "German",
+    "Spanish",
+    "Spanish (Latino)",
+    "Italian",
+    "Japanese",
+    "Korean",
+    "Chinese",
+    "Russian",
+    "Portuguese",
+    "Portuguese (Brazil)",
+    "Dutch",
+    "Swedish",
+    "Norwegian",
+    "Danish",
+    "Finnish",
+    "Polish",
+    "Hindi",
+    "Tamil",
+    "Telugu",
+    "Malayalam",
+    "Turkish",
+    "Arabic",
+    "Hebrew",
+    "Greek",
+    "Czech",
+    "Hungarian",
+    "Thai",
+    "Vietnamese",
+    "Ukrainian",
+    "Romanian",
+    "Icelandic",
+];
+
 /// A classified word and how many tokens it used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Word {

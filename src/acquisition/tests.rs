@@ -1031,6 +1031,113 @@ mod imports {
     async fn setup_search_with_blocklist() -> SearchSetup {
         SearchSetup(super::setup().await)
     }
+
+    /// An import leaves a mark for each file it writes; when the scan saves
+    /// the file, its quality fields come from the release name and the
+    /// `imported` history row is written.
+    #[tokio::test]
+    async fn imported_files_take_their_quality_from_the_release_name() {
+        let i = setup().await;
+        let catalog = crate::catalog::Store::new(i.db.db().clone());
+        let mut library = crate::catalog::Library {
+            name: "Films".into(),
+            kind: crate::catalog::KIND_MOVIES.into(),
+            root_path: i.movies.path().to_str().unwrap().into(),
+            ..crate::catalog::Library::default()
+        };
+        catalog.create_library(&mut library).await.unwrap();
+        let importer = Importer::new(
+            Arc::new(FakeLibraries(HashMap::from([(
+                library.id.clone(),
+                LibraryRoot {
+                    root_path: library.root_path.clone(),
+                    kind: "movies".into(),
+                },
+            )]))),
+            NamingStore::new(i.db.db().clone()),
+            QualityStore::new(i.db.db().clone()),
+            None,
+        )
+        .with_marks(i.db.db().clone());
+        let release = "The.Movie.2021.1080p.WEB-DL.H.264.FRENCH-GRP";
+        let job = i.downloads.path().join(release);
+        write(&job.join("abc123.mkv"), 4000);
+        let target = Target::Movie {
+            library_id: library.id.clone(),
+            title: "The Movie".into(),
+            year: Some(2021),
+            imdb_id: None,
+            tmdb_id: Some(603),
+        };
+        importer
+            .import_grab(
+                Some(&target),
+                job.to_str().unwrap(),
+                release,
+                Protocol::Usenet,
+                Some("g1"),
+            )
+            .await
+            .unwrap();
+        let files = files_under(i.movies.path());
+        assert_eq!(files.len(), 1, "{files:?}");
+
+        // What the scan does next: add the film and its file.
+        let mut movie = crate::catalog::Movie {
+            library_id: library.id.clone(),
+            title: "The Movie".into(),
+            sort_title: "The Movie".into(),
+            year: 2021,
+            ..crate::catalog::Movie::default()
+        };
+        catalog.create_movie(&mut movie).await.unwrap();
+        let mut file = crate::catalog::VideoFile {
+            owner_kind: crate::catalog::OWNER_MOVIE.into(),
+            owner_id: movie.id.clone(),
+            library_id: library.id.clone(),
+            rel_path: files[0].clone(),
+            size: 4000,
+            mtime: crate::timestamp::Timestamp(1_000),
+            version: "v1".into(),
+            ..crate::catalog::VideoFile::default()
+        };
+        catalog.save_video_file(&mut file, &mut []).await.unwrap();
+
+        let row = i
+            .db
+            .query(
+                "SELECT quality, languages, release_group, quality_source FROM video_files WHERE id = ?",
+            )
+            .bind(file.id.as_str())
+            .fetch_one(i.db.db())
+            .await
+            .unwrap();
+        assert_eq!(row.get::<String>("quality").unwrap(), "webdl-1080p");
+        assert_eq!(row.get::<String>("languages").unwrap(), r#"["French"]"#);
+        assert_eq!(row.get::<String>("release_group").unwrap(), "GRP");
+        assert_eq!(row.get::<String>("quality_source").unwrap(), "release");
+        let marks =
+            i.db.query("SELECT COUNT(*) AS n FROM import_marks")
+                .fetch_one(i.db.db())
+                .await
+                .unwrap();
+        assert_eq!(marks.get::<i64>("n").unwrap(), 0, "the mark is used up");
+        let history = crate::catalog::history::page(
+            i.db.db(),
+            crate::catalog::TITLE_MOVIE,
+            &movie.id,
+            None,
+            None,
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(history.len(), 1, "{history:?}");
+        assert_eq!(history[0].event, "imported");
+        assert_eq!(history[0].source_title.as_deref(), Some(release));
+        assert_eq!(history[0].grab_id.as_deref(), Some("g1"));
+        assert_eq!(history[0].quality.as_deref(), Some("webdl-1080p"));
+    }
 }
 
 // --- requests ------------------------------------------------------------
