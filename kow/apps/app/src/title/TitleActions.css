@@ -1,0 +1,39 @@
+/* The nine-dot button and its row of admin actions (TitleActions.tsx). The row is out of the flow, to the left of the
+   button, so it unfolds over the buttons next to it and the page does not move.
+   Unfold: each item opens from its right edge (a clip-path inset) and slides in a little, the nearest item first, one
+   --dur-stagger apart (--ta-i counts from the button: 0 is the nearest). Fold: the same in reverse, the farthest item
+   first. These are transitions, so a change of direction part way starts from where each item is. */
+.ta { --ta-h: var(--hero-btn-h); --ta-radius: var(--hero-radius); position: relative; display: inline-flex; flex: none; }
+.ta[data-mode='compact'] { --ta-h: 44px; --ta-radius: var(--radius-control); grid-column: 3; justify-self: end; }
+
+.ta[data-mode='compact'] .btn.ta-trigger { width: var(--ta-h); height: var(--ta-h); padding: 0; }
+.ta-trigger svg { width: var(--icon); height: var(--icon); }
+
+.ta-row { position: absolute; inset-block: 0; right: calc(100% + 8px); z-index: 3; display: flex; align-items: center; gap: 8px; pointer-events: none; }
+.ta-row[data-open] { pointer-events: auto; }
+
+.btn.ta-act, .ta-divider {
+  clip-path: inset(0 0 0 100% round var(--ta-radius));
+  translate: 10px 0;
+  transition: clip-path var(--dur-fast) var(--ease-soft), translate var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft);
+  transition-delay: calc((var(--ta-last) - var(--ta-i)) * var(--dur-stagger));
+}
+.ta-row[data-open] :is(.btn.ta-act, .ta-divider) {
+  clip-path: inset(0 0 0 0 round var(--ta-radius));
+  translate: 0 0;
+  transition-timing-function: var(--ease-out);
+  transition-delay: calc(var(--ta-i) * var(--dur-stagger));
+}
+/* The hover wash has no delay. */
+.ta-row[data-open] .btn.ta-act:hover { transition-delay: 0s; }
+
+.btn.ta-act { flex-direction: column; gap: 3px; height: var(--ta-h); min-width: var(--ta-h); padding: 0 12px; border-radius: var(--ta-radius); font-size: var(--fs-2xs); font-weight: 500; line-height: 1.1; white-space: nowrap; }
+.ta-act svg { flex: none; width: var(--icon); height: var(--icon); }
+.ta-act:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.ta-divider { flex: none; width: 1px; height: 24px; margin: 0 2px; background: var(--surface-line); }
+
+/* Reduced motion: no clip and no slide, only opacity. base.css turns transitions off here, so the row appears at once. */
+@media (prefers-reduced-motion: reduce) {
+  .btn.ta-act, .ta-divider { clip-path: none; translate: none; opacity: 0; transition-property: opacity; }
+  .ta-row[data-open] :is(.btn.ta-act, .ta-divider) { clip-path: none; translate: none; opacity: 1; }
+}

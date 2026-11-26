@@ -32,6 +32,7 @@ Spring, Overshoot families), stored as tokens in `packages/shared/src/tokens/kow
 | Token | Value | Use for |
 |---|---|---|
 | `--dur-fast` | 150ms | Colour, opacity, hover |
+| `--dur-stagger` | 30ms | The step between items that arrive one after another (a `transition-delay`, not a duration): the title actions row |
 | `--dur-base` | 220ms | Small movement, tooltips, toggles |
 | `--dur-slow` | 380ms | Pills and layout shifts that travel a distance |
 | `--dur-morph` | 700ms | A picture travelling between two layouts (a card growing into the title hero, and back), with `--ease-in-out` |

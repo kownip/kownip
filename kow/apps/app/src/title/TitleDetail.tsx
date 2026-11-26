@@ -20,6 +20,7 @@ import { DemoError, isDemo } from './demo'
 import { clock, isPartial, loadProgress, loadSubtitle, saveSubtitle, resumeAt, setWatched, type Progress, type SubtitlePick } from './playback'
 import { audioChoices, needsTranscode, specLine, subtitleChoices, videoLabel, type SubtitleChoice } from './specs'
 import { SeriesLanguages } from './SeriesLanguages'
+import { TitleActions } from './TitleActions'
 import { EpisodeFacts, fileRows } from './EpisodeFacts'
 import { usePhoneLayout } from '../phone/PhoneChrome'
 import { useBackdropScroll } from '../phone/backdropScroll'
@@ -774,7 +775,7 @@ function MoreTitles({ libraryId, selfId, library }: { libraryId: string; selfId:
 
 /* ---- the page ---- */
 
-function CompactTitleHeader({ children, action }: { children: ReactNode; action?: ReactNode }) {
+function CompactTitleHeader({ children, action, trailing }: { children: ReactNode; action?: ReactNode; trailing?: ReactNode }) {
   const navigate = useNavigate()
   return (
     <header className="td-hero-summary">
@@ -783,6 +784,7 @@ function CompactTitleHeader({ children, action }: { children: ReactNode; action?
         <div className="td-hero-summary-copy">{children}</div>
       </div>
       {action}
+      {trailing}
     </header>
   )
 }
@@ -840,7 +842,7 @@ function TitleHero({ info, kind, library, picture, collapsed, onToggle, children
     </button>
   )
   if (collapsed) return (
-    <CompactTitleHeader action={toggle}>
+    <CompactTitleHeader action={toggle} trailing={<TitleActions kind={kind} mode="compact" />}>
       <h1>{info.title}</h1>
       <p className="td-facts">{info.year ? <span>{info.year}</span> : null}<span>{seasons}</span></p>
     </CompactTitleHeader>
@@ -1056,6 +1058,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
                 <div className="td-series-buttons">{actions}</div>
                 {collapse}
                 <div className="td-series-trailing">
+                  <TitleActions kind="series" mode="hero" />
                   {moreAction}
                   <SeriesLanguages id={title.series.id} />
                 </div>
@@ -1063,6 +1066,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
             ) : (
               <HeroActions>
                 {actions}
+                <TitleActions kind="movie" mode="hero" />
                 {moreAction}
                 <HeroDivider />
                 <MovieSelectors movie={title.movie} fileId={fileId} onFile={setFileId} audio={audio} onAudio={setAudio} subtitle={burn} onSubtitle={setBurn} />
