@@ -73,6 +73,8 @@ export function IndexerModal({ indexer, onClose, onSaved }: IndexerModalProps) {
     minimum_seeders: Number(seeders) || 0,
     enable_automatic_search: auto,
     enable_interactive_search: interactive,
+    // The form has no RSS switch yet: keep the stored value (moss's default for a new indexer).
+    rss: indexer?.rss ?? true,
     ...(optionalNumber(queryLimit) !== undefined ? { query_limit: optionalNumber(queryLimit) } : {}),
     ...(optionalNumber(grabLimit) !== undefined ? { grab_limit: optionalNumber(grabLimit) } : {}),
     limit_period: period,

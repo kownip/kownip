@@ -11,7 +11,10 @@ export interface JobRow {
 export const canRerun = (row: JobRow): boolean =>
   !['queued', 'running', 'paused'].includes(row.job.state) && (row.job.kind === 'reindex' || row.library !== undefined)
 
-export const KIND_WORD: Record<Job['kind'], string> = { scan: 'Scan', metadata: 'Metadata', reindex: 'Search reindex' }
+export const KIND_WORD: Record<Job['kind'], string> = {
+  scan: 'Scan', metadata: 'Metadata', reindex: 'Search reindex', 'title-search': 'Title search', 'title-move': 'Title move',
+  'wanted-missing': 'Missing search', 'wanted-cutoff': 'Cutoff search', 'rss-sync': 'RSS sync',
+}
 
 /** Every state a job presents as. */
 export type JobStateKey = 'running' | 'queued' | 'paused' | 'succeeded' | 'failed' | 'canceled'
@@ -58,6 +61,11 @@ export const FILTER_LABEL: Record<JobFilter, string> = {
   scan: 'Scans',
   metadata: 'Metadata',
   reindex: 'Search reindexes',
+  'title-search': 'Title searches',
+  'title-move': 'Title moves',
+  'wanted-missing': 'Missing searches',
+  'wanted-cutoff': 'Cutoff searches',
+  'rss-sync': 'RSS syncs',
   running: 'Running',
   queued: 'Queued',
   paused: 'Paused',
