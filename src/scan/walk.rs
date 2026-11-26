@@ -108,7 +108,14 @@ pub(crate) async fn walk(
     // So a stop before the first directory ends still keeps the id.
     save_checkpoint(&rt, &state);
 
+    // Folders and files a title delete left out of the library.
+    let excluded = scanner
+        .store
+        .scan_exclusions(&lib.id)
+        .await
+        .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
     let mut walker = Walker {
+        excluded,
         scanner,
         rt: rt.clone(),
         lib: lib.clone(),
@@ -231,6 +238,9 @@ fn new_scan_id() -> String {
 }
 
 struct Walker<'a> {
+    /// The library's scan exclusions: the walk skips each of these paths and
+    /// everything below it.
+    excluded: Vec<String>,
     scanner: &'a Scanner,
     rt: Runtime,
     lib: Library,
@@ -245,6 +255,12 @@ struct Walker<'a> {
 }
 
 impl Walker<'_> {
+    /// Whether entry `name` of directory `rel` is excluded from the scan.
+    fn skipped(&self, rel: &str, name: &str) -> bool {
+        !self.excluded.is_empty()
+            && super::under_any(&super::parse::path_join(rel, name), &self.excluded)
+    }
+
     fn report(&self, progress: Progress) {
         self.rt.report(tasks::to_raw(&progress));
     }
@@ -323,7 +339,7 @@ impl Walker<'_> {
         if !done {
             let names: Vec<String> = entries
                 .iter()
-                .filter(|e| !e.is_dir && is_video_file(&e.name))
+                .filter(|e| !e.is_dir && is_video_file(&e.name) && !self.skipped(rel, &e.name))
                 .map(|e| e.name.clone())
                 .collect();
             let batch = enqueue_batch();
@@ -340,7 +356,7 @@ impl Walker<'_> {
         }
         let dirs: Vec<String> = entries
             .iter()
-            .filter(|e| e.is_dir && !e.name.starts_with('.'))
+            .filter(|e| e.is_dir && !e.name.starts_with('.') && !self.skipped(rel, &e.name))
             .map(|e| e.name.clone())
             .collect();
         for name in dirs {

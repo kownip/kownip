@@ -2836,3 +2836,154 @@ async fn scan_refreshes_name_quality_but_keeps_release_and_manual() {
         "manual values are kept"
     );
 }
+
+// --- scan exclusions (title delete) ---------------------------------------
+
+async fn remove(f: &Fixture, kind: catalog::title_remove::TitleKind, id: &str, exclude: bool) {
+    catalog::title_remove::remove_title(
+        &f.store,
+        kind,
+        id,
+        catalog::title_remove::RemoveOptions {
+            delete_files: false,
+            exclude,
+        },
+    )
+    .await
+    .expect("remove title");
+}
+
+#[tokio::test]
+async fn rescan_skips_a_title_deleted_with_exclusion() {
+    use catalog::title_remove::TitleKind;
+    let f = Fixture::movies().await;
+    f.write("Dune (2021)/Dune (2021).mkv", "aaaa");
+    f.write("Dune (2021)/Extras/Dune (2021) - Trailer.mkv", "bb");
+    f.write("Dune (2021) Remastered/Dune (2021).mkv", "dd");
+    f.write("Arrival (2016).mp4", "cc");
+    let (result, _) = f.scan().await;
+    assert_eq!(result.found, 4);
+    let dune = f
+        .store
+        .find_movie(&f.lib.id, "Dune", 2021)
+        .await
+        .expect("dune");
+    // The remastered copy is the same movie in another folder; take it out so
+    // the title folder of Dune is `Dune (2021)`.
+    let remastered = f.file("Dune (2021) Remastered/Dune (2021).mkv").await;
+    assert_eq!(remastered.owner_id, dune.id);
+    std::fs::remove_dir_all(f.root.join("Dune (2021) Remastered")).expect("rm");
+    f.scan().await;
+    let arrival = f
+        .store
+        .find_movie(&f.lib.id, "Arrival", 2016)
+        .await
+        .expect("arrival");
+
+    remove(&f, TitleKind::Movie, &dune.id, true).await;
+    remove(&f, TitleKind::Movie, &arrival.id, true).await;
+    assert_eq!(
+        f.store
+            .scan_exclusions(&f.lib.id)
+            .await
+            .expect("exclusions"),
+        vec!["Arrival (2016).mp4".to_string(), "Dune (2021)".to_string()]
+    );
+    // A new folder whose name starts the same is not excluded.
+    f.write("Dune (2021) Part Two/Dune Part Two (2024).mkv", "ee");
+
+    let (result, _) = f.scan().await;
+    assert_eq!(result.found, 1, "{result:?}");
+    assert_eq!(result.added, 1, "{result:?}");
+    assert!(f.store.find_movie(&f.lib.id, "Dune", 2021).await.is_err());
+    assert!(f
+        .store
+        .find_movie(&f.lib.id, "Arrival", 2016)
+        .await
+        .is_err());
+    assert!(f.root.join("Dune (2021)/Dune (2021).mkv").exists());
+    assert!(f.root.join("Arrival (2016).mp4").exists());
+    // A later scan still skips them.
+    let (result, _) = f.scan().await;
+    assert_eq!((result.found, result.added), (1, 0), "{result:?}");
+}
+
+#[tokio::test]
+async fn rescan_re_adds_a_title_deleted_without_exclusion() {
+    use catalog::title_remove::TitleKind;
+    let f = Fixture::movies().await;
+    f.write("Dune (2021)/Dune (2021).mkv", "aaaa");
+    f.scan().await;
+    let dune = f
+        .store
+        .find_movie(&f.lib.id, "Dune", 2021)
+        .await
+        .expect("dune");
+    remove(&f, TitleKind::Movie, &dune.id, false).await;
+    assert!(f
+        .store
+        .scan_exclusions(&f.lib.id)
+        .await
+        .expect("ex")
+        .is_empty());
+    assert!(f.store.find_movie(&f.lib.id, "Dune", 2021).await.is_err());
+    let (result, _) = f.scan().await;
+    assert_eq!(result.added, 1, "{result:?}");
+    let again = f
+        .store
+        .find_movie(&f.lib.id, "Dune", 2021)
+        .await
+        .expect("re-added");
+    assert_ne!(again.id, dune.id);
+}
+
+#[tokio::test]
+async fn rescan_skips_a_series_deleted_with_exclusion() {
+    use catalog::title_remove::TitleKind;
+    let f = Fixture::shows().await;
+    const WIRE: &str = "The Wire (2002)/Season 1/The Wire - S01E01 - The Target.mkv";
+    const OTHER: &str = "Other Show/Season 1/other.show.1x01.mkv";
+    f.write(WIRE, "aaaa");
+    f.write(OTHER, "dd");
+    f.scan().await;
+    let wire = f
+        .store
+        .find_series(&f.lib.id, "The Wire", 2002)
+        .await
+        .expect("the wire");
+    remove(&f, TitleKind::Series, &wire.id, true).await;
+    assert_eq!(
+        f.store.scan_exclusions(&f.lib.id).await.expect("ex"),
+        vec!["The Wire (2002)".to_string()]
+    );
+    // A new episode in the excluded folder is skipped too.
+    f.write(
+        "The Wire (2002)/Season 2/The Wire - S02E01 - Ebb Tide.mkv",
+        "cc",
+    );
+    let (result, _) = f.scan().await;
+    assert_eq!((result.found, result.added), (1, 0), "{result:?}");
+    assert!(f
+        .store
+        .find_series(&f.lib.id, "The Wire", 2002)
+        .await
+        .is_err());
+    f.store
+        .find_series(&f.lib.id, "Other Show", 0)
+        .await
+        .expect("other show");
+
+    // Without exclusion a series comes back.
+    let other = f
+        .store
+        .find_series(&f.lib.id, "Other Show", 0)
+        .await
+        .expect("other");
+    remove(&f, TitleKind::Series, &other.id, false).await;
+    let (result, _) = f.scan().await;
+    assert_eq!(result.added, 1, "{result:?}");
+    f.store
+        .find_series(&f.lib.id, "Other Show", 0)
+        .await
+        .expect("other show back");
+}

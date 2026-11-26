@@ -2164,30 +2164,62 @@ paths:
       operationId: deleteSeries
       summary: Delete a series
       description: |
-        Deletes the series in one transaction, with its seasons, episodes,
-        credits, external ids, images, watch progress, tags, history, removed
-        file rows and search entries. The downloaded images are removed after the commit.
-        The provider cache row of the title goes too, unless a library item of
-        another library or a request still holds it. Files on disk are never
-        touched.
+        Deletes the series in one transaction with its seasons, episodes,
+        credits, external
+        ids, images, watch progress, tags, history, file rows and search
+        entries. The downloaded images are removed after the commit. The
+        provider cache row of the title goes too, unless a library item of
+        another library or a request still holds it. No history is written;
+        the delete is logged.
 
-        Refused with 409 `title_has_files` while the series has a live file
-        (a file the last scan still found).
+        With `delete_files=true`, the files go first:
+        - The title folder is removed with everything in it, but only a
+          folder strictly inside the library root that holds no other
+          title's file, no video file the scan does not know, and no
+          symbolic link on its path. Otherwise each of the title's live
+          files is deleted alone and the rest of the folder stays.
+        - A library root that kownip cannot write is refused with 403
+          `files_not_writable` before anything is deleted.
+        - When a file cannot be deleted, the title is kept: the files that
+          are gone are marked removed, and the answer is 500
+          `files_not_deleted` with `details.failed` (`path`, `reason`) and
+          `details.removed_file_ids`. A retry finishes the job.
+
+        With `delete_files=false` (the default), files on disk are not
+        touched, also when the series still has live files. With
+        `exclude=true` (the default) the title folder, or each loose file,
+        goes into the library's scan exclusions, so a rescan does not add
+        the title again. `exclude` is ignored with `delete_files=true`.
       tags: [admin]
+      parameters:
+        - $ref: "#/components/parameters/DeleteFiles"
+        - $ref: "#/components/parameters/ExcludeFromScan"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "204":
           description: Deleted.
+        "400":
+          description: "`delete_files` or `exclude` is not `true` or `false` (`invalid_query_string`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          description: |
+            Not an administrator (`forbidden`), or `delete_files=true` and the
+            library root is read-only (`files_not_writable`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404":
           $ref: "#/components/responses/NotFound"
-        "409":
-          description: The series still has a live file (`title_has_files`).
+        "500":
+          description: |
+            Some files could not be deleted (`files_not_deleted`); the title
+            is kept. Or an internal error.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -2198,30 +2230,61 @@ paths:
       operationId: deleteMovie
       summary: Delete a movie
       description: |
-        Deletes the movie in one transaction with its
-        credits, external ids, images, watch progress, tags, history, removed
-        file rows and search entries. The downloaded images are removed after the commit.
-        The provider cache row of the title goes too, unless a library item of
-        another library or a request still holds it. Files on disk are never
-        touched.
+        Deletes the movie in one transaction with its credits, external
+        ids, images, watch progress, tags, history, file rows and search
+        entries. The downloaded images are removed after the commit. The
+        provider cache row of the title goes too, unless a library item of
+        another library or a request still holds it. No history is written;
+        the delete is logged.
 
-        Refused with 409 `title_has_files` while the movie has a live file
-        (a file the last scan still found).
+        With `delete_files=true`, the files go first:
+        - The title folder is removed with everything in it, but only a
+          folder strictly inside the library root that holds no other
+          title's file, no video file the scan does not know, and no
+          symbolic link on its path. Otherwise each of the title's live
+          files is deleted alone and the rest of the folder stays.
+        - A library root that kownip cannot write is refused with 403
+          `files_not_writable` before anything is deleted.
+        - When a file cannot be deleted, the title is kept: the files that
+          are gone are marked removed, and the answer is 500
+          `files_not_deleted` with `details.failed` (`path`, `reason`) and
+          `details.removed_file_ids`. A retry finishes the job.
+
+        With `delete_files=false` (the default), files on disk are not
+        touched, also when the movie still has live files. With
+        `exclude=true` (the default) the title folder, or each loose file,
+        goes into the library's scan exclusions, so a rescan does not add
+        the title again. `exclude` is ignored with `delete_files=true`.
       tags: [admin]
+      parameters:
+        - $ref: "#/components/parameters/DeleteFiles"
+        - $ref: "#/components/parameters/ExcludeFromScan"
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
         "204":
           description: Deleted.
+        "400":
+          description: "`delete_files` or `exclude` is not `true` or `false` (`invalid_query_string`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          description: |
+            Not an administrator (`forbidden`), or `delete_files=true` and the
+            library root is read-only (`files_not_writable`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404":
           $ref: "#/components/responses/NotFound"
-        "409":
-          description: The movie still has a live file (`title_has_files`).
+        "500":
+          description: |
+            Some files could not be deleted (`files_not_deleted`); the title
+            is kept. Or an internal error.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -3018,16 +3081,28 @@ paths:
         live file is passed as the held file, so a release that is not an
         upgrade under the profile's rules is shown refused with its reason.
         Nothing is grabbed. No quality profile at all is 409 `no_profile`.
+        `refresh` asks every indexer again, even one with cached results.
       tags: [admin]
       security:
         - bearerAuth: []
         - cookieAuth: []
+      requestBody:
+        required: false
+        description: "Optional. A missing or empty body is `{\"refresh\": false}`."
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TitleReleaseSearchInput" }
       responses:
         "200":
           description: The releases and the indexers that failed.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ReleaseSearchResult" }
+        "400":
+          description: The body is malformed or has an unknown field (`invalid_json`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -3053,17 +3128,29 @@ paths:
         the runtime. The film's best live file is passed as the held file,
         so a release that is not an upgrade under the profile's rules is
         shown refused with its reason. Nothing is grabbed. No quality
-        profile at all is 409 `no_profile`.
+        profile at all is 409 `no_profile`. `refresh` asks every indexer
+        again, even one with cached results.
       tags: [admin]
       security:
         - bearerAuth: []
         - cookieAuth: []
+      requestBody:
+        required: false
+        description: "Optional. A missing or empty body is `{\"refresh\": false}`."
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TitleReleaseSearchInput" }
       responses:
         "200":
           description: The releases and the indexers that failed.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ReleaseSearchResult" }
+        "400":
+          description: The body is malformed or has an unknown field (`invalid_json`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -8352,6 +8439,18 @@ components:
       in: path
       required: true
       schema: { type: string }
+    DeleteFiles:
+      name: delete_files
+      in: query
+      description: Also delete the title's files from disk.
+      schema: { type: boolean, default: false }
+    ExcludeFromScan:
+      name: exclude
+      in: query
+      description: |
+        Without `delete_files`: add the title's folder (or loose files) to the
+        library's scan exclusions so a rescan does not add it again.
+      schema: { type: boolean, default: true }
     Limit:
       name: limit
       in: query
@@ -9349,7 +9448,6 @@ components:
         - `role_name_taken` (409): Another role has that name.
         - `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.
         - `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.
-        - `title_has_files` (409): The title still has a file; delete or remove the files first.
         - `too_many_secrets` (409): The client keeps the most secrets allowed.
         - `username_taken` (409): Another user has that username.
         - `user_in_room` (409): The user is already in a Lounge Room.
@@ -9361,6 +9459,7 @@ components:
         - `issues_full` (429): The issue list is full until an admin resolves or deletes issues.
         - `rate_limited` (429): Too many requests; wait for Retry-After.
         - `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.
+        - `files_not_deleted` (500): Some files could not be deleted from disk; the title is kept and `details.failed` lists them.
         - `internal` (500): An internal error; the cause is in the server log.
         - `not_implemented` (501): The feature is not configured on this server.
         - `download_client_error` (502): The download client failed or could not be reached.
@@ -9486,7 +9585,6 @@ components:
         - role_name_taken
         - role_restricts_client
         - reauthentication_required
-        - title_has_files
         - too_many_secrets
         - username_taken
         - user_in_room
@@ -9498,6 +9596,7 @@ components:
         - issues_full
         - rate_limited
         - too_many_attempts
+        - files_not_deleted
         - internal
         - not_implemented
         - download_client_error
@@ -10052,12 +10151,16 @@ components:
           oneOf:
             - $ref: "#/components/schemas/ScanProgress"
             - $ref: "#/components/schemas/MetadataProgress"
+            - $ref: "#/components/schemas/TitleSearchJobResult"
         result:
-          description: Kept even when the job failed.
+          description: |
+            Kept even when the job failed. A `title-search` job's result is a
+            `TitleSearchJobResult`.
           oneOf:
             - $ref: "#/components/schemas/ScanResult"
             - $ref: "#/components/schemas/MetadataResult"
             - $ref: "#/components/schemas/MetadataProgress"
+            - $ref: "#/components/schemas/TitleSearchJobResult"
         warnings:
           type: array
           items: { type: string }
@@ -12144,6 +12247,15 @@ components:
               grab_id: { type: string }
               release_title: { type: string }
               message: { type: string, description: Why the grab failed. }
+    TitleReleaseSearchInput:
+      type: object
+      additionalProperties: false
+      description: The optional body of `searchEpisodeReleases` and `searchMovieReleases`.
+      properties:
+        refresh:
+          type: boolean
+          default: false
+          description: Ask every indexer again, even one whose results are cached.
     ReleaseSearchInput:
       type: object
       required: [kind, profile_id]
@@ -12232,7 +12344,8 @@ components:
       type: object
       required: [indexer_id, indexer_name, protocol, title, guid, download_url, magnet_url,
                  info_url, published, age_minutes, size, grabs, seeders, peers, info_hash,
-                 categories, flags, quality, score, accepted, rank, rejections]
+                 categories, flags, quality, score, accepted, rank, rejections,
+                 languages, custom_formats]
       properties:
         indexer_id: { type: string }
         indexer_name: { type: string }
@@ -12265,6 +12378,25 @@ components:
                 type: string
                 description: A decision engine code (`quality_not_allowed`, `blocklisted`, ...) or `not_enough_seeders`.
               text: { type: string }
+        languages:
+          type: array
+          items: { type: string }
+          description: |
+            The audio languages named in the release name (`French`,
+            `German`, ...), as the parser read them; the list custom format
+            language conditions test. Empty when none is named.
+        custom_formats:
+          type: array
+          description: |
+            The custom formats the release matches, each with its score under
+            the profile (0 when the profile gives it none). `score` is their
+            sum.
+          items:
+            type: object
+            required: [name, score]
+            properties:
+              name: { type: string }
+              score: { type: integer }
     GrabInput:
       type: object
       required: [title, protocol]

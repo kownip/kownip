@@ -164,7 +164,6 @@ codes! {
     RoleNameTaken = "role_name_taken", CONFLICT, "Another role has that name.";
     RoleRestrictsClient = "role_restricts_client", CONFLICT, "The role is the last one an app lets sign in; remove it from the app first.";
     ReauthenticationRequired = "reauthentication_required", CONFLICT, "The app asked the user to sign in again; sign in and retry.";
-    TitleHasFiles = "title_has_files", CONFLICT, "The title still has a file; delete or remove the files first.";
     TooManySecrets = "too_many_secrets", CONFLICT, "The client keeps the most secrets allowed.";
     UsernameTaken = "username_taken", CONFLICT, "Another user has that username.";
     UserInRoom = "user_in_room", CONFLICT, "The user is already in a Lounge Room.";
@@ -180,6 +179,7 @@ codes! {
     RateLimited = "rate_limited", TOO_MANY_REQUESTS, "Too many requests; wait for Retry-After.";
     TooManyAttempts = "too_many_attempts", TOO_MANY_REQUESTS, "Too many failed sign-ins; wait for Retry-After.";
     // 500
+    FilesNotDeleted = "files_not_deleted", INTERNAL_SERVER_ERROR, "Some files could not be deleted from disk; the title is kept and `details.failed` lists them.";
     Internal = "internal", INTERNAL_SERVER_ERROR, "An internal error; the cause is in the server log.";
     // 501
     NotImplemented = "not_implemented", NOT_IMPLEMENTED, "The feature is not configured on this server.";
