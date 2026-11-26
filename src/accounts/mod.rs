@@ -6,6 +6,7 @@ pub mod auth;
 pub mod logincodes;
 pub mod oidc;
 pub mod passkeys;
+pub mod permissions;
 pub mod preferences;
 pub mod signin;
 pub mod users;

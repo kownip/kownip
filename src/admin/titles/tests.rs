@@ -1149,6 +1149,7 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
                 profile_id: None,
                 season: Some(2),
                 episodes: vec![1, 3],
+                ..Default::default()
             },
         )
         .await
@@ -1163,6 +1164,7 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
                 profile_id: None,
                 season: None,
                 episodes: Vec::new(),
+                ..Default::default()
             },
         )
         .await
@@ -1302,6 +1304,7 @@ async fn closed_or_pending_requests_monitor_nothing() {
                 profile_id: None,
                 season: None,
                 episodes: Vec::new(),
+                ..Default::default()
             },
         )
         .await
@@ -1400,6 +1403,7 @@ async fn an_approved_request_monitors_what_it_asks_for() {
                 profile_id: None,
                 season: Some(2),
                 episodes: vec![1, 3],
+                ..Default::default()
             },
         )
         .await
@@ -1437,6 +1441,7 @@ async fn an_approved_request_monitors_what_it_asks_for() {
                 profile_id: None,
                 season: Some(1),
                 episodes: Vec::new(),
+                ..Default::default()
             },
         )
         .await
@@ -1460,6 +1465,7 @@ async fn an_approved_request_monitors_what_it_asks_for() {
                 profile_id: None,
                 season: None,
                 episodes: Vec::new(),
+                ..Default::default()
             },
         )
         .await
@@ -1491,11 +1497,304 @@ async fn an_approved_request_monitors_what_it_asks_for() {
                 profile_id: None,
                 season: None,
                 episodes: Vec::new(),
+                ..Default::default()
             },
         )
         .await
         .unwrap();
     assert_eq!(r.state, state::WANTED);
+}
+
+// --- request options (T8) ---------------------------------------------------
+
+/// A show (see [`show`]) linked to a guide row, and requests over the
+/// catalog.
+async fn requested_show(env: &Env) -> (Show, String, crate::acquisition::requests::Requests) {
+    create_profile(&env.db, "p1").await;
+    let show = show(&env.catalog).await;
+    let meta = link_metadata(env, "series", &show.series.id, "series", "1").await;
+    let requests = crate::acquisition::requests::Requests::from_db(
+        env.db.db().clone(),
+        Arc::clone(&env.catalog),
+    );
+    (show, meta, requests)
+}
+
+const T8_ADMIN: crate::acquisition::requests::Actor = crate::acquisition::requests::Actor {
+    id: String::new(),
+    is_admin: true,
+};
+
+fn series_request(
+    meta: &str,
+    library: &str,
+    seasons: &[u32],
+    options: crate::acquisition::requests::TitleOptions,
+) -> crate::acquisition::requests::NewRequest {
+    crate::acquisition::requests::NewRequest {
+        metadata_id: meta.to_string(),
+        library_id: library.to_string(),
+        seasons: seasons.to_vec(),
+        options,
+        ..Default::default()
+    }
+}
+
+fn on_episodes(flags: &super::store::SeriesFlags) -> Vec<String> {
+    flags
+        .episodes
+        .iter()
+        .filter(|e| e.monitored)
+        .map(|e| format!("{}.{}", e.season, e.number))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_series_requests_options_are_written_to_the_title() {
+    use crate::acquisition::requests::{state, TitleOptions};
+    let env = env().await;
+    let (show, meta, requests) = requested_show(&env).await;
+    let made = requests
+        .create_all(
+            &T8_ADMIN,
+            series_request(
+                &meta,
+                &show.library.id,
+                &[1, 2],
+                TitleOptions {
+                    tags: vec!["anime-x".into()],
+                    series_type: Some("anime".into()),
+                    monitor_new_seasons: Some("none".into()),
+                    monitor: Some("missing".into()),
+                    search: false,
+                    ..Default::default()
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(made.len(), 2);
+    assert!(made
+        .iter()
+        .all(|r| r.state == state::WANTED && r.searched_at.is_none()));
+    let titles = Store::new(env.db.db().clone());
+    let settings = titles
+        .settings(super::store::Kind::Series, &show.series.id)
+        .await
+        .unwrap();
+    assert!(settings.monitored);
+    assert_eq!(settings.series_type.as_deref(), Some("anime"));
+    assert_eq!(settings.monitor_new_seasons.as_deref(), Some("none"));
+    assert_eq!(settings.tags, ["anime-x"]);
+    let flags = titles.flags(&show.series.id).await.unwrap();
+    assert_eq!(
+        on_episodes(&flags),
+        ["1.2", "2.2", "2.3"],
+        "the episodes without a file"
+    );
+    // The settings are written once: a later change by an administrator
+    // stays.
+    let stored = requests.store().list(None).await.unwrap();
+    assert!(stored.iter().any(|r| r.options.applied), "{stored:?}");
+    let (status, _) = call(
+        &env.app,
+        Method::PATCH,
+        &format!("/api/v1/admin/series/{}/settings", show.series.id),
+        Some(json!({"series_type": "daily"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    episode(&env.catalog, &show.seasons[&2], 4, &day(40)).await;
+    let settings = titles
+        .settings(super::store::Kind::Series, &show.series.id)
+        .await
+        .unwrap();
+    assert_eq!(settings.series_type.as_deref(), Some("daily"));
+}
+
+#[tokio::test]
+async fn each_monitor_value_picks_its_episodes_inside_the_asked_seasons() {
+    use crate::acquisition::requests::TitleOptions;
+    // The show: 0.1; 1.1 (file), 1.2; 2.1 (file, aired), 2.2 (airs later),
+    // 2.3 (undated).
+    let cases: &[(&str, &[u32], &[&str])] = &[
+        ("all", &[1, 2], &["1.1", "1.2", "2.1", "2.2", "2.3"]),
+        ("future", &[1, 2], &["2.2", "2.3"]),
+        ("missing", &[1, 2], &["1.2", "2.2", "2.3"]),
+        ("existing", &[1, 2], &["1.1", "2.1"]),
+        ("first", &[1, 2], &["1.1", "1.2"]),
+        ("latest", &[1, 2], &["2.1", "2.2", "2.3"]),
+        ("none", &[1, 2], &[]),
+        // The seasons limit what is requested; the rule picks inside them.
+        ("all", &[2], &["2.1", "2.2", "2.3"]),
+        ("latest", &[1], &[]),
+        ("first", &[2], &[]),
+        ("existing", &[2], &["2.1"]),
+    ];
+    for (monitor, seasons, want) in cases {
+        let env = env().await;
+        let (show, meta, requests) = requested_show(&env).await;
+        requests
+            .create_all(
+                &T8_ADMIN,
+                series_request(
+                    &meta,
+                    &show.library.id,
+                    seasons,
+                    TitleOptions {
+                        monitor: Some(monitor.to_string()),
+                        search: false,
+                        ..Default::default()
+                    },
+                ),
+            )
+            .await
+            .unwrap();
+        let flags = Store::new(env.db.db().clone())
+            .flags(&show.series.id)
+            .await
+            .unwrap();
+        assert_eq!(on_episodes(&flags), *want, "{monitor} {seasons:?}");
+        assert_eq!(
+            flags.monitored,
+            !want.is_empty(),
+            "{monitor} {seasons:?}: the series is monitored when the rule takes a season"
+        );
+    }
+}
+
+#[tokio::test]
+async fn new_episodes_follow_the_requests_monitor_rule() {
+    use crate::acquisition::requests::TitleOptions;
+    let env = env().await;
+    let (show, meta, requests) = requested_show(&env).await;
+    requests
+        .create_all(
+            &T8_ADMIN,
+            series_request(
+                &meta,
+                &show.library.id,
+                &[2],
+                TitleOptions {
+                    monitor: Some("future".into()),
+                    search: false,
+                    ..Default::default()
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    let later = episode(&env.catalog, &show.seasons[&2], 4, &day(60)).await;
+    let aired = episode(&env.catalog, &show.seasons[&2], 5, &day(-5)).await;
+    let flags = Store::new(env.db.db().clone())
+        .flags(&show.series.id)
+        .await
+        .unwrap();
+    let flag = |id: &str| {
+        flags
+            .episodes
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap()
+            .monitored
+    };
+    assert!(flag(&later.id), "a later airing is future");
+    assert!(!flag(&aired.id), "an aired one is not");
+}
+
+#[tokio::test]
+async fn a_series_request_with_no_seasons_takes_every_guide_season_but_the_specials() {
+    let env = env().await;
+    let (show, meta, requests) = requested_show(&env).await;
+    let season = |number: i64, episodes: i64| crate::catalog::GuideSeason {
+        number,
+        episode_count: episodes,
+        episodes: (1..=episodes)
+            .map(|n| crate::catalog::GuideEpisode {
+                number: n,
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    env.catalog
+        .replace_title_guide(
+            &meta,
+            "tmdb",
+            "1",
+            &[season(0, 1), season(1, 2), season(2, 3)],
+        )
+        .await
+        .unwrap();
+    let made = requests
+        .create_all(
+            &T8_ADMIN,
+            crate::acquisition::requests::NewRequest {
+                metadata_id: meta.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let got: Vec<(Option<u32>, &str)> = made
+        .iter()
+        .map(|r| (r.season, r.library_id.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (Some(1), show.library.id.as_str()),
+            (Some(2), show.library.id.as_str())
+        ]
+    );
+    let options = requests.options(&T8_ADMIN, true, &meta).await.unwrap();
+    let seasons: Vec<(u32, u32)> = options
+        .seasons
+        .iter()
+        .map(|s| (s.number, s.episode_count))
+        .collect();
+    assert_eq!(seasons, [(0, 1), (1, 2), (2, 3)]);
+}
+
+#[tokio::test]
+async fn a_film_requests_options_are_written_to_the_title() {
+    use crate::acquisition::requests::{NewRequest, Requests, TitleOptions};
+    let env = env().await;
+    create_profile(&env.db, "p1").await;
+    let films = library(&env.catalog, KIND_MOVIES).await;
+    let mut movie = Movie {
+        library_id: films.id.clone(),
+        title: "Film".into(),
+        sort_title: "Film".into(),
+        ..Movie::default()
+    };
+    env.catalog.create_movie(&mut movie).await.unwrap();
+    let meta = link_metadata(&env, "movies", &movie.id, "movie", "2").await;
+    let requests = Requests::from_db(env.db.db().clone(), Arc::clone(&env.catalog));
+    requests
+        .create(
+            &T8_ADMIN,
+            NewRequest {
+                metadata_id: meta,
+                options: TitleOptions {
+                    tags: vec!["kids".into()],
+                    minimum_availability: Some("announced".into()),
+                    search: false,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let settings = Store::new(env.db.db().clone())
+        .settings(super::store::Kind::Movie, &movie.id)
+        .await
+        .unwrap();
+    assert!(settings.monitored);
+    assert_eq!(settings.minimum_availability.as_deref(), Some("announced"));
+    assert_eq!(settings.tags, ["kids"]);
 }
 
 // --- delete ------------------------------------------------------------------

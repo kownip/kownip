@@ -605,7 +605,9 @@ impl Server {
             None => acquisition.routes(&mut mux),
         }
         if let Some(requests) = deps.requests.clone() {
-            crate::acquisition::http::Handler::new(requests).routes(&mut mux);
+            crate::acquisition::http::Handler::new(requests)
+                .with_permissions(crate::accounts::permissions::Store::new(deps.db.clone()))
+                .routes(&mut mux);
         }
         {
             let mut titles = crate::admin::titles::Handler::new(
@@ -658,6 +660,7 @@ impl Server {
             if let Some(access) = deps.access.clone() {
                 crate::admin::useradmin::Handler::new(Arc::clone(&deps.users), access)
                     .with_lounges(deps.lounges.clone())
+                    .with_permissions(crate::accounts::permissions::Store::new(deps.db.clone()))
                     .routes(&mut mux);
             }
         }

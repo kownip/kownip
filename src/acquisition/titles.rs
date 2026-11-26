@@ -796,6 +796,9 @@ impl TitleSearch {
                 year: title.year,
                 imdb_id: title.imdb_id.clone(),
                 tmdb_id: title.tmdb_id,
+                folder: None,
+                tags: Vec::new(),
+                client_id: None,
             },
             TitleKind::Series => Target::Episode {
                 library_id: title.library_id.clone(),
@@ -812,6 +815,9 @@ impl TitleSearch {
                         title: String::new(),
                     })
                     .collect(),
+                folder: None,
+                tags: Vec::new(),
+                client_id: None,
             },
         };
         serde_json::to_value(&target).expect("a target is JSON")

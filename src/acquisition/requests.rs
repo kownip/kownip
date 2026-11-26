@@ -20,8 +20,10 @@ use async_trait::async_trait;
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
+use serde::{Deserialize, Serialize};
+
 use super::grab::Grabber;
-use super::import::{Libraries, Target, TargetEpisode};
+use super::import::{Libraries, LibraryInfo, Target, TargetEpisode};
 use super::poll::GrabEvents;
 use super::search::{SearchInput, Searcher};
 use crate::admin::quality::store::Store as QualityStore;
@@ -49,6 +51,82 @@ pub mod state {
     pub const DECLINED: &str = "declined";
     /// Cancelled by the requester or an administrator.
     pub const CANCELLED: &str = "cancelled";
+}
+
+/// The `monitor` values of a series request. Each picks episodes with the
+/// rule of the series preset of the same name (`first` is `first_season`,
+/// `latest` is `last_season`), inside the seasons the request names.
+pub const MONITOR_VALUES: &[&str] = &[
+    "all", "future", "missing", "existing", "first", "latest", "none",
+];
+/// The `monitor_new_seasons`, `series_type` and `minimum_availability`
+/// values: those of the title settings.
+pub use crate::admin::titles::store::{MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, SERIES_TYPES};
+
+/// The options a request carries besides what it asks for, kept as JSON in
+/// `requests.options`. A field left `None` takes the default (see
+/// [`Requests::options`]). The catalog reads the title settings from the
+/// same JSON (`catalog::monitoring::RequestSettings`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TitleOptions {
+    /// The download client the grab goes to; `None` picks by the tag rule
+    /// and priority.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    /// Tags added to the title (normalized).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// The title folder under the library root; `None` takes the naming
+    /// engine's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// One of [`MONITOR_VALUES`] (series).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub monitor: Option<String>,
+    /// One of [`MONITOR_NEW_SEASONS`] (series).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub monitor_new_seasons: Option<String>,
+    /// One of [`SERIES_TYPES`] (series).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub series_type: Option<String>,
+    /// One of [`MINIMUM_AVAILABILITY`] (film).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minimum_availability: Option<String>,
+    /// Whether to search when the request is made or approved; when false
+    /// the sweep searches it after [`RESEARCH_AFTER`].
+    pub search: bool,
+    /// Whether the catalog wrote the title settings (set by the catalog).
+    pub applied: bool,
+}
+
+impl Default for TitleOptions {
+    fn default() -> TitleOptions {
+        TitleOptions {
+            client_id: None,
+            tags: Vec::new(),
+            folder: None,
+            monitor: None,
+            monitor_new_seasons: None,
+            series_type: None,
+            minimum_availability: None,
+            search: true,
+            applied: false,
+        }
+    }
+}
+
+/// One season of a series, from its stored guide.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SeasonFacts {
+    /// The season number (0 is specials).
+    pub number: u32,
+    /// Its name, when the guide has one.
+    pub name: String,
+    /// How many episodes the guide lists.
+    pub episode_count: u32,
+    /// When it first aired (`YYYY-MM-DD`), when known.
+    pub air_date: Option<String>,
 }
 
 /// A title as a request needs it.
@@ -100,6 +178,20 @@ pub trait Titles: Send + Sync {
     async fn monitor(&self, _r: &RequestRecord) -> Result<(), String> {
         Ok(())
     }
+    /// The seasons of the series `id` from its stored guide; empty when no
+    /// guide is stored.
+    async fn seasons(&self, _id: &str) -> Result<Vec<SeasonFacts>, String> {
+        Ok(Vec::new())
+    }
+    /// The folder (relative to the library root) the title `metadata_id`
+    /// has in `library_id`, when it is there with files.
+    async fn library_folder(
+        &self,
+        _metadata_id: &str,
+        _library_id: &str,
+    ) -> Result<Option<String>, String> {
+        Ok(None)
+    }
 }
 
 #[async_trait]
@@ -139,15 +231,67 @@ impl Titles for crate::catalog::Store {
     }
 
     async fn monitor(&self, r: &RequestRecord) -> Result<(), String> {
+        let options = serde_json::to_string(&r.options).expect("options are JSON");
         let wanted = crate::catalog::monitoring::Wanted {
             kind: r.kind.clone(),
             season: r.season.map(i64::from),
             episodes: r.episodes.iter().map(|n| i64::from(*n)).collect(),
+            request_id: r.id.clone(),
+            settings: crate::catalog::monitoring::RequestSettings::parse(Some(&options)),
         };
         self.monitor_wanted(&r.metadata_id, &r.library_id, &wanted)
             .await
             .map(|_| ())
             .map_err(|e| e.to_string())
+    }
+
+    async fn seasons(&self, id: &str) -> Result<Vec<SeasonFacts>, String> {
+        let rows = self
+            .title_guide_seasons(id)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(number, name, count, date)| {
+                Some(SeasonFacts {
+                    number: u32::try_from(number).ok()?,
+                    name,
+                    episode_count: u32::try_from(count).unwrap_or(0),
+                    air_date: (!date.is_empty()).then(|| date.chars().take(10).collect()),
+                })
+            })
+            .collect())
+    }
+
+    async fn library_folder(
+        &self,
+        metadata_id: &str,
+        library_id: &str,
+    ) -> Result<Option<String>, String> {
+        for (table, series) in [("movies", false), ("series", true)] {
+            let rows = self
+                .db()
+                .query(&format!(
+                    "SELECT id FROM {table} WHERE metadata_id = ? AND library_id = ?"
+                ))
+                .bind(metadata_id)
+                .bind(library_id)
+                .fetch_all(self.db())
+                .await
+                .map_err(|e| e.to_string())?;
+            for row in &rows {
+                let id: String = row.get("id").map_err(|e| e.to_string())?;
+                let files = self
+                    .title_live_files(series, &id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let rels: Vec<String> = files.files.into_iter().map(|f| f.rel_path).collect();
+                if let Some(folder) = crate::catalog::title_remove::title_folder(&rels, series) {
+                    return Ok(Some(folder));
+                }
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -158,12 +302,23 @@ pub trait TitleDetails: Send + Sync {
     /// (a detailed row and its external ids), so [`Titles::title`] then
     /// returns the IMDb id, TVDB id and runtime the provider knows.
     async fn fetch_details(&self, id: &str) -> Result<(), String>;
+    /// Fetches and stores the guide (seasons, episodes) of the series row
+    /// `id`, so [`Titles::seasons`] then lists its seasons.
+    async fn fetch_guide(&self, _id: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[async_trait]
 impl TitleDetails for crate::metadata::Service {
     async fn fetch_details(&self, id: &str) -> Result<(), String> {
         self.fetch_title_details(id)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn fetch_guide(&self, id: &str) -> Result<(), String> {
+        self.fetch_title_guide(id, &CancellationToken::new())
             .await
             .map_err(|e| e.to_string())
     }
@@ -202,6 +357,8 @@ pub struct RequestRecord {
     pub created_at: Timestamp,
     /// When it last changed.
     pub updated_at: Timestamp,
+    /// The options picked when it was made.
+    pub options: TitleOptions,
 }
 
 impl RequestRecord {
@@ -228,7 +385,7 @@ impl RequestStore {
 }
 
 const COLUMNS: &str = "id, user_id, metadata_id, kind, library_id, profile_id, season, episodes, \
-     state, reason, grab_id, approved_by, searched_at, created_at, updated_at";
+     state, reason, grab_id, approved_by, searched_at, created_at, updated_at, options";
 
 fn scan(row: &Row) -> Result<RequestRecord, db::Error> {
     let season: Option<i64> = row.get("season")?;
@@ -252,6 +409,11 @@ fn scan(row: &Row) -> Result<RequestRecord, db::Error> {
         searched_at: searched.map(Timestamp),
         created_at: Timestamp(row.get("created_at")?),
         updated_at: Timestamp(row.get("updated_at")?),
+        options: row
+            .get::<Option<String>>("options")?
+            .filter(|o| !o.is_empty())
+            .and_then(|o| serde_json::from_str(&o).ok())
+            .unwrap_or_default(),
     })
 }
 
@@ -264,7 +426,7 @@ impl RequestStore {
     /// Records a request.
     pub async fn insert(&self, r: &RequestRecord) -> Result<(), db::Error> {
         let sql = format!(
-            "INSERT INTO requests ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO requests ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         self.db
             .query(&sql)
@@ -286,6 +448,7 @@ impl RequestStore {
             .bind(r.searched_at.map(|t| t.0))
             .bind(r.created_at.0)
             .bind(r.updated_at.0)
+            .bind(serde_json::to_string(&r.options).expect("options are JSON"))
             .execute(&self.db)
             .await?;
         Ok(())
@@ -416,18 +579,25 @@ impl RequestStore {
 }
 
 /// What someone asks for.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct NewRequest {
     /// The titles_metadata row of a film or a series.
     pub metadata_id: String,
-    /// The library it goes into.
+    /// The library it goes into; empty takes the default library of the
+    /// title's kind (the first by name the caller may see).
     pub library_id: String,
-    /// The quality profile; `None` takes the first profile by name.
+    /// The quality profile; `None` takes the library's default profile,
+    /// else the first by name.
     pub profile_id: Option<String>,
-    /// The season (series only; required for them).
+    /// One season (series only), with `episodes`.
     pub season: Option<u32>,
-    /// Episode numbers; empty asks for the whole season.
+    /// Episode numbers of `season`; empty asks for the whole season.
     pub episodes: Vec<u32>,
+    /// Several whole seasons (series only); one request is made per season.
+    /// With neither `season` nor `seasons`, every season but the specials.
+    pub seasons: Vec<u32>,
+    /// The other options; their defaults when left out.
+    pub options: TitleOptions,
 }
 
 /// Who acts.
@@ -461,9 +631,108 @@ pub enum RequestError {
     /// The request is not in a state that allows this.
     #[error("request: it is {0}")]
     WrongState(String),
+    /// A field that breaks a rule: the field and why.
+    #[error("request: {1}")]
+    Invalid(&'static str, String),
+    /// The picked folder already holds files that are not the title's: the
+    /// folder.
+    #[error("request: the folder {0:?} is taken")]
+    FolderTaken(String),
     /// A store failed.
     #[error("request: {0}")]
     Store(String),
+}
+
+/// What a caller may pick when requesting a title, with the defaults: the
+/// `GET /api/v1/requests/options` answer.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RequestOptions {
+    /// The titles_metadata row.
+    pub metadata_id: String,
+    /// `movie` or `series`.
+    pub kind: String,
+    /// Whether the caller may pick the options beyond the library and the
+    /// seasons (`request_advanced`). Without it the lists below are empty.
+    pub advanced: bool,
+    /// The libraries of the title's kind the caller may see, by name.
+    pub libraries: Vec<LibraryChoice>,
+    /// The quality profiles, by name.
+    pub profiles: Vec<NamedChoice>,
+    /// The enabled download clients the title's tags allow, by priority
+    /// then name. `default` marks the one an unpinned grab picks for each
+    /// protocol.
+    pub clients: Vec<ClientChoice>,
+    /// Every tag in use on a title, an indexer or a client, sorted.
+    pub tags: Vec<String>,
+    /// The seasons of a series (empty for a film).
+    pub seasons: Vec<SeasonFacts>,
+    /// The values a request that leaves a field out gets.
+    pub defaults: OptionDefaults,
+}
+
+/// A library a request may go into.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LibraryChoice {
+    /// The library id.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// The profile a request into it gets by default.
+    pub profile_id: Option<String>,
+    /// Whether it is the default library.
+    pub default: bool,
+}
+
+/// A quality profile.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NamedChoice {
+    /// The id.
+    pub id: String,
+    /// The name.
+    pub name: String,
+    /// Whether it is the default (of the default library).
+    pub default: bool,
+}
+
+/// A download client a request may pin.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ClientChoice {
+    /// The id.
+    pub id: String,
+    /// The name.
+    pub name: String,
+    /// `usenet` or `torrent`.
+    pub protocol: String,
+    /// Whether an unpinned grab of this protocol picks it.
+    pub default: bool,
+}
+
+/// The defaults of a request.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OptionDefaults {
+    /// The default library; `None` when the caller may see none of the kind.
+    pub library_id: Option<String>,
+    /// The default library's profile.
+    pub profile_id: Option<String>,
+    /// Always `None`: the client is picked per release by the tag rule and
+    /// priority (`clients[].default`).
+    pub client_id: Option<String>,
+    /// No tags are added.
+    pub tags: Vec<String>,
+    /// `None`: the naming engine's folder.
+    pub folder: Option<String>,
+    /// Search when the request is made.
+    pub search: bool,
+    /// Series: `all`.
+    pub monitor: Option<String>,
+    /// Series: `all`.
+    pub monitor_new_seasons: Option<String>,
+    /// Series: `standard`.
+    pub series_type: Option<String>,
+    /// Film: `released`.
+    pub minimum_availability: Option<String>,
+    /// Series: every season but the specials.
+    pub seasons: Vec<u32>,
 }
 
 /// The profile of a request or title that names none: the library's
@@ -512,6 +781,8 @@ pub struct Requests {
     details: Option<Arc<dyn TitleDetails>>,
     /// The titles whose details were fetched, so each is fetched once.
     detailed: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Which libraries a user may see; `None` lets everyone see all.
+    access: Option<Arc<dyn crate::platform::identity::Access>>,
 }
 
 impl Requests {
@@ -535,7 +806,20 @@ impl Requests {
             defaults: None,
             details: None,
             detailed: std::sync::Mutex::new(std::collections::HashSet::new()),
+            access: None,
         }
+    }
+
+    /// Limits the libraries a user who is not an administrator may request
+    /// into to those `access` lets them see.
+    pub fn with_access(mut self, access: Arc<dyn crate::platform::identity::Access>) -> Requests {
+        self.access = Some(access);
+        self
+    }
+
+    /// The grabber (its client store).
+    pub fn grabber(&self) -> &Grabber {
+        &self.grabber
     }
 
     /// Fetches a title's details from `details` before its first search
@@ -608,64 +892,280 @@ impl Requests {
         out
     }
 
-    /// Makes a request. An administrator's starts `wanted` and is searched
-    /// before this returns; a user's waits as `pending`.
+    /// Makes a request; see [`Self::create_all`]. Returns the first record
+    /// (the lowest season).
     pub async fn create(
         &self,
         actor: &Actor,
         new: NewRequest,
     ) -> Result<RequestRecord, RequestError> {
+        let mut all = self.create_all(actor, new).await?;
+        Ok(all.remove(0))
+    }
+
+    /// Whether a library of `library_kind` takes a title of `title_kind`.
+    fn fits(title_kind: &str, library_kind: &str) -> bool {
+        if title_kind == crate::catalog::TITLE_MOVIE {
+            library_kind == "movies"
+        } else {
+            library_kind != "movies"
+        }
+    }
+
+    /// The ids of the libraries `actor` may see; `None` is every library
+    /// (an administrator, or no access rules).
+    async fn visible(
+        &self,
+        actor: &Actor,
+    ) -> Result<Option<std::collections::HashSet<String>>, RequestError> {
+        match &self.access {
+            Some(access) if !actor.is_admin => Ok(Some(
+                access
+                    .libraries(&actor.id)
+                    .await
+                    .map_err(store_err)?
+                    .into_iter()
+                    .collect(),
+            )),
+            _ => Ok(None),
+        }
+    }
+
+    /// The libraries of a title of `title_kind` that `actor` may see, by
+    /// name. The first is the default library.
+    async fn libraries_for(
+        &self,
+        actor: &Actor,
+        title_kind: &str,
+    ) -> Result<Vec<LibraryInfo>, RequestError> {
+        let visible = self.visible(actor).await?;
+        let mut out: Vec<LibraryInfo> = self
+            .libraries
+            .libraries()
+            .await
+            .map_err(store_err)?
+            .into_iter()
+            .filter(|l| Self::fits(title_kind, &l.kind))
+            .filter(|l| visible.as_ref().is_none_or(|v| v.contains(&l.id)))
+            .collect();
+        out.sort_by(|a, b| {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(out)
+    }
+
+    /// The seasons of the series `metadata_id`: from its stored guide, else
+    /// fetched from its provider once (a failure is logged).
+    async fn known_seasons(&self, metadata_id: &str) -> Result<Vec<SeasonFacts>, RequestError> {
+        let seasons = self.titles.seasons(metadata_id).await.map_err(store_err)?;
+        if !seasons.is_empty() {
+            return Ok(seasons);
+        }
+        let Some(details) = &self.details else {
+            return Ok(seasons);
+        };
+        if let Err(e) = details.fetch_guide(metadata_id).await {
+            tracing::warn!(title = %metadata_id, error = %e, "requests: cannot fetch the guide");
+            return Ok(seasons);
+        }
+        self.titles.seasons(metadata_id).await.map_err(store_err)
+    }
+
+    /// A grab target naming the title in `library_id`, for its tags.
+    fn tag_target(title: &TitleFacts, library_id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "kind": if title.kind == crate::catalog::TITLE_MOVIE { "movie" } else { "episode" },
+            "library_id": library_id,
+            "tmdb_id": title.tmdb_id,
+            "tvdb_id": title.tvdb_id,
+            "imdb_id": title.imdb_id,
+        })
+    }
+
+    /// Refuses `folder` under `root` when something is there that is not
+    /// the title's own folder (`own`): a file, a link, or a folder with
+    /// entries. An empty folder is free.
+    async fn check_folder(root: &str, folder: &str, own: Option<&str>) -> Result<(), RequestError> {
+        if own == Some(folder) {
+            return Ok(());
+        }
+        let path = std::path::Path::new(root).join(folder);
+        let taken = tokio::task::spawn_blocking(move || match std::fs::symlink_metadata(&path) {
+            Err(_) => false,
+            Ok(meta) if meta.is_dir() => std::fs::read_dir(&path)
+                .map(|mut entries| entries.next().is_some())
+                .unwrap_or(true),
+            Ok(_) => true,
+        })
+        .await
+        .map_err(store_err)?;
+        if taken {
+            return Err(RequestError::FolderTaken(folder.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Makes a request: one record per season asked for (one for a film).
+    /// An empty library takes the default library of the title's kind; a
+    /// series with neither `season` nor `seasons` asks for every season
+    /// but the specials. A user who is not an administrator requests only
+    /// into a library they may see. The options are checked (the folder is
+    /// free, the pinned client exists, is enabled and the tags allow it)
+    /// and kept on every record.
+    ///
+    /// An administrator's records start `wanted`: what they ask for is
+    /// monitored and, unless `search` is false, searched before this
+    /// returns. A user's wait as `pending` when approval is on.
+    pub async fn create_all(
+        &self,
+        actor: &Actor,
+        new: NewRequest,
+    ) -> Result<Vec<RequestRecord>, RequestError> {
         let title = self
             .titles
             .title(&new.metadata_id)
             .await
             .map_err(store_err)?
             .ok_or(RequestError::NoTitle)?;
-        let library = self
-            .libraries
-            .library_root(&new.library_id)
-            .await
-            .map_err(store_err)?
-            .ok_or(RequestError::NoLibrary)?;
-        let kind = match title.kind.as_str() {
-            crate::catalog::TITLE_MOVIE => {
-                if library.kind != "movies" {
-                    return Err(RequestError::Mismatch(
-                        "a film goes into a film library".into(),
-                    ));
-                }
-                if new.season.is_some() || !new.episodes.is_empty() {
-                    return Err(RequestError::Mismatch("a film has no seasons".into()));
-                }
-                "movie"
-            }
-            crate::catalog::TITLE_SERIES => {
-                if library.kind == "movies" {
-                    return Err(RequestError::Mismatch(
-                        "a show goes into a show library".into(),
-                    ));
-                }
-                if new.season.is_none() {
-                    return Err(RequestError::Mismatch(
-                        "a show request names a season".into(),
-                    ));
-                }
-                "episode"
-            }
+        let movie = match title.kind.as_str() {
+            crate::catalog::TITLE_MOVIE => true,
+            crate::catalog::TITLE_SERIES => false,
             _ => {
                 return Err(RequestError::Mismatch(
                     "ask for a film or a series, not a season or an episode".into(),
                 ))
             }
         };
-        let profile_id = match new.profile_id {
+        let library_id = if new.library_id.is_empty() {
+            self.libraries_for(actor, &title.kind)
+                .await?
+                .into_iter()
+                .next()
+                .map(|l| l.id)
+                .ok_or(RequestError::Invalid(
+                    "library_id",
+                    "no library of the title's kind is open to you".into(),
+                ))?
+        } else {
+            if let Some(visible) = self.visible(actor).await? {
+                if !visible.contains(&new.library_id) {
+                    return Err(RequestError::NoLibrary);
+                }
+            }
+            new.library_id.clone()
+        };
+        let library = self
+            .libraries
+            .library_root(&library_id)
+            .await
+            .map_err(store_err)?
+            .ok_or(RequestError::NoLibrary)?;
+        let options = new.options;
+        let seasons: Vec<Option<u32>> = if movie {
+            if library.kind != "movies" {
+                return Err(RequestError::Mismatch(
+                    "a film goes into a film library".into(),
+                ));
+            }
+            if new.season.is_some() || !new.episodes.is_empty() || !new.seasons.is_empty() {
+                return Err(RequestError::Mismatch("a film has no seasons".into()));
+            }
+            for (field, set) in [
+                ("monitor", options.monitor.is_some()),
+                ("monitor_new_seasons", options.monitor_new_seasons.is_some()),
+                ("series_type", options.series_type.is_some()),
+            ] {
+                if set {
+                    return Err(RequestError::Invalid(
+                        field,
+                        format!("a film has no {field}"),
+                    ));
+                }
+            }
+            vec![None]
+        } else {
+            if library.kind == "movies" {
+                return Err(RequestError::Mismatch(
+                    "a show goes into a show library".into(),
+                ));
+            }
+            if options.minimum_availability.is_some() {
+                return Err(RequestError::Invalid(
+                    "minimum_availability",
+                    "a show has no minimum_availability".into(),
+                ));
+            }
+            match new.season {
+                Some(season) => {
+                    if !new.seasons.is_empty() {
+                        return Err(RequestError::Invalid(
+                            "seasons",
+                            "name one season with season, or several with seasons, not both".into(),
+                        ));
+                    }
+                    vec![Some(season)]
+                }
+                None => {
+                    if !new.episodes.is_empty() {
+                        return Err(RequestError::Invalid(
+                            "season",
+                            "episodes need their season".into(),
+                        ));
+                    }
+                    let mut list = new.seasons.clone();
+                    if list.is_empty() {
+                        list = self
+                            .known_seasons(&new.metadata_id)
+                            .await?
+                            .into_iter()
+                            .map(|s| s.number)
+                            .filter(|n| *n > 0)
+                            .collect();
+                    }
+                    list.sort_unstable();
+                    list.dedup();
+                    if list.is_empty() {
+                        return Err(RequestError::Invalid(
+                            "seasons",
+                            "no seasons are known for this show; name the seasons".into(),
+                        ));
+                    }
+                    list.into_iter().map(Some).collect()
+                }
+            }
+        };
+        if let Some(folder) = &options.folder {
+            let own = self
+                .titles
+                .library_folder(&new.metadata_id, &library_id)
+                .await
+                .map_err(store_err)?;
+            Self::check_folder(&library.root_path, folder, own.as_deref()).await?;
+        }
+        if let Some(client) = &options.client_id {
+            let mut tags =
+                super::tags::of_target(&self.store.db(), &Self::tag_target(&title, &library_id))
+                    .await
+                    .map_err(store_err)?;
+            tags.extend(options.tags.iter().cloned());
+            tags.sort();
+            tags.dedup();
+            self.grabber
+                .check_request_pin(client, &tags)
+                .await
+                .map_err(|why| RequestError::Invalid("client_id", why))?;
+        }
+        let profile_id = match &new.profile_id {
             Some(id) => self
                 .quality
-                .get_profile(&id)
+                .get_profile(id)
                 .await
                 .map(|p| p.id)
                 .map_err(|_| RequestError::NoProfile)?,
-            None => default_profile_id(&self.quality, self.defaults.as_ref(), &new.library_id)
+            None => default_profile_id(&self.quality, self.defaults.as_ref(), &library_id)
                 .await
                 .map_err(RequestError::Store)?
                 .ok_or(RequestError::NoProfile)?,
@@ -674,37 +1174,195 @@ impl Requests {
         episodes.sort_unstable();
         episodes.dedup();
         let now = Timestamp::now();
-        let record = RequestRecord {
-            id: crate::catalog::new_id(),
-            user_id: actor.id.clone(),
-            metadata_id: new.metadata_id.clone(),
-            kind: kind.into(),
-            library_id: new.library_id,
-            profile_id,
-            season: new.season,
-            episodes,
-            state: if actor.is_admin || !self.approval() {
-                state::WANTED.into()
-            } else {
-                state::PENDING.into()
-            },
-            reason: None,
-            grab_id: None,
-            approved_by: actor.is_admin.then(|| actor.id.clone()),
-            // (A user's request with approval off has no approver.)
-            searched_at: None,
-            created_at: now,
-            updated_at: now,
-        };
-        self.store.insert(&record).await.map_err(store_err)?;
-        if let Err(e) = self.titles.set_wanted(&record.metadata_id, true).await {
-            tracing::warn!(request = %record.id, error = %e, "requests: cannot mark the title wanted");
+        let mut records = Vec::with_capacity(seasons.len());
+        for season in seasons {
+            let record = RequestRecord {
+                id: crate::catalog::new_id(),
+                user_id: actor.id.clone(),
+                metadata_id: new.metadata_id.clone(),
+                kind: if movie { "movie" } else { "episode" }.into(),
+                library_id: library_id.clone(),
+                profile_id: profile_id.clone(),
+                season,
+                episodes: episodes.clone(),
+                state: if actor.is_admin || !self.approval() {
+                    state::WANTED.into()
+                } else {
+                    state::PENDING.into()
+                },
+                reason: None,
+                grab_id: None,
+                approved_by: actor.is_admin.then(|| actor.id.clone()),
+                // (A user's request with approval off has no approver.)
+                searched_at: None,
+                created_at: now,
+                updated_at: now,
+                options: options.clone(),
+            };
+            self.store.insert(&record).await.map_err(store_err)?;
+            records.push(record);
         }
-        if record.state == state::WANTED {
+        if let Err(e) = self.titles.set_wanted(&new.metadata_id, true).await {
+            tracing::warn!(title = %new.metadata_id, error = %e, "requests: cannot mark the title wanted");
+        }
+        let mut out = Vec::with_capacity(records.len());
+        for record in records {
+            if record.state != state::WANTED {
+                out.push(record);
+                continue;
+            }
             self.monitor(&record).await;
-            return Ok(self.run_search(record).await);
+            if record.options.search {
+                out.push(self.run_search(record).await);
+            } else {
+                // The settings may have been applied: read the record again.
+                out.push(self.get(&record.id).await.unwrap_or(record));
+            }
         }
-        Ok(record)
+        Ok(out)
+    }
+
+    /// What `actor` may pick when requesting `metadata_id`, with the
+    /// defaults. `advanced` (the `request_advanced` permission) adds the
+    /// profiles, clients and tags; without it only the libraries and the
+    /// seasons are listed.
+    pub async fn options(
+        &self,
+        actor: &Actor,
+        advanced: bool,
+        metadata_id: &str,
+    ) -> Result<RequestOptions, RequestError> {
+        let title = self
+            .titles
+            .title(metadata_id)
+            .await
+            .map_err(store_err)?
+            .ok_or(RequestError::NoTitle)?;
+        let movie = match title.kind.as_str() {
+            crate::catalog::TITLE_MOVIE => true,
+            crate::catalog::TITLE_SERIES => false,
+            _ => {
+                return Err(RequestError::Mismatch(
+                    "ask for a film or a series, not a season or an episode".into(),
+                ))
+            }
+        };
+        let mut libraries = Vec::new();
+        for (i, l) in self
+            .libraries_for(actor, &title.kind)
+            .await?
+            .into_iter()
+            .enumerate()
+        {
+            let profile_id = default_profile_id(&self.quality, self.defaults.as_ref(), &l.id)
+                .await
+                .map_err(RequestError::Store)?;
+            libraries.push(LibraryChoice {
+                id: l.id,
+                name: l.name,
+                profile_id,
+                default: i == 0,
+            });
+        }
+        let default_library = libraries.first().map(|l| l.id.clone());
+        let default_profile = libraries.first().and_then(|l| l.profile_id.clone());
+        let seasons = if movie {
+            Vec::new()
+        } else {
+            self.known_seasons(metadata_id).await?
+        };
+        let (mut profiles, mut clients, mut tags) = (Vec::new(), Vec::new(), Vec::new());
+        if advanced {
+            profiles = self
+                .quality
+                .list_profiles()
+                .await
+                .map_err(store_err)?
+                .into_iter()
+                .map(|p| NamedChoice {
+                    default: default_profile.as_deref() == Some(p.id.as_str()),
+                    id: p.id,
+                    name: p.profile.name,
+                })
+                .collect();
+            let title_tags = match &default_library {
+                Some(library) => {
+                    super::tags::of_target(&self.store.db(), &Self::tag_target(&title, library))
+                        .await
+                        .map_err(store_err)?
+                }
+                None => Vec::new(),
+            };
+            let mut seen = Vec::new();
+            for c in self
+                .grabber
+                .eligible_clients(&title_tags)
+                .await
+                .map_err(store_err)?
+            {
+                let protocol = super::grab::protocol_key(c.settings.client_kind().protocol());
+                let default = !seen.contains(&protocol);
+                seen.push(protocol);
+                clients.push(ClientChoice {
+                    id: c.id,
+                    name: c.settings.name,
+                    protocol: protocol.to_string(),
+                    default,
+                });
+            }
+            tags = self.tags_in_use().await?;
+        }
+        Ok(RequestOptions {
+            metadata_id: metadata_id.to_string(),
+            kind: title.kind.clone(),
+            advanced,
+            libraries,
+            profiles,
+            clients,
+            tags,
+            defaults: OptionDefaults {
+                library_id: default_library,
+                profile_id: default_profile,
+                client_id: None,
+                tags: Vec::new(),
+                folder: None,
+                search: true,
+                monitor: (!movie).then(|| "all".into()),
+                monitor_new_seasons: (!movie).then(|| "all".into()),
+                series_type: (!movie).then(|| "standard".into()),
+                minimum_availability: movie.then(|| "released".into()),
+                seasons: seasons
+                    .iter()
+                    .map(|s| s.number)
+                    .filter(|n| *n > 0)
+                    .collect(),
+            },
+            seasons,
+        })
+    }
+
+    /// Every tag in use on a title, an indexer or a download client, sorted.
+    async fn tags_in_use(&self) -> Result<Vec<String>, RequestError> {
+        let db = self.store.db();
+        let mut out: Vec<String> = Vec::new();
+        for row in db
+            .query("SELECT DISTINCT tag FROM title_tags")
+            .fetch_all(&db)
+            .await
+            .map_err(store_err)?
+        {
+            out.push(row.get("tag").map_err(store_err)?);
+        }
+        let clients = self.grabber.client_store();
+        for i in clients.list_indexers().await.map_err(store_err)? {
+            out.extend(i.row.settings.tags);
+        }
+        for c in clients.list_clients().await.map_err(store_err)? {
+            out.extend(c.settings.tags);
+        }
+        out.sort();
+        out.dedup();
+        Ok(out)
     }
 
     /// Monitors what an approved request asks for (design: a request is a
@@ -766,6 +1424,9 @@ impl Requests {
         r.updated_at = Timestamp::now();
         self.store.save(&r).await.map_err(store_err)?;
         self.monitor(&r).await;
+        if !r.options.search {
+            return self.get(&r.id).await;
+        }
         Ok(self.run_search(r).await)
     }
 
@@ -877,6 +1538,9 @@ impl Requests {
                     year: title.year,
                     imdb_id: title.imdb_id.clone(),
                     tmdb_id: title.tmdb_id,
+                    folder: r.options.folder.clone(),
+                    tags: r.options.tags.clone(),
+                    client_id: r.options.client_id.clone(),
                 },
             )
         } else {
@@ -907,6 +1571,9 @@ impl Requests {
                             title: String::new(),
                         })
                         .collect(),
+                    folder: r.options.folder.clone(),
+                    tags: r.options.tags.clone(),
+                    client_id: r.options.client_id.clone(),
                 },
             )
         };
@@ -966,6 +1633,12 @@ impl Requests {
                 return 0;
             }
         };
+        // A request made with `search: false` waits one sweep period from
+        // when it was made (or approved) before its first search.
+        let due: Vec<RequestRecord> = due
+            .into_iter()
+            .filter(|r| r.options.search || r.searched_at.is_some() || r.updated_at < before)
+            .collect();
         let n = due.len();
         for r in due {
             self.run_search(r).await;

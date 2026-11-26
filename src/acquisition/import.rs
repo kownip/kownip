@@ -42,6 +42,18 @@ pub enum Target {
         imdb_id: Option<String>,
         #[serde(default)]
         tmdb_id: Option<u32>,
+        /// The title folder under the library root a request picked; `None`
+        /// takes the naming engine's folder.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
+        /// Tags a request adds to the title's tags (the indexer and client
+        /// rule), before the title is in the library.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tags: Vec<String>,
+        /// The download client a request pinned; `None` picks by the tag
+        /// rule and priority.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client_id: Option<String>,
     },
     /// Episodes of one season of a show (none listed: the whole season).
     Episode {
@@ -62,6 +74,18 @@ pub enum Target {
         /// The episodes wanted; empty takes every episode of the season.
         #[serde(default)]
         episodes: Vec<TargetEpisode>,
+        /// The title folder under the library root a request picked; `None`
+        /// takes the naming engine's folder.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
+        /// Tags a request adds to the title's tags (the indexer and client
+        /// rule), before the title is in the library.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tags: Vec<String>,
+        /// The download client a request pinned; `None` picks by the tag
+        /// rule and priority.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client_id: Option<String>,
     },
 }
 
@@ -83,6 +107,13 @@ impl Target {
             Target::Movie { library_id, .. } | Target::Episode { library_id, .. } => library_id,
         }
     }
+
+    /// The folder a request picked, if any.
+    pub fn folder(&self) -> Option<&str> {
+        match self {
+            Target::Movie { folder, .. } | Target::Episode { folder, .. } => folder.as_deref(),
+        }
+    }
 }
 
 /// A library as an import needs it.
@@ -94,11 +125,26 @@ pub struct LibraryRoot {
     pub kind: String,
 }
 
+/// A library in a list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryInfo {
+    /// The id.
+    pub id: String,
+    /// The name.
+    pub name: String,
+    /// `movies` or `shows`.
+    pub kind: String,
+}
+
 /// Looks up libraries.
 #[async_trait]
 pub trait Libraries: Send + Sync {
     /// The library `id`, `None` when it does not exist.
     async fn library_root(&self, id: &str) -> Result<Option<LibraryRoot>, String>;
+    /// Every library, by name.
+    async fn libraries(&self) -> Result<Vec<LibraryInfo>, String> {
+        Ok(Vec::new())
+    }
 }
 
 #[async_trait]
@@ -112,6 +158,20 @@ impl Libraries for crate::catalog::Store {
             Err(crate::catalog::Error::NotFound) => Ok(None),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    async fn libraries(&self) -> Result<Vec<LibraryInfo>, String> {
+        Ok(self
+            .list_libraries()
+            .await
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|l| LibraryInfo {
+                id: l.id,
+                name: l.name,
+                kind: l.kind,
+            })
+            .collect())
     }
 }
 
@@ -491,6 +551,14 @@ impl Importer {
             }
         };
 
+        // The request checked its folder; a stored target is checked again so
+        // no file lands outside the library.
+        if let Some(problem) = target
+            .folder()
+            .and_then(crate::admin::titles::moving::folder_name_problem)
+        {
+            return Err(ImportError::Io(format!("the request's {problem}")));
+        }
         let mut plan: Vec<(Video, PathBuf)> = Vec::new();
         match target {
             Target::Movie {
@@ -498,6 +566,7 @@ impl Importer {
                 year,
                 imdb_id,
                 tmdb_id,
+                folder,
                 ..
             } => {
                 if library.kind != "movies" {
@@ -521,7 +590,9 @@ impl Importer {
                 }
                 let rel = format!(
                     "{}/{name}{}",
-                    config.movie_folder_name(&info),
+                    folder
+                        .clone()
+                        .unwrap_or_else(|| config.movie_folder_name(&info)),
                     ext_of(video, &file)
                 );
                 plan.push((video.clone(), join(&library.root_path, &rel)));
@@ -534,6 +605,7 @@ impl Importer {
                 tvdb_id,
                 season,
                 episodes,
+                folder,
                 ..
             } => {
                 if library.kind == "movies" {
@@ -591,7 +663,9 @@ impl Importer {
                     }
                     let rel = format!(
                         "{}/{}/{name}{}",
-                        config.series_folder_name(&series),
+                        folder
+                            .clone()
+                            .unwrap_or_else(|| config.series_folder_name(&series)),
                         config.season_folder_name(&series, *season, None),
                         ext_of(video, &file)
                     );

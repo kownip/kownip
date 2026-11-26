@@ -478,6 +478,60 @@ impl Grabber {
             .ok_or(GrabError::NoTaggedClient(protocol))
     }
 
+    /// The client store.
+    pub fn client_store(&self) -> &ClientStore {
+        &self.clients
+    }
+
+    /// The enabled clients a title with `tags` may use (the tag rule), by
+    /// priority then name: the clients a request may pin. The first of each
+    /// protocol is the one an unpinned grab picks.
+    pub async fn eligible_clients(
+        &self,
+        tags: &[String],
+    ) -> Result<Vec<Stored<ClientSettings>>, GrabError> {
+        let mut clients: Vec<Stored<ClientSettings>> = self
+            .clients
+            .list_clients()
+            .await
+            .map_err(|e| GrabError::Store(e.to_string()))?
+            .into_iter()
+            .filter(|c| c.settings.enabled && super::tags::applies(tags, &c.settings.tags))
+            .collect();
+        clients.sort_by(|a, b| {
+            a.settings.priority.cmp(&b.settings.priority).then_with(|| {
+                a.settings
+                    .name
+                    .to_lowercase()
+                    .cmp(&b.settings.name.to_lowercase())
+            })
+        });
+        Ok(clients)
+    }
+
+    /// Checks a client a request pins, when the request is made: it exists,
+    /// is enabled and a title with `tags` may use it. The message says why
+    /// not. (The protocol is checked per release in the grab.)
+    pub async fn check_request_pin(&self, id: &str, tags: &[String]) -> Result<(), String> {
+        let client = match self.clients.get_client(id).await {
+            Ok(c) => c,
+            Err(crate::admin::acquisition::store::Error::NotFound) => {
+                return Err("no such download client".into())
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        if !client.settings.enabled {
+            return Err(format!("{} is disabled", client.settings.name));
+        }
+        if !super::tags::applies(tags, &client.settings.tags) {
+            return Err(format!(
+                "{} does not match the title's tags",
+                client.settings.name
+            ));
+        }
+        Ok(())
+    }
+
     /// Fetches the release's file, or its magnet link.
     async fn source(&self, req: &GrabRequest) -> Result<GrabSource, SourceError> {
         let Some(url) = req.download_url.as_deref() else {
@@ -577,6 +631,18 @@ impl Grabber {
         }) else {
             return self.client_for(protocol, tags).await;
         };
+        self.pinned_client(pinned, name, protocol, tags).await
+    }
+
+    /// The client `pinned` (set for `name`: an indexer, or the request) when
+    /// it exists, is enabled, takes `protocol` and `tags` allow it.
+    async fn pinned_client(
+        &self,
+        pinned: &str,
+        name: &str,
+        protocol: Protocol,
+        tags: Option<&[String]>,
+    ) -> Result<Stored<ClientSettings>, GrabError> {
         let client = match self.clients.get_client(pinned).await {
             Ok(c) => c,
             Err(crate::admin::acquisition::store::Error::NotFound) => {
@@ -663,9 +729,24 @@ impl Grabber {
             ),
             None => None,
         };
-        let client = self
-            .client_of(indexer.as_ref(), req.protocol, tags.as_deref())
-            .await?;
+        // A request that pinned a client sends there, ahead of the
+        // indexer's client; the pin still has to pass the tag rule.
+        let request_pin = req
+            .target
+            .as_ref()
+            .and_then(|t| t.get("client_id"))
+            .and_then(serde_json::Value::as_str)
+            .filter(|c| !c.is_empty());
+        let client = match request_pin {
+            Some(pinned) => {
+                self.pinned_client(pinned, "the request", req.protocol, tags.as_deref())
+                    .await?
+            }
+            None => {
+                self.client_of(indexer.as_ref(), req.protocol, tags.as_deref())
+                    .await?
+            }
+        };
         let fetches = req
             .download_url
             .as_deref()
