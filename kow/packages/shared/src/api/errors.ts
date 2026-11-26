@@ -38,6 +38,7 @@ const CODE_MESSAGES: Partial<Record<string, string>> = {
   forbidden: 'You do not have permission to do this.',
   not_implemented: 'This server does not have this feature.',
   transcode_busy: 'The server is busy. Try again in a moment.',
+  preparing: 'The server is preparing this file for its first play.',
 }
 
 /** Turns any thrown value into what a screen shows. `fallback` is the title, such as "Couldn't load the queue". */

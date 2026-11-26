@@ -141,7 +141,7 @@ export function progressView(job: Job): ProgressView | undefined {
     if (p.phase === 'walking') return { text: `Walking files · ${num(p.found)} found` }
     if (p.phase === 'cleaning') return { text: `Cleaning up · ${num(p.found)} files found` }
   }
-  if (p && 'total' in p) return p.total > 0 ? { text: `${num(p.done)} of ${num(p.total)} matched`, bar: { done: p.done, total: p.total } } : { text: 'Matching metadata' }
+  if (p && 'done' in p) return p.total > 0 ? { text: `${num(p.done)} of ${num(p.total)} matched`, bar: { done: p.done, total: p.total } } : { text: 'Matching metadata' }
   if (job.kind === 'scan' && t.total > 0) {
     const failed = t.failed > 0 ? ` · ${num(t.failed)} failed` : ''
     return { text: `Probing · ${num(t.done)} of ${num(t.total)} done${failed}`, bar: { done: t.done, total: t.total } }

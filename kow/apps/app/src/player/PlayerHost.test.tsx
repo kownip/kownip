@@ -6,6 +6,7 @@ import { findNext } from './upNext'
 import { PlayerProvider } from './PlayerHost'
 import { attachPlayback } from './engine'
 import { requestPlayback } from '../title/playback'
+import { ApiError } from '@kow/shared'
 import { TransportContext, createLocalTransport, type TransportFactory } from './transport'
 import { LoungeContext, type Lounge } from '../lounge/useLounge'
 import { makeLounge, makeMember, makeRoom } from '../lounge/testing'
@@ -387,6 +388,44 @@ describe('PlayerHost', () => {
       expect(playMock).toHaveBeenCalledTimes(2)
       expect(video().paused).toBe(true)
     })
+  })
+})
+
+describe('a file that moss is still preparing', () => {
+  const preparing = () => new ApiError(503, 'preparing', 'Preparing', undefined, 5)
+  const ok = { url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
+  const run = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+  afterEach(() => { vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ok) })
+
+  it('shows that it prepares, sends the same request after Retry-After, then plays', async () => {
+    vi.mocked(requestPlayback).mockRejectedValueOnce(preparing()).mockResolvedValueOnce(ok)
+    await open()
+    expect(screen.getByText('Preparing this file for its first play…')).toBeInTheDocument()
+    expect(requestPlayback).toHaveBeenCalledTimes(1)
+    await run(5000)
+    expect(requestPlayback).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(requestPlayback).mock.calls[1]).toEqual(vi.mocked(requestPlayback).mock.calls[0])
+    expect(attachPlayback).toHaveBeenCalledWith(video(), '/stream/a.m3u8', true, expect.any(Function))
+    expect(screen.queryByText('Preparing this file for its first play…')).toBeNull()
+  })
+
+  it('sends no more requests after the player closes', async () => {
+    vi.mocked(requestPlayback).mockRejectedValue(preparing())
+    await open()
+    expect(requestPlayback).toHaveBeenCalledTimes(1)
+    cleanup()
+    await run(60_000)
+    expect(requestPlayback).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails after 5 minutes of preparing', async () => {
+    vi.mocked(requestPlayback).mockRejectedValue(preparing())
+    await open()
+    for (let i = 0; i < 60; i++) await run(5000)
+    expect(screen.getByText('This file is taking too long to prepare. Try again later.')).toBeInTheDocument()
+    const calls = vi.mocked(requestPlayback).mock.calls.length
+    await run(60_000)
+    expect(requestPlayback).toHaveBeenCalledTimes(calls)
   })
 })
 
