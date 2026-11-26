@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { useMagnifier, placeOn } from '../hooks/useMagnifier'
 import { usePhone } from '../hooks/usePhone'
@@ -46,11 +46,11 @@ export interface ShellProps {
   /** Where the mark and name in the header go. */
   brandHref: string
   brandLabel: string
-  /** Extra class on the header bar (the admin search marks it while open). */
+  /** Extra class on the header bar. */
   barClassName?: string
-  /** The header's middle: the admin portal's search field. */
+  /** The header's middle. Without it, the middle from `ShellBar`. */
   middle?: ReactNode
-  /** Header buttons just before the account menu. */
+  /** Header buttons just before the account menu. Without them, the actions from `ShellBar`. */
   actions?: ReactNode
   /** The account menu. */
   account: ReactNode
@@ -557,7 +557,12 @@ function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pick<Shel
 /** The page frame the admin portal and the user preferences page share: a floating header, the side rail down the
     left (a tab bar on a phone) and the canvas the page scrolls in. The caller supplies the destinations and
     the header's account menu; the routes inside render through an Outlet. */
+/** The header's middle and actions when a Shell gives none: the app puts its top nav (with Search) and its Lounge button
+    here once, so the admin portal (which cannot import the app) shows the same header. */
+export const ShellBar = createContext<{ middle?: ReactNode; actions?: ReactNode }>({})
+
 export function Shell(props: ShellProps & { children?: ReactNode }) {
+  const bar = useContext(ShellBar)
   const sidebar = useSidebar()
   const { pathname } = useLocation()
   const canvas = useRef<HTMLElement>(null)
@@ -615,9 +620,9 @@ export function Shell(props: ShellProps & { children?: ReactNode }) {
           <KownipWordmark className="brand-name" aria-hidden="true" />
           <KownipMark className="brand-mark" aria-hidden="true" />
         </a>
-        {props.middle}
+        {props.middle ?? bar.middle}
         <div className="h-actions">
-          {props.actions}
+          {props.actions ?? bar.actions}
           {props.account}
         </div>
       </header>

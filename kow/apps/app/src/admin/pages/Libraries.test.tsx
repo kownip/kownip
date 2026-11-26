@@ -486,7 +486,7 @@ test('the clear control leaves select mode and clears the selection, and Escape 
   expect(screen.queryByRole('button', { name: /^Scan/ })).toBeNull()
 })
 
-test('a filter or search prunes the selection', async () => {
+test('a filter prunes the selection', async () => {
   standard()
   renderLibraries()
   await screen.findByText('Films')
@@ -500,15 +500,6 @@ test('a filter or search prunes the selection', async () => {
   expect(selectedIds()).toEqual(['Series'])
   expect(screen.getByText('1 selected')).toBeInTheDocument()
 
-  fireEvent.click(screen.getByRole('button', { name: 'Filter: Failed files' }))
-  fireEvent.click(screen.getByRole('menuitemradio', { name: /^All libraries/ }))
-  fireEvent.change(within(screen.getByRole('search')).getByRole('searchbox'), { target: { value: '/media/a' } })
-  // Select mode was entered with select all, so pruning the last row does not leave it.
-  expect(screen.getByText('0 selected')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: /^Scan 0 selected/ })).toBeDisabled()
-  fireEvent.click(screen.getByRole('button', { name: 'Leave select mode' }))
-  expect(screen.queryByText('0 selected')).toBeNull()
-  expect(screen.queryByRole('button', { name: /^Scan \d/ })).toBeNull()
 })
 
 test('the toolbar leads with the count, then the action groups, each divided once', async () => {
@@ -1581,15 +1572,6 @@ test('a folder that has no video yet still asks for a name and type', async () =
   await chooseFolder(dialog)
   expect(within(dialog).getByText(/no video files in there yet/)).toBeInTheDocument()
   expect(within(dialog).getByRole('radio', { name: /Movies/ })).toBeChecked()
-})
-
-test('the header search filters by name and path', async () => {
-  standard()
-  renderLibraries()
-  await screen.findByText('Films')
-  fireEvent.change(within(screen.getByRole('search')).getByRole('searchbox'), { target: { value: '/media/c' } })
-  expect(screen.queryByText('Films')).toBeNull()
-  expect(screen.getByText('Home videos')).toBeInTheDocument()
 })
 
 test('the wizard folder step lists a ".." row and a Back button that returns to the previous folder', async () => {

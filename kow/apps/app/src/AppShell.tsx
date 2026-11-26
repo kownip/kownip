@@ -12,6 +12,13 @@ import { PhoneChrome } from './phone/PhoneChrome'
 /** The client's browse frame: the left side rail (Back to home, then Search, Browse with its libraries underneath and
     Shortcuts, and below a divider Preferences and System) under the same top nav as Home. Search results, a discovered
     title, the library pages and Shortcuts all sit in it. The account menu lists the same items. */
+/** The header the admin portal gets through `ShellBar`: the same top nav (Home, Browse, Search, Shortcuts; `/` opens
+    Search) and the same Lounge button as the app. No item is marked as the current page. */
+export const SYSTEM_BAR = {
+  middle: <ChromeProvider value={tokensChrome}><TopNav current={null} /></ChromeProvider>,
+  actions: <LoungeWidget />,
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   // Inside the layout route the frame is already there and stays mounted from page to page: only the page changes.
   return useContext(InFrame) ? <>{children}</> : <AppFrame>{children}</AppFrame>

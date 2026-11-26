@@ -16,7 +16,6 @@ import {
 } from '@kow/shared'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
-import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import { useRowSelection } from '../hooks/useRowSelection'
 import { QueueCard } from './QueueCard'
 import { RunningJobs } from './RunningJobs'
@@ -24,7 +23,6 @@ import { JOB_COLUMNS, JobsTable } from './JobsTable'
 import {
   FILTER_GROUPS,
   FILTER_LABEL,
-  jobTitle,
   matchesFilter,
   type JobFilter,
   type JobRow,
@@ -47,7 +45,6 @@ type JobPageSize = (typeof JOB_PAGE_SIZES)[number]
 const jobWord = (n: number) => `${n} ${n === 1 ? 'job' : 'jobs'}`
 
 export function Jobs() {
-  const { query } = useGlobalSearch()
   const now = useNow(1000)
   const navigate = useNavigate()
   const jobsQ = useJobs()
@@ -76,11 +73,7 @@ export function Jobs() {
     return (jobsQ.data?.items ?? []).map((job) => ({ job, library: libraries.get(job.key) }))
   }, [jobsQ.data, libsQ.data])
 
-  const q = query.trim().toLowerCase()
-  const searched = rows.filter(
-    (r) => !q || `${jobTitle(r)} ${r.library?.root_path ?? ''} ${r.job.id}`.toLowerCase().includes(q),
-  )
-  const shown = searched.filter((r) => matchesFilter(r.job, filter))
+  const shown = rows.filter((r) => matchesFilter(r.job, filter))
   const select = useRowSelection(shown.map((r) => r.job.id))
   const selectedCount = select.selection.size
   const runningSelected = shown.filter((r) => select.selection.has(r.job.id) && r.job.state === 'running')
@@ -115,7 +108,7 @@ export function Jobs() {
   }, [clearRows])
 
   // Escape leaves select mode, unless a menu or dialog is open (each closes itself) or the press
-  // belongs to a field such as the header search. Capture phase, and the press is marked handled, so the shell's
+  // belongs to a text field. Capture phase, and the press is marked handled, so the shell's
   // Escape-to-leave does not also fire.
   useEffect(() => {
     if (!selecting) return
@@ -138,7 +131,7 @@ export function Jobs() {
     else select.toggleAllVisible()
   }
 
-  const count = (id: JobFilter) => searched.filter((r) => matchesFilter(r.job, id)).length
+  const count = (id: JobFilter) => rows.filter((r) => matchesFilter(r.job, id)).length
   const filterItems: MenuEntry[] = []
   FILTER_GROUPS.forEach((group, index) => {
     if (index > 0) filterItems.push('separator')
@@ -181,7 +174,7 @@ export function Jobs() {
         : `Select all ${jobsWord}`
   const cancelLabel = `Cancel ${jobWord(runningSelected.length)} running`
   const resultCount = [
-    filter === 'all' ? jobWord(shown.length) : `${shown.length} of ${jobWord(searched.length)}`,
+    filter === 'all' ? jobWord(shown.length) : `${shown.length} of ${jobWord(rows.length)}`,
     runningNow > 0 ? `${runningNow} running` : undefined,
   ].filter(Boolean).join(' · ')
 
