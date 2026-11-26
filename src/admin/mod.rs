@@ -20,4 +20,5 @@ pub mod quality;
 pub mod schedules;
 pub mod settings;
 pub mod streams;
+pub mod titles;
 pub mod useradmin;

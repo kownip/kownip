@@ -236,6 +236,11 @@ impl GrabStore {
         GrabStore { db }
     }
 
+    /// The database, for the history writers.
+    pub fn db(&self) -> &Db {
+        &self.db
+    }
+
     /// Records a grab.
     pub async fn insert(&self, g: &GrabRecord) -> Result<(), db::Error> {
         let sql = format!(
@@ -582,6 +587,12 @@ impl Grabber {
     /// grab from an indexer whose grab limit is used up, or that said its
     /// download limit is reached, is refused before anything is fetched.
     pub async fn grab(&self, req: &GrabRequest) -> Result<GrabRecord, GrabError> {
+        self.grab_as(req, false).await
+    }
+
+    /// As [`Self::grab`]; `manual` when an administrator picked the release
+    /// (kept in the `grabbed` history row).
+    pub async fn grab_as(&self, req: &GrabRequest, manual: bool) -> Result<GrabRecord, GrabError> {
         let now = Timestamp::now();
         // An indexer that is gone (or a grab with none) has no limits.
         let indexer = match req.indexer_id.as_deref() {
@@ -688,6 +699,8 @@ impl Grabber {
             .insert(&record)
             .await
             .map_err(|e| GrabError::Store(e.to_string()))?;
+        let indexer_name = indexer.as_ref().map(|i| i.row.settings.name.as_str());
+        crate::catalog::history::grabbed(self.grabs.db(), &record, indexer_name, manual).await;
         Ok(record)
     }
 }

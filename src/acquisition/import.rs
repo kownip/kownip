@@ -196,6 +196,7 @@ pub struct Importer {
     quality: QualityStore,
     scans: Option<Arc<dyn ScanTrigger>>,
     streams: Option<Arc<dyn StreamFiles>>,
+    marks: Option<crate::platform::db::Db>,
 }
 
 /// A video file found in a download.
@@ -334,6 +335,16 @@ fn extension(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// `path` relative to `root`, with `/` between the parts.
+fn rel_of(root: &str, path: &Path) -> Option<String> {
+    let rel = path.strip_prefix(Path::new(root)).ok()?;
+    let parts: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
 fn join(root: &str, rel: &str) -> PathBuf {
     let mut path = PathBuf::from(root);
     for part in rel.split('/').filter(|p| !p.is_empty()) {
@@ -356,7 +367,16 @@ impl Importer {
             quality,
             scans,
             streams: None,
+            marks: None,
         }
+    }
+
+    /// Leaves an import mark in `db` for each file written, so the scan
+    /// takes the file's quality from the release name and writes the
+    /// `imported` history (see `catalog::file_quality`).
+    pub fn with_marks(mut self, db: crate::platform::db::Db) -> Importer {
+        self.marks = Some(db);
+        self
     }
 
     /// Lists on-demand downloads' files with `streams`.
@@ -409,6 +429,20 @@ impl Importer {
         local_path: &str,
         release_title: &str,
         protocol: Protocol,
+    ) -> Result<Imported, ImportError> {
+        self.import_grab(target, local_path, release_title, protocol, None)
+            .await
+    }
+
+    /// As [`Self::import`], for the grab `grab_id` (kept in the import
+    /// marks, so the history rows link to the grab).
+    pub async fn import_grab(
+        &self,
+        target: Option<&Target>,
+        local_path: &str,
+        release_title: &str,
+        protocol: Protocol,
+        grab_id: Option<&str>,
     ) -> Result<Imported, ImportError> {
         let target = target.ok_or(ImportError::NoTarget)?;
         let library = self
@@ -583,6 +617,24 @@ impl Importer {
         .map_err(|e| ImportError::Io(e.to_string()))??;
 
         let library_id = target.library_id().to_string();
+        if let Some(db) = &self.marks {
+            for (_, to) in &plan {
+                let Some(rel) = rel_of(&library.root_path, to) else {
+                    continue;
+                };
+                if let Err(e) = crate::catalog::file_quality::put_import_mark(
+                    db,
+                    &library_id,
+                    &rel,
+                    release_title,
+                    grab_id,
+                )
+                .await
+                {
+                    tracing::warn!(file = %rel, error = %e, "import: cannot leave the import mark");
+                }
+            }
+        }
         if let Some(scans) = &self.scans {
             scans.scan(&library_id).await;
         }

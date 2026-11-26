@@ -4,10 +4,13 @@
 
 pub mod browse;
 pub mod collections;
+pub mod file_quality;
 pub mod folderimport;
 mod guide_rows;
+pub mod history;
 pub mod libraries;
 pub mod metadata_store;
+pub mod monitoring;
 pub mod signin_art;
 mod title_delete;
 pub mod titles_store;

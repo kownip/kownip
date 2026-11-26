@@ -684,6 +684,13 @@ impl Handler {
             };
             return outcome("failed", Some(why));
         }
+        crate::catalog::history::file_renamed_by_id(
+            self.catalog.db(),
+            &item.file_id,
+            &item.from,
+            &item.to,
+        )
+        .await;
         if let Some(invalidator) = &self.invalidator {
             invalidator.invalidate(&item.file_id).await;
         }

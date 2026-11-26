@@ -77,6 +77,12 @@ pub trait Titles: Send + Sync {
     async fn title(&self, id: &str) -> Result<Option<TitleFacts>, String>;
     /// Marks the title as wanted, so the metadata sweep keeps it.
     async fn set_wanted(&self, id: &str, wanted: bool) -> Result<(), String>;
+    /// Monitors what an approved request asks for when its title is in the
+    /// request's library (see `catalog::Store::monitor_wanted`).
+    /// A title not in the library yet is left alone.
+    async fn monitor(&self, _r: &RequestRecord) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -111,6 +117,18 @@ impl Titles for crate::catalog::Store {
     async fn set_wanted(&self, id: &str, wanted: bool) -> Result<(), String> {
         self.set_title_wanted(id, wanted)
             .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn monitor(&self, r: &RequestRecord) -> Result<(), String> {
+        let wanted = crate::catalog::monitoring::Wanted {
+            kind: r.kind.clone(),
+            season: r.season.map(i64::from),
+            episodes: r.episodes.iter().map(|n| i64::from(*n)).collect(),
+        };
+        self.monitor_wanted(&r.metadata_id, &r.library_id, &wanted)
+            .await
+            .map(|_| ())
             .map_err(|e| e.to_string())
     }
 }
@@ -413,6 +431,32 @@ pub enum RequestError {
     Store(String),
 }
 
+/// The profile of a request or title that names none: the library's
+/// default (`defaults`), else the first quality profile by name. `None`
+/// when there is no profile at all.
+pub(crate) async fn default_profile_id(
+    quality: &QualityStore,
+    defaults: Option<&crate::admin::acquisition::store::Store>,
+    library_id: &str,
+) -> Result<Option<String>, String> {
+    if let Some(store) = defaults {
+        if let Some(id) = store
+            .library_profile(library_id)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            return Ok(Some(id));
+        }
+    }
+    Ok(quality
+        .list_profiles()
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .next()
+        .map(|p| p.id))
+}
+
 fn store_err(e: impl std::fmt::Display) -> RequestError {
     RequestError::Store(e.to_string())
 }
@@ -573,27 +617,10 @@ impl Requests {
                 .await
                 .map(|p| p.id)
                 .map_err(|_| RequestError::NoProfile)?,
-            None => {
-                let default = match &self.defaults {
-                    Some(store) => store
-                        .library_profile(&new.library_id)
-                        .await
-                        .map_err(store_err)?,
-                    None => None,
-                };
-                match default {
-                    Some(id) => id,
-                    None => self
-                        .quality
-                        .list_profiles()
-                        .await
-                        .map_err(store_err)?
-                        .into_iter()
-                        .next()
-                        .map(|p| p.id)
-                        .ok_or(RequestError::NoProfile)?,
-                }
-            }
+            None => default_profile_id(&self.quality, self.defaults.as_ref(), &new.library_id)
+                .await
+                .map_err(RequestError::Store)?
+                .ok_or(RequestError::NoProfile)?,
         };
         let mut episodes = new.episodes;
         episodes.sort_unstable();
@@ -626,9 +653,18 @@ impl Requests {
             tracing::warn!(request = %record.id, error = %e, "requests: cannot mark the title wanted");
         }
         if record.state == state::WANTED {
+            self.monitor(&record).await;
             return Ok(self.run_search(record).await);
         }
         Ok(record)
+    }
+
+    /// Monitors what an approved request asks for (design: a request is a
+    /// user asking for monitoring). A failure is logged; the request goes on.
+    async fn monitor(&self, r: &RequestRecord) {
+        if let Err(e) = self.titles.monitor(r).await {
+            tracing::warn!(request = %r.id, error = %e, "requests: cannot monitor the title");
+        }
     }
 
     async fn get(&self, id: &str) -> Result<RequestRecord, RequestError> {
@@ -681,6 +717,7 @@ impl Requests {
         r.approved_by = Some(admin.id.clone());
         r.updated_at = Timestamp::now();
         self.store.save(&r).await.map_err(store_err)?;
+        self.monitor(&r).await;
         Ok(self.run_search(r).await)
     }
 

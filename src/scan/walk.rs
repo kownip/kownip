@@ -172,6 +172,8 @@ pub(crate) async fn walk(
         removed_ids.push(file.id.clone());
         walker.state.result.removed += 1;
     }
+    // Quality fields for files the walk did not save (older rows).
+    walker.scanner.store.fill_file_quality(&lib.id).await;
     if let (false, Some(lounges)) = (removed_ids.is_empty(), scanner.lounges.get()) {
         lounges.files_gone_soon(removed_ids);
     }

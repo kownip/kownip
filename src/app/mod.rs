@@ -802,7 +802,8 @@ impl App {
                 crate::admin::quality::store::Store::new(database.clone()),
                 Some(Arc::clone(&scans) as Arc<dyn import::ScanTrigger>),
             )
-            .with_streams(Arc::new(crate::acquisition::streams::EngineStreams));
+            .with_streams(Arc::new(crate::acquisition::streams::EngineStreams))
+            .with_marks(database.clone());
             Arc::new(
                 poll::Poller::new(
                     grab::GrabStore::new(database.clone()),

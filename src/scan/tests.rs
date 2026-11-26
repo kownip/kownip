@@ -2737,3 +2737,102 @@ async fn walk_batches_large_directories() {
     super::walk::set_enqueue_batch(old);
     f.stop().await;
 }
+
+/// The quality fields one file has, as stored.
+async fn quality_of(f: &Fixture, rel: &str) -> (Option<String>, Option<String>, Option<String>) {
+    let id = f.file(rel).await.id;
+    let row =
+        f.db.query("SELECT quality, release_group, quality_source FROM video_files WHERE id = ?")
+            .bind(id.as_str())
+            .fetch_one(f.db.db())
+            .await
+            .expect("file row");
+    (
+        row.get("quality").expect("quality"),
+        row.get("release_group").expect("group"),
+        row.get("quality_source").expect("source"),
+    )
+}
+
+/// The scan fills a file's quality fields from its name, and refreshes them
+/// when it saves the file again, but never overwrites values from a release
+/// or an administrator.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_refreshes_name_quality_but_keeps_release_and_manual() {
+    let f = Fixture::movies().await;
+    let by_name = "Dune (2021)/Dune.2021.1080p.BluRay.x264-GRP.mkv";
+    let imported = "Arrival (2016)/Arrival (2016).mkv";
+    let manual = "Heat (1995)/Heat.1995.720p.WEB-DL-AAA.mkv";
+    // An import mark gives the imported file its release's values.
+    crate::catalog::file_quality::put_import_mark(
+        f.db.db(),
+        &f.lib.id,
+        imported,
+        "Arrival.2016.2160p.WEB-DL.DDP5.1-REL",
+        None,
+    )
+    .await
+    .expect("mark");
+    f.write(by_name, "aaaa");
+    f.write(imported, "bb");
+    f.write(manual, "cc");
+    let (result, _) = f.scan().await;
+    assert_eq!(result.added, 3, "first scan");
+    assert_eq!(
+        quality_of(&f, by_name).await,
+        (
+            Some("bluray-1080p".into()),
+            Some("GRP".into()),
+            Some("name".into())
+        )
+    );
+    assert_eq!(
+        quality_of(&f, imported).await,
+        (
+            Some("webdl-2160p".into()),
+            Some("REL".into()),
+            Some("release".into())
+        )
+    );
+    let heat = f.file(manual).await;
+    f.store
+        .set_file_quality(&heat.id, Some("remux-1080p"), None, Some(None))
+        .await
+        .expect("manual");
+    // A stale name value is refreshed when the scan saves the file again.
+    f.db.query("UPDATE video_files SET quality = 'sdtv' WHERE rel_path = ?")
+        .bind(by_name)
+        .execute(f.db.db())
+        .await
+        .expect("stale");
+
+    // Every file changes on disk, so the scan saves each again.
+    f.write(by_name, "aaaaaa");
+    f.write(imported, "bbbbbb");
+    f.write(manual, "cccccc");
+    let (result, _) = f.scan().await;
+    assert_eq!(result.found, 3, "second scan");
+    assert_eq!(
+        quality_of(&f, by_name).await,
+        (
+            Some("bluray-1080p".into()),
+            Some("GRP".into()),
+            Some("name".into())
+        ),
+        "name values are refreshed"
+    );
+    assert_eq!(
+        quality_of(&f, imported).await,
+        (
+            Some("webdl-2160p".into()),
+            Some("REL".into()),
+            Some("release".into())
+        ),
+        "release values are kept"
+    );
+    assert_eq!(
+        quality_of(&f, manual).await,
+        (Some("remux-1080p".into()), None, Some("manual".into())),
+        "manual values are kept"
+    );
+}

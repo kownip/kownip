@@ -607,6 +607,19 @@ impl Server {
         if let Some(requests) = deps.requests.clone() {
             crate::acquisition::http::Handler::new(requests).routes(&mut mux);
         }
+        {
+            let mut titles = crate::admin::titles::Handler::new(
+                crate::admin::titles::store::Store::new(deps.db.clone()),
+            )
+            .with_invalidator(deps.libraries_invalidator.clone());
+            if let Some(catalog) = deps.catalog.clone() {
+                titles = titles.with_catalog(catalog);
+            }
+            if let Some(requests) = deps.requests.clone() {
+                titles = titles.with_events(requests);
+            }
+            titles.routes(&mut mux);
+        }
         if let Some(catalog) = deps.catalog.clone() {
             crate::admin::naming::Handler::new(
                 crate::admin::naming::store::Store::new(deps.db.clone()),
