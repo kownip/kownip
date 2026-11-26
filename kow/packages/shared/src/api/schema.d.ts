@@ -1150,6 +1150,19 @@ export interface paths {
          *     `profile_id` defaults to the library's default profile, else the first
          *     quality profile by name. A bad body or unknown title, library or profile is
          *     `invalid_request` (`error.details.field` names it).
+         *
+         *     An approved request monitors what it asks for in its library: the
+         *     film, or the series, the season and the asked episodes (the whole
+         *     season when none is named). Rows already in the library are
+         *     monitored at approval. Rows that come later are monitored when they
+         *     arrive, while the request is `wanted`, `grabbed` or `available`:
+         *     when the scan or refresh links the film or series to its title, and
+         *     when it adds an episode of the asked season. Such a new episode is
+         *     monitored when the request asks for the whole season or lists it.
+         *     An unlisted one that aired before the series was added (the first
+         *     guide fill) stays off; an unlisted one that is undated or airs on
+         *     or after that day takes its season's flag, so an administrator's
+         *     season setting wins for new airings.
          */
         post: operations["createRequest"];
         delete?: never;
@@ -1292,8 +1305,8 @@ export interface paths {
         /**
          * Delete a series
          * @description Deletes the series in one transaction, with its seasons, episodes,
-         *     credits, external ids, images, watch progress, tags, removed file rows
-         *     and search entries. The downloaded images are removed after the commit.
+         *     credits, external ids, images, watch progress, tags, history, removed
+         *     file rows and search entries. The downloaded images are removed after the commit.
          *     The provider cache row of the title goes too, unless a library item of
          *     another library or a request still holds it. Files on disk are never
          *     touched.
@@ -1322,8 +1335,8 @@ export interface paths {
         /**
          * Delete a movie
          * @description Deletes the movie in one transaction with its
-         *     credits, external ids, images, watch progress, tags, removed file rows
-         *     and search entries. The downloaded images are removed after the commit.
+         *     credits, external ids, images, watch progress, tags, history, removed
+         *     file rows and search entries. The downloaded images are removed after the commit.
          *     The provider cache row of the title goes too, unless a library item of
          *     another library or a request still holds it. Files on disk are never
          *     touched.
@@ -1332,6 +1345,427 @@ export interface paths {
          *     (a file the last scan still found).
          */
         delete: operations["deleteMovie"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/series/{id}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A series' management settings
+         * @description The monitored flag, quality profile, tags, folder and series
+         *     options of the series. `tags` are read from the title's tags.
+         *     `path` is the series folder relative to the library root: the
+         *     common parent folder of the series' live files, without a trailing
+         *     season folder (`Season 1`, `Specials`, `S01`). It is `""` when the
+         *     files are in the library root and null when the series has no live
+         *     file.
+         */
+        get: operations["getSeriesSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a series' management settings
+         * @description Changes the fields that are present; absent fields stay. A null
+         *     `profile_id` returns the series to its library's default profile.
+         *     Changing the flag here does not change any season or episode flag
+         *     (use `setSeriesMonitoring` for that).
+         *
+         *     Refused with 400 `invalid_request`:
+         *
+         *     - a `series_type` or `monitor_new_seasons` outside its enum (the
+         *       details list the allowed values);
+         *     - a `profile_id` that names no quality profile, or is empty;
+         *     - a `library_id` or `path` that differs from the current one:
+         *       moving a title to another folder or library is not built yet. The
+         *       current values are accepted, so a client can send back what it read;
+         *     - `tags` that differ from the current tags (compared trimmed,
+         *       lowercased and sorted): editing tags is not built yet.
+         *
+         *     `minimum_availability` is a movie field and is refused as an unknown
+         *     field (400 `invalid_json`).
+         */
+        patch: operations["updateSeriesSettings"];
+        trace?: never;
+    };
+    "/api/v1/admin/series/{id}/monitoring": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The monitored flags of a series
+         * @description The series flag, each season's flag and each episode's flag, as stored.
+         */
+        get: operations["getSeriesMonitoring"];
+        put?: never;
+        /**
+         * Apply a monitoring preset to a series
+         * @description Sets the episode flags of the series from a preset, in one
+         *     transaction. As in Sonarr, specials (season 0) are left out of every
+         *     preset except `monitor_specials` and `unmonitor_specials`: the
+         *     other presets neither clear nor set a season 0 flag. Every preset
+         *     except the two specials presets first turns every episode outside
+         *     season 0 off, then turns on, outside season 0:
+         *
+         *     - `all`: every episode;
+         *     - `future`: episodes with no air date or an air date after today;
+         *     - `missing`: episodes with no file, aired or not (Sonarr's meaning);
+         *     - `existing`: episodes with a file;
+         *     - `recent`: episodes with no air date or an air date in the last 90
+         *       days or later;
+         *     - `pilot`: episode 1 of season 1;
+         *     - `first_season`: every episode of season 1;
+         *     - `last_season`: every episode of the highest-numbered season;
+         *     - `none`: nothing.
+         *
+         *     `monitor_specials` and `unmonitor_specials` turn the season 0
+         *     episodes on or off and leave every other episode alone.
+         *
+         *     After the episodes, a season is monitored when one of its episodes
+         *     is, for the seasons the preset touched (season 0 for the specials
+         *     presets, every other season otherwise). The series flag is
+         *     turned on, except by `none`, which leaves it as it was.
+         *
+         *     An unknown preset is 400 `invalid_request` (the details list the
+         *     allowed values).
+         */
+        post: operations["setSeriesMonitoring"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/movies/{id}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A movie's management settings
+         * @description The monitored flag, quality profile, tags, folder and minimum
+         *     availability of the movie. `path` is the common parent folder of the
+         *     movie's live files relative to the library root, `""` for the
+         *     library root and null when the movie has no live file.
+         */
+        get: operations["getMovieSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a movie's management settings
+         * @description Changes the fields that are present; absent fields stay. A null
+         *     `profile_id` returns the movie to its library's default profile.
+         *     The refusals are those of `updateSeriesSettings`, with
+         *     `minimum_availability` in place of the series enums. `series_type`
+         *     and `monitor_new_seasons` are refused as unknown fields
+         *     (400 `invalid_json`).
+         */
+        patch: operations["updateMovieSettings"];
+        trace?: never;
+    };
+    "/api/v1/admin/seasons/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set a season's monitored flag
+         * @description Sets the season flag only. The flags of its episodes do not change,
+         *     so turning a season off and on again brings back the episodes that
+         *     were monitored. Search treats an episode as wanted only when the
+         *     series, the season and the episode are all monitored.
+         */
+        patch: operations["setSeasonMonitored"];
+        trace?: never;
+    };
+    "/api/v1/admin/episodes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set an episode's monitored flag
+         * @description Sets the episode flag only. The flag of its season does not change,
+         *     even when this turns on an episode of an unmonitored season.
+         */
+        patch: operations["setEpisodeMonitored"];
+        trace?: never;
+    };
+    "/api/v1/admin/episodes/monitored": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the monitored flag of many episodes
+         * @description Sets the flag of every listed episode in one transaction; season
+         *     flags do not change. `ids` holds 1 to 1000 episode ids; repeats are
+         *     ignored. When an id names no episode, nothing changes and the answer
+         *     is 400 `invalid_request` with the unknown ids in
+         *     `error.details.unknown_ids`.
+         */
+        put: operations["setEpisodesMonitored"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/series/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The files of a series
+         * @description The series's live files (removed files are left out), by season, episode and path.
+         *     `quality`, `languages` and `release_group` come from the grabbed
+         *     release name (`quality_source` `release`), from the file name
+         *     (`name`, the parent folder's name when the file name gives no
+         *     quality), or from an administrator (`manual`, never overwritten).
+         *     They are null on a file the scan has not filled yet.
+         *
+         *     `custom_format_score` and `custom_formats` score the file name as a
+         *     release title under the profile in effect: the series's
+         *     `profile_id`, else the library's default profile, else the first
+         *     quality profile by name. With no profile at all the score is null.
+         */
+        get: operations["listSeriesFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/movies/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The files of a movie
+         * @description The movie's live files (removed files are left out), by path.
+         *     `quality`, `languages` and `release_group` come from the grabbed
+         *     release name (`quality_source` `release`), from the file name
+         *     (`name`, the parent folder's name when the file name gives no
+         *     quality), or from an administrator (`manual`, never overwritten).
+         *     They are null on a file the scan has not filled yet.
+         *
+         *     `custom_format_score` and `custom_formats` score the file name as a
+         *     release title under the profile in effect: the movie's
+         *     `profile_id`, else the library's default profile, else the first
+         *     quality profile by name. With no profile at all the score is null.
+         */
+        get: operations["listMovieFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/files/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set a file's quality, languages and release group
+         * @description Sets the fields that are present and marks the file's values
+         *     `manual`, so no scan or import overwrites them. `quality` is a
+         *     quality key (as `listQualities` gives); `languages` are language
+         *     names as the release parser gives them (`English`, `French`,
+         *     `Portuguese (Brazil)`, ...; matched without case, repeats dropped);
+         *     a null or empty `release_group` clears it. An empty body, an
+         *     unknown quality or an unknown language is 400 `invalid_request`
+         *     (the details list the allowed values). A file that is removed or
+         *     unknown is 404.
+         */
+        patch: operations["updateFile"];
+        trace?: never;
+    };
+    "/api/v1/admin/files/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete files from disk
+         * @description Deletes each listed file from disk, then marks its row removed (the
+         *     episode loses its file when it has no other) and writes
+         *     `file_deleted` history. `ids` holds 1 to 500 file ids; repeats are
+         *     ignored. Nothing is deleted when an id names no live file (404,
+         *     `error.details.unknown_ids`) or when the server cannot write to a
+         *     file's library folder (403 `files_not_writable`). A file already
+         *     gone from disk is still marked removed and listed in `missing`. A
+         *     file that cannot be deleted keeps its row and is listed in `failed`
+         *     with the reason. Empty folders are left in place.
+         */
+        post: operations["deleteFiles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/series/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The history of a series
+         * @description What happened to the series, newest first, a page at a time
+         *     (`next_cursor` is null on the last page). Events: `grabbed`
+         *     (`data`: indexer, indexer_id, client, size, guid, and `manual: true`
+         *     for a release an administrator picked), `imported` (path, file_id),
+         *     `upgraded` (an import added a file while the item had one;
+         *     old_quality, old_path, old_file_id, path), `download_failed`
+         *     (reason, and `manual: true` when an administrator marked it or
+         *     removed it with the blocklist), `file_deleted` (path, file_id) and
+         *     `file_renamed` (old_path, new_path, file_id). A grab writes one row
+         *     per listed episode in the library, or one row with no episode for a
+         *     whole season; a grab whose title is not in its library writes none.
+         */
+        get: operations["listSeriesHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/movies/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The history of a movie
+         * @description What happened to the movie, newest first, a page at a time
+         *     (`next_cursor` is null on the last page). Events: `grabbed`
+         *     (`data`: indexer, indexer_id, client, size, guid, and `manual: true`
+         *     for a release an administrator picked), `imported` (path, file_id),
+         *     `upgraded` (an import added a file while the item had one;
+         *     old_quality, old_path, old_file_id, path), `download_failed`
+         *     (reason, and `manual: true` when an administrator marked it or
+         *     removed it with the blocklist), `file_deleted` (path, file_id) and
+         *     `file_renamed` (old_path, new_path, file_id). A grab writes one row
+         *     per listed episode in the library, or one row with no episode for a
+         *     whole season; a grab whose title is not in its library writes none.
+         */
+        get: operations["listMovieHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/history/{id}/failed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark a download failed
+         * @description For a `grabbed` or `imported` row of a download: puts the release on
+         *     the blocklist, sets the grab `failed`, writes `download_failed`
+         *     history with `data.manual = true`, and sends the request that made
+         *     the grab back to `wanted`, which searches again. Imported files stay
+         *     on disk. Any other row, a row with no grab, a grab that is gone or
+         *     already failed is 409 `history_not_failable` (`details.event`).
+         */
+        post: operations["markHistoryFailed"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4998,6 +5432,145 @@ export interface components {
             own_access: boolean;
             cant_play?: string;
         };
+        MonitoredFlag: {
+            monitored: boolean;
+        };
+        SeasonMonitoring: {
+            id: string;
+            series_id: string;
+            /** @description 0 is specials. */
+            number: number;
+            monitored: boolean;
+        };
+        EpisodeMonitoring: {
+            id: string;
+            series_id: string;
+            season_id: string;
+            /** @description The season number. */
+            season: number;
+            number: number;
+            monitored: boolean;
+        };
+        TitleFile: {
+            id: string;
+            library_id: string;
+            /** @description The path relative to the library root. */
+            rel_path: string;
+            /** Format: int64 */
+            size: number;
+            quality: {
+                key: string;
+                name: string;
+            } | null;
+            languages: string[];
+            release_group: string | null;
+            /** @enum {string|null} */
+            quality_source: "release" | "name" | "manual" | null;
+            /** @description The episode a series file holds; empty for a movie. */
+            episodes: {
+                id: string;
+                season: number;
+                number: number;
+            }[];
+            custom_format_score: number | null;
+            /** @description The names of the custom formats the file name matches. */
+            custom_formats: string[];
+        };
+        HistoryEntry: {
+            id: string;
+            /** @enum {string} */
+            event: "grabbed" | "imported" | "upgraded" | "download_failed" | "file_deleted" | "file_renamed";
+            episode: {
+                id: string;
+                /** @description Null when the episode is gone. */
+                season: number | null;
+                number: number | null;
+            } | null;
+            /** @description The release or file name. */
+            source_title: string | null;
+            /** @description A quality key. */
+            quality: string | null;
+            grab_id: string | null;
+            data: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            created_at: string;
+        };
+        SeriesMonitoring: {
+            id: string;
+            /** @description The series flag. */
+            monitored: boolean;
+            /** @description Every season, by number. */
+            seasons: components["schemas"]["SeasonMonitoring"][];
+            /** @description Every episode, by season and number. */
+            episodes: components["schemas"]["EpisodeMonitoring"][];
+        };
+        SeriesSettings: {
+            id: string;
+            library_id: string;
+            monitored: boolean;
+            /** @description The quality profile; null uses the library's default. */
+            profile_id: string | null;
+            /** @description Sorted. */
+            tags: string[];
+            /** @description The series folder relative to the library root; null without a live file. */
+            path: string | null;
+            /** @enum {string} */
+            series_type: "standard" | "daily" | "anime";
+            /**
+             * @description Whether a season a scan or refresh adds is monitored. With `all`
+             *     a new season is monitored when the series is and the season is
+             *     new: it has no air date, or airs on or after the day the series
+             *     was added (so the first guide fill does not monitor the seasons
+             *     that aired before). With `none` it is not. A new season 0
+             *     (specials) is never monitored on its own. A new episode takes its
+             *     season's flag, except that an open request for its season
+             *     monitors it when asked for and holds back an unlisted episode
+             *     that aired before the series was added (see `createRequest`).
+             * @enum {string}
+             */
+            monitor_new_seasons: "all" | "none";
+        };
+        SeriesSettingsPatch: {
+            monitored?: boolean;
+            profile_id?: string | null;
+            /** @description Accepted only when equal to the current tags. */
+            tags?: string[];
+            /** @description Accepted only when equal to the current library. */
+            library_id?: string;
+            /** @description Accepted only when equal to the current path. */
+            path?: string | null;
+            /** @enum {string} */
+            series_type?: "standard" | "daily" | "anime";
+            /** @enum {string} */
+            monitor_new_seasons?: "all" | "none";
+        };
+        MovieSettings: {
+            id: string;
+            library_id: string;
+            monitored: boolean;
+            /** @description The quality profile; null uses the library's default. */
+            profile_id: string | null;
+            /** @description Sorted. */
+            tags: string[];
+            /** @description The movie folder relative to the library root; null without a live file. */
+            path: string | null;
+            /** @enum {string} */
+            minimum_availability: "announced" | "in_cinemas" | "released";
+        };
+        MovieSettingsPatch: {
+            monitored?: boolean;
+            profile_id?: string | null;
+            /** @description Accepted only when equal to the current tags. */
+            tags?: string[];
+            /** @description Accepted only when equal to the current library. */
+            library_id?: string;
+            /** @description Accepted only when equal to the current path. */
+            path?: string | null;
+            /** @enum {string} */
+            minimum_availability?: "announced" | "in_cinemas" | "released";
+        };
         /**
          * @description Every non-2xx JSON response. Internal errors are `internal` with a
          *     generic message; details stay in the server log, found by
@@ -5165,6 +5738,7 @@ export interface components {
          *     - `email_taken` (409): Another user has this email address.
          *     - `format_name_taken` (409): Another custom format has that name.
          *     - `grab_closed` (409): The download is over; only an open download can be removed.
+         *     - `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.
          *     - `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.
          *     - `indexer_name_taken` (409): Another indexer has that name.
          *     - `job_inactive` (409): The task's job was canceled or failed.
@@ -5211,7 +5785,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "grab_closed" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "title_has_files" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "grab_closed" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "title_has_files" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -7352,7 +7926,7 @@ export interface components {
          *     it streams files into the library instead of downloading them.
          *     `usenet` is moss's own Usenet engine: `host`, `port`, `use_tls`,
          *     `username` and `secret` are the Usenet provider's; `on_demand` works
-         *     as for `torrent`.
+         *     as for `torrent`. `connections` is for `usenet` only.
          *     Every other kind needs `host`.
          */
         DownloadClientInput: {
@@ -7402,6 +7976,12 @@ export interface components {
             seed_ratio?: number;
             /** @description `torrent` only: stop seeding this many minutes after the download finished. Unset seeds on. */
             seed_minutes?: number;
+            /**
+             * @description `usenet` only: connections the engine opens to the provider. Left
+             *     out, 8. Match your provider's plan. A change applies to the running
+             *     engine. Any other kind refuses it.
+             */
+            connections?: number;
         };
         DownloadClient: {
             id: string;
@@ -7426,6 +8006,8 @@ export interface components {
             on_demand: boolean;
             seed_ratio?: number | null;
             seed_minutes?: number | null;
+            /** @description `usenet`: connections to the provider. Null for other kinds. */
+            connections: number | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -10448,6 +11030,502 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description The movie still has a live file (`title_has_files`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getSeriesSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesSettings"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateSeriesSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesSettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description The settings after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getSeriesMonitoring: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The flags. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesMonitoring"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setSeriesMonitoring: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    preset: "all" | "future" | "missing" | "existing" | "recent" | "pilot" | "first_season" | "last_season" | "monitor_specials" | "unmonitor_specials" | "none";
+                };
+            };
+        };
+        responses: {
+            /** @description The flags after the preset. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesMonitoring"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getMovieSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MovieSettings"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateMovieSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovieSettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description The settings after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MovieSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setSeasonMonitored: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MonitoredFlag"];
+            };
+        };
+        responses: {
+            /** @description The season flag. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeasonMonitoring"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setEpisodeMonitored: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MonitoredFlag"];
+            };
+        };
+        responses: {
+            /** @description The episode flag. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EpisodeMonitoring"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setEpisodesMonitored: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ids: string[];
+                    monitored: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The flags of the listed episodes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["EpisodeMonitoring"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listSeriesFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The files. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["TitleFile"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listMovieFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The files. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["TitleFile"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    quality?: string;
+                    languages?: string[];
+                    release_group?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The file after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleFile"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ids: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description What happened to each file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        deleted: string[];
+                        /** @description Files that were not on disk; their rows are removed too. */
+                        missing: string[];
+                        failed: {
+                            id: string;
+                            reason: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            /** @description Not an administrator (`forbidden`), or a library folder is read-only (`files_not_writable`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listSeriesHistory: {
+        parameters: {
+            query?: {
+                /** @description Only the rows about this episode. */
+                episode_id?: string;
+                limit?: number;
+                /** @description The opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["HistoryEntry"][];
+                        /** @description Null on the last page. */
+                        next_cursor: string | null;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listMovieHistory: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description The opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["HistoryEntry"][];
+                        /** @description Null on the last page. */
+                        next_cursor: string | null;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    markHistoryFailed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Marked failed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The row cannot be marked failed (`history_not_failable`). */
             409: {
                 headers: {
                     [name: string]: unknown;
