@@ -328,3 +328,186 @@ test('wide: the episode menu opens the details too', async () => {
   fireEvent.click(await screen.findByRole('menuitem', { name: /^Details/ }))
   expect(await screen.findByRole('dialog', { name: 'S1 · E2' })).toBeInTheDocument()
 })
+
+/* ---- monitoring toggles (administrators) ---- */
+
+type Call = { method: string; path: string; body: unknown }
+/** moss for the monitoring tests: who is signed in, the series' flags, and the two PATCH routes (which can fail). */
+function monitoringServer({ is_admin = true, fail = false, series = true } = {}) {
+  const calls: Call[] = []
+  let flags = {
+    id: 's1', monitored: series,
+    seasons: [{ id: 'se1', series_id: 's1', number: 1, monitored: true }, { id: 'se2', series_id: 's1', number: 2, monitored: false }],
+    episodes: [
+      { id: 'e1', series_id: 's1', season_id: 'se1', season: 1, number: 1, monitored: true },
+      { id: 'e2', series_id: 's1', season_id: 'se1', season: 1, number: 2, monitored: false },
+      { id: 'e3', series_id: 's1', season_id: 'se2', season: 2, number: 1, monitored: true },
+    ],
+  }
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const path = String(url).split('?')[0]!
+    const method = init?.method ?? 'GET'
+    const body = init?.body ? JSON.parse(String(init.body)) as { monitored: boolean } : undefined
+    calls.push({ method, path, body })
+    if (path.endsWith('/auth/me')) return json(200, { id: 'u1', username: 'ada', display_name: 'Ada', is_admin })
+    if (path === '/api/v1/admin/series/s1/monitoring') return json(200, flags)
+    const season = path.match(/^\/api\/v1\/admin\/seasons\/(\w+)$/)?.[1]
+    const episode = path.match(/^\/api\/v1\/admin\/episodes\/(\w+)$/)?.[1]
+    if ((season || episode) && method === 'PATCH') {
+      if (fail) return json(500, { error: { code: 'internal', message: 'boom' } })
+      if (season) {
+        flags = { ...flags, seasons: flags.seasons.map((s) => (s.id === season ? { ...s, monitored: body!.monitored } : s)) }
+        return json(200, flags.seasons.find((s) => s.id === season))
+      }
+      flags = { ...flags, episodes: flags.episodes.map((e) => (e.id === episode ? { ...e, monitored: body!.monitored } : e)) }
+      return json(200, flags.episodes.find((e) => e.id === episode))
+    }
+    return json(404, { error: { code: 'not_found', message: 'no' } })
+  }))
+  return { calls, patches: () => calls.filter((c) => c.method === 'PATCH'), gets: () => calls.filter((c) => c.path === '/api/v1/admin/series/s1/monitoring') }
+}
+
+const ROW: Record<string, string> = { Pilot: 'e1', Second: 'e2' }
+const rowOf = (title: string) => document.querySelector(`[data-ep="${ROW[title]}"]`)!
+/** The name of a monitoring toggle, and not of the Monitoring action in the nine-dot row. */
+const TOGGLE = /^Monitor (episode|season|specials)/
+
+const toggle = (name: string) => screen.getByRole('button', { name })
+
+test('monitoring: an administrator toggles an episode; the request carries the new flag and the row dims', async () => {
+  const server = monitoringServer()
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(twoSeasons, null)
+  const first = await screen.findByRole('button', { name: 'Monitor episode 1' })
+  expect(first).toHaveAttribute('aria-pressed', 'true')
+  expect(rowOf('Pilot')).not.toHaveClass('is-unmonitored')
+  // Episode 2 is not monitored: its toggle is not pressed and its row is dimmed.
+  expect(toggle('Monitor episode 2')).toHaveAttribute('aria-pressed', 'false')
+  expect(rowOf('Second')).toHaveClass('is-unmonitored')
+
+  fireEvent.click(first)
+  await waitFor(() => expect(toggle('Monitor episode 1')).toHaveAttribute('aria-pressed', 'false'))
+  expect(rowOf('Pilot')).toHaveClass('is-unmonitored')
+  await waitFor(() => expect(server.patches()).toEqual([{ method: 'PATCH', path: '/api/v1/admin/episodes/e1', body: { monitored: false } }]))
+})
+
+test('monitoring: a season toggle sends the flag, then reads the state again; an unmonitored season dims its episodes', async () => {
+  const server = monitoringServer()
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(twoSeasons, null)
+  const season1 = await screen.findByRole('button', { name: 'Monitor season 1' })
+  expect(season1).toHaveAttribute('aria-pressed', 'true')
+  expect(toggle('Monitor season 2')).toHaveAttribute('aria-pressed', 'false')
+  const reads = server.gets().length
+
+  fireEvent.click(season1)
+  await waitFor(() => expect(toggle('Monitor season 1')).toHaveAttribute('aria-pressed', 'false'))
+  await waitFor(() => expect(server.patches()).toEqual([{ method: 'PATCH', path: '/api/v1/admin/seasons/se1', body: { monitored: false } }]))
+  await waitFor(() => expect(server.gets().length).toBe(reads + 1))
+  // The episode flag is still on, but its season is off: the row dims.
+  expect(toggle('Monitor episode 1')).toHaveAttribute('aria-pressed', 'true')
+  expect(rowOf('Pilot')).toHaveClass('is-unmonitored')
+})
+
+test('monitoring: an unmonitored series dims every row', async () => {
+  monitoringServer({ series: false })
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(twoSeasons, null)
+  expect(await screen.findByRole('button', { name: 'Monitor episode 1' })).toHaveAttribute('aria-pressed', 'true')
+  expect(toggle('Monitor season 1')).toHaveAttribute('aria-pressed', 'true')
+  expect(rowOf('Pilot')).toHaveClass('is-unmonitored')
+  expect(rowOf('Second')).toHaveClass('is-unmonitored')
+})
+
+test('monitoring: a refused change rolls back and shows an error', async () => {
+  const server = monitoringServer({ fail: true })
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(twoSeasons, null)
+  fireEvent.click(await screen.findByRole('button', { name: 'Monitor episode 1' }))
+  expect(await screen.findByText(/Couldn't change the episode's monitoring/)).toBeTruthy()
+  expect(toggle('Monitor episode 1')).toHaveAttribute('aria-pressed', 'true')
+  expect(rowOf('Pilot')).not.toHaveClass('is-unmonitored')
+
+  fireEvent.click(toggle('Monitor season 1'))
+  expect(await screen.findByText(/Couldn't change the season's monitoring/)).toBeTruthy()
+  expect(toggle('Monitor season 1')).toHaveAttribute('aria-pressed', 'true')
+  expect(server.patches()).toHaveLength(2)
+})
+
+test('monitoring: phone rows get the toggle too', async () => {
+  phoneWidth()
+  monitoringServer()
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(twoSeasons, null)
+  expect(await screen.findByRole('button', { name: 'Monitor episode 2' })).toHaveAttribute('aria-pressed', 'false')
+  expect(rowOf('Second')).toHaveClass('is-unmonitored')
+  expect(toggle('Monitor season 1')).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('monitoring: a viewer sees no toggles and nothing is asked of the admin routes', async () => {
+  const server = monitoringServer({ is_admin: false })
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(twoSeasons, null)
+  await screen.findByRole('button', { name: 'Play Pilot' })
+  await waitFor(() => expect(server.calls.some((c) => c.path.endsWith('/auth/me'))).toBe(true))
+  expect(screen.queryByRole('button', { name: TOGGLE })).toBeNull()
+  expect(document.querySelector('.is-unmonitored')).toBeNull()
+  expect(server.gets()).toHaveLength(0)
+})
+
+test('monitoring: a film gets no toggles', async () => {
+  monitoringServer()
+  mount(movie, null)
+  await screen.findByRole('button', { name: 'Title actions' })
+  expect(screen.queryByRole('button', { name: TOGGLE })).toBeNull()
+})
+
+/* ---- the nine-dot actions in the phone's More menu ---- */
+
+const openMore = async () => {
+  fireEvent.click(within(screen.getByRole('group', { name: 'Title actions' })).getByRole('button', { name: 'More' }))
+  return screen.findByRole('menu', { name: 'More actions' })
+}
+const menuLabels = (menu: HTMLElement) => within(menu).getAllByRole('menuitem').map((item) => item.textContent?.trim())
+
+test('phone: an administrator finds the title actions at the end of More, in the nine-dot order', async () => {
+  phoneWidth()
+  signedInAs(true)
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(twoSeasons, null)
+  await waitFor(() => expect(fetch).toHaveBeenCalled())
+  let menu = await openMore()
+  await waitFor(() => expect(menuLabels(menu)).toEqual(['Mark all watched', 'Refresh metadata', 'Search Monitored', 'Manage Episodes', 'History', 'Series Monitoring', 'Edit', 'Delete']))
+  expect(menu.querySelectorAll('[role="separator"]').length).toBeGreaterThanOrEqual(3)
+  // A click opens the same dialog as on the desktop nine-dot row.
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'History' }))
+  const stub = await screen.findByRole('alertdialog', { name: 'History' })
+  expect(stub).toHaveTextContent('Coming soon.')
+  fireEvent.click(within(stub).getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(screen.queryByRole('alertdialog', { name: 'History' })).toBeNull())
+  menu = await openMore()
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Search Monitored' }))
+  expect(await screen.findByRole('alertdialog', { name: 'Search Monitored' })).toHaveTextContent('Search for all the episodes that are monitored?')
+})
+
+test('phone: a film gets the film actions in More', async () => {
+  phoneWidth()
+  signedInAs(true)
+  mount(movie, null)
+  await waitFor(() => expect(fetch).toHaveBeenCalled())
+  const menu = await openMore()
+  await waitFor(() => expect(menuLabels(menu).slice(-6)).toEqual(['Search Movie', 'Manage Files', 'History', 'Monitoring', 'Edit', 'Delete']))
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Search Movie' }))
+  expect(await screen.findByRole('alertdialog', { name: 'Search Movie' })).toHaveTextContent('Search for this movie?')
+})
+
+test('phone: a viewer gets no title actions in More', async () => {
+  phoneWidth()
+  signedInAs(false)
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(twoSeasons, null)
+  await waitFor(() => expect(fetch).toHaveBeenCalled())
+  const menu = await openMore()
+  expect(menuLabels(menu)).toEqual(['Mark all watched', 'Refresh metadata'])
+})
