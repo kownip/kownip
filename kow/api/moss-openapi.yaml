@@ -1887,15 +1887,70 @@ paths:
       operationId: createRequest
       summary: Ask for a film or episodes
       description: |
-        Asks for a film (`metadata_id` of a film) or for episodes of one season
-        of a series (`metadata_id` of a series, `season`, and `episodes`; no
-        `episodes` asks for the whole season). An administrator's request is
-        approved at once and searched before this answers (`state` is then
-        `grabbed` or `wanted` with a `reason`); another user's waits as
-        `pending` unless the setting "Requests need approval" is off.
-        `profile_id` defaults to the library's default profile, else the first
-        quality profile by name. A bad body or unknown title, library or profile is
-        `invalid_request` (`error.details.field` names it).
+        Asks for a film (`metadata_id` of a film) or for a series
+        (`metadata_id` of a series): episodes of one season (`season`, and
+        `episodes`; no `episodes` asks for the whole season), several
+        seasons (`seasons`), or, with neither, every season the guide knows
+        but the specials (season 0). A request of several seasons makes one
+        record per season: the answer is the first (lowest season) and
+        `also_created` holds the others. A body with only `metadata_id`
+        takes every default (kow's Quick request); `getRequestOptions` lists
+        the choices and the defaults.
+
+        `library_id` defaults to the first library of the title's kind, by
+        name, that the caller may see; a user who is not an administrator
+        may request only into a library they may see. `profile_id` defaults
+        to the library's default profile, else the first quality profile by
+        name.
+
+        The advanced fields (`profile_id`, `client_id`, `tags`, `folder`,
+        `search`, `monitor`, `monitor_new_seasons`, `series_type`,
+        `minimum_availability`) need the `request_advanced` permission
+        (administrators have it): without it a body that sets one is 403
+        `missing_permission` (`error.details.permission` is
+        `request_advanced`, `error.details.field` the field). `library_id`,
+        `season`, `seasons` and `episodes` are open to every user. A series
+        field on a film, or `minimum_availability` on a series, is
+        `invalid_request`.
+
+        `folder` is checked when the request is made: one path segment (no
+        `/` or `\`, not `.` or `..`, no control characters, at most 255
+        bytes) else `invalid_request`; a name the library already holds
+        with other files (a file, a link, or a folder with entries that is
+        not the title's own) is 409 `folder_taken` (`error.details.path`).
+        `client_id` must name an enabled client that the tag rule lets the
+        title use (the request's `tags` with the title's), else
+        `invalid_request` on `client_id`; the grab then uses that client.
+
+        An administrator's request is approved at once and, unless `search`
+        is false, searched before this answers (`state` is then `grabbed` or
+        `wanted` with a `reason`); another user's waits as `pending` unless
+        the setting "Requests need approval" is off. With `search: false`
+        nothing is searched at creation or approval; the periodic search
+        takes the request up once its retry interval has passed. A bad body
+        or unknown title, library or profile is `invalid_request`
+        (`error.details.field` names it).
+
+        `tags`, `series_type`, `monitor_new_seasons` and
+        `minimum_availability` are written to the title once, when the
+        request first monitors it (at approval, or when the scan links the
+        title). The tags are added to the title's tags; the others replace
+        its settings. `folder` names the title folder at import.
+
+        `monitor` (series; default `all`) picks the episodes to monitor
+        with the rule of the series preset of the same name (`first` is
+        `first_season`, `latest` is `last_season`): `all` every episode,
+        `future` the undated ones and those that air after today,
+        `missing` those without a file, `existing` those with one, `first`
+        season 1 only, `latest` the highest season only, `none` nothing
+        (not even the series). The rule applies inside the seasons asked
+        for: `seasons` (or `season` and `episodes`) limit what is
+        requested, and `monitor` picks inside that. So `seasons: [2, 3]`
+        with `monitor: latest` monitors only season 3 when the show has no
+        later one, and nothing when it has. A `first` or `latest` rule that
+        takes none of the asked seasons monitors nothing, not even the
+        series, as `none` does. Monitoring only turns flags on; it never
+        turns off what an administrator set.
 
         An approved request monitors what it asks for in its library: the
         film, or the series, the season and the asked episodes (the whole
@@ -1904,7 +1959,8 @@ paths:
         arrive, while the request is `wanted`, `grabbed` or `available`:
         when the scan or refresh links the film or series to its title, and
         when it adds an episode of the asked season. Such a new episode is
-        monitored when the request asks for the whole season or lists it.
+        monitored when the request asks for the whole season or lists it,
+        and the request's `monitor` rule takes it.
         An unlisted one that aired before the series was added (the first
         guide fill) stays off; an unlisted one that is undated or airs on
         or after that day takes its season's flag, so an administrator's
@@ -1923,11 +1979,21 @@ paths:
           description: The request.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/TitleRequest" }
+              schema: { $ref: "#/components/schemas/TitleRequestCreated" }
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: An advanced field without the `request_advanced` permission (`missing_permission`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The `folder` is taken (`folder_taken`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
     get:
       operationId: listRequests
       summary: My requests
@@ -1953,6 +2019,42 @@ paths:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/TitleRequest" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /api/v1/requests/options:
+    get:
+      operationId: getRequestOptions
+      summary: What a request may pick
+      description: |
+        What the caller may pick when requesting the film or series
+        `metadata_id`, and the defaults a request with only `metadata_id`
+        takes. Every caller sees `libraries` (those of the title's kind
+        they may see, by name; the first is the default) and, for a series,
+        `seasons` (from the stored guide, fetched from the provider when
+        none is stored). `profiles`, `clients` and `tags` are filled only
+        for a caller with the `request_advanced` permission (`advanced` is
+        true); otherwise they are empty. `clients` lists the enabled
+        clients the tag rule lets the title use, by priority; `default`
+        marks each protocol's automatic pick. `defaults.client_id` is null:
+        without a pin moss picks the client at grab time. An unknown title
+        is `invalid_request` on `metadata_id`.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: metadata_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The choices and defaults.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RequestOptions" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
   /api/v1/requests/{id}:
@@ -7078,6 +7180,10 @@ paths:
                 password: { type: string, format: password, description: "At least 12 characters." }
                 is_admin: { type: boolean, default: false }
                 email: { type: string, description: "Optional email address; trimmed, lowercased, at most 254 bytes. Starts unverified. Answers 409 `email_taken` when another user has it." }
+                permissions:
+                  type: array
+                  items: { $ref: "#/components/schemas/Permission" }
+                  description: "The permissions to give. An unknown name is 400 `invalid_request`."
       responses:
         "201":
           description: Created.
@@ -7378,6 +7484,10 @@ paths:
                   type: boolean
                   description: "Marks the email verified. Answers 400 `invalid_email` when the user has no email."
                 password: { type: string, format: password, description: "Resets the password." }
+                permissions:
+                  type: array
+                  items: { $ref: "#/components/schemas/Permission" }
+                  description: "Replaces the user's permissions. An unknown name is 400 `invalid_request`."
       responses:
         "200":
           description: The updated user.
@@ -9547,6 +9657,7 @@ components:
         - `forbidden` (403): The operation needs an administrator.
         - `forbidden_origin` (403): The page origin may not open a Lounge Room socket.
         - `loopback_only` (403): The operation is open only from a loopback address.
+        - `missing_permission` (403): The user lacks a permission the request needs; `details.permission` names it.
         - `online_search_disabled` (403): Online search is turned off for users.
         - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
         - `permission_denied` (403): The server may not read the path.
@@ -9685,6 +9796,7 @@ components:
         - forbidden
         - forbidden_origin
         - loopback_only
+        - missing_permission
         - online_search_disabled
         - password_signin_off
         - permission_denied
@@ -9765,8 +9877,9 @@ components:
         (revoked ones included), null if the user never signed in. `role_ids`
         and `library_ids` are the direct grants: a role's libraries reach the
         user through the role, not here. A user with no role and no grant sees
-        no library (default deny).
-      required: [id, username, display_name, is_admin, disabled, created_at, updated_at, email, email_verified, last_seen_at, role_ids, library_ids]
+        no library (default deny). `permissions` is what the user holds:
+        every one for an administrator.
+      required: [id, username, display_name, is_admin, disabled, created_at, updated_at, email, email_verified, last_seen_at, role_ids, library_ids, permissions]
       properties:
         id: { type: string }
         username: { type: string }
@@ -9780,6 +9893,7 @@ components:
         last_seen_at: { type: [string, "null"], format: date-time }
         role_ids: { type: array, items: { type: string } }
         library_ids: { type: array, items: { type: string } }
+        permissions: { type: array, items: { $ref: "#/components/schemas/Permission" } }
     OIDCClient:
       type: object
       description: |
@@ -10246,15 +10360,19 @@ components:
         kind:
           type: string
           description: |
-            `scan`, `metadata` and `reindex` (search index rebuild).
+            `scan`, `metadata` and `reindex` (search index rebuild);
+            `title-search` and `title-move` (one title); `wanted-missing`,
+            `wanted-cutoff` and `rss-sync` (the timed Wanted searches).
             `progress` and `result` follow the kind.
-          enum: [scan, metadata, reindex]
+          enum: [scan, metadata, reindex, title-search, title-move, wanted-missing, wanted-cutoff, rss-sync]
         key:
           type: string
           description: |
             What the job runs on: the library id for `scan` and `metadata`
             (`changes:<provider>` for the timed metadata refresh), `search` for
-            `reindex`.
+            `reindex`, `series:<id>` or `movie:<id>` for `title-search` and
+            `title-move`, and the kind itself for `wanted-missing`,
+            `wanted-cutoff` and `rss-sync`.
         state:
           type: string
           description: |
@@ -10295,17 +10413,23 @@ components:
             - $ref: "#/components/schemas/MetadataProgress"
             - $ref: "#/components/schemas/TitleSearchJobResult"
             - $ref: "#/components/schemas/TitleMoveJobResult"
+            - $ref: "#/components/schemas/WantedJobResult"
+            - $ref: "#/components/schemas/RssSyncJobResult"
         result:
           description: |
             Kept even when the job failed. A `title-search` job's result is a
             `TitleSearchJobResult`; a `title-move` job's is a
-            `TitleMoveJobResult`.
+            `TitleMoveJobResult`; a `wanted-missing` or `wanted-cutoff` job's
+            is a `WantedJobResult`; an `rss-sync` job's is an
+            `RssSyncJobResult`.
           oneOf:
             - $ref: "#/components/schemas/ScanResult"
             - $ref: "#/components/schemas/MetadataResult"
             - $ref: "#/components/schemas/MetadataProgress"
             - $ref: "#/components/schemas/TitleSearchJobResult"
             - $ref: "#/components/schemas/TitleMoveJobResult"
+            - $ref: "#/components/schemas/WantedJobResult"
+            - $ref: "#/components/schemas/RssSyncJobResult"
         warnings:
           type: array
           items: { type: string }
@@ -11892,7 +12016,7 @@ components:
       type: object
       required: [id, label, scope, schedule, cadence_s, last_run, next_run, runs_as_task]
       properties:
-        id: { type: string, description: "Timer id, or the library id for a scan." }
+        id: { type: string, description: "Timer id (for example `wanted.missing`, `wanted.cutoff`, `wanted.rss`), or the library id for a scan." }
         label: { type: string }
         scope: { type: string, enum: [server, library] }
         library_id: { type: string, description: "Set when scope is library." }
@@ -12025,6 +12149,7 @@ components:
         priority: { type: integer, minimum: 1, maximum: 50, default: 25 }
         enable_automatic_search: { type: boolean, default: true }
         enable_interactive_search: { type: boolean, default: true }
+        rss: { type: boolean, default: true, description: "The RSS sync reads this indexer's recent feed every 15 minutes." }
         minimum_seeders: { type: integer, minimum: 0, default: 1, description: Torznab only. }
         query_limit:
           type: integer
@@ -12075,7 +12200,7 @@ components:
     Indexer:
       type: object
       required: [id, name, kind, protocol, base_url, api_path, api_key_set, categories, extra_query,
-                 priority, enable_automatic_search, enable_interactive_search, minimum_seeders,
+                 priority, enable_automatic_search, enable_interactive_search, rss, minimum_seeders,
                  limit_period, search_pages, cache_minutes, tags, caps, status, created_at, updated_at]
       properties:
         id: { type: string }
@@ -12090,6 +12215,7 @@ components:
         priority: { type: integer }
         enable_automatic_search: { type: boolean }
         enable_interactive_search: { type: boolean }
+        rss: { type: boolean, description: "The RSS sync reads this indexer." }
         minimum_seeders: { type: integer }
         query_limit: { type: integer, description: Left out when there is no limit. }
         grab_limit: { type: integer, description: Left out when there is no limit. }
@@ -12406,6 +12532,85 @@ components:
               grab_id: { type: string }
               release_title: { type: string }
               message: { type: string, description: Why the grab failed. }
+    WantedGrab:
+      type: object
+      description: One grab of a Wanted job or the RSS sync.
+      required: [title_kind, title_id, title, kind, grab_id, release_title]
+      properties:
+        title_kind: { type: string, enum: [movie, series] }
+        title_id: { type: string }
+        title: { type: string, description: The title's name. }
+        kind: { type: string, enum: [movie, episode, season], description: "`season` is a season pack." }
+        season: { type: integer, description: Absent for a film. }
+        episode_ids:
+          type: array
+          items: { type: string }
+          description: The episodes it is for; absent for a film.
+        grab_id: { type: string }
+        release_title: { type: string }
+    WantedJobResult:
+      type: object
+      description: |
+        The `result` (and `progress`) of a `wanted-missing` (every 6 hours)
+        or `wanted-cutoff` (every 24 hours) job. The jobs search monitored
+        items of monitored titles: an episode only when its season and
+        series are monitored too, a film only once its minimum availability
+        is reached. `wanted-missing` takes items with no file;
+        `wanted-cutoff` takes items below the profile's cutoff, for profiles
+        that allow upgrades, and grabs only upgrades. Items searched in the
+        last 24 hours, and items an open grab is for, are skipped. A season
+        with 3 or more wanted episodes is searched as a pack first. Counts
+        are of items (films or episodes).
+      required: [titles, wanted, searched, grabbed, nothing_found, failed, skipped_recent, skipped_in_flight, titles_failed, grabs]
+      properties:
+        titles: { type: integer, description: Monitored titles looked at. }
+        wanted: { type: integer, description: Items to search, once the skips are taken out. }
+        searched: { type: integer, description: Items searched so far. }
+        grabbed: { type: integer, description: Items a grab covers; each episode of a grabbed pack counts. }
+        nothing_found: { type: integer, description: Items with nothing accepted or no results. }
+        failed: { type: integer, description: Items whose accepted releases all failed to grab. }
+        skipped_recent: { type: integer, description: Items searched less than 24 hours ago. }
+        skipped_in_flight: { type: integer, description: Items an open grab is for. }
+        titles_failed: { type: integer, description: Titles that could not be searched; each is a job warning. }
+        grabs:
+          type: array
+          items: { $ref: "#/components/schemas/WantedGrab" }
+    RssSyncJobResult:
+      type: object
+      description: |
+        The `result` (and `progress`) of an `rss-sync` job (every 15
+        minutes). It reads the recent feed of each indexer with `rss` on
+        (honouring back-off and limits), skips items published no later than
+        the newest one read before, matches the rest to monitored titles,
+        and grabs the best release for each wanted item.
+      required: [indexers, items, new_items, skipped_read, unmatched, not_wanted, matched, searched, grabbed, nothing_accepted, failed, skipped_in_flight, grabs]
+      properties:
+        indexers:
+          type: array
+          items:
+            type: object
+            required: [indexer_id, name, outcome, items, new_items]
+            properties:
+              indexer_id: { type: string }
+              name: { type: string }
+              outcome: { type: string, enum: [read, skipped, failed], description: "`skipped`: back-off or a limit." }
+              items: { type: integer, description: Items it listed. }
+              new_items: { type: integer, description: Items newer than the newest one read before. }
+              message: { type: string, description: Why it was skipped or failed. }
+        items: { type: integer, description: Items listed, over every indexer. }
+        new_items: { type: integer }
+        skipped_read: { type: integer, description: Items read by an earlier sync. }
+        unmatched: { type: integer, description: New items that name no monitored title, or name one ambiguously. }
+        not_wanted: { type: integer, description: New items for a monitored title but no wanted item (or not for this indexer's tags). }
+        matched: { type: integer, description: New items for a wanted item. }
+        searched: { type: integer, description: Wanted items (a film, an episode or a season) judged. }
+        grabbed: { type: integer, description: Of those, items a release was grabbed for. }
+        nothing_accepted: { type: integer, description: Of those, items no release was accepted for. }
+        failed: { type: integer, description: Of those, items whose accepted releases all failed to grab. }
+        skipped_in_flight: { type: integer, description: Wanted items an open grab is for. }
+        grabs:
+          type: array
+          items: { $ref: "#/components/schemas/WantedGrab" }
     TitleMoveJobResult:
       type: object
       description: |
@@ -12693,22 +12898,144 @@ components:
               title: { type: string }
     TitleRequestInput:
       type: object
-      required: [metadata_id, library_id]
+      required: [metadata_id]
       additionalProperties: false
+      description: |
+        Only `metadata_id` is required; the rest default (see
+        `getRequestOptions`). The fields from `profile_id` on, except
+        `seasons`, need the `request_advanced` permission.
       properties:
         metadata_id: { type: string, description: The guide row of a film or a series. }
-        library_id: { type: string, description: The library the files go into. }
-        profile_id: { type: string, description: Default the first quality profile by name. }
-        season: { type: integer, description: Required for a series. }
+        library_id: { type: string, description: "The library the files go into. Default: the first of the title's kind, by name, that the caller may see." }
+        season: { type: integer, description: "Series: one season. Not with `seasons`." }
         episodes:
           type: array
           maxItems: 1000
           items: { type: integer }
-          description: Episode numbers in the season; empty asks for the whole season.
+          description: Episode numbers in `season`; empty asks for the whole season.
+        seasons:
+          type: array
+          maxItems: 1000
+          items: { type: integer, minimum: 0 }
+          description: "Series: several whole seasons, one request record each. Not with `season`. With neither, every known season but 0."
+        profile_id: { type: string, description: "Default: the library's default profile, else the first quality profile by name." }
+        client_id: { type: string, description: "Pins the download client. It must be enabled and allowed by the tag rule. Default: picked at grab time by the tag rule and priority." }
+        tags:
+          type: array
+          maxItems: 20
+          items: { type: string, maxLength: 64 }
+          description: Tags added to the title (a to z, 0 to 9 and -; lowercased). They count for the tag rule of this request's grab.
+        folder: { type: string, minLength: 1, maxLength: 255, description: "The title folder name under the library: one path segment. Default: the library's naming scheme." }
+        search: { type: boolean, default: true, description: Search when the request is made or approved. }
+        monitor:
+          type: string
+          enum: [all, future, missing, existing, first, latest, none]
+          default: all
+          description: "Series: which episodes of the asked seasons to monitor (see `createRequest`)."
+        monitor_new_seasons: { type: string, enum: [all, none], description: "Series: the title's `monitor_new_seasons`." }
+        series_type: { type: string, enum: [standard, daily, anime], description: "Series: the title's `series_type`." }
+        minimum_availability: { type: string, enum: [announced, in_cinemas, released], description: "Film: the title's `minimum_availability`." }
+    TitleRequestOptions:
+      type: object
+      description: The options a request was made with. Absent fields took the default.
+      properties:
+        client_id: { type: string }
+        tags: { type: array, items: { type: string } }
+        folder: { type: string }
+        monitor: { type: string, enum: [all, future, missing, existing, first, latest, none] }
+        monitor_new_seasons: { type: string, enum: [all, none] }
+        series_type: { type: string, enum: [standard, daily, anime] }
+        minimum_availability: { type: string, enum: [announced, in_cinemas, released] }
+        search: { type: boolean }
+        applied: { type: boolean, description: The title settings were written to the title. }
+    TitleRequestCreated:
+      allOf:
+        - $ref: "#/components/schemas/TitleRequest"
+        - type: object
+          properties:
+            also_created:
+              type: array
+              description: The records for the other seasons when the request named several; absent for one.
+              items: { $ref: "#/components/schemas/TitleRequest" }
+    RequestOptions:
+      type: object
+      required: [metadata_id, kind, advanced, libraries, profiles, clients, tags, seasons, defaults]
+      properties:
+        metadata_id: { type: string }
+        kind: { type: string, enum: [movie, series] }
+        advanced: { type: boolean, description: The caller has `request_advanced`. }
+        libraries:
+          type: array
+          items:
+            type: object
+            required: [id, name, profile_id, default]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              profile_id: { type: [string, "null"], description: The profile a request into this library takes by default. }
+              default: { type: boolean }
+        profiles:
+          type: array
+          description: Empty without `request_advanced`.
+          items:
+            type: object
+            required: [id, name, default]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              default: { type: boolean }
+        clients:
+          type: array
+          description: Empty without `request_advanced`.
+          items:
+            type: object
+            required: [id, name, protocol, default]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              protocol: { type: string, enum: [torrent, usenet] }
+              default: { type: boolean, description: The client moss picks for this protocol without a pin. }
+        tags:
+          type: array
+          description: Tags in use on titles, indexers and clients. Empty without `request_advanced`.
+          items: { type: string }
+        seasons:
+          type: array
+          description: Series only; empty for a film.
+          items:
+            type: object
+            required: [number, name, episode_count, air_date]
+            properties:
+              number: { type: integer }
+              name: { type: string }
+              episode_count: { type: integer }
+              air_date: { type: [string, "null"], format: date }
+        defaults:
+          type: object
+          required: [library_id, profile_id, client_id, tags, folder, search, monitor, monitor_new_seasons, series_type, minimum_availability, seasons]
+          properties:
+            library_id: { type: [string, "null"] }
+            profile_id: { type: [string, "null"] }
+            client_id: { type: "null", description: Always null; the client is picked at grab time. }
+            tags: { type: array, items: { type: string } }
+            folder: { type: "null", description: Always null; the library's naming scheme names the folder. }
+            search: { type: boolean }
+            monitor: { type: [string, "null"], description: Series only. }
+            monitor_new_seasons: { type: [string, "null"], description: Series only. }
+            series_type: { type: [string, "null"], description: Series only. }
+            minimum_availability: { type: [string, "null"], description: Film only. }
+            seasons: { type: array, items: { type: integer }, description: Series only; every known season but 0. }
+    Permission:
+      type: string
+      enum: [request_advanced]
+      description: |
+        `request_advanced`: pick the advanced request fields (profile,
+        client, tags, folder, search, monitor and the title settings).
+        Administrators have every permission.
     TitleRequest:
       type: object
       required: [id, user_id, requested_by, metadata_id, title, year, kind, library_id, profile_id, season,
-                 episodes, state, reason, grab_id, approved_by, searched_at, created_at, updated_at]
+                 episodes, state, reason, grab_id, approved_by, searched_at, created_at, updated_at, options]
       properties:
         id: { type: string }
         user_id: { type: string }
@@ -12735,6 +13062,7 @@ components:
         searched_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        options: { $ref: "#/components/schemas/TitleRequestOptions" }
     QualityProfile:
       allOf:
         - $ref: "#/components/schemas/QualityProfileInput"

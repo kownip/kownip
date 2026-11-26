@@ -399,7 +399,7 @@ the icons `PinIcon`, `ServerIcon`, `ViewSplitIcon`, `ViewShelvesIcon`, `ViewTabl
 
 ## Added with search views
 
-`ViewListIcon` and `ViewCardsIcon` (the search page's List and Cards toggle, an icon `Segmented`). `PosterGrid` cards are links when the item has an `href`, and a full `https://` poster URL (a
+`ViewListIcon` and `ViewCardsIcon` (the search page's List and Cards toggle, an icon `Segmented`). `PosterGrid` cards are links when the item has an `href` (buttons when it has `onOpen` instead), and a full `https://` poster URL (a
 provider poster) is used as it is, without the API base.
 
 ## Added with Acquisition

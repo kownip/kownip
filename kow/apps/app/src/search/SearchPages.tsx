@@ -8,7 +8,7 @@ import {
 } from '@kow/shared'
 import { useLibraries } from '../home/useHomeRows'
 import { AppShell } from '../AppShell'
-import { RequestBox } from './RequestBox'
+import { RequestActions, RequestCard } from './RequestCard'
 import { PHONE_QUERY, usePhoneLayout } from '../phone/PhoneChrome'
 import './SearchPages.css'
 
@@ -146,10 +146,20 @@ export function SearchPage() {
   const notInLibrary = unique([...onlineItems, ...catalogHits]).filter((h) => h.discovery)
   const places = catalogHits.filter((h) => !h.discovery && !TITLE_KINDS.includes(h.kind))
   const retried = res.data?.retried_query
-  const open = (h: SearchHit) => { const path = searchHitPath(h); if (path) navigate(path) }
+  // A film or series that no library holds opens the quick info card (to request it); any other hit opens its page.
+  const [card, setCard] = useState<SearchHit | null>(null)
+  const requestable = (h: SearchHit) => !!h.discovery && (h.kind === 'movie' || h.kind === 'series')
+  const open = (h: SearchHit) => {
+    if (requestable(h)) { setCard(h); return }
+    const path = searchHitPath(h)
+    if (path) navigate(path)
+  }
   const list = (items: SearchHit[]) => <ul className="sr-list">{items.map((h) => <Result key={`${h.kind}:${h.id}`} hit={h} onOpen={() => open(h)} />)}</ul>
   const titles = (items: SearchHit[], label: string) => view === 'cards'
-    ? <PosterGrid label={label} items={items.map((h) => ({ id: `${h.kind}:${h.id}`, title: h.title, detail: h.subtitle, posterUrl: h.poster_url, href: searchHitPath(h) }))} />
+    ? <PosterGrid label={label} items={items.map((h) => ({
+        id: `${h.kind}:${h.id}`, title: h.title, detail: h.subtitle, posterUrl: h.poster_url,
+        ...(requestable(h) ? { onOpen: () => setCard(h) } : { href: searchHitPath(h) }),
+      }))} />
     : list(items)
   const filters = (
     <div className="sr-adv" id="sr-advanced">
@@ -218,6 +228,7 @@ export function SearchPage() {
       )}
       {places.length > 0 && <Panel className="sr-wide" title="Libraries and settings">{list(places)}</Panel>}
       {owned.hasNextPage && <button type="button" className="btn" disabled={owned.isFetchingNextPage} onClick={() => void owned.fetchNextPage()}>{owned.isFetchingNextPage ? 'Loading…' : 'Show more'}</button>}
+      {card && <RequestCard hit={card} onClose={() => setCard(null)} />}
     </Frame>
   )
 }
@@ -241,7 +252,7 @@ export function DiscoverPage() {
               {t.overview && <p>{t.overview}</p>}
               <p className="sr-hint">{t.library_items.length > 0 ? 'In one of your libraries.' : 'Not in your libraries.'} From {t.provider}.</p>
               {t.library_items.filter((i) => i.kind !== 'episode').slice(0, 1).map((i) => <Link key={i.id} className="btn" to={`/title/${i.id}`}>Open in your library</Link>)}
-              {t.library_items.length === 0 && (t.kind === 'movie' || t.kind === 'series') && <RequestBox metadataId={t.id} kind={t.kind} />}
+              {t.library_items.length === 0 && (t.kind === 'movie' || t.kind === 'series') && <RequestActions metadataId={t.id} title={t.title} />}
               {t.aliases.length > 0 && <p className="sr-hint">Also known as {t.aliases.map((a) => a.text).join(', ')}.</p>}
             </div>
           </div>

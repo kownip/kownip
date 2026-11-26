@@ -53,7 +53,7 @@ export function settingsPatch(base: Draft, draft: Draft): SeriesSettingsPatch & 
 const trimSlashes = (p: string) => p.trim().replace(/^\/+|\/+$/g, '')
 
 /** A labelled control. The Select names itself, so its label is only for the eye. */
-function Row({ label, hint, error, children }: { label: string; hint?: string; error?: string; children: ReactNode }) {
+export function Row({ label, hint, error, children }: { label: string; hint?: string; error?: string; children: ReactNode }) {
   return (
     <div className="tdf-field">
       <span className="tdf-label" aria-hidden="true">{label}</span>

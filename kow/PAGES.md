@@ -648,6 +648,14 @@ change. The admin portal keeps its own frame.
   Edit sends only the changed fields; tags are chips with suggestions from `GET /admin/tags` and moss's rule
   (`titleAdmin.ts`, `tagProblem`); a new path asks to move the files first. Delete stays off until the name is typed.
   Mark failed, file delete and the path move ask first (`ConfirmDialog`).
+- **Request card and Request dialog** (`search/RequestCard.tsx`, `search/RequestDialog.tsx`, in `TitleDialog`): on the
+  Search page a film or series that no library holds opens a quick info card (poster, facts, genres, overview, and
+  its state: in your library with Open, requested with the status, or not requested with Quick request and
+  Request…). Quick request sends only `metadata_id`. Request… replaces the card with the Request dialog: Server
+  (disabled, kow knows one server), Library and, for a series, the seasons with their episode counts; with
+  `request_advanced` also profile, client, the series options or minimum availability, tags (`TagField` with the
+  tags from `GET /requests/options`), folder name and Search now. The body has only what differs from the defaults.
+  The Discover page has the same two actions (`RequestActions`).
 - **Library tab**: the libraries as a grouped list (the servers first when there are several). A library page has a
   three-column poster grid and one Sort and filter chip that opens a bottom sheet.
 - **Bottom sheets**: `Drawer variant="bottom"`, which always opens to just under the top safe area (every bottom sheet is as tall as the title sheet). A grab bar, then a header

@@ -1,7 +1,8 @@
+import type { components } from '@kow/shared'
 import type { Job, Library, LibraryCounts } from '../api/client'
 
-export type ScanResult = Extract<NonNullable<Job['result']>, { added: number }>
-export type MetadataResult = Extract<NonNullable<Job['result']>, { matched: number }>
+export type ScanResult = components['schemas']['ScanResult']
+export type MetadataResult = components['schemas']['MetadataResult']
 export type StatusKind = 'running' | 'new' | 'failed' | 'healthy' | 'ok'
 
 /** One row of the live libraries table: the library, its state and the jobs that decide them. */
@@ -17,7 +18,8 @@ export const KIND_LABEL: Record<Library['kind'], string> = { movies: 'Movies', s
 
 /** Narrow a job result by its shape; the drawer reads counts from the matching variant. */
 export const isScanResult = (r: Job['result']): r is ScanResult => !!r && 'added' in r
-export const isMetadataResult = (r: Job['result']): r is MetadataResult => !!r && 'matched' in r
+// An RSS sync result also has `matched`, but not `skipped`.
+export const isMetadataResult = (r: Job['result']): r is MetadataResult => !!r && 'matched' in r && 'skipped' in r
 
 /** Scan intervals offered in the forms; 0 is manual only. */
 export const INTERVAL_OPTIONS: [number, string][] = [

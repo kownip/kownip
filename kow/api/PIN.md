@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `e5cde78519b917a1c18554259716caf87a014fac` (`feat(acquisition): tags on titles, indexers and download clients`)
+- moss commit: `825969375d60dff8c93f04c8a2464a26cb72cb4f` (`feat(requests): request options and granular requests`)
 - Copied: 2026-11-26, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

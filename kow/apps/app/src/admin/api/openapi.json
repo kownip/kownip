@@ -2892,7 +2892,7 @@
       "post": {
         "operationId": "createRequest",
         "summary": "Ask for a film or episodes",
-        "description": "Asks for a film (`metadata_id` of a film) or for episodes of one season\nof a series (`metadata_id` of a series, `season`, and `episodes`; no\n`episodes` asks for the whole season). An administrator's request is\napproved at once and searched before this answers (`state` is then\n`grabbed` or `wanted` with a `reason`); another user's waits as\n`pending` unless the setting \"Requests need approval\" is off.\n`profile_id` defaults to the library's default profile, else the first\nquality profile by name. A bad body or unknown title, library or profile is\n`invalid_request` (`error.details.field` names it).\n\nAn approved request monitors what it asks for in its library: the\nfilm, or the series, the season and the asked episodes (the whole\nseason when none is named). Rows already in the library are\nmonitored at approval. Rows that come later are monitored when they\narrive, while the request is `wanted`, `grabbed` or `available`:\nwhen the scan or refresh links the film or series to its title, and\nwhen it adds an episode of the asked season. Such a new episode is\nmonitored when the request asks for the whole season or lists it.\nAn unlisted one that aired before the series was added (the first\nguide fill) stays off; an unlisted one that is undated or airs on\nor after that day takes its season's flag, so an administrator's\nseason setting wins for new airings.\n",
+        "description": "Asks for a film (`metadata_id` of a film) or for a series\n(`metadata_id` of a series): episodes of one season (`season`, and\n`episodes`; no `episodes` asks for the whole season), several\nseasons (`seasons`), or, with neither, every season the guide knows\nbut the specials (season 0). A request of several seasons makes one\nrecord per season: the answer is the first (lowest season) and\n`also_created` holds the others. A body with only `metadata_id`\ntakes every default (kow's Quick request); `getRequestOptions` lists\nthe choices and the defaults.\n\n`library_id` defaults to the first library of the title's kind, by\nname, that the caller may see; a user who is not an administrator\nmay request only into a library they may see. `profile_id` defaults\nto the library's default profile, else the first quality profile by\nname.\n\nThe advanced fields (`profile_id`, `client_id`, `tags`, `folder`,\n`search`, `monitor`, `monitor_new_seasons`, `series_type`,\n`minimum_availability`) need the `request_advanced` permission\n(administrators have it): without it a body that sets one is 403\n`missing_permission` (`error.details.permission` is\n`request_advanced`, `error.details.field` the field). `library_id`,\n`season`, `seasons` and `episodes` are open to every user. A series\nfield on a film, or `minimum_availability` on a series, is\n`invalid_request`.\n\n`folder` is checked when the request is made: one path segment (no\n`/` or `\\`, not `.` or `..`, no control characters, at most 255\nbytes) else `invalid_request`; a name the library already holds\nwith other files (a file, a link, or a folder with entries that is\nnot the title's own) is 409 `folder_taken` (`error.details.path`).\n`client_id` must name an enabled client that the tag rule lets the\ntitle use (the request's `tags` with the title's), else\n`invalid_request` on `client_id`; the grab then uses that client.\n\nAn administrator's request is approved at once and, unless `search`\nis false, searched before this answers (`state` is then `grabbed` or\n`wanted` with a `reason`); another user's waits as `pending` unless\nthe setting \"Requests need approval\" is off. With `search: false`\nnothing is searched at creation or approval; the periodic search\ntakes the request up once its retry interval has passed. A bad body\nor unknown title, library or profile is `invalid_request`\n(`error.details.field` names it).\n\n`tags`, `series_type`, `monitor_new_seasons` and\n`minimum_availability` are written to the title once, when the\nrequest first monitors it (at approval, or when the scan links the\ntitle). The tags are added to the title's tags; the others replace\nits settings. `folder` names the title folder at import.\n\n`monitor` (series; default `all`) picks the episodes to monitor\nwith the rule of the series preset of the same name (`first` is\n`first_season`, `latest` is `last_season`): `all` every episode,\n`future` the undated ones and those that air after today,\n`missing` those without a file, `existing` those with one, `first`\nseason 1 only, `latest` the highest season only, `none` nothing\n(not even the series). The rule applies inside the seasons asked\nfor: `seasons` (or `season` and `episodes`) limit what is\nrequested, and `monitor` picks inside that. So `seasons: [2, 3]`\nwith `monitor: latest` monitors only season 3 when the show has no\nlater one, and nothing when it has. A `first` or `latest` rule that\ntakes none of the asked seasons monitors nothing, not even the\nseries, as `none` does. Monitoring only turns flags on; it never\nturns off what an administrator set.\n\nAn approved request monitors what it asks for in its library: the\nfilm, or the series, the season and the asked episodes (the whole\nseason when none is named). Rows already in the library are\nmonitored at approval. Rows that come later are monitored when they\narrive, while the request is `wanted`, `grabbed` or `available`:\nwhen the scan or refresh links the film or series to its title, and\nwhen it adds an episode of the asked season. Such a new episode is\nmonitored when the request asks for the whole season or lists it,\nand the request's `monitor` rule takes it.\nAn unlisted one that aired before the series was added (the first\nguide fill) stays off; an unlisted one that is undated or airs on\nor after that day takes its season's flag, so an administrator's\nseason setting wins for new airings.\n",
         "tags": [
           "user"
         ],
@@ -2920,7 +2920,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TitleRequest"
+                  "$ref": "#/components/schemas/TitleRequestCreated"
                 }
               }
             }
@@ -2930,6 +2930,26 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "An advanced field without the `request_advanced` permission (`missing_permission`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The `folder` is taken (`folder_taken`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       },
@@ -2979,6 +2999,52 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/v1/requests/options": {
+      "get": {
+        "operationId": "getRequestOptions",
+        "summary": "What a request may pick",
+        "description": "What the caller may pick when requesting the film or series\n`metadata_id`, and the defaults a request with only `metadata_id`\ntakes. Every caller sees `libraries` (those of the title's kind\nthey may see, by name; the first is the default) and, for a series,\n`seasons` (from the stored guide, fetched from the provider when\nnone is stored). `profiles`, `clients` and `tags` are filled only\nfor a caller with the `request_advanced` permission (`advanced` is\ntrue); otherwise they are empty. `clients` lists the enabled\nclients the tag rule lets the title use, by priority; `default`\nmarks each protocol's automatic pick. `defaults.client_id` is null:\nwithout a pin moss picks the client at grab time. An unknown title\nis `invalid_request` on `metadata_id`.\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "metadata_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The choices and defaults.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestOptions"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
@@ -11147,6 +11213,13 @@
                   "email": {
                     "type": "string",
                     "description": "Optional email address; trimmed, lowercased, at most 254 bytes. Starts unverified. Answers 409 `email_taken` when another user has it."
+                  },
+                  "permissions": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Permission"
+                    },
+                    "description": "The permissions to give. An unknown name is 400 `invalid_request`."
                   }
                 }
               }
@@ -11692,6 +11765,13 @@
                     "type": "string",
                     "format": "password",
                     "description": "Resets the password."
+                  },
+                  "permissions": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Permission"
+                    },
+                    "description": "Replaces the user's permissions. An unknown name is 400 `invalid_request`."
                   }
                 }
               }
@@ -15696,7 +15776,7 @@
       },
       "ErrorCode": {
         "type": "string",
-        "description": "Every `error.code` the server sends, with the status it comes with.\nGenerated from `src/platform/api/codes.rs`.\n\n- `empty_patch` (400): The patch sets no field.\n- `invalid_access` (400): A replace request left out a required list.\n- `invalid_after` (400): The `after` value is not a non-negative integer.\n- `invalid_client` (400): A field of the client info is too long.\n- `invalid_client_name` (400): The client name is too long.\n- `invalid_client_field` (400): A client field is invalid; the message names it.\n- `invalid_collection_id` (400): The collection filter is too long.\n- `invalid_cursor` (400): The pagination cursor is malformed.\n- `invalid_download_client` (400): The download client settings are invalid.\n- `invalid_email` (400): The email address is not valid.\n- `invalid_format` (400): The custom format is invalid.\n- `invalid_genre` (400): The genre filter is too long.\n- `invalid_grab` (400): The release to grab is invalid.\n- `invalid_id` (400): The id in the body does not match the path.\n- `invalid_indexer` (400): The indexer settings are invalid.\n- `invalid_items` (400): The import holds too few or too many folders.\n- `invalid_json` (400): The JSON body is malformed or has unknown fields.\n- `invalid_kind` (400): The kind is not one of the allowed values.\n- `invalid_last_event_id` (400): Last-Event-ID is not a non-negative integer.\n- `invalid_level` (400): The log level is not one of the allowed values.\n- `invalid_library_id` (400): The library filter is invalid.\n- `invalid_limit` (400): The page size is out of range.\n- `invalid_min_items` (400): min_items is out of range.\n- `invalid_name` (400): The name is empty or too long.\n- `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.\n- `invalid_note` (400): The note is too long.\n- `invalid_passkey_name` (400): The passkey name must be 1 to 64 characters.\n- `invalid_password` (400): The new password does not meet the rules.\n- `invalid_path` (400): The path is missing or invalid.\n- `invalid_path_mapping` (400): The remote path mapping is invalid.\n- `invalid_position` (400): The position is out of range.\n- `invalid_preference` (400): The preference value is invalid.\n- `invalid_preferences` (400): The preferences document is invalid.\n- `invalid_priority` (400): The priority is not one of the allowed values.\n- `invalid_profile` (400): The quality profile is invalid.\n- `invalid_quality` (400): The quality definition is invalid.\n- `invalid_query` (400): The search query is invalid.\n- `invalid_query_string` (400): The query string is malformed.\n- `invalid_release_name` (400): The release name is empty or too long.\n- `invalid_report` (400): The report names neither a request nor a job.\n- `invalid_request` (400): The request for a title is invalid; `details.field` names the field.\n- `invalid_role` (400): The role is invalid.\n- `invalid_root_path` (400): The library root path is invalid.\n- `invalid_scan_interval` (400): The scan interval is out of range.\n- `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.\n- `invalid_schedule` (400): The schedule is not a valid interval or cron pattern.\n- `invalid_season` (400): The season is not a number.\n- `invalid_setting` (400): The settings request is invalid.\n- `invalid_size_limits` (400): The size limits are invalid.\n- `invalid_sort` (400): The sort order is not one of the allowed values.\n- `invalid_state` (400): The state filter is not one of the allowed values.\n- `invalid_step` (400): The step is not one of the allowed values.\n- `invalid_subtitle` (400): The subtitle track is invalid.\n- `invalid_tag` (400): The tag filter is too long.\n- `invalid_time` (400): A time is not an RFC 3339 time, or a needed time window is missing.\n- `invalid_title` (400): The title is too long.\n- `invalid_ttl` (400): ttl_minutes must be 1 to 10080.\n- `invalid_user` (400): A user field is invalid.\n- `invalid_username` (400): The username does not meet the rules.\n- `invalid_value` (400): A setting value is invalid.\n- `invalid_window` (400): The time window is not a positive duration.\n- `invalid_year` (400): The year is not a four-digit year.\n- `not_a_directory` (400): The path is not a directory.\n- `passkey_rejected` (400): The authenticator response was not accepted.\n- `too_many_shortcuts` (400): The user keeps the most shortcuts allowed.\n- `unknown_format` (400): A score names a custom format that does not exist.\n- `unsafe_root` (400): Files are not deleted from the top of a disk.\n- `invalid_credentials` (401): The username or password is wrong.\n- `invalid_login_code` (401): The login code is invalid, used or expired.\n- `unauthenticated` (401): No valid session was sent.\n- `files_not_writable` (403): The server cannot write to the library folder.\n- `forbidden` (403): The operation needs an administrator.\n- `forbidden_origin` (403): The page origin may not open a Lounge Room socket.\n- `loopback_only` (403): The operation is open only from a loopback address.\n- `online_search_disabled` (403): Online search is turned off for users.\n- `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.\n- `permission_denied` (403): The server may not read the path.\n- `file_not_found` (404): The file does not belong to the item.\n- `no_preference` (404): Nothing is stored for the preference.\n- `no_progress` (404): No progress is stored for the item.\n- `not_found` (404): The resource does not exist; `details` names it.\n- `path_not_found` (404): The directory does not exist.\n- `unknown_preference` (404): No preference has that name.\n- `already_running` (409): The same job is already running.\n- `already_set_up` (409): An administrator already exists.\n- `client_is_public` (409): A public client has no secrets.\n- `download_client_name_taken` (409): Another download client has that name.\n- `email_taken` (409): Another user has this email address.\n- `format_name_taken` (409): Another custom format has that name.\n- `grab_closed` (409): The download is over; only an open download can be removed.\n- `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.\n- `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.\n- `indexer_name_taken` (409): Another indexer has that name.\n- `job_inactive` (409): The task's job was canceled or failed.\n- `last_admin` (409): The change would leave no enabled administrator.\n- `last_sign_in_method` (409): The change would leave the account with no way to sign in.\n- `folder_taken` (409): The target folder already holds files that are not the title's.\n- `library_busy` (409): A scan, metadata refresh or title move holds the library.\n- `library_exists` (409): Another library uses this root path.\n- `no_download_client` (409): No enabled download client takes the release's protocol, or none the title's tags allow.\n- `no_profile` (409): No quality profile exists to judge releases.\n- `no_playable_file` (409): The item has no file to play.\n- `not_failed` (409): The task is not failed.\n- `not_in_library` (409): No library holds the title.\n- `not_paused` (409): The job is not paused.\n- `not_probed` (409): The file has not been probed.\n- `not_running` (409): The job is no longer active.\n- `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.\n- `passkey_exists` (409): The passkey is already registered.\n- `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.\n- `path_mapping_taken` (409): Another mapping has that host and remote folder.\n- `profile_name_taken` (409): Another profile has that name.\n- `request_state` (409): The request is not in a state that allows this.\n- `role_name_taken` (409): Another role has that name.\n- `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.\n- `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.\n- `too_many_secrets` (409): The client keeps the most secrets allowed.\n- `username_taken` (409): Another user has that username.\n- `user_in_room` (409): The user is already in a Lounge Room.\n- `body_too_large` (413): The request body is too large.\n- `bad_name` (422): The Lounge Room name is invalid.\n- `cannot_play` (422): No playback plan fits the file and client.\n- `no_file` (422): The item has no playable file for a Lounge Room.\n- `probe_failed` (422): The file could not be probed.\n- `issues_full` (429): The issue list is full until an admin resolves or deletes issues.\n- `rate_limited` (429): Too many requests; wait for Retry-After.\n- `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.\n- `files_not_deleted` (500): Some files could not be deleted from disk; the title is kept and `details.failed` lists them.\n- `internal` (500): An internal error; the cause is in the server log.\n- `not_implemented` (501): The feature is not configured on this server.\n- `download_client_error` (502): The download client failed or could not be reached.\n- `indexer_error` (502): The indexer failed or could not be reached.\n- `provider_error` (502): No metadata provider answered.\n- `no_providers` (503): No metadata provider is configured.\n- `preparing` (503): The file is being prepared for its first play; retry after Retry-After.\n- `transcode_busy` (503): Transcoding is at capacity.\n- `unhealthy` (503): The database is unreachable.\n",
+        "description": "Every `error.code` the server sends, with the status it comes with.\nGenerated from `src/platform/api/codes.rs`.\n\n- `empty_patch` (400): The patch sets no field.\n- `invalid_access` (400): A replace request left out a required list.\n- `invalid_after` (400): The `after` value is not a non-negative integer.\n- `invalid_client` (400): A field of the client info is too long.\n- `invalid_client_name` (400): The client name is too long.\n- `invalid_client_field` (400): A client field is invalid; the message names it.\n- `invalid_collection_id` (400): The collection filter is too long.\n- `invalid_cursor` (400): The pagination cursor is malformed.\n- `invalid_download_client` (400): The download client settings are invalid.\n- `invalid_email` (400): The email address is not valid.\n- `invalid_format` (400): The custom format is invalid.\n- `invalid_genre` (400): The genre filter is too long.\n- `invalid_grab` (400): The release to grab is invalid.\n- `invalid_id` (400): The id in the body does not match the path.\n- `invalid_indexer` (400): The indexer settings are invalid.\n- `invalid_items` (400): The import holds too few or too many folders.\n- `invalid_json` (400): The JSON body is malformed or has unknown fields.\n- `invalid_kind` (400): The kind is not one of the allowed values.\n- `invalid_last_event_id` (400): Last-Event-ID is not a non-negative integer.\n- `invalid_level` (400): The log level is not one of the allowed values.\n- `invalid_library_id` (400): The library filter is invalid.\n- `invalid_limit` (400): The page size is out of range.\n- `invalid_min_items` (400): min_items is out of range.\n- `invalid_name` (400): The name is empty or too long.\n- `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.\n- `invalid_note` (400): The note is too long.\n- `invalid_passkey_name` (400): The passkey name must be 1 to 64 characters.\n- `invalid_password` (400): The new password does not meet the rules.\n- `invalid_path` (400): The path is missing or invalid.\n- `invalid_path_mapping` (400): The remote path mapping is invalid.\n- `invalid_position` (400): The position is out of range.\n- `invalid_preference` (400): The preference value is invalid.\n- `invalid_preferences` (400): The preferences document is invalid.\n- `invalid_priority` (400): The priority is not one of the allowed values.\n- `invalid_profile` (400): The quality profile is invalid.\n- `invalid_quality` (400): The quality definition is invalid.\n- `invalid_query` (400): The search query is invalid.\n- `invalid_query_string` (400): The query string is malformed.\n- `invalid_release_name` (400): The release name is empty or too long.\n- `invalid_report` (400): The report names neither a request nor a job.\n- `invalid_request` (400): The request for a title is invalid; `details.field` names the field.\n- `invalid_role` (400): The role is invalid.\n- `invalid_root_path` (400): The library root path is invalid.\n- `invalid_scan_interval` (400): The scan interval is out of range.\n- `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.\n- `invalid_schedule` (400): The schedule is not a valid interval or cron pattern.\n- `invalid_season` (400): The season is not a number.\n- `invalid_setting` (400): The settings request is invalid.\n- `invalid_size_limits` (400): The size limits are invalid.\n- `invalid_sort` (400): The sort order is not one of the allowed values.\n- `invalid_state` (400): The state filter is not one of the allowed values.\n- `invalid_step` (400): The step is not one of the allowed values.\n- `invalid_subtitle` (400): The subtitle track is invalid.\n- `invalid_tag` (400): The tag filter is too long.\n- `invalid_time` (400): A time is not an RFC 3339 time, or a needed time window is missing.\n- `invalid_title` (400): The title is too long.\n- `invalid_ttl` (400): ttl_minutes must be 1 to 10080.\n- `invalid_user` (400): A user field is invalid.\n- `invalid_username` (400): The username does not meet the rules.\n- `invalid_value` (400): A setting value is invalid.\n- `invalid_window` (400): The time window is not a positive duration.\n- `invalid_year` (400): The year is not a four-digit year.\n- `not_a_directory` (400): The path is not a directory.\n- `passkey_rejected` (400): The authenticator response was not accepted.\n- `too_many_shortcuts` (400): The user keeps the most shortcuts allowed.\n- `unknown_format` (400): A score names a custom format that does not exist.\n- `unsafe_root` (400): Files are not deleted from the top of a disk.\n- `invalid_credentials` (401): The username or password is wrong.\n- `invalid_login_code` (401): The login code is invalid, used or expired.\n- `unauthenticated` (401): No valid session was sent.\n- `files_not_writable` (403): The server cannot write to the library folder.\n- `forbidden` (403): The operation needs an administrator.\n- `forbidden_origin` (403): The page origin may not open a Lounge Room socket.\n- `loopback_only` (403): The operation is open only from a loopback address.\n- `missing_permission` (403): The user lacks a permission the request needs; `details.permission` names it.\n- `online_search_disabled` (403): Online search is turned off for users.\n- `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.\n- `permission_denied` (403): The server may not read the path.\n- `file_not_found` (404): The file does not belong to the item.\n- `no_preference` (404): Nothing is stored for the preference.\n- `no_progress` (404): No progress is stored for the item.\n- `not_found` (404): The resource does not exist; `details` names it.\n- `path_not_found` (404): The directory does not exist.\n- `unknown_preference` (404): No preference has that name.\n- `already_running` (409): The same job is already running.\n- `already_set_up` (409): An administrator already exists.\n- `client_is_public` (409): A public client has no secrets.\n- `download_client_name_taken` (409): Another download client has that name.\n- `email_taken` (409): Another user has this email address.\n- `format_name_taken` (409): Another custom format has that name.\n- `grab_closed` (409): The download is over; only an open download can be removed.\n- `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.\n- `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.\n- `indexer_name_taken` (409): Another indexer has that name.\n- `job_inactive` (409): The task's job was canceled or failed.\n- `last_admin` (409): The change would leave no enabled administrator.\n- `last_sign_in_method` (409): The change would leave the account with no way to sign in.\n- `folder_taken` (409): The target folder already holds files that are not the title's.\n- `library_busy` (409): A scan, metadata refresh or title move holds the library.\n- `library_exists` (409): Another library uses this root path.\n- `no_download_client` (409): No enabled download client takes the release's protocol, or none the title's tags allow.\n- `no_profile` (409): No quality profile exists to judge releases.\n- `no_playable_file` (409): The item has no file to play.\n- `not_failed` (409): The task is not failed.\n- `not_in_library` (409): No library holds the title.\n- `not_paused` (409): The job is not paused.\n- `not_probed` (409): The file has not been probed.\n- `not_running` (409): The job is no longer active.\n- `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.\n- `passkey_exists` (409): The passkey is already registered.\n- `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.\n- `path_mapping_taken` (409): Another mapping has that host and remote folder.\n- `profile_name_taken` (409): Another profile has that name.\n- `request_state` (409): The request is not in a state that allows this.\n- `role_name_taken` (409): Another role has that name.\n- `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.\n- `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.\n- `too_many_secrets` (409): The client keeps the most secrets allowed.\n- `username_taken` (409): Another user has that username.\n- `user_in_room` (409): The user is already in a Lounge Room.\n- `body_too_large` (413): The request body is too large.\n- `bad_name` (422): The Lounge Room name is invalid.\n- `cannot_play` (422): No playback plan fits the file and client.\n- `no_file` (422): The item has no playable file for a Lounge Room.\n- `probe_failed` (422): The file could not be probed.\n- `issues_full` (429): The issue list is full until an admin resolves or deletes issues.\n- `rate_limited` (429): Too many requests; wait for Retry-After.\n- `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.\n- `files_not_deleted` (500): Some files could not be deleted from disk; the title is kept and `details.failed` lists them.\n- `internal` (500): An internal error; the cause is in the server log.\n- `not_implemented` (501): The feature is not configured on this server.\n- `download_client_error` (502): The download client failed or could not be reached.\n- `indexer_error` (502): The indexer failed or could not be reached.\n- `provider_error` (502): No metadata provider answered.\n- `no_providers` (503): No metadata provider is configured.\n- `preparing` (503): The file is being prepared for its first play; retry after Retry-After.\n- `transcode_busy` (503): Transcoding is at capacity.\n- `unhealthy` (503): The database is unreachable.\n",
         "enum": [
           "empty_patch",
           "invalid_access",
@@ -15772,6 +15852,7 @@
           "forbidden",
           "forbidden_origin",
           "loopback_only",
+          "missing_permission",
           "online_search_disabled",
           "password_signin_off",
           "permission_denied",
@@ -15862,7 +15943,7 @@
       },
       "AdminUser": {
         "type": "object",
-        "description": "A user as an administrator sees it. Never carries credentials.\n`last_seen_at` is the newest `last_seen_at` of the user's sessions\n(revoked ones included), null if the user never signed in. `role_ids`\nand `library_ids` are the direct grants: a role's libraries reach the\nuser through the role, not here. A user with no role and no grant sees\nno library (default deny).\n",
+        "description": "A user as an administrator sees it. Never carries credentials.\n`last_seen_at` is the newest `last_seen_at` of the user's sessions\n(revoked ones included), null if the user never signed in. `role_ids`\nand `library_ids` are the direct grants: a role's libraries reach the\nuser through the role, not here. A user with no role and no grant sees\nno library (default deny). `permissions` is what the user holds:\nevery one for an administrator.\n",
         "required": [
           "id",
           "username",
@@ -15875,7 +15956,8 @@
           "email_verified",
           "last_seen_at",
           "role_ids",
-          "library_ids"
+          "library_ids",
+          "permissions"
         ],
         "properties": {
           "id": {
@@ -15929,6 +16011,12 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Permission"
             }
           }
         }
@@ -17068,16 +17156,21 @@
           },
           "kind": {
             "type": "string",
-            "description": "`scan`, `metadata` and `reindex` (search index rebuild).\n`progress` and `result` follow the kind.\n",
+            "description": "`scan`, `metadata` and `reindex` (search index rebuild);\n`title-search` and `title-move` (one title); `wanted-missing`,\n`wanted-cutoff` and `rss-sync` (the timed Wanted searches).\n`progress` and `result` follow the kind.\n",
             "enum": [
               "scan",
               "metadata",
-              "reindex"
+              "reindex",
+              "title-search",
+              "title-move",
+              "wanted-missing",
+              "wanted-cutoff",
+              "rss-sync"
             ]
           },
           "key": {
             "type": "string",
-            "description": "What the job runs on: the library id for `scan` and `metadata`\n(`changes:<provider>` for the timed metadata refresh), `search` for\n`reindex`.\n"
+            "description": "What the job runs on: the library id for `scan` and `metadata`\n(`changes:<provider>` for the timed metadata refresh), `search` for\n`reindex`, `series:<id>` or `movie:<id>` for `title-search` and\n`title-move`, and the kind itself for `wanted-missing`,\n`wanted-cutoff` and `rss-sync`.\n"
           },
           "state": {
             "type": "string",
@@ -17137,11 +17230,17 @@
               },
               {
                 "$ref": "#/components/schemas/TitleMoveJobResult"
+              },
+              {
+                "$ref": "#/components/schemas/WantedJobResult"
+              },
+              {
+                "$ref": "#/components/schemas/RssSyncJobResult"
               }
             ]
           },
           "result": {
-            "description": "Kept even when the job failed. A `title-search` job's result is a\n`TitleSearchJobResult`; a `title-move` job's is a\n`TitleMoveJobResult`.\n",
+            "description": "Kept even when the job failed. A `title-search` job's result is a\n`TitleSearchJobResult`; a `title-move` job's is a\n`TitleMoveJobResult`; a `wanted-missing` or `wanted-cutoff` job's\nis a `WantedJobResult`; an `rss-sync` job's is an\n`RssSyncJobResult`.\n",
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ScanResult"
@@ -17157,6 +17256,12 @@
               },
               {
                 "$ref": "#/components/schemas/TitleMoveJobResult"
+              },
+              {
+                "$ref": "#/components/schemas/WantedJobResult"
+              },
+              {
+                "$ref": "#/components/schemas/RssSyncJobResult"
               }
             ]
           },
@@ -20648,7 +20753,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Timer id, or the library id for a scan."
+            "description": "Timer id (for example `wanted.missing`, `wanted.cutoff`, `wanted.rss`), or the library id for a scan."
           },
           "label": {
             "type": "string"
@@ -20967,6 +21072,11 @@
             "type": "boolean",
             "default": true
           },
+          "rss": {
+            "type": "boolean",
+            "default": true,
+            "description": "The RSS sync reads this indexer's recent feed every 15 minutes."
+          },
           "minimum_seeders": {
             "type": "integer",
             "minimum": 0,
@@ -21038,6 +21148,7 @@
           "priority",
           "enable_automatic_search",
           "enable_interactive_search",
+          "rss",
           "minimum_seeders",
           "limit_period",
           "search_pages",
@@ -21095,6 +21206,10 @@
           },
           "enable_interactive_search": {
             "type": "boolean"
+          },
+          "rss": {
+            "type": "boolean",
+            "description": "The RSS sync reads this indexer."
           },
           "minimum_seeders": {
             "type": "integer"
@@ -21924,6 +22039,239 @@
           }
         }
       },
+      "WantedGrab": {
+        "type": "object",
+        "description": "One grab of a Wanted job or the RSS sync.",
+        "required": [
+          "title_kind",
+          "title_id",
+          "title",
+          "kind",
+          "grab_id",
+          "release_title"
+        ],
+        "properties": {
+          "title_kind": {
+            "type": "string",
+            "enum": [
+              "movie",
+              "series"
+            ]
+          },
+          "title_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "description": "The title's name."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "movie",
+              "episode",
+              "season"
+            ],
+            "description": "`season` is a season pack."
+          },
+          "season": {
+            "type": "integer",
+            "description": "Absent for a film."
+          },
+          "episode_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The episodes it is for; absent for a film."
+          },
+          "grab_id": {
+            "type": "string"
+          },
+          "release_title": {
+            "type": "string"
+          }
+        }
+      },
+      "WantedJobResult": {
+        "type": "object",
+        "description": "The `result` (and `progress`) of a `wanted-missing` (every 6 hours)\nor `wanted-cutoff` (every 24 hours) job. The jobs search monitored\nitems of monitored titles: an episode only when its season and\nseries are monitored too, a film only once its minimum availability\nis reached. `wanted-missing` takes items with no file;\n`wanted-cutoff` takes items below the profile's cutoff, for profiles\nthat allow upgrades, and grabs only upgrades. Items searched in the\nlast 24 hours, and items an open grab is for, are skipped. A season\nwith 3 or more wanted episodes is searched as a pack first. Counts\nare of items (films or episodes).\n",
+        "required": [
+          "titles",
+          "wanted",
+          "searched",
+          "grabbed",
+          "nothing_found",
+          "failed",
+          "skipped_recent",
+          "skipped_in_flight",
+          "titles_failed",
+          "grabs"
+        ],
+        "properties": {
+          "titles": {
+            "type": "integer",
+            "description": "Monitored titles looked at."
+          },
+          "wanted": {
+            "type": "integer",
+            "description": "Items to search",
+            "once the skips are taken out.": null
+          },
+          "searched": {
+            "type": "integer",
+            "description": "Items searched so far."
+          },
+          "grabbed": {
+            "type": "integer",
+            "description": "Items a grab covers; each episode of a grabbed pack counts."
+          },
+          "nothing_found": {
+            "type": "integer",
+            "description": "Items with nothing accepted or no results."
+          },
+          "failed": {
+            "type": "integer",
+            "description": "Items whose accepted releases all failed to grab."
+          },
+          "skipped_recent": {
+            "type": "integer",
+            "description": "Items searched less than 24 hours ago."
+          },
+          "skipped_in_flight": {
+            "type": "integer",
+            "description": "Items an open grab is for."
+          },
+          "titles_failed": {
+            "type": "integer",
+            "description": "Titles that could not be searched; each is a job warning."
+          },
+          "grabs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WantedGrab"
+            }
+          }
+        }
+      },
+      "RssSyncJobResult": {
+        "type": "object",
+        "description": "The `result` (and `progress`) of an `rss-sync` job (every 15\nminutes). It reads the recent feed of each indexer with `rss` on\n(honouring back-off and limits), skips items published no later than\nthe newest one read before, matches the rest to monitored titles,\nand grabs the best release for each wanted item.\n",
+        "required": [
+          "indexers",
+          "items",
+          "new_items",
+          "skipped_read",
+          "unmatched",
+          "not_wanted",
+          "matched",
+          "searched",
+          "grabbed",
+          "nothing_accepted",
+          "failed",
+          "skipped_in_flight",
+          "grabs"
+        ],
+        "properties": {
+          "indexers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "indexer_id",
+                "name",
+                "outcome",
+                "items",
+                "new_items"
+              ],
+              "properties": {
+                "indexer_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "type": "string",
+                  "enum": [
+                    "read",
+                    "skipped",
+                    "failed"
+                  ],
+                  "description": "`skipped`: back-off or a limit."
+                },
+                "items": {
+                  "type": "integer",
+                  "description": "Items it listed."
+                },
+                "new_items": {
+                  "type": "integer",
+                  "description": "Items newer than the newest one read before."
+                },
+                "message": {
+                  "type": "string",
+                  "description": "Why it was skipped or failed."
+                }
+              }
+            }
+          },
+          "items": {
+            "type": "integer",
+            "description": "Items listed",
+            "over every indexer.": null
+          },
+          "new_items": {
+            "type": "integer"
+          },
+          "skipped_read": {
+            "type": "integer",
+            "description": "Items read by an earlier sync."
+          },
+          "unmatched": {
+            "type": "integer",
+            "description": "New items that name no monitored title",
+            "or name one ambiguously.": null
+          },
+          "not_wanted": {
+            "type": "integer",
+            "description": "New items for a monitored title but no wanted item (or not for this indexer's tags)."
+          },
+          "matched": {
+            "type": "integer",
+            "description": "New items for a wanted item."
+          },
+          "searched": {
+            "type": "integer",
+            "description": "Wanted items (a film",
+            "an episode or a season) judged.": null
+          },
+          "grabbed": {
+            "type": "integer",
+            "description": "Of those",
+            "items a release was grabbed for.": null
+          },
+          "nothing_accepted": {
+            "type": "integer",
+            "description": "Of those",
+            "items no release was accepted for.": null
+          },
+          "failed": {
+            "type": "integer",
+            "description": "Of those",
+            "items whose accepted releases all failed to grab.": null
+          },
+          "skipped_in_flight": {
+            "type": "integer",
+            "description": "Wanted items an open grab is for."
+          },
+          "grabs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WantedGrab"
+            }
+          }
+        }
+      },
       "TitleMoveJobResult": {
         "type": "object",
         "description": "The `result` (and `progress`) of a `title-move` job. Once done,\n`moved + unchanged + failed` plus the `not_moved` entries is `total`.\n",
@@ -22729,10 +23077,10 @@
       "TitleRequestInput": {
         "type": "object",
         "required": [
-          "metadata_id",
-          "library_id"
+          "metadata_id"
         ],
         "additionalProperties": false,
+        "description": "Only `metadata_id` is required; the rest default (see\n`getRequestOptions`). The fields from `profile_id` on, except\n`seasons`, need the `request_advanced` permission.\n",
         "properties": {
           "metadata_id": {
             "type": "string",
@@ -22740,15 +23088,11 @@
           },
           "library_id": {
             "type": "string",
-            "description": "The library the files go into."
-          },
-          "profile_id": {
-            "type": "string",
-            "description": "Default the first quality profile by name."
+            "description": "The library the files go into. Default: the first of the title's kind, by name, that the caller may see."
           },
           "season": {
             "type": "integer",
-            "description": "Required for a series."
+            "description": "Series: one season. Not with `seasons`."
           },
           "episodes": {
             "type": "array",
@@ -22756,9 +23100,407 @@
             "items": {
               "type": "integer"
             },
-            "description": "Episode numbers in the season; empty asks for the whole season."
+            "description": "Episode numbers in `season`; empty asks for the whole season."
+          },
+          "seasons": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Series: several whole seasons, one request record each. Not with `season`. With neither, every known season but 0."
+          },
+          "profile_id": {
+            "type": "string",
+            "description": "Default: the library's default profile, else the first quality profile by name."
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Pins the download client. It must be enabled and allowed by the tag rule. Default: picked at grab time by the tag rule and priority."
+          },
+          "tags": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "description": "Tags added to the title (a to z, 0 to 9 and -; lowercased). They count for the tag rule of this request's grab."
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "The title folder name under the library: one path segment. Default: the library's naming scheme."
+          },
+          "search": {
+            "type": "boolean",
+            "default": true,
+            "description": "Search when the request is made or approved."
+          },
+          "monitor": {
+            "type": "string",
+            "enum": [
+              "all",
+              "future",
+              "missing",
+              "existing",
+              "first",
+              "latest",
+              "none"
+            ],
+            "default": "all",
+            "description": "Series: which episodes of the asked seasons to monitor (see `createRequest`)."
+          },
+          "monitor_new_seasons": {
+            "type": "string",
+            "enum": [
+              "all",
+              "none"
+            ],
+            "description": "Series: the title's `monitor_new_seasons`."
+          },
+          "series_type": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "daily",
+              "anime"
+            ],
+            "description": "Series: the title's `series_type`."
+          },
+          "minimum_availability": {
+            "type": "string",
+            "enum": [
+              "announced",
+              "in_cinemas",
+              "released"
+            ],
+            "description": "Film: the title's `minimum_availability`."
           }
         }
+      },
+      "TitleRequestOptions": {
+        "type": "object",
+        "description": "The options a request was made with. Absent fields took the default.",
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "folder": {
+            "type": "string"
+          },
+          "monitor": {
+            "type": "string",
+            "enum": [
+              "all",
+              "future",
+              "missing",
+              "existing",
+              "first",
+              "latest",
+              "none"
+            ]
+          },
+          "monitor_new_seasons": {
+            "type": "string",
+            "enum": [
+              "all",
+              "none"
+            ]
+          },
+          "series_type": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "daily",
+              "anime"
+            ]
+          },
+          "minimum_availability": {
+            "type": "string",
+            "enum": [
+              "announced",
+              "in_cinemas",
+              "released"
+            ]
+          },
+          "search": {
+            "type": "boolean"
+          },
+          "applied": {
+            "type": "boolean",
+            "description": "The title settings were written to the title."
+          }
+        }
+      },
+      "TitleRequestCreated": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TitleRequest"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "also_created": {
+                "type": "array",
+                "description": "The records for the other seasons when the request named several; absent for one.",
+                "items": {
+                  "$ref": "#/components/schemas/TitleRequest"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "RequestOptions": {
+        "type": "object",
+        "required": [
+          "metadata_id",
+          "kind",
+          "advanced",
+          "libraries",
+          "profiles",
+          "clients",
+          "tags",
+          "seasons",
+          "defaults"
+        ],
+        "properties": {
+          "metadata_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "movie",
+              "series"
+            ]
+          },
+          "advanced": {
+            "type": "boolean",
+            "description": "The caller has `request_advanced`."
+          },
+          "libraries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "profile_id",
+                "default"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "profile_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The profile a request into this library takes by default."
+                },
+                "default": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "profiles": {
+            "type": "array",
+            "description": "Empty without `request_advanced`.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "default"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "default": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "clients": {
+            "type": "array",
+            "description": "Empty without `request_advanced`.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "protocol",
+                "default"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "protocol": {
+                  "type": "string",
+                  "enum": [
+                    "torrent",
+                    "usenet"
+                  ]
+                },
+                "default": {
+                  "type": "boolean",
+                  "description": "The client moss picks for this protocol without a pin."
+                }
+              }
+            }
+          },
+          "tags": {
+            "type": "array",
+            "description": "Tags in use on titles, indexers and clients. Empty without `request_advanced`.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "seasons": {
+            "type": "array",
+            "description": "Series only; empty for a film.",
+            "items": {
+              "type": "object",
+              "required": [
+                "number",
+                "name",
+                "episode_count",
+                "air_date"
+              ],
+              "properties": {
+                "number": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "episode_count": {
+                  "type": "integer"
+                },
+                "air_date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date"
+                }
+              }
+            }
+          },
+          "defaults": {
+            "type": "object",
+            "required": [
+              "library_id",
+              "profile_id",
+              "client_id",
+              "tags",
+              "folder",
+              "search",
+              "monitor",
+              "monitor_new_seasons",
+              "series_type",
+              "minimum_availability",
+              "seasons"
+            ],
+            "properties": {
+              "library_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "profile_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "client_id": {
+                "type": "null",
+                "description": "Always null; the client is picked at grab time."
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "folder": {
+                "type": "null",
+                "description": "Always null; the library's naming scheme names the folder."
+              },
+              "search": {
+                "type": "boolean"
+              },
+              "monitor": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Series only."
+              },
+              "monitor_new_seasons": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Series only."
+              },
+              "series_type": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Series only."
+              },
+              "minimum_availability": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Film only."
+              },
+              "seasons": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "description": "Series only; every known season but 0."
+              }
+            }
+          }
+        }
+      },
+      "Permission": {
+        "type": "string",
+        "enum": [
+          "request_advanced"
+        ],
+        "description": "`request_advanced`: pick the advanced request fields (profile,\nclient, tags, folder, search, monitor and the title settings).\nAdministrators have every permission.\n"
       },
       "TitleRequest": {
         "type": "object",
@@ -22780,7 +23522,8 @@
           "approved_by",
           "searched_at",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "options"
         ],
         "properties": {
           "id": {
@@ -22865,6 +23608,9 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "options": {
+            "$ref": "#/components/schemas/TitleRequestOptions"
           }
         }
       },
