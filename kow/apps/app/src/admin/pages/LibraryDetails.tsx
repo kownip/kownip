@@ -1,7 +1,7 @@
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, useState } from 'react'
 import type { Job, LibraryCounts } from '../api/client'
 import { isActiveState, useUpdateLibrary } from '../api/hooks'
-import { LibraryIcon, PencilIcon, RefreshIcon, ScanIcon, Switch } from '@kow/shared'
+import { ChevronIcon, Drawer, LibraryIcon, PencilIcon, RefreshIcon, ScanIcon, Switch, Chips, tabPanelId } from '@kow/shared'
 import { Dash, StatusPill } from './LibraryStatus'
 import { KIND_LABEL, formatBytes, isScanResult, scheduleOf, when, type LibraryRow } from './librariesModel'
 import { ScheduleInput } from '../components/ScheduleInput'
@@ -23,8 +23,6 @@ export interface LibraryDetailsProps {
   onScan: (id: string) => void
   onRefreshMetadata: (id: string) => void
   onEdit: (id: string) => void
-  /** The phone's bottom sheet: action tiles first, then the counts and two grouped lists. */
-  sheet?: boolean
 }
 
 function statusNotes(row: LibraryRow, counts: LibraryCounts | undefined, jobs: Job[]) {
@@ -45,7 +43,8 @@ function statusNotes(row: LibraryRow, counts: LibraryCounts | undefined, jobs: J
   return notes
 }
 
-export function LibraryDetails({ row, counts, jobs, now, onOpen, onScan, onRefreshMetadata, onEdit, sheet = false }: LibraryDetailsProps) {
+/** What both layouts show: the counts, the status notes, the schedule and the metadata switch. */
+function useDetailParts({ row, counts, jobs }: Pick<LibraryDetailsProps, 'row' | 'counts' | 'jobs'>) {
   const { lib } = row
   const update = useUpdateLibrary()
   const notes = statusNotes(row, counts, jobs)
@@ -91,54 +90,12 @@ export function LibraryDetails({ row, counts, jobs, now, onOpen, onScan, onRefre
       onChange={(checked) => update.mutate({ id: lib.id, patch: { auto_metadata: checked } })}
     />
   )
-  if (sheet) {
-    const tile = (label: string, hint: string, icon: ReactNode, onClick: () => void, primary = false) => (
-      <button type="button" className={`btn lib-tile${primary ? ' primary' : ''}`} onClick={onClick}>
-        {icon}
-        <span><b>{label}</b><small>{hint}</small></span>
-      </button>
-    )
-    const chips = lib.kind === 'movies'
-      ? [check('unmatched', counts?.unmatched), check('not probed', counts?.unprobed)]
-      : [check('files', counts?.files), check('on disk', counts?.size_bytes, size), check('unmatched', counts?.unmatched), check('not probed', counts?.unprobed)]
-    return (
-      <div className="lib-details lib-sheet-body" role="group" aria-label={`${lib.name} details`}>
-        <p className="lib-sheet-id">{KIND_LABEL[lib.kind]}<StatusPill kind={row.kind} job={row.running} /></p>
-        <div className="lib-tiles">
-          {tile('Scan library', lib.last_scan_at ? `Last: ${when(lib.last_scan_at, now)}` : 'Never scanned', <ScanIcon />, () => onScan(lib.id), true)}
-          {tile('Refresh metadata', 'Match titles again', <RefreshIcon />, () => onRefreshMetadata(lib.id))}
-          {tile('Open library', 'Browse titles', <LibraryIcon />, () => onOpen(lib.id))}
-          {tile('Edit library', 'Name and folder', <PencilIcon />, () => onEdit(lib.id))}
-        </div>
-        <section className="lib-section" aria-labelledby={`${lib.id}-catalogue`}>
-          <h3 id={`${lib.id}-catalogue`} className="sr">In this library</h3>
-          <dl className="lib-metrics">{metrics.slice(0, 3)}</dl>
-          <p className="lib-checks">{chips}</p>
-        </section>
-        {notes.length > 0 && (
-          <ul className="lib-status-notes" aria-label="Library status">
-            {notes.map((note, index) => <li key={index}>{note}</li>)}
-          </ul>
-        )}
-        <section className="lib-section" aria-labelledby={`${lib.id}-schedule`}>
-          <h3 id={`${lib.id}-schedule`} className="lib-cap">Schedule</h3>
-          <ul className="lib-group" data-material="well">
-            <li>{schedule}</li>
-            <li>{metadataSwitch}</li>
-          </ul>
-        </section>
-        <section className="lib-section" aria-labelledby={`${lib.id}-details`}>
-          <h3 id={`${lib.id}-details`} className="lib-cap">Library</h3>
-          <dl className="lib-group" data-material="well">
-            <div><dt>Last scan</dt><dd>{lib.last_scan_at ? when(lib.last_scan_at, now) : 'Never'}</dd></div>
-            <div><dt>Added</dt><dd>{when(lib.created_at, now)}</dd></div>
-            <div><dt>Storage</dt><dd>{lib.storage_type}</dd></div>
-            <div className="stack"><dt>Folder</dt><dd className="mono">{breakable(lib.root_path)}</dd></div>
-          </dl>
-        </section>
-      </div>
-    )
-  }
+  return { notes, metric, check, size, metrics, schedule, metadataSwitch }
+}
+
+export function LibraryDetails({ row, counts, jobs, now, onOpen, onScan, onRefreshMetadata, onEdit }: LibraryDetailsProps) {
+  const { lib } = row
+  const { notes, check, metrics, schedule, metadataSwitch } = useDetailParts({ row, counts, jobs })
   return (
     <div className="lib-details" role="group" aria-label={`${lib.name} details`}>
       <section className="lib-section" aria-labelledby={`${lib.id}-catalogue`}>
@@ -177,5 +134,86 @@ export function LibraryDetails({ row, counts, jobs, now, onOpen, onScan, onRefre
         </div>
       </div>
     </div>
+  )
+}
+
+const SHEET_TABS = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'schedule', label: 'Schedule' },
+  { id: 'details', label: 'Details' },
+] as const
+type SheetTab = (typeof SHEET_TABS)[number]['id']
+
+/** The phone's bottom sheet: the kind and status, then Overview, Schedule and Details chips. Scan and Refresh are
+    pinned at the bottom; Edit sits in the header and Open closes the Overview. */
+export function LibrarySheet({ onClose, ...props }: LibraryDetailsProps & { onClose: () => void }) {
+  const { row, counts, jobs, now, onOpen, onScan, onRefreshMetadata, onEdit } = props
+  const { lib } = row
+  const { notes, check, metrics, size, schedule, metadataSwitch } = useDetailParts({ row, counts, jobs })
+  const [tab, setTab] = useState<SheetTab>('overview')
+  const panel = (id: SheetTab) => `${lib.id}-${id}`
+  const chips = lib.kind === 'movies'
+    ? [check('unmatched', counts?.unmatched), check('not probed', counts?.unprobed)]
+    : [check('files', counts?.files), check('on disk', counts?.size_bytes, size), check('unmatched', counts?.unmatched), check('not probed', counts?.unprobed)]
+  const lastScan = lib.last_scan_at ? when(lib.last_scan_at, now) : 'Never'
+  return (
+    <Drawer
+      variant="bottom"
+      title={lib.name}
+      onClose={onClose}
+      className="library-sheet"
+      actions={<button type="button" className="icon-btn" aria-label="Edit library" onClick={() => onEdit(lib.id)}><PencilIcon /></button>}
+      footer={
+        <div className="lib-sheet-bar">
+          <button type="button" className="btn primary" onClick={() => onScan(lib.id)}><ScanIcon />Scan library</button>
+          <button type="button" className="btn" onClick={() => onRefreshMetadata(lib.id)}><RefreshIcon />Refresh metadata</button>
+        </div>
+      }
+    >
+      <div className="lib-details lib-sheet-body" role="group" aria-label={`${lib.name} details`}>
+        <p className="lib-sheet-id">{KIND_LABEL[lib.kind]}<StatusPill kind={row.kind} job={row.running} /></p>
+        <div className="lib-sheet-tabs">
+          <Chips label={`${lib.name} details`} tabs={SHEET_TABS.map((t) => ({ id: panel(t.id), label: t.label }))}
+            value={panel(tab)} onChange={(id) => setTab(id.slice(lib.id.length + 1) as SheetTab)} />
+        </div>
+        <div role="tabpanel" id={tabPanelId(panel(tab))} aria-labelledby={`tab-${panel(tab)}`} className="lib-sheet-panel" key={tab}>
+          {tab === 'overview' && <>
+            <section className="lib-section" aria-label="In this library">
+              <dl className="lib-metrics">{metrics.slice(0, 3)}</dl>
+              <p className="lib-checks">{chips}</p>
+            </section>
+            {notes.length > 0 && (
+              <ul className="lib-status-notes" aria-label="Library status">
+                {notes.map((note, index) => <li key={index}>{note}</li>)}
+              </ul>
+            )}
+            <ul className="lib-group" data-material="well">
+              <li>
+                <button type="button" className="lib-row-btn" onClick={() => onOpen(lib.id)}>
+                  <LibraryIcon /><span><b>Open library</b><small>Browse titles</small></span><ChevronIcon className="lib-row-chev" />
+                </button>
+              </li>
+            </ul>
+          </>}
+          {tab === 'schedule' && <>
+            <ul className="lib-group" data-material="well">
+              <li>{schedule}</li>
+              <li>{metadataSwitch}</li>
+            </ul>
+            <dl className="lib-group" data-material="well">
+              <div><dt>Last scan</dt><dd>{lastScan}</dd></div>
+            </dl>
+          </>}
+          {tab === 'details' && (
+            <dl className="lib-group" data-material="well">
+              <div><dt>Storage</dt><dd>{lib.storage_type}</dd></div>
+              <div><dt>Added</dt><dd>{when(lib.created_at, now)}</dd></div>
+              <div><dt>Last scan</dt><dd>{lastScan}</dd></div>
+              <div className="stack"><dt>Folder</dt><dd className="mono">{breakable(lib.root_path)}</dd></div>
+            </dl>
+          )}
+        </div>
+      </div>
+    </Drawer>
   )
 }
