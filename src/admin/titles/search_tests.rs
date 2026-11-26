@@ -235,10 +235,21 @@ async fn call(
     uri: &str,
     admin: Option<bool>,
 ) -> (StatusCode, Value) {
+    call_with(app, method, uri, admin, "").await
+}
+
+async fn call_with(
+    app: &axum::Router,
+    method: Method,
+    uri: &str,
+    admin: Option<bool>,
+    body: &str,
+) -> (StatusCode, Value) {
     let mut request = Request::builder()
         .method(method)
         .uri(uri)
-        .body(Body::empty())
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
         .unwrap();
     if let Some(is_admin) = admin {
         with_user(
@@ -703,6 +714,58 @@ async fn the_release_search_routes_answer_the_release_search_result() {
     assert_eq!(last.q("t"), "movie");
     assert_eq!(last.q("imdbid"), "0133093");
     assert_eq!(env.grabs_sent(), 0, "a release search grabs nothing");
+}
+
+#[tokio::test]
+async fn a_release_search_refresh_asks_the_indexer_again() {
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES).await;
+    let movie = env.movie(&films).await;
+    let mut settings = env.acq.get_indexer("i1").await.unwrap().row.settings;
+    settings.cache_minutes = 30;
+    env.acq
+        .update_indexer("i1", &settings, None, Timestamp::now())
+        .await
+        .unwrap();
+    env.list(&["The.Movie.2021.720p.WEB-DL.H.264-GRP"]);
+    let uri = format!("/api/v1/admin/movies/{}/release-search", movie.id);
+    let (status, body) = call(&env.app, Method::POST, &uri, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(env.searches().len(), 1);
+
+    // No body (and an empty object): the cached answer is used.
+    let (status, body) = call(&env.app, Method::POST, &uri, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["indexers_cached"].as_array().unwrap().len(),
+        1,
+        "{body}"
+    );
+    let (status, body) = call_with(&env.app, Method::POST, &uri, ADMIN, "{}").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(env.searches().len(), 1, "inside the cache window");
+
+    // refresh: true asks every indexer again.
+    let (status, body) =
+        call_with(&env.app, Method::POST, &uri, ADMIN, r#"{"refresh":true}"#).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["indexers_asked"], 1, "{body}");
+    assert_eq!(env.searches().len(), 2);
+
+    // The episode route takes the same body.
+    let shows = env.library(KIND_SHOWS).await;
+    let (_, eps) = env.series(&shows, &[(1, 2)]).await;
+    let uri = format!("/api/v1/admin/episodes/{}/release-search", eps["1.2"].id);
+    call(&env.app, Method::POST, &uri, ADMIN).await;
+    let before = env.searches().len();
+    call_with(&env.app, Method::POST, &uri, ADMIN, r#"{"refresh":true}"#).await;
+    assert_eq!(env.searches().len(), before + 1);
+
+    // An unknown field or a wrong type is refused.
+    for bad in [r#"{"refresh":true,"x":1}"#, r#"{"refresh":"yes"}"#] {
+        let (status, body) = call_with(&env.app, Method::POST, &uri, ADMIN, bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
+    }
 }
 
 // --- the job ---------------------------------------------------------------

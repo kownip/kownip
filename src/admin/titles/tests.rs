@@ -1340,7 +1340,7 @@ async fn deleting_a_title_deletes_its_history() {
             .await
             .unwrap();
     }
-    env.catalog.delete_series(&series.id).await.unwrap();
+    env.catalog.delete_series(&series.id, &[]).await.unwrap();
     let rows = env
         .db
         .query("SELECT id FROM title_history ORDER BY id")

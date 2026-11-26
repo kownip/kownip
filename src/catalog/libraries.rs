@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::folderimport;
+use super::title_remove::{remove_title, RemoveError, RemoveOptions, TitleKind};
 
 use super::*;
 
@@ -437,45 +438,94 @@ impl Handler {
 
     /// DELETE `/api/v1/admin/series/{id}`.
     pub async fn delete_series(&self, request: Request) -> R<Response> {
-        self.delete_title(request, "series").await
+        self.delete_title(request, TitleKind::Series).await
     }
 
     /// DELETE `/api/v1/admin/movies/{id}`.
     pub async fn delete_movie(&self, request: Request) -> R<Response> {
-        self.delete_title(request, "movie").await
+        self.delete_title(request, TitleKind::Movie).await
     }
 
-    /// Deletes one title that has no live file; the files on disk stay.
-    async fn delete_title(&self, request: Request, kind: &'static str) -> R<Response> {
+    /// Deletes one title. `?delete_files=true` deletes its files from disk
+    /// too; with the files kept, `?exclude` (default true) keeps its folder
+    /// out of later scans. The rules are in [`super::title_remove`].
+    async fn delete_title(&self, request: Request, kind: TitleKind) -> R<Response> {
         let id = crate::http::path_value(request.extensions(), "id")
             .unwrap_or_default()
             .to_string();
-        let result = if kind == "series" {
-            self.store.delete_series(&id).await
-        } else {
-            self.store.delete_movie(&id).await
+        let query = api::Query::parse(request.uri().query().unwrap_or(""))?;
+        let options = RemoveOptions {
+            delete_files: bool_param(&query, "delete_files", false)?,
+            exclude: bool_param(&query, "exclude", true)?,
         };
-        let deleted = match result {
-            Ok(deleted) => deleted,
-            Err(Error::NotFound) => {
-                return Err(api::not_found(kind, &id, format!("{kind} not found")).into())
+        let name = kind.name();
+        let removed = match remove_title(&self.store, kind, &id, options).await {
+            Ok(removed) => removed,
+            Err(RemoveError::NotFound) => {
+                return Err(api::not_found(name, &id, format!("{name} not found")).into())
             }
-            Err(Error::HasFiles) => {
-                return Err(api::conflict(
-                    api::ErrorCode::TitleHasFiles,
-                    format!("the {kind} still has a file; delete or remove the files first"),
+            Err(RemoveError::NotWritable) => return Err(api::error(
+                api::ErrorCode::FilesNotWritable,
+                "the server cannot write to the library's folder, so it cannot delete its files",
+            )
+            .into()),
+            Err(RemoveError::Partial { gone, failed }) => {
+                self.files_gone(&gone).await;
+                let failed: Vec<Value> = failed
+                    .iter()
+                    .map(|f| serde_json::json!({ "path": f.path, "reason": f.reason }))
+                    .collect();
+                return Err(api::error(
+                    api::ErrorCode::FilesNotDeleted,
+                    format!(
+                        "{} of the {name}'s paths could not be deleted; the {name} is kept",
+                        failed.len()
+                    ),
                 )
-                .into())
+                .with_details(serde_json::json!({ "failed": failed, "removed_file_ids": gone }))
+                .into());
             }
-            Err(e) => return Err(Failure::internal(e)),
+            Err(RemoveError::Store(e)) => return Err(Failure::internal(e)),
         };
-        if let Some(lounges) = &self.lounges {
-            lounges.files_gone_soon(deleted.file_ids);
-        }
-        remove_images(&self.data_dir, &deleted.image_paths);
+        self.files_gone(&removed.deleted.file_ids).await;
+        remove_images(&self.data_dir, &removed.deleted.image_paths);
         let mut response = Response::new(Body::empty());
         *response.status_mut() = StatusCode::NO_CONTENT;
         Ok(response)
+    }
+
+    /// Tells the Lounge Rooms and vod that the files `ids` are gone.
+    async fn files_gone(&self, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        if let Some(lounges) = &self.lounges {
+            lounges.files_gone_soon(ids.to_vec());
+        }
+        if let Some(invalidator) = &self.invalidator {
+            for id in ids {
+                invalidator.invalidate(id).await;
+            }
+        }
+    }
+}
+
+/// The boolean query parameter `name`: `true` or `false`, `default` when it is
+/// absent or empty.
+fn bool_param(query: &api::Query, name: &'static str, default: bool) -> R<bool> {
+    match query.get(name) {
+        None | Some("") => Ok(default),
+        Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        Some(_) => Err(
+            api::Invalid::new(name, api::Expected::OneOf, api::Got::Unknown)
+                .allowed(["true", "false"])
+                .error(
+                    api::ErrorCode::InvalidQueryString,
+                    format!("{name} must be true or false"),
+                )
+                .into(),
+        ),
     }
 }
 

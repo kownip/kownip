@@ -71,6 +71,18 @@ pub struct Found {
     pub refusals: Vec<Refusal>,
     /// The place among the accepted releases, 1 first; `None` when refused.
     pub rank: Option<usize>,
+    /// The custom formats the decision matched (`decision.matched`), by
+    /// name, each with its score under the profile.
+    pub custom_formats: Vec<MatchedFormat>,
+}
+
+/// One custom format a release matches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchedFormat {
+    /// The format's name.
+    pub name: String,
+    /// Its score under the search's profile; 0 when the profile gives none.
+    pub score: i32,
 }
 
 impl Found {
@@ -428,6 +440,17 @@ impl Searcher {
                         }
                     }
                 }
+                let custom_formats = decision
+                    .matched
+                    .iter()
+                    .filter_map(|id| {
+                        let format = formats.iter().find(|f| &f.id == id)?;
+                        Some(MatchedFormat {
+                            name: format.format.name.clone(),
+                            score: stored.profile.format_score(&[id.as_str()]),
+                        })
+                    })
+                    .collect();
                 outcome.found.push(Found {
                     indexer_id: answer.indexer.row.id.clone(),
                     indexer_name: settings.name.clone(),
@@ -437,6 +460,7 @@ impl Searcher {
                     decision,
                     refusals,
                     rank: None,
+                    custom_formats,
                 });
             }
         }

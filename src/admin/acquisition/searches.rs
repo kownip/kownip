@@ -77,6 +77,14 @@ struct ReleaseBody<'a> {
     accepted: bool,
     rank: Option<usize>,
     rejections: Vec<RefusalBody<'a>>,
+    languages: &'a [&'static str],
+    custom_formats: Vec<FormatBody<'a>>,
+}
+
+#[derive(Serialize)]
+struct FormatBody<'a> {
+    name: &'a str,
+    score: i32,
 }
 
 #[derive(Serialize)]
@@ -138,6 +146,15 @@ fn release_body(f: &Found) -> ReleaseBody<'_> {
             .map(|r| RefusalBody {
                 code: r.code,
                 text: &r.text,
+            })
+            .collect(),
+        languages: &f.release.parsed.languages,
+        custom_formats: f
+            .custom_formats
+            .iter()
+            .map(|c| FormatBody {
+                name: &c.name,
+                score: c.score,
             })
             .collect(),
     }

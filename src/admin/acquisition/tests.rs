@@ -1554,3 +1554,77 @@ async fn usenet_client_connections() {
     assert_eq!(status, StatusCode::CREATED, "{created}");
     assert_eq!(created["connections"], Value::Null);
 }
+
+#[tokio::test]
+async fn a_found_release_lists_its_languages_and_custom_formats() {
+    let fake = FakeHttp::start(|seen: &Seen| match seen.q("t") {
+        "caps" => ok(CAPS),
+        _ => ok(r#"<rss><channel>
+            <item><title>The.Movie.2021.FRENCH.1080p.WEB-DL.H.264-GRP</title><guid>g1</guid>
+              <link>https://feed.example/get/1</link>
+              <enclosure url="https://feed.example/get/1" length="4294967296"/></item>
+            </channel></rss>"#),
+    })
+    .await;
+    let (app, db) = app().await;
+    let quality = crate::admin::quality::store::Store::new(db.db().clone());
+    let format = |name: &str, pattern: &str| -> crate::release::CustomFormat {
+        serde_json::from_value(json!({
+            "name": name,
+            "conditions": [{"type": "title", "pattern": pattern}],
+        }))
+        .unwrap()
+    };
+    for (id, name, pattern) in [
+        ("f1", "Web", "web-dl"),
+        ("f2", "French", "french"),
+        ("f3", "Remux", "remux"),
+    ] {
+        quality
+            .create_format(id, &format(name, pattern), Timestamp::now())
+            .await
+            .unwrap();
+    }
+    let profile: crate::release::Profile = serde_json::from_value(json!({
+        "name": "HD",
+        "items": [{"qualities": ["webdl-1080p"], "allowed": true}],
+        "cutoff": 0,
+        "upgrade_allowed": false,
+        "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
+        "scores": [{"format": "f1", "score": 25}, {"format": "f3", "score": 100}],
+    }))
+    .unwrap();
+    quality
+        .create_profile("p1", &profile, Timestamp::now())
+        .await
+        .unwrap();
+    call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexers",
+        Some(indexer("Feed", &fake.url())),
+        ADMIN,
+    )
+    .await;
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/release-searches",
+        Some(json!({"kind": "movie", "title": "The Movie", "year": 2021, "profile_id": "p1"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let release = &body["releases"][0];
+    assert_eq!(release["languages"], json!(["French"]), "{release}");
+    let mut formats = release["custom_formats"].as_array().unwrap().clone();
+    formats.sort_by_key(|f| f["name"].as_str().unwrap().to_string());
+    assert_eq!(
+        formats,
+        vec![
+            json!({"name": "French", "score": 0}),
+            json!({"name": "Web", "score": 25}),
+        ]
+    );
+    assert_eq!(release["score"], 25);
+}

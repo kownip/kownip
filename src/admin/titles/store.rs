@@ -3,6 +3,7 @@
 
 use thiserror::Error;
 
+pub use crate::catalog::title_remove::title_folder;
 use crate::catalog::{OWNER_EPISODE, OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES};
 use crate::platform::db::{self, Db};
 
@@ -728,43 +729,4 @@ impl Store {
         }
         Ok(found)
     }
-}
-
-/// The folder that holds every one of `rel_paths` (files relative to the
-/// library root): their longest common parent. For a series a trailing season
-/// folder (`Season 1`, `Specials`, `S01`) is dropped, so a series whose files
-/// are all in one season still names its own folder. `None` for no files.
-pub fn title_folder(rel_paths: &[String], series: bool) -> Option<String> {
-    let mut common: Option<Vec<&str>> = None;
-    for path in rel_paths {
-        let mut parts: Vec<&str> = path.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
-        parts.pop(); // the file name
-        common = Some(match common {
-            None => parts,
-            Some(have) => have
-                .iter()
-                .zip(parts.iter())
-                .take_while(|(a, b)| a == b)
-                .map(|(a, _)| *a)
-                .collect(),
-        });
-    }
-    let mut common = common?;
-    if series && common.last().is_some_and(|last| is_season_folder(last)) {
-        common.pop();
-    }
-    Some(common.join("/"))
-}
-
-fn is_season_folder(name: &str) -> bool {
-    let lower = name.trim().to_lowercase();
-    if lower == "specials" {
-        return true;
-    }
-    let rest = lower
-        .strip_prefix("season")
-        .or_else(|| lower.strip_prefix("series"))
-        .or_else(|| lower.strip_prefix('s'))
-        .map(|r| r.trim_start_matches([' ', '_', '.', '-']));
-    rest.is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_digit()))
 }

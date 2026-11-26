@@ -13,6 +13,7 @@ pub mod metadata_store;
 pub mod monitoring;
 pub mod signin_art;
 mod title_delete;
+pub mod title_remove;
 pub mod titles_store;
 
 mod store;
@@ -28,7 +29,7 @@ use crate::timestamp::Timestamp;
 
 pub use guide_rows::GuideEpisodeRow;
 pub use store::*;
-pub use title_delete::DeletedTitle;
+pub use title_delete::{DeletedTitle, TitleFile, TitleFiles};
 
 /// Requests a full-size still in the background.
 pub trait StillFetcher: Send + Sync {
@@ -44,9 +45,6 @@ pub enum Error {
     /// A cursor that does not decode, or names another sort.
     #[error("catalog: bad cursor")]
     BadCursor,
-    /// The title still has a live file.
-    #[error("catalog: title has files")]
-    HasFiles,
     /// The database failed.
     #[error(transparent)]
     Db(#[from] db::Error),
