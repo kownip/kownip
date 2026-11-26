@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
-import { BookmarkIcon, ConfirmDialog, FileVideoIcon, GridIcon, HistoryIcon, SearchIcon, TrashIcon, WrenchIcon, isKeyboardInput, useAuth } from '@kow/shared'
+import { BookmarkIcon, ConfirmDialog, FileVideoIcon, GridIcon, HistoryIcon, SearchIcon, TrashIcon, WrenchIcon, isKeyboardInput, useAuth, type MenuEntry } from '@kow/shared'
 import './TitleActions.css'
 
 export type TitleAction = 'files' | 'history' | 'monitoring' | 'edit' | 'delete'
@@ -35,18 +35,62 @@ interface TitleActionsProps {
   onSearchMonitored?: () => void
 }
 
+const useIsAdmin = () => {
+  const { state } = useAuth()
+  return state.status === 'signedIn' && state.user.is_admin
+}
+
+/** What a chosen action does: Search asks first, an action with no handler opens a placeholder dialog. `dialogs` must be
+    rendered outside any element whose events should not see the dialog's (React events from a portal bubble up). */
+function useTitleActionChoice({ kind, onAction, onSearchMonitored }: Pick<TitleActionsProps, 'kind' | 'onAction' | 'onSearchMonitored'>) {
+  const [stub, setStub] = useState<string>()
+  const [askSearch, setAskSearch] = useState(false)
+  const choose = (entry: Entry) => {
+    if (entry.id === 'search') setAskSearch(true)
+    else if (onAction) onAction(entry.id)
+    else setStub(entry.label)
+  }
+  const dialogs = (
+    <>
+      {stub && (
+        <ConfirmDialog layer="page" title={stub} confirmLabel="OK" hideConfirm cancelLabel="Close" onConfirm={() => setStub(undefined)} onCancel={() => setStub(undefined)}>
+          Coming soon.
+        </ConfirmDialog>
+      )}
+      {askSearch && (
+        <ConfirmDialog layer="page" title={kind === 'series' ? 'Search Monitored' : 'Search Movie'} confirmLabel="Search"
+          onConfirm={() => { setAskSearch(false); onSearchMonitored?.() }} onCancel={() => setAskSearch(false)}>
+          {kind === 'series' ? 'Search for all the episodes that are monitored?' : 'Search for this movie?'}
+        </ConfirmDialog>
+      )}
+    </>
+  )
+  return { choose, dialogs }
+}
+
+/** The same actions as the nine-dot button, as entries for the phone's More menu: after a divider, with a divider between
+    groups. For an administrator only: anyone else gets no entries. Render `dialogs` beside the menu. */
+export function useTitleActionEntries(props: Pick<TitleActionsProps, 'kind' | 'onAction' | 'onSearchMonitored'>): { entries: MenuEntry[]; dialogs: ReactNode } {
+  const admin = useIsAdmin()
+  const { choose, dialogs } = useTitleActionChoice(props)
+  if (!admin) return { entries: [], dialogs: null }
+  const entries = titleActionGroups(props.kind).flatMap((group): MenuEntry[] => [
+    'separator',
+    ...group.map((entry) => ({ label: entry.label, icon: entry.icon, onSelect: () => choose(entry) })),
+  ])
+  return { entries, dialogs }
+}
+
 /** The nine-dot button of a title page, for an administrator only. It unfolds a row of labelled actions to its left. */
 export function TitleActions(props: TitleActionsProps) {
-  const { state } = useAuth()
-  if (state.status !== 'signedIn' || !state.user.is_admin) return null
+  if (!useIsAdmin()) return null
   return <TitleActionsMenu {...props} />
 }
 
 function TitleActionsMenu({ kind, mode, onAction, onSearchMonitored }: TitleActionsProps) {
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
-  const [stub, setStub] = useState<string>()
-  const [askSearch, setAskSearch] = useState(false)
+  const { choose: run, dialogs } = useTitleActionChoice({ kind, onAction, onSearchMonitored })
   const wrap = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const items = useRef<Array<HTMLButtonElement | null>>([])
@@ -109,9 +153,7 @@ function TitleActionsMenu({ kind, mode, onAction, onSearchMonitored }: TitleActi
 
   const choose = (entry: Entry) => {
     fold(true)
-    if (entry.id === 'search') setAskSearch(true)
-    else if (onAction) onAction(entry.id)
-    else setStub(entry.label)
+    run(entry)
   }
 
   // Left and Right move through the actions and then to the nine-dot button, which is last, as on the screen.
@@ -186,17 +228,7 @@ function TitleActionsMenu({ kind, mode, onAction, onSearchMonitored }: TitleActi
       </button>
     </div>
     {/* Outside the wrapper: React events from a portal bubble up the component tree, and the dialog must not unfold the row. */}
-    {stub && (
-      <ConfirmDialog layer="page" title={stub} confirmLabel="OK" hideConfirm cancelLabel="Close" onConfirm={() => setStub(undefined)} onCancel={() => setStub(undefined)}>
-        Coming soon.
-      </ConfirmDialog>
-    )}
-    {askSearch && (
-      <ConfirmDialog layer="page" title={kind === 'series' ? 'Search Monitored' : 'Search Movie'} confirmLabel="Search"
-        onConfirm={() => { setAskSearch(false); onSearchMonitored?.() }} onCancel={() => setAskSearch(false)}>
-        {kind === 'series' ? 'Search for all the episodes that are monitored?' : 'Search for this movie?'}
-      </ConfirmDialog>
-    )}
+    {dialogs}
     </>
   )
 }

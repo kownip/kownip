@@ -281,6 +281,31 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .td-ep .td-more-in { transition: none; } }
 
+/* Monitoring, for an administrator: a small bookmark toggle on each season tab and episode row (Monitoring.tsx).
+   The filled bookmark is the on state, so the glass shows only on hover and focus. A row whose series, season or
+   episode is not monitored is dimmed; its toggle is not. */
+.td-mon { display: grid; flex: none; place-items: center; width: 32px; height: 32px; padding: 0; color: var(--muted); }
+.td-mon svg { width: 18px; height: 18px; }
+.td-mon[aria-pressed='true'] { color: var(--accent); }
+.td-mon[aria-pressed='true'] svg { fill: currentColor; }
+.td-mon[aria-pressed='true']:not(:hover):not(:focus-visible) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-color: transparent; box-shadow: none; }
+.td-mon:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.td-mon-slot { width: 32px; }
+.td-chip-mon { display: inline-flex; flex: none; align-items: center; gap: 2px; }
+.td-scroll[data-monitor] .td-ep { grid-template-columns: 28px 168px minmax(0, 1fr) auto 32px 40px; }
+.td-scroll[data-monitor] .td-ep.is-sel { grid-template-columns: 28px 260px minmax(0, 1fr) auto 32px 40px; }
+.td-ep.is-sel > .td-mon { margin-top: 6px; }
+.td-ep.is-unmonitored > :not(.td-mon) { opacity: 0.5; }
+.td-scroll[data-monitor] .td-pep { display: flex; align-items: center; gap: 4px; }
+.td-scroll[data-monitor] .td-pep-btn { flex: 1 1 auto; width: auto; min-width: 0; }
+.td-pep.is-unmonitored .td-pep-btn { opacity: 0.5; }
+@media (max-width: 820px) {
+  .td-scroll[data-monitor] .td-ep, .td-scroll[data-monitor] .td-ep.is-sel { grid-template-columns: 136px minmax(0, 1fr) 32px 40px; }
+  .td-scroll[data-monitor] .td-ep.is-sel .td-pick { grid-column: 2 / 3; }
+  .td-scroll[data-monitor] .td-ep > .td-mon, .td-scroll[data-monitor] .td-ep > .td-mon-slot { grid-column: 3; grid-row: 1; }
+  .td-scroll[data-monitor] .td-ep.is-sel > .menu-wrap { grid-column: 4; }
+}
+
 /* The episode details (EpisodeDetails, a modal Drawer in the middle of the window). */
 .td-details-panel { --modal-w: 1040px; }
 .td-step svg { width: 18px; height: 18px; }

@@ -86,7 +86,7 @@ type SectionKey = 'connection' | 'downloads' | 'cleanup'
 /** The section of each field moss can refuse, so a refusal opens it. Name, kind and engine are always in view. */
 const SECTION_OF: Record<string, SectionKey> = {
   host: 'connection', port: 'connection', url_base: 'connection', username: 'connection', secret: 'connection',
-  watch_folder: 'connection', completed_folder: 'connection',
+  watch_folder: 'connection', completed_folder: 'connection', connections: 'connection',
   category: 'downloads', priority: 'downloads', seed_ratio: 'downloads', seed_minutes: 'downloads',
 }
 
@@ -131,6 +131,7 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
   const [done, setDone] = useState(client?.completed_folder ?? '')
   const [ratio, setRatio] = useState(client?.seed_ratio != null ? String(client.seed_ratio) : '')
   const [minutes, setMinutes] = useState(client?.seed_minutes != null ? String(client.seed_minutes) : '')
+  const [connections, setConnections] = useState(client?.connections != null ? String(client.connections) : '')
   const [refusal, setRefusal] = useState<Refusal>()
   const [result, setResult] = useState<DownloadClientTestResult>()
   const [deleting, setDeleting] = useState(false)
@@ -161,6 +162,8 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
     on_demand: onDemand,
     ...(kind === 'torrent' && ratio ? { seed_ratio: Number(ratio) } : {}),
     ...(kind === 'torrent' && minutes ? { seed_minutes: Number(minutes) } : {}),
+    // Usenet only; left out, moss opens 8.
+    ...(kind === 'usenet' && connections ? { connections: Number(connections) } : {}),
   })
   const edit = () => { setRefusal(undefined); setResult(undefined) }
 
@@ -400,6 +403,11 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
               <input type="number" min={1} max={65535} value={port} placeholder={info.port ? String(info.port) : ''} onChange={(e) => { setPort(e.target.value); edit() }} />
             </Field>
           </>
+        )}
+        {kind === 'usenet' && (
+          <Field label="Connections" hint="Match your provider's plan." error={errorOf('connections')}>
+            <input type="number" min={1} max={100} value={connections} placeholder="8" onChange={(e) => { setConnections(e.target.value); edit() }} />
+          </Field>
         )}
         {needsHost && kind !== 'usenet' && (
           <Field label="URL base" wide hint="Only behind a reverse proxy." error={errorOf('url_base')}>

@@ -8,8 +8,14 @@ import { adminPath } from '../router'
 
 const T = '2026-01-01T00:00:00Z'
 
+const clientBase = {
+  id: 'c1', name: 'SAB', kind: 'sabnzbd', protocol: 'usenet', host: 'sab.lan', port: 8080, use_tls: false, url_base: '', username: '',
+  secret_set: true, category: 'kownip', priority: 1, enabled: true, remove_completed: true, remove_failed: true,
+  watch_folder: '', completed_folder: '', on_demand: false, seed_ratio: null, seed_minutes: null, connections: null as number | null, created_at: T, updated_at: T,
+}
+
 /** moss's indexer, client, mapping, search, grab, blocklist and request routes, in memory. */
-function fakeServer() {
+function fakeServer(extraClients: Record<string, unknown>[] = []) {
   const calls: { method: string; path: string; body: Record<string, unknown> }[] = []
   let indexers = [{
     id: 'i1', name: 'Feed', kind: 'newznab', protocol: 'usenet', base_url: 'https://feed.example', api_path: '/api', api_key_set: true,
@@ -21,11 +27,7 @@ function fakeServer() {
     },
     created_at: T, updated_at: T,
   }]
-  const clients = [{
-    id: 'c1', name: 'SAB', kind: 'sabnzbd', protocol: 'usenet', host: 'sab.lan', port: 8080, use_tls: false, url_base: '', username: '',
-    secret_set: true, category: 'kownip', priority: 1, enabled: true, remove_completed: true, remove_failed: true,
-    watch_folder: '', completed_folder: '', on_demand: false, seed_ratio: null, seed_minutes: null, created_at: T, updated_at: T,
-  }]
+  const clients = [clientBase, ...extraClients.map((extra) => ({ ...clientBase, ...extra }))]
   let mappings: { id: string; host: string; remote_path: string; local_path: string; created_at: string; updated_at: string }[] = []
   let requests = [{
     id: 'r1', user_id: 'u2', requested_by: 'Alice', metadata_id: 'm1', title: 'The Movie', year: 2021, kind: 'movie', library_id: 'l1', profile_id: 'p1', season: null, episodes: [],
@@ -75,6 +77,9 @@ function fakeServer() {
     if (path === '/api/v1/admin/indexer-tests') return json(200, { ok: true, caps: { server_title: 'Example', limit_max: 100, limit_default: 50, search: { available: true, params: ['q'] }, tv_search: { available: false, params: [] }, movie_search: { available: false, params: [] }, categories: [] } })
     if (path === '/api/v1/admin/download-clients' && method === 'POST') return json(201, { ...clients[0]!, ...body, id: 'c2' })
     if (path === '/api/v1/admin/download-clients') return json(200, { items: clients })
+    if (path.startsWith('/api/v1/admin/download-clients/') && method === 'PUT') {
+      return json(200, { ...clients.find((c) => path.endsWith(`/${String(c.id)}`)), ...body })
+    }
     if (path === '/api/v1/admin/download-clients/c1/items') return json(200, { items: [{ id: 'n1', title: 'Some.Download', category: 'kownip', status: 'downloading', total_bytes: 2_000_000_000, remaining_bytes: 1_000_000_000, eta_seconds: 60, output_path: null, local_path: null, message: null, seeding: false }] })
     if (path === '/api/v1/admin/remote-path-mappings' && method === 'GET') return json(200, { items: mappings })
     if (path === '/api/v1/admin/remote-path-mappings' && method === 'POST') {
@@ -310,6 +315,69 @@ test('saves a new client with the default engine name', async () => {
   fireEvent.click(panel.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(sent('POST', '/api/v1/admin/download-clients')).toHaveLength(1))
   expect(sent('POST', '/api/v1/admin/download-clients')[0]!.body).toMatchObject({ name: 'Torrent Engine', kind: 'torrent', on_demand: false })
+})
+
+test('the Connections field is sent for a Usenet engine only', async () => {
+  renderPage('/download/clients')
+  const list = await screen.findByRole('list', { name: 'Download Clients' })
+  const add = async () => {
+    fireEvent.click(within(list).getByRole('button', { name: /Add download client/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add Download Client' })
+    return { panel: within(dialog), form: within(within(dialog).getByRole('form', { name: 'Add Download Client' })) }
+  }
+  const posted = () => sent('POST', '/api/v1/admin/download-clients')
+
+  // The Usenet Engine sends it.
+  let { panel, form } = await add()
+  fireEvent.click(form.getByRole('radio', { name: 'Usenet' }))
+  fireEvent.click(panel.getByRole('button', { name: 'Next' }))
+  const field = form.getByLabelText('Connections')
+  expect(field).toHaveProperty('placeholder', '8')
+  expect(field).toHaveAttribute('min', '1')
+  expect(field).toHaveAttribute('max', '100')
+  expect(form.getByText("Match your provider's plan.")).toBeTruthy()
+  fireEvent.change(field, { target: { value: '20' } })
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(1))
+  expect(posted()[0]!.body).toMatchObject({ kind: 'usenet', on_demand: false, connections: 20 })
+
+  // Usenet DAV (the on-demand engine) sends it too.
+  ;({ panel, form } = await add())
+  fireEvent.click(form.getByRole('radio', { name: 'Usenet' }))
+  fireEvent.click(form.getByRole('radio', { name: 'Usenet DAV' }))
+  fireEvent.click(panel.getByRole('button', { name: 'Next' }))
+  fireEvent.change(form.getByLabelText('Connections'), { target: { value: '30' } })
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(2))
+  expect(posted()[1]!.body).toMatchObject({ kind: 'usenet', on_demand: true, connections: 30 })
+
+  // Other kinds show no field and send none.
+  for (const [protocol, name] of [['Usenet', 'SABnzbd'], ['Torrent', 'Torrent Engine'], ['Torrent', 'qBittorrent']] as const) {
+    const count = posted().length
+    ;({ panel, form } = await add())
+    fireEvent.click(form.getByRole('radio', { name: protocol }))
+    fireEvent.click(form.getByRole('radio', { name }))
+    fireEvent.click(panel.getByRole('button', { name: 'Next' }))
+    expect(form.queryByLabelText('Connections')).toBeNull()
+    if (name !== 'Torrent Engine') fireEvent.change(form.getByLabelText('Host'), { target: { value: 'dl.lan' } })
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(posted()).toHaveLength(count + 1))
+    expect(posted()[count]!.body).not.toHaveProperty('connections')
+  }
+})
+
+test('editing a Usenet client loads its saved connections', async () => {
+  server = fakeServer([{ id: 'c3', name: 'News', kind: 'usenet', host: 'news.example', port: 563, use_tls: true, connections: 12 }])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download/clients')
+  const list = await screen.findByRole('list', { name: 'Download Clients' })
+  fireEvent.click(within(list).getByRole('button', { name: 'Edit News' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Edit News' }))
+  expect(dialog.getByLabelText('Connections')).toHaveProperty('value', '12')
+  fireEvent.change(dialog.getByLabelText('Connections'), { target: { value: '40' } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(sent('PUT', '/api/v1/admin/download-clients/c3')).toHaveLength(1))
+  expect(sent('PUT', '/api/v1/admin/download-clients/c3')[0]!.body).toMatchObject({ kind: 'usenet', connections: 40 })
 })
 
 test('searches, shows each verdict and grabs a release', async () => {
