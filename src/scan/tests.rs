@@ -2987,3 +2987,252 @@ async fn rescan_skips_a_series_deleted_with_exclusion() {
         .await
         .expect("other show back");
 }
+
+// --- probe cancellation and single flight (D16) ---------------------------
+
+/// A download that delivers 1 KiB every 5 ms and counts what it delivered.
+struct SlowStream {
+    pos: u64,
+    read: Arc<AtomicUsize>,
+    sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl tokio::io::AsyncRead for SlowStream {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let this = &mut *self;
+        let sleep = this
+            .sleep
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(StdDuration::from_millis(5))));
+        std::task::ready!(std::future::Future::poll(sleep.as_mut(), cx));
+        this.sleep = None;
+        let n = buf.remaining().min(1024);
+        buf.put_slice(&vec![0u8; n]);
+        this.pos += n as u64;
+        this.read.fetch_add(n, Ordering::SeqCst);
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+impl tokio::io::AsyncSeek for SlowStream {
+    fn start_seek(
+        mut self: std::pin::Pin<&mut Self>,
+        to: std::io::SeekFrom,
+    ) -> std::io::Result<()> {
+        if let std::io::SeekFrom::Start(at) = to {
+            self.pos = at;
+        }
+        Ok(())
+    }
+
+    fn poll_complete(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<u64>> {
+        std::task::Poll::Ready(Ok(self.pos))
+    }
+}
+
+struct SlowOpener {
+    read: Arc<AtomicUsize>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl crate::storage::stream::Opener for SlowOpener {
+    fn open(
+        &self,
+        _marker: &crate::storage::stream::Marker,
+    ) -> std::result::Result<
+        (
+            std::pin::Pin<Box<dyn crate::storage::stream::Stream>>,
+            tokio::runtime::Handle,
+        ),
+        String,
+    > {
+        let stream = SlowStream {
+            pos: 0,
+            read: Arc::clone(&self.read),
+            sleep: None,
+        };
+        Ok((Box::pin(stream), self.runtime.clone()))
+    }
+}
+
+/// An unprobed on-demand file of 1 GiB behind a slow download, and a scanner
+/// over the real vod engine that reads it. Returns the read counter.
+async fn slow_marker(f: &Fixture) -> (Arc<Scanner>, catalog::VideoFile, Arc<AtomicUsize>) {
+    let rel = "Slow (2020).kownip-stream";
+    let marker = crate::storage::stream::Marker::Torrent {
+        hash: "abc".into(),
+        file: 0,
+        size: 1 << 30,
+        name: "Slow (2020).mkv".into(),
+    };
+    f.write(rel, &serde_json::to_string(&marker).expect("marker"));
+    f.engine.fail(rel); // the scan leaves it unprobed
+    f.scan().await;
+    let file = f.file(rel).await;
+    assert!(file.probed_at.is_zero());
+    let read = Arc::new(AtomicUsize::new(0));
+    let locator = crate::storage::local::Fixed::new([(
+        file.id.clone(),
+        f.root.to_string_lossy().into_owned(),
+        rel.to_string(),
+    )]);
+    let source = crate::storage::local::new(Arc::new(locator)).with_opener(Arc::new(SlowOpener {
+        read: Arc::clone(&read),
+        runtime: tokio::runtime::Handle::current(),
+    }));
+    let engine = vodengine::adapter::open_engine(vodengine::adapter::EngineOptions {
+        source: Arc::new(source),
+        ..vodengine::adapter::EngineOptions::default()
+    })
+    .expect("engine");
+    let scanner = Arc::new(Scanner::new(Arc::clone(&f.store), Arc::new(engine)));
+    (scanner, file, read)
+}
+
+/// Fails if the download is still being read: the head read alone (64 KiB)
+/// takes over 300 ms, so a probe that was not stopped keeps the count rising.
+async fn assert_reads_stopped(read: &AtomicUsize) {
+    tokio::time::sleep(StdDuration::from_millis(50)).await;
+    let at = read.load(Ordering::SeqCst);
+    assert!(at > 0, "the probe never read");
+    tokio::time::sleep(StdDuration::from_millis(500)).await;
+    assert_eq!(
+        read.load(Ordering::SeqCst),
+        at,
+        "the download kept being read after the probe gave up"
+    );
+}
+
+/// The playback start's timeout drops the probe; the download stops being
+/// read and no probe is left running.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn probe_timeout_stops_reading() {
+    let f = Fixture::movies().await;
+    let (scanner, file, read) = slow_marker(&f).await;
+    let prober: Arc<dyn crate::playback::start::Prober> = scanner.clone();
+    let got = tokio::time::timeout(StdDuration::from_millis(100), prober.probe_now(&file.id)).await;
+    assert!(got.is_err(), "the probe finished: {got:?}");
+    assert_reads_stopped(&read).await;
+    assert_eq!(scanner.flights.len(), 0, "a probe is still running");
+    f.stop().await;
+}
+
+/// The scheduler cancels a probe task at its timeout; the download stops
+/// being read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn probe_task_cancel_stops_reading() {
+    let f = Fixture::movies().await;
+    let (scanner, file, read) = slow_marker(&f).await;
+    let task = tasks::Task {
+        payload: Some(serde_json::json!({
+            "file_id": file.id,
+            "version": file.version,
+            "path": file.rel_path,
+        })),
+        ..tasks::Task::default()
+    };
+    let token = CancellationToken::new();
+    let running = {
+        let scanner = Arc::clone(&scanner);
+        let token = token.clone();
+        tokio::spawn(async move { super::probe::probe(&scanner, task, &token).await })
+    };
+    tokio::time::sleep(StdDuration::from_millis(100)).await;
+    token.cancel();
+    let got = tokio::time::timeout(WAIT, running)
+        .await
+        .expect("the handler returned")
+        .expect("join");
+    assert!(got.is_err(), "a cancelled probe succeeded");
+    assert_reads_stopped(&read).await;
+    assert_eq!(scanner.flights.len(), 0, "a probe is still running");
+    f.stop().await;
+}
+
+/// Two callers probing the same file version share one engine probe.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_probes_of_a_file_run_once() {
+    let f = Fixture::movies().await;
+    f.write("Dune (2021).mkv", "aa");
+    f.engine.fail("Dune (2021).mkv");
+    f.scan().await;
+    f.engine.unfail("Dune (2021).mkv");
+    let file = f.file("Dune (2021).mkv").await;
+    let before = f.engine.probes();
+    let gate = f.engine.gate_probes();
+
+    let spawn = |scanner: Arc<Scanner>, id: String| {
+        tokio::spawn(async move { super::probe::probe_now(&scanner, &id).await })
+    };
+    let first = spawn(Arc::clone(&f.scanner), file.id.clone());
+    wait_async("the first probe to start", || async {
+        f.engine.probes() == before + 1
+    })
+    .await;
+    let second = spawn(Arc::clone(&f.scanner), file.id.clone());
+    tokio::time::sleep(StdDuration::from_millis(50)).await;
+    assert_eq!(f.scanner.flights.len(), 1);
+    gate.cancel();
+    let a = first.await.expect("join").expect("first probe");
+    let b = second.await.expect("join").expect("second probe");
+    assert!(!a.probed_at.is_zero() && !b.probed_at.is_zero());
+    assert_eq!(
+        f.engine.probes() - before,
+        1,
+        "one engine probe for two callers"
+    );
+    assert_eq!(f.scanner.flights.len(), 0);
+    f.stop().await;
+}
+
+/// The caller that started a probe gives up; the probe goes on for the caller
+/// still waiting, which gets the result.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_follower_outlives_the_caller_that_started_the_probe() {
+    let f = Fixture::movies().await;
+    f.write("Dune (2021).mkv", "aa");
+    f.engine.fail("Dune (2021).mkv");
+    f.scan().await;
+    f.engine.unfail("Dune (2021).mkv");
+    let file = f.file("Dune (2021).mkv").await;
+    let before = f.engine.probes();
+    let gate = f.engine.gate_probes();
+
+    let leader = {
+        let scanner = Arc::clone(&f.scanner);
+        let id = file.id.clone();
+        tokio::spawn(async move {
+            tokio::time::timeout(
+                StdDuration::from_millis(100),
+                super::probe::probe_now(&scanner, &id),
+            )
+            .await
+        })
+    };
+    wait_async("the probe to start", || async {
+        f.engine.probes() == before + 1
+    })
+    .await;
+    let follower = {
+        let scanner = Arc::clone(&f.scanner);
+        let id = file.id.clone();
+        tokio::spawn(async move { super::probe::probe_now(&scanner, &id).await })
+    };
+    assert!(leader.await.expect("join").is_err(), "the leader timed out");
+    assert_eq!(f.scanner.flights.len(), 1, "the probe still runs");
+    gate.cancel();
+    let got = tokio::time::timeout(WAIT, follower)
+        .await
+        .expect("the follower was answered")
+        .expect("join")
+        .expect("follower probe");
+    assert!(!got.probed_at.is_zero());
+    assert_eq!(f.engine.probes() - before, 1);
+    f.stop().await;
+}
