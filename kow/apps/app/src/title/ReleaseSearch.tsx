@@ -1,9 +1,10 @@
 // Manual Search: the releases the indexers have for one episode or a film, as moss judged them, to grab one by hand.
 // A native table with sortable column headers (the admin DataTable lives in the admin chunk, which this page may not
-// load); each refused release explains itself in a popover, and grabbing one asks first.
+// load); each refused release explains itself in a popover, and grabbing one asks first. Like the other title dialogs
+// (TitleDialog.tsx) it is a modal on a wide screen and a bottom sheet at phone width.
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { CheckIcon, ConfirmDialog, Drawer, ErrorIcon, RefreshIcon, Segmented, useErrorToast, useToast } from '@kow/shared'
+import { CheckIcon, ConfirmDialog, Drawer, ErrorIcon, RefreshIcon, Segmented, useErrorToast, usePhoneLayout, useToast } from '@kow/shared'
 import { sendGrab, type FoundRelease, type GrabTarget, type ReleaseSearchResult } from './searches'
 import './ReleaseSearch.css'
 
@@ -141,6 +142,7 @@ export function ReleaseSearch({ what, queryKey, load, target, onClose }: Release
   const showError = useErrorToast()
   const captionId = useId()
   const popId = useId()
+  const phone = usePhoneLayout()
 
   const grab = async (release: FoundRelease) => {
     const key = releaseKey(release)
@@ -178,7 +180,14 @@ export function ReleaseSearch({ what, queryKey, load, target, onClose }: Release
   )
 
   return (
-    <Drawer variant="modal" title="Manual Search" description={what} onClose={onClose} className="rs" actions={actions}>
+    <Drawer variant={phone ? 'bottom' : 'modal'} title="Manual Search" description={what} onClose={onClose} className="rs" actions={phone ? undefined : actions}>
+      {/* The sheet's header has no room for the name and Search again: they go on their own row at the top of the body. */}
+      {phone && (
+        <div className="rs-head">
+          <p className="rs-what">{what}</p>
+          {actions}
+        </div>
+      )}
       {search.isPending && <p className="rs-state" role="status">Searching the indexers…</p>}
       {search.isError && !result && (
         <div className="rs-state" role="alert">

@@ -455,7 +455,7 @@ test('phone: a film gets the film actions in More', async () => {
   mount(movie, null)
   await waitFor(() => expect(fetch).toHaveBeenCalled())
   const menu = await openMore()
-  await waitFor(() => expect(menuLabels(menu).slice(-6)).toEqual(['Search Movie', 'Manage Files', 'History', 'Monitoring', 'Edit', 'Delete']))
+  await waitFor(() => expect(menuLabels(menu).slice(-7)).toEqual(['Search Movie', 'Manual Search…', 'Manage Files', 'History', 'Monitoring', 'Edit', 'Delete']))
   fireEvent.click(within(menu).getByRole('menuitem', { name: 'Search Movie' }))
   expect(await screen.findByRole('alertdialog', { name: 'Search Movie' })).toHaveTextContent('Search for this movie?')
 })

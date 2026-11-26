@@ -129,18 +129,20 @@ async function readItemChoices(itemId: string): Promise<ItemChoices | undefined>
     return res.value?.version === 1 ? res.value : undefined
   } catch { return undefined }
 }
-export async function loadSubtitle(itemId: string): Promise<SavedSubtitle | undefined> {
+/** The saved subtitle choice, or `null` when there is none: react-query does not accept `undefined` as data. */
+export async function loadSubtitle(itemId: string): Promise<SavedSubtitle | null> {
   const doc = await readItemChoices(itemId)
   const { pick, fileId } = doc ?? {}
-  if (!pick || typeof pick !== 'object') return undefined
+  if (!pick || typeof pick !== 'object') return null
   if ('off' in pick && pick.off === true) return { pick }
   if ('track' in pick && Number.isInteger(pick.track) && pick.track > 0 && typeof fileId === 'string') return { pick, fileId }
   if ('burn' in pick && Number.isInteger(pick.burn) && pick.burn > 0 && typeof fileId === 'string') return { pick, fileId }
-  return undefined
+  return null
 }
-export async function loadItemAudio(itemId: string): Promise<string | undefined> {
+/** The saved audio language, or `null` when there is none. */
+export async function loadItemAudio(itemId: string): Promise<string | null> {
   const doc = await readItemChoices(itemId)
-  return typeof doc?.audioLanguage === 'string' && doc.audioLanguage.trim() ? doc.audioLanguage : undefined
+  return typeof doc?.audioLanguage === 'string' && doc.audioLanguage.trim() ? doc.audioLanguage : null
 }
 function updateItemChoices(itemId: string, change: Partial<ItemChoices>): Promise<unknown> {
   if (isDemo(itemId)) return Promise.resolve()

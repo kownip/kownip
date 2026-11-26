@@ -33,9 +33,17 @@ test('episode audio and subtitle choices are saved together and can inherit defa
     expect(await loadItemAudio('episode-1')).toBe('ja')
     expect(await loadSubtitle('episode-1')).toEqual({ pick: { track: 3 }, fileId: 'file-1' })
     await clearItemAudio('episode-1')
-    expect(await loadItemAudio('episode-1')).toBeUndefined()
+    expect(await loadItemAudio('episode-1')).toBeNull()
     expect(await loadSubtitle('episode-1')).toEqual({ pick: { track: 3 }, fileId: 'file-1' })
     await clearItemSubtitle('episode-1')
-    expect(await loadSubtitle('episode-1')).toBeUndefined()
+    expect(await loadSubtitle('episode-1')).toBeNull()
+  } finally { vi.unstubAllGlobals() }
+})
+
+test('no saved choice (moss answers 404 no_preference) loads as null, not undefined', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 'no_preference', message: 'No preference' } }), { status: 404, headers: { 'content-type': 'application/json' } })))
+  try {
+    expect(await loadSubtitle('episode-2')).toBeNull()
+    expect(await loadItemAudio('episode-2')).toBeNull()
   } finally { vi.unstubAllGlobals() }
 })
