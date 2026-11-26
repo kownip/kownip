@@ -180,6 +180,9 @@ pub struct ClientSettings {
     /// The built-in torrent engine: stop seeding after this many minutes.
     #[serde(default)]
     pub seed_minutes: Option<u32>,
+    /// The built-in Usenet engine: connections to open to the provider.
+    #[serde(default)]
+    pub connections: Option<u32>,
 }
 
 impl ClientSettings {
@@ -203,6 +206,7 @@ impl ClientSettings {
             on_demand: self.on_demand,
             seed_ratio: self.seed_ratio,
             seed_minutes: self.seed_minutes,
+            connections: self.connections,
         }
     }
 }
@@ -307,6 +311,8 @@ pub struct ClientInput {
     seed_ratio: Option<f64>,
     #[serde(default)]
     seed_minutes: Option<i64>,
+    #[serde(default)]
+    connections: Option<i64>,
 }
 
 fn text_error(code: ErrorCode, field: &'static str, got: Got, max: usize) -> api::Error {
@@ -567,6 +573,26 @@ impl ClientInput {
                     })?,
             ),
         };
+        let connections = match (kind == ClientKind::BuiltinUsenet, self.connections) {
+            (true, None) => Some(crate::download::engine_usenet::DEFAULT_CONNECTIONS as u32),
+            (true, Some(n)) => Some(
+                u32::try_from(n)
+                    .ok()
+                    .filter(|n| (1..=100).contains(n))
+                    .ok_or_else(|| {
+                        Invalid::new("connections", Expected::Integer, Got::OutOfRange)
+                            .range(1, 100)
+                            .error(CODE, "connections runs from 1 to 100")
+                    })?,
+            ),
+            (false, None) => None,
+            (false, Some(_)) => {
+                return Err(
+                    Invalid::new("connections", Expected::Integer, Got::Malformed)
+                        .error(CODE, "connections is only for the usenet kind"),
+                )
+            }
+        };
         let watch_folder = folder("watch_folder", &self.watch_folder)?;
         let completed_folder = folder("completed_folder", &self.completed_folder)?;
         if host.contains(['/', ' ', '?', '#', '@']) || host.contains("://") {
@@ -620,6 +646,7 @@ impl ClientInput {
             on_demand: self.on_demand && kind.is_builtin(),
             seed_ratio,
             seed_minutes,
+            connections,
         };
         Ok((settings, secret(CODE, "secret", self.secret.as_deref())?))
     }

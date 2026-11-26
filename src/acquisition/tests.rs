@@ -358,6 +358,7 @@ mod grabs {
             on_demand: false,
             seed_ratio: None,
             seed_minutes: None,
+            connections: None,
         }
     }
 
@@ -853,6 +854,7 @@ mod imports {
             on_demand: false,
             seed_ratio: None,
             seed_minutes: None,
+            connections: None,
         }
     }
 
@@ -1201,6 +1203,7 @@ mod request_flow {
                     on_demand: false,
                     seed_ratio: None,
                     seed_minutes: None,
+                    connections: None,
                 },
                 &Secret::new("k"),
                 Timestamp::now(),
