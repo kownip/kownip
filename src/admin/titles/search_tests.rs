@@ -164,6 +164,7 @@ async fn env() -> Env {
             cache_minutes: 0,
             download_client_id: None,
             tags: Vec::new(),
+            rss: true,
         },
         &Secret::new("k"),
         Timestamp::now(),

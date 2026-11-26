@@ -10246,15 +10246,19 @@ components:
         kind:
           type: string
           description: |
-            `scan`, `metadata` and `reindex` (search index rebuild).
+            `scan`, `metadata` and `reindex` (search index rebuild);
+            `title-search` and `title-move` (one title); `wanted-missing`,
+            `wanted-cutoff` and `rss-sync` (the timed Wanted searches).
             `progress` and `result` follow the kind.
-          enum: [scan, metadata, reindex]
+          enum: [scan, metadata, reindex, title-search, title-move, wanted-missing, wanted-cutoff, rss-sync]
         key:
           type: string
           description: |
             What the job runs on: the library id for `scan` and `metadata`
             (`changes:<provider>` for the timed metadata refresh), `search` for
-            `reindex`.
+            `reindex`, `series:<id>` or `movie:<id>` for `title-search` and
+            `title-move`, and the kind itself for `wanted-missing`,
+            `wanted-cutoff` and `rss-sync`.
         state:
           type: string
           description: |
@@ -10295,17 +10299,23 @@ components:
             - $ref: "#/components/schemas/MetadataProgress"
             - $ref: "#/components/schemas/TitleSearchJobResult"
             - $ref: "#/components/schemas/TitleMoveJobResult"
+            - $ref: "#/components/schemas/WantedJobResult"
+            - $ref: "#/components/schemas/RssSyncJobResult"
         result:
           description: |
             Kept even when the job failed. A `title-search` job's result is a
             `TitleSearchJobResult`; a `title-move` job's is a
-            `TitleMoveJobResult`.
+            `TitleMoveJobResult`; a `wanted-missing` or `wanted-cutoff` job's
+            is a `WantedJobResult`; an `rss-sync` job's is an
+            `RssSyncJobResult`.
           oneOf:
             - $ref: "#/components/schemas/ScanResult"
             - $ref: "#/components/schemas/MetadataResult"
             - $ref: "#/components/schemas/MetadataProgress"
             - $ref: "#/components/schemas/TitleSearchJobResult"
             - $ref: "#/components/schemas/TitleMoveJobResult"
+            - $ref: "#/components/schemas/WantedJobResult"
+            - $ref: "#/components/schemas/RssSyncJobResult"
         warnings:
           type: array
           items: { type: string }
@@ -11892,7 +11902,7 @@ components:
       type: object
       required: [id, label, scope, schedule, cadence_s, last_run, next_run, runs_as_task]
       properties:
-        id: { type: string, description: "Timer id, or the library id for a scan." }
+        id: { type: string, description: "Timer id (for example `wanted.missing`, `wanted.cutoff`, `wanted.rss`), or the library id for a scan." }
         label: { type: string }
         scope: { type: string, enum: [server, library] }
         library_id: { type: string, description: "Set when scope is library." }
@@ -12025,6 +12035,7 @@ components:
         priority: { type: integer, minimum: 1, maximum: 50, default: 25 }
         enable_automatic_search: { type: boolean, default: true }
         enable_interactive_search: { type: boolean, default: true }
+        rss: { type: boolean, default: true, description: "The RSS sync reads this indexer's recent feed every 15 minutes." }
         minimum_seeders: { type: integer, minimum: 0, default: 1, description: Torznab only. }
         query_limit:
           type: integer
@@ -12075,7 +12086,7 @@ components:
     Indexer:
       type: object
       required: [id, name, kind, protocol, base_url, api_path, api_key_set, categories, extra_query,
-                 priority, enable_automatic_search, enable_interactive_search, minimum_seeders,
+                 priority, enable_automatic_search, enable_interactive_search, rss, minimum_seeders,
                  limit_period, search_pages, cache_minutes, tags, caps, status, created_at, updated_at]
       properties:
         id: { type: string }
@@ -12090,6 +12101,7 @@ components:
         priority: { type: integer }
         enable_automatic_search: { type: boolean }
         enable_interactive_search: { type: boolean }
+        rss: { type: boolean, description: "The RSS sync reads this indexer." }
         minimum_seeders: { type: integer }
         query_limit: { type: integer, description: Left out when there is no limit. }
         grab_limit: { type: integer, description: Left out when there is no limit. }
@@ -12406,6 +12418,85 @@ components:
               grab_id: { type: string }
               release_title: { type: string }
               message: { type: string, description: Why the grab failed. }
+    WantedGrab:
+      type: object
+      description: One grab of a Wanted job or the RSS sync.
+      required: [title_kind, title_id, title, kind, grab_id, release_title]
+      properties:
+        title_kind: { type: string, enum: [movie, series] }
+        title_id: { type: string }
+        title: { type: string, description: The title's name. }
+        kind: { type: string, enum: [movie, episode, season], description: "`season` is a season pack." }
+        season: { type: integer, description: Absent for a film. }
+        episode_ids:
+          type: array
+          items: { type: string }
+          description: The episodes it is for; absent for a film.
+        grab_id: { type: string }
+        release_title: { type: string }
+    WantedJobResult:
+      type: object
+      description: |
+        The `result` (and `progress`) of a `wanted-missing` (every 6 hours)
+        or `wanted-cutoff` (every 24 hours) job. The jobs search monitored
+        items of monitored titles: an episode only when its season and
+        series are monitored too, a film only once its minimum availability
+        is reached. `wanted-missing` takes items with no file;
+        `wanted-cutoff` takes items below the profile's cutoff, for profiles
+        that allow upgrades, and grabs only upgrades. Items searched in the
+        last 24 hours, and items an open grab is for, are skipped. A season
+        with 3 or more wanted episodes is searched as a pack first. Counts
+        are of items (films or episodes).
+      required: [titles, wanted, searched, grabbed, nothing_found, failed, skipped_recent, skipped_in_flight, titles_failed, grabs]
+      properties:
+        titles: { type: integer, description: Monitored titles looked at. }
+        wanted: { type: integer, description: Items to search, once the skips are taken out. }
+        searched: { type: integer, description: Items searched so far. }
+        grabbed: { type: integer, description: Items a grab covers; each episode of a grabbed pack counts. }
+        nothing_found: { type: integer, description: Items with nothing accepted or no results. }
+        failed: { type: integer, description: Items whose accepted releases all failed to grab. }
+        skipped_recent: { type: integer, description: Items searched less than 24 hours ago. }
+        skipped_in_flight: { type: integer, description: Items an open grab is for. }
+        titles_failed: { type: integer, description: Titles that could not be searched; each is a job warning. }
+        grabs:
+          type: array
+          items: { $ref: "#/components/schemas/WantedGrab" }
+    RssSyncJobResult:
+      type: object
+      description: |
+        The `result` (and `progress`) of an `rss-sync` job (every 15
+        minutes). It reads the recent feed of each indexer with `rss` on
+        (honouring back-off and limits), skips items published no later than
+        the newest one read before, matches the rest to monitored titles,
+        and grabs the best release for each wanted item.
+      required: [indexers, items, new_items, skipped_read, unmatched, not_wanted, matched, searched, grabbed, nothing_accepted, failed, skipped_in_flight, grabs]
+      properties:
+        indexers:
+          type: array
+          items:
+            type: object
+            required: [indexer_id, name, outcome, items, new_items]
+            properties:
+              indexer_id: { type: string }
+              name: { type: string }
+              outcome: { type: string, enum: [read, skipped, failed], description: "`skipped`: back-off or a limit." }
+              items: { type: integer, description: Items it listed. }
+              new_items: { type: integer, description: Items newer than the newest one read before. }
+              message: { type: string, description: Why it was skipped or failed. }
+        items: { type: integer, description: Items listed, over every indexer. }
+        new_items: { type: integer }
+        skipped_read: { type: integer, description: Items read by an earlier sync. }
+        unmatched: { type: integer, description: New items that name no monitored title, or name one ambiguously. }
+        not_wanted: { type: integer, description: New items for a monitored title but no wanted item (or not for this indexer's tags). }
+        matched: { type: integer, description: New items for a wanted item. }
+        searched: { type: integer, description: Wanted items (a film, an episode or a season) judged. }
+        grabbed: { type: integer, description: Of those, items a release was grabbed for. }
+        nothing_accepted: { type: integer, description: Of those, items no release was accepted for. }
+        failed: { type: integer, description: Of those, items whose accepted releases all failed to grab. }
+        skipped_in_flight: { type: integer, description: Wanted items an open grab is for. }
+        grabs:
+          type: array
+          items: { $ref: "#/components/schemas/WantedGrab" }
     TitleMoveJobResult:
       type: object
       description: |

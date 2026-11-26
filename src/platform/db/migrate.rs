@@ -204,6 +204,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0048_title_management",
         include_str!("../../../migrations/0048_title_management.sql"),
     ),
+    (
+        "0049_wanted_engine",
+        include_str!("../../../migrations/0049_wanted_engine.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";

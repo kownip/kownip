@@ -72,6 +72,10 @@ fn default_cache_minutes() -> u32 {
     DEFAULT_CACHE_MINUTES
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// An indexer's stored settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IndexerSettings {
@@ -121,6 +125,10 @@ pub struct IndexerSettings {
     /// with the title (`acquisition::tags`).
     #[serde(default)]
     pub tags: Vec<String>,
+    /// The RSS sync job reads the indexer's newest releases
+    /// (`acquisition::wanted`).
+    #[serde(default = "default_true")]
+    pub rss: bool,
 }
 
 impl IndexerSettings {
@@ -275,6 +283,8 @@ pub struct IndexerInput {
     download_client_id: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
+    #[serde(default)]
+    rss: Option<bool>,
 }
 
 /// The body of a client create, replace or test.
@@ -536,6 +546,7 @@ impl IndexerInput {
             cache_minutes,
             download_client_id: (!download_client_id.is_empty()).then_some(download_client_id),
             tags: crate::acquisition::tags::check(CODE, "tags", &self.tags)?,
+            rss: self.rss.unwrap_or(true),
         };
         Ok((settings, secret(CODE, "api_key", self.api_key.as_deref())?))
     }

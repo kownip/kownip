@@ -1,0 +1,1093 @@
+//! Wanted engine tests against a fake indexer and SABnzbd.
+
+use std::sync::{Arc, Mutex};
+
+use chrono::NaiveDate;
+use serde_json::{json, Value};
+
+use super::titles::TitleSearch;
+use super::wanted::{
+    self, available, normalize, Availability, ReleaseDates, RssResult, Wanted, WantedResult,
+};
+use crate::admin::acquisition::model::{ClientSettings, IndexerSettings};
+use crate::admin::acquisition::store::Store as AcqStore;
+use crate::admin::quality::store::Store as QualityStore;
+use crate::catalog::{
+    Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
+    OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES,
+};
+use crate::mock::http::{ok, FakeHttp, Seen};
+use crate::platform::db::dbtest;
+use crate::platform::secrets::Secret;
+use crate::platform::tasks::{JobState, Options, Scheduler, Store as TaskStore};
+use crate::release::Profile;
+use crate::timestamp::{Timestamp, HOUR};
+
+const GIB: u64 = 1 << 30;
+
+const CAPS: &str = r#"<caps><limits max="100"/><searching>
+  <search available="yes" supportedParams="q"/>
+  <movie-search available="yes" supportedParams="q,imdbid,tmdbid"/>
+  <tv-search available="yes" supportedParams="q,tvdbid,season,ep"/>
+</searching></caps>"#;
+
+const NZB: &str = r#"<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>"#;
+
+/// What the fake indexer lists for every request: `(title, pubDate)`.
+type Feed = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+fn responder(feed: Feed) -> impl Fn(&Seen) -> crate::mock::http::Reply {
+    move |seen: &Seen| {
+        if seen.path.starts_with("/get/") {
+            return ok(NZB);
+        }
+        if seen.path == "/api" && !seen.q("mode").is_empty() {
+            return match seen.q("mode") {
+                "addfile" | "addurl" => ok(r#"{"status": true, "nzo_ids": ["SABnzbd_nzo_1"]}"#),
+                _ => ok("{}"),
+            };
+        }
+        if seen.q("t") == "caps" {
+            return ok(CAPS);
+        }
+        let host = seen
+            .headers
+            .get("host")
+            .map(|h| h.to_str().unwrap().to_string())
+            .unwrap_or_default();
+        let items: String = feed
+            .lock()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(n, (t, date))| {
+                let date = date
+                    .as_ref()
+                    .map(|d| format!("<pubDate>{d}</pubDate>"))
+                    .unwrap_or_default();
+                format!(
+                    r#"<item><title>{t}</title><guid>g{n}-{t}</guid>{date}
+                    <link>http://{host}/get/{n}</link>
+                    <newznab:attr name="size" value="{GIB}"/></item>"#
+                )
+            })
+            .collect();
+        ok(format!(
+            r#"<rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel>{items}</channel></rss>"#
+        ))
+    }
+}
+
+fn profile(name: &str, qualities: &[&str], cutoff: usize, upgrades: bool) -> Profile {
+    let items: Vec<Value> = qualities
+        .iter()
+        .map(|q| json!({"qualities": [q], "allowed": true}))
+        .collect();
+    serde_json::from_value(json!({
+        "name": name,
+        "items": items,
+        "cutoff": cutoff,
+        "upgrade_allowed": upgrades,
+        "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
+    }))
+    .unwrap()
+}
+
+fn indexer(name: &str, url: &str, rss: bool) -> IndexerSettings {
+    IndexerSettings {
+        name: name.into(),
+        kind: "newznab".into(),
+        base_url: url.into(),
+        api_path: "/api".into(),
+        categories: vec![2000, 5000],
+        extra_query: String::new(),
+        priority: 25,
+        enable_automatic_search: true,
+        enable_interactive_search: true,
+        minimum_seeders: 1,
+        query_limit: None,
+        grab_limit: None,
+        limit_period: Default::default(),
+        search_pages: 1,
+        cache_minutes: 0,
+        download_client_id: None,
+        tags: Vec::new(),
+        rss,
+    }
+}
+
+struct Env {
+    catalog: Arc<crate::catalog::Store>,
+    wanted: Arc<Wanted>,
+    acq: AcqStore,
+    feed: Feed,
+    fake: FakeHttp,
+    scheduler: Arc<Scheduler>,
+    tasks: Arc<TaskStore>,
+    db: dbtest::TestDb,
+    roots: Vec<tempfile::TempDir>,
+}
+
+async fn env() -> Env {
+    let db = dbtest::open_test_db().await;
+    let feed: Feed = Arc::default();
+    let fake = FakeHttp::start(responder(Arc::clone(&feed))).await;
+    let catalog = Arc::new(crate::catalog::Store::new(db.db().clone()));
+    let quality = QualityStore::new(db.db().clone());
+    // "A 720p" sorts first by name, so it is the fallback profile.
+    for (id, p) in [
+        ("pa", profile("A 720p", &["webdl-720p"], 0, false)),
+        ("hd", profile("HD", &["webdl-720p", "webdl-1080p"], 1, true)),
+        (
+            "nu",
+            profile("No upgrades", &["webdl-720p", "webdl-1080p"], 1, false),
+        ),
+    ] {
+        quality
+            .create_profile(id, &p, Timestamp::now())
+            .await
+            .unwrap();
+    }
+    let acq = AcqStore::new(db.db().clone());
+    acq.create_indexer(
+        "i1",
+        &indexer("Feed", &fake.url(), true),
+        &Secret::new("k1"),
+        Timestamp::now(),
+    )
+    .await
+    .unwrap();
+    acq.create_client(
+        "c1",
+        &ClientSettings {
+            name: "SAB".into(),
+            kind: "sabnzbd".into(),
+            host: "127.0.0.1".into(),
+            port: fake.port,
+            use_tls: false,
+            url_base: String::new(),
+            username: String::new(),
+            category: "kownip".into(),
+            priority: 1,
+            enabled: true,
+            remove_completed: true,
+            remove_failed: true,
+            watch_folder: String::new(),
+            completed_folder: String::new(),
+            on_demand: false,
+            seed_ratio: None,
+            seed_minutes: None,
+            connections: None,
+            tags: Vec::new(),
+        },
+        &Secret::new("k"),
+        Timestamp::now(),
+    )
+    .await
+    .unwrap();
+    let tasks = Arc::new(TaskStore::new(db.db().clone()));
+    let scheduler = Arc::new(Scheduler::new(
+        Arc::clone(&tasks),
+        Options {
+            procs: 2,
+            ..Options::default()
+        },
+    ));
+    let search = Arc::new(TitleSearch::from_db(db.db().clone()));
+    let wanted = Arc::new(Wanted::new(Arc::clone(&search)));
+    wanted::register(&scheduler, &wanted).unwrap();
+    Env {
+        catalog,
+        wanted,
+        acq,
+        feed,
+        fake,
+        scheduler,
+        tasks,
+        db,
+        roots: Vec::new(),
+    }
+}
+
+fn quiet<T>(_: &T) {}
+fn no_warn(m: String) {
+    panic!("unexpected warning: {m}");
+}
+
+impl Env {
+    fn list(&self, titles: &[&str]) {
+        *self.feed.lock().unwrap() = titles.iter().map(|t| (t.to_string(), None)).collect();
+    }
+
+    fn list_dated(&self, titles: &[(&str, &str)]) {
+        *self.feed.lock().unwrap() = titles
+            .iter()
+            .map(|(t, d)| (t.to_string(), Some(d.to_string())))
+            .collect();
+    }
+
+    /// The searches the indexers saw (not caps, not grabs).
+    fn searches(&self) -> Vec<Seen> {
+        self.fake
+            .seen()
+            .into_iter()
+            .filter(|s| s.path == "/api" && s.q("mode").is_empty() && s.q("t") != "caps")
+            .collect()
+    }
+
+    fn grabs_sent(&self) -> usize {
+        self.fake
+            .seen()
+            .into_iter()
+            .filter(|s| s.path == "/api" && matches!(s.q("mode"), "addfile" | "addurl"))
+            .count()
+    }
+
+    async fn exec(&self, sql: &str, args: &[&str]) {
+        let mut q = self.db.db().query(sql);
+        for a in args {
+            q = q.bind(*a);
+        }
+        q.execute(self.db.db()).await.unwrap();
+    }
+
+    async fn library(&mut self, kind: &str, profile: &str) -> Library {
+        let root = tempfile::tempdir().unwrap();
+        let mut library = Library {
+            name: kind.to_string(),
+            kind: kind.to_string(),
+            root_path: root.path().to_str().unwrap().to_string(),
+            ..Library::default()
+        };
+        self.catalog.create_library(&mut library).await.unwrap();
+        self.acq
+            .set_library_profile(&library.id, profile)
+            .await
+            .unwrap();
+        self.roots.push(root);
+        library
+    }
+
+    /// A monitored film "The Movie" (2021, TMDB 603), out on digital since
+    /// 2020.
+    async fn movie(&self, library: &Library) -> Movie {
+        let mut movie = Movie {
+            library_id: library.id.clone(),
+            title: "The Movie".into(),
+            sort_title: "The Movie".into(),
+            year: 2021,
+            runtime_s: 7200,
+            ..Movie::default()
+        };
+        self.catalog.create_movie(&mut movie).await.unwrap();
+        self.exec(
+            "INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) VALUES (?, ?, ?, ?)",
+            &[TITLE_MOVIE, &movie.id, "tmdb", "603"],
+        )
+        .await;
+        self.db
+            .db()
+            .query(
+                "UPDATE movies SET monitored = ?, digital_release_date = '2020-01-01' WHERE id = ?",
+            )
+            .bind(true)
+            .bind(movie.id.as_str())
+            .execute(self.db.db())
+            .await
+            .unwrap();
+        movie
+    }
+
+    /// A monitored series "Show" (TVDB 81189) whose episodes `(season,
+    /// number)` all aired and are monitored, by `"s.e"`.
+    async fn series(
+        &self,
+        library: &Library,
+        episodes: &[(i64, i64)],
+    ) -> (Series, std::collections::BTreeMap<String, Episode>) {
+        let mut series = Series {
+            library_id: library.id.clone(),
+            title: "Show".into(),
+            sort_title: "Show".into(),
+            year: 2020,
+            ..Series::default()
+        };
+        self.catalog.create_series(&mut series).await.unwrap();
+        self.exec(
+            "INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) VALUES (?, ?, ?, ?)",
+            &[TITLE_SERIES, &series.id, "tvdb", "81189"],
+        )
+        .await;
+        let mut seasons: std::collections::BTreeMap<i64, Season> = Default::default();
+        let mut out = std::collections::BTreeMap::new();
+        for (s, e) in episodes {
+            if !seasons.contains_key(s) {
+                let mut season = Season {
+                    series_id: series.id.clone(),
+                    number: *s,
+                    ..Season::default()
+                };
+                self.catalog.create_season(&mut season).await.unwrap();
+                seasons.insert(*s, season);
+            }
+            let mut episode = Episode {
+                season_id: seasons[s].id.clone(),
+                series_id: series.id.clone(),
+                number: *e,
+                absolute_number: (*s - 1) * 10 + *e,
+                title: format!("E{e}"),
+                air_date: "2020-01-01".into(),
+                runtime_s: 1500,
+                ..Episode::default()
+            };
+            self.catalog.save_episode(&mut episode).await.unwrap();
+            out.insert(format!("{s}.{e}"), episode);
+        }
+        for table in ["series", "seasons", "episodes"] {
+            let column = if table == "series" { "id" } else { "series_id" };
+            self.db
+                .db()
+                .query(&format!(
+                    "UPDATE {table} SET monitored = ? WHERE {column} = ?"
+                ))
+                .bind(true)
+                .bind(series.id.as_str())
+                .execute(self.db.db())
+                .await
+                .unwrap();
+        }
+        (series, out)
+    }
+
+    async fn file(&self, library: &Library, owner_kind: &str, owner_id: &str, rel: &str) {
+        let mut file = VideoFile {
+            owner_kind: owner_kind.to_string(),
+            owner_id: owner_id.to_string(),
+            library_id: library.id.clone(),
+            rel_path: rel.to_string(),
+            size: 100,
+            mtime: Timestamp(1_000),
+            version: "v1".to_string(),
+            ..VideoFile::default()
+        };
+        self.catalog
+            .save_video_file(&mut file, &mut [])
+            .await
+            .unwrap();
+    }
+
+    async fn searched_at(&self, table: &str, id: &str) -> Option<i64> {
+        self.db
+            .db()
+            .query(&format!("SELECT searched_at FROM {table} WHERE id = ?"))
+            .bind(id)
+            .fetch_one(self.db.db())
+            .await
+            .unwrap()
+            .get("searched_at")
+            .unwrap()
+    }
+
+    async fn missing(&self) -> WantedResult {
+        self.wanted.missing(&quiet, &no_warn).await.unwrap()
+    }
+
+    async fn cutoff(&self) -> WantedResult {
+        self.wanted.cutoff(&quiet, &no_warn).await.unwrap()
+    }
+
+    async fn rss(&self) -> RssResult {
+        self.wanted.rss(&quiet, &no_warn).await.unwrap()
+    }
+
+    /// Starts job `kind`, runs the scheduler until it ends, and returns the
+    /// job's result.
+    async fn run_job(&self, kind: &str) -> Value {
+        let job = wanted::start(&self.scheduler, kind)
+            .await
+            .unwrap()
+            .expect("no job is active");
+        assert_eq!(job.kind, kind);
+        assert_eq!(job.key, kind);
+        let token = tokio_util::sync::CancellationToken::new();
+        let run = {
+            let scheduler = Arc::clone(&self.scheduler);
+            let token = token.clone();
+            tokio::spawn(async move { scheduler.run(token).await })
+        };
+        let mut job = self.tasks.get_job(&job.id).await.unwrap();
+        for _ in 0..400 {
+            if matches!(job.state, JobState::Completed | JobState::Failed) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            job = self.tasks.get_job(&job.id).await.unwrap();
+        }
+        token.cancel();
+        let _ = run.await;
+        assert_eq!(job.state, JobState::Completed, "{}", job.error);
+        serde_json::from_str(job.result.as_ref().unwrap().get()).unwrap()
+    }
+}
+
+// --- film availability --------------------------------------------------------
+
+fn day(text: &str) -> NaiveDate {
+    NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap()
+}
+
+#[test]
+fn announced_is_always_available() {
+    let today = day("2025-06-01");
+    assert!(available(
+        Availability::Announced,
+        &ReleaseDates::default(),
+        today
+    ));
+    let future = ReleaseDates {
+        in_cinemas: Some(day("2030-01-01")),
+        ..ReleaseDates::default()
+    };
+    assert!(available(Availability::Announced, &future, today));
+}
+
+#[test]
+fn in_cinemas_waits_for_the_theatrical_date() {
+    let today = day("2025-06-01");
+    let at = |d: &str| ReleaseDates {
+        in_cinemas: Some(day(d)),
+        ..ReleaseDates::default()
+    };
+    assert!(available(Availability::InCinemas, &at("2025-06-01"), today));
+    assert!(available(Availability::InCinemas, &at("2025-01-01"), today));
+    assert!(!available(
+        Availability::InCinemas,
+        &at("2025-06-02"),
+        today
+    ));
+    assert!(!available(
+        Availability::InCinemas,
+        &ReleaseDates::default(),
+        today
+    ));
+    // A digital date alone is not a theatrical date.
+    let digital = ReleaseDates {
+        digital: Some(day("2020-01-01")),
+        ..ReleaseDates::default()
+    };
+    assert!(!available(Availability::InCinemas, &digital, today));
+}
+
+#[test]
+fn released_waits_for_the_digital_or_physical_date() {
+    let today = day("2025-06-01");
+    let digital = ReleaseDates {
+        in_cinemas: Some(day("2024-01-01")),
+        digital: Some(day("2025-06-01")),
+        physical: None,
+    };
+    assert!(available(Availability::Released, &digital, today));
+    let physical = ReleaseDates {
+        physical: Some(day("2025-05-01")),
+        ..ReleaseDates::default()
+    };
+    assert!(available(Availability::Released, &physical, today));
+    // The earlier of the two counts.
+    let both = ReleaseDates {
+        in_cinemas: None,
+        digital: Some(day("2026-01-01")),
+        physical: Some(day("2025-05-01")),
+    };
+    assert!(available(Availability::Released, &both, today));
+    // A future home release wins over an old theatrical date.
+    let later = ReleaseDates {
+        in_cinemas: Some(day("2020-01-01")),
+        digital: Some(day("2025-07-01")),
+        physical: None,
+    };
+    assert!(!available(Availability::Released, &later, today));
+    assert!(!available(
+        Availability::Released,
+        &ReleaseDates::default(),
+        today
+    ));
+}
+
+#[test]
+fn released_falls_back_to_ninety_days_after_cinemas() {
+    let today = day("2025-06-01");
+    let cinemas = |d: &str| ReleaseDates {
+        in_cinemas: Some(day(d)),
+        ..ReleaseDates::default()
+    };
+    // 2025-03-03 + 90 days = 2025-06-01.
+    assert!(available(
+        Availability::Released,
+        &cinemas("2025-03-03"),
+        today
+    ));
+    assert!(!available(
+        Availability::Released,
+        &cinemas("2025-03-04"),
+        today
+    ));
+    assert!(!available(
+        Availability::Released,
+        &cinemas("2025-05-01"),
+        today
+    ));
+}
+
+#[test]
+fn availability_keys() {
+    assert_eq!(Availability::from_key("announced"), Availability::Announced);
+    assert_eq!(
+        Availability::from_key("in_cinemas"),
+        Availability::InCinemas
+    );
+    assert_eq!(Availability::from_key("released"), Availability::Released);
+    assert_eq!(Availability::from_key(""), Availability::Released);
+}
+
+#[test]
+fn names_normalize_for_matching() {
+    assert_eq!(normalize("The Movie"), "movie");
+    assert_eq!(normalize("Law & Order: SVU"), "lawandordersvu");
+    assert_eq!(normalize("the.office"), "office");
+    assert_eq!(normalize("The"), "the");
+}
+
+#[tokio::test]
+async fn the_missing_search_honours_each_availability_mode() {
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES, "hd").await;
+    let movie = env.movie(&films).await;
+    // Nothing to grab, so no open grab holds the film between the runs.
+    env.list(&[]);
+    let today = chrono::Utc::now().date_naive();
+    let ago = |days: i64| (today - chrono::Duration::days(days)).to_string();
+    let ahead = |days: i64| (today + chrono::Duration::days(days)).to_string();
+    let set = |minimum: &str, cinemas: Option<String>, digital: Option<String>| {
+        let db = env.db.db().clone();
+        let id = movie.id.clone();
+        let minimum = minimum.to_string();
+        async move {
+            db.query(
+                "UPDATE movies SET minimum_availability = ?, in_cinemas_date = ?, \
+                 digital_release_date = ?, physical_release_date = NULL, release_date = NULL, \
+                 searched_at = NULL WHERE id = ?",
+            )
+            .bind(minimum)
+            .bind(cinemas)
+            .bind(digital)
+            .bind(id)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+    };
+
+    // released, in cinemas 30 days ago, no home release: not yet.
+    set("released", Some(ago(30)), None).await;
+    assert_eq!(env.missing().await.wanted, 0);
+    // released, in cinemas 120 days ago: the +90 days fallback.
+    set("released", Some(ago(120)), None).await;
+    assert_eq!(env.missing().await.wanted, 1);
+    // released, digital tomorrow: not yet, whatever the cinemas date.
+    set("released", Some(ago(120)), Some(ahead(1))).await;
+    assert_eq!(env.missing().await.wanted, 0);
+    // in_cinemas: from the theatrical date.
+    set("in_cinemas", Some(ahead(5)), None).await;
+    assert_eq!(env.missing().await.wanted, 0);
+    set("in_cinemas", Some(ago(1)), None).await;
+    assert_eq!(env.missing().await.wanted, 1);
+    // announced: always.
+    set("announced", None, None).await;
+    let result = env.missing().await;
+    assert_eq!(result.wanted, 1);
+    assert_eq!(result.nothing_found, 1);
+    // One search per run that found the film wanted.
+    assert_eq!(env.searches().len(), 3);
+}
+
+// --- wanted-missing -------------------------------------------------------------
+
+#[tokio::test]
+async fn the_missing_job_searches_and_grabs_missing_items() {
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES, "hd").await;
+    let shows = env.library(KIND_SHOWS, "hd").await;
+    let movie = env.movie(&films).await;
+    let (_, eps) = env.series(&shows, &[(1, 1), (1, 2)]).await;
+    // 1.2 has a file: not missing.
+    env.file(
+        &shows,
+        OWNER_EPISODE,
+        &eps["1.2"].id,
+        "Show/Season 01/Show.S01E02.720p.WEB-DL.H.264-OLD.mkv",
+    )
+    .await;
+    env.list(&[
+        "The.Movie.2021.1080p.WEB-DL.H.264-GRP",
+        "Show.S01E01.1080p.WEB-DL.H.264-GRP",
+    ]);
+    let result = env.run_job(wanted::JOB_MISSING).await;
+    assert_eq!(result["titles"], 2, "{result}");
+    assert_eq!(result["wanted"], 2, "{result}");
+    assert_eq!(result["searched"], 2);
+    assert_eq!(result["grabbed"], 2);
+    assert_eq!(result["nothing_found"], 0);
+    assert_eq!(result["grabs"].as_array().unwrap().len(), 2);
+    assert_eq!(env.searches().len(), 2);
+    assert_eq!(env.grabs_sent(), 2);
+    assert!(env.searched_at("movies", &movie.id).await.is_some());
+    assert!(env.searched_at("episodes", &eps["1.1"].id).await.is_some());
+    assert!(env.searched_at("episodes", &eps["1.2"].id).await.is_none());
+
+    // The next run skips both: searched within 24 hours and an open grab.
+    let again = env.missing().await;
+    assert_eq!(again.wanted, 0);
+    assert_eq!(again.skipped_recent, 2);
+    assert_eq!(env.searches().len(), 2);
+}
+
+#[tokio::test]
+async fn an_item_searched_within_a_day_is_skipped() {
+    let mut env = env().await;
+    let shows = env.library(KIND_SHOWS, "hd").await;
+    let (_, eps) = env.series(&shows, &[(1, 1), (1, 2)]).await;
+    let recent = Timestamp::now()
+        .sub(crate::timestamp::Duration(2 * HOUR.0))
+        .0;
+    let old = Timestamp::now()
+        .sub(crate::timestamp::Duration(25 * HOUR.0))
+        .0;
+    for (id, at) in [(&eps["1.1"].id, recent), (&eps["1.2"].id, old)] {
+        env.db
+            .db()
+            .query("UPDATE episodes SET searched_at = ? WHERE id = ?")
+            .bind(at)
+            .bind(id.as_str())
+            .execute(env.db.db())
+            .await
+            .unwrap();
+    }
+    env.list(&[]);
+    let result = env.missing().await;
+    assert_eq!(result.skipped_recent, 1);
+    assert_eq!(result.wanted, 1);
+    assert_eq!(result.nothing_found, 1);
+    let searches = env.searches();
+    assert_eq!(searches.len(), 1);
+    assert_eq!(searches[0].q("ep"), "2");
+}
+
+#[tokio::test]
+async fn an_unmonitored_season_or_series_is_not_searched() {
+    let mut env = env().await;
+    let shows = env.library(KIND_SHOWS, "hd").await;
+    let (series, _) = env.series(&shows, &[(1, 1), (2, 1)]).await;
+    env.list(&[]);
+    // Season 1 off: only season 2 is searched.
+    env.exec(
+        "UPDATE seasons SET monitored = FALSE WHERE series_id = ? AND number = 1",
+        &[&series.id],
+    )
+    .await;
+    let result = env.missing().await;
+    assert_eq!(result.wanted, 1);
+    let searches = env.searches();
+    assert_eq!(searches.len(), 1);
+    assert_eq!(searches[0].q("season"), "2");
+
+    // The series off: nothing, even with the episodes monitored.
+    env.exec("UPDATE episodes SET searched_at = NULL", &[])
+        .await;
+    env.exec(
+        "UPDATE series SET monitored = FALSE WHERE id = ?",
+        &[&series.id],
+    )
+    .await;
+    let result = env.missing().await;
+    assert_eq!(result.titles, 0);
+    assert_eq!(result.wanted, 0);
+    assert_eq!(env.searches().len(), 1);
+}
+
+#[tokio::test]
+async fn an_unaired_or_unmonitored_episode_is_not_searched() {
+    let mut env = env().await;
+    let shows = env.library(KIND_SHOWS, "hd").await;
+    let (_, eps) = env.series(&shows, &[(1, 1), (1, 2)]).await;
+    env.exec(
+        "UPDATE episodes SET air_date = '2999-01-01' WHERE id = ?",
+        &[&eps["1.1"].id],
+    )
+    .await;
+    env.exec(
+        "UPDATE episodes SET monitored = FALSE WHERE id = ?",
+        &[&eps["1.2"].id],
+    )
+    .await;
+    env.list(&[]);
+    let result = env.missing().await;
+    assert_eq!(result.wanted, 0);
+    assert!(env.searches().is_empty());
+}
+
+#[tokio::test]
+async fn a_season_with_three_missing_episodes_is_searched_as_a_pack_first() {
+    let mut env = env().await;
+    let shows = env.library(KIND_SHOWS, "hd").await;
+    let (_, eps) = env.series(&shows, &[(1, 1), (1, 2), (1, 3), (2, 1)]).await;
+    env.list(&[
+        "Show.S01.1080p.WEB-DL.H.264-PACK",
+        "Show.S01E01.1080p.WEB-DL.H.264-ONE",
+        "Show.S02E01.1080p.WEB-DL.H.264-TWO",
+    ]);
+    let result = env.missing().await;
+    assert_eq!(result.wanted, 4);
+    assert_eq!(result.searched, 4);
+    assert_eq!(result.grabbed, 4);
+    // One pack search for season 1, one episode search for season 2.
+    let searches = env.searches();
+    assert_eq!(searches.len(), 2, "{searches:?}");
+    assert_eq!(searches[0].q("season"), "1");
+    assert_eq!(searches[0].q("ep"), "");
+    assert_eq!(searches[1].q("season"), "2");
+    assert_eq!(searches[1].q("ep"), "1");
+    assert_eq!(result.grabs.len(), 2);
+    assert_eq!(result.grabs[0].kind, "season");
+    assert_eq!(
+        result.grabs[0].release_title,
+        "Show.S01.1080p.WEB-DL.H.264-PACK"
+    );
+    assert_eq!(result.grabs[0].episode_ids.len(), 3);
+    assert_eq!(result.grabs[1].kind, "episode");
+    for key in ["1.1", "1.2", "1.3", "2.1"] {
+        assert!(env.searched_at("episodes", &eps[key].id).await.is_some());
+    }
+}
+
+#[tokio::test]
+async fn an_item_with_an_open_grab_is_skipped() {
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES, "hd").await;
+    env.movie(&films).await;
+    env.list(&["The.Movie.2021.1080p.WEB-DL.H.264-GRP"]);
+    assert_eq!(env.missing().await.grabbed, 1);
+    env.exec("UPDATE movies SET searched_at = NULL", &[]).await;
+    let result = env.missing().await;
+    assert_eq!(result.skipped_in_flight, 1);
+    assert_eq!(result.wanted, 0);
+    assert_eq!(env.grabs_sent(), 1);
+}
+
+#[tokio::test]
+async fn a_failing_indexer_in_back_off_is_not_asked() {
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES, "hd").await;
+    env.movie(&films).await;
+    env.list(&["The.Movie.2021.1080p.WEB-DL.H.264-GRP"]);
+    let until = Timestamp::now().add(crate::timestamp::Duration(HOUR.0)).0;
+    env.db
+        .db()
+        .query(
+            "INSERT INTO indexer_status (indexer_id, failures, paused_until, pause_reason) \
+             VALUES ('i1', 3, ?, 'failing')",
+        )
+        .bind(until)
+        .execute(env.db.db())
+        .await
+        .unwrap();
+    let result = env.missing().await;
+    assert_eq!(result.wanted, 1);
+    assert_eq!(result.nothing_found, 1);
+    assert!(env.searches().is_empty());
+    assert_eq!(env.grabs_sent(), 0);
+
+    // The RSS sync skips it too.
+    let rss = env.rss().await;
+    assert_eq!(rss.indexers[0].outcome, "skipped");
+    assert!(env.searches().is_empty());
+}
+
+#[tokio::test]
+async fn an_indexer_the_title_tags_exclude_is_not_asked() {
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES, "hd").await;
+    let movie = env.movie(&films).await;
+    let mut settings = indexer("Feed", &env.fake.url(), true);
+    settings.tags = vec!["4k".into()];
+    env.acq
+        .update_indexer("i1", &settings, None, Timestamp::now())
+        .await
+        .unwrap();
+    env.list(&["The.Movie.2021.1080p.WEB-DL.H.264-GRP"]);
+    // The film has no tags: a tagged indexer is not for it.
+    let result = env.missing().await;
+    assert_eq!(result.nothing_found, 1);
+    assert!(env.searches().is_empty());
+
+    // Sharing the tag lets it in.
+    env.exec(
+        "INSERT INTO title_tags (title_kind, title_id, tag, added_at) VALUES (?, ?, '4k', 0)",
+        &[TITLE_MOVIE, &movie.id],
+    )
+    .await;
+    env.exec("UPDATE movies SET searched_at = NULL", &[]).await;
+    let result = env.missing().await;
+    assert_eq!(result.grabbed, 1);
+    assert_eq!(env.searches().len(), 1);
+}
+
+// --- wanted-cutoff --------------------------------------------------------------
+
+#[tokio::test]
+async fn the_cutoff_job_searches_items_below_the_cutoff_and_grabs_upgrades() {
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES, "hd").await;
+    let movie = env.movie(&films).await;
+    env.file(
+        &films,
+        OWNER_MOVIE,
+        &movie.id,
+        "The Movie (2021)/The.Movie.2021.720p.WEB-DL.H.264-OLD.mkv",
+    )
+    .await;
+    env.list(&["The.Movie.2021.1080p.WEB-DL.H.264-GRP"]);
+    // The missing job leaves a film with a file alone.
+    assert_eq!(env.missing().await.wanted, 0);
+    let result = env.run_job(wanted::JOB_CUTOFF).await;
+    assert_eq!(result["wanted"], 1, "{result}");
+    assert_eq!(result["grabbed"], 1);
+    assert_eq!(
+        result["grabs"][0]["release_title"],
+        "The.Movie.2021.1080p.WEB-DL.H.264-GRP"
+    );
+    assert_eq!(env.grabs_sent(), 1);
+}
+
+#[tokio::test]
+async fn the_cutoff_job_grabs_no_release_that_is_not_an_upgrade() {
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES, "hd").await;
+    let movie = env.movie(&films).await;
+    env.file(
+        &films,
+        OWNER_MOVIE,
+        &movie.id,
+        "The Movie (2021)/The.Movie.2021.720p.WEB-DL.H.264-OLD.mkv",
+    )
+    .await;
+    env.list(&["The.Movie.2021.720p.WEB-DL.H.264-SAME"]);
+    let result = env.cutoff().await;
+    assert_eq!(result.wanted, 1);
+    assert_eq!(result.nothing_found, 1);
+    assert_eq!(env.searches().len(), 1);
+    assert_eq!(env.grabs_sent(), 0);
+}
+
+#[tokio::test]
+async fn the_cutoff_job_skips_profiles_without_upgrades_and_met_cutoffs() {
+    let mut env = env().await;
+    let no_upgrades = env.library(KIND_MOVIES, "nu").await;
+    let movie = env.movie(&no_upgrades).await;
+    env.file(
+        &no_upgrades,
+        OWNER_MOVIE,
+        &movie.id,
+        "The Movie (2021)/The.Movie.2021.720p.WEB-DL.H.264-OLD.mkv",
+    )
+    .await;
+    let shows = env.library(KIND_SHOWS, "hd").await;
+    let (_, eps) = env.series(&shows, &[(1, 1)]).await;
+    env.file(
+        &shows,
+        OWNER_EPISODE,
+        &eps["1.1"].id,
+        "Show/Season 01/Show.S01E01.1080p.WEB-DL.H.264-TOP.mkv",
+    )
+    .await;
+    env.list(&["The.Movie.2021.1080p.WEB-DL.H.264-GRP"]);
+    let result = env.cutoff().await;
+    assert_eq!(result.wanted, 0);
+    assert!(env.searches().is_empty());
+}
+
+// --- rss-sync ------------------------------------------------------------------
+
+#[tokio::test]
+async fn the_rss_job_grabs_a_matched_item_and_skips_it_on_the_next_run() {
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES, "hd").await;
+    let shows = env.library(KIND_SHOWS, "hd").await;
+    env.movie(&films).await;
+    let (_, eps) = env.series(&shows, &[(1, 1), (1, 2)]).await;
+    env.list_dated(&[
+        (
+            "The.Movie.2021.1080p.WEB-DL.H.264-GRP",
+            "Tue, 14 Nov 2023 22:13:20 +0000",
+        ),
+        (
+            "Show.S01E02.1080p.WEB-DL.H.264-GRP",
+            "Tue, 14 Nov 2023 22:10:00 +0000",
+        ),
+        (
+            "Other.Show.S01E01.1080p.WEB-DL.H.264-GRP",
+            "Tue, 14 Nov 2023 22:00:00 +0000",
+        ),
+    ]);
+    let result = env.run_job(wanted::JOB_RSS).await;
+    assert_eq!(result["indexers"][0]["outcome"], "read", "{result}");
+    assert_eq!(result["items"], 3);
+    assert_eq!(result["new_items"], 3);
+    assert_eq!(result["unmatched"], 1);
+    assert_eq!(result["matched"], 2);
+    assert_eq!(result["grabbed"], 2);
+    let grabs = result["grabs"].as_array().unwrap();
+    assert_eq!(grabs.len(), 2);
+    let kind = |k: &str| grabs.iter().find(|g| g["kind"] == k).expect(k);
+    assert_eq!(
+        kind("movie")["release_title"],
+        "The.Movie.2021.1080p.WEB-DL.H.264-GRP"
+    );
+    assert_eq!(kind("episode")["episode_ids"], json!([eps["1.2"].id]));
+    assert_eq!(env.grabs_sent(), 2);
+    // A feed read: one request with no query.
+    let searches = env.searches();
+    assert_eq!(searches.len(), 1);
+    assert_eq!(searches[0].q("t"), "search");
+    assert_eq!(searches[0].q("q"), "");
+
+    // The next sync reads the feed again and skips what it read.
+    env.list_dated(&[
+        (
+            "The.Movie.2021.1080p.WEB-DL.H.264-GRP",
+            "Tue, 14 Nov 2023 22:13:20 +0000",
+        ),
+        (
+            "Show.S01E02.1080p.WEB-DL.H.264-GRP",
+            "Tue, 14 Nov 2023 22:10:00 +0000",
+        ),
+        (
+            "Other.Show.S01E01.1080p.WEB-DL.H.264-GRP",
+            "Tue, 14 Nov 2023 22:00:00 +0000",
+        ),
+    ]);
+    let again = env.rss().await;
+    assert_eq!(again.items, 3);
+    assert_eq!(again.new_items, 0);
+    assert_eq!(again.skipped_read, 3);
+    assert_eq!(again.matched, 0);
+    assert_eq!(env.grabs_sent(), 2);
+}
+
+#[tokio::test]
+async fn the_rss_job_does_not_read_an_indexer_with_rss_off() {
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES, "hd").await;
+    env.movie(&films).await;
+    env.acq
+        .update_indexer(
+            "i1",
+            &indexer("Feed", &env.fake.url(), false),
+            None,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    env.acq
+        .create_indexer(
+            "i2",
+            &indexer("Second", &env.fake.url(), true),
+            &Secret::new("k2"),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    env.list_dated(&[(
+        "The.Movie.2021.1080p.WEB-DL.H.264-GRP",
+        "Tue, 14 Nov 2023 22:13:20 +0000",
+    )]);
+    let result = env.rss().await;
+    assert_eq!(result.indexers.len(), 1);
+    assert_eq!(result.indexers[0].indexer_id, "i2");
+    assert_eq!(result.grabbed, 1);
+    let searches = env.searches();
+    assert_eq!(searches.len(), 1);
+    assert_eq!(searches[0].q("apikey"), "k2");
+}
+
+#[tokio::test]
+async fn the_rss_job_grabs_a_season_pack_only_when_the_whole_season_is_wanted() {
+    let mut env = env().await;
+    let shows = env.library(KIND_SHOWS, "hd").await;
+    let (_, eps) = env.series(&shows, &[(1, 1), (1, 2), (2, 1), (2, 2)]).await;
+    // Season 2 has a file at the cutoff: its pack is not wanted.
+    env.file(
+        &shows,
+        OWNER_EPISODE,
+        &eps["2.1"].id,
+        "Show/Season 02/Show.S02E01.1080p.WEB-DL.H.264-TOP.mkv",
+    )
+    .await;
+    env.list_dated(&[
+        (
+            "Show.S01.1080p.WEB-DL.H.264-PACK",
+            "Tue, 14 Nov 2023 22:13:20 +0000",
+        ),
+        (
+            "Show.S01E01.1080p.WEB-DL.H.264-ONE",
+            "Tue, 14 Nov 2023 22:13:00 +0000",
+        ),
+        (
+            "Show.S02.1080p.WEB-DL.H.264-PACK",
+            "Tue, 14 Nov 2023 22:12:00 +0000",
+        ),
+    ]);
+    let result = env.rss().await;
+    assert_eq!(result.not_wanted, 1, "{result:?}");
+    assert_eq!(result.matched, 2);
+    // The pack goes first; the single episode it covers is then in flight.
+    assert_eq!(result.grabbed, 1);
+    assert_eq!(result.skipped_in_flight, 1);
+    assert_eq!(result.grabs[0].kind, "season");
+    assert_eq!(result.grabs[0].season, Some(1));
+    assert_eq!(env.grabs_sent(), 1);
+}
+
+#[tokio::test]
+async fn the_rss_job_respects_title_tags() {
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES, "hd").await;
+    env.movie(&films).await;
+    let mut settings = indexer("Feed", &env.fake.url(), true);
+    settings.tags = vec!["4k".into()];
+    env.acq
+        .update_indexer("i1", &settings, None, Timestamp::now())
+        .await
+        .unwrap();
+    env.list_dated(&[(
+        "The.Movie.2021.1080p.WEB-DL.H.264-GRP",
+        "Tue, 14 Nov 2023 22:13:20 +0000",
+    )]);
+    let result = env.rss().await;
+    assert_eq!(result.new_items, 1);
+    assert_eq!(result.not_wanted, 1);
+    assert_eq!(result.grabbed, 0);
+    assert_eq!(env.grabs_sent(), 0);
+}
+
+#[tokio::test]
+async fn a_job_already_active_is_not_started_again() {
+    let env = env().await;
+    let first = wanted::start(&env.scheduler, wanted::JOB_MISSING)
+        .await
+        .unwrap();
+    assert!(first.is_some());
+    let second = wanted::start(&env.scheduler, wanted::JOB_MISSING)
+        .await
+        .unwrap();
+    assert!(second.is_none());
+}

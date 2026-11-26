@@ -14,6 +14,8 @@
 //!   clients.
 //! - [`titles`]: search a film or episode of the library and grab the best
 //!   release (title page searches and the `title-search` job).
+//! - [`wanted`]: the timed `wanted-missing`, `wanted-cutoff` and `rss-sync`
+//!   jobs.
 
 pub mod blocklist;
 pub mod grab;
@@ -26,8 +28,11 @@ pub mod search;
 pub mod streams;
 pub mod tags;
 pub mod titles;
+pub mod wanted;
 
 #[cfg(test)]
 mod health_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wanted_tests;

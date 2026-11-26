@@ -32,6 +32,15 @@ fn movie_update_columns() -> Vec<UpdateColumn<MovieUpdate>> {
         ("release_date", |u: &MovieUpdate| {
             str_or_null(&u.release_date)
         }),
+        ("in_cinemas_date", |u: &MovieUpdate| {
+            str_or_null(&u.in_cinemas_date)
+        }),
+        ("digital_release_date", |u: &MovieUpdate| {
+            str_or_null(&u.digital_release_date)
+        }),
+        ("physical_release_date", |u: &MovieUpdate| {
+            str_or_null(&u.physical_release_date)
+        }),
         ("runtime_s", |u: &MovieUpdate| int_or_null(u.runtime_s)),
         ("status", |u: &MovieUpdate| str_or_null(&u.status)),
         ("overview", |u: &MovieUpdate| str_or_null(&u.overview)),

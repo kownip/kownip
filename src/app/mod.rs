@@ -661,11 +661,19 @@ impl App {
                 fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
             );
         }
-        if let Err(e) = crate::acquisition::titles::register(
+        let title_search = Arc::new(crate::acquisition::titles::TitleSearch::from_db(
+            database.clone(),
+        ));
+        if let Err(e) = crate::acquisition::titles::register(&scheduler, &title_search) {
+            return Err(
+                fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+            );
+        }
+        if let Err(e) = crate::acquisition::wanted::register(
             &scheduler,
-            &Arc::new(crate::acquisition::titles::TitleSearch::from_db(
-                database.clone(),
-            )),
+            &Arc::new(crate::acquisition::wanted::Wanted::new(Arc::clone(
+                &title_search,
+            ))),
         ) {
             return Err(
                 fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
@@ -842,6 +850,12 @@ impl App {
             .start(poll_token.clone())
         };
         let sweep_handle = Arc::clone(&requests).start_sweep(poll_token.clone());
+        // The wanted engine's timers (missing, cutoff, RSS sync).
+        let wanted_handle = crate::acquisition::wanted::start_timers(
+            Arc::clone(&scheduler),
+            Arc::clone(&schedules),
+            poll_token.clone(),
+        );
 
         // 24. the signer.
         let signer = match signedlink::Signer::new(&generate_signing_key()) {
@@ -1102,7 +1116,10 @@ impl App {
             credits: Mutex::new(credits),
             scan_timer: Mutex::new(Some(scan_timer)),
             requests,
-            downloads: Mutex::new(Some((poll_token, vec![poll_handle, sweep_handle]))),
+            downloads: Mutex::new(Some((
+                poll_token,
+                vec![poll_handle, sweep_handle, wanted_handle],
+            ))),
             scheduler_run: Mutex::new(Some((scheduler_token, scheduler_run))),
             closed: Mutex::new(false),
         });
