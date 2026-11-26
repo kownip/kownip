@@ -180,6 +180,9 @@ pub struct Connection {
     pub seed_ratio: Option<f64>,
     /// Built-in torrent engine: stop seeding after this many minutes.
     pub seed_minutes: Option<u32>,
+    /// Built-in Usenet engine: connections to open to the provider; `None`
+    /// uses the engine's default.
+    pub connections: Option<u32>,
 }
 
 /// The output path of an on-demand download: what follows names the item in

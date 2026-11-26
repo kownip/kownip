@@ -7,7 +7,7 @@ use std::time::Duration;
 use infinidysk_testkit::{post, Article, LoopbackServer};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
-use super::engine_usenet::{Server, UsenetEngine, STREAM_PREFIX};
+use super::engine_usenet::{Server, UsenetEngine, DEFAULT_CONNECTIONS, STREAM_PREFIX};
 use super::ItemStatus;
 
 const ARTICLE: usize = 16 << 10;
@@ -171,4 +171,53 @@ async fn jobs_survive_a_restart() {
         .join(".jobs")
         .join(format!("{id}.json"))
         .exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reconfigured_engine_still_downloads() {
+    let data = mkv(100_000);
+    let articles = post("m", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let nntp = LoopbackServer::start(articles).await.unwrap();
+    let port = nntp.addr().port();
+    let folder = tempfile::tempdir().unwrap();
+    let engine = UsenetEngine::start(&server(port), folder.path().to_path_buf())
+        .await
+        .unwrap();
+
+    // The same settings change nothing; new ones swap the pool.
+    engine.apply(&server(port)).unwrap();
+    assert_eq!(engine.applied().connections, 4);
+    engine
+        .apply(&Server {
+            connections: 2,
+            ..server(port)
+        })
+        .unwrap();
+    assert_eq!(engine.applied().connections, 2);
+
+    let id = engine.add(&xml, "The.Movie.2021", "kownip", false).unwrap();
+    let item = wait_done(&engine, &id).await;
+    assert_eq!(item.status, ItemStatus::Completed, "{:?}", item.message);
+    let dir = std::path::PathBuf::from(item.output_path.unwrap());
+    let written: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(written.len(), 1, "{written:?}");
+    assert_eq!(std::fs::read(&written[0]).unwrap(), data);
+}
+
+#[test]
+fn server_of_uses_the_set_connections() {
+    let mut c = crate::download::Connection {
+        host: "news.example".into(),
+        port: 563,
+        tls: true,
+        connections: None,
+        ..Default::default()
+    };
+    assert_eq!(Server::of(&c).connections, DEFAULT_CONNECTIONS);
+    c.connections = Some(30);
+    assert_eq!(Server::of(&c).connections, 30);
 }

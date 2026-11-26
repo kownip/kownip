@@ -153,6 +153,7 @@ fn client(name: &str, port: u16, priority: u8, enabled: bool) -> ClientSettings 
         on_demand: false,
         seed_ratio: None,
         seed_minutes: None,
+        connections: None,
     }
 }
 

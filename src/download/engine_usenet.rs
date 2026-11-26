@@ -91,7 +91,9 @@ impl Server {
             tls: connection.tls,
             username: connection.username.clone(),
             password: connection.secret.reveal().to_string(),
-            connections: DEFAULT_CONNECTIONS,
+            connections: connection
+                .connections
+                .map_or(DEFAULT_CONNECTIONS, |n| n as usize),
         }
     }
 }
@@ -144,6 +146,8 @@ pub struct UsenetEngine {
     vfs: infinidysk_vfs::Vfs,
     folder: PathBuf,
     jobs: Mutex<BTreeMap<String, Job>>,
+    /// The provider settings in use (same key; password, TLS and connections may change).
+    applied: Mutex<Server>,
 }
 
 static ENGINES: tokio::sync::Mutex<Option<HashMap<String, Arc<UsenetEngine>>>> =
@@ -164,6 +168,7 @@ pub async fn engine(server: &Server) -> Result<Arc<UsenetEngine>, Error> {
     let mut engines = ENGINES.lock().await;
     let map = engines.get_or_insert_with(HashMap::new);
     if let Some(e) = map.get(&server.key()) {
+        e.apply(server)?;
         return Ok(Arc::clone(e));
     }
     let e = UsenetEngine::start(server, folder).await?;
@@ -213,45 +218,50 @@ fn safe(part: &str) -> String {
     }
 }
 
+/// The provider `server` describes: its endpoint and a connection pool.
+fn provider(server: &Server) -> Result<Provider, Error> {
+    let credentials = (!server.username.is_empty()).then(|| Credentials {
+        username: server.username.clone(),
+        password: server.password.clone(),
+    });
+    let tls = if server.tls {
+        TlsMode::Verified
+    } else {
+        TlsMode::Plain
+    };
+    let endpoint = Endpoint::new(
+        server.host.clone(),
+        server.port,
+        tls,
+        credentials,
+        Duration::from_secs(30),
+    )
+    .map_err(err)?;
+    let connections = server.connections.max(1);
+    let pool = Pool::new(
+        endpoint,
+        PoolConfig {
+            max_connections: connections,
+            pipeline_depth: 4,
+            idle_timeout: Duration::from_secs(60),
+            min_connections: 0,
+        },
+        Downloads::new(connections * 4),
+    )
+    .map_err(err)?;
+    Ok(Provider {
+        pool,
+        key: server.key(),
+        name: server.host.clone(),
+        priority: 0,
+        backbone: None,
+    })
+}
+
 impl UsenetEngine {
     /// Starts an engine for `server`, writing under `folder`.
     pub async fn start(server: &Server, folder: PathBuf) -> Result<Arc<UsenetEngine>, Error> {
-        let credentials = (!server.username.is_empty()).then(|| Credentials {
-            username: server.username.clone(),
-            password: server.password.clone(),
-        });
-        let tls = if server.tls {
-            TlsMode::Verified
-        } else {
-            TlsMode::Plain
-        };
-        let endpoint = Endpoint::new(
-            server.host.clone(),
-            server.port,
-            tls,
-            credentials,
-            Duration::from_secs(30),
-        )
-        .map_err(err)?;
-        let connections = server.connections.max(1);
-        let pool = Pool::new(
-            endpoint,
-            PoolConfig {
-                max_connections: connections,
-                pipeline_depth: 4,
-                idle_timeout: Duration::from_secs(60),
-                min_connections: 0,
-            },
-            Downloads::new(connections * 4),
-        )
-        .map_err(err)?;
-        let client = Arc::new(Client::new([Provider {
-            pool,
-            key: server.key(),
-            name: server.host.clone(),
-            priority: 0,
-            backbone: None,
-        }]));
+        let client = Arc::new(Client::new([provider(server)?]));
         // The reader needs InfiniDysk's database handle; nothing is stored
         // in it, so an in-memory one does.
         let db = infinidysk_db::Db::connect("sqlite::memory:")
@@ -270,9 +280,28 @@ impl UsenetEngine {
             vfs,
             folder,
             jobs: Mutex::new(BTreeMap::new()),
+            applied: Mutex::new(server.clone()),
         });
         engine.resume();
         Ok(engine)
+    }
+
+    /// Switches new requests to `server`'s settings when they changed. The
+    /// key (host, port, user name) is the same; reads in flight finish on
+    /// the old pool.
+    pub fn apply(&self, server: &Server) -> Result<(), Error> {
+        let mut applied = self.applied.lock().expect("applied");
+        if *applied == *server {
+            return Ok(());
+        }
+        self.client.replace([provider(server)?]);
+        *applied = server.clone();
+        Ok(())
+    }
+
+    /// The provider settings in use.
+    pub fn applied(&self) -> Server {
+        self.applied.lock().expect("applied").clone()
     }
 
     /// Takes an NZB and returns the job id. The import and, in download
