@@ -413,6 +413,7 @@ fn sample_index_asset() -> Asset {
         subtitle: None,
         subtitle_docs: std::collections::HashMap::new(),
         index_presence: Default::default(),
+        mkv_lazy: None,
     }
 }
 

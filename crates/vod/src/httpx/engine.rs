@@ -125,7 +125,10 @@ pub struct Engine {
     pub cache: MetadataCache,
     pub counters: ReadCounters,
     max_metadata_size: u64,
-    ignore_edit_list: bool,
+    pub(super) ignore_edit_list: bool,
+    /// Matroska files with Cues at or above this size load through their
+    /// Cues instead of a whole-file scan (see `cues.rs`).
+    mkv_cues_min_size: u64,
     revalidate: Option<Duration>,
     flights: Mutex<HashMap<Id, Arc<Flight>>>,
     loads: AtomicU64,
@@ -163,6 +166,7 @@ impl Engine {
             counters: ReadCounters::default(),
             max_metadata_size: 64 << 20,
             ignore_edit_list: false,
+            mkv_cues_min_size: super::DEFAULT_MKV_CUES_MIN_SIZE,
             revalidate: Some(Duration::from_secs(2)),
             flights: Mutex::new(HashMap::new()),
             loads: AtomicU64::new(0),
@@ -214,6 +218,13 @@ impl Engine {
     /// None requests a version check on every load; zero restores the default.
     /// Mirrors nginx-vod-module's `vod_ignore_edit_list`. Set it before the
     /// engine serves: parsed assets are cached with the setting in force.
+    /// Matroska files with Cues at or above `size` bytes load through their
+    /// Cues: metadata-only probes and manifests, per-segment cluster reads
+    /// (see `cues.rs` for what that costs). `u64::MAX` turns it off; the
+    /// default is `DEFAULT_MKV_CUES_MIN_SIZE`. Call it before serving starts.
+    pub fn set_mkv_cues_min_size(&mut self, size: u64) {
+        self.mkv_cues_min_size = size;
+    }
     pub fn set_ignore_edit_list(&mut self, ignore: bool) {
         self.ignore_edit_list = ignore;
     }
@@ -577,9 +588,13 @@ impl Engine {
             id,
             self.max_metadata_size,
             self.ignore_edit_list,
+            self.mkv_cues_min_size,
         )?;
         let asset = Asset::from_loaded(id.clone(), file, loaded);
         let mut save = None;
+        // A Cues-loaded asset has no frame tables to store: the index is for
+        // whole-file parses.
+        let store = store.filter(|_| asset.mkv_lazy.is_none());
         if let Some(store) = store {
             self.remember_format(memo_key, asset.format);
             if asset.format == crate::media::FormatId::MKV {

@@ -530,6 +530,7 @@ mod tests {
                 &crate::source::Id::from(name),
                 64 << 20,
                 false,
+                u64::MAX,
             )
             .unwrap()
             {
@@ -608,6 +609,7 @@ mod tests {
             &crate::source::Id::from("test.vtt"),
             64 << 20,
             false,
+            u64::MAX,
         )
         .unwrap()
         {
@@ -628,6 +630,7 @@ mod tests {
             &crate::source::Id::from("x"),
             64 << 20,
             false,
+            u64::MAX,
         ) {
             Err(e) => e,
             Ok(_) => panic!("expected error"),

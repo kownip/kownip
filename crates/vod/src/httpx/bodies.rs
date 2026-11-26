@@ -20,13 +20,18 @@ pub fn fragment_content_type(tracks: &[media::Track]) -> &'static str {
 }
 impl Engine {
     pub fn iframe_body(&self, route: &Route, asset: &Asset) -> Result<Vec<u8>> {
+        if asset.mkv_lazy.is_some() {
+            return Err(super::bad_request(
+                "iframes playlist not supported for a file served through its cues",
+            ));
+        }
         if route.proto == super::Proto::HlsFmp4 {
             return Err(super::bad_request(
                 "iframes playlist not supported with fmp4 container",
             ));
         }
         let tracks = super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_docs)?;
-        let seq = if let Some((durations, offset)) = key_frame_grid(&asset.tracks) {
+        let seq = if let Some((durations, offset)) = asset_key_frame_grid(asset) {
             crate::segment::SequenceInfo {
                 first_key_frame_offset: offset,
                 key_frame_durations: Some(durations),
@@ -285,7 +290,7 @@ impl Engine {
                 total
             };
             let grid = if hls_segments_aligned(route, &tracks) {
-                key_frame_grid(&asset.tracks)
+                asset_key_frame_grid(asset)
             } else {
                 None
             };
@@ -348,6 +353,15 @@ impl Engine {
             },
         })?;
         Ok((body, content_type))
+    }
+}
+
+/// The asset's key-frame grid: from its frame tables, or from the Cues for a
+/// Cues-loaded Matroska asset (see `cues.rs`).
+pub fn asset_key_frame_grid(asset: &Asset) -> Option<(Vec<u32>, i64)> {
+    match &asset.mkv_lazy {
+        Some(lazy) => lazy.key_frame_grid(&asset.tracks),
+        None => key_frame_grid(&asset.tracks),
     }
 }
 
@@ -484,7 +498,7 @@ impl Engine {
         };
         let total = super::timeline_total_millis(self.segment_conf.segment_duration, &tracks);
         let grid = if hls_segments_aligned(route, &tracks) {
-            key_frame_grid(&asset.tracks)
+            asset_key_frame_grid(asset)
         } else {
             None
         };
@@ -497,6 +511,35 @@ impl Engine {
             .map_or((0, 0), |(start, end)| (start, end.min(total)))
     }
 
+    /// The served tracks of one segment `[start_ms, end_ms)`. A whole-file
+    /// asset already holds every frame (`tracks`, returned as is); a
+    /// Cues-loaded Matroska asset reads just the clusters of the segment and
+    /// serves those frames with the same selection and rescaling.
+    pub fn segment_tracks(
+        &self,
+        route: &Route,
+        lease: &super::AssetLease,
+        tracks: Vec<media::Track>,
+        start_ms: u64,
+        end_ms: u64,
+    ) -> Result<Vec<media::Track>> {
+        let asset = lease.asset();
+        let Some(lazy) = &asset.mkv_lazy else {
+            return Ok(tracks);
+        };
+        let timeline = lazy.timeline(&self.counters, lease.file(), self.ignore_edit_list)?;
+        let end = (end_ms > start_ms && end_ms < asset.duration_millis).then_some(end_ms);
+        let window = lazy.window_tracks(
+            &self.counters,
+            lease.file(),
+            timeline,
+            &asset.tracks,
+            start_ms,
+            end,
+        )?;
+        super::serve_tracks(route, asset.format, &window, &asset.subtitle_docs)
+    }
+
     /// Build one HLS fMP4 or DASH fragment from a leased source handle.
     pub fn fragment_body(
         &self,
@@ -507,7 +550,7 @@ impl Engine {
         let tracks = super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_docs)?;
         let tokens = route.tokens.as_ref().expect("routable fragment has tokens");
         let grid = if hls_segments_aligned(route, &tracks) {
-            key_frame_grid(&asset.tracks)
+            asset_key_frame_grid(asset)
         } else {
             None
         };
@@ -520,6 +563,7 @@ impl Engine {
             .ok_or_else(|| {
                 super::not_found("no matching streams were found, probably invalid segment index")
             })?;
+        let tracks = self.segment_tracks(route, lease, tracks, start, end)?;
         let start = start.wrapping_mul(route.desc.timescale as u64) / 1000;
         let end = end.wrapping_mul(route.desc.timescale as u64) / 1000;
         let mut fragment_tracks = Vec::with_capacity(tracks.len());
@@ -782,7 +826,7 @@ impl Engine {
             super::timeline_total_millis(self.segment_conf.segment_duration, &grid_tracks)
         };
         let grid = if container == ContainerFormat::Fmp4 {
-            key_frame_grid(&asset.tracks)
+            asset_key_frame_grid(asset)
         } else {
             None
         };
@@ -967,6 +1011,7 @@ impl Engine {
             .ok_or_else(|| {
                 super::not_found("no matching streams were found, probably invalid segment index")
             })?;
+        let tracks = self.segment_tracks(route, lease, tracks, start, end)?;
         let start = start.wrapping_mul(route.desc.timescale as u64) / 1000;
         let end = end.wrapping_mul(route.desc.timescale as u64) / 1000;
         let sliced: Vec<_> = tracks.iter().map(|t| slice_frames(t, start, end)).collect();
@@ -1083,6 +1128,8 @@ impl Engine {
             .ok_or_else(|| {
                 super::not_found("no matching streams were found, probably invalid segment index")
             })?;
+        let tracks = self.segment_tracks(route, lease, tracks, start, end)?;
+        let track = &tracks[0];
         let (frames, dts, _) = slice_frames(
             track,
             start.wrapping_mul(route.desc.timescale as u64) / 1000,

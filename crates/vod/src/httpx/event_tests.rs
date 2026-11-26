@@ -49,6 +49,7 @@ fn asset_with(tracks: Vec<media::Track>, duration_millis: u64) -> Asset {
         subtitle: None,
         subtitle_docs: std::collections::HashMap::new(),
         index_presence: Default::default(),
+        mkv_lazy: None,
     }
 }
 

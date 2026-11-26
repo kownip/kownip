@@ -426,6 +426,27 @@ impl Engine {
         // asset: a second load after the fact could see a different file and
         // would report a window for a request that failed.
         let mut window = (0, 0);
+        // A Cues-loaded Matroska asset reads its timeline constants before a
+        // request that needs its key-frame grid or its frames.
+        if let Some(lazy) = &asset.mkv_lazy {
+            let needs = match route.kind {
+                Kind::HlsTs | Kind::HlsFmp4 | Kind::DashFragment | Kind::DashWebmFragment => true,
+                Kind::HlsIndex => {
+                    route.proto == super::Proto::HlsFmp4
+                        || super::serve_tracks(
+                            &route,
+                            asset.format,
+                            &asset.tracks,
+                            &asset.subtitle_docs,
+                        )
+                        .is_ok_and(|t| super::hls_segments_aligned(&route, &t))
+                }
+                _ => false,
+            };
+            if needs {
+                lazy.timeline(&self.counters, lease.file(), self.ignore_edit_list)?;
+            }
+        }
         let body = match route.kind {
             Kind::HlsMaster => Ok((
                 self.hls_master_body(&route, asset)?,

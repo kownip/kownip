@@ -43,6 +43,9 @@ pub struct Asset {
     /// blob records exactly what the wire said, so re-encoding it stays
     /// byte-identical.
     pub index_presence: IndexPresence,
+    /// Set for a Matroska asset loaded through its Cues (`cues.rs`): `tracks`
+    /// then carry metadata only, and segments read their own clusters.
+    pub mkv_lazy: Option<Arc<super::MkvLazy>>,
 }
 
 /// See [`Asset::index_presence`]. `None` means "derive from emptiness".
@@ -73,6 +76,7 @@ impl Asset {
             duration_millis,
             subtitle,
             subtitle_docs,
+            mkv_lazy,
         ) = match loaded {
             LoadedFile::Container(c) => (
                 Vec::new(),
@@ -84,6 +88,7 @@ impl Asset {
                 c.duration_millis,
                 None,
                 c.subtitle_docs,
+                c.mkv_lazy,
             ),
             LoadedFile::WebVtt { data, doc, track } => {
                 let duration = track.media_info.duration_millis as u64;
@@ -97,6 +102,7 @@ impl Asset {
                     duration,
                     Some(doc),
                     HashMap::new(),
+                    None,
                 )
             }
         };
@@ -116,6 +122,7 @@ impl Asset {
             subtitle,
             subtitle_docs,
             index_presence: IndexPresence::default(),
+            mkv_lazy,
         }
     }
     /// The Go cache's deliberately approximate byte accounting.
