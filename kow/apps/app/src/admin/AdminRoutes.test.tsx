@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { MemoryRouter, Route, Routes, useNavigate as useRouterNavigate } from 'react-router'
 import { AdminPages } from './AdminRoutes'
 import { adminPath } from './router'
 
@@ -281,28 +281,50 @@ test('choosing a tab in the side rail keeps the page tab strip, so its capsule s
   }
 })
 
-test('at phone width a section with pages has a selector of its pages and a gear for its settings; picking a page goes there', async () => {
+test('at phone width a section with pages has chips for its pages and a gear for its settings; picking a page goes there', async () => {
   phoneWidth()
   renderAt('/requests')
   const gear = screen.getByRole('button', { name: 'Requests settings' })
   expect(gear).toHaveClass('section-gear')
-  const select = screen.getByRole('button', { name: 'Waiting pages: Waiting' })
-  fireEvent.click(select)
-  const menu = await screen.findByRole('menu')
-  expect(within(menu).getAllByRole('menuitemradio').map((i) => i.textContent)).toEqual(['Waiting', 'All'])
-  fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'All' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Waiting pages: All' })).toBeInTheDocument())
+  const chips = screen.getByRole('tablist', { name: 'Waiting pages' })
+  expect(within(chips).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Waiting', 'All'])
+  expect(within(chips).getByRole('tab', { name: 'Waiting' })).toHaveAttribute('aria-selected', 'true')
+  fireEvent.click(within(chips).getByRole('tab', { name: 'All' }))
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true'))
   fireEvent.click(screen.getByRole('button', { name: 'Requests settings' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Requests settings' })).toHaveAttribute('aria-pressed', 'true'))
 })
 
-test('at phone width Download lists every page in its selector and has no gear', async () => {
+test('at phone width the page chips and the gear replace the history entry: Back leaves the section', async () => {
+  phoneWidth()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  let back = () => {}
+  function BackHandle() { const navigate = useRouterNavigate(); back = () => { void navigate(-1) }; return null }
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={['/more/system', adminPath('/requests')]} initialIndex={1}>
+        <BackHandle />
+        <Routes>
+          <Route path="more/system" element={<p>System list</p>} />
+          <Route path="admin/*" element={<AdminPages />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  fireEvent.click(within(screen.getByRole('tablist', { name: 'Waiting pages' })).getByRole('tab', { name: 'All' }))
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true'))
+  fireEvent.click(screen.getByRole('button', { name: 'Requests settings' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Requests settings' })).toHaveAttribute('aria-pressed', 'true'))
+  act(() => back())
+  expect(await screen.findByText('System list')).toBeInTheDocument()
+})
+
+test('at phone width Download has a chip for every page and no gear', () => {
   phoneWidth()
   renderAt('/download')
   expect(document.querySelector('.section-gear')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Queue pages: Queue' }))
-  const menu = await screen.findByRole('menu')
-  expect(within(menu).getAllByRole('menuitemradio').map((i) => i.textContent)).toEqual(['Queue', 'History', 'Blocklist', 'Indexers', 'Download Clients'])
+  const chips = screen.getByRole('tablist', { name: 'Queue pages' })
+  expect(within(chips).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Queue', 'History', 'Blocklist', 'Indexers', 'Download Clients'])
 })
 
 test('at phone width a page without pages has no selector and no gear', () => {

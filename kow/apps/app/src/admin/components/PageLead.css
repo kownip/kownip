@@ -17,5 +17,7 @@
 @media (max-width: 760px) {
   .page-lead-long { display: none; }
   .page-lead-short { display: inline; }
+  /* The short copy is one sentence: no reserved second line. */
+  .page-lead { min-block-size: 0; }
 }
 }

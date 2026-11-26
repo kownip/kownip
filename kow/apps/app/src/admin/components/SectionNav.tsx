@@ -1,5 +1,6 @@
 // A section's pages at phone width: a selector under the title for its pages, and a gear on the title row for its
-// settings view. Both come from SECTION_PAGES; a wide screen keeps the title row's toggles and the tab strips.
+// settings view. Both come from SECTION_PAGES; a wide screen keeps the title row's toggles and the tab strips. Both replace
+// the history entry, so Back (or a swipe back) leaves the section instead of stepping through its pages.
 import { SlidersIcon, Tabs, usePhoneLayout } from '@kow/shared'
 import { SECTION_PAGES } from './navItems'
 import { useLocation, useNavigate } from '../router'
@@ -18,7 +19,7 @@ export function SectionGear({ page }: { page: string }) {
   const open = isIn(pathname, settings.to)
   return (
     <button type="button" className="icon-btn section-gear" data-material="control" aria-label={settings.label} title={settings.label} aria-pressed={open}
-      onClick={() => navigate(open ? page : settings.to)}>
+      onClick={() => navigate(open ? page : settings.to, { replace: true })}>
       <SlidersIcon />
     </button>
   )
@@ -36,7 +37,7 @@ export function SectionNav({ page }: { page: string }) {
   return (
     <div className="section-nav">
       <Tabs phoneMenu label={`${pages[0]!.label} pages`} tabs={pages.map((p) => ({ id: p.to, label: p.label, icon: p.icon }))} value={current?.to ?? pages[0]!.to}
-        onChange={(to) => navigate(to)} />
+        onChange={(to) => navigate(to, { replace: true })} />
     </div>
   )
 }
