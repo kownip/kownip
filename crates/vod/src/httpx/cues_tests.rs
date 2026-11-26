@@ -339,3 +339,84 @@ fn cues_policy_edges() {
         .0;
     assert!(asset.mkv_lazy.is_none());
 }
+
+/// avc_flac.mkv's FLAC Audio element: Channels 1, SamplingFrequency 48000.0,
+/// BitDepth 16 (STREAMINFO: mono, 48 kHz, 16 bits).
+const FLAC_AUDIO: &[u8] = &[
+    0xe1, 0x91, 0x9f, 0x81, 0x01, 0xb5, 0x88, 0x40, 0xe7, 0x70, 0x00, 0x00, 0x00, 0x00, 0x00, 0x62,
+    0x64, 0x81, 0x10,
+];
+
+/// avc_flac.mkv with its FLAC Audio element replaced by `audio` (same size,
+/// padded with an EBML Void, so every offset stays put).
+fn patched_flac_mkv(root: &str, dir: &std::path::Path, name: &str, audio: &[u8]) {
+    let mut data = std::fs::read(format!("{root}/avc_flac.mkv")).unwrap();
+    let at = data
+        .windows(FLAC_AUDIO.len())
+        .position(|w| w == FLAC_AUDIO)
+        .expect("avc_flac.mkv Audio element");
+    let mut element = audio.to_vec();
+    let pad = FLAC_AUDIO.len() - element.len();
+    assert!(pad >= 2);
+    element.extend_from_slice(&[0xec, 0x80 | (pad - 2) as u8]);
+    element.resize(FLAC_AUDIO.len(), 0);
+    data[at..at + element.len()].copy_from_slice(&element);
+    std::fs::write(dir.join(name), data).unwrap();
+}
+
+/// The fLaC sample entry's (channelcount, samplesize, samplerate) and the
+/// dfLa STREAMINFO's (channels, bits, rate).
+fn flac_entry(init: &[u8]) -> ((u16, u16, u32), (u16, u16, u32)) {
+    let be16 = |at: usize| u16::from_be_bytes([init[at], init[at + 1]]);
+    let i = init.windows(4).position(|w| w == b"fLaC").expect("fLaC");
+    let entry = (be16(i + 20), be16(i + 22), u32::from(be16(i + 28)));
+    let d = init.windows(4).position(|w| w == b"dfLa").expect("dfLa");
+    // dfLa: version/flags, block header, then STREAMINFO.
+    let si = crate::codec::parse_flac_streaminfo(&init[d + 8..]).expect("STREAMINFO");
+    (entry, (si.channels, si.bits_per_sample, si.sample_rate))
+}
+
+/// A Cues-loaded FLAC track whose Tracks Audio element omits Channels and
+/// SamplingFrequency (as the spec allows for the defaults), or disagrees with
+/// the STREAMINFO: the fLaC entry follows the STREAMINFO (a 0 channel count
+/// made Chrome refuse the init segment). The probed track (which feeds the
+/// HLS CHANNELS attribute) too.
+#[test]
+fn cues_flac_init_follows_streaminfo() {
+    let Some(root) = corpus() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    // Only BitDepth 16: Channels and SamplingFrequency absent.
+    patched_flac_mkv(
+        &root,
+        dir.path(),
+        "omitted.mkv",
+        &[0xe1, 0x84, 0x62, 0x64, 0x81, 0x10],
+    );
+    // Channels 6, BitDepth 24, no SamplingFrequency: all wrong or absent.
+    patched_flac_mkv(
+        &root,
+        dir.path(),
+        "wrong.mkv",
+        &[0xe1, 0x87, 0x9f, 0x81, 0x06, 0x62, 0x64, 0x81, 0x18],
+    );
+    let (lazy, _) = engine(dir.path().to_str().unwrap(), 0);
+    for name in ["omitted.mkv", "wrong.mkv"] {
+        let asset = lazy.probe_asset(&Context::background(), name).unwrap().0;
+        assert!(asset.mkv_lazy.is_some(), "{name}: a Cues load");
+        let init = get(&lazy, &format!("/hlsfmp4/{name}/init-v1-a1.mp4"));
+        assert_eq!(init.status, 200, "{name}");
+        let (entry, streaminfo) = flac_entry(&init.body);
+        assert_eq!(streaminfo, (1, 16, 48000), "{name}");
+        assert_eq!(entry, streaminfo, "{name}: fLaC entry against dfLa");
+        let audio = asset
+            .tracks
+            .iter()
+            .find_map(|t| t.media_info.audio.as_ref())
+            .expect("audio track");
+        assert_eq!(
+            (audio.channels, audio.bits_per_sample, audio.sample_rate),
+            (1, 16, 48000),
+            "{name}: probed track"
+        );
+    }
+}
