@@ -329,7 +329,7 @@ test('wide: the episode menu opens the details too', async () => {
   expect(await screen.findByRole('dialog', { name: 'S1 · E2' })).toBeInTheDocument()
 })
 
-/* ---- monitoring toggles (administrators) ---- */
+/* ---- monitoring on the title page (administrators): dimmed rows, no toggles ---- */
 
 type Call = { method: string; path: string; body: unknown }
 /** moss for the monitoring tests: who is signed in, the series' flags, and the two PATCH routes (which can fail). */
@@ -373,76 +373,31 @@ const rowOf = (title: string) => document.querySelector(`[data-ep="${ROW[title]}
 /** The name of a monitoring toggle, and not of the Monitoring action in the nine-dot row. */
 const TOGGLE = /^Monitor (episode|season|specials)/
 
-const toggle = (name: string) => screen.getByRole('button', { name })
-
-test('monitoring: an administrator toggles an episode; the request carries the new flag and the row dims', async () => {
-  const server = monitoringServer()
+test('monitoring: an administrator sees no monitor toggles on the title page; an unmonitored episode is dimmed', async () => {
+  monitoringServer()
   vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
   mount(twoSeasons, null)
-  const first = await screen.findByRole('button', { name: 'Monitor episode 1' })
-  expect(first).toHaveAttribute('aria-pressed', 'true')
+  await waitFor(() => expect(rowOf('Second')).toHaveClass('is-unmonitored'))
   expect(rowOf('Pilot')).not.toHaveClass('is-unmonitored')
-  // Episode 2 is not monitored: its toggle is not pressed and its row is dimmed.
-  expect(toggle('Monitor episode 2')).toHaveAttribute('aria-pressed', 'false')
-  expect(rowOf('Second')).toHaveClass('is-unmonitored')
-
-  fireEvent.click(first)
-  await waitFor(() => expect(toggle('Monitor episode 1')).toHaveAttribute('aria-pressed', 'false'))
-  expect(rowOf('Pilot')).toHaveClass('is-unmonitored')
-  await waitFor(() => expect(server.patches()).toEqual([{ method: 'PATCH', path: '/api/v1/admin/episodes/e1', body: { monitored: false } }]))
-})
-
-test('monitoring: a season toggle sends the flag, then reads the state again; an unmonitored season dims its episodes', async () => {
-  const server = monitoringServer()
-  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
-  mount(twoSeasons, null)
-  const season1 = await screen.findByRole('button', { name: 'Monitor season 1' })
-  expect(season1).toHaveAttribute('aria-pressed', 'true')
-  expect(toggle('Monitor season 2')).toHaveAttribute('aria-pressed', 'false')
-  const reads = server.gets().length
-
-  fireEvent.click(season1)
-  await waitFor(() => expect(toggle('Monitor season 1')).toHaveAttribute('aria-pressed', 'false'))
-  await waitFor(() => expect(server.patches()).toEqual([{ method: 'PATCH', path: '/api/v1/admin/seasons/se1', body: { monitored: false } }]))
-  await waitFor(() => expect(server.gets().length).toBe(reads + 1))
-  // The episode flag is still on, but its season is off: the row dims.
-  expect(toggle('Monitor episode 1')).toHaveAttribute('aria-pressed', 'true')
-  expect(rowOf('Pilot')).toHaveClass('is-unmonitored')
+  expect(screen.queryByRole('button', { name: TOGGLE })).toBeNull()
+  expect(document.querySelector('.td-mon, .td-chip-mon')).toBeNull()
 })
 
 test('monitoring: an unmonitored series dims every row', async () => {
   monitoringServer({ series: false })
   vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
   mount(twoSeasons, null)
-  expect(await screen.findByRole('button', { name: 'Monitor episode 1' })).toHaveAttribute('aria-pressed', 'true')
-  expect(toggle('Monitor season 1')).toHaveAttribute('aria-pressed', 'true')
-  expect(rowOf('Pilot')).toHaveClass('is-unmonitored')
+  await waitFor(() => expect(rowOf('Pilot')).toHaveClass('is-unmonitored'))
   expect(rowOf('Second')).toHaveClass('is-unmonitored')
 })
 
-test('monitoring: a refused change rolls back and shows an error', async () => {
-  const server = monitoringServer({ fail: true })
-  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
-  mount(twoSeasons, null)
-  fireEvent.click(await screen.findByRole('button', { name: 'Monitor episode 1' }))
-  expect(await screen.findByText(/Couldn't change the episode's monitoring/)).toBeTruthy()
-  expect(toggle('Monitor episode 1')).toHaveAttribute('aria-pressed', 'true')
-  expect(rowOf('Pilot')).not.toHaveClass('is-unmonitored')
-
-  fireEvent.click(toggle('Monitor season 1'))
-  expect(await screen.findByText(/Couldn't change the season's monitoring/)).toBeTruthy()
-  expect(toggle('Monitor season 1')).toHaveAttribute('aria-pressed', 'true')
-  expect(server.patches()).toHaveLength(2)
-})
-
-test('monitoring: phone rows get the toggle too', async () => {
+test('monitoring: phone rows are dimmed and have no toggle', async () => {
   phoneWidth()
   monitoringServer()
   vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
   mount(twoSeasons, null)
-  expect(await screen.findByRole('button', { name: 'Monitor episode 2' })).toHaveAttribute('aria-pressed', 'false')
-  expect(rowOf('Second')).toHaveClass('is-unmonitored')
-  expect(toggle('Monitor season 1')).toHaveAttribute('aria-pressed', 'true')
+  await waitFor(() => expect(rowOf('Second')).toHaveClass('is-unmonitored'))
+  expect(screen.queryByRole('button', { name: TOGGLE })).toBeNull()
 })
 
 test('monitoring: a viewer sees no toggles and nothing is asked of the admin routes', async () => {

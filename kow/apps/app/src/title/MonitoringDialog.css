@@ -1,0 +1,23 @@
+/* The Monitoring dialog (MonitoringDialog.tsx): the series switch, the preset, then a well per season that opens to
+   its episodes. */
+.mon { display: flex; flex-direction: column; gap: var(--space-md); }
+.mon-note { color: var(--muted); font-size: var(--fs-sm); }
+.mon-preset { display: grid; gap: var(--space-2xs); }
+.mon-label { color: var(--muted); font-size: var(--fs-xs); font-weight: 500; }
+.mon-hint { color: var(--muted); font-size: var(--fs-xs); }
+.mon-seasons { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.mon-season { border-radius: var(--radius-nested); }
+.mon-season-row { display: flex; align-items: center; gap: 12px; min-height: var(--setting-row-h); padding: 0 8px 0 14px; }
+.mon-season-btn { display: flex; flex: 1 1 auto; align-items: center; gap: 10px; min-width: 0; min-height: var(--setting-row-h); padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 600; text-align: left; cursor: pointer; }
+.mon-season-btn:disabled { cursor: default; }
+.mon-season-btn:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: var(--radius-item); }
+.mon-season-name { flex: 1 1 auto; }
+.mon-count { color: var(--muted); font-size: var(--fs-xs); font-weight: 500; font-variant-numeric: tabular-nums; }
+.mon-season-btn svg { width: 18px; height: 18px; color: var(--muted); transform: rotate(0deg); transition: transform var(--dur-fast) var(--ease-out); }
+.mon-season-btn[aria-expanded='true'] svg { transform: rotate(90deg); }
+.mon-eps { margin: 0; padding: 0 0 6px; list-style: none; border-top: 1px solid var(--surface-line); }
+.mon-ep { display: grid; grid-template-columns: 20px 28px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 44px; padding: 4px 14px; font-size: var(--fs-sm); cursor: pointer; }
+.mon-ep-n { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.mon-ep-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mon-ep-date { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .mon-season-btn svg { transition: none; } }

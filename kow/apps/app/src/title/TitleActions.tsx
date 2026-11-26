@@ -31,6 +31,8 @@ interface TitleActionsProps {
   mode: 'hero' | 'compact'
   /** Called with the chosen action. When it is not set, a placeholder dialog opens. */
   onAction?: (action: TitleAction) => void
+  /** The actions that are built: each opens its dialog. They come before `onAction`. */
+  open?: Partial<Record<TitleAction, () => void>>
   /** Called when the person confirms the search (Search Monitored, or Search Movie for a film). */
   onSearchMonitored?: () => void
   /** A series: how many episodes Search Monitored would look for, shown in its confirm. Leave unset while unknown. */
@@ -44,11 +46,12 @@ const useIsAdmin = () => {
 
 /** What a chosen action does: Search asks first, an action with no handler opens a placeholder dialog. `dialogs` must be
     rendered outside any element whose events should not see the dialog's (React events from a portal bubble up). */
-function useTitleActionChoice({ kind, onAction, onSearchMonitored, wanted }: Pick<TitleActionsProps, 'kind' | 'onAction' | 'onSearchMonitored' | 'wanted'>) {
+function useTitleActionChoice({ kind, onAction, open, onSearchMonitored, wanted }: Pick<TitleActionsProps, 'kind' | 'onAction' | 'open' | 'onSearchMonitored' | 'wanted'>) {
   const [stub, setStub] = useState<string>()
   const [askSearch, setAskSearch] = useState(false)
   const choose = (entry: Entry) => {
     if (entry.id === 'search') setAskSearch(true)
+    else if (open?.[entry.id]) open[entry.id]!()
     else if (onAction) onAction(entry.id)
     else setStub(entry.label)
   }
@@ -75,7 +78,7 @@ function useTitleActionChoice({ kind, onAction, onSearchMonitored, wanted }: Pic
 
 /** The same actions as the nine-dot button, as entries for the phone's More menu: after a divider, with a divider between
     groups. For an administrator only: anyone else gets no entries. Render `dialogs` beside the menu. */
-export function useTitleActionEntries(props: Pick<TitleActionsProps, 'kind' | 'onAction' | 'onSearchMonitored' | 'wanted'>): { entries: MenuEntry[]; dialogs: ReactNode } {
+export function useTitleActionEntries(props: Pick<TitleActionsProps, 'kind' | 'onAction' | 'open' | 'onSearchMonitored' | 'wanted'>): { entries: MenuEntry[]; dialogs: ReactNode } {
   const admin = useIsAdmin()
   const { choose, dialogs } = useTitleActionChoice(props)
   if (!admin) return { entries: [], dialogs: null }
@@ -92,10 +95,10 @@ export function TitleActions(props: TitleActionsProps) {
   return <TitleActionsMenu {...props} />
 }
 
-function TitleActionsMenu({ kind, mode, onAction, onSearchMonitored, wanted }: TitleActionsProps) {
+function TitleActionsMenu({ kind, mode, onAction, open: openAction, onSearchMonitored, wanted }: TitleActionsProps) {
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
-  const { choose: run, dialogs } = useTitleActionChoice({ kind, onAction, onSearchMonitored, wanted })
+  const { choose: run, dialogs } = useTitleActionChoice({ kind, onAction, open: openAction, onSearchMonitored, wanted })
   const wrap = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const items = useRef<Array<HTMLButtonElement | null>>([])
