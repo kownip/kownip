@@ -1,7 +1,12 @@
 //! The probe handler and the immediate probe. Port of
 //! `internal/catalog/scan/probe.go`.
 
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
 use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
 
 use super::Scanner;
 use crate::catalog::{self, VideoFile};
@@ -63,7 +68,7 @@ pub(crate) async fn probe(
     {
         return Ok(());
     }
-    match probe_and_save(scanner, file, cancel.clone()).await {
+    match join_probe(scanner, file, cancel).await {
         Ok(_) => Ok(()),
         Err(ProbeError::UnsupportedFormat(message)) => Err(TaskFailure::permanent(message)),
         Err(ProbeError::BadMediaInfo(message)) => Err(TaskFailure::permanent(message)),
@@ -72,7 +77,7 @@ pub(crate) async fn probe(
 }
 
 /// Why a probe failed, in the shape the handler steers on.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) enum ProbeError {
     UnsupportedFormat(String),
     BadMediaInfo(String),
@@ -98,7 +103,9 @@ pub async fn probe_now(scanner: &Scanner, file_id: &str) -> catalog::Result<Vide
     if !file.probed_at.is_zero() && !file.media_info.is_empty() {
         return Ok(file);
     }
-    probe_and_save(scanner, file, tokio_util::sync::CancellationToken::new())
+    // The playback start gives up by dropping this future; the flight's
+    // guard then cancels the probe if nobody else waits for it.
+    join_probe(scanner, file, &CancellationToken::new())
         .await
         .map_err(|e| match e {
             ProbeError::UnsupportedFormat(m)
@@ -107,13 +114,166 @@ pub async fn probe_now(scanner: &Scanner, file_id: &str) -> catalog::Result<Vide
         })
 }
 
+/// The result every caller of one flight gets.
+type Outcome = Result<VideoFile, ProbeError>;
+
+/// The probes running now, keyed by `<file id>@<version>`. A caller joins the
+/// running probe of its file version instead of starting another one. The
+/// probe runs in its own task, so no caller owns it: it ends when it finishes
+/// or when the last caller stops waiting (a timeout, a dropped request, a
+/// cancelled task), and then its token stops the engine's reads.
+#[derive(Default)]
+pub(crate) struct Flights {
+    running: Mutex<HashMap<String, Flight>>,
+    next: AtomicU64,
+}
+
+struct Flight {
+    /// Tells this flight from a later one under the same key.
+    seq: u64,
+    cancel: CancellationToken,
+    outcome: tokio::sync::watch::Receiver<Option<Outcome>>,
+    waiters: usize,
+}
+
+impl Flights {
+    /// Waits for the probe under `key`, starting it with `start` if none
+    /// runs. Returns early with an error when `cancel` fires or the returned
+    /// future is dropped; the probe is cancelled when no caller is left.
+    pub(crate) async fn join<F>(
+        self: &Arc<Self>,
+        key: String,
+        cancel: &CancellationToken,
+        start: impl FnOnce(CancellationToken) -> F,
+    ) -> Outcome
+    where
+        F: std::future::Future<Output = Outcome> + Send + 'static,
+    {
+        let (seq, mut outcome) = {
+            let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(flight) = running.get_mut(&key) {
+                flight.waiters += 1;
+                (flight.seq, flight.outcome.clone())
+            } else {
+                let seq = self.next.fetch_add(1, Ordering::Relaxed);
+                let token = CancellationToken::new();
+                let (tx, rx) = tokio::sync::watch::channel(None);
+                let work = start(token.clone());
+                let flights = Arc::clone(self);
+                let stop = token.clone();
+                let finished = key.clone();
+                tokio::spawn(async move {
+                    let result = tokio::select! {
+                        result = work => result,
+                        _ = stop.cancelled() => Err(cancelled()),
+                    };
+                    flights.forget(&finished, seq);
+                    let _ = tx.send(Some(result));
+                });
+                running.insert(
+                    key.clone(),
+                    Flight {
+                        seq,
+                        cancel: token,
+                        outcome: rx.clone(),
+                        waiters: 1,
+                    },
+                );
+                (seq, rx)
+            }
+        };
+        let _leave = Leave {
+            flights: self,
+            key: &key,
+            seq,
+        };
+        tokio::select! {
+            got = outcome.wait_for(Option::is_some) => match got {
+                Ok(got) => got.clone().unwrap_or_else(|| Err(cancelled())),
+                Err(_) => Err(ProbeError::Other("probe: the probe task ended".to_string())),
+            },
+            _ = cancel.cancelled() => Err(cancelled()),
+        }
+    }
+
+    /// Drops a finished flight, unless a later one took its key.
+    fn forget(&self, key: &str, seq: u64) {
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        if running.get(key).is_some_and(|f| f.seq == seq) {
+            running.remove(key);
+        }
+    }
+
+    /// How many probes run now (for tests).
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.running.lock().map(|r| r.len()).unwrap_or(0)
+    }
+}
+
+/// One caller's place in a flight. Dropping the last one cancels the probe.
+struct Leave<'a> {
+    flights: &'a Flights,
+    key: &'a str,
+    seq: u64,
+}
+
+impl Drop for Leave<'_> {
+    fn drop(&mut self) {
+        let mut running = self
+            .flights
+            .running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let Some(flight) = running.get_mut(self.key) else {
+            return;
+        };
+        if flight.seq != self.seq {
+            return;
+        }
+        flight.waiters -= 1;
+        if flight.waiters == 0 {
+            flight.cancel.cancel();
+            running.remove(self.key);
+        }
+    }
+}
+
+fn cancelled() -> ProbeError {
+    ProbeError::Other("probe: cancelled".to_string())
+}
+
+/// What a flight needs from the scanner, owned so the probe can run in its
+/// own task.
+struct Parts {
+    store: Arc<catalog::Store>,
+    engine: Arc<dyn crate::vodengine::Engine>,
+    now: Arc<dyn Fn() -> crate::timestamp::Timestamp + Send + Sync>,
+}
+
+/// Probes `file`, joining a probe of the same file version that already runs.
+async fn join_probe(scanner: &Scanner, file: VideoFile, cancel: &CancellationToken) -> Outcome {
+    let key = format!("{}@{}", file.id, file.version);
+    let parts = Parts {
+        store: Arc::clone(&scanner.store),
+        engine: Arc::clone(&scanner.engine),
+        now: Arc::clone(&scanner.now),
+    };
+    scanner
+        .flights
+        .join(key, cancel, move |token| async move {
+            probe_and_save(&parts, file, token).await
+        })
+        .await
+}
+
 /// Asks the engine about `file` and saves the media info and tracks. The file
 /// may have changed while the engine worked; the row is saved over only if it
 /// is still the version `file` had.
 async fn probe_and_save(
-    scanner: &Scanner,
+    scanner: &Parts,
     file: VideoFile,
-    cancel: tokio_util::sync::CancellationToken,
+    cancel: CancellationToken,
 ) -> Result<VideoFile, ProbeError> {
     let info = scanner.engine.probe(&file.id, &cancel).await.map_err(|e| {
         if e.is(&crate::vodengine::ERR_UNSUPPORTED_FORMAT) {
@@ -136,7 +296,7 @@ async fn probe_and_save(
     current.container = info.container.clone();
     current.duration_ms = info.duration_ms as i64;
     current.media_info = String::from_utf8_lossy(&raw).into_owned();
-    current.probed_at = scanner.now();
+    current.probed_at = (scanner.now)();
     let mut tracks = super::tracks_from(&info);
     scanner
         .store

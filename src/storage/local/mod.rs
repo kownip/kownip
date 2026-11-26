@@ -170,7 +170,8 @@ fn open_marker(
     let (stream, runtime) = opener.open(&marker).map_err(fail)?;
     let size = marker.size();
     Ok(Box::new(StreamedFile {
-        reader: super::stream::BlockingReader::new(stream, runtime, size),
+        reader: super::stream::BlockingReader::new(stream, runtime, size)
+            .with_cancel(super::stream::read_cancel()),
         mod_time: mtime(meta),
         version: marker.version(),
         closed: AtomicBool::new(false),
