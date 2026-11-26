@@ -132,6 +132,7 @@ fn settings(url: &str) -> IndexerSettings {
         cache_minutes: 0,
         download_client_id: None,
         tags: Vec::new(),
+        rss: true,
     }
 }
 

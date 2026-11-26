@@ -620,6 +620,7 @@ async fn the_tags_route_counts_every_use() {
         cache_minutes: 0,
         download_client_id: None,
         tags: vec!["anime".into(), "4k".into()],
+        rss: true,
     };
     acq.create_indexer("i1", &indexer, &Secret::new("k"), Timestamp::now())
         .await

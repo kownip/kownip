@@ -378,6 +378,13 @@ pub struct MovieInfo {
     pub year: i64,
     /// The release date, ISO 8601.
     pub release_date: String,
+    /// The earliest theatrical release (limited or wide) in any country,
+    /// ISO 8601 date; empty when unknown.
+    pub in_cinemas_date: String,
+    /// The earliest digital release in any country, ISO 8601 date.
+    pub digital_release_date: String,
+    /// The earliest physical release in any country, ISO 8601 date.
+    pub physical_release_date: String,
     /// The runtime in seconds.
     pub runtime_s: i64,
     /// The production status.

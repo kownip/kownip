@@ -319,6 +319,9 @@ impl Client {
             original_language: d.original_language.clone(),
             year: year_of(&d.release_date),
             release_date: d.release_date.clone(),
+            in_cinemas_date: earliest_release(&d.release_dates, &[2, 3]),
+            digital_release_date: earliest_release(&d.release_dates, &[4]),
+            physical_release_date: earliest_release(&d.release_dates, &[5]),
             runtime_s: d.runtime * 60,
             status: d.status.clone(),
             overview: d.overview.clone(),
@@ -425,6 +428,22 @@ impl Client {
         }
         best
     }
+}
+
+/// The earliest date, over every country, of a release whose TMDB type is in
+/// `kinds` (1 premiere, 2 limited theatrical, 3 theatrical, 4 digital,
+/// 5 physical, 6 TV), as `YYYY-MM-DD`; empty when there is none.
+fn earliest_release(dates: &ReleaseDates, kinds: &[i64]) -> String {
+    dates
+        .results
+        .iter()
+        .flat_map(|region| region.release_dates.iter())
+        .filter(|date| kinds.contains(&date.kind))
+        .filter_map(|date| date.release_date.get(..10))
+        .filter(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok())
+        .min()
+        .map(str::to_string)
+        .unwrap_or_default()
 }
 
 /// The order release types are preferred in: theatrical, limited theatrical,
