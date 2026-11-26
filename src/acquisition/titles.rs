@@ -270,9 +270,22 @@ fn minutes(runtime_s: Option<i64>) -> Option<f64> {
 }
 
 /// A live file as the upgrade rules see it: the stored quality (else the
-/// one read from the name), the revision and format score of the file name.
-fn held_of(profile: &Profile, formats: &FormatSet, rel_path: &str, quality: Option<&str>) -> Held {
-    let name = rel_path.rsplit('/').next().unwrap_or(rel_path);
+/// one read from the name), the revision and format score of the release it
+/// was imported from (else of the file name). An import renames the file
+/// (and a stream marker is only a name), so the file name has lost the
+/// group and tags the custom formats match: scored by it, the same release
+/// would beat its own file.
+fn held_of(
+    profile: &Profile,
+    formats: &FormatSet,
+    rel_path: &str,
+    release_title: Option<&str>,
+    quality: Option<&str>,
+) -> Held {
+    let name = match release_title.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(title) => title,
+        None => rel_path.rsplit('/').next().unwrap_or(rel_path),
+    };
     let release = Release::new(name, Protocol::Usenet);
     let (format_score, _) = score_of(profile, formats, &release);
     Held {
@@ -587,14 +600,21 @@ impl TitleSearch {
     }
 
     /// The best live file of each owner in `rows` (`owner_id`, `rel_path`,
-    /// `quality`).
+    /// `release_title`, `quality`).
     fn held_by_owner(title: &Title, rows: &[Row]) -> Result<BTreeMap<String, Held>, Error> {
         let mut out: BTreeMap<String, Held> = BTreeMap::new();
         for r in rows {
             let owner: String = r.get("owner_id")?;
             let rel: String = r.get("rel_path")?;
+            let release_title: Option<String> = r.get("release_title")?;
             let quality: Option<String> = r.get("quality")?;
-            let held = held_of(&title.profile, &title.formats, &rel, quality.as_deref());
+            let held = held_of(
+                &title.profile,
+                &title.formats,
+                &rel,
+                release_title.as_deref(),
+                quality.as_deref(),
+            );
             let held = match out.get(&owner) {
                 Some(have) => better(&title.profile, *have, held),
                 None => held,
@@ -635,7 +655,7 @@ impl TitleSearch {
         let rows = self
             .db
             .query(
-                "SELECT owner_id, rel_path, quality FROM video_files \
+                "SELECT owner_id, rel_path, release_title, quality FROM video_files \
                  WHERE owner_kind = ? AND owner_id = ? AND removed_at IS NULL ORDER BY added_at, id",
             )
             .bind(OWNER_MOVIE)
@@ -679,7 +699,7 @@ impl TitleSearch {
         }
         let rows = q.fetch_all(&self.db).await?;
         let mut files_sql = String::from(
-            "SELECT f.owner_id, f.rel_path, f.quality FROM video_files f \
+            "SELECT f.owner_id, f.rel_path, f.release_title, f.quality FROM video_files f \
              JOIN episodes e ON e.id = f.owner_id \
              WHERE f.owner_kind = ? AND e.series_id = ? AND f.removed_at IS NULL",
         );
