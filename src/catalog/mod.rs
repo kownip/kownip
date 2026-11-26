@@ -13,6 +13,7 @@ pub mod metadata_store;
 pub mod monitoring;
 pub mod signin_art;
 mod title_delete;
+mod title_move;
 pub mod title_remove;
 pub mod titles_store;
 

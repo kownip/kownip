@@ -4,8 +4,9 @@
 //! Routes (all administrator only):
 //! - `GET`, `PATCH /api/v1/admin/series/{id}/settings` and
 //!   `/api/v1/admin/movies/{id}/settings`: monitored, quality profile, tags,
-//!   path, and the series or film fields. Moving a title (a different path
-//!   or library) and editing tags are not built yet and are refused.
+//!   path, and the series or film fields. A different path or library
+//!   starts a `title-move` job (`moving.rs`); editing tags is not built yet
+//!   and is refused.
 //! - `GET /api/v1/admin/series/{id}/monitoring`: the series, season and
 //!   episode flags. `POST` applies a preset and answers the flags.
 //! - `PATCH /api/v1/admin/seasons/{id}`, `PATCH /api/v1/admin/episodes/{id}`:
@@ -19,11 +20,14 @@
 //! makes season flags follow their episodes.
 
 mod files;
+pub mod moving;
 mod search;
 pub mod store;
 
 #[cfg(test)]
 mod files_tests;
+#[cfg(test)]
+mod moving_tests;
 #[cfg(test)]
 mod search_tests;
 #[cfg(test)]
@@ -189,6 +193,8 @@ pub struct Handler {
     events: Option<Arc<dyn crate::acquisition::poll::GrabEvents>>,
     search: Option<Arc<crate::acquisition::titles::TitleSearch>>,
     starter: Option<crate::acquisition::titles::Starter>,
+    busy: Option<Arc<dyn crate::catalog::libraries::Busy>>,
+    mover: Option<Arc<crate::platform::tasks::Scheduler>>,
 }
 
 impl Handler {
@@ -206,6 +212,8 @@ impl Handler {
             events: None,
             search: None,
             starter: None,
+            busy: None,
+            mover: None,
         }
     }
 
@@ -345,6 +353,9 @@ impl Handler {
 
     async fn patch_settings(&self, request: Request, kind: Kind) -> Result<Response, Failure> {
         let id = id_param(&request);
+        let created_by = crate::platform::identity::user_from(request.extensions())
+            .map(|u| u.id.clone())
+            .unwrap_or_default();
         let common: PatchBody = api::decode_json(request).await?;
         let wrong_kind = match kind {
             Kind::Series => common
@@ -386,31 +397,6 @@ impl Handler {
             .settings(kind, &id)
             .await
             .map_err(store_error(kind.resource(), &id))?;
-        let moved = common
-            .library_id
-            .as_deref()
-            .is_some_and(|l| l.trim() != current.library_id)
-            || common
-                .path
-                .as_ref()
-                .is_some_and(|p| p.as_deref().map(normal_path) != current.path);
-        if moved {
-            let field = if common
-                .library_id
-                .as_deref()
-                .is_some_and(|l| l.trim() != current.library_id)
-            {
-                "library_id"
-            } else {
-                "path"
-            };
-            return Err(Invalid::new(field, Expected::String, Got::Invalid)
-                .error(
-                    ErrorCode::InvalidRequest,
-                    "moving a title to another folder or library is not built yet",
-                )
-                .into());
-        }
         if let Some(tags) = &common.tags {
             if normal_tags(tags) != current.tags {
                 return Err(Invalid::new("tags", Expected::List, Got::Invalid)
@@ -449,10 +435,14 @@ impl Handler {
             change.profile_id = Some(profile.map(str::to_string));
         }
         change.monitored = common.monitored;
+        let plan = self.check_move(kind, &common, &current).await?;
         self.store
             .update(kind, &id, &change)
             .await
             .map_err(store_error(kind.resource(), &id))?;
+        if let Some(plan) = plan {
+            return self.start_move(&plan, &created_by).await;
+        }
         let settings = self
             .store
             .settings(kind, &id)

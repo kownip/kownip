@@ -12,7 +12,7 @@
 //! - `POST /api/v1/admin/libraries/{id}/rename`: does a plan.
 
 mod facts;
-mod plan;
+pub(crate) mod plan;
 mod samples;
 pub mod store;
 

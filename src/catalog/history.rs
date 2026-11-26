@@ -28,6 +28,8 @@ pub mod event {
     pub const FILE_DELETED: &str = "file_deleted";
     /// The naming apply renamed a file.
     pub const FILE_RENAMED: &str = "file_renamed";
+    /// A title move put a file in another folder or library.
+    pub const FILE_MOVED: &str = "file_moved";
     /// An import added a file for an item that already had one.
     pub const UPGRADED: &str = "upgraded";
 }
@@ -408,6 +410,41 @@ pub async fn file_renamed(db: &Db, file: &FileFacts, old_path: &str, new_path: &
         json!({ "old_path": old_path, "new_path": new_path, "file_id": file.id }),
     );
     entry.source_title = Some(file_name(new_path).to_string());
+    write(db, &[entry]).await;
+}
+
+/// Where a file was or is: its library and its path relative to the root.
+#[derive(Debug, Clone, Copy)]
+pub struct Place<'a> {
+    /// The library id.
+    pub library_id: &'a str,
+    /// The path relative to the library root.
+    pub path: &'a str,
+}
+
+/// `file_moved`: a title move put file `id` at `new` (another folder,
+/// perhaps another library). Looks the file up; logs when it cannot.
+pub async fn file_moved(db: &Db, id: &str, old: Place<'_>, new: Place<'_>) {
+    let file = match file_facts(db, id).await {
+        Ok(Some(file)) => file,
+        Ok(None) => return,
+        Err(e) => {
+            tracing::warn!(file = id, error = %e, "history: cannot read the moved file");
+            return;
+        }
+    };
+    let mut entry = file_entry(
+        &file,
+        event::FILE_MOVED,
+        json!({
+            "old_path": old.path,
+            "new_path": new.path,
+            "old_library_id": old.library_id,
+            "new_library_id": new.library_id,
+            "file_id": file.id,
+        }),
+    );
+    entry.source_title = Some(file_name(new.path).to_string());
     write(db, &[entry]).await;
 }
 

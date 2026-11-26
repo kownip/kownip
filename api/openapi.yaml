@@ -2332,14 +2332,40 @@ paths:
         - a `series_type` or `monitor_new_seasons` outside its enum (the
           details list the allowed values);
         - a `profile_id` that names no quality profile, or is empty;
-        - a `library_id` or `path` that differs from the current one:
-          moving a title to another folder or library is not built yet. The
-          current values are accepted, so a client can send back what it read;
+        - a `library_id` that names no library, or a library of the other
+          kind (field `library_id`);
+        - a `path` that is not a plain relative folder (empty, absolute
+          after trimming the slashes, `..`, or reaching outside the root
+          through a link), a folder inside the current one or holding it,
+          a `path` on a title with no live file, or a null `path` while the
+          title has files (field `path`);
         - `tags` that differ from the current tags (compared trimmed,
           lowercased and sorted): editing tags is not built yet.
 
         `minimum_availability` is a movie field and is refused as an unknown
         field (400 `invalid_json`).
+
+        **Moving.** A `path` or `library_id` that differs from the current
+        one moves the title: the other fields are saved, then a
+        `title-move` job starts (key `series:<id>` or `movie:<id>`) and the
+        answer is 202 with the job. Sending back the current values is no
+        move (200). The job moves each video file on disk (a rename, or a
+        copy then delete across file systems), then points its record at
+        the new place in one step, writes `file_moved` history and tells
+        the player. Sidecars of each file move with it; when the old folder
+        holds only this title, the rest of it (images, NFO, extras) follows
+        and the empty folder is removed. The first file that cannot move
+        stops the job (state `failed`): moved files point at the new place,
+        the rest at the old one, and the title keeps its library until
+        every file moved. Sending the same change again finishes the move.
+        The result is a `TitleMoveJobResult`.
+
+        Checked before anything changes: 409 `library_busy` while either
+        library has a scan, metadata refresh or another move queued,
+        running or paused; 403 `files_not_writable` when either root is
+        read-only; 409 `folder_taken` when the target folder exists, is not
+        empty and holds anything but this title's files (`details.path`).
+        501 `not_implemented` when the server has no catalog or scheduler.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -2355,14 +2381,36 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SeriesSettings" }
+        "202":
+          description: A move started; the other fields were saved.
+          headers:
+            Location:
+              description: URL of the job.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobStarted" }
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          description: Not an administrator (`forbidden`), or a library root is read-only (`files_not_writable`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: A library is busy (`library_busy`), or the target folder holds other files (`folder_taken`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "501":
+          description: Moving needs the catalog and the scheduler (`not_implemented`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/series/{id}/monitoring:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -2481,8 +2529,10 @@ paths:
       description: |
         Changes the fields that are present; absent fields stay. A null
         `profile_id` returns the movie to its library's default profile.
-        The refusals are those of `updateSeriesSettings`, with
-        `minimum_availability` in place of the series enums. `series_type`
+        The refusals and the move (a `path` or `library_id` change, 202 with
+        a `title-move` job) are those of `updateSeriesSettings`, with
+        `minimum_availability` in place of the series enums. A film that
+        changes library leaves its collection. `series_type`
         and `monitor_new_seasons` are refused as unknown fields
         (400 `invalid_json`).
       tags: [admin]
@@ -2500,14 +2550,36 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MovieSettings" }
+        "202":
+          description: A move started; the other fields were saved.
+          headers:
+            Location:
+              description: URL of the job.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobStarted" }
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          description: Not an administrator (`forbidden`), or a library root is read-only (`files_not_writable`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: A library is busy (`library_busy`), or the target folder holds other files (`folder_taken`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "501":
+          description: Moving needs the catalog and the scheduler (`not_implemented`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/seasons/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -2831,8 +2903,9 @@ paths:
         the import deleted the old file, which stays on a read-only library
         or when the delete fails), `download_failed`
         (reason, and `manual: true` when an administrator marked it or
-        removed it with the blocklist), `file_deleted` (path, file_id) and
-        `file_renamed` (old_path, new_path, file_id). A grab writes one row
+        removed it with the blocklist), `file_deleted` (path, file_id),
+        `file_renamed` (old_path, new_path, file_id) and `file_moved`
+        (old_path, new_path, old_library_id, new_library_id, file_id). A grab writes one row
         per listed episode in the library, or one row with no episode for a
         whole season; a grab whose title is not in its library writes none.
       tags: [admin]
@@ -2885,8 +2958,9 @@ paths:
         the import deleted the old file, which stays on a read-only library
         or when the delete fails), `download_failed`
         (reason, and `manual: true` when an administrator marked it or
-        removed it with the blocklist), `file_deleted` (path, file_id) and
-        `file_renamed` (old_path, new_path, file_id). A grab writes one row
+        removed it with the blocklist), `file_deleted` (path, file_id),
+        `file_renamed` (old_path, new_path, file_id) and `file_moved`
+        (old_path, new_path, old_library_id, new_library_id, file_id). A grab writes one row
         per listed episode in the library, or one row with no episode for a
         whole season; a grab whose title is not in its library writes none.
       tags: [admin]
@@ -9130,7 +9204,7 @@ components:
         id: { type: string }
         event:
           type: string
-          enum: [grabbed, imported, upgraded, download_failed, file_deleted, file_renamed]
+          enum: [grabbed, imported, upgraded, download_failed, file_deleted, file_renamed, file_moved]
         episode:
           type: object
           nullable: true
@@ -9203,8 +9277,11 @@ components:
           type: array
           description: Accepted only when equal to the current tags.
           items: { type: string }
-        library_id: { type: string, description: Accepted only when equal to the current library. }
-        path: { type: string, nullable: true, description: Accepted only when equal to the current path. }
+        library_id: { type: string, description: "A library of the same kind; a change moves the title (202, `title-move` job)." }
+        path:
+          type: string
+          nullable: true
+          description: "The title folder relative to the library root; a change moves the files (202, `title-move` job). Null only for a title with no live file."
         series_type:
           type: string
           enum: [standard, daily, anime]
@@ -9243,8 +9320,11 @@ components:
           type: array
           description: Accepted only when equal to the current tags.
           items: { type: string }
-        library_id: { type: string, description: Accepted only when equal to the current library. }
-        path: { type: string, nullable: true, description: Accepted only when equal to the current path. }
+        library_id: { type: string, description: "A library of the same kind; a change moves the title (202, `title-move` job)." }
+        path:
+          type: string
+          nullable: true
+          description: "The title folder relative to the library root; a change moves the files (202, `title-move` job). Null only for a title with no live file."
         minimum_availability:
           type: string
           enum: [announced, in_cinemas, released]
@@ -9429,7 +9509,8 @@ components:
         - `job_inactive` (409): The task's job was canceled or failed.
         - `last_admin` (409): The change would leave no enabled administrator.
         - `last_sign_in_method` (409): The change would leave the account with no way to sign in.
-        - `library_busy` (409): A scan or metadata refresh holds the library.
+        - `folder_taken` (409): The target folder already holds files that are not the title's.
+        - `library_busy` (409): A scan, metadata refresh or title move holds the library.
         - `library_exists` (409): Another library uses this root path.
         - `no_download_client` (409): No enabled download client takes the release's protocol.
         - `no_profile` (409): No quality profile exists to judge releases.
@@ -9566,6 +9647,7 @@ components:
         - job_inactive
         - last_admin
         - last_sign_in_method
+        - folder_taken
         - library_busy
         - library_exists
         - no_download_client
@@ -10152,15 +10234,18 @@ components:
             - $ref: "#/components/schemas/ScanProgress"
             - $ref: "#/components/schemas/MetadataProgress"
             - $ref: "#/components/schemas/TitleSearchJobResult"
+            - $ref: "#/components/schemas/TitleMoveJobResult"
         result:
           description: |
             Kept even when the job failed. A `title-search` job's result is a
-            `TitleSearchJobResult`.
+            `TitleSearchJobResult`; a `title-move` job's is a
+            `TitleMoveJobResult`.
           oneOf:
             - $ref: "#/components/schemas/ScanResult"
             - $ref: "#/components/schemas/MetadataResult"
             - $ref: "#/components/schemas/MetadataProgress"
             - $ref: "#/components/schemas/TitleSearchJobResult"
+            - $ref: "#/components/schemas/TitleMoveJobResult"
         warnings:
           type: array
           items: { type: string }
@@ -12247,6 +12332,36 @@ components:
               grab_id: { type: string }
               release_title: { type: string }
               message: { type: string, description: Why the grab failed. }
+    TitleMoveJobResult:
+      type: object
+      description: |
+        The `result` (and `progress`) of a `title-move` job. Once done,
+        `moved + unchanged + failed` plus the `not_moved` entries is `total`.
+      required: [kind, title_id, from_library_id, to_library_id, from_path, to_path, total, moved, unchanged, failed, sidecars_moved, folder_removed, files]
+      properties:
+        kind: { type: string, enum: [series, movie] }
+        title_id: { type: string }
+        from_library_id: { type: string }
+        to_library_id: { type: string, description: The same as `from_library_id` for a move inside a library. }
+        from_path: { type: string, nullable: true, description: The old title folder; null for a title with no live file. }
+        to_path: { type: string, nullable: true, description: The new title folder; null for a title with no live file. }
+        total: { type: integer, description: The title's live video files. }
+        moved: { type: integer, description: Files this job moved. }
+        unchanged: { type: integer, description: Files already in place (an earlier move got them there). }
+        failed: { type: integer, description: Files that could not move; at most 1, the job stops there. }
+        sidecars_moved: { type: integer, description: Other files that moved with the videos (subtitles, images, NFO, extras). }
+        folder_removed: { type: boolean, description: The old folder was emptied and removed. }
+        files:
+          type: array
+          items:
+            type: object
+            required: [file_id, from, to, result]
+            properties:
+              file_id: { type: string }
+              from: { type: string, description: Relative to the old library root. }
+              to: { type: string, description: Relative to the new library root. }
+              result: { type: string, enum: [moved, unchanged, failed, not_moved] }
+              error: { type: string, description: Why it failed. }
     TitleReleaseSearchInput:
       type: object
       additionalProperties: false
