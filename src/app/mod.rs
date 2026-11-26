@@ -776,10 +776,12 @@ impl App {
 
         // 23b. the download poller: follows grabs, imports finished
         // downloads, blocklists failed ones (docs/downloaders.md).
-        let requests = Arc::new(crate::acquisition::requests::Requests::from_db(
-            database.clone(),
-            Arc::clone(&store),
-        ));
+        let requests = Arc::new(
+            crate::acquisition::requests::Requests::from_db(database.clone(), Arc::clone(&store))
+                .with_title_details(
+                    Arc::clone(&service) as Arc<dyn crate::acquisition::requests::TitleDetails>
+                ),
+        );
         requests.set_approval(!cfg.acquisition_approval_off);
         // The built-in torrent engine starts on first use; on-demand files
         // read through it.

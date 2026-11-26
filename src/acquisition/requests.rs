@@ -68,6 +68,23 @@ pub struct TitleFacts {
     pub imdb_id: Option<String>,
     /// The TVDB id (shows), when known.
     pub tvdb_id: Option<u32>,
+    /// Whether the row holds the provider's full details (false for a title
+    /// only seen in a search).
+    pub detailed: bool,
+}
+
+impl TitleFacts {
+    /// Whether the provider's details should be fetched before a search:
+    /// the row is a search hit, or it lacks the id indexers search by (the
+    /// IMDb id of a film, the TVDB id of a series).
+    pub fn needs_details(&self) -> bool {
+        !self.detailed
+            || match self.kind.as_str() {
+                crate::catalog::TITLE_MOVIE => self.imdb_id.is_none(),
+                crate::catalog::TITLE_SERIES => self.tvdb_id.is_none(),
+                _ => false,
+            }
+    }
 }
 
 /// Where titles come from.
@@ -111,6 +128,7 @@ impl Titles for crate::catalog::Store {
                 .then(|| t.provider_id.parse().ok())
                 .flatten(),
             runtime_minutes: (t.runtime_s > 0).then(|| t.runtime_s as f64 / 60.0),
+            detailed: t.detailed,
         }))
     }
 
@@ -129,6 +147,24 @@ impl Titles for crate::catalog::Store {
         self.monitor_wanted(&r.metadata_id, &r.library_id, &wanted)
             .await
             .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Fetches a title's full details from its metadata provider.
+#[async_trait]
+pub trait TitleDetails: Send + Sync {
+    /// Fetches the details of the titles_metadata row `id` and stores them
+    /// (a detailed row and its external ids), so [`Titles::title`] then
+    /// returns the IMDb id, TVDB id and runtime the provider knows.
+    async fn fetch_details(&self, id: &str) -> Result<(), String>;
+}
+
+#[async_trait]
+impl TitleDetails for crate::metadata::Service {
+    async fn fetch_details(&self, id: &str) -> Result<(), String> {
+        self.fetch_title_details(id)
+            .await
             .map_err(|e| e.to_string())
     }
 }
@@ -473,6 +509,10 @@ pub struct Requests {
     grabber: Grabber,
     /// Libraries' default profiles.
     defaults: Option<crate::admin::acquisition::store::Store>,
+    /// Fetches the details of a title only seen in a search.
+    details: Option<Arc<dyn TitleDetails>>,
+    /// The titles whose details were fetched, so each is fetched once.
+    detailed: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl Requests {
@@ -494,7 +534,16 @@ impl Requests {
             searcher,
             grabber,
             defaults: None,
+            details: None,
+            detailed: std::sync::Mutex::new(std::collections::HashSet::new()),
         }
+    }
+
+    /// Fetches a title's details from `details` before its first search
+    /// when the row lacks them.
+    pub fn with_title_details(mut self, details: Arc<dyn TitleDetails>) -> Requests {
+        self.details = Some(details);
+        self
     }
 
     /// Reads libraries' default profiles from `store`.
@@ -776,12 +825,45 @@ impl Requests {
         r
     }
 
+    /// Fetches the details of `title` (the row `metadata_id`) when it lacks
+    /// them and they were not fetched before. Returns whether they were
+    /// fetched. A provider failure is logged; the search goes on with what
+    /// the row has.
+    async fn ensure_details(&self, r: &RequestRecord, title: &TitleFacts) -> bool {
+        let Some(details) = &self.details else {
+            return false;
+        };
+        if !title.needs_details() || self.detailed.lock().unwrap().contains(&r.metadata_id) {
+            return false;
+        }
+        match details.fetch_details(&r.metadata_id).await {
+            Ok(()) => {
+                self.detailed.lock().unwrap().insert(r.metadata_id.clone());
+                true
+            }
+            Err(e) => {
+                tracing::warn!(request = %r.id, title = %r.metadata_id, error = %e,
+                    "requests: cannot fetch the title's details; searching with what is known");
+                false
+            }
+        }
+    }
+
     async fn search_and_grab(&self, r: &RequestRecord) -> Result<String, String> {
-        let title = self
+        let mut title = self
             .titles
             .title(&r.metadata_id)
             .await?
             .ok_or_else(|| "the title is gone".to_string())?;
+        if self.ensure_details(r, &title).await {
+            match self.titles.title(&r.metadata_id).await {
+                Ok(Some(t)) => title = t,
+                Ok(None) => return Err("the title is gone".into()),
+                Err(e) => {
+                    tracing::warn!(request = %r.id, error = %e, "requests: cannot read the title again");
+                }
+            }
+        }
         let (query, target) = if r.kind == "movie" {
             (
                 Query::Movie {
@@ -846,6 +928,18 @@ impl Requests {
             .map_err(|e| e.to_string())?;
         if outcome.asked == 0 {
             return Err("no indexer is enabled for automatic search".into());
+        }
+        if outcome.found.is_empty() {
+            // No indexer answered at all: say why, from the first one.
+            if outcome.failures.len() + outcome.skipped.len() >= outcome.asked {
+                let why = match (outcome.failures.first(), outcome.skipped.first()) {
+                    (Some(f), _) => f.error.to_string(),
+                    (None, Some(s)) => s.reason.text().to_string(),
+                    (None, None) => "no answer".to_string(),
+                };
+                return Err(format!("every indexer failed: {why}"));
+            }
+            return Err("no releases were found".into());
         }
         let target = serde_json::to_value(&target).expect("a target is JSON");
         match super::titles::grab_best(&self.grabber, outcome.found.iter(), &target, false).await {
