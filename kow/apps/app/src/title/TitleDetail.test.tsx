@@ -107,6 +107,31 @@ test('a series: the host sends the hero episode, and an episode row sends its ow
   expect(play).not.toHaveBeenCalled()
 })
 
+/* ---- the nine-dot admin actions ---- */
+
+const signedInAs = (is_admin: boolean) => vi.stubGlobal('fetch', vi.fn(async (url: string) => String(url).endsWith('/auth/me')
+  ? new Response(JSON.stringify({ id: 'u1', username: 'ada', display_name: 'Ada', is_admin }), { status: 200 })
+  : new Response(JSON.stringify({ error: { code: 'not_found', message: 'no' } }), { status: 404 })))
+
+test('an administrator gets the nine-dot button right before More actions, for a film and a series', async () => {
+  signedInAs(true)
+  mount(movie, null)
+  const nine = await screen.findByRole('button', { name: 'Title actions' })
+  const nextTo = (el: HTMLElement) => el.closest('.ta')?.nextElementSibling as HTMLElement
+  expect(nextTo(nine)).toContainElement(screen.getByRole('button', { name: 'More actions' }))
+  cleanup()
+  mount(series, null)
+  expect(nextTo(await screen.findByRole('button', { name: 'Title actions' }))).toContainElement(screen.getByRole('button', { name: 'More actions' }))
+})
+
+test('a viewer gets no nine-dot button on the title page', async () => {
+  signedInAs(false)
+  mount(movie, null)
+  await screen.findByRole('button', { name: /^Play/ })
+  await waitFor(() => expect(fetch).toHaveBeenCalled())
+  expect(screen.queryByRole('button', { name: 'Title actions' })).toBeNull()
+})
+
 /* ---- phone width (760px and below) ---- */
 
 const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))

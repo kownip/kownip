@@ -135,6 +135,7 @@
   --ease-elastic: cubic-bezier(0.32, 1.4, 0.5, 1);   /* lively scale and lens effects */
   --ease-spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 19.9%, 1.077 22.7%, 1.121 25.5%, 1.149 28.5%, 1.159 31.8%, 1.15 35.2%, 1.043 49%, 1.002 56.7%, 0.992 64.6%, 0.998 80%, 1); /* true spring with several settles; sparing use */
   --dur-fast: 150ms;   /* colour, opacity, hover */
+  --dur-stagger: 30ms; /* the delay between items of a row that unfolds one by one (the title actions) */
   --dur-base: 220ms;   /* small movement, tips, toggles */
   --dur-slow: 380ms;   /* travelling pills, layout shifts */
   --dur-drift: 40s;    /* one slow pass of the sign-in backdrops along their strip; they go back and forth */
