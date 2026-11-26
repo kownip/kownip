@@ -459,6 +459,7 @@ pub fn read_extra<F: FnMut(i64, &mut [u8]) -> bool>(size: i64, read_at: F) -> Ex
     }
     let wanted = [ID_TAGS, ID_CHAPTERS, ID_ATTACHMENTS];
     let mut found = HashMap::new();
+    let mut cues_at = None;
     if let Some(&h) = top.get(&ID_SEEK_HEAD) {
         if let Some((b, truncated)) = x.payload(h) {
             let mut entries = HashMap::new();
@@ -474,7 +475,9 @@ pub fn read_extra<F: FnMut(i64, &mut [u8]) -> bool>(size: i64, read_at: F) -> Ex
                         }
                         Some(())
                     })?;
-                    if seek_id <= u32::MAX as u64 && wanted.contains(&(seek_id as u32)) {
+                    if seek_id == ID_CUES as u64 {
+                        cues_at = Some(seg.off.wrapping_add(pos as i64));
+                    } else if seek_id <= u32::MAX as u64 && wanted.contains(&(seek_id as u32)) {
                         entries.insert(seek_id as u32, seg.off.wrapping_add(pos as i64));
                     }
                 }
@@ -492,12 +495,28 @@ pub fn read_extra<F: FnMut(i64, &mut [u8]) -> bool>(size: i64, read_at: F) -> Ex
             }
         }
     }
-    let missing: Vec<_> = wanted
-        .into_iter()
-        .filter(|id| !found.contains_key(id))
-        .collect();
-    if !missing.is_empty() {
-        found.extend(x.children(seg.off, end, &missing, false));
+    // Search for what the SeekHead does not list, but never walk the Clusters:
+    // on a large remote file each top-level header there costs a seek (and a
+    // read-ahead window). Search the head up to the first Cluster, then the
+    // tail from the end of the Cues (from the SeekHead) up to the next Cluster.
+    // A section between two Clusters is legal but rare; it is not found.
+    let missing = |found: &HashMap<u32, Header>| -> Vec<u32> {
+        wanted
+            .into_iter()
+            .filter(|id| !found.contains_key(id))
+            .collect()
+    };
+    let want = missing(&found);
+    if !want.is_empty() {
+        found.extend(x.children(seg.off, end, &want, true));
+    }
+    let want = missing(&found);
+    if let (false, Some(pos)) = (want.is_empty(), cues_at) {
+        if let Some(cues) = x.header(pos, end, false) {
+            if cues.id == ID_CUES && !cues.unknown && cues.fits(end) {
+                found.extend(x.children(cues.end, end, &want, true));
+            }
+        }
     }
     if let Some(&h) = found.get(&ID_TAGS) {
         if let Some((b, truncated)) = x.payload(h) {
@@ -616,9 +635,9 @@ mod tests {
         let x = read(&file(&[
             info,
             track,
-            el(ID_CLUSTER, &[]),
             el(ID_TAGS, &cat(&[tag, orphan])),
             ch,
+            el(ID_CLUSTER, &[]),
         ]));
         assert_eq!(x.title, "Feature title");
         assert_eq!(x.muxing_app, "mux");
@@ -727,10 +746,10 @@ mod tests {
         let x = read(&file(&[
             info,
             tracks,
-            el(ID_CLUSTER, &[]),
             chapters,
             tags,
             el(ID_ATTACHMENTS, &cat(&[a, b])),
+            el(ID_CLUSTER, &[]),
         ]));
         assert_eq!(
             (x.title, x.muxing_app, x.writing_app),
@@ -912,15 +931,23 @@ mod tests {
                 tag_section.clone(),
             ])
         };
-        for h in [
-            make_seek(position as u32),
-            make_seek(0),
-            el(ID_SEEK_HEAD, &[]),
-            vec![],
-        ] {
-            let x = read(&file(&[children(h)]));
+        let x = read(&file(&[children(make_seek(position as u32))]));
+        assert_eq!(x.title, "Feature title");
+        assert_eq!(x.tags[0].items[0].name, "NAME");
+        // Without a usable SeekHead entry the search stops at the first
+        // Cluster: Tags before it are found, Tags after it are not.
+        for h in [make_seek(0), el(ID_SEEK_HEAD, &[]), vec![]] {
+            let x = read(&file(&[cat(&[
+                h.clone(),
+                title.clone(),
+                tag_section.clone(),
+                el(ID_CLUSTER, &[]),
+            ])]));
             assert_eq!(x.title, "Feature title");
             assert_eq!(x.tags[0].items[0].name, "NAME");
+            let x = read(&file(&[children(h)]));
+            assert_eq!(x.title, "Feature title");
+            assert!(x.tags.is_empty());
         }
         let mut unknown = el(IDEBML, &el(0x4282, b"matroska"));
         unknown.extend(ID_SEGMENT.to_be_bytes());
@@ -969,6 +996,84 @@ mod tests {
         let x = read(&truncated);
         assert_eq!(x.title, "Feature title");
         assert!(x.chapters.is_empty());
+    }
+    // A large remote file: the SeekHead lists the Cues but no Tags, Chapters
+    // or Attachments. The search must not read a header inside the Clusters
+    // (each is a seek); it finds Chapters before the first Cluster and Tags
+    // after the Cues.
+    #[test]
+    fn missing_sections_search_skips_clusters() {
+        let seek = |id: u32, pos: u32| {
+            el(
+                ID_SEEK_ENTRY,
+                &cat(&[
+                    u(ID_SEEK_ID, id as u64),
+                    el(ID_SEEK_POSITION, &pos.to_be_bytes()),
+                ]),
+            )
+        };
+        let info = el(ID_INFO, &el(ID_TITLE, b"Feature title"));
+        let chapters = el(
+            ID_CHAPTERS,
+            &el(
+                ID_EDITION_ENTRY,
+                &el(
+                    ID_CHAPTER_ATOM,
+                    &cat(&[
+                        u(ID_CHAPTER_UID, 1),
+                        el(ID_CHAPTER_DISPLAY, &el(ID_CHAP_STRING, b"Intro")),
+                    ]),
+                ),
+            ),
+        );
+        let mut clusters = Vec::new();
+        for _ in 0..2000 {
+            clusters.extend(el(ID_CLUSTER, &[0; 64]));
+        }
+        let cues = el(ID_CUES, &[0; 32]);
+        let tag_section = tags(&simple(b"LATE", b"after cues", &[]));
+        let head_len = el(ID_SEEK_HEAD, &seek(ID_CUES, 0)).len();
+        let cues_pos = head_len + info.len() + chapters.len() + clusters.len();
+        for (listed, tags_found) in [(true, true), (false, false)] {
+            let head = if listed {
+                el(ID_SEEK_HEAD, &seek(ID_CUES, cues_pos as u32))
+            } else {
+                el(ID_SEEK_HEAD, &seek(ID_INFO, head_len as u32))
+            };
+            let data = file(&[cat(&[
+                head,
+                info.clone(),
+                chapters.clone(),
+                clusters.clone(),
+                cues.clone(),
+                tag_section.clone(),
+            ])]);
+            let first_cluster = data
+                .windows(4)
+                .position(|w| w == ID_CLUSTER.to_be_bytes())
+                .unwrap();
+            let cues_off = first_cluster + clusters.len();
+            let mut reads = Vec::new();
+            let x = read_extra(data.len() as i64, |off, dst| {
+                reads.push((off as usize, dst.len()));
+                dst.copy_from_slice(&data[off as usize..off as usize + dst.len()]);
+                true
+            });
+            assert_eq!(x.title, "Feature title");
+            assert_eq!(x.chapters.len(), 1);
+            assert_eq!(x.chapters[0].title, "Intro");
+            assert_eq!(x.tags.len(), usize::from(tags_found));
+            if tags_found {
+                assert_eq!(x.tags[0].items[0].value, "after cues");
+            }
+            for &(off, _) in &reads {
+                assert!(
+                    off <= first_cluster || off >= cues_off,
+                    "read at {off} inside the Clusters [{first_cluster},{cues_off})"
+                );
+            }
+            assert!(reads.len() < 32, "{} reads", reads.len());
+        }
     }
     #[test]
     fn element_visit_cap() {
