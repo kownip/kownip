@@ -10,6 +10,8 @@ const HIDE_WITH_ACTION_MS = 8000
 export interface ToastOptions {
   /** One button after the message. */
   action?: ToastAction
+  /** Stays until the next toast replaces it, for work that is still running (a search job). */
+  sticky?: boolean
 }
 
 type ShowToast = (message: ReactNode, options?: ToastOptions) => void
@@ -28,16 +30,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const wait = useRef(HIDE_AFTER_MS)
   const held = useRef(false)
+  const sticky = useRef(false)
 
   const arm = useCallback(() => {
     clearTimeout(timer.current)
-    if (held.current) return
+    if (held.current || sticky.current) return
     timer.current = setTimeout(() => setToast({ message: null }), wait.current)
   }, [])
 
   const show = useCallback<ShowToast>((message, options) => {
     wait.current = options?.action ? HIDE_WITH_ACTION_MS : HIDE_AFTER_MS
     held.current = false
+    sticky.current = !!options?.sticky
     setToast({ message, action: options?.action })
     arm()
   }, [arm])

@@ -7,9 +7,16 @@ type SeasonMonitoring = components['schemas']['SeasonMonitoring']
 type EpisodeMonitoring = components['schemas']['EpisodeMonitoring']
 
 const ADMIN = '/api/v1/admin'
-const monitoringKey = (seriesId: string) => ['series-monitoring', seriesId] as const
+export const monitoringKey = (seriesId: string) => ['series-monitoring', seriesId] as const
 
 export const loadSeriesMonitoring = (seriesId: string) => request<SeriesMonitoring>(`${ADMIN}/series/${encodeURIComponent(seriesId)}/monitoring`)
+
+/** moss's rule: search wants an episode only when the series, its season and the episode are all monitored. */
+export function isWanted(data: SeriesMonitoring, seasonNumber: number, number: number): boolean {
+  const e = data.episodes.find((x) => x.season === seasonNumber && x.number === number)
+  const s = data.seasons.find((x) => x.number === seasonNumber)
+  return data.monitored && (!s || s.monitored) && (!e || e.monitored)
+}
 
 /** The monitored flags of a series, and the toggles that change them. For an administrator only: for anyone else
     `on` is false and nothing is loaded. */
@@ -63,12 +70,7 @@ export function useSeriesMonitoring(seriesId: string) {
   const episode = (seasonNumber: number, number: number) => data?.episodes.find((e) => e.season === seasonNumber && e.number === number)
   /** moss's rule: search wants an episode only when the series, its season and the episode are all monitored.
       True when the flags are not known. */
-  const wanted = (seasonNumber: number, number: number) => {
-    if (!data) return true
-    const e = episode(seasonNumber, number)
-    const s = season(seasonNumber)
-    return data.monitored && (!s || s.monitored) && (!e || e.monitored)
-  }
+  const wanted = (seasonNumber: number, number: number) => !data || isWanted(data, seasonNumber, number)
 
   return { on, season, episode, wanted, toggleSeason, toggleEpisode }
 }

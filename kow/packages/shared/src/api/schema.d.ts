@@ -1304,15 +1304,32 @@ export interface paths {
         post?: never;
         /**
          * Delete a series
-         * @description Deletes the series in one transaction, with its seasons, episodes,
-         *     credits, external ids, images, watch progress, tags, history, removed
-         *     file rows and search entries. The downloaded images are removed after the commit.
-         *     The provider cache row of the title goes too, unless a library item of
-         *     another library or a request still holds it. Files on disk are never
-         *     touched.
+         * @description Deletes the series in one transaction with its seasons, episodes,
+         *     credits, external
+         *     ids, images, watch progress, tags, history, file rows and search
+         *     entries. The downloaded images are removed after the commit. The
+         *     provider cache row of the title goes too, unless a library item of
+         *     another library or a request still holds it. No history is written;
+         *     the delete is logged.
          *
-         *     Refused with 409 `title_has_files` while the series has a live file
-         *     (a file the last scan still found).
+         *     With `delete_files=true`, the files go first:
+         *     - The title folder is removed with everything in it, but only a
+         *       folder strictly inside the library root that holds no other
+         *       title's file, no video file the scan does not know, and no
+         *       symbolic link on its path. Otherwise each of the title's live
+         *       files is deleted alone and the rest of the folder stays.
+         *     - A library root that kownip cannot write is refused with 403
+         *       `files_not_writable` before anything is deleted.
+         *     - When a file cannot be deleted, the title is kept: the files that
+         *       are gone are marked removed, and the answer is 500
+         *       `files_not_deleted` with `details.failed` (`path`, `reason`) and
+         *       `details.removed_file_ids`. A retry finishes the job.
+         *
+         *     With `delete_files=false` (the default), files on disk are not
+         *     touched, also when the series still has live files. With
+         *     `exclude=true` (the default) the title folder, or each loose file,
+         *     goes into the library's scan exclusions, so a rescan does not add
+         *     the title again. `exclude` is ignored with `delete_files=true`.
          */
         delete: operations["deleteSeries"];
         options?: never;
@@ -1334,15 +1351,31 @@ export interface paths {
         post?: never;
         /**
          * Delete a movie
-         * @description Deletes the movie in one transaction with its
-         *     credits, external ids, images, watch progress, tags, history, removed
-         *     file rows and search entries. The downloaded images are removed after the commit.
-         *     The provider cache row of the title goes too, unless a library item of
-         *     another library or a request still holds it. Files on disk are never
-         *     touched.
+         * @description Deletes the movie in one transaction with its credits, external
+         *     ids, images, watch progress, tags, history, file rows and search
+         *     entries. The downloaded images are removed after the commit. The
+         *     provider cache row of the title goes too, unless a library item of
+         *     another library or a request still holds it. No history is written;
+         *     the delete is logged.
          *
-         *     Refused with 409 `title_has_files` while the movie has a live file
-         *     (a file the last scan still found).
+         *     With `delete_files=true`, the files go first:
+         *     - The title folder is removed with everything in it, but only a
+         *       folder strictly inside the library root that holds no other
+         *       title's file, no video file the scan does not know, and no
+         *       symbolic link on its path. Otherwise each of the title's live
+         *       files is deleted alone and the rest of the folder stays.
+         *     - A library root that kownip cannot write is refused with 403
+         *       `files_not_writable` before anything is deleted.
+         *     - When a file cannot be deleted, the title is kept: the files that
+         *       are gone are marked removed, and the answer is 500
+         *       `files_not_deleted` with `details.failed` (`path`, `reason`) and
+         *       `details.removed_file_ids`. A retry finishes the job.
+         *
+         *     With `delete_files=false` (the default), files on disk are not
+         *     touched, also when the movie still has live files. With
+         *     `exclude=true` (the default) the title folder, or each loose file,
+         *     goes into the library's scan exclusions, so a rescan does not add
+         *     the title again. `exclude` is ignored with `delete_files=true`.
          */
         delete: operations["deleteMovie"];
         options?: never;
@@ -1696,7 +1729,9 @@ export interface paths {
          *     (`data`: indexer, indexer_id, client, size, guid, and `manual: true`
          *     for a release an administrator picked), `imported` (path, file_id),
          *     `upgraded` (an import added a file while the item had one;
-         *     old_quality, old_path, old_file_id, path), `download_failed`
+         *     old_quality, old_path, old_file_id, path, and `old_deleted`: whether
+         *     the import deleted the old file, which stays on a read-only library
+         *     or when the delete fails), `download_failed`
          *     (reason, and `manual: true` when an administrator marked it or
          *     removed it with the blocklist), `file_deleted` (path, file_id) and
          *     `file_renamed` (old_path, new_path, file_id). A grab writes one row
@@ -1728,7 +1763,9 @@ export interface paths {
          *     (`data`: indexer, indexer_id, client, size, guid, and `manual: true`
          *     for a release an administrator picked), `imported` (path, file_id),
          *     `upgraded` (an import added a file while the item had one;
-         *     old_quality, old_path, old_file_id, path), `download_failed`
+         *     old_quality, old_path, old_file_id, path, and `old_deleted`: whether
+         *     the import deleted the old file, which stays on a read-only library
+         *     or when the delete fails), `download_failed`
          *     (reason, and `manual: true` when an administrator marked it or
          *     removed it with the blocklist), `file_deleted` (path, file_id) and
          *     `file_renamed` (old_path, new_path, file_id). A grab writes one row
@@ -1738,6 +1775,171 @@ export interface paths {
         get: operations["listMovieHistory"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/series/{id}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search every wanted episode of a series
+         * @description Starts a `title-search` job (key `series:<id>`) at priority
+         *     `requested` and returns at once; a search already active for the
+         *     series is raised and returned with `promoted: true`.
+         *
+         *     The job searches every wanted episode: the episode, its season and
+         *     the series are monitored, it has aired (an air date not after
+         *     today), and it has no live file, or its best file is below the
+         *     cutoff of a profile that allows upgrades. A season (not specials)
+         *     with 3 or more wanted episodes is searched as a season pack first;
+         *     when a pack is grabbed its episodes are not searched again. Each
+         *     search grabs the best accepted release (an item with a file needs an
+         *     upgrade under the profile's upgrade rules) and writes `grabbed`
+         *     history without `manual`. Every episode searched gets `searched_at`.
+         *     The job uses only indexers enabled for automatic search. The job
+         *     result is a `TitleSearchJobResult`; `progress` has the same shape.
+         *
+         *     The profile in effect is the series profile, else the library
+         *     default, else the first profile by name. No quality profile at all
+         *     is 409 `no_profile`, checked before the job starts.
+         */
+        post: operations["searchSeries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/movies/{id}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search for a film
+         * @description The film page's Automatic Search. Starts a `title-search` job (key
+         *     `movie:<id>`) as `searchSeries` does. The search is by hand, as
+         *     Radarr's Search Movie: the film is searched whatever its monitored
+         *     flag and when it was last searched (`wanted` is always 1). When it
+         *     has a live file, only an upgrade under the profile's rules can be
+         *     grabbed; with the cutoff met and upgrades off the job ends with
+         *     `nothing_accepted`. It grabs the best accepted release, writes
+         *     `grabbed` history without `manual`, and sets `searched_at`. No
+         *     quality profile at all is 409 `no_profile`, checked before the job
+         *     starts.
+         */
+        post: operations["searchMovie"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/episodes/{id}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search for one episode now
+         * @description Searches the episode now and waits for the answer. Its monitored
+         *     flags (and those of its season and series) and when it was last
+         *     searched do not matter. It uses the indexers enabled for automatic
+         *     search; a release must name the episode (season and number, or the
+         *     absolute number of an anime). When the episode has a file, a grab
+         *     must be an upgrade under the profile's rules. The best accepted
+         *     release is grabbed and `grabbed` history is written without
+         *     `manual`. Sets `searched_at`.
+         *
+         *     `outcome` is `grabbed` (with `grab`), `nothing_accepted` (with the
+         *     top 5 `reasons` and how many releases each refused) or `no_results`.
+         *     When releases were accepted but every grab failed, the answer is the
+         *     error of the last grab, as for `createGrab`. No quality profile at
+         *     all is 409 `no_profile`.
+         */
+        post: operations["searchEpisode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/episodes/{id}/release-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Interactive release search for an episode
+         * @description `searchReleases` with the input filled from the episode: kind
+         *     `episode`, the profile in effect (the series profile, else the
+         *     library default, else the first by name), the series title and
+         *     year, its TVDB, TMDB and IMDb ids, the season and episode number,
+         *     the episode runtime (else the series runtime), and `anime` from the
+         *     series type, with the absolute episode number. The episode's best
+         *     live file is passed as the held file, so a release that is not an
+         *     upgrade under the profile's rules is shown refused with its reason.
+         *     Nothing is grabbed. No quality profile at all is 409 `no_profile`.
+         *     `refresh` asks every indexer again, even one with cached results.
+         */
+        post: operations["searchEpisodeReleases"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/movies/{id}/release-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Interactive release search for a film
+         * @description `searchReleases` with the input filled from the film: kind `movie`,
+         *     the profile in effect, the title and year, the TMDB and IMDb ids and
+         *     the runtime. The film's best live file is passed as the held file,
+         *     so a release that is not an upgrade under the profile's rules is
+         *     shown refused with its reason. Nothing is grabbed. No quality
+         *     profile at all is 409 `no_profile`. `refresh` asks every indexer
+         *     again, even one with cached results.
+         */
+        post: operations["searchMovieReleases"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5747,6 +5949,7 @@ export interface components {
          *     - `library_busy` (409): A scan or metadata refresh holds the library.
          *     - `library_exists` (409): Another library uses this root path.
          *     - `no_download_client` (409): No enabled download client takes the release's protocol.
+         *     - `no_profile` (409): No quality profile exists to judge releases.
          *     - `no_playable_file` (409): The item has no file to play.
          *     - `not_failed` (409): The task is not failed.
          *     - `not_in_library` (409): No library holds the title.
@@ -5762,7 +5965,6 @@ export interface components {
          *     - `role_name_taken` (409): Another role has that name.
          *     - `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.
          *     - `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.
-         *     - `title_has_files` (409): The title still has a file; delete or remove the files first.
          *     - `too_many_secrets` (409): The client keeps the most secrets allowed.
          *     - `username_taken` (409): Another user has that username.
          *     - `user_in_room` (409): The user is already in a Lounge Room.
@@ -5774,6 +5976,7 @@ export interface components {
          *     - `issues_full` (429): The issue list is full until an admin resolves or deletes issues.
          *     - `rate_limited` (429): Too many requests; wait for Retry-After.
          *     - `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.
+         *     - `files_not_deleted` (500): Some files could not be deleted from disk; the title is kept and `details.failed` lists them.
          *     - `internal` (500): An internal error; the cause is in the server log.
          *     - `not_implemented` (501): The feature is not configured on this server.
          *     - `download_client_error` (502): The download client failed or could not be reached.
@@ -5785,7 +5988,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "grab_closed" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "title_has_files" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "grab_closed" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "probe_timeout" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -6311,9 +6514,12 @@ export interface components {
             finished_at?: string;
             tasks: components["schemas"]["JobTasks"];
             /** @description Latest snapshot. Omitted until the job reports. */
-            progress?: components["schemas"]["ScanProgress"] | components["schemas"]["MetadataProgress"];
-            /** @description Kept even when the job failed. */
-            result?: components["schemas"]["ScanResult"] | components["schemas"]["MetadataResult"] | components["schemas"]["MetadataProgress"];
+            progress?: components["schemas"]["ScanProgress"] | components["schemas"]["MetadataProgress"] | components["schemas"]["TitleSearchJobResult"];
+            /**
+             * @description Kept even when the job failed. A `title-search` job's result is a
+             *     `TitleSearchJobResult`.
+             */
+            result?: components["schemas"]["ScanResult"] | components["schemas"]["MetadataResult"] | components["schemas"]["MetadataProgress"] | components["schemas"]["TitleSearchJobResult"];
             /** @description Things the job noticed that did not stop it. Omitted when none. */
             warnings?: string[];
             /** @description Set when `state` is `failed`. */
@@ -8062,6 +8268,76 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        EpisodeSearchResult: {
+            outcome: components["schemas"]["TitleSearchOutcome"];
+            /** @description The grab, when `outcome` is `grabbed`. */
+            grab?: components["schemas"]["Grab"];
+            /** @description When nothing was accepted, the most common reasons, most first; else empty. */
+            reasons: components["schemas"]["TitleSearchReason"][];
+            /** @description Releases the indexers listed. */
+            releases_found: number;
+            indexers_asked: number;
+        };
+        /**
+         * @description `grabbed`: a release went to a download client. `nothing_accepted`:
+         *     releases were found, none was accepted. `no_results`: no indexer
+         *     listed anything (or none is enabled for automatic search).
+         *     `grab_failed` (job only): releases were accepted but every grab
+         *     failed.
+         * @enum {string}
+         */
+        TitleSearchOutcome: "grabbed" | "nothing_accepted" | "no_results" | "grab_failed";
+        TitleSearchReason: {
+            /**
+             * @description A refusal code of `FoundRelease`, or `wrong_item` for a release
+             *     that is for another episode, or is not the season pack asked for.
+             */
+            code: string;
+            text: string;
+            /** @description Releases it refused. */
+            count: number;
+        };
+        /**
+         * @description The `result` (and `progress`) of a `title-search` job. Counts are of
+         *     items (films or episodes); once done, `grabbed + nothing_found +
+         *     failed = wanted`.
+         */
+        TitleSearchJobResult: {
+            /** @description Items wanted when the job started. */
+            wanted: number;
+            /** @description Items searched so far. */
+            searched: number;
+            /** @description Items a grab covers; each episode of a grabbed pack counts. */
+            grabbed: number;
+            /** @description Items with nothing accepted or no results. */
+            nothing_found: number;
+            /** @description Items whose accepted releases all failed to grab. */
+            failed: number;
+            /** @description Every search in order, season packs first. */
+            searches: {
+                /** @enum {string} */
+                kind: "movie" | "episode" | "season";
+                /** @description The film or episode; absent for a season pack. */
+                id?: string;
+                season?: number;
+                episode?: number;
+                /** @description The episodes it was for; absent for a film. */
+                episode_ids?: string[];
+                outcome: components["schemas"]["TitleSearchOutcome"];
+                grab_id?: string;
+                release_title?: string;
+                /** @description Why the grab failed. */
+                message?: string;
+            }[];
+        };
+        /** @description The optional body of `searchEpisodeReleases` and `searchMovieReleases`. */
+        TitleReleaseSearchInput: {
+            /**
+             * @description Ask every indexer again, even one whose results are cached.
+             * @default false
+             */
+            refresh: boolean;
+        };
         ReleaseSearchInput: {
             /**
              * @description `movie` and `episode` use the ids the indexer supports, else the title; `text` sends `title` as is.
@@ -8079,6 +8355,12 @@ export interface components {
             season?: number;
             /** @description Needs `season`. */
             episode?: number;
+            /**
+             * @description The show-wide episode number of an anime episode. A text search
+             *     (an indexer with no TV search, or no ids) sends it (`Title 05`) in
+             *     place of `S01E05`.
+             */
+            absolute_episode?: number;
             /** @description The runtime of the film or of one episode, for the size limits. */
             runtime_minutes?: number;
             /** @default false */
@@ -8158,6 +8440,21 @@ export interface components {
                 /** @description A decision engine code (`quality_not_allowed`, `blocklisted`, ...) or `not_enough_seeders`. */
                 code: string;
                 text: string;
+            }[];
+            /**
+             * @description The audio languages named in the release name (`French`,
+             *     `German`, ...), as the parser read them; the list custom format
+             *     language conditions test. Empty when none is named.
+             */
+            languages: string[];
+            /**
+             * @description The custom formats the release matches, each with its score under
+             *     the profile (0 when the profile gives it none). `score` is their
+             *     sum.
+             */
+            custom_formats: {
+                name: string;
+                score: number;
             }[];
         };
         GrabInput: {
@@ -8847,6 +9144,15 @@ export interface components {
         };
     };
     responses: {
+        /** @description Title searches are not configured on this server (`not_implemented`). */
+        TitleSearchUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /**
          * @description The request is invalid. Codes seen: `invalid_json`, `invalid_username`, `invalid_password`, `invalid_limit`,
          *     `invalid_cursor`, `invalid_query`, `invalid_query_string`, and the
@@ -9098,6 +9404,13 @@ export interface components {
     };
     parameters: {
         Id: string;
+        /** @description Also delete the title's files from disk. */
+        DeleteFiles: boolean;
+        /**
+         * @description Without `delete_files`: add the title's folder (or loose files) to the
+         *     library's scan exclusions so a rescan does not add it again.
+         */
+        ExcludeFromScan: boolean;
         Limit: number;
         /** @description The opaque `next_cursor` of the previous page. */
         Cursor: string;
@@ -10978,7 +11291,15 @@ export interface operations {
     };
     deleteSeries: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Also delete the title's files from disk. */
+                delete_files?: components["parameters"]["DeleteFiles"];
+                /**
+                 * @description Without `delete_files`: add the title's folder (or loose files) to the
+                 *     library's scan exclusions so a rescan does not add it again.
+                 */
+                exclude?: components["parameters"]["ExcludeFromScan"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -10994,11 +11315,34 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description `delete_files` or `exclude` is not `true` or `false` (`invalid_query_string`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            /**
+             * @description Not an administrator (`forbidden`), or `delete_files=true` and the
+             *     library root is read-only (`files_not_writable`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             404: components["responses"]["NotFound"];
-            /** @description The series still has a live file (`title_has_files`). */
-            409: {
+            /**
+             * @description Some files could not be deleted (`files_not_deleted`); the title
+             *     is kept. Or an internal error.
+             */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11010,7 +11354,15 @@ export interface operations {
     };
     deleteMovie: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Also delete the title's files from disk. */
+                delete_files?: components["parameters"]["DeleteFiles"];
+                /**
+                 * @description Without `delete_files`: add the title's folder (or loose files) to the
+                 *     library's scan exclusions so a rescan does not add it again.
+                 */
+                exclude?: components["parameters"]["ExcludeFromScan"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -11026,11 +11378,34 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description `delete_files` or `exclude` is not `true` or `false` (`invalid_query_string`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            /**
+             * @description Not an administrator (`forbidden`), or `delete_files=true` and the
+             *     library root is read-only (`files_not_writable`).
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             404: components["responses"]["NotFound"];
-            /** @description The movie still has a live file (`title_has_files`). */
-            409: {
+            /**
+             * @description Some files could not be deleted (`files_not_deleted`); the title
+             *     is kept. Or an internal error.
+             */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11502,6 +11877,218 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    searchSeries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Search started, or the active search raised. */
+            202: {
+                headers: {
+                    /** @description URL of the job. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStarted"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description No quality profile exists (`no_profile`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            501: components["responses"]["TitleSearchUnavailable"];
+        };
+    };
+    searchMovie: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Search started, or the active search raised. */
+            202: {
+                headers: {
+                    /** @description URL of the job. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStarted"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description No quality profile exists (`no_profile`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            501: components["responses"]["TitleSearchUnavailable"];
+        };
+    };
+    searchEpisode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What came of the search. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EpisodeSearchResult"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description No quality profile exists (`no_profile`), or every accepted
+             *     release was refused by its client or indexer
+             *     (`no_download_client`, `indexer_limit_reached`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            501: components["responses"]["TitleSearchUnavailable"];
+            502: components["responses"]["GrabFailed"];
+        };
+    };
+    searchEpisodeReleases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** @description Optional. A missing or empty body is `{"refresh": false}`. */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TitleReleaseSearchInput"];
+            };
+        };
+        responses: {
+            /** @description The releases and the indexers that failed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseSearchResult"];
+                };
+            };
+            /** @description The body is malformed or has an unknown field (`invalid_json`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description No quality profile exists (`no_profile`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            501: components["responses"]["TitleSearchUnavailable"];
+        };
+    };
+    searchMovieReleases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** @description Optional. A missing or empty body is `{"refresh": false}`. */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TitleReleaseSearchInput"];
+            };
+        };
+        responses: {
+            /** @description The releases and the indexers that failed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseSearchResult"];
+                };
+            };
+            /** @description The body is malformed or has an unknown field (`invalid_json`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description No quality profile exists (`no_profile`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            501: components["responses"]["TitleSearchUnavailable"];
         };
     };
     markHistoryFailed: {

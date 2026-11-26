@@ -5,8 +5,8 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `463a8662a3cd4de1513b9c3ac83b692c4f22d191` (`merge: main into feat/title-management`)
-- Copied: 2026-11-25, from a clean working tree (no uncommitted changes under `api/`)
+- moss commit: `1b11ebce46e996597f9196d474c576ad4018957d` (`feat(titles): delete with files, scan exclusions, release-search refresh`)
+- Copied: 2026-11-26, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 
 To refresh: run `api/sync.sh`, then `npm run gen:api` in `web/`, check the

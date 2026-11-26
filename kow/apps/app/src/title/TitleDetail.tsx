@@ -3,8 +3,8 @@ import { useTitleSnap } from './useTitleSnap'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AddIcon, AudioIcon, BackIcon, CheckIcon, ChevronIcon, DisclosureChevronIcon, DotsIcon, Drawer, Hero, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroTitle, HeroMenu, HeroSelector, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, SkeletonBar, SubtitlesIcon,
-  getConfig, isKeyboardInput, mockMessage, posterSrc, request, useErrorToast, useToast, type components, type MenuEntry,
+  AddIcon, AudioIcon, BackIcon, CheckIcon, ChevronIcon, DisclosureChevronIcon, DotsIcon, Drawer, Hero, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroTitle, HeroMenu, HeroSelector, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, SearchIcon, SkeletonBar, SubtitlesIcon, UserIcon,
+  getConfig, isKeyboardInput, mockMessage, posterSrc, request, useAuth, useErrorToast, useToast, type components, type MenuEntry,
   useOriginName,
 } from '@kow/shared'
 import { TopBar } from '../home/HomePage'
@@ -21,7 +21,9 @@ import { clock, isPartial, loadProgress, loadSubtitle, saveSubtitle, resumeAt, s
 import { audioChoices, needsTranscode, specLine, subtitleChoices, videoLabel, type SubtitleChoice } from './specs'
 import { SeriesLanguages } from './SeriesLanguages'
 import { TitleActions, useTitleActionEntries } from './TitleActions'
-import { MonitorToggle, useSeriesMonitoring } from './Monitoring'
+import { MonitorToggle, useSeriesMonitoring, type Monitoring } from './Monitoring'
+import { episodeTarget, movieTarget, searchEpisodeReleases, searchMovieReleases, useEpisodeSearch, useTitleSearch, useWantedCount } from './searches'
+import { ReleaseSearch } from './ReleaseSearch'
 import { EpisodeFacts, fileRows } from './EpisodeFacts'
 import { usePhoneLayout } from '../phone/PhoneChrome'
 import { useBackdropScroll } from '../phone/backdropScroll'
@@ -265,13 +267,43 @@ function DetailsBtn({ label, onClick }: { label: string; onClick: () => void }) 
   return <button type="button" className="td-ibtn td-details quiet" data-material="control" aria-label={`Details for ${label}`} aria-haspopup="dialog" onClick={onClick}><InfoIcon /><span>Details</span></button>
 }
 
+/** Entries after a divider, or nothing when there are none. */
+const withSeparator = (entries: MenuEntry[]): MenuEntry[] => (entries.length ? ['separator', ...entries] : [])
+
+/** The two searches as menu entries. Manual Search opens a dialog, so it ends in an ellipsis. */
+const searchEntries = (automatic: () => void, manual: () => void): MenuEntry[] => [
+  { label: 'Automatic Search', icon: <SearchIcon />, onSelect: automatic },
+  { label: 'Manual Search…', icon: <UserIcon />, onSelect: manual },
+]
+
+/** An administrator's searches for one episode (Automatic Search and Manual Search), and the Manual Search dialog,
+    which the caller renders. An episode moss has no id for (and anyone but an administrator) gets no entries. */
+function useEpisodeSearches(series: Series, monitoring: Monitoring) {
+  const search = useEpisodeSearch()
+  const [manual, setManual] = useState<{ ep: EpisodeListItem; id: string }>()
+  const place = (ep: EpisodeListItem) => (ep.season_number === 0 ? `Special ${ep.number}` : `S${ep.season_number} E${ep.number}`)
+  const entries = (ep: EpisodeListItem): MenuEntry[] => {
+    if (!monitoring.on) return []
+    const id = ep.id ?? monitoring.episode(ep.season_number, ep.number)?.id
+    if (!id) return []
+    return searchEntries(() => void search(id, place(ep)), () => setManual({ ep, id }))
+  }
+  const dialog = manual && (
+    <ReleaseSearch what={`${series.title} · ${place(manual.ep)}${manual.ep.title ? ` · ${manual.ep.title}` : ''}`} queryKey={['episode', manual.id]}
+      load={(refresh) => searchEpisodeReleases(manual.id, refresh)} target={episodeTarget(series, manual.ep)} onClose={() => setManual(undefined)} />
+  )
+  return { entries, dialog }
+}
+
 /** What an administrator sees of an episode's monitoring: the toggle (or an empty slot that keeps the columns), and
     whether the row is dimmed (its series, season or episode is not monitored). */
 type RowMonitor = { toggle?: ReactNode; unmonitored: boolean }
 
-function EpisodeRow({ ep, progress, eyebrow, selected, onSelect, onFocus, play, onDetails, rememberReturn, monitor }: {
+function EpisodeRow({ ep, progress, eyebrow, selected, onSelect, onFocus, play, onDetails, rememberReturn, monitor, searches = [] }: {
   ep: OwnedEpisode; progress: Progress | null | undefined; /** The series and the episode's place in it, for the player's loading screen. */ eyebrow: string; selected: boolean; onSelect: (ev: { currentTarget: Element }) => void; play: Play
   onDetails: () => void; onFocus: () => void; rememberReturn: () => void; monitor?: RowMonitor
+  /** An administrator's Automatic Search and Manual Search, at the end of the "…" menu. */
+  searches?: MenuEntry[]
 }) {
   const toast = useToast()
   const toggleWatched = useWatchedToggle()
@@ -285,7 +317,10 @@ function EpisodeRow({ ep, progress, eyebrow, selected, onSelect, onFocus, play, 
   const durationMs = (ep.runtime_s ?? 0) * 1000
   const from = resumeAt(progress ?? null)
   const thumb = posterSrc(ep.thumb_url, getConfig().apiBase)
-  const entries = episodeMenu({ watched, playFromStart: () => playEp(0), toggleWatched: () => toggleWatched(ep.id, progress, durationMs, ep.series_id), onDetails, download: () => toast(mockMessage('Download')) })
+  const entries = [
+    ...episodeMenu({ watched, playFromStart: () => playEp(0), toggleWatched: () => toggleWatched(ep.id, progress, durationMs, ep.series_id), onDetails, download: () => toast(mockMessage('Download')) }),
+    ...withSeparator(searches),
+  ]
   return (
     <li id={`episode-${ep.id}`} className={`td-ep${selected ? ' is-sel' : ''}${watched ? ' is-watched' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}`} data-ep={ep.id} data-episode-playable={ep.playable || undefined}>
       <span className="td-n">{ep.number}</span>
@@ -344,7 +379,8 @@ function episodeMeta(ep: EpisodeListItem, owned: boolean): string {
 
 /** An episode the server does not hold, from the provider's guide: greyed, with nothing to play, but selectable like
     the others so its description and status can be read. */
-function MissingRow({ ep, selected, onSelect, onFocus, onDetails, monitor }: { ep: EpisodeListItem; selected: boolean; onSelect: () => void; onFocus: () => void; onDetails: () => void; monitor?: RowMonitor }) {
+function MissingRow({ ep, selected, onSelect, onFocus, onDetails, monitor, searches = [] }: { ep: EpisodeListItem; selected: boolean; onSelect: () => void; onFocus: () => void; onDetails: () => void; monitor?: RowMonitor; searches?: MenuEntry[] }) {
+  const label = ep.title || `episode ${ep.number}`
   const aired = airDate(ep.air_date)
   const status = ep.availability === 'unaired' ? (aired ? `Airs ${aired}` : 'Not aired yet') : 'Not downloaded'
   const key = `${ep.season_number}-${ep.number}`
@@ -360,12 +396,14 @@ function MissingRow({ ep, selected, onSelect, onFocus, onDetails, monitor }: { e
           {ep.overview && <span className="td-d">{ep.overview}</span>}
         </button>
         <div className="td-more" inert={!selected}>
-          <div className="td-more-in"><div className="td-acts"><DetailsBtn label={ep.title || `episode ${ep.number}`} onClick={onDetails} /></div></div>
+          <div className="td-more-in"><div className="td-acts"><DetailsBtn label={label} onClick={onDetails} /></div></div>
         </div>
       </div>
       <span className="td-m">{status}</span>
       {monitor?.toggle}
-      <span aria-hidden="true" />
+      {searches.length > 0
+        ? <Menu label={`Actions for ${label}`} items={searches} triggerClassName="td-kebab quiet" triggerMaterial="control" triggerLabel={`Actions for ${label}`}><DotsIcon /></Menu>
+        : <span aria-hidden="true" />}
     </li>
   )
 }
@@ -419,8 +457,10 @@ export function PhoneEpisodeRow({ ep, progress, onOpen, monitor }: { ep: Episode
     (the only time left) with Play from beginning beside it when part watched, round actions (Watched, Subtitles, More:
     the rest of the wide screen's "…" menu), the overview (four lines, a tap opens the rest), then the credits, the file
     and the links. Playing closes the sheet first, so the player is not under it. */
-export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClose, rememberReturn }: {
+export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClose, rememberReturn, searches = [] }: {
   ep: EpisodeListItem; season: Season; links: (episode?: Episode) => Link[]; progress?: Progress | null; eyebrow: string; play: Play; onClose: () => void; rememberReturn?: () => void
+  /** An administrator's Automatic Search and Manual Search: in More, or as round actions for an episode not held. */
+  searches?: MenuEntry[]
 }) {
   const owned = isOwned(ep)
   const title = ep.title || `Episode ${ep.number}`
@@ -439,15 +479,24 @@ export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClo
       <h3 className="td-sheet-title">{title}</h3>
       <p className="td-sheet-meta">{episodeMeta(ep, owned)}</p>
       {owned
-        ? <SheetActions ep={ep} progress={progress} title={title} eyebrow={eyebrow} play={play} onClose={onClose} rememberReturn={rememberReturn} overview={overview} />
-        : overview}
+        ? <SheetActions ep={ep} progress={progress} title={title} eyebrow={eyebrow} play={play} onClose={onClose} rememberReturn={rememberReturn} overview={overview} searches={searches} />
+        : <>
+            {searches.length > 0 && (
+              <ActionRow label="Episode actions">
+                {searches.flatMap((entry) => (typeof entry === 'object' && 'onSelect' in entry
+                  ? [<LabelledAction key={entry.label} label={entry.label.replace(/ Search…?$/, '')} name={entry.label.replace('…', '')} icon={entry.icon} onClick={entry.onSelect} />]
+                  : []))}
+              </ActionRow>
+            )}
+            {overview}
+          </>}
       <EpisodeFacts episode={full.data} pending={!!ep.id && full.isPending} file={owned ? mainFile(ep.files) : undefined} links={links(full.data)} />
     </Drawer>
   )
 }
 
-function SheetActions({ ep, progress, title, eyebrow, play, onClose, rememberReturn, overview }: {
-  ep: OwnedEpisode; progress?: Progress | null; title: string; eyebrow: string; play: Play; onClose: () => void; rememberReturn?: () => void; overview: ReactNode
+function SheetActions({ ep, progress, title, eyebrow, play, onClose, rememberReturn, overview, searches }: {
+  ep: OwnedEpisode; progress?: Progress | null; title: string; eyebrow: string; play: Play; onClose: () => void; rememberReturn?: () => void; overview: ReactNode; searches: MenuEntry[]
 }) {
   const toast = useToast()
   const toggleWatched = useWatchedToggle()
@@ -477,7 +526,7 @@ function SheetActions({ ep, progress, title, eyebrow, play, onClose, rememberRet
       <ActionRow label="Episode actions">
         <LabelledAction label={watched ? 'Unwatched' : 'Watched'} name={markWatched!.label} icon={<CheckIcon />} pressed={watched} onClick={markWatched!.onSelect} />
         <LabelledMenu label="Subtitles" selection="single" items={subtitleItems(choices, subtitle, selectSubtitle)} triggerLabel={`Subtitles: ${active?.label ?? 'Off'}`} icon={<SubtitlesIcon />} />
-        <LabelledMenu label="More" menuLabel="More for this episode" items={[...(partial ? [] : [fromStart!]), ...more]} icon={<DotsIcon />} />
+        <LabelledMenu label="More" menuLabel="More for this episode" items={[...(partial ? [] : [fromStart!]), ...more, ...withSeparator(searches)]} icon={<DotsIcon />} />
       </ActionRow>
       {overview}
     </>
@@ -558,6 +607,7 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
 }) {
   const guide = useQuery({ queryKey: ['series-episodes', series.id], retry: false, queryFn: () => loadSeriesEpisodes(series.id) })
   const monitoring = useSeriesMonitoring(series.id)
+  const searches = useEpisodeSearches(series, monitoring)
   /** An administrator's toggle and dimming for a row; nothing for anyone else. An episode moss has no row for gets an empty slot. */
   const monitorOf = (e: EpisodeListItem): RowMonitor | undefined => {
     if (!monitoring.on) return undefined
@@ -727,15 +777,16 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
       {guide.isError && <p className="tp-error" role="alert">The episodes could not be loaded.</p>}
       <ul key={season.number} ref={scroller} className="td-scroll" data-monitor={monitoring.on || undefined} data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled || fillViewport ? undefined : { minHeight: held }}>
         {phone ? items.map((e) => <PhoneEpisodeRow key={isOwned(e) ? e.id : `${e.season_number}-${e.number}`} ep={e} progress={isOwned(e) ? progress.get(e.id) : undefined} onOpen={() => setSheet(e)} monitor={monitorOf(e)} />)
-        : items.map((e) => !isOwned(e) ? <MissingRow key={episodeKey(e)} ep={e} monitor={monitorOf(e)} selected={episodeKey(e) === selectedId} onSelect={() => select(episodeKey(e))} onFocus={() => { stopFollowing.current(); setPicked({ season: season.number, id: episodeKey(e) }); if (isKeyboardInput()) followFocused() }} onDetails={() => setDetails(episodeKey(e))} /> : (
-          <EpisodeRow key={e.id} ep={e} monitor={monitorOf(e)} progress={progress.get(e.id)} eyebrow={episodeEyebrow(series.title, season, e)} selected={e.id === selectedId} play={play}
+        : items.map((e) => !isOwned(e) ? <MissingRow key={episodeKey(e)} ep={e} monitor={monitorOf(e)} searches={searches.entries(e)} selected={episodeKey(e) === selectedId} onSelect={() => select(episodeKey(e))} onFocus={() => { stopFollowing.current(); setPicked({ season: season.number, id: episodeKey(e) }); if (isKeyboardInput()) followFocused() }} onDetails={() => setDetails(episodeKey(e))} /> : (
+          <EpisodeRow key={e.id} ep={e} monitor={monitorOf(e)} searches={searches.entries(e)} progress={progress.get(e.id)} eyebrow={episodeEyebrow(series.title, season, e)} selected={e.id === selectedId} play={play}
             onSelect={() => select(e.id)} onFocus={() => { stopFollowing.current(); setPicked({ season: season.number, id: e.id }); if (isKeyboardInput()) followFocused() }} onDetails={() => setDetails(e.id)} rememberReturn={() => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: e.id } }} />
         ))}
       </ul>
-      {phone && sheet && <EpisodeSheet ep={sheet} season={season} links={(full) => episodeLinks(series, sheet, full)} progress={isOwned(sheet) ? progress.get(sheet.id) : undefined} eyebrow={episodeEyebrow(series.title, season, sheet)} play={play} onClose={() => setSheet(undefined)}
+      {phone && sheet && <EpisodeSheet ep={sheet} season={season} searches={searches.entries(sheet)} links={(full) => episodeLinks(series, sheet, full)} progress={isOwned(sheet) ? progress.get(sheet.id) : undefined} eyebrow={episodeEyebrow(series.title, season, sheet)} play={play} onClose={() => setSheet(undefined)}
         rememberReturn={isOwned(sheet) ? () => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: sheet.id } } : undefined} />}
       {!phone && details && items.some((e) => episodeKey(e) === details) && <EpisodeDetails items={items} current={details} onStep={(key) => { setDetails(key); select(key) }} series={series} season={season} progress={progress} play={play}
         onClose={() => setDetails(undefined)} rememberReturn={(id) => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: id } }} />}
+      {searches.dialog}
     </section>
   )
 }
@@ -817,9 +868,11 @@ function CompactTitleHeader({ children, action, trailing }: { children: ReactNod
   )
 }
 
-function TitleHero({ info, kind, library, picture, collapsed, onToggle, children }: {
+function TitleHero({ info, kind, library, picture, collapsed, onToggle, onSearchMonitored, wanted, children }: {
   info: Movie | Series; kind: 'movie' | 'series'; library?: string; picture?: string
   collapsed: boolean; onToggle: (animate: boolean) => void; children: (toggle: ReactNode) => ReactNode
+  /** Search Monitored (Search Movie) for the compact header's title actions, and the count its confirm shows. */
+  onSearchMonitored: () => void; wanted?: number
 }) {
   const navigate = useNavigate()
   const backdrop = posterSrc(info.backdrop_url ?? info.poster_url, getConfig().apiBase)
@@ -870,7 +923,7 @@ function TitleHero({ info, kind, library, picture, collapsed, onToggle, children
     </button>
   )
   if (collapsed) return (
-    <CompactTitleHeader action={toggle} trailing={<TitleActions kind={kind} mode="compact" />}>
+    <CompactTitleHeader action={toggle} trailing={<TitleActions kind={kind} mode="compact" onSearchMonitored={onSearchMonitored} wanted={wanted} />}>
       <h1>{info.title}</h1>
       <p className="td-facts">{info.year ? <span>{info.year}</span> : null}<span>{seasons}</span></p>
     </CompactTitleHeader>
@@ -1033,11 +1086,21 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const watched = !!progress?.watched
   const durationMs = (title.kind === 'movie' ? title.movie.runtime_s : hero?.ep.runtime_s ?? 0) * 1000
   const watchedLabel = title.kind === 'movie' ? (watched ? 'Mark unwatched' : 'Mark watched') : `${watched ? 'Mark unwatched' : 'Mark watched'} ${code}`.trim()
+  const { state: auth } = useAuth()
+  const admin = auth.status === 'signedIn' && auth.user.is_admin
+  const startSearch = useTitleSearch()
+  const onSearchMonitored = () => void startSearch(title.kind, info.id)
+  const wanted = useWantedCount(title.kind === 'series' ? info.id : undefined)
+  const [manualMovie, setManualMovie] = useState(false)
   const more: MenuEntry[] = title.kind === 'movie'
-    ? [{ label: 'File info…', icon: <InfoIcon />, onSelect: () => setShowInfo(true) }, { label: 'Download', icon: <DownloadIcon />, onSelect: () => toast(mockMessage('Download')) }]
+    ? [
+        { label: 'File info…', icon: <InfoIcon />, onSelect: () => setShowInfo(true) }, { label: 'Download', icon: <DownloadIcon />, onSelect: () => toast(mockMessage('Download')) },
+        // An administrator's searches for the film: Automatic Search runs the movie search job, as Search Movie does.
+        ...(admin ? withSeparator(searchEntries(onSearchMonitored, () => setManualMovie(true))) : []),
+      ]
     : [{ label: 'Mark all watched', icon: <CheckIcon />, onSelect: () => toast(mockMessage('Mark all watched')) }, { label: 'Refresh metadata', icon: <RefreshIcon />, onSelect: () => toast(mockMessage('Refresh metadata')) }]
   // The phone has no nine-dot button: an administrator finds its actions at the end of More.
-  const adminMenu = useTitleActionEntries({ kind: title.kind })
+  const adminMenu = useTitleActionEntries({ kind: title.kind, onSearchMonitored, wanted })
   const phoneMore = [...more, ...adminMenu.entries]
 
   const playFrom = (at: number) => {
@@ -1084,13 +1147,13 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
           {phone ? (
             <PhoneTitleHeader info={info} kind={title.kind}>{phoneActions}</PhoneTitleHeader>
           ) : <TitleHero info={info} kind={title.kind} library={lib.data?.name} picture={title.art} collapsed={heroCollapsed}
-            onToggle={(animate) => toggleTitleHero(() => setHeroCollapsed((value) => !value), animate)}>
+            onToggle={(animate) => toggleTitleHero(() => setHeroCollapsed((value) => !value), animate)} onSearchMonitored={onSearchMonitored} wanted={wanted}>
             {(collapse) => title.kind === 'series' ? (
               <HeroActions className="td-series-actions">
                 <div className="td-series-buttons">{actions}</div>
                 {collapse}
                 <div className="td-series-trailing">
-                  <TitleActions kind="series" mode="hero" />
+                  <TitleActions kind="series" mode="hero" onSearchMonitored={onSearchMonitored} wanted={wanted} />
                   {moreAction}
                   <SeriesLanguages id={title.series.id} />
                 </div>
@@ -1098,7 +1161,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
             ) : (
               <HeroActions>
                 {actions}
-                <TitleActions kind="movie" mode="hero" />
+                <TitleActions kind="movie" mode="hero" onSearchMonitored={onSearchMonitored} />
                 {moreAction}
                 <HeroDivider />
                 <MovieSelectors movie={title.movie} fileId={fileId} onFile={setFileId} audio={audio} onAudio={setAudio} subtitle={burn} onSubtitle={setBurn} />
@@ -1110,6 +1173,8 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
               <MovieDetails movie={title.movie} />
               <MoreTitles libraryId={info.library_id} selfId={info.id} library={lib.data?.name} />
               {showInfo && <FileInfoDialog file={movieFile} pending={false} label={title.movie.title} what="movie" onClose={() => setShowInfo(false)} />}
+              {manualMovie && <ReleaseSearch what={title.movie.year ? `${title.movie.title} (${title.movie.year})` : title.movie.title} queryKey={['movie', title.movie.id]}
+                load={(refresh) => searchMovieReleases(title.movie.id, refresh)} target={movieTarget(title.movie)} onClose={() => setManualMovie(false)} />}
             </>
           )}
           {title.kind === 'series' && <SeasonList series={title.series} progress={progressById} progressPending={seriesProgress.isPending} play={play} onCurrent={onCurrent} focus={focus} reveal={reveal} fillViewport={heroCollapsed} />}
