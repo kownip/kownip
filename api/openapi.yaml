@@ -11702,7 +11702,7 @@ components:
         it streams files into the library instead of downloading them.
         `usenet` is moss's own Usenet engine: `host`, `port`, `use_tls`,
         `username` and `secret` are the Usenet provider's; `on_demand` works
-        as for `torrent`.
+        as for `torrent`. `connections` is for `usenet` only.
         Every other kind needs `host`.
       required: [name, kind]
       additionalProperties: false
@@ -11754,11 +11754,19 @@ components:
           minimum: 0
           maximum: 5256000
           description: "`torrent` only: stop seeding this many minutes after the download finished. Unset seeds on."
+        connections:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: |
+            `usenet` only: connections the engine opens to the provider. Left
+            out, 8. Match your provider's plan. A change applies to the running
+            engine. Any other kind refuses it.
     DownloadClient:
       type: object
       required: [id, name, kind, protocol, host, port, use_tls, url_base, username, secret_set,
                  category, priority, enabled, remove_completed, remove_failed, watch_folder,
-                 completed_folder, on_demand, created_at, updated_at]
+                 completed_folder, on_demand, connections, created_at, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
@@ -11782,6 +11790,7 @@ components:
         on_demand: { type: boolean }
         seed_ratio: { type: number, nullable: true }
         seed_minutes: { type: integer, nullable: true }
+        connections: { type: integer, nullable: true, description: "`usenet`: connections to the provider. Null for other kinds." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     DownloadClientTestResult:

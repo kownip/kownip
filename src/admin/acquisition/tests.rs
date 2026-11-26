@@ -1490,3 +1490,67 @@ async fn a_library_default_profile_is_kept() {
     let (_, body) = call(&app, Method::GET, uri, None, ADMIN).await;
     assert_eq!(body["profile_id"], Value::Null);
 }
+
+#[tokio::test]
+async fn usenet_client_connections() {
+    let (app, _db) = app().await;
+    let post = |body: Value| {
+        let app = app.clone();
+        async move {
+            call(
+                &app,
+                Method::POST,
+                "/api/v1/admin/download-clients",
+                Some(body),
+                ADMIN,
+            )
+            .await
+        }
+    };
+    let usenet = |name: &str| {
+        json!({"name": name, "kind": "usenet", "host": "news.example", "port": 563,
+               "use_tls": true, "username": "u", "secret": "p"})
+    };
+
+    // Left out, the engine's default.
+    let (status, created) = post(usenet("U1")).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["connections"], 8);
+
+    // Set on create, changed on replace.
+    let mut body = usenet("U2");
+    body["connections"] = json!(40);
+    let (status, created) = post(body.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["connections"], 40);
+    let uri = format!(
+        "/api/v1/admin/download-clients/{}",
+        created["id"].as_str().unwrap()
+    );
+    body["connections"] = json!(60);
+    let (status, changed) = call(&app, Method::PUT, &uri, Some(body), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["connections"], 60);
+
+    // Out of range.
+    for n in [0, 101] {
+        let mut body = usenet("U3");
+        body["connections"] = json!(n);
+        let (status, answer) = post(body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{n}: {answer}");
+        assert_eq!(code(&answer), "invalid_download_client");
+        assert_eq!(answer["error"]["details"]["field"], "connections");
+    }
+
+    // Other kinds refuse it.
+    let sab = json!({"name": "S", "kind": "sabnzbd", "host": "sab.lan", "secret": "k"});
+    let mut body = sab.clone();
+    body["connections"] = json!(10);
+    let (status, answer) = post(body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(code(&answer), "invalid_download_client");
+    assert_eq!(answer["error"]["details"]["field"], "connections");
+    let (status, created) = post(sab).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["connections"], Value::Null);
+}
