@@ -145,7 +145,8 @@ codes! {
     JobInactive = "job_inactive", CONFLICT, "The task's job was canceled or failed.";
     LastAdmin = "last_admin", CONFLICT, "The change would leave no enabled administrator.";
     LastSignInMethod = "last_sign_in_method", CONFLICT, "The change would leave the account with no way to sign in.";
-    LibraryBusy = "library_busy", CONFLICT, "A scan or metadata refresh holds the library.";
+    FolderTaken = "folder_taken", CONFLICT, "The target folder already holds files that are not the title's.";
+    LibraryBusy = "library_busy", CONFLICT, "A scan, metadata refresh or title move holds the library.";
     LibraryExists = "library_exists", CONFLICT, "Another library uses this root path.";
     NoDownloadClient = "no_download_client", CONFLICT, "No enabled download client takes the release's protocol.";
     NoProfile = "no_profile", CONFLICT, "No quality profile exists to judge releases.";

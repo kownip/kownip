@@ -611,7 +611,10 @@ impl Server {
             let mut titles = crate::admin::titles::Handler::new(
                 crate::admin::titles::store::Store::new(deps.db.clone()),
             )
-            .with_invalidator(deps.libraries_invalidator.clone());
+            .with_invalidator(deps.libraries_invalidator.clone())
+            .with_busy(deps.libraries_busy.clone())
+            // The `title-move` job kind is registered in `app` (step 20).
+            .with_moves(deps.scheduler.clone());
             if let Some(catalog) = deps.catalog.clone() {
                 titles = titles.with_catalog(catalog);
             }
@@ -1260,8 +1263,8 @@ impl crate::admin::hardware::Source for EngineHardware {
 
 /// Drops vod's cache for a deleted file. The engine's own invalidate is async,
 /// and the delete route awaits it before answering (O27).
-struct EngineInvalidator {
-    engine: Arc<dyn crate::vodengine::Engine>,
+pub(crate) struct EngineInvalidator {
+    pub(crate) engine: Arc<dyn crate::vodengine::Engine>,
 }
 
 impl crate::catalog::libraries::Invalidator for EngineInvalidator {

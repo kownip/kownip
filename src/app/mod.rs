@@ -672,6 +672,20 @@ impl App {
             );
         }
 
+        if let Err(e) = crate::admin::titles::moving::register(
+            &scheduler,
+            Arc::new(crate::admin::titles::moving::Mover::new(
+                Arc::clone(&store),
+                Some(Arc::new(crate::server::EngineInvalidator {
+                    engine: Arc::clone(&engine),
+                })),
+            )),
+        ) {
+            return Err(
+                fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+            );
+        }
+
         // 21. start the scheduler.
         let scheduler_token = CancellationToken::new();
         let run_token = scheduler_token.clone();
@@ -1119,8 +1133,8 @@ impl App {
         Duration(self.playback_ttl.load(Ordering::Relaxed))
     }
 
-    /// Whether a scan or metadata job is queued, running or paused for the
-    /// library. A store failure counts as busy.
+    /// Whether a scan, metadata job or title move is queued, running or
+    /// paused for the library. A store failure counts as busy.
     pub async fn busy(&self, library_id: &str) -> bool {
         for kind in [scan::JOB_KIND, metadata::JOB_KIND] {
             match self.tasks.store().active_job(kind, library_id).await {
@@ -1132,7 +1146,7 @@ impl App {
                 Err(_) => return true,
             }
         }
-        false
+        crate::admin::titles::moving::library_moving(self.tasks.store(), library_id).await
     }
 
     /// Stops the background work and releases the database, in Go's order:
