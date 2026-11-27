@@ -554,18 +554,25 @@ impl Engine {
         } else {
             None
         };
+        let total_millis =
+            super::timeline_total_millis(self.segment_conf.segment_duration, &tracks);
         let (start, end) = self
-            .segment_range(
-                super::timeline_total_millis(self.segment_conf.segment_duration, &tracks),
-                tokens.segment_index,
-                grid,
-            )
+            .segment_range(total_millis, tokens.segment_index, grid)
             .ok_or_else(|| {
                 super::not_found("no matching streams were found, probably invalid segment index")
             })?;
         let tracks = self.segment_tracks(route, lease, tracks, start, end)?;
         let start = start.wrapping_mul(route.desc.timescale as u64) / 1000;
-        let end = end.wrapping_mul(route.desc.timescale as u64) / 1000;
+        // The last segment takes every remaining frame, as the reference's
+        // (`last_segment_end` ULLONG_MAX, ngx_http_vod_module.c:1625):
+        // `segment_range` ends an aligned set's last one at the total only for
+        // the aligner. A Cues window's decode time can pass the total by its
+        // first key's open-GOP lead (its RASL pictures present before it).
+        let end = if end >= total_millis {
+            u64::MAX
+        } else {
+            end.wrapping_mul(route.desc.timescale as u64) / 1000
+        };
         let mut fragment_tracks = Vec::with_capacity(tracks.len());
         let mut presentations = Vec::with_capacity(tracks.len());
         let mut initials = Vec::with_capacity(tracks.len());
