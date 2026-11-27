@@ -563,6 +563,7 @@ mod tests {
                 layout: "l".into(),
                 size: 1,
                 name: name.into(),
+                job: None,
             };
             let path = dir.path().join(file);
             std::fs::write(&path, serde_json::to_string(&marker).unwrap()).unwrap();
