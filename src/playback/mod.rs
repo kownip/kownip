@@ -4,6 +4,7 @@
 
 pub mod activity;
 pub mod admission;
+pub mod download;
 pub mod mediabytes;
 pub mod progress;
 pub mod selection;
