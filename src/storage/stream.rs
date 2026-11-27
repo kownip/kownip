@@ -112,9 +112,10 @@ thread_local! {
 }
 
 /// Runs `f` (a blocking engine call) with `cancel` as the cancellation of
-/// every on-demand file it opens on this thread. vod opens its source on the
+/// every on-demand read it makes on this thread. vod reads its source on the
 /// calling thread, and its own context does not reach the source (vod opens
-/// detached), so this is how a cancelled probe stops a download mid-read.
+/// detached), so this is how a cancelled probe, or a segment whose client
+/// went away, stops a download mid-read.
 pub fn with_read_cancel<R>(
     cancel: tokio_util::sync::CancellationToken,
     f: impl FnOnce() -> R,
@@ -136,14 +137,167 @@ pub fn read_cancel() -> Option<tokio_util::sync::CancellationToken> {
     READ_CANCEL.with(|slot| slot.borrow().clone())
 }
 
-/// A blocking reader over an async stream, for vod's `read_at`.
+/// Opens another stream over the same bytes, for [`BlockingReader`]'s pool.
+pub type Reopen = Arc<dyn Fn() -> Result<Pin<Box<dyn Stream>>, String> + Send + Sync>;
+
+/// The most streams one on-demand file keeps open.
+///
+/// vod shares one open file per asset, so every request for the asset reads
+/// through the same [`BlockingReader`]. A stream keeps one read-ahead window
+/// (InfiniDysk's `SegmentReader` cancels its fetches on a far seek), so two
+/// segment builds at different places would reset each other's window on
+/// every read. With a pool each build keeps its own stream. The engines share
+/// one download budget, so more streams do not mean more memory in flight.
+pub const POOL_STREAMS: usize = 4;
+
+/// A read this far past a stream's last read still goes to that stream (its
+/// read-ahead covers it, or reaches it soon).
+pub const NEAR_AHEAD: u64 = 64 << 20;
+
+/// A read this far before a stream's last read still goes to that stream (a
+/// small step back is served from what it already holds).
+pub const NEAR_BEHIND: u64 = 1 << 20;
+
+/// An extra stream unused this long is closed, so it stops reading ahead.
+pub const IDLE_CLOSE: Duration = Duration::from_secs(30);
+
+/// A stream of the pool, locked by the read using it.
+type SharedStream = Arc<tokio::sync::Mutex<Pin<Box<dyn Stream>>>>;
+
+/// One stream of the pool.
+struct Slot {
+    id: u64,
+    stream: SharedStream,
+    /// Where the last read given to it ends.
+    end: u64,
+    /// Reads given to it that have not finished.
+    busy: usize,
+    /// When it was last given a read (for least recently used).
+    used: u64,
+    /// When its last read finished.
+    idle_since: std::time::Instant,
+}
+
+#[derive(Default)]
+struct Pool {
+    slots: Vec<Slot>,
+    /// Streams being opened (they count against the limit).
+    opening: usize,
+    tick: u64,
+    next_id: u64,
+    closed: bool,
+}
+
+impl Pool {
+    fn push(&mut self, stream: Pin<Box<dyn Stream>>) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.slots.push(Slot {
+            id,
+            stream: Arc::new(tokio::sync::Mutex::new(stream)),
+            end: 0,
+            busy: 0,
+            used: 0,
+            idle_since: std::time::Instant::now(),
+        });
+        id
+    }
+
+    /// Gives slot `id` the read `offset..end`.
+    fn take(&mut self, id: u64, end: u64) -> SharedStream {
+        self.tick += 1;
+        let tick = self.tick;
+        let slot = self
+            .slots
+            .iter_mut()
+            .find(|s| s.id == id)
+            .expect("the slot is in the pool");
+        slot.busy += 1;
+        slot.used = tick;
+        slot.end = end;
+        Arc::clone(&slot.stream)
+    }
+
+    /// The idle slot whose last read ends nearest `offset`, within reach.
+    fn nearest_idle(&self, offset: u64) -> Option<u64> {
+        self.slots
+            .iter()
+            .filter(|s| s.busy == 0)
+            .filter_map(|s| {
+                let distance = if offset >= s.end {
+                    (offset - s.end <= NEAR_AHEAD).then_some(offset - s.end)
+                } else {
+                    (s.end - offset <= NEAR_BEHIND).then_some(s.end - offset)
+                };
+                distance.map(|d| (d, s.id))
+            })
+            .min()
+            .map(|(_, id)| id)
+    }
+
+    /// The least recently used slot, idle ones first.
+    fn least_recent(&self) -> Option<u64> {
+        self.slots
+            .iter()
+            .min_by_key(|s| (s.busy > 0, s.used))
+            .map(|s| s.id)
+    }
+
+    /// Takes out extra slots idle for [`IDLE_CLOSE`]; one slot always stays.
+    fn take_stale(&mut self, now: std::time::Instant) -> Vec<Slot> {
+        let mut stale = Vec::new();
+        let mut i = 0;
+        while i < self.slots.len() {
+            let s = &self.slots[i];
+            if self.slots.len() > 1
+                && s.busy == 0
+                && now.saturating_duration_since(s.idle_since) >= IDLE_CLOSE
+            {
+                stale.push(self.slots.remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        stale
+    }
+}
+
+/// Marks a slot's read as finished when dropped (also when the read task is
+/// cancelled or panics).
+struct Busy {
+    pool: Arc<std::sync::Mutex<Pool>>,
+    id: u64,
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(slot) = pool.slots.iter_mut().find(|s| s.id == self.id) {
+            slot.busy = slot.busy.saturating_sub(1);
+            slot.idle_since = std::time::Instant::now();
+        }
+    }
+}
+
+/// A blocking reader over async streams, for vod's `read_at`.
+///
+/// It holds a small pool of streams over the same bytes (see
+/// [`POOL_STREAMS`]): each read goes to the idle stream whose last read ends
+/// nearest the offset; failing that a new stream is opened (up to the limit);
+/// failing that the least recently used idle stream; and when all are busy,
+/// the read waits for the least recently used one.
+///
+/// A read stops when the [`read_cancel`] of the calling thread fires. The
+/// token is read at every call, not kept from the open: vod shares one open
+/// file across requests, so a token kept from the request that opened it
+/// would end the reads of every later request.
 pub struct BlockingReader {
-    stream: Arc<tokio::sync::Mutex<Pin<Box<dyn Stream>>>>,
+    pool: Arc<std::sync::Mutex<Pool>>,
+    reopen: Option<Reopen>,
+    max_streams: usize,
     runtime: tokio::runtime::Handle,
     size: u64,
     timeout: Duration,
-    /// Once cancelled, a running read stops and later reads fail at once.
-    cancel: Option<tokio_util::sync::CancellationToken>,
 }
 
 impl BlockingReader {
@@ -153,21 +307,23 @@ impl BlockingReader {
         runtime: tokio::runtime::Handle,
         size: u64,
     ) -> BlockingReader {
+        let mut pool = Pool::default();
+        pool.push(stream);
         BlockingReader {
-            stream: Arc::new(tokio::sync::Mutex::new(stream)),
+            pool: Arc::new(std::sync::Mutex::new(pool)),
+            reopen: None,
+            max_streams: 1,
             runtime,
             size,
             timeout: READ_TIMEOUT,
-            cancel: None,
         }
     }
 
-    /// Stops reading when `cancel` fires.
-    pub fn with_cancel(
-        mut self,
-        cancel: Option<tokio_util::sync::CancellationToken>,
-    ) -> BlockingReader {
-        self.cancel = cancel;
+    /// Opens up to `max_streams` streams in all with `reopen`, as reads at
+    /// different places need them.
+    pub fn with_pool(mut self, reopen: Reopen, max_streams: usize) -> BlockingReader {
+        self.reopen = Some(reopen);
+        self.max_streams = max_streams.max(1);
         self
     }
 
@@ -182,18 +338,102 @@ impl BlockingReader {
         self.size
     }
 
+    /// The number of open streams.
+    pub fn streams(&self) -> usize {
+        self.lock().slots.len()
+    }
+
+    /// Closes every stream; later reads fail.
+    pub fn close(&self) {
+        let slots = {
+            let mut pool = self.lock();
+            pool.closed = true;
+            std::mem::take(&mut pool.slots)
+        };
+        self.drop_on_runtime(slots);
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Pool> {
+        self.pool.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Drops streams on the engine's runtime (an engine's reader may expect
+    /// to be dropped there).
+    fn drop_on_runtime(&self, slots: Vec<Slot>) {
+        if !slots.is_empty() {
+            self.runtime.spawn(async move { drop(slots) });
+        }
+    }
+
+    /// Picks the stream for the read `offset..offset + len` and marks it busy.
+    fn pick(&self, offset: u64, len: u64) -> std::io::Result<(u64, SharedStream)> {
+        let end = offset + len;
+        let mut may_open = self.reopen.is_some();
+        loop {
+            let mut pool = self.lock();
+            if pool.closed {
+                return Err(std::io::Error::other("the file is closed"));
+            }
+            let stale = pool.take_stale(std::time::Instant::now());
+            if let Some(id) = pool.nearest_idle(offset) {
+                let stream = pool.take(id, end);
+                drop(pool);
+                self.drop_on_runtime(stale);
+                return Ok((id, stream));
+            }
+            if may_open && pool.slots.len() + pool.opening < self.max_streams {
+                pool.opening += 1;
+                drop(pool);
+                self.drop_on_runtime(stale);
+                let reopen = self.reopen.as_ref().expect("may_open needs reopen");
+                let opened = reopen();
+                let mut pool = self.lock();
+                pool.opening -= 1;
+                match opened {
+                    Ok(stream) if !pool.closed => {
+                        let id = pool.push(stream);
+                        return Ok((id, pool.take(id, end)));
+                    }
+                    Ok(_) => continue,
+                    Err(error) => {
+                        tracing::warn!(%error, "stream: could not open another reader");
+                        may_open = false;
+                        continue;
+                    }
+                }
+            }
+            if let Some(id) = pool.least_recent() {
+                let stream = pool.take(id, end);
+                drop(pool);
+                self.drop_on_runtime(stale);
+                return Ok((id, stream));
+            }
+            // Every slot was stale and the pool is empty: only possible with
+            // a reopen, which the next round uses.
+            drop(pool);
+            self.drop_on_runtime(stale);
+            if !may_open {
+                return Err(std::io::Error::other("no stream is open"));
+            }
+        }
+    }
+
     /// Reads `buf.len()` bytes at `offset`, or fewer at the end of the file.
     /// Never call it from an async task: it blocks the thread.
     pub fn read_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
         if offset >= self.size {
             return Ok(0);
         }
-        let cancel = self.cancel.clone().unwrap_or_default();
+        let cancel = read_cancel().unwrap_or_default();
         if cancel.is_cancelled() {
             return Err(read_cancelled());
         }
         let want = buf.len().min((self.size - offset) as usize);
-        let stream = Arc::clone(&self.stream);
+        let (id, stream) = self.pick(offset, want as u64)?;
+        let busy = Busy {
+            pool: Arc::clone(&self.pool),
+            id,
+        };
         let timeout = self.timeout;
         let (tx, rx) = std::sync::mpsc::channel();
         self.runtime.spawn(async move {
@@ -213,6 +453,9 @@ impl BlockingReader {
                 }),
                 _ = cancel.cancelled() => Err(read_cancelled()),
             };
+            // Free the slot before the caller sees the bytes, so its next
+            // (sequential) read finds this stream idle.
+            drop(busy);
             let _ = tx.send(result);
         });
         let bytes = rx
@@ -299,5 +542,208 @@ mod tests {
             .with_timeout(Duration::from_millis(100));
         let err = stalled.read_at(&mut buf, 0).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    }
+
+    /// A generated file of `size` bytes that counts how often a read had to
+    /// jump (seek away from where the previous read on it ended).
+    struct Counted {
+        pos: u64,
+        last_end: Option<u64>,
+        jumps: Arc<std::sync::atomic::AtomicUsize>,
+        bytes: Arc<std::sync::atomic::AtomicUsize>,
+        size: u64,
+    }
+
+    impl AsyncRead for Counted {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            let n = (buf.remaining() as u64).min(self.size - self.pos) as usize;
+            let pos = self.pos;
+            let bytes: Vec<u8> = (0..n as u64).map(|i| ((pos + i) % 251) as u8).collect();
+            buf.put_slice(&bytes);
+            self.pos += n as u64;
+            self.last_end = Some(self.pos);
+            self.bytes.fetch_add(n, std::sync::atomic::Ordering::SeqCst);
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    impl AsyncSeek for Counted {
+        fn start_seek(mut self: Pin<&mut Self>, to: SeekFrom) -> std::io::Result<()> {
+            let SeekFrom::Start(at) = to else {
+                unreachable!("only absolute seeks")
+            };
+            if self.last_end.is_some_and(|end| end != at) {
+                self.jumps.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            self.pos = at;
+            Ok(())
+        }
+        fn poll_complete(
+            self: Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<u64>> {
+            std::task::Poll::Ready(Ok(self.pos))
+        }
+    }
+
+    struct Counters {
+        opened: Arc<std::sync::atomic::AtomicUsize>,
+        jumps: Arc<std::sync::atomic::AtomicUsize>,
+        bytes: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    /// A pooled reader over a [`Counted`] file of `size` bytes.
+    fn counted_reader(rt: &tokio::runtime::Runtime, size: u64) -> (BlockingReader, Counters) {
+        let counters = Counters {
+            opened: Arc::default(),
+            jumps: Arc::default(),
+            bytes: Arc::default(),
+        };
+        let (opened, jumps, bytes) = (
+            Arc::clone(&counters.opened),
+            Arc::clone(&counters.jumps),
+            Arc::clone(&counters.bytes),
+        );
+        let open = move || -> Pin<Box<dyn Stream>> {
+            opened.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(Counted {
+                pos: 0,
+                last_end: None,
+                jumps: Arc::clone(&jumps),
+                bytes: Arc::clone(&bytes),
+                size,
+            })
+        };
+        let first = open();
+        let reader = BlockingReader::new(first, rt.handle().clone(), size)
+            .with_pool(Arc::new(move || Ok(open())), POOL_STREAMS);
+        (reader, counters)
+    }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    /// Two segment builds far apart in one file, reading in turn: each keeps
+    /// its own stream, so neither read ever makes a stream jump (which is what
+    /// resets an engine's read-ahead window).
+    #[test]
+    fn interleaved_far_reads_keep_their_own_stream() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let rt = runtime();
+        let size = 1u64 << 30;
+        let (reader, counters) = counted_reader(&rt, size);
+        let chunk = 1usize << 20;
+        let mut buf = vec![0u8; chunk];
+        let (mut a, mut b) = (0u64, 600u64 << 20);
+        for _ in 0..20 {
+            for at in [&mut a, &mut b] {
+                assert_eq!(reader.read_at(&mut buf, *at).unwrap(), chunk);
+                assert_eq!(buf[0], (*at % 251) as u8);
+                *at += chunk as u64;
+            }
+        }
+        assert_eq!(counters.opened.load(SeqCst), 2, "one stream per build");
+        assert_eq!(reader.streams(), 2);
+        assert_eq!(counters.jumps.load(SeqCst), 0, "no stream had to jump");
+
+        // A third and fourth place get their own streams; a fifth reuses
+        // the least recently used one (the pool never passes its limit).
+        for at in [200u64 << 20, 400 << 20, 800 << 20] {
+            reader.read_at(&mut buf, at).unwrap();
+        }
+        assert_eq!(counters.opened.load(SeqCst), POOL_STREAMS);
+        assert_eq!(reader.streams(), POOL_STREAMS);
+        assert_eq!(
+            counters.jumps.load(SeqCst),
+            1,
+            "only the fifth place jumped"
+        );
+
+        // A small step back stays on the same stream.
+        let back = (800u64 << 20) + chunk as u64 - 4096;
+        reader.read_at(&mut buf, back).unwrap();
+        assert_eq!(counters.jumps.load(SeqCst), 2, "a step back is one jump");
+        assert_eq!(
+            counters.opened.load(SeqCst),
+            POOL_STREAMS,
+            "and no new stream"
+        );
+
+        reader.close();
+        assert_eq!(reader.streams(), 0);
+        assert!(
+            reader.read_at(&mut buf, 0).is_err(),
+            "a closed reader fails"
+        );
+    }
+
+    /// A fired read cancellation stops the reads of the calling thread at
+    /// once, and only of that thread.
+    #[test]
+    fn a_fired_read_cancel_stops_reading() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let rt = runtime();
+        let (reader, counters) = counted_reader(&rt, 1 << 20);
+        let mut buf = vec![0u8; 1024];
+        let token = tokio_util::sync::CancellationToken::new();
+        let read = with_read_cancel(token.clone(), || reader.read_at(&mut buf, 0));
+        assert_eq!(read.unwrap(), 1024, "reads go on until the token fires");
+        token.cancel();
+        let before = counters.bytes.load(SeqCst);
+        let err = with_read_cancel(token.clone(), || reader.read_at(&mut buf, 1024)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Other);
+        assert_eq!(err.to_string(), "the read was cancelled");
+        assert_eq!(counters.bytes.load(SeqCst), before, "nothing was read");
+        // Another request (no token here) still reads the shared file.
+        assert_eq!(reader.read_at(&mut buf, 1024).unwrap(), 1024);
+    }
+
+    /// A read under way ends when the token fires, before its timeout.
+    #[test]
+    fn a_read_under_way_stops_when_cancelled() {
+        struct Stalled;
+        impl AsyncRead for Stalled {
+            fn poll_read(
+                self: Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+                _: &mut tokio::io::ReadBuf<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Pending
+            }
+        }
+        impl AsyncSeek for Stalled {
+            fn start_seek(self: Pin<&mut Self>, _: SeekFrom) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn poll_complete(
+                self: Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<std::io::Result<u64>> {
+                std::task::Poll::Ready(Ok(0))
+            }
+        }
+        let rt = runtime();
+        let reader = BlockingReader::new(Box::pin(Stalled), rt.handle().clone(), 100);
+        let token = tokio_util::sync::CancellationToken::new();
+        let firing = token.clone();
+        rt.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            firing.cancel();
+        });
+        let started = std::time::Instant::now();
+        let mut buf = vec![0u8; 10];
+        let err = with_read_cancel(token, || reader.read_at(&mut buf, 0)).unwrap_err();
+        assert_eq!(err.to_string(), "the read was cancelled");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(reader.streams(), 1, "the pool keeps its stream");
     }
 }

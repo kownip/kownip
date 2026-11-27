@@ -169,9 +169,12 @@ fn open_marker(
         .ok_or_else(|| fail("no engine is running".into()))?;
     let (stream, runtime) = opener.open(&marker).map_err(fail)?;
     let size = marker.size();
+    let reopen_marker = marker.clone();
+    let reopen: super::stream::Reopen =
+        Arc::new(move || opener.open(&reopen_marker).map(|(stream, _)| stream));
     Ok(Box::new(StreamedFile {
         reader: super::stream::BlockingReader::new(stream, runtime, size)
-            .with_cancel(super::stream::read_cancel()),
+            .with_pool(reopen, super::stream::POOL_STREAMS),
         mod_time: mtime(meta),
         version: marker.version(),
         closed: AtomicBool::new(false),
@@ -180,6 +183,11 @@ fn open_marker(
 }
 
 /// An on-demand file: bytes come from a download engine as they are read.
+///
+/// vod keeps one open file per asset and every request reads through it, so
+/// the reader keeps a small pool of engine streams (one per place being read)
+/// and stops a read when the calling thread's
+/// [`read_cancel`](super::stream::read_cancel) fires.
 pub struct StreamedFile {
     reader: super::stream::BlockingReader,
     mod_time: Time,
@@ -236,6 +244,7 @@ impl vod::source::File for StreamedFile {
                 &vod::error::ERR_CLOSED,
             ));
         }
+        self.reader.close();
         Ok(())
     }
 

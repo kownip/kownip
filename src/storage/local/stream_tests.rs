@@ -65,3 +65,124 @@ fn local_storage_reads_a_marker_through_the_opener() {
     assert_eq!(n, 50);
     assert!(err.is_some(), "a short read reports EOF");
 }
+
+/// A download that delivers 1 KiB every 5 ms and counts what it delivered.
+struct SlowStream {
+    pos: u64,
+    read: Arc<std::sync::atomic::AtomicUsize>,
+    sleep: Option<Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl tokio::io::AsyncRead for SlowStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let this = &mut *self;
+        let sleep = this.sleep.get_or_insert_with(|| {
+            Box::pin(tokio::time::sleep(std::time::Duration::from_millis(5)))
+        });
+        std::task::ready!(std::future::Future::poll(sleep.as_mut(), cx));
+        this.sleep = None;
+        let n = buf.remaining().min(1024);
+        buf.put_slice(&vec![0u8; n]);
+        this.pos += n as u64;
+        this.read.fetch_add(n, std::sync::atomic::Ordering::SeqCst);
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+impl tokio::io::AsyncSeek for SlowStream {
+    fn start_seek(mut self: Pin<&mut Self>, to: std::io::SeekFrom) -> std::io::Result<()> {
+        if let std::io::SeekFrom::Start(at) = to {
+            self.pos = at;
+        }
+        Ok(())
+    }
+    fn poll_complete(
+        self: Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<u64>> {
+        std::task::Poll::Ready(Ok(self.pos))
+    }
+}
+
+struct SlowOpener {
+    read: Arc<std::sync::atomic::AtomicUsize>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl Opener for SlowOpener {
+    fn open(
+        &self,
+        _marker: &Marker,
+    ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), String> {
+        Ok((
+            Box::pin(SlowStream {
+                pos: 0,
+                read: Arc::clone(&self.read),
+                sleep: None,
+            }),
+            self.runtime.clone(),
+        ))
+    }
+}
+
+/// When the client goes away, axum drops the request future; the vod build
+/// behind it (still on its blocking thread) stops reading the download.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dropping_a_serve_stops_reading_the_download() {
+    use crate::vodengine::Engine as _;
+    use std::sync::atomic::Ordering::SeqCst;
+    use std::time::Duration;
+
+    let root = tempfile::tempdir().unwrap();
+    let marker = Marker::Torrent {
+        hash: "abc".into(),
+        file: 0,
+        size: 1 << 30,
+        name: "Slow.mkv".into(),
+    };
+    std::fs::write(
+        root.path().join("Slow.kownip-stream"),
+        serde_json::to_string(&marker).unwrap(),
+    )
+    .unwrap();
+    let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let source = local::new(Arc::new(local::Fixed::new([(
+        "f1".to_string(),
+        root.path().to_str().unwrap().to_string(),
+        "Slow.kownip-stream".to_string(),
+    )])))
+    .with_opener(Arc::new(SlowOpener {
+        read: Arc::clone(&read),
+        runtime: tokio::runtime::Handle::current(),
+    }));
+    let engine = crate::vodengine::adapter::open_engine(crate::vodengine::adapter::EngineOptions {
+        source: Arc::new(source),
+        ..crate::vodengine::adapter::EngineOptions::default()
+    })
+    .unwrap();
+
+    let request = crate::vodengine::VodRequest {
+        method: "GET".into(),
+        path: "/hls/f1/master.m3u8".into(),
+        ..crate::vodengine::VodRequest::default()
+    };
+    // The client gives up before the answer is built: the future is dropped.
+    let got = tokio::time::timeout(Duration::from_millis(100), engine.serve(request)).await;
+    assert!(got.is_err(), "the answer was built");
+
+    // The head read alone takes far longer than the wait, so a build that was
+    // not stopped keeps the count rising.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let at = read.load(SeqCst);
+    assert!(at > 0, "the build never read");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        read.load(SeqCst),
+        at,
+        "the download kept being read after the client went away"
+    );
+}
