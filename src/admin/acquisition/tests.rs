@@ -1644,6 +1644,189 @@ async fn usenet_client_verify() {
 }
 
 #[tokio::test]
+async fn usenet_client_on_unhealthy() {
+    let (app, db) = app().await;
+    let post = |body: Value| {
+        let app = app.clone();
+        async move {
+            call(
+                &app,
+                Method::POST,
+                "/api/v1/admin/download-clients",
+                Some(body),
+                ADMIN,
+            )
+            .await
+        }
+    };
+    let usenet = |name: &str| {
+        json!({"name": name, "kind": "usenet", "host": "news.example", "port": 563,
+               "use_tls": true, "username": "u", "secret": "p"})
+    };
+
+    // Left out: research.
+    let (status, created) = post(usenet("U1")).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["on_unhealthy"], "research");
+    let id = created["id"].as_str().unwrap().to_string();
+    let uri = format!("/api/v1/admin/download-clients/{id}");
+
+    for v in ["remove", "nothing", "research"] {
+        let mut body = usenet("U1");
+        body["on_unhealthy"] = json!(v);
+        let (status, changed) = call(&app, Method::PUT, &uri, Some(body), ADMIN).await;
+        assert_eq!(status, StatusCode::OK, "{changed}");
+        assert_eq!(changed["on_unhealthy"], v);
+    }
+
+    // A client saved before the setting shows research.
+    let row = db
+        .db()
+        .query("SELECT body FROM download_clients WHERE id = ?")
+        .bind(id.as_str())
+        .fetch_one(db.db())
+        .await
+        .unwrap();
+    let mut stored: Value = serde_json::from_str(&row.get::<String>("body").unwrap()).unwrap();
+    stored.as_object_mut().unwrap().remove("on_unhealthy");
+    db.db()
+        .query("UPDATE download_clients SET body = ? WHERE id = ?")
+        .bind(stored.to_string())
+        .bind(id.as_str())
+        .execute(db.db())
+        .await
+        .unwrap();
+    let (status, old) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{old}");
+    assert_eq!(old["on_unhealthy"], "research");
+
+    // Unknown values.
+    for v in [json!("delete"), json!(""), json!("Remove")] {
+        let mut body = usenet("U2");
+        body["on_unhealthy"] = v.clone();
+        let (status, answer) = post(body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{v}: {answer}");
+        assert_eq!(code(&answer), "invalid_download_client", "{v}: {answer}");
+        assert_eq!(answer["error"]["details"]["field"], "on_unhealthy");
+    }
+    let mut body = usenet("U2");
+    body["on_unhealthy"] = json!("delete");
+    let (_, answer) = post(body).await;
+    assert_eq!(
+        answer["error"]["details"]["allowed"],
+        json!(["research", "remove", "nothing"])
+    );
+
+    // Other kinds refuse it, and show null.
+    let sab = json!({"name": "S", "kind": "sabnzbd", "host": "sab.lan", "secret": "k"});
+    let mut body = sab.clone();
+    body["on_unhealthy"] = json!("remove");
+    let (status, answer) = post(body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["error"]["details"]["field"], "on_unhealthy");
+    let (status, created) = post(sab).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["on_unhealthy"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_usenet_provider_change_resets_suspect_and_inconclusive_files() {
+    let (app, db) = app().await;
+    let usenet = |host: &str| {
+        json!({"name": "U", "kind": "usenet", "host": host, "port": 563,
+               "use_tls": true, "username": "u", "secret": "p"})
+    };
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(usenet("news.example")),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let uri = format!(
+        "/api/v1/admin/download-clients/{}",
+        created["id"].as_str().unwrap()
+    );
+    // Health rows need live files; foreign keys are not the point here.
+    db.db()
+        .query("INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('l', 'F', 'movies', '/m', 1)")
+        .execute(db.db())
+        .await
+        .unwrap();
+    let far = Timestamp::now().0 + 86_400_000;
+    for (id, state) in [("f1", "suspect"), ("f2", "inconclusive"), ("f3", "healthy")] {
+        db.db()
+            .query(
+                "INSERT INTO video_files (id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, version, added_at) \
+                 VALUES (?, 'movie', 'm', 'l', ?, 1, 1, 'v1', 1)",
+            )
+            .bind(id)
+            .bind(format!("{id}.kownip-stream"))
+            .execute(db.db())
+            .await
+            .unwrap();
+        db.db()
+            .query(
+                "INSERT INTO usenet_health (file_id, next_check_at, state, misses, updated_at) \
+                 VALUES (?, ?, ?, 1, 1)",
+            )
+            .bind(id)
+            .bind(far)
+            .bind(state)
+            .execute(db.db())
+            .await
+            .unwrap();
+    }
+    let rows = |db: &dbtest::TestDb| {
+        let db = db.db().clone();
+        async move {
+            let mut out = Vec::new();
+            for r in db
+                .query("SELECT file_id, state, next_check_at FROM usenet_health ORDER BY file_id")
+                .fetch_all(&db)
+                .await
+                .unwrap()
+            {
+                out.push((
+                    r.get::<String>("file_id").unwrap(),
+                    r.get::<String>("state").unwrap(),
+                    r.get::<i64>("next_check_at").unwrap() < far,
+                ));
+            }
+            out
+        }
+    };
+
+    // Same provider (a name change only): nothing moves.
+    let mut body = usenet("news.example");
+    body["name"] = json!("U renamed");
+    let (status, answer) = call(&app, Method::PUT, &uri, Some(body), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(rows(&db).await.iter().all(|r| !r.2));
+
+    // A new host: suspect and inconclusive are due now and start over.
+    let (status, answer) = call(
+        &app,
+        Method::PUT,
+        &uri,
+        Some(usenet("other.example")),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(
+        rows(&db).await,
+        [
+            ("f1".to_string(), "unknown".to_string(), true),
+            ("f2".to_string(), "unknown".to_string(), true),
+            ("f3".to_string(), "healthy".to_string(), false),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_found_release_lists_its_languages_and_custom_formats() {
     let fake = FakeHttp::start(|seen: &Seen| match seen.q("t") {
         "caps" => ok(CAPS),

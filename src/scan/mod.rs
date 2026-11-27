@@ -63,6 +63,9 @@ pub struct Scanner {
     /// The Lounge Rooms, told when a scan removes files. Set once, after the
     /// rooms exist (they probe through this scanner).
     lounges: std::sync::OnceLock<crate::lounge::registry::Registry>,
+    /// Runs after each library scan (the Usenet health check seeds new
+    /// files). Set once.
+    after_scan: std::sync::OnceLock<Arc<dyn Fn() + Send + Sync>>,
     /// The probes running now, one per file version; a second caller joins.
     flights: Arc<probe::Flights>,
 }
@@ -83,6 +86,7 @@ impl Scanner {
             now: Arc::new(Timestamp::now),
             after_dir: None,
             lounges: std::sync::OnceLock::new(),
+            after_scan: std::sync::OnceLock::new(),
             flights: Arc::default(),
         }
     }
@@ -91,6 +95,11 @@ impl Scanner {
     /// nothing.
     pub fn set_lounges(&self, lounges: crate::lounge::registry::Registry) {
         let _ = self.lounges.set(lounges);
+    }
+
+    /// Runs `hook` after each library scan. Later calls do nothing.
+    pub fn set_after_scan(&self, hook: Arc<dyn Fn() + Send + Sync>) {
+        let _ = self.after_scan.set(hook);
     }
 
     /// Replaces the clock, as Go's unexported `now` field let its tests.

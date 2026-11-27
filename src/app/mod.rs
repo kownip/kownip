@@ -680,6 +680,28 @@ impl App {
             );
         }
 
+        // Usenet stream health checks; a scan wakes the seeding.
+        let usenet_health = Arc::new(
+            crate::acquisition::usenet_health::UsenetHealth::new(
+                database.clone(),
+                Arc::clone(&store),
+                Some(Arc::new(crate::server::EngineInvalidator {
+                    engine: Arc::clone(&engine),
+                })),
+            )
+            .with_research(Arc::clone(&title_search) as _),
+        );
+        if let Err(e) = crate::acquisition::usenet_health::register(&scheduler, &usenet_health) {
+            return Err(
+                fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+            );
+        }
+        let health_wake = Arc::new(tokio::sync::Notify::new());
+        {
+            let wake = Arc::clone(&health_wake);
+            scanner.set_after_scan(Arc::new(move || wake.notify_one()));
+        }
+
         if let Err(e) = crate::admin::titles::moving::register(
             &scheduler,
             Arc::new(crate::admin::titles::moving::Mover::new(
@@ -857,6 +879,13 @@ impl App {
         let wanted_handle = crate::acquisition::wanted::start_timers(
             Arc::clone(&scheduler),
             Arc::clone(&schedules),
+            poll_token.clone(),
+        );
+        let health_handle = crate::acquisition::usenet_health::start_timer(
+            Arc::clone(&scheduler),
+            Arc::clone(&schedules),
+            database.clone(),
+            health_wake,
             poll_token.clone(),
         );
 
@@ -1121,7 +1150,7 @@ impl App {
             requests,
             downloads: Mutex::new(Some((
                 poll_token,
-                vec![poll_handle, sweep_handle, wanted_handle],
+                vec![poll_handle, sweep_handle, wanted_handle, health_handle],
             ))),
             scheduler_run: Mutex::new(Some((scheduler_token, scheduler_run))),
             closed: Mutex::new(false),

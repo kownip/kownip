@@ -1403,7 +1403,9 @@ paths:
       summary: Replace a download client
       description: |
         Same checks as `createDownloadClient`. A `secret` left out keeps the
-        stored one; an empty one clears it.
+        stored one; an empty one clears it. A `usenet` client whose host,
+        port or user name changes makes its `suspect` and `inconclusive`
+        stream files due for a health check now, with state `unknown`.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -2968,6 +2970,50 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/admin/files/{id}/health-check:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: checkFileHealth
+      summary: Check a Usenet stream file's articles now
+      description: |
+        Runs the health check of a Usenet stream file now (STAT of every
+        segment, BODY of the first and 2 random ones) and answers its new
+        health. The two-miss rule holds: a first miss gives `suspect`; only
+        a second miss in a row gives `unhealthy` and runs the client's
+        `on_unhealthy` action. When that action removed the file, `health`
+        is null. A connection, login or time-out error gives
+        `inconclusive`. A file that is not a live Usenet stream file is
+        404; a check of the file already running is 409 `already_running`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The file's health after the check.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [file_id, health]
+                properties:
+                  file_id: { type: string }
+                  health:
+                    allOf:
+                      - $ref: "#/components/schemas/FileHealth"
+                    nullable: true
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: A check of the file is already running (`already_running`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/files/delete:
     post:
       operationId: deleteFiles
@@ -3052,8 +3098,11 @@ paths:
         or when the delete fails), `download_failed`
         (reason, and `manual: true` when an administrator marked it or
         removed it with the blocklist), `file_deleted` (path, file_id),
-        `file_renamed` (old_path, new_path, file_id) and `file_moved`
-        (old_path, new_path, old_library_id, new_library_id, file_id). A grab writes one row
+        `file_renamed` (old_path, new_path, file_id), `file_moved`
+        (old_path, new_path, old_library_id, new_library_id, file_id) and
+        `health_check_failed` (a Usenet stream file missed articles at two
+        checks in a row; reason, missing, action, removed, path,
+        file_id). A grab writes one row
         per listed episode in the library, or one row with no episode for a
         whole season; a grab whose title is not in its library writes none.
       tags: [admin]
@@ -3107,8 +3156,11 @@ paths:
         or when the delete fails), `download_failed`
         (reason, and `manual: true` when an administrator marked it or
         removed it with the blocklist), `file_deleted` (path, file_id),
-        `file_renamed` (old_path, new_path, file_id) and `file_moved`
-        (old_path, new_path, old_library_id, new_library_id, file_id). A grab writes one row
+        `file_renamed` (old_path, new_path, file_id), `file_moved`
+        (old_path, new_path, old_library_id, new_library_id, file_id) and
+        `health_check_failed` (a Usenet stream file missed articles at two
+        checks in a row; reason, missing, action, removed, path,
+        file_id). A grab writes one row
         per listed episode in the library, or one row with no episode for a
         whole season; a grab whose title is not in its library writes none.
       tags: [admin]
@@ -9375,7 +9427,7 @@ components:
         monitored: { type: boolean }
     TitleFile:
       type: object
-      required: [id, library_id, rel_path, size, quality, languages, release_group, quality_source, episodes, custom_format_score, custom_formats]
+      required: [id, library_id, rel_path, size, quality, languages, release_group, quality_source, episodes, custom_format_score, custom_formats, health]
       properties:
         id: { type: string }
         library_id: { type: string }
@@ -9408,6 +9460,31 @@ components:
           type: array
           description: The names of the custom formats the file name matches.
           items: { type: string }
+        health:
+          allOf:
+            - $ref: "#/components/schemas/FileHealth"
+          nullable: true
+          description: Usenet stream files only; null for other files.
+    FileHealth:
+      type: object
+      description: |
+        The article health of a Usenet stream file. Checks run on a
+        schedule: after a healthy check the next is `posted + 2 × (now −
+        posted)`, 1 to 90 days away, ±10 %. `suspect`: one check missed
+        articles, checked again in 15 minutes. `unhealthy`: two in a row
+        did. `inconclusive`: the provider could not be reached, tried again
+        in 30 minutes. A playback read that met a missing article makes the
+        file due now.
+      required: [state, last_check_at, next_check_at, missing_count]
+      properties:
+        state:
+          type: string
+          enum: [unknown, healthy, suspect, unhealthy, inconclusive]
+        last_check_at: { type: string, format: date-time, nullable: true }
+        next_check_at: { type: string, format: date-time }
+        missing_count:
+          type: integer
+          description: Articles missing or damaged at the last check.
     HistoryEntry:
       type: object
       required: [id, event, episode, source_title, quality, grab_id, data, created_at]
@@ -9415,7 +9492,7 @@ components:
         id: { type: string }
         event:
           type: string
-          enum: [grabbed, imported, upgraded, download_failed, file_deleted, file_renamed, file_moved]
+          enum: [grabbed, imported, upgraded, download_failed, file_deleted, file_renamed, file_moved, health_check_failed]
         episode:
           type: object
           nullable: true
@@ -12450,6 +12527,20 @@ components:
             (within `connections`); `sample` checks about 5%. A grab with an
             article gone fails and its release is blocklisted. Any other
             kind refuses it (`invalid_download_client`, field `verify`).
+            A file imported after a `full` check counts as health-checked
+            at import.
+        on_unhealthy:
+          type: string
+          enum: [research, remove, nothing]
+          default: research
+          description: |
+            `usenet` only: what happens when a stream file misses articles
+            at two health checks in a row. `research` blocklists the
+            release, deletes the file and searches again when the item is
+            monitored; `remove` does the same without the search; `nothing`
+            only writes the `health_check_failed` history event (every
+            action writes it once). Any other kind refuses it
+            (`invalid_download_client`, field `on_unhealthy`).
         tags:
           allOf:
             - $ref: "#/components/schemas/TagList"
@@ -12460,7 +12551,8 @@ components:
       type: object
       required: [id, name, kind, protocol, host, port, use_tls, url_base, username, secret_set,
                  category, priority, enabled, remove_completed, remove_failed, watch_folder,
-                 completed_folder, on_demand, connections, verify, tags, created_at, updated_at]
+                 completed_folder, on_demand, connections, verify, on_unhealthy, tags, created_at,
+                 updated_at]
       properties:
         id: { type: string }
         name: { type: string }
@@ -12490,6 +12582,11 @@ components:
           enum: [full, sample]
           nullable: true
           description: "`usenet`: the article check at grab. A client saved before the setting shows `full`. Null for other kinds."
+        on_unhealthy:
+          type: string
+          enum: [research, remove, nothing]
+          nullable: true
+          description: "`usenet`: the action after two failed health checks. A client saved before the setting shows `research`. Null for other kinds."
         tags: { $ref: "#/components/schemas/TagList" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

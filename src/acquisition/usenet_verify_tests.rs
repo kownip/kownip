@@ -62,6 +62,7 @@ fn client(port: u16, verify: Option<Verify>) -> ClientSettings {
         seed_minutes: None,
         connections: Some(4),
         verify,
+        on_unhealthy: None,
         tags: Vec::new(),
     }
 }

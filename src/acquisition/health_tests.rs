@@ -157,6 +157,7 @@ fn client(name: &str, port: u16, priority: u8, enabled: bool) -> ClientSettings 
         seed_minutes: None,
         connections: None,
         verify: None,
+        on_unhealthy: None,
         tags: Vec::new(),
     }
 }

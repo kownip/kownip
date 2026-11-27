@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::download::{ClientKind, Connection, Verify, DEFAULT_CATEGORY};
+use crate::download::{ClientKind, Connection, OnUnhealthy, Verify, DEFAULT_CATEGORY};
 use crate::indexer::{check_base_url, Feed, IndexerKind};
 use crate::platform::api::{self, ErrorCode, Expected, Got, Invalid};
 use crate::platform::secrets::Secret;
@@ -200,6 +200,11 @@ pub struct ClientSettings {
     /// works as `full`).
     #[serde(default)]
     pub verify: Option<Verify>,
+    /// The built-in Usenet engine: what a failed health check does. `None`
+    /// for other kinds, and for a client saved before the setting (it
+    /// works as `research`).
+    #[serde(default)]
+    pub on_unhealthy: Option<OnUnhealthy>,
     /// Tags: a title's grabs go to the client only when it has none or
     /// shares one with the title (`acquisition::tags`).
     #[serde(default)]
@@ -341,6 +346,8 @@ pub struct ClientInput {
     connections: Option<i64>,
     #[serde(default)]
     verify: Option<String>,
+    #[serde(default)]
+    on_unhealthy: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
 }
@@ -639,6 +646,28 @@ impl ClientInput {
                     .error(CODE, "verify is only for the usenet kind"))
             }
         };
+        let on_unhealthy = match (
+            kind == ClientKind::BuiltinUsenet,
+            self.on_unhealthy.as_deref(),
+        ) {
+            (true, None) => Some(OnUnhealthy::default()),
+            (true, Some(v)) => Some(OnUnhealthy::from_key(v.trim()).ok_or_else(|| {
+                let keys = OnUnhealthy::ALL.map(OnUnhealthy::key);
+                Invalid::new("on_unhealthy", Expected::OneOf, Got::Unknown)
+                    .allowed(keys)
+                    .error(
+                        CODE,
+                        format!("on_unhealthy must be one of {}", keys.join(", ")),
+                    )
+            })?),
+            (false, None) => None,
+            (false, Some(_)) => {
+                return Err(
+                    Invalid::new("on_unhealthy", Expected::OneOf, Got::Malformed)
+                        .error(CODE, "on_unhealthy is only for the usenet kind"),
+                )
+            }
+        };
         let watch_folder = folder("watch_folder", &self.watch_folder)?;
         let completed_folder = folder("completed_folder", &self.completed_folder)?;
         if host.contains(['/', ' ', '?', '#', '@']) || host.contains("://") {
@@ -694,6 +723,7 @@ impl ClientInput {
             seed_minutes,
             connections,
             verify,
+            on_unhealthy,
             tags: crate::acquisition::tags::check(CODE, "tags", &self.tags)?,
         };
         Ok((settings, secret(CODE, "secret", self.secret.as_deref())?))

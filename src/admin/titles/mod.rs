@@ -189,6 +189,7 @@ pub struct Handler {
     starter: Option<crate::acquisition::titles::Starter>,
     busy: Option<Arc<dyn crate::catalog::libraries::Busy>>,
     mover: Option<Arc<crate::platform::tasks::Scheduler>>,
+    health: Option<Arc<crate::acquisition::usenet_health::UsenetHealth>>,
 }
 
 impl Handler {
@@ -208,7 +209,17 @@ impl Handler {
             starter: None,
             busy: None,
             mover: None,
+            health: None,
         }
+    }
+
+    /// Serves `POST /api/v1/admin/files/{id}/health-check` with `health`.
+    pub fn with_health(
+        mut self,
+        health: Arc<crate::acquisition::usenet_health::UsenetHealth>,
+    ) -> Handler {
+        self.health = Some(health);
+        self
     }
 
     /// Serves the files routes over `catalog`.
@@ -296,6 +307,9 @@ impl Handler {
             );
             route!("PATCH /api/v1/admin/files/{id}", patch_file);
             route!("POST /api/v1/admin/files/delete", delete_files);
+        }
+        if handler.health.is_some() {
+            route!("POST /api/v1/admin/files/{id}/health-check", health_check);
         }
         route!(
             "GET /api/v1/admin/series/{id}/history",

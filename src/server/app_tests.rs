@@ -543,6 +543,7 @@ async fn routes() {
         "GET /api/v1/admin/movies/{id}/files",
         "PATCH /api/v1/admin/files/{id}",
         "POST /api/v1/admin/files/delete",
+        "POST /api/v1/admin/files/{id}/health-check",
         "GET /api/v1/admin/series/{id}/history",
         "GET /api/v1/admin/movies/{id}/history",
         "POST /api/v1/admin/history/{id}/failed",

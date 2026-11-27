@@ -71,12 +71,18 @@ impl Marker {
                 hash, file, size, ..
             } => format!("torrent-{hash}-{file}-{size}"),
             Marker::Usenet { layout, size, .. } => {
-                use sha2::Digest as _;
-                let digest = sha2::Sha256::digest(layout.as_bytes());
-                format!("usenet-{}-{size}", hex::encode(&digest[..12]))
+                format!("usenet-{}-{size}", layout_key(layout))
             }
         }
     }
+}
+
+/// A short hash of a Usenet marker's layout (12 bytes of SHA-256, hex). The
+/// health check names a file by it when a read meets a missing article.
+pub fn layout_key(layout: &str) -> String {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(layout.as_bytes());
+    hex::encode(&digest[..12])
 }
 
 /// Whether `rel_path` names a marker.
