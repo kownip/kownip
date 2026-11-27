@@ -159,13 +159,71 @@ fn real_fixture_offsets_and_windows() {
         a.iter().find(|f| f.offset == 56952295).unwrap().duration,
         42
     );
+    // The window ends at a cue (key) and trims the open-GOP lead off its
+    // tail (`trim_open_gop_tail`), so its last frame keeps the full parse's
+    // duration.
     assert_eq!(
         b.iter().find(|f| f.offset == 56952295).unwrap().duration,
-        125
+        42
     );
     assert_ne!(a, b);
     let req = get_read_frames_request(&full, 60143, 64000).unwrap();
     assert!(req.has_frames);
     assert_eq!(req.offset, 289714090);
     assert!(req.offset + req.size >= data.len() as u64);
+}
+
+/// Presentation time and offset of every frame (dts from the track's first
+/// frame offset plus the durations before it, plus its delay).
+fn presentations(track: &media::Track) -> Vec<(u64, i64)> {
+    let mut dts = track.first_frame_time_offset;
+    track
+        .frames
+        .iter()
+        .map(|f| {
+            let at = dts as i64 + f.pts_delay as i32 as i64;
+            dts = dts.wrapping_add(f.duration as u64);
+            (f.offset, at)
+        })
+        .collect()
+}
+/// A window that starts later in the file puts its frames on the whole-file
+/// timeline: same presentation time per frame, same `timeline_late`. The last
+/// frames of a window lack their successor (or lose an open-GOP lead) and are
+/// skipped. The windows must start at a closed-GOP key: one that starts at an
+/// open-GOP key presents its whole window that key's lead later than the
+/// whole-file parse (a separate, window-local dts origin issue).
+fn assert_windows_on_file_timeline(data: &[u8], windows: &[(u64, u64)]) {
+    let full = parse_all_impl(data, &params(), &SourceTags::default()).unwrap();
+    let audio = full
+        .tracks
+        .iter()
+        .position(|t| t.media_info.media_type == media::MediaType::Audio)
+        .unwrap();
+    for &(start, end) in windows {
+        let (req, partial) = window(data, &full, start, end);
+        assert!(req.start_time > full.cues[0].time);
+        for i in [0, audio] {
+            let want: std::collections::HashMap<u64, i64> =
+                presentations(&full.tracks[i]).into_iter().collect();
+            let got = presentations(&partial.tracks[i]);
+            assert!(got.len() > 8, "window {start}-{end} track {i}");
+            for &(offset, at) in &got[..got.len() - 8] {
+                assert_eq!(
+                    want.get(&offset),
+                    Some(&at),
+                    "window {start}-{end} track {i} offset {offset}"
+                );
+            }
+            assert_eq!(
+                partial.tracks[i].timeline_late, full.tracks[i].timeline_late,
+                "window {start}-{end} track {i}"
+            );
+        }
+    }
+}
+#[test]
+fn real_fixture_windows_on_file_timeline() {
+    let Some(data) = real_fixture() else { return };
+    assert_windows_on_file_timeline(&data, &[(8000, 12000), (20000, 24000), (36000, 40000)]);
 }
