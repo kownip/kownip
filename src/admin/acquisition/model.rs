@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::download::{ClientKind, Connection, OnUnhealthy, Verify, DEFAULT_CATEGORY};
+use crate::download::{ClientKind, Connection, OnUnhealthy, Repair, Verify, DEFAULT_CATEGORY};
 use crate::indexer::{check_base_url, Feed, IndexerKind};
 use crate::platform::api::{self, ErrorCode, Expected, Got, Invalid};
 use crate::platform::secrets::Secret;
@@ -205,6 +205,11 @@ pub struct ClientSettings {
     /// works as `research`).
     #[serde(default)]
     pub on_unhealthy: Option<OnUnhealthy>,
+    /// The built-in Usenet engine: whether a failed health check repairs
+    /// from PAR2 first. `None` for other kinds, and for a client saved
+    /// before the setting (it works as `on`).
+    #[serde(default)]
+    pub repair: Option<Repair>,
     /// Tags: a title's grabs go to the client only when it has none or
     /// shares one with the title (`acquisition::tags`).
     #[serde(default)]
@@ -348,6 +353,8 @@ pub struct ClientInput {
     verify: Option<String>,
     #[serde(default)]
     on_unhealthy: Option<String>,
+    #[serde(default)]
+    repair: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
 }
@@ -668,6 +675,20 @@ impl ClientInput {
                 )
             }
         };
+        let repair = match (kind == ClientKind::BuiltinUsenet, self.repair.as_deref()) {
+            (true, None) => Some(Repair::default()),
+            (true, Some(v)) => Some(Repair::from_key(v.trim()).ok_or_else(|| {
+                let keys = Repair::ALL.map(Repair::key);
+                Invalid::new("repair", Expected::OneOf, Got::Unknown)
+                    .allowed(keys)
+                    .error(CODE, format!("repair must be one of {}", keys.join(", ")))
+            })?),
+            (false, None) => None,
+            (false, Some(_)) => {
+                return Err(Invalid::new("repair", Expected::OneOf, Got::Malformed)
+                    .error(CODE, "repair is only for the usenet kind"))
+            }
+        };
         let watch_folder = folder("watch_folder", &self.watch_folder)?;
         let completed_folder = folder("completed_folder", &self.completed_folder)?;
         if host.contains(['/', ' ', '?', '#', '@']) || host.contains("://") {
@@ -724,6 +745,7 @@ impl ClientInput {
             connections,
             verify,
             on_unhealthy,
+            repair,
             tags: crate::acquisition::tags::check(CODE, "tags", &self.tags)?,
         };
         Ok((settings, secret(CODE, "secret", self.secret.as_deref())?))

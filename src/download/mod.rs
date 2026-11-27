@@ -261,6 +261,36 @@ impl OnUnhealthy {
     }
 }
 
+/// Whether the built-in Usenet engine's health check repairs a file from
+/// the release's PAR2 volumes before it runs the `on_unhealthy` action.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Repair {
+    /// Repair when the PAR2 volumes hold enough recovery blocks.
+    #[default]
+    On,
+    /// Never repair; run the action.
+    Off,
+}
+
+impl Repair {
+    /// Every value, in the order the API lists them.
+    pub const ALL: [Repair; 2] = [Repair::On, Repair::Off];
+
+    /// The stored and API name.
+    pub fn key(self) -> &'static str {
+        match self {
+            Repair::On => "on",
+            Repair::Off => "off",
+        }
+    }
+
+    /// The value with the name `key`.
+    pub fn from_key(key: &str) -> Option<Repair> {
+        Repair::ALL.into_iter().find(|v| v.key() == key)
+    }
+}
+
 /// The output path of an on-demand download: what follows names the item in
 /// its engine (`kownip-stream:torrent:<info hash>`). The importer writes
 /// stream markers for it instead of moving files.

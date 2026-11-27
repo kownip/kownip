@@ -12,7 +12,10 @@
 //!   with at most [`MAX_IN_FLIGHT`] requests on the engine's own client;
 //! - healthy: next check at `posted + 2 × (now − posted)`, 1 to 90 days
 //!   away, ±10 %. One miss: `suspect`, again in 15 minutes. Two in a row:
-//!   `unhealthy`, then the client's `on_unhealthy` action. A connection,
+//!   `unhealthy`, then the client's `on_unhealthy` action, unless the
+//!   release kept PAR2 volumes and the client's `repair` is on: then
+//!   `repairing` until the repair ends (`usenet_repair`), and `repaired`
+//!   when it worked and the next check finds everything. A connection,
 //!   login or time-out error: `inconclusive`, again in 30 minutes, no
 //!   action;
 //! - a playback read that zero-fills an article makes its file due now.
@@ -34,7 +37,7 @@ use crate::admin::acquisition::store::Store as ClientStore;
 use crate::catalog::history;
 use crate::catalog::libraries::{delete_catalog_file, Invalidator, Removed};
 use crate::download::engine_usenet::{self, Server, UsenetEngine};
-use crate::download::{ClientKind, OnUnhealthy};
+use crate::download::{ClientKind, OnUnhealthy, Repair};
 use crate::platform::db::{self, Db};
 use crate::platform::tasks::{self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 use crate::release::Protocol;
@@ -86,6 +89,10 @@ pub mod state {
     pub const UNHEALTHY: &str = "unhealthy";
     /// The last check could not reach a verdict.
     pub const INCONCLUSIVE: &str = "inconclusive";
+    /// Articles are gone; a PAR2 repair is queued or running.
+    pub const REPAIRING: &str = "repairing";
+    /// Every article is there, some rebuilt from PAR2.
+    pub const REPAIRED: &str = "repaired";
 }
 
 /// When to check a healthy file next: `posted + 2 × (now − posted)`, with
@@ -192,6 +199,7 @@ pub async fn seed(db: &Db, now: i64) -> Result<usize, db::Error> {
     )
     .execute(db)
     .await?;
+    super::usenet_repair::drop_orphans(db).await?;
     let rows = db
         .query(
             "SELECT v.id, v.rel_path, v.added_at, l.root_path FROM video_files v \
@@ -331,7 +339,7 @@ pub enum Probe {
 }
 
 /// A provider error as a safe message (no reply text, host or user).
-fn error_text(e: &infinidysk_nntp::Error) -> &'static str {
+pub(crate) fn error_text(e: &infinidysk_nntp::Error) -> &'static str {
     use infinidysk_nntp::Error as E;
     match e {
         E::Io(_) | E::Closed => "the connection to the provider failed",
@@ -547,6 +555,7 @@ pub struct TickResult {
 }
 
 /// Runs the checks.
+#[derive(Clone)]
 pub struct UsenetHealth {
     db: Db,
     catalog: Arc<crate::catalog::Store>,
@@ -610,9 +619,11 @@ impl UsenetHealth {
                 Ok(h) => {
                     result.checked += 1;
                     match h.as_ref().map(|h| h.state.as_str()) {
-                        Some(state::HEALTHY) => result.healthy += 1,
+                        Some(state::HEALTHY | state::REPAIRED) => result.healthy += 1,
                         Some(state::INCONCLUSIVE) => result.inconclusive += 1,
-                        Some(state::SUSPECT | state::UNHEALTHY) | None => result.missing += 1,
+                        Some(state::SUSPECT | state::UNHEALTHY | state::REPAIRING) | None => {
+                            result.missing += 1
+                        }
                         Some(_) => {}
                     }
                 }
@@ -634,8 +645,18 @@ impl UsenetHealth {
     /// Checks file `id` and records the result. Returns the new health;
     /// `None` when the file was removed.
     pub async fn check(&self, id: &str) -> Result<Option<Health>, CheckError> {
+        self.check_with(id, true).await
+    }
+
+    /// [`check`](Self::check); a second miss may start a PAR2 repair when
+    /// `allow_repair`.
+    async fn check_with(&self, id: &str, allow_repair: bool) -> Result<Option<Health>, CheckError> {
         let _claim = Checking::claim(id).ok_or(CheckError::Busy)?;
         let target = self.target(id).await?.ok_or(CheckError::NotFound)?;
+        // A queued repair checks again itself (`allow_repair` off).
+        if allow_repair && super::usenet_repair::pending(id) {
+            return self.current(id).await;
+        }
         let marker = match read_marker(&target.root_path, &target.rel_path).await {
             Ok(Marker::Usenet { server, layout, .. }) => Some((server, layout)),
             Ok(Marker::Torrent { .. }) => {
@@ -657,24 +678,32 @@ impl UsenetHealth {
                 return self.current(id).await;
             }
         };
-        let (engine, action) = match self.provider(&server).await {
+        let (engine, action, repair) = match self.provider(&server).await {
             Ok(p) => p,
             Err(e) => {
                 self.inconclusive(&target, &e).await?;
                 return self.current(id).await;
             }
         };
+        if let Some(job) = &target.job_id {
+            engine_usenet::load_patches(job);
+        }
         let result = probe(engine.client(), &meta, self.in_flight).await;
         let now = Timestamp::now().0;
         match result {
             Probe::Healthy => {
+                let patched = segment_ids(&meta).iter().any(|s| engine_usenet::patched(s));
                 self.db
                     .query(
                         "UPDATE usenet_health SET state = ?, misses = 0, missing_count = 0, \
                          last_error = NULL, last_check_at = ?, next_check_at = ?, updated_at = ? \
                          WHERE file_id = ?",
                     )
-                    .bind(state::HEALTHY)
+                    .bind(if patched {
+                        state::REPAIRED
+                    } else {
+                        state::HEALTHY
+                    })
                     .bind(now)
                     .bind(schedule(target.posted_at, now))
                     .bind(now)
@@ -686,6 +715,36 @@ impl UsenetHealth {
             Probe::Missing(n) => {
                 let misses = target.misses + 1;
                 let was_unhealthy = target.state == state::UNHEALTHY;
+                if misses >= 2
+                    && !was_unhealthy
+                    && allow_repair
+                    && repair == Repair::On
+                    && self.has_par2(&target).await?
+                {
+                    self.db
+                        .query(
+                            "UPDATE usenet_health SET state = ?, misses = ?, missing_count = ?, \
+                             last_error = NULL, last_check_at = ?, next_check_at = ?, \
+                             updated_at = ? WHERE file_id = ?",
+                        )
+                        .bind(state::REPAIRING)
+                        .bind(misses)
+                        .bind(n as i64)
+                        .bind(now)
+                        .bind(now + INCONCLUSIVE_RECHECK_MS)
+                        .bind(now)
+                        .bind(id)
+                        .execute(&self.db)
+                        .await?;
+                    let health = self.clone();
+                    let file = id.to_string();
+                    super::usenet_repair::spawn(id, move |cancel| async move {
+                        if let Err(e) = health.run_repair(&file, n as i64, &cancel).await {
+                            tracing::warn!(file = %file, error = %e, "usenet repair failed");
+                        }
+                    });
+                    return self.current(id).await;
+                }
                 let (state, next) = if misses >= 2 {
                     (state::UNHEALTHY, schedule(target.posted_at, now))
                 } else {
@@ -714,6 +773,180 @@ impl UsenetHealth {
             }
         }
         self.current(id).await
+    }
+
+    /// Whether the file's release kept PAR2 volumes.
+    async fn has_par2(&self, target: &Target) -> Result<bool, db::Error> {
+        let Some(job) = &target.job_id else {
+            return Ok(false);
+        };
+        Ok(self
+            .db
+            .query("SELECT 1 AS one FROM usenet_par2_volumes WHERE download_id = ? LIMIT 1")
+            .bind(job.as_str())
+            .fetch_optional(&self.db)
+            .await?
+            .is_some())
+    }
+
+    /// Repairs file `id` from PAR2 (one at a time, see `usenet_repair`),
+    /// then checks it again. `missing` is the article count the check found.
+    /// Boxed: it checks again, and a check spawns it.
+    fn run_repair<'a>(
+        &'a self,
+        id: &'a str,
+        missing: i64,
+        cancel: &'a CancellationToken,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), CheckError>> {
+        Box::pin(self.run_repair_inner(id, missing, cancel))
+    }
+
+    async fn run_repair_inner(
+        &self,
+        id: &str,
+        missing: i64,
+        cancel: &CancellationToken,
+    ) -> Result<(), CheckError> {
+        use super::usenet_repair::{self as repair, Outcome};
+        let Some(target) = self.target(id).await? else {
+            return Ok(());
+        };
+        let outcome = match self.repair_input(&target).await? {
+            Ok((engine, release, meta, name, job, action)) => {
+                let o = repair::repair(engine.client(), &release, &meta, &name, &job, cancel).await;
+                (o, action, job)
+            }
+            Err(why) => {
+                self.repair_later(id, &why).await?;
+                return Ok(());
+            }
+        };
+        let now = Timestamp::now().0;
+        match outcome {
+            (Outcome::Cancelled, _, _) => {
+                // Due at the next start; the repair starts over.
+                self.db
+                    .query("UPDATE usenet_health SET next_check_at = ?, updated_at = ? WHERE file_id = ?")
+                    .bind(now)
+                    .bind(now)
+                    .bind(id)
+                    .execute(&self.db)
+                    .await?;
+            }
+            (Outcome::Retry(why), _, _) => self.repair_later(id, &why).await?,
+            (Outcome::Unrepairable(why), action, _) => {
+                tracing::info!(file = %id, reason = %why, "usenet repair: cannot repair");
+                self.db
+                    .query(
+                        "UPDATE usenet_health SET state = ?, last_error = ?, next_check_at = ?, \
+                         updated_at = ? WHERE file_id = ?",
+                    )
+                    .bind(state::UNHEALTHY)
+                    .bind(why.as_str())
+                    .bind(schedule(target.posted_at, now))
+                    .bind(now)
+                    .bind(id)
+                    .execute(&self.db)
+                    .await?;
+                self.act(&target, action, missing).await?;
+            }
+            (Outcome::Repaired(patches), _, job) => {
+                repair::save_patches(&self.db, &job, &patches).await?;
+                // The check that queued the repair may still hold its claim.
+                let health = loop {
+                    match self.check_with(id, false).await {
+                        Err(CheckError::Busy) => {
+                            tokio::time::sleep(std::time::Duration::from_millis(50)).await
+                        }
+                        other => break other,
+                    }
+                };
+                let repaired = matches!(health, Ok(Some(ref h)) if h.state == state::REPAIRED);
+                if repaired && !patches.is_empty() {
+                    if let Some(facts) = history::file_facts(&self.db, id).await? {
+                        let (title, grab) = self.release_of(&target).await?;
+                        history::health_check_repaired(
+                            &self.db,
+                            &facts,
+                            title.as_deref(),
+                            grab.as_ref().map(|g| g.id.as_str()),
+                            patches.len() as i64,
+                        )
+                        .await;
+                    }
+                }
+                health?;
+            }
+        }
+        Ok(())
+    }
+
+    /// What a repair of `target` needs, or why it cannot start now.
+    #[allow(clippy::type_complexity)]
+    async fn repair_input(
+        &self,
+        target: &Target,
+    ) -> Result<
+        Result<
+            (
+                Arc<UsenetEngine>,
+                engine_usenet::UsenetRelease,
+                FileMeta,
+                String,
+                String,
+                OnUnhealthy,
+            ),
+            String,
+        >,
+        db::Error,
+    > {
+        let (server, layout, name) = match read_marker(&target.root_path, &target.rel_path).await {
+            Ok(Marker::Usenet {
+                server,
+                layout,
+                name,
+                ..
+            }) => (server, layout, name),
+            Ok(Marker::Torrent { .. }) => return Ok(Err("not a Usenet file".into())),
+            Err(e) => return Ok(Err(e)),
+        };
+        let meta = match decode(&layout) {
+            Ok(m) => m,
+            Err(e) => return Ok(Err(e)),
+        };
+        let Some(job) = target.job_id.clone() else {
+            return Ok(Err("the file has no engine job".into()));
+        };
+        let Some(stored) = super::usenet_release::UsenetReleases::new(self.db.clone())
+            .get(&job)
+            .await?
+        else {
+            return Ok(Err("the release is not stored".into()));
+        };
+        let (engine, action, _) = match self.provider(&server).await {
+            Ok(p) => p,
+            Err(e) => return Ok(Err(e)),
+        };
+        Ok(Ok((engine, stored.release, meta, name, job, action)))
+    }
+
+    /// The repair could not run now: stays `repairing`, due again in 30
+    /// minutes.
+    async fn repair_later(&self, id: &str, why: &str) -> Result<(), db::Error> {
+        let now = Timestamp::now().0;
+        tracing::info!(file = %id, reason = %why, "usenet repair: trying again later");
+        self.db
+            .query(
+                "UPDATE usenet_health SET last_error = ?, next_check_at = ?, updated_at = ? \
+                 WHERE file_id = ?",
+            )
+            .bind(why)
+            .bind(now + INCONCLUSIVE_RECHECK_MS)
+            .bind(now)
+            .bind(id)
+            .execute(&self.db)
+            .await
+            .map(|_| ())
     }
 
     async fn current(&self, id: &str) -> Result<Option<Health>, CheckError> {
@@ -796,7 +1029,7 @@ impl UsenetHealth {
     async fn provider(
         &self,
         marker_server: &str,
-    ) -> Result<(Arc<UsenetEngine>, OnUnhealthy), String> {
+    ) -> Result<(Arc<UsenetEngine>, OnUnhealthy, Repair), String> {
         let clients = ClientStore::new(self.db.clone())
             .list_clients()
             .await
@@ -806,19 +1039,23 @@ impl UsenetHealth {
             .filter(|c| c.settings.client_kind() == ClientKind::BuiltinUsenet && c.settings.enabled)
             .map(|c| {
                 let server = Server::of(&c.settings.connection(&c.secret));
-                (server, c.settings.on_unhealthy.unwrap_or_default())
+                (
+                    server,
+                    c.settings.on_unhealthy.unwrap_or_default(),
+                    c.settings.repair.unwrap_or_default(),
+                )
             })
             .collect();
-        let (server, action) = usenet
+        let (server, action, repair) = usenet
             .iter()
-            .find(|(s, _)| s.key() == marker_server)
+            .find(|(s, _, _)| s.key() == marker_server)
             .or(usenet.first())
             .cloned()
             .ok_or_else(|| "no Usenet provider is set up".to_string())?;
         let engine = engine_usenet::engine(&server)
             .await
             .map_err(|_| "the Usenet engine cannot start".to_string())?;
-        Ok((engine, action))
+        Ok((engine, action, repair))
     }
 
     /// The file failed twice: blocklist, remove and search per `action`,
@@ -864,6 +1101,7 @@ impl UsenetHealth {
                 Removed::Deleted | Removed::Missing => {
                     removed = true;
                     self.drop_row(&target.file_id).await?;
+                    super::usenet_repair::drop_orphans(&self.db).await?;
                 }
             }
         }

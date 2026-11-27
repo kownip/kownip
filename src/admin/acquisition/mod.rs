@@ -121,11 +121,12 @@ struct ClientBody<'a> {
 
 fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
     let mut settings = s.settings.clone();
-    // A Usenet client saved before `verify` or `on_unhealthy` existed works
-    // as `full` and `research`.
+    // A Usenet client saved before `verify`, `on_unhealthy` or `repair`
+    // existed works as `full`, `research` and `on`.
     if settings.client_kind() == crate::download::ClientKind::BuiltinUsenet {
         settings.verify = Some(settings.verify.unwrap_or_default());
         settings.on_unhealthy = Some(settings.on_unhealthy.unwrap_or_default());
+        settings.repair = Some(settings.repair.unwrap_or_default());
     }
     ClientBody {
         id: &s.id,

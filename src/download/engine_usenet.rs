@@ -104,13 +104,27 @@ impl Server {
     }
 }
 
-/// The parts of an NZB kept after import: the PAR2 set and the posted date.
+/// The parts of an NZB kept after import: the PAR2 set, the data files
+/// and the posted date.
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct UsenetRelease {
     /// The earliest file date in the NZB, in Unix ms.
     pub posted_at: Option<i64>,
     /// The PAR2 volumes, in NZB order.
     pub par2: Vec<Par2Volume>,
+    /// The other files (what the PAR2 set protects), in NZB order. Empty in
+    /// a release kept before they were.
+    #[serde(default)]
+    pub files: Vec<DataFile>,
+}
+
+/// One file of a post that is not a PAR2 volume.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DataFile {
+    /// The file name from the NZB subject.
+    pub name: String,
+    /// The segments, in order (`size` is `None`).
+    pub segments: Vec<Par2Segment>,
 }
 
 /// One PAR2 file of a post.
@@ -148,9 +162,9 @@ pub fn rules(verify: Verify) -> Rules {
     }
 }
 
-/// Reads the PAR2 set and the posted date of `nzb`. It reads the first
-/// article of each PAR2 file for the file size. A read that fails leaves
-/// the sizes `None`.
+/// Reads the PAR2 set, the data files and the posted date of `nzb`. It
+/// reads the first article of each PAR2 file for the file size. A read that
+/// fails leaves the sizes `None`.
 pub async fn release_of(client: &Client, nzb: &infinidysk_queue::nzb::Nzb) -> UsenetRelease {
     let posted_at = nzb
         .files
@@ -166,7 +180,28 @@ pub async fn release_of(client: &Client, nzb: &infinidysk_queue::nzb::Nzb) -> Us
             .map(|f| par2_volume(client, f.name().to_string(), f.segments.clone())),
     )
     .await;
-    UsenetRelease { posted_at, par2 }
+    let files = nzb
+        .files
+        .iter()
+        .filter(|f| !f.name().to_ascii_lowercase().ends_with(".par2") && !f.segments.is_empty())
+        .map(|f| DataFile {
+            name: f.name().to_string(),
+            segments: f
+                .segments
+                .iter()
+                .map(|s| Par2Segment {
+                    id: s.id.clone(),
+                    bytes: s.bytes,
+                    size: None,
+                })
+                .collect(),
+        })
+        .collect();
+    UsenetRelease {
+        posted_at,
+        par2,
+        files,
+    }
 }
 
 /// One PAR2 file: its segments, and the sizes from its first article.
@@ -326,6 +361,138 @@ pub fn take_misses() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// One rebuilt article, written by the PAR2 repair
+/// (`acquisition::usenet_repair`). A read of `message_id` gets these bytes.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Patch {
+    /// The message id, without angle brackets.
+    pub message_id: String,
+    /// The file with the decoded bytes, relative to [`patches_dir`].
+    pub path: String,
+    /// Where the article starts in its posted file.
+    pub offset: u64,
+    /// The decoded length.
+    pub length: u64,
+    /// The size of the posted file.
+    pub file_size: u64,
+}
+
+/// The name of a job's patch list in its patch folder.
+pub const PATCH_LIST: &str = "patches.json";
+
+/// Patches by message id, with their job; every engine's client reads them.
+static PATCHES: Mutex<Option<HashMap<String, (String, Patch)>>> = Mutex::new(None);
+/// Jobs whose patch list was read.
+static PATCHED_JOBS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// Where the repair writes patches: `<folder>/patches`.
+pub fn patches_dir() -> Option<PathBuf> {
+    FOLDER.get().map(|f| f.join("patches"))
+}
+
+/// Serves `patches` of `job` from now on.
+pub fn add_patches(job: &str, patches: Vec<Patch>) {
+    let mut map = PATCHES.lock().expect("patches");
+    let map = map.get_or_insert_with(HashMap::new);
+    for p in patches {
+        map.insert(p.message_id.clone(), (job.to_string(), p));
+    }
+    PATCHED_JOBS
+        .lock()
+        .expect("patched jobs")
+        .get_or_insert_with(HashSet::new)
+        .insert(job.to_string());
+}
+
+/// Stops serving the patches of `job`.
+pub fn forget_patches(job: &str) {
+    if let Some(map) = PATCHES.lock().expect("patches").as_mut() {
+        map.retain(|_, (j, _)| j != job);
+    }
+    if let Some(set) = PATCHED_JOBS.lock().expect("patched jobs").as_mut() {
+        set.remove(job);
+    }
+}
+
+/// Whether a patch serves `message_id`.
+pub fn patched(message_id: &str) -> bool {
+    PATCHES
+        .lock()
+        .expect("patches")
+        .as_ref()
+        .is_some_and(|m| m.contains_key(message_id))
+}
+
+/// Reads the patch list of `job` from disk, once. A job without one is a
+/// no-op.
+pub fn load_patches(job: &str) {
+    let seen = PATCHED_JOBS
+        .lock()
+        .expect("patched jobs")
+        .as_ref()
+        .is_some_and(|s| s.contains(job));
+    if seen {
+        return;
+    }
+    let Some(dir) = patches_dir() else {
+        return;
+    };
+    let list = dir.join(safe(job)).join(PATCH_LIST);
+    let patches = match std::fs::read(&list) {
+        Ok(raw) => match serde_json::from_slice::<Vec<Patch>>(&raw) {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!(job, error = %e, "usenet engine: a patch list is not valid");
+                return;
+            }
+        },
+        Err(_) => return,
+    };
+    add_patches(job, patches);
+}
+
+/// Reads every job's patch list under [`patches_dir`].
+fn load_all_patches() {
+    let Some(dir) = patches_dir() else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if let Some(job) = entry.file_name().to_str() {
+            load_patches(job);
+        }
+    }
+}
+
+/// The client's repair source: the bytes of a patched article, read from
+/// disk. A patch file that cannot be read falls back to the provider.
+fn repair_lookup() -> infinidysk_nntp::RepairLookup {
+    Box::new(|key| {
+        let infinidysk_nntp::RepairKey::Article(id) = key else {
+            return None;
+        };
+        let (_, patch) = PATCHES.lock().expect("patches").as_ref()?.get(id)?.clone();
+        let dir = patches_dir()?;
+        Some(Box::pin(async move {
+            match tokio::fs::read(dir.join(&patch.path)).await {
+                Ok(data) if data.len() as u64 == patch.length => Ok(Some(infinidysk_nntp::Body {
+                    data: data.into(),
+                    offset: patch.offset,
+                    file_size: patch.file_size,
+                    part: None,
+                    total: None,
+                })),
+                _ => {
+                    tracing::warn!("usenet engine: a patch file cannot be read");
+                    Ok(None)
+                }
+            }
+        }))
+    })
+}
+
 /// A stream that counts as [`Activity`] while open.
 struct Counted {
     inner: Pin<Box<dyn Stream>>,
@@ -406,7 +573,7 @@ fn err(e: impl std::fmt::Display) -> Error {
 }
 
 /// A file name safe as one path part.
-fn safe(part: &str) -> String {
+pub(crate) fn safe(part: &str) -> String {
     let clean: String = part
         .chars()
         .map(|c| {
@@ -473,6 +640,8 @@ impl UsenetEngine {
     /// Starts an engine for `server`, writing under `folder`.
     pub async fn start(server: &Server, folder: PathBuf) -> Result<Arc<UsenetEngine>, Error> {
         let client = Arc::new(Client::new([provider(server)?]));
+        client.set_repairs(repair_lookup());
+        load_all_patches();
         // The reader needs InfiniDysk's database handle; nothing is stored
         // in it, so an in-memory one does.
         let db = infinidysk_db::Db::connect("sqlite::memory:")
@@ -893,6 +1062,20 @@ impl UsenetEngine {
             inner: Box::pin(reader),
             _activity: Activity::start(),
         }))
+    }
+
+    /// [`open_blob`](Self::open_blob) for a stream marker of job `job`:
+    /// loads the job's patches first.
+    pub fn open_marker(
+        &self,
+        blob: &str,
+        name: &str,
+        job: Option<&str>,
+    ) -> Result<Pin<Box<dyn Stream>>, Error> {
+        if let Some(job) = job {
+            load_patches(job);
+        }
+        self.open_blob(blob, name)
     }
 
     /// Forgets a job, and deletes its folder when `delete_files`.

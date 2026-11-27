@@ -63,6 +63,7 @@ fn client(port: u16, verify: Option<Verify>) -> ClientSettings {
         connections: Some(4),
         verify,
         on_unhealthy: None,
+        repair: None,
         tags: Vec::new(),
     }
 }

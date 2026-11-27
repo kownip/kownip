@@ -194,6 +194,7 @@ async fn env() -> Env {
             connections: None,
             verify: None,
             on_unhealthy: None,
+            repair: None,
             tags: Vec::new(),
         },
         &Secret::new("k"),

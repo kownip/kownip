@@ -365,6 +365,7 @@ mod grabs {
             connections: None,
             verify: None,
             on_unhealthy: None,
+            repair: None,
             tags: Vec::new(),
         }
     }
@@ -913,6 +914,7 @@ mod imports {
             connections: None,
             verify: None,
             on_unhealthy: None,
+            repair: None,
             tags: Vec::new(),
         }
     }
@@ -1577,6 +1579,7 @@ mod request_flow {
                     connections: None,
                     verify: None,
                     on_unhealthy: None,
+                    repair: None,
                     tags: Vec::new(),
                 },
                 &Secret::new("k"),
@@ -2143,6 +2146,7 @@ mod request_flow {
                     connections: None,
                     verify: None,
                     on_unhealthy: None,
+                    repair: None,
                     tags: tags.iter().map(|t| t.to_string()).collect(),
                 },
                 &Secret::new("k"),

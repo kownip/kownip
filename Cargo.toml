@@ -81,6 +81,7 @@ librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"
 infinidysk-core = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 infinidysk-db = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 infinidysk-nntp = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
+infinidysk-par2 = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 infinidysk-queue = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 infinidysk-stream = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 infinidysk-vfs = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
@@ -89,6 +90,8 @@ infinidysk-vfs = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa
 infinidysk-testkit = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
+# The test PAR2 encoder (src/acquisition/usenet_repair_tests.rs).
+md-5 = "0.11"
 webauthn-authenticator-rs = { version = "0.6.2", default-features = false, features = ["softpasskey"] }
 tokio-tungstenite = "0.29"
 openidconnect = { version = "4", default-features = false }
@@ -102,6 +105,7 @@ infinidysk-archive = { path = "../infinidysk/crates/archive" }
 infinidysk-core = { path = "../infinidysk/crates/core" }
 infinidysk-db = { path = "../infinidysk/crates/db" }
 infinidysk-nntp = { path = "../infinidysk/crates/nntp" }
+infinidysk-par2 = { path = "../infinidysk/crates/par2" }
 infinidysk-queue = { path = "../infinidysk/crates/queue" }
 infinidysk-stream = { path = "../infinidysk/crates/stream" }
 infinidysk-testkit = { path = "../infinidysk/crates/testkit" }

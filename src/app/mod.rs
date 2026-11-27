@@ -881,6 +881,7 @@ impl App {
             Arc::clone(&schedules),
             poll_token.clone(),
         );
+        crate::acquisition::usenet_repair::configure(poll_token.clone());
         let health_handle = crate::acquisition::usenet_health::start_timer(
             Arc::clone(&scheduler),
             Arc::clone(&schedules),
