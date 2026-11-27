@@ -89,6 +89,9 @@ pub struct Deps {
     pub activity: Option<Arc<crate::playback::activity::Recorder>>,
     /// The `/video/` mount; when set, vod serves signed media requests.
     pub video: Option<Arc<crate::server::video::VideoMount>>,
+    /// The original-file downloads; when set, `POST /api/v1/files/{id}/download`
+    /// is served (the link it issues is served by `video`).
+    pub downloads: Option<Arc<crate::playback::download::Downloads>>,
     /// The access service, used to scope what a user may see.
     pub access: Option<Arc<crate::accounts::access::Service>>,
     /// `KOWNIP_SERVER_DATA_DIR`.
@@ -687,6 +690,9 @@ impl Server {
         if let Some(video) = deps.video.clone() {
             video.routes(&mut mux);
         }
+        if let Some(downloads) = deps.downloads.clone() {
+            downloads.routes(&mut mux);
+        }
 
         // The built web app at /app/, with the redirects into it. Nothing is
         // registered without KOWNIP_SERVER_WEB_DIR.
@@ -1017,12 +1023,26 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         .with_thresholds(Some(Arc::clone(&app.thresholds))),
     );
 
-    let video = Arc::new(video::VideoMount::new(
-        Arc::clone(&app.signer),
-        Arc::clone(&app.engine),
-        Arc::clone(&app.media_bytes),
-        Some(Arc::clone(&app.sessions)),
-    ));
+    let downloads = Arc::new(
+        crate::playback::download::Downloads::new(
+            Arc::clone(&app.store),
+            Arc::clone(&app.signer),
+            {
+                let app = Arc::clone(app);
+                Arc::new(move || app.playback_link_ttl())
+            },
+        )
+        .with_access(Arc::clone(&access)),
+    );
+    let video = Arc::new(
+        video::VideoMount::new(
+            Arc::clone(&app.signer),
+            Arc::clone(&app.engine),
+            Arc::clone(&app.media_bytes),
+            Some(Arc::clone(&app.sessions)),
+        )
+        .with_downloads(Arc::clone(&downloads)),
+    );
 
     // The streams section: the session registry and the saved positions.
     let names = {
@@ -1115,6 +1135,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         progress: Some(progress),
         activity: Some(Arc::clone(&app.activity)),
         video: Some(video),
+        downloads: Some(downloads),
         access: Some(Arc::clone(&app.access)),
         data_dir: app.config.data_dir.clone(),
         web_dir: app.config.web_dir.clone(),
@@ -1956,6 +1977,8 @@ fn unauthenticated() -> Response {
 mod app_tests;
 #[cfg(test)]
 mod app_tests_access;
+#[cfg(test)]
+mod app_tests_download;
 #[cfg(test)]
 mod app_tests_enforce;
 #[cfg(test)]

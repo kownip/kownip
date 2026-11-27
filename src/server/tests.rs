@@ -481,12 +481,23 @@ async fn test_deps() -> DepsFixture {
     );
     let activity =
         crate::playback::activity::new(None, crate::playback::activity::Options::default());
-    let video = Arc::new(crate::server::video::VideoMount::new(
-        Arc::clone(&signer),
-        Arc::clone(&engine) as Arc<dyn crate::vodengine::Engine>,
-        media_bytes,
-        Some(Arc::clone(&session_registry)),
-    ));
+    let downloads = Arc::new(
+        crate::playback::download::Downloads::new(
+            Arc::clone(&store),
+            Arc::clone(&signer),
+            Arc::new(|| crate::timestamp::HOUR),
+        )
+        .with_access(Arc::clone(&access_trait)),
+    );
+    let video = Arc::new(
+        crate::server::video::VideoMount::new(
+            Arc::clone(&signer),
+            Arc::clone(&engine) as Arc<dyn crate::vodengine::Engine>,
+            media_bytes,
+            Some(Arc::clone(&session_registry)),
+        )
+        .with_downloads(Arc::clone(&downloads)),
+    );
     let users_for_fixture = Arc::clone(&users);
     let store_for_hardware: Arc<dyn crate::vodengine::Engine> =
         Arc::new(FakeVodEngine) as Arc<dyn crate::vodengine::Engine>;
@@ -519,6 +530,7 @@ async fn test_deps() -> DepsFixture {
         progress: Some(progress),
         activity: Some(activity),
         video: Some(video),
+        downloads: Some(downloads),
         db: db.db().clone(),
         users,
         auth: auth_service,
@@ -685,6 +697,7 @@ pub(super) async fn test_server_on(
         progress: None,
         activity: None,
         video: None,
+        downloads: None,
         access: Some(Arc::clone(&access_service)),
         data_dir: String::new(),
         web_dir: String::new(),

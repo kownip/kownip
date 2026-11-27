@@ -7,6 +7,10 @@
 //! handler: verify the token, credit the session, count the media bytes, then
 //! hand the request to vod through [`crate::vodengine::Engine::serve`], which
 //! runs off the async runtime (handoff O4).
+//!
+//! A signed path whose protocol segment is `download` is an original-file
+//! download ([`crate::playback::download`]): the same token check, then the
+//! file's bytes instead of vod.
 
 use std::sync::Arc;
 
@@ -15,6 +19,7 @@ use axum::extract::Request;
 use axum::response::Response;
 use http::{header, HeaderName, HeaderValue, StatusCode};
 
+use crate::playback::download::Downloads;
 use crate::playback::mediabytes::{self, Counter};
 use crate::playback::sessions::Registry;
 use crate::playback::signedlink::{Reject, Signer};
@@ -27,6 +32,8 @@ pub struct VideoMount {
     engine: Arc<dyn crate::vodengine::Engine>,
     counter: Arc<Counter>,
     sessions: Option<Arc<Registry>>,
+    /// Serves `/video/<token>/download/...`; `None` leaves those paths to vod.
+    downloads: Option<Arc<Downloads>>,
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
 }
 
@@ -43,8 +50,16 @@ impl VideoMount {
             engine,
             counter,
             sessions,
+            downloads: None,
             now: Arc::new(Timestamp::now),
         }
+    }
+
+    /// Serves original-file downloads: a signed path whose protocol segment
+    /// is `download` goes to `downloads` instead of vod.
+    pub fn with_downloads(mut self, downloads: Arc<Downloads>) -> VideoMount {
+        self.downloads = Some(downloads);
+        self
     }
 
     /// Overrides the time source, so a test can pin a link's validity.
@@ -91,6 +106,19 @@ impl VideoMount {
                 sink = Some(mediabytes::Sink(Arc::new(move |n| {
                     sessions.add_bytes(&id, n, (clock)());
                 })));
+            }
+        }
+
+        // An original-file download: the token names the file, and the
+        // signer checked that the path's file id is that file.
+        if let Some(downloads) = &self.downloads {
+            if let Some(rest) = authorized
+                .path
+                .strip_prefix(&format!("/{}/", crate::playback::download::PROTOCOL))
+            {
+                let file_id = rest.split('/').next().unwrap_or_default();
+                let response = downloads.serve(file_id, request).await;
+                return self.counter.wrap(sink, response);
             }
         }
 

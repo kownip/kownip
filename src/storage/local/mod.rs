@@ -11,7 +11,7 @@ mod version;
 pub use locator::{DbLocator, LocatorError, POOL_SIZE};
 
 #[cfg(test)]
-mod stream_tests;
+pub(crate) mod stream_tests;
 #[cfg(test)]
 mod tests;
 
@@ -100,48 +100,91 @@ impl vod::source::Source for Source {
     fn open(&self, _ctx: &Context, id: &Id) -> Result<Box<dyn vod::source::File>> {
         let id = id.as_str().unwrap_or_default().to_string();
         let (root, rel) = self.locator.locate(&id)?;
-        if !is_local(&rel) {
-            return Err(not_found(format!("local: unsafe path for {id:?}")));
-        }
-
-        let path = std::path::Path::new(&root).join(&rel);
-        let file = match std::fs::File::open(&path) {
-            Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(not_found(format!("local: open {id:?}")));
-            }
-            Err(e) => {
-                return Err(Error::wrap(
-                    format!("local: open {id:?}: {}", e.kind_message()),
-                    &Error::from_io(&e),
-                ));
-            }
-        };
-        let meta = match file.metadata() {
-            Ok(meta) => meta,
-            Err(e) => {
-                return Err(Error::wrap(
-                    format!("local: stat {id:?}: {}", e.kind_message()),
-                    &Error::from_io(&e),
-                ));
-            }
-        };
-        if !meta.is_file() {
-            return Err(not_found(format!("local: {id:?} is not a regular file")));
-        }
-        if super::stream::is_marker(&rel) {
-            return open_marker(&path, &meta, id, self.opener.clone());
-        }
-        let version = version::version(&meta);
-        Ok(Box::new(File {
-            file,
-            size: meta.len() as i64,
-            mod_time: mtime(&meta),
-            version,
-            closed: AtomicBool::new(false),
-            id,
-        }))
+        open_located(id, &root, &rel, self.opener.clone())
     }
+}
+
+/// Opens the file `rel` under `root` the way [`Source`] opens a located id:
+/// the same root check, and a marker opens as its on-demand stream. `opener`
+/// `None` uses the process's opener. For a caller that has already looked the
+/// file up (the original-file download).
+pub fn open_file(
+    id: &str,
+    root: &str,
+    rel: &str,
+    opener: Option<Arc<dyn super::stream::Opener>>,
+) -> Result<Box<dyn vod::source::File>> {
+    open_located(id.to_string(), root, rel, opener)
+}
+
+/// The body of [`Source::open`] once the id is located.
+fn open_located(
+    id: String,
+    root: &str,
+    rel: &str,
+    opener: Option<Arc<dyn super::stream::Opener>>,
+) -> Result<Box<dyn vod::source::File>> {
+    if !is_local(rel) {
+        return Err(not_found(format!("local: unsafe path for {id:?}")));
+    }
+
+    let path = std::path::Path::new(root).join(rel);
+    let file = match std::fs::File::open(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(not_found(format!("local: open {id:?}")));
+        }
+        Err(e) => {
+            return Err(Error::wrap(
+                format!("local: open {id:?}: {}", e.kind_message()),
+                &Error::from_io(&e),
+            ));
+        }
+    };
+    let meta = match file.metadata() {
+        Ok(meta) => meta,
+        Err(e) => {
+            return Err(Error::wrap(
+                format!("local: stat {id:?}: {}", e.kind_message()),
+                &Error::from_io(&e),
+            ));
+        }
+    };
+    if !meta.is_file() {
+        return Err(not_found(format!("local: {id:?} is not a regular file")));
+    }
+    if super::stream::is_marker(rel) {
+        return open_marker(&path, &meta, id, opener);
+    }
+    let version = version::version(&meta);
+    Ok(Box::new(File {
+        file,
+        size: meta.len() as i64,
+        mod_time: mtime(&meta),
+        version,
+        closed: AtomicBool::new(false),
+        id,
+    }))
+}
+
+/// What a download of the file `rel` under `root` is: the name to save it
+/// under and its size in bytes. A marker reports its stream's name and size
+/// (see [`super::stream::original_name`]). An unsafe path, a missing file and
+/// anything that is not a regular file are `NotFound`.
+pub fn describe_file(root: &str, rel: &str) -> std::io::Result<(String, u64)> {
+    let not_found = || std::io::Error::from(std::io::ErrorKind::NotFound);
+    if !is_local(rel) {
+        return Err(not_found());
+    }
+    let path = std::path::Path::new(root).join(rel);
+    let meta = std::fs::metadata(&path)?;
+    if !meta.is_file() {
+        return Err(not_found());
+    }
+    Ok((
+        super::stream::original_name(&path),
+        super::stream::recorded_size(&path, &meta),
+    ))
 }
 
 /// `fmt.Errorf("...: %w", vodengine.ErrNotFound)`.

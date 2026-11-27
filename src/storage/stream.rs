@@ -101,6 +101,47 @@ pub fn recorded_size(path: &std::path::Path, meta: &std::fs::Metadata) -> u64 {
         .map_or(meta.len(), |marker| marker.size())
 }
 
+/// The name a file at `path` is saved under when downloaded: its base name,
+/// or for a marker the stream's real name. The importer names a marker
+/// `<name>.kownip-stream` in place of the video's extension, so the marker's
+/// stem keeps the library name and the extension comes from the stream's own
+/// file name (`Film (2021).kownip-stream` over `x.mkv` is `Film (2021).mkv`).
+/// A marker that cannot be read keeps its stem.
+pub fn original_name(path: &std::path::Path) -> String {
+    let base = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if !is_marker(&base) {
+        return base;
+    }
+    let stem = &base[..base.len() - MARKER_EXTENSION.len()];
+    let inner = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Marker>(&text).ok())
+        .map(|marker| match marker {
+            Marker::Torrent { name, .. } | Marker::Usenet { name, .. } => name,
+        })
+        .unwrap_or_default();
+    // The stream's path may use either separator.
+    let inner = inner.rsplit(['/', '\\']).next().unwrap_or_default();
+    if stem.is_empty() {
+        return inner.to_string();
+    }
+    let ext = match inner.rfind('.') {
+        Some(dot) if dot > 0 => &inner[dot..],
+        _ => "",
+    };
+    if ext.len() < 2
+        || stem
+            .to_ascii_lowercase()
+            .ends_with(&ext.to_ascii_lowercase())
+    {
+        return stem.to_string();
+    }
+    format!("{stem}{ext}")
+}
+
 /// A seekable byte source an engine hands out (always used pinned).
 pub trait Stream: AsyncRead + AsyncSeek + Send {}
 impl<T: AsyncRead + AsyncSeek + Send> Stream for T {}
@@ -511,6 +552,49 @@ mod tests {
         assert_eq!(m.size(), 10);
         assert!(is_marker("Film (2021)/Film (2021).KOWNIP-STREAM"));
         assert!(!is_marker("Film.mkv"));
+    }
+
+    #[test]
+    fn a_marker_downloads_under_its_stream_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |file: &str, name: &str| {
+            let marker = Marker::Usenet {
+                server: "s".into(),
+                layout: "l".into(),
+                size: 1,
+                name: name.into(),
+            };
+            let path = dir.path().join(file);
+            std::fs::write(&path, serde_json::to_string(&marker).unwrap()).unwrap();
+            path
+        };
+        for (file, inner, want) in [
+            (
+                "Film (2021).kownip-stream",
+                "Rel/film.2021.mkv",
+                "Film (2021).mkv",
+            ),
+            (
+                "Show - S01E01.KOWNIP-STREAM",
+                "a\\b.MP4",
+                "Show - S01E01.MP4",
+            ),
+            ("Film.mkv.kownip-stream", "x.mkv", "Film.mkv"),
+            ("Film.kownip-stream", "noext", "Film"),
+            (".kownip-stream", "dir/inner.mkv", "inner.mkv"),
+        ] {
+            assert_eq!(
+                original_name(&write(file, inner)),
+                want,
+                "{file} over {inner}"
+            );
+        }
+        let plain = dir.path().join("Plain.mkv");
+        std::fs::write(&plain, b"x").unwrap();
+        assert_eq!(original_name(&plain), "Plain.mkv");
+        let broken = dir.path().join("Broken.kownip-stream");
+        std::fs::write(&broken, b"not json").unwrap();
+        assert_eq!(original_name(&broken), "Broken");
     }
 
     #[test]
