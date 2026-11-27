@@ -78,6 +78,18 @@ impl UsenetReleases {
         tx.commit().await
     }
 
+    /// Records the import's article check (`full` or `sample`) for
+    /// `download_id`.
+    pub async fn set_verify(&self, download_id: &str, verify: &str) -> Result<(), db::Error> {
+        self.db
+            .query("UPDATE usenet_downloads SET verify = ? WHERE download_id = ?")
+            .bind(verify)
+            .bind(download_id)
+            .execute(&self.db)
+            .await
+            .map(|_| ())
+    }
+
     /// The release stored for `download_id`.
     pub async fn get(&self, download_id: &str) -> Result<Option<StoredRelease>, db::Error> {
         let Some(row) = self

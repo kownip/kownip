@@ -32,6 +32,8 @@ pub mod event {
     pub const FILE_MOVED: &str = "file_moved";
     /// An import added a file for an item that already had one.
     pub const UPGRADED: &str = "upgraded";
+    /// The Usenet health check found a file's articles gone (twice).
+    pub const HEALTH_CHECK_FAILED: &str = "health_check_failed";
 }
 
 /// One history row to write.
@@ -398,6 +400,37 @@ pub async fn file_deleted(db: &Db, file: &FileFacts) {
         event::FILE_DELETED,
         json!({ "path": file.rel_path, "file_id": file.id }),
     );
+    write(db, &[entry]).await;
+}
+
+/// `health_check_failed`: the Usenet health check found `missing` articles
+/// of `file` gone twice in a row, and did `action` (`research`, `remove` or
+/// `nothing`). `removed` tells whether the file was removed.
+pub async fn health_check_failed(
+    db: &Db,
+    file: &FileFacts,
+    release_title: Option<&str>,
+    grab_id: Option<&str>,
+    missing: i64,
+    action: &str,
+    removed: bool,
+) {
+    let mut entry = file_entry(
+        file,
+        event::HEALTH_CHECK_FAILED,
+        json!({
+            "reason": "Health check: articles are missing",
+            "missing": missing,
+            "action": action,
+            "removed": removed,
+            "path": file.rel_path,
+            "file_id": file.id,
+        }),
+    );
+    if let Some(title) = release_title {
+        entry.source_title = Some(title.to_string());
+    }
+    entry.grab_id = grab_id.map(str::to_string);
     write(db, &[entry]).await;
 }
 

@@ -302,6 +302,13 @@ impl Poller {
             .await
         {
             tracing::warn!(grab = %grab.id, error = %e, "downloads: cannot store the PAR2 set");
+            return;
+        }
+        // A `full` import counts as the first health check.
+        if let Some(verify) = engine.verify(id) {
+            if let Err(e) = store.set_verify(id, verify.key()).await {
+                tracing::warn!(grab = %grab.id, error = %e, "downloads: cannot store the import check");
+            }
         }
     }
 

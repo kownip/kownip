@@ -24,9 +24,10 @@
 //! layout skips the import). On-demand files survive anyway: their markers
 //! hold the layout.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -272,6 +273,86 @@ pub struct UsenetEngine {
     jobs: Mutex<BTreeMap<String, Job>>,
     /// The provider settings in use (same key; password, TLS and connections may change).
     applied: Mutex<Server>,
+}
+
+/// Usenet readers open for playback, plus downloads running. The health
+/// check does not start a file while it is above 0.
+static OPEN: AtomicUsize = AtomicUsize::new(0);
+
+/// Layout keys ([`crate::storage::stream::layout_key`]) of files a reader
+/// zero-filled an article for, since the health check last took them.
+static MISSES: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// Counts one open stream or running download while it lives.
+pub struct Activity(());
+
+impl Activity {
+    /// Counts one more.
+    pub fn start() -> Activity {
+        OPEN.fetch_add(1, Ordering::SeqCst);
+        Activity(())
+    }
+}
+
+impl Drop for Activity {
+    fn drop(&mut self) {
+        OPEN.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Whether a Usenet stream is open or a download runs.
+pub fn busy() -> bool {
+    OPEN.load(Ordering::SeqCst) > 0
+}
+
+/// Notes that a read zero-filled an article of the file with layout key
+/// `key`. A key already noted is a no-op, so a burst of misses costs one
+/// set lookup each.
+pub fn note_miss(key: &str) {
+    let mut misses = MISSES.lock().expect("misses");
+    let set = misses.get_or_insert_with(HashSet::new);
+    if !set.contains(key) {
+        set.insert(key.to_string());
+    }
+}
+
+/// Takes the layout keys noted by [`note_miss`].
+pub fn take_misses() -> Vec<String> {
+    MISSES
+        .lock()
+        .expect("misses")
+        .take()
+        .map(|s| s.into_iter().collect())
+        .unwrap_or_default()
+}
+
+/// A stream that counts as [`Activity`] while open.
+struct Counted {
+    inner: Pin<Box<dyn Stream>>,
+    _activity: Activity,
+}
+
+impl tokio::io::AsyncRead for Counted {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        self.inner.as_mut().poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncSeek for Counted {
+    fn start_seek(mut self: Pin<&mut Self>, position: std::io::SeekFrom) -> std::io::Result<()> {
+        self.inner.as_mut().start_seek(position)
+    }
+
+    fn poll_complete(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<u64>> {
+        self.inner.as_mut().poll_complete(cx)
+    }
 }
 
 static ENGINES: tokio::sync::Mutex<Option<HashMap<String, Arc<UsenetEngine>>>> =
@@ -691,6 +772,7 @@ impl UsenetEngine {
             }
             // The strict reader: a missing article fails the job instead of
             // writing filler into the file.
+            let _activity = Activity::start();
             let mut reader = self.vfs.open_meta(meta).map_err(err)?;
             let tmp = target.with_extension("kownip-partial");
             let mut out = tokio::fs::File::create(&tmp).await.map_err(err)?;
@@ -774,6 +856,11 @@ impl UsenetEngine {
         self.jobs.lock().expect("jobs").get(id)?.release.clone()
     }
 
+    /// The article check job `id` was imported with.
+    pub fn verify(&self, id: &str) -> Option<Verify> {
+        Some(self.jobs.lock().expect("jobs").get(id)?.verify)
+    }
+
     /// The NNTP client, for checks of stored layouts (see
     /// [`crate::download::usenet_check`]).
     pub fn client(&self) -> &Arc<Client> {
@@ -784,13 +871,28 @@ impl UsenetEngine {
     /// `blob` (from [`UsenetEngine::files`]): stream priority, [`READ_AHEAD`]
     /// in flight within the shared budget, prewarm and hedging. `name`
     /// picks the filler for a missing article (TS null packets for `.ts`).
+    ///
+    /// The reader counts as activity ([`busy`]) while open. A zero-filled
+    /// article notes the file for the health check ([`note_miss`]); only a
+    /// plain layout reports it (InfiniDysk keeps the reader of an archive
+    /// member private).
     pub fn open_blob(&self, blob: &str, name: &str) -> Result<Pin<Box<dyn Stream>>, Error> {
         let raw = base64::engine::general_purpose::STANDARD
             .decode(blob)
             .map_err(err)?;
         let meta = infinidysk_core::blob::decode_meta(&raw).map_err(err)?;
-        let reader = self.vfs.open_meta_stream(&meta, name).map_err(err)?;
-        Ok(Box::pin(reader))
+        let reader = match self.vfs.open_meta_stream(&meta, name).map_err(err)? {
+            infinidysk_vfs::Reader::Segments(r) => {
+                let key = crate::storage::stream::layout_key(blob);
+                let report: infinidysk_stream::Report = Arc::new(move |_, _| note_miss(&key));
+                infinidysk_vfs::Reader::Segments(r.with_report(report))
+            }
+            other => other,
+        };
+        Ok(Box::pin(Counted {
+            inner: Box::pin(reader),
+            _activity: Activity::start(),
+        }))
     }
 
     /// Forgets a job, and deletes its folder when `delete_files`.

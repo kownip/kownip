@@ -364,6 +364,7 @@ mod grabs {
             seed_minutes: None,
             connections: None,
             verify: None,
+            on_unhealthy: None,
             tags: Vec::new(),
         }
     }
@@ -911,6 +912,7 @@ mod imports {
             seed_minutes: None,
             connections: None,
             verify: None,
+            on_unhealthy: None,
             tags: Vec::new(),
         }
     }
@@ -1574,6 +1576,7 @@ mod request_flow {
                     seed_minutes: None,
                     connections: None,
                     verify: None,
+                    on_unhealthy: None,
                     tags: Vec::new(),
                 },
                 &Secret::new("k"),
@@ -2139,6 +2142,7 @@ mod request_flow {
                     seed_minutes: None,
                     connections: None,
                     verify: None,
+                    on_unhealthy: None,
                     tags: tags.iter().map(|t| t.to_string()).collect(),
                 },
                 &Secret::new("k"),

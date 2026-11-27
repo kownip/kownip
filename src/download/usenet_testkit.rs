@@ -203,3 +203,97 @@ async fn cut_after(client: TcpStream, server: TcpStream, after: usize, drops: Ar
     down.abort();
     let _ = sw.shutdown().await;
 }
+
+/// A TCP proxy in front of an NNTP server that counts STAT and BODY
+/// requests in flight (sent, reply not yet complete) and keeps the peak.
+/// Each reply waits `delay`, so requests pile up when nothing limits them.
+pub(crate) struct CountingProxy {
+    pub addr: SocketAddr,
+    pub peak: Arc<AtomicUsize>,
+}
+
+pub(crate) async fn counting_proxy(
+    upstream: SocketAddr,
+    delay: std::time::Duration,
+) -> CountingProxy {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let peak = Arc::new(AtomicUsize::new(0));
+    let open = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&peak);
+    tokio::spawn(async move {
+        while let Ok((client, _)) = listener.accept().await {
+            let Ok(server) = TcpStream::connect(upstream).await else {
+                continue;
+            };
+            let (peak, open) = (Arc::clone(&counter), Arc::clone(&open));
+            tokio::spawn(count_requests(client, server, peak, open, delay));
+        }
+    });
+    CountingProxy { addr, peak }
+}
+
+async fn count_requests(
+    client: TcpStream,
+    server: TcpStream,
+    peak: Arc<AtomicUsize>,
+    open: Arc<AtomicUsize>,
+    delay: std::time::Duration,
+) {
+    use tokio::io::AsyncBufReadExt as _;
+    let (mut cr, mut cw) = client.into_split();
+    let (sr, mut sw) = server.into_split();
+    let replies = Arc::clone(&open);
+    let down = tokio::spawn(async move {
+        let mut sr = tokio::io::BufReader::new(sr);
+        let mut in_body = false;
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match sr.read_until(b'\n', &mut line).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            let mut done = false;
+            if in_body {
+                if line == b".\r\n" {
+                    in_body = false;
+                    done = true;
+                }
+            } else if line.starts_with(b"222") {
+                tokio::time::sleep(delay).await;
+                in_body = true;
+            } else if line.starts_with(b"223") || line.starts_with(b"430") {
+                tokio::time::sleep(delay).await;
+                done = true;
+            }
+            if cw.write_all(&line).await.is_err() {
+                break;
+            }
+            if done {
+                replies.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+    });
+    let mut pending = Vec::new();
+    let mut buf = [0u8; 4096];
+    while let Ok(n) = cr.read(&mut buf).await {
+        if n == 0 {
+            break;
+        }
+        pending.extend_from_slice(&buf[..n]);
+        while let Some(end) = pending.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = pending.drain(..=end).collect();
+            let head = &line[..line.len().min(5)];
+            if head.eq_ignore_ascii_case(b"STAT ") || head.eq_ignore_ascii_case(b"BODY ") {
+                let now = open.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+            }
+            if sw.write_all(&line).await.is_err() {
+                return;
+            }
+        }
+    }
+    let _ = sw.shutdown().await;
+    let _ = down.await;
+}

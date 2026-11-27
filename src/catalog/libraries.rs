@@ -761,6 +761,35 @@ pub(crate) fn remove_file(root: &str, rel: &str) -> Removed {
     }
 }
 
+/// Deletes catalog file `id` (at `rel` below `root`), marks it removed and
+/// tells vod. When the delete fails the row is kept. The caller writes the
+/// history. Used by the admin file delete and the Usenet health check.
+pub(crate) async fn delete_catalog_file(
+    catalog: &Store,
+    invalidator: Option<&Arc<dyn Invalidator>>,
+    root: &str,
+    id: &str,
+    rel: &str,
+) -> Removed {
+    let (root, rel) = (root.to_string(), rel.to_string());
+    let removed = tokio::task::spawn_blocking(move || remove_file(&root, &rel))
+        .await
+        .unwrap_or_else(|e| Removed::Failed(e.to_string()));
+    if matches!(removed, Removed::Failed(_)) {
+        return removed;
+    }
+    if let Err(e) = catalog
+        .mark_file_removed(id, crate::timestamp::Timestamp::now())
+        .await
+    {
+        tracing::warn!(file = %id, error = %e, "libraries: cannot mark the deleted file removed");
+    }
+    if let Some(invalidator) = invalidator {
+        invalidator.invalidate(id).await;
+    }
+    removed
+}
+
 pub(crate) fn safe_root(root: &str) -> bool {
     let path = clean_path(Path::new(root));
     path.is_absolute() && path.parent().is_some()

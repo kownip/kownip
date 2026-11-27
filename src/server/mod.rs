@@ -621,6 +621,19 @@ impl Server {
             // The `title-move` job kind is registered in `app` (step 20).
             .with_moves(deps.scheduler.clone());
             if let Some(catalog) = deps.catalog.clone() {
+                // The `usenet-health` job kind is registered in `app`; this
+                // serves the check-now route over the same tables.
+                let research = Arc::new(crate::acquisition::titles::TitleSearch::from_db(
+                    deps.db.clone(),
+                ));
+                titles = titles.with_health(Arc::new(
+                    crate::acquisition::usenet_health::UsenetHealth::new(
+                        deps.db.clone(),
+                        Arc::clone(&catalog),
+                        deps.libraries_invalidator.clone(),
+                    )
+                    .with_research(research),
+                ));
                 titles = titles.with_catalog(catalog);
             }
             if let Some(requests) = deps.requests.clone() {

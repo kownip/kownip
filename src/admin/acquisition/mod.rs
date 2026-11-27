@@ -121,9 +121,11 @@ struct ClientBody<'a> {
 
 fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
     let mut settings = s.settings.clone();
-    // A Usenet client saved before `verify` existed works as `full`.
+    // A Usenet client saved before `verify` or `on_unhealthy` existed works
+    // as `full` and `research`.
     if settings.client_kind() == crate::download::ClientKind::BuiltinUsenet {
         settings.verify = Some(settings.verify.unwrap_or_default());
+        settings.on_unhealthy = Some(settings.on_unhealthy.unwrap_or_default());
     }
     ClientBody {
         id: &s.id,
@@ -628,11 +630,26 @@ impl Handler {
         let id = id_param(&request);
         let input: ClientInput = api::decode_json(request).await?;
         let (settings, secret) = input.check()?;
+        let before = self.store.get_client(&id).await.ok();
         let stored = self
             .store
             .update_client(&id, &settings, secret.as_ref(), Timestamp::now())
             .await
             .map_err(lookup_error("download client", &id, CLIENT_TAKEN))?;
+        // A new Usenet provider: suspect and inconclusive files start over.
+        let moved = before.is_some_and(|b| {
+            let (old, new) = (&b.settings, &stored.settings);
+            new.client_kind() == download::ClientKind::BuiltinUsenet
+                && (old.host != new.host || old.port != new.port || old.username != new.username)
+        });
+        if moved {
+            let db = self.store.db();
+            if let Err(e) =
+                crate::acquisition::usenet_health::provider_changed(&db, Timestamp::now().0).await
+            {
+                tracing::warn!(error = %e, "usenet health: cannot reset after a provider change");
+            }
+        }
         Ok(api::write_json(StatusCode::OK, &client_body(&stored)))
     }
 

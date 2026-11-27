@@ -20,8 +20,9 @@ use serde_json::{json, Value as Json};
 use super::store::{FileRow, Kind};
 use super::{id_param, not_found, present, store_error, Handler};
 use crate::acquisition::grab::state as grab_state;
+use crate::acquisition::usenet_health::{self, CheckError, Health};
 use crate::catalog::history::{self, event, Record};
-use crate::catalog::libraries::{remove_file, Removed};
+use crate::catalog::libraries::Removed;
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
 use crate::release::{score_of, FormatSet, Protocol, Quality, Release, LANGUAGES};
 use crate::timestamp::Timestamp;
@@ -61,6 +62,8 @@ struct FileBody<'a> {
     episodes: Vec<EpisodeBody<'a>>,
     custom_format_score: Option<i32>,
     custom_formats: Vec<String>,
+    /// Usenet stream files only; null for others and before seeding.
+    health: Option<Health>,
 }
 
 /// Scores file names under one quality profile.
@@ -92,7 +95,7 @@ impl Scorer {
     }
 }
 
-fn file_body<'a>(f: &'a FileRow, scorer: &Scorer) -> FileBody<'a> {
+fn file_body<'a>(f: &'a FileRow, scorer: &Scorer, health: Option<Health>) -> FileBody<'a> {
     let (score, formats) = scorer.score(&f.rel_path);
     FileBody {
         id: &f.id,
@@ -117,6 +120,7 @@ fn file_body<'a>(f: &'a FileRow, scorer: &Scorer) -> FileBody<'a> {
             .collect(),
         custom_format_score: score,
         custom_formats: formats,
+        health,
     }
 }
 
@@ -248,8 +252,40 @@ impl Handler {
             .await
             .map_err(Failure::internal)?;
         let scorer = self.scorer(&library_id, profile_id.as_deref()).await?;
-        let items: Vec<FileBody> = files.iter().map(|f| file_body(f, &scorer)).collect();
+        let ids: Vec<String> = files.iter().map(|f| f.id.clone()).collect();
+        let mut health = usenet_health::health_of(self.store.db(), &ids)
+            .await
+            .map_err(Failure::internal)?;
+        let items: Vec<FileBody> = files
+            .iter()
+            .map(|f| file_body(f, &scorer, health.remove(&f.id)))
+            .collect();
         Ok(json!({ "items": items }))
+    }
+
+    /// Checks a Usenet stream file now and answers its new health. Misses
+    /// follow the two-in-a-row rule: one gives `suspect`, not an action.
+    /// A removed file answers `health: null`.
+    pub(super) async fn health_check(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        let Some(health) = &self.health else {
+            return Err(not_found("file", &id));
+        };
+        match health.check_now(&id).await {
+            Ok(h) => Ok(api::write_json(
+                StatusCode::OK,
+                &json!({ "file_id": id, "health": h }),
+            )),
+            Err(CheckError::NotFound) => {
+                Err(api::not_found("file", &id, "no live Usenet stream file has this id").into())
+            }
+            Err(CheckError::Busy) => Err(api::Error::new(
+                ErrorCode::AlreadyRunning,
+                "a health check of this file is running",
+            )
+            .into()),
+            Err(CheckError::Db(e)) => Err(Failure::internal(e)),
+        }
     }
 
     pub(super) async fn list_files(
@@ -404,10 +440,14 @@ impl Handler {
         let mut failed = Vec::new();
         for f in files {
             let root = roots.get(&f.library_id).cloned().unwrap_or_default();
-            let rel = f.rel_path.clone();
-            let removed = tokio::task::spawn_blocking(move || remove_file(&root, &rel))
-                .await
-                .unwrap_or_else(|e| Removed::Failed(e.to_string()));
+            let removed = crate::catalog::libraries::delete_catalog_file(
+                catalog,
+                self.invalidator.as_ref(),
+                &root,
+                &f.id,
+                &f.rel_path,
+            )
+            .await;
             match &removed {
                 Removed::Failed(reason) => {
                     failed.push(DeleteFailure {
@@ -423,12 +463,6 @@ impl Handler {
                 .await
                 .ok()
                 .flatten();
-            if let Err(e) = catalog.mark_file_removed(&f.id, Timestamp::now()).await {
-                tracing::warn!(file = %f.id, error = %e, "titles: cannot mark the deleted file removed");
-            }
-            if let Some(invalidator) = &self.invalidator {
-                invalidator.invalidate(&f.id).await;
-            }
             if let Some(facts) = facts {
                 history::file_deleted(self.store.db(), &facts).await;
             }

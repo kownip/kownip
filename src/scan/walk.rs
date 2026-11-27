@@ -199,6 +199,9 @@ pub(crate) async fn walk(
         .touch_scan(&lib.id, now)
         .await
         .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
+    if let Some(hook) = scanner.after_scan.get() {
+        hook();
+    }
     let result = walker.state.result.clone();
     walker
         .rt

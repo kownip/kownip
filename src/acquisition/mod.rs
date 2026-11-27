@@ -28,6 +28,7 @@ pub mod search;
 pub mod streams;
 pub mod tags;
 pub mod titles;
+pub mod usenet_health;
 pub mod usenet_release;
 pub mod wanted;
 
@@ -35,6 +36,8 @@ pub mod wanted;
 mod health_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod usenet_health_tests;
 #[cfg(test)]
 mod usenet_verify_tests;
 #[cfg(test)]

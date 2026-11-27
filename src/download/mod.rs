@@ -223,6 +223,44 @@ impl Verify {
     }
 }
 
+/// What the built-in Usenet engine's health check does when a file has
+/// lost articles (two checks in a row).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnUnhealthy {
+    /// Blocklist the release, remove the file and search again when the
+    /// title is monitored.
+    #[default]
+    Research,
+    /// Blocklist the release and remove the file; no search.
+    Remove,
+    /// Keep the file; only write a history event.
+    Nothing,
+}
+
+impl OnUnhealthy {
+    /// Every value, in the order the API lists them.
+    pub const ALL: [OnUnhealthy; 3] = [
+        OnUnhealthy::Research,
+        OnUnhealthy::Remove,
+        OnUnhealthy::Nothing,
+    ];
+
+    /// The stored and API name.
+    pub fn key(self) -> &'static str {
+        match self {
+            OnUnhealthy::Research => "research",
+            OnUnhealthy::Remove => "remove",
+            OnUnhealthy::Nothing => "nothing",
+        }
+    }
+
+    /// The value with the name `key`.
+    pub fn from_key(key: &str) -> Option<OnUnhealthy> {
+        OnUnhealthy::ALL.into_iter().find(|v| v.key() == key)
+    }
+}
+
 /// The output path of an on-demand download: what follows names the item in
 /// its engine (`kownip-stream:torrent:<info hash>`). The importer writes
 /// stream markers for it instead of moving files.

@@ -83,6 +83,7 @@ async fn the_command_reports_on_an_nzb_with_the_configured_client() {
         seed_minutes: None,
         connections: Some(8),
         verify: None,
+        on_unhealthy: None,
         tags: Vec::new(),
     };
     Store::new(db.db().clone())
