@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
-import { ManageFilesDialog } from './ManageFilesDialog'
+import { HEALTH_LABEL, ManageFilesDialog } from './ManageFilesDialog'
 import { HistoryDialog } from './HistoryDialog'
 import { EditTitleDialog, settingsPatch } from './EditTitleDialog'
 import { DeleteTitleDialog } from './DeleteTitleDialog'
@@ -21,8 +21,11 @@ const MOVIE: TitleRef = { kind: 'movie', id: 'm1', title: 'Night Train' }
 const file = (id: string, rel_path: string, episode?: [number, number]) => ({
   id, library_id: 'l1', rel_path, size: 1_500_000_000, quality: { key: 'webdl-1080p', name: 'WEBDL-1080p' }, languages: ['English'],
   release_group: 'GRP', quality_source: 'name', episodes: episode ? [{ id: `e${id}`, season: episode[0], number: episode[1] }] : [],
-  custom_format_score: 10, custom_formats: [],
+  custom_format_score: 10, custom_formats: [], health: null as unknown,
 })
+const health = (state: string, extra: Record<string, unknown> = {}) =>
+  ({ state, last_check_at: new Date(Date.now() - 2 * 3_600_000).toISOString(), next_check_at: '2026-12-01T00:00:00Z', missing_count: 0, ...extra })
+const streamed = (h: unknown) => ({ ...file('f9', 'Night Train (2020)/Night Train.mkv'), health: h })
 const SERIES_SETTINGS = { id: 's1', library_id: 'l1', monitored: true, profile_id: null, tags: ['anime'], path: 'Ashfall', series_type: 'standard', monitor_new_seasons: 'all' }
 const MOVIE_SETTINGS = { id: 'm1', library_id: 'l2', monitored: true, profile_id: 'p1', tags: [], path: null, minimum_availability: 'released' }
 
@@ -135,6 +138,85 @@ test('manage files: a refused edit shows moss\'s message', async () => {
   fireEvent.change(screen.getByLabelText('Languages'), { target: { value: 'Klingon' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   expect(await screen.findByText('Unknown language: Klingon.')).toBeInTheDocument()
+})
+
+test('manage files: a Usenet stream file shows its health state in words; other files show none', async () => {
+  expect(Object.fromEntries(Object.entries(HEALTH_LABEL).map(([k, v]) => [k, v.text]))).toEqual({
+    unknown: 'Not checked yet', healthy: 'Healthy', suspect: 'Checking again soon', unhealthy: 'Broken',
+    inconclusive: 'Could not check', repairing: 'Repairing', repaired: 'Repaired',
+  })
+  for (const [state, { text }] of Object.entries(HEALTH_LABEL)) {
+    server({ 'GET /api/v1/admin/movies/m1/files': [200, { items: [streamed(health(state, state === 'unknown' ? { last_check_at: null } : {}))] }] })
+    mount(<ManageFilesDialog title={MOVIE} onClose={vi.fn()} />)
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    if (state === 'unknown') expect(screen.queryByText(/Checked/)).toBeNull()
+    else expect(screen.getByText('Checked 2 hours ago')).toBeInTheDocument()
+    cleanup()
+  }
+  server({ 'GET /api/v1/admin/movies/m1/files': [200, { items: [streamed(health('unhealthy', { missing_count: 3 }))] }] })
+  mount(<ManageFilesDialog title={MOVIE} onClose={vi.fn()} />)
+  expect(await screen.findByText('Checked 2 hours ago · 3 articles missing')).toBeInTheDocument()
+  cleanup()
+
+  server()
+  mount(<ManageFilesDialog title={SERIES} onClose={vi.fn()} />)
+  expect(await screen.findByText('Ashfall S01E01.mkv')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Check now/ })).toBeNull()
+})
+
+test('manage files: Check now runs the check, shows busy, then updates the row', async () => {
+  let answer: (r: Response) => void = () => {}
+  const moss = server({ 'GET /api/v1/admin/movies/m1/files': [200, { items: [streamed(health('suspect', { missing_count: 1 }))] }] })
+  const fetcher = vi.mocked(fetch)
+  const plain = fetcher.getMockImplementation()!
+  fetcher.mockImplementation(async (url, init) => {
+    if (init?.method === 'POST' && String(url).endsWith('/health-check')) {
+      moss.calls.push({ method: 'POST', path: String(url), query: '' })
+      return new Promise<Response>((resolve) => { answer = resolve })
+    }
+    return plain(url, init)
+  })
+  mount(<ManageFilesDialog title={MOVIE} onClose={vi.fn()} />)
+  expect(await screen.findByText('Checking again soon')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Check now Night Train.mkv' }))
+  const busy = await screen.findByRole('button', { name: 'Check now Night Train.mkv' })
+  await waitFor(() => expect(busy).toBeDisabled())
+  expect(busy).toHaveTextContent('Checking…')
+  expect(busy).toHaveAttribute('aria-busy', 'true')
+  expect(moss.writes()).toEqual([{ method: 'POST', path: '/api/v1/admin/files/f9/health-check', query: '' }])
+  answer(new Response(JSON.stringify({ file_id: 'f9', health: health('healthy', { last_check_at: new Date().toISOString() }) }), { status: 200 }))
+  expect(await screen.findByText('Healthy')).toBeInTheDocument()
+  expect(screen.getByText('Checked just now')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Check now Night Train.mkv' })).toBeEnabled()
+})
+
+test('manage files: Check now shows a running check (409), and refreshes the list when the check removed the file', async () => {
+  server({
+    'GET /api/v1/admin/movies/m1/files': [200, { items: [streamed(health('healthy'))] }],
+    'POST /api/v1/admin/files/f9/health-check': [409, { error: { code: 'already_running', message: 'a check is already running' } }],
+  })
+  mount(<ManageFilesDialog title={MOVIE} onClose={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Check now Night Train.mkv' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('A check is already running.')
+  expect(screen.getByText('Healthy')).toBeInTheDocument()
+  cleanup()
+
+  let removed = false
+  const moss = server({ 'POST /api/v1/admin/files/f9/health-check': [200, { file_id: 'f9', health: null }] })
+  const fetcher = vi.mocked(fetch)
+  const plain = fetcher.getMockImplementation()!
+  fetcher.mockImplementation(async (url, init) => {
+    if (String(url).endsWith('/movies/m1/files')) {
+      moss.calls.push({ method: 'GET', path: String(url), query: '' })
+      return new Response(JSON.stringify({ items: removed ? [] : [streamed(health('suspect'))] }), { status: 200 })
+    }
+    const res = await plain(url, init)
+    if (String(url).endsWith('/health-check')) removed = true
+    return res
+  })
+  mount(<ManageFilesDialog title={MOVIE} onClose={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Check now Night Train.mkv' }))
+  expect(await screen.findByText('This title has no files.')).toBeInTheDocument()
 })
 
 /* ---- History ---- */

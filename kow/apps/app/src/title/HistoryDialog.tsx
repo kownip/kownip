@@ -14,6 +14,8 @@ export const EVENT_NAMES: Record<HistoryEntry['event'], string> = {
   file_deleted: 'File deleted',
   file_renamed: 'File renamed',
   file_moved: 'File moved',
+  health_check_failed: 'Health check failed',
+  health_check_repaired: 'Repaired from PAR2',
 }
 
 /** moss marks failed only a grab or an import of a download (a row with a grab). */

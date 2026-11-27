@@ -6,6 +6,7 @@ import { ADMIN } from './Monitoring'
 export type TitleKind = 'movie' | 'series'
 export type TitleRef = { kind: TitleKind; id: string; title: string }
 export type TitleFile = components['schemas']['TitleFile']
+export type FileHealth = components['schemas']['FileHealth']
 export type HistoryEntry = components['schemas']['HistoryEntry']
 export type SeriesSettings = components['schemas']['SeriesSettings']
 export type MovieSettings = components['schemas']['MovieSettings']
@@ -35,6 +36,10 @@ export const loadProfiles = () => request<{ items: QualityProfile[] }>(`${ADMIN}
 
 export const updateFile = (fileId: string, body: { quality?: string; languages?: string[]; release_group?: string | null }) =>
   request<TitleFile>(`${ADMIN}/files/${id(fileId)}`, { method: 'PATCH', body })
+/** Runs a Usenet stream file's health check now. It can take minutes. `health` is null when the check's action removed
+    the file. 409 `already_running` when a check of the file runs. */
+export const checkFileHealth = (fileId: string) =>
+  request<{ file_id: string; health: FileHealth | null }>(`${ADMIN}/files/${id(fileId)}/health-check`, { method: 'POST' })
 export const deleteFiles = (ids: string[]) => request<DeleteFilesResult>(`${ADMIN}/files/delete`, { method: 'POST', body: { ids } })
 export const markFailed = (historyId: string) => request<void>(`${ADMIN}/history/${id(historyId)}/failed`, { method: 'POST' })
 /** The settings after the change, or the move job when a new path started one (202). */

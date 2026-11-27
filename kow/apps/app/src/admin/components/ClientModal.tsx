@@ -20,6 +20,10 @@ interface Refusal { field?: string; text: string }
 type Protocol = 'torrent' | 'usenet'
 /** The Usenet engine's article check: every article, or about 5 %. */
 type Verify = NonNullable<DownloadClientInput['verify']>
+/** The Usenet engine's action when a health check finds missing articles twice. */
+type OnUnhealthy = NonNullable<DownloadClientInput['on_unhealthy']>
+/** Whether a broken Usenet file is first rebuilt from the release's PAR2 files. */
+type Repair = NonNullable<DownloadClientInput['repair']>
 /** The engine choice: a client kind, or kownip's on-demand engine (the built-in kind of the protocol, `on_demand`). */
 type Engine = ClientKind | 'on_demand'
 
@@ -89,6 +93,7 @@ type SectionKey = 'connection' | 'downloads' | 'cleanup'
 const SECTION_OF: Record<string, SectionKey> = {
   host: 'connection', port: 'connection', url_base: 'connection', username: 'connection', secret: 'connection',
   watch_folder: 'connection', completed_folder: 'connection', connections: 'connection', verify: 'connection',
+  on_unhealthy: 'connection', repair: 'connection',
   category: 'downloads', priority: 'downloads', seed_ratio: 'downloads', seed_minutes: 'downloads',
 }
 
@@ -136,6 +141,9 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
   const [connections, setConnections] = useState(client?.connections != null ? String(client.connections) : '')
   // A client saved before the setting (null or missing) checks every article.
   const [verify, setVerify] = useState<Verify>(client?.verify ?? 'full')
+  // The same for the health check settings: null or missing is moss's default.
+  const [onUnhealthy, setOnUnhealthy] = useState<OnUnhealthy>(client?.on_unhealthy ?? 'research')
+  const [repair, setRepair] = useState<Repair>(client?.repair ?? 'on')
   const [refusal, setRefusal] = useState<Refusal>()
   const [result, setResult] = useState<DownloadClientTestResult>()
   const [deleting, setDeleting] = useState(false)
@@ -168,7 +176,7 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
     ...(kind === 'torrent' && minutes ? { seed_minutes: Number(minutes) } : {}),
     // Usenet only; left out, moss opens 8.
     ...(kind === 'usenet' && connections ? { connections: Number(connections) } : {}),
-    ...(kind === 'usenet' ? { verify } : {}),
+    ...(kind === 'usenet' ? { verify, on_unhealthy: onUnhealthy, repair } : {}),
   })
   const edit = () => { setRefusal(undefined); setResult(undefined) }
 
@@ -419,6 +427,23 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
             <select value={verify} onChange={(e) => { setVerify(e.target.value as Verify); edit() }}>
               <option value="full">Every article</option>
               <option value="sample">A sample (5 %)</option>
+            </select>
+          </Field>
+        )}
+        {kind === 'usenet' && (
+          <Field label="When a file is broken" wide hint="Health checks look for missing articles after a file is added. This happens when a missing article is found twice." error={errorOf('on_unhealthy')}>
+            <select value={onUnhealthy} onChange={(e) => { setOnUnhealthy(e.target.value as OnUnhealthy); edit() }}>
+              <option value="research">Search for another release</option>
+              <option value="remove">Remove the file</option>
+              <option value="nothing">Do nothing</option>
+            </select>
+          </Field>
+        )}
+        {kind === 'usenet' && (
+          <Field label="PAR2 repair" wide hint="Rebuild missing articles from the release's PAR2 files. This reads the whole release once." error={errorOf('repair')}>
+            <select value={repair} onChange={(e) => { setRepair(e.target.value as Repair); edit() }}>
+              <option value="on">On</option>
+              <option value="off">Off</option>
             </select>
           </Field>
         )}
