@@ -34,6 +34,8 @@ pub mod event {
     pub const UPGRADED: &str = "upgraded";
     /// The Usenet health check found a file's articles gone (twice).
     pub const HEALTH_CHECK_FAILED: &str = "health_check_failed";
+    /// The Usenet health check rebuilt a file's gone articles from PAR2.
+    pub const HEALTH_CHECK_REPAIRED: &str = "health_check_repaired";
 }
 
 /// One history row to write.
@@ -423,6 +425,32 @@ pub async fn health_check_failed(
             "missing": missing,
             "action": action,
             "removed": removed,
+            "path": file.rel_path,
+            "file_id": file.id,
+        }),
+    );
+    if let Some(title) = release_title {
+        entry.source_title = Some(title.to_string());
+    }
+    entry.grab_id = grab_id.map(str::to_string);
+    write(db, &[entry]).await;
+}
+
+/// `health_check_repaired`: the PAR2 repair rebuilt `segments` gone
+/// articles of `file`.
+pub async fn health_check_repaired(
+    db: &Db,
+    file: &FileFacts,
+    release_title: Option<&str>,
+    grab_id: Option<&str>,
+    segments: i64,
+) {
+    let mut entry = file_entry(
+        file,
+        event::HEALTH_CHECK_REPAIRED,
+        json!({
+            "reason": format!("Repaired from PAR2, {segments} segments"),
+            "segments": segments,
             "path": file.rel_path,
             "file_id": file.id,
         }),

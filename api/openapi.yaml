@@ -2981,8 +2981,10 @@ paths:
         segment, BODY of the first and 2 random ones) and answers its new
         health. The two-miss rule holds: a first miss gives `suspect`; only
         a second miss in a row gives `unhealthy` and runs the client's
-        `on_unhealthy` action. When that action removed the file, `health`
-        is null. A connection, login or time-out error gives
+        `on_unhealthy` action. When the release kept PAR2 volumes and the
+        client's `repair` is `on`, a second miss gives `repairing` instead
+        and the repair runs in the background. When the action removed the
+        file, `health` is null. A connection, login or time-out error gives
         `inconclusive`. A file that is not a live Usenet stream file is
         404; a check of the file already running is 409 `already_running`.
       tags: [admin]
@@ -3099,10 +3101,11 @@ paths:
         (reason, and `manual: true` when an administrator marked it or
         removed it with the blocklist), `file_deleted` (path, file_id),
         `file_renamed` (old_path, new_path, file_id), `file_moved`
-        (old_path, new_path, old_library_id, new_library_id, file_id) and
+        (old_path, new_path, old_library_id, new_library_id, file_id),
         `health_check_failed` (a Usenet stream file missed articles at two
         checks in a row; reason, missing, action, removed, path,
-        file_id). A grab writes one row
+        file_id) and `health_check_repaired` (its gone articles were
+        rebuilt from PAR2; reason, segments, path, file_id). A grab writes one row
         per listed episode in the library, or one row with no episode for a
         whole season; a grab whose title is not in its library writes none.
       tags: [admin]
@@ -3157,10 +3160,11 @@ paths:
         (reason, and `manual: true` when an administrator marked it or
         removed it with the blocklist), `file_deleted` (path, file_id),
         `file_renamed` (old_path, new_path, file_id), `file_moved`
-        (old_path, new_path, old_library_id, new_library_id, file_id) and
+        (old_path, new_path, old_library_id, new_library_id, file_id),
         `health_check_failed` (a Usenet stream file missed articles at two
         checks in a row; reason, missing, action, removed, path,
-        file_id). A grab writes one row
+        file_id) and `health_check_repaired` (its gone articles were
+        rebuilt from PAR2; reason, segments, path, file_id). A grab writes one row
         per listed episode in the library, or one row with no episode for a
         whole season; a grab whose title is not in its library writes none.
       tags: [admin]
@@ -9472,14 +9476,17 @@ components:
         schedule: after a healthy check the next is `posted + 2 × (now −
         posted)`, 1 to 90 days away, ±10 %. `suspect`: one check missed
         articles, checked again in 15 minutes. `unhealthy`: two in a row
-        did. `inconclusive`: the provider could not be reached, tried again
+        did. `repairing`: two in a row did and a PAR2 repair is queued or
+        running (the action waits for it). `repaired`: every article is
+        there, some rebuilt from PAR2; scheduled like `healthy`.
+        `inconclusive`: the provider could not be reached, tried again
         in 30 minutes. A playback read that met a missing article makes the
         file due now.
       required: [state, last_check_at, next_check_at, missing_count]
       properties:
         state:
           type: string
-          enum: [unknown, healthy, suspect, unhealthy, inconclusive]
+          enum: [unknown, healthy, suspect, unhealthy, inconclusive, repairing, repaired]
         last_check_at: { type: string, format: date-time, nullable: true }
         next_check_at: { type: string, format: date-time }
         missing_count:
@@ -9492,7 +9499,7 @@ components:
         id: { type: string }
         event:
           type: string
-          enum: [grabbed, imported, upgraded, download_failed, file_deleted, file_renamed, file_moved, health_check_failed]
+          enum: [grabbed, imported, upgraded, download_failed, file_deleted, file_renamed, file_moved, health_check_failed, health_check_repaired]
         episode:
           type: object
           nullable: true
@@ -12541,6 +12548,17 @@ components:
             only writes the `health_check_failed` history event (every
             action writes it once). Any other kind refuses it
             (`invalid_download_client`, field `on_unhealthy`).
+        repair:
+          type: string
+          enum: ["on", "off"]
+          default: "on"
+          description: |
+            `usenet` only: whether a stream file that misses articles at two
+            health checks in a row is first repaired from the release's PAR2
+            volumes. `on` runs the repair in the background (one at a time)
+            and the `on_unhealthy` action only when it fails; `off` runs the
+            action at once. Any other kind refuses it
+            (`invalid_download_client`, field `repair`).
         tags:
           allOf:
             - $ref: "#/components/schemas/TagList"
@@ -12551,8 +12569,8 @@ components:
       type: object
       required: [id, name, kind, protocol, host, port, use_tls, url_base, username, secret_set,
                  category, priority, enabled, remove_completed, remove_failed, watch_folder,
-                 completed_folder, on_demand, connections, verify, on_unhealthy, tags, created_at,
-                 updated_at]
+                 completed_folder, on_demand, connections, verify, on_unhealthy, repair, tags,
+                 created_at, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
@@ -12587,6 +12605,11 @@ components:
           enum: [research, remove, nothing]
           nullable: true
           description: "`usenet`: the action after two failed health checks. A client saved before the setting shows `research`. Null for other kinds."
+        repair:
+          type: string
+          enum: ["on", "off"]
+          nullable: true
+          description: "`usenet`: whether a failed health check repairs from PAR2 first. A client saved before the setting shows `on`. Null for other kinds."
         tags: { $ref: "#/components/schemas/TagList" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

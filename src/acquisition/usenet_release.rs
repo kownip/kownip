@@ -1,11 +1,12 @@
-//! The stored PAR2 set and posted date of built-in Usenet downloads
-//! (`usenet_downloads`, `usenet_par2_volumes`).
+//! The stored PAR2 set, data files and posted date of built-in Usenet
+//! downloads (`usenet_downloads`, `usenet_par2_volumes`,
+//! `usenet_data_files`).
 //!
 //! The key is the engine job id: the grab's client item id, and the `job`
 //! of a stream marker. To find the set of a catalog file, read its marker
 //! and call [`UsenetReleases::get`] with the marker's `job`.
 
-use crate::download::engine_usenet::{Par2Segment, Par2Volume, UsenetRelease};
+use crate::download::engine_usenet::{DataFile, Par2Segment, Par2Volume, UsenetRelease};
 use crate::platform::db::{self, Db};
 use crate::timestamp::Timestamp;
 
@@ -75,6 +76,19 @@ impl UsenetReleases {
                 .bind(segments);
             tx.execute(insert).await?;
         }
+        for (i, file) in release.files.iter().enumerate() {
+            let segments = serde_json::to_string(&file.segments).expect("segments are JSON");
+            let insert = tx
+                .query(
+                    "INSERT INTO usenet_data_files (download_id, file_index, name, segments) \
+                     VALUES (?, ?, ?, ?)",
+                )
+                .bind(download_id)
+                .bind(i as i64)
+                .bind(file.name.as_str())
+                .bind(segments);
+            tx.execute(insert).await?;
+        }
         tx.commit().await
     }
 
@@ -125,6 +139,24 @@ impl UsenetReleases {
                 })?,
             });
         }
+        let rows = self
+            .db
+            .query(
+                "SELECT name, segments FROM usenet_data_files WHERE download_id = ? \
+                 ORDER BY file_index",
+            )
+            .bind(download_id)
+            .fetch_all(&self.db)
+            .await?;
+        let mut files = Vec::with_capacity(rows.len());
+        for f in &rows {
+            let segments: String = f.get("segments")?;
+            files.push(DataFile {
+                name: f.get("name")?,
+                segments: serde_json::from_str::<Vec<Par2Segment>>(&segments)
+                    .map_err(|e| db::Error::Message(format!("usenet_data_files.segments: {e}")))?,
+            });
+        }
         Ok(Some(StoredRelease {
             download_id: row.get("download_id")?,
             grab_id: row.get("grab_id")?,
@@ -132,6 +164,7 @@ impl UsenetReleases {
             release: UsenetRelease {
                 posted_at: row.get("posted_at")?,
                 par2,
+                files,
             },
             created_at: Timestamp(row.get("created_at")?),
         }))

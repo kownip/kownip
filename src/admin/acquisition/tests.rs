@@ -1730,6 +1730,91 @@ async fn usenet_client_on_unhealthy() {
 }
 
 #[tokio::test]
+async fn usenet_client_repair() {
+    let (app, db) = app().await;
+    let post = |body: Value| {
+        let app = app.clone();
+        async move {
+            call(
+                &app,
+                Method::POST,
+                "/api/v1/admin/download-clients",
+                Some(body),
+                ADMIN,
+            )
+            .await
+        }
+    };
+    let usenet = |name: &str| {
+        json!({"name": name, "kind": "usenet", "host": "news.example", "port": 563,
+               "use_tls": true, "username": "u", "secret": "p"})
+    };
+
+    // Left out: on.
+    let (status, created) = post(usenet("U1")).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["repair"], "on");
+    let id = created["id"].as_str().unwrap().to_string();
+    let uri = format!("/api/v1/admin/download-clients/{id}");
+    for v in ["off", "on"] {
+        let mut body = usenet("U1");
+        body["repair"] = json!(v);
+        let (status, changed) = call(&app, Method::PUT, &uri, Some(body), ADMIN).await;
+        assert_eq!(status, StatusCode::OK, "{changed}");
+        assert_eq!(changed["repair"], v);
+    }
+
+    // A client saved before the setting shows on.
+    let row = db
+        .db()
+        .query("SELECT body FROM download_clients WHERE id = ?")
+        .bind(id.as_str())
+        .fetch_one(db.db())
+        .await
+        .unwrap();
+    let mut stored: Value = serde_json::from_str(&row.get::<String>("body").unwrap()).unwrap();
+    stored.as_object_mut().unwrap().remove("repair");
+    db.db()
+        .query("UPDATE download_clients SET body = ? WHERE id = ?")
+        .bind(stored.to_string())
+        .bind(id.as_str())
+        .execute(db.db())
+        .await
+        .unwrap();
+    let (status, old) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{old}");
+    assert_eq!(old["repair"], "on");
+
+    // Unknown values.
+    for v in [json!("yes"), json!(""), json!("On")] {
+        let mut body = usenet("U2");
+        body["repair"] = v.clone();
+        let (status, answer) = post(body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{v}: {answer}");
+        assert_eq!(
+            answer["error"]["details"]["field"], "repair",
+            "{v}: {answer}"
+        );
+    }
+    let mut body = usenet("U2");
+    body["repair"] = json!("yes");
+    let (_, answer) = post(body).await;
+    assert_eq!(code(&answer), "invalid_download_client", "{answer}");
+    assert_eq!(answer["error"]["details"]["allowed"], json!(["on", "off"]));
+
+    // Other kinds refuse it, and show null.
+    let sab = json!({"name": "S", "kind": "sabnzbd", "host": "sab.lan", "secret": "k"});
+    let mut body = sab.clone();
+    body["repair"] = json!("off");
+    let (status, answer) = post(body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["error"]["details"]["field"], "repair");
+    let (status, created) = post(sab).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["repair"], Value::Null);
+}
+
+#[tokio::test]
 async fn a_usenet_provider_change_resets_suspect_and_inconclusive_files() {
     let (app, db) = app().await;
     let usenet = |host: &str| {

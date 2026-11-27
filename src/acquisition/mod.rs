@@ -30,6 +30,7 @@ pub mod tags;
 pub mod titles;
 pub mod usenet_health;
 pub mod usenet_release;
+pub mod usenet_repair;
 pub mod wanted;
 
 #[cfg(test)]

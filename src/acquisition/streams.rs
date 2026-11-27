@@ -112,6 +112,7 @@ impl Opener for EngineOpener {
                         server,
                         layout,
                         name,
+                        job,
                         ..
                     } => {
                         let engine = match engine_usenet::running(&server).await {
@@ -142,7 +143,9 @@ impl Opener for EngineOpener {
                                 .map_err(|e| e.to_string())?
                             }
                         };
-                        engine.open_blob(&layout, &name).map_err(|e| e.to_string())
+                        engine
+                            .open_marker(&layout, &name, job.as_deref())
+                            .map_err(|e| e.to_string())
                     }
                 }
             }
