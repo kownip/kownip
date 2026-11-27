@@ -3529,3 +3529,111 @@ async fn failed_probe_is_remembered_for_playback() {
     assert_eq!(f.engine.probes() - before, 2, "the task did not probe");
     f.stop().await;
 }
+
+/// A torrent marker for a 58.9 GB stream, as JSON.
+fn big_marker() -> (String, u64) {
+    let size: u64 = 58_900_000_000;
+    let marker = crate::storage::stream::Marker::Torrent {
+        hash: "abc".into(),
+        file: 0,
+        size,
+        name: "Night (1968).mkv".into(),
+    };
+    (serde_json::to_string(&marker).expect("marker"), size)
+}
+
+/// GET `uri` on the admin titles routes over `f`'s database, as an admin.
+async fn admin_get(f: &Fixture, uri: &str) -> serde_json::Value {
+    use http_body_util::BodyExt as _;
+    use tower::ServiceExt as _;
+    let mut mux = crate::platform::api::Mux::new();
+    crate::admin::titles::Handler::new(crate::admin::titles::store::Store::new(f.db.db().clone()))
+        .with_catalog(Arc::clone(&f.store))
+        .routes(&mut mux);
+    let mut request = http::Request::builder()
+        .uri(uri)
+        .body(axum::body::Body::empty())
+        .expect("request");
+    crate::platform::identity::with_user(
+        request.extensions_mut(),
+        crate::platform::identity::User {
+            id: "u1".into(),
+            username: "u".into(),
+            display_name: "U".into(),
+            is_admin: true,
+        },
+    );
+    let response = mux.router().oneshot(request).await.expect("response");
+    assert_eq!(response.status(), http::StatusCode::OK);
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    serde_json::from_slice(&bytes).expect("json")
+}
+
+/// A marker is recorded with its stream size, not its size on disk; the
+/// admin title files route reports that size; and the next scan does not
+/// see the marker as changed.
+#[tokio::test]
+async fn a_marker_records_its_stream_size() {
+    let f = Fixture::movies().await;
+    let rel = "Night (1968).kownip-stream";
+    let (json, size) = big_marker();
+    f.write(rel, &json);
+    f.scan().await;
+    let file = f.file(rel).await;
+    assert_eq!(file.size, size as i64);
+    assert!(!file.probed_at.is_zero());
+
+    let body = admin_get(&f, &format!("/api/v1/admin/movies/{}/files", file.owner_id)).await;
+    assert_eq!(body["items"][0]["size"], size, "{body}");
+
+    let probes = f.engine.probes();
+    let invalidated_before = f.engine.invalidations();
+    let (result, _) = f.scan().await;
+    expect(
+        "unchanged",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 1,
+            unchanged: 1,
+            ..Result::default()
+        },
+    );
+    assert_eq!(f.engine.probes(), probes, "the marker was re-probed");
+    assert!(f.engine.invalidated_since(invalidated_before).is_empty());
+    let again = f.file(rel).await;
+    assert_eq!(again.size, size as i64);
+    assert_eq!(again.version, file.version);
+    f.stop().await;
+}
+
+/// A marker row recorded with its size on disk (before markers recorded
+/// their stream size) gets the stream size on the next scan, without a
+/// re-probe.
+#[tokio::test]
+async fn a_scan_fixes_a_marker_row_with_its_disk_size() {
+    let f = Fixture::movies().await;
+    let rel = "Night (1968).kownip-stream";
+    let (json, size) = big_marker();
+    f.write(rel, &json);
+    f.scan().await;
+    let file = f.file(rel).await;
+    f.store
+        .set_file_size(&file.id, json.len() as i64)
+        .await
+        .expect("set size");
+
+    let probes = f.engine.probes();
+    let (result, _) = f.scan().await;
+    assert_eq!(result.unchanged, 1, "{result:?}");
+    assert_eq!(f.engine.probes(), probes, "the marker was re-probed");
+    let fixed = f.file(rel).await;
+    assert_eq!(fixed.size, size as i64);
+    assert_eq!(fixed.probed_at, file.probed_at);
+    f.stop().await;
+}

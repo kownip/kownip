@@ -80,6 +80,23 @@ pub fn is_marker(rel_path: &str) -> bool {
     rel_path.to_ascii_lowercase().ends_with(MARKER_EXTENSION)
 }
 
+/// The size the catalog records for the file at `path` with metadata `meta`:
+/// a marker's stream size, else the size on disk. A marker that cannot be
+/// read falls back to its size on disk.
+///
+/// The scan's change detection does not use this: it compares the on-disk
+/// `version` (which holds the on-disk size), so a marker whose recorded size
+/// is the stream size is not seen as changed.
+pub fn recorded_size(path: &std::path::Path, meta: &std::fs::Metadata) -> u64 {
+    if !is_marker(&path.to_string_lossy()) {
+        return meta.len();
+    }
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Marker>(&text).ok())
+        .map_or(meta.len(), |marker| marker.size())
+}
+
 /// A seekable byte source an engine hands out (always used pinned).
 pub trait Stream: AsyncRead + AsyncSeek + Send {}
 impl<T: AsyncRead + AsyncSeek + Send> Stream for T {}
