@@ -1467,6 +1467,11 @@ impl Store {
         self.update_file(id, "removed_at = NULL", Vec::new()).await
     }
 
+    /// Sets file `id`'s recorded size.
+    pub async fn set_file_size(&self, id: &str, size: i64) -> Result<()> {
+        self.update_file(id, "size = ?", vec![size.into()]).await
+    }
+
     async fn update_file(&self, id: &str, set: &str, args: Vec<db::Value>) -> Result<()> {
         let query = format!("UPDATE video_files SET {set} WHERE id = ?");
         let mut tx = self.db.begin().await?;

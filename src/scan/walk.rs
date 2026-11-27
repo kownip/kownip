@@ -401,6 +401,18 @@ impl Walker<'_> {
         let mut probes: Vec<NewTask> = Vec::new();
         for disk in stats {
             self.state.result.found += 1;
+            if let Some(ex) = existing.get(&disk.rel) {
+                if ex.version == disk.version && ex.size != disk.size {
+                    // Same bytes, stale size (a marker row recorded before
+                    // markers recorded their stream size): fix the size
+                    // only, without a re-probe.
+                    self.scanner
+                        .store
+                        .set_file_size(&ex.id, disk.size)
+                        .await
+                        .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
+                }
+            }
             match existing.get(&disk.rel) {
                 None => {
                     let Some(owner) = self.resolve(&disk.rel).await? else {
@@ -614,7 +626,9 @@ async fn stat_files(root: &str, rels: &[String]) -> HashMap<String, StatResult> 
             let result = match std::fs::metadata(&path) {
                 Ok(meta) if meta.is_file() => Ok(OnDisk {
                     rel: rel.clone(),
-                    size: meta.len() as i64,
+                    // A marker records its stream size (see
+                    // `stream::recorded_size`); `version` stays on-disk.
+                    size: crate::storage::stream::recorded_size(&path, &meta) as i64,
                     mtime: Timestamp(mtime_ms(&meta)),
                     version: version_of(&meta),
                 }),
