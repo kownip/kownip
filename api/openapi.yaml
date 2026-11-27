@@ -12380,7 +12380,7 @@ components:
         it streams files into the library instead of downloading them.
         `usenet` is moss's own Usenet engine: `host`, `port`, `use_tls`,
         `username` and `secret` are the Usenet provider's; `on_demand` works
-        as for `torrent`. `connections` is for `usenet` only.
+        as for `torrent`. `connections` and `verify` are for `usenet` only.
         Every other kind needs `host`.
       required: [name, kind]
       additionalProperties: false
@@ -12440,6 +12440,16 @@ components:
             `usenet` only: connections the engine opens to the provider. Left
             out, 8. Match your provider's plan. A change applies to the running
             engine. Any other kind refuses it.
+        verify:
+          type: string
+          enum: [full, sample]
+          default: full
+          description: |
+            `usenet` only: how many articles a grab checks before it is
+            imported. `full` checks every segment of every playable file
+            (within `connections`); `sample` checks about 5%. A grab with an
+            article gone fails and its release is blocklisted. Any other
+            kind refuses it (`invalid_download_client`, field `verify`).
         tags:
           allOf:
             - $ref: "#/components/schemas/TagList"
@@ -12450,7 +12460,7 @@ components:
       type: object
       required: [id, name, kind, protocol, host, port, use_tls, url_base, username, secret_set,
                  category, priority, enabled, remove_completed, remove_failed, watch_folder,
-                 completed_folder, on_demand, connections, tags, created_at, updated_at]
+                 completed_folder, on_demand, connections, verify, tags, created_at, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
@@ -12475,6 +12485,11 @@ components:
         seed_ratio: { type: number, nullable: true }
         seed_minutes: { type: integer, nullable: true }
         connections: { type: integer, nullable: true, description: "`usenet`: connections to the provider. Null for other kinds." }
+        verify:
+          type: string
+          enum: [full, sample]
+          nullable: true
+          description: "`usenet`: the article check at grab. A client saved before the setting shows `full`. Null for other kinds."
         tags: { $ref: "#/components/schemas/TagList" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

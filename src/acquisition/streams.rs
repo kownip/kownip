@@ -39,6 +39,7 @@ impl StreamFiles for EngineStreams {
                         layout,
                         size,
                         name: path,
+                        job: Some(id.to_string()),
                     },
                 })
                 .collect());

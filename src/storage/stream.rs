@@ -49,6 +49,10 @@ pub enum Marker {
         size: u64,
         /// The file's path in the post.
         name: String,
+        /// The engine job (download id) the file came from. The PAR2 set
+        /// and posted date are stored under it (`usenet_downloads`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        job: Option<String>,
     },
 }
 
@@ -559,6 +563,7 @@ mod tests {
                 layout: "l".into(),
                 size: 1,
                 name: name.into(),
+                job: None,
             };
             let path = dir.path().join(file);
             std::fs::write(&path, serde_json::to_string(&marker).unwrap()).unwrap();

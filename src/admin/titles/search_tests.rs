@@ -192,6 +192,7 @@ async fn env() -> Env {
             seed_ratio: None,
             seed_minutes: None,
             connections: None,
+            verify: None,
             tags: Vec::new(),
         },
         &Secret::new("k"),

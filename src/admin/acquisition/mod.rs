@@ -112,7 +112,7 @@ fn indexer_body(s: &StoredIndexer, status: StatusBody) -> IndexerBody<'_> {
 struct ClientBody<'a> {
     id: &'a str,
     #[serde(flatten)]
-    settings: &'a ClientSettings,
+    settings: ClientSettings,
     protocol: &'static str,
     secret_set: bool,
     created_at: Timestamp,
@@ -120,9 +120,14 @@ struct ClientBody<'a> {
 }
 
 fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
+    let mut settings = s.settings.clone();
+    // A Usenet client saved before `verify` existed works as `full`.
+    if settings.client_kind() == crate::download::ClientKind::BuiltinUsenet {
+        settings.verify = Some(settings.verify.unwrap_or_default());
+    }
     ClientBody {
         id: &s.id,
-        settings: &s.settings,
+        settings,
         protocol: protocol_key(s.settings.client_kind().protocol()),
         secret_set: s.secret.is_set(),
         created_at: s.created_at,

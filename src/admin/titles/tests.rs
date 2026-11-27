@@ -644,6 +644,7 @@ async fn the_tags_route_counts_every_use() {
         seed_ratio: None,
         seed_minutes: None,
         connections: None,
+        verify: None,
         tags: vec!["4k".into()],
     };
     acq.create_client("c1", &client, &Secret::new("k"), Timestamp::now())
