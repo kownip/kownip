@@ -6,9 +6,10 @@ use crate::storage::stream::{Marker, Opener, Stream};
 use crate::vodengine::Error;
 use std::pin::Pin;
 
-struct CursorOpener {
-    data: Vec<u8>,
-    runtime: tokio::runtime::Handle,
+/// Serves a marker for file 3 of a torrent from `data` in memory.
+pub(crate) struct CursorOpener {
+    pub(crate) data: Vec<u8>,
+    pub(crate) runtime: tokio::runtime::Handle,
 }
 
 impl Opener for CursorOpener {
@@ -108,9 +109,10 @@ impl tokio::io::AsyncSeek for SlowStream {
     }
 }
 
-struct SlowOpener {
-    read: Arc<std::sync::atomic::AtomicUsize>,
-    runtime: tokio::runtime::Handle,
+/// Opens a [`SlowStream`] for any marker; `read` counts the bytes delivered.
+pub(crate) struct SlowOpener {
+    pub(crate) read: Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) runtime: tokio::runtime::Handle,
 }
 
 impl Opener for SlowOpener {

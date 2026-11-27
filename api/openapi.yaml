@@ -6488,6 +6488,43 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/files/{id}/download:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: startFileDownload
+      summary: Get a link to save a file as it is
+      description: |
+        Returns a signed link to the original file of a movie or episode, to
+        save it to the device. `id` is a video file id (`file_id` of a
+        playback response, or a title's file list). The link has the same
+        lifetime as a playback link; use it as it is.
+
+        GET on the link answers the file's bytes, unchanged, with
+        `Content-Disposition: attachment` naming `file_name`, `Accept-Ranges:
+        bytes` and `Content-Length`. One `Range` is honoured (206, or 416
+        past the end); several ranges get the whole file. An on-demand file
+        is read from its download source as the client reads, and `size` is
+        the stream's size.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The link and what it saves.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FileDownload" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: |
+            Unknown or removed file, a file no longer on disk, or a file in a
+            library the user may not see (`not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/items/{id}/progress:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -8618,7 +8655,9 @@ paths:
       description: |
         Not a JSON endpoint. Registered as the prefix `/video/` and handled by
         the vod engine. The `token` is the signed link segment from the
-        playback response, and `path` is the manifest or segment path.
+        playback response, and `path` is the manifest or segment path. The
+        link `startFileDownload` returns lives here too and serves the
+        original file (see that operation).
         Clients must use the URL returned by `startPlayback` as it is; the
         exact paths under `path` belong to vod, not to this contract. The
         token is the only credential, so the operation sets no security
@@ -8637,12 +8676,21 @@ paths:
           schema: { type: string }
       responses:
         "200":
-          description: A manifest, segment or subtitle file. The type varies.
+          description: A manifest, segment or subtitle file, or an original file. The type varies.
+          content:
+            "*/*":
+              schema: { type: string, format: binary }
+        "206":
+          description: Part of an original file, for a `Range` request.
           content:
             "*/*":
               schema: { type: string, format: binary }
         "401":
           description: Missing, invalid or expired token.
+        "403":
+          description: The token is valid for another file.
+        "416":
+          description: The `Range` starts past the end of the original file.
         "404":
           description: Not found.
 components:
@@ -11611,6 +11659,23 @@ components:
           type: string
           enum: ["", off, forced, "on"]
           description: Empty means off.
+    FileDownload:
+      type: object
+      required: [url, file_name, size]
+      properties:
+        url:
+          type: string
+          description: |
+            The signed link, relative to the server (`/video/...`). It expires
+            with the playback link lifetime.
+        file_name:
+          type: string
+          description: The name the file is saved under.
+        size:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The file's size in bytes.
     PlaybackRequest:
       type: object
       additionalProperties: false
