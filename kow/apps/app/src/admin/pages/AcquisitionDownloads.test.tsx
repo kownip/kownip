@@ -11,7 +11,7 @@ const T = '2026-01-01T00:00:00Z'
 const clientBase = {
   id: 'c1', name: 'SAB', kind: 'sabnzbd', protocol: 'usenet', host: 'sab.lan', port: 8080, use_tls: false, url_base: '', username: '',
   secret_set: true, category: 'kownip', priority: 1, enabled: true, remove_completed: true, remove_failed: true,
-  watch_folder: '', completed_folder: '', on_demand: false, seed_ratio: null, seed_minutes: null, connections: null as number | null, created_at: T, updated_at: T,
+  watch_folder: '', completed_folder: '', on_demand: false, seed_ratio: null, seed_minutes: null, connections: null as number | null, verify: null as 'full' | 'sample' | null, created_at: T, updated_at: T,
 }
 
 /** moss's indexer, client, mapping, search, grab, blocklist and request routes, in memory. */
@@ -378,6 +378,62 @@ test('editing a Usenet client loads its saved connections', async () => {
   fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(sent('PUT', '/api/v1/admin/download-clients/c3')).toHaveLength(1))
   expect(sent('PUT', '/api/v1/admin/download-clients/c3')[0]!.body).toMatchObject({ kind: 'usenet', connections: 40 })
+})
+
+test('Article check: a new Usenet client defaults to every article and sends sample when chosen; other kinds send none', async () => {
+  renderPage('/download/clients')
+  const list = await screen.findByRole('list', { name: 'Download Clients' })
+  const add = async (protocol: string, name?: string) => {
+    fireEvent.click(within(list).getByRole('button', { name: /Add download client/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add Download Client' })
+    const form = within(within(dialog).getByRole('form', { name: 'Add Download Client' }))
+    fireEvent.click(form.getByRole('radio', { name: protocol }))
+    if (name) fireEvent.click(form.getByRole('radio', { name }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next' }))
+    return { panel: within(dialog), form }
+  }
+  const posted = () => sent('POST', '/api/v1/admin/download-clients')
+
+  let { panel, form } = await add('Usenet')
+  const field = form.getByLabelText('Article check')
+  expect(field).toHaveProperty('value', 'full')
+  expect(within(field).getAllByRole('option').map((o) => o.textContent)).toEqual(['Every article', 'A sample (5 %)'])
+  expect(form.getByText(/check that its articles exist on the server/)).toBeTruthy()
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(1))
+  expect(posted()[0]!.body).toMatchObject({ kind: 'usenet', verify: 'full' })
+
+  ;({ panel, form } = await add('Usenet'))
+  fireEvent.change(form.getByLabelText('Article check'), { target: { value: 'sample' } })
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(2))
+  expect(posted()[1]!.body).toMatchObject({ kind: 'usenet', verify: 'sample' })
+
+  ;({ panel, form } = await add('Torrent', 'Torrent Engine'))
+  expect(form.queryByLabelText('Article check')).toBeNull()
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(3))
+  expect(posted()[2]!.body).not.toHaveProperty('verify')
+})
+
+test('Article check: editing shows the saved value; a client saved before the setting shows every article', async () => {
+  server = fakeServer([
+    { id: 'c3', name: 'News', kind: 'usenet', host: 'news.example', port: 563, use_tls: true, verify: 'sample' },
+    { id: 'c4', name: 'Old', kind: 'usenet', host: 'old.example', port: 563, use_tls: true, verify: null },
+  ])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download/clients')
+  const list = await screen.findByRole('list', { name: 'Download Clients' })
+  fireEvent.click(within(list).getByRole('button', { name: 'Edit News' }))
+  let dialog = within(await screen.findByRole('dialog', { name: 'Edit News' }))
+  expect(dialog.getByLabelText('Article check')).toHaveProperty('value', 'sample')
+  fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(sent('PUT', '/api/v1/admin/download-clients/c3')).toHaveLength(1))
+  expect(sent('PUT', '/api/v1/admin/download-clients/c3')[0]!.body).toMatchObject({ verify: 'sample' })
+
+  fireEvent.click(within(list).getByRole('button', { name: 'Edit Old' }))
+  dialog = within(await screen.findByRole('dialog', { name: 'Edit Old' }))
+  expect(dialog.getByLabelText('Article check')).toHaveProperty('value', 'full')
 })
 
 test('searches, shows each verdict and grabs a release', async () => {

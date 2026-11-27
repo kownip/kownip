@@ -1,4 +1,4 @@
-import { mockMessage, request, type components } from '@kow/shared'
+import { getConfig, mockMessage, request, type components } from '@kow/shared'
 import { codecsFor, playbackProbe } from './capabilities'
 import { DemoError, demoProgress, isDemo } from './demo'
 
@@ -87,6 +87,20 @@ export function requestPlayback(itemId: string, choice: PlayChoice = {}) {
       ...(choice.quality && choice.quality !== 'original' ? { quality: choice.quality } : {}),
     },
   })
+}
+
+/** Saves the original file of a movie or an episode to the device. moss gives a signed link (relative to the server);
+    the link answers with `Content-Disposition: attachment`, so a click on an anchor saves the file and the page stays. */
+export async function downloadFile(itemId: string, fileId: string): Promise<void> {
+  if (isDemo(itemId)) throw new DemoError(mockMessage('Download'))
+  const res = await request<components['schemas']['FileDownload']>(`/api/v1/files/${encodeURIComponent(fileId)}/download`, { method: 'POST' })
+  const link = document.createElement('a')
+  link.href = `${getConfig().apiBase}${res.url}`
+  link.download = res.file_name
+  link.rel = 'noopener'
+  document.body.append(link)
+  link.click()
+  link.remove()
 }
 
 export async function loadProgress(itemId: string): Promise<Progress | null> {

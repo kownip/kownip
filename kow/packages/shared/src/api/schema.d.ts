@@ -4209,6 +4209,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/files/{id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get a link to save a file as it is
+         * @description Returns a signed link to the original file of a movie or episode, to
+         *     save it to the device. `id` is a video file id (`file_id` of a
+         *     playback response, or a title's file list). The link has the same
+         *     lifetime as a playback link; use it as it is.
+         *
+         *     GET on the link answers the file's bytes, unchanged, with
+         *     `Content-Disposition: attachment` naming `file_name`, `Accept-Ranges:
+         *     bytes` and `Content-Length`. One `Range` is honoured (206, or 416
+         *     past the end); several ranges get the whole file. An on-demand file
+         *     is read from its download source as the client reads, and `size` is
+         *     the stream's size.
+         */
+        post: operations["startFileDownload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{id}/progress": {
         parameters: {
             query?: never;
@@ -5454,7 +5486,9 @@ export interface paths {
          * Media (HLS or DASH) served by vod
          * @description Not a JSON endpoint. Registered as the prefix `/video/` and handled by
          *     the vod engine. The `token` is the signed link segment from the
-         *     playback response, and `path` is the manifest or segment path.
+         *     playback response, and `path` is the manifest or segment path. The
+         *     link `startFileDownload` returns lives here too and serves the
+         *     original file (see that operation).
          *     Clients must use the URL returned by `startPlayback` as it is; the
          *     exact paths under `path` belong to vod, not to this contract. The
          *     token is the only credential, so the operation sets no security
@@ -7701,6 +7735,20 @@ export interface components {
              */
             subtitle_mode?: "" | "off" | "forced" | "on";
         };
+        FileDownload: {
+            /**
+             * @description The signed link, relative to the server (`/video/...`). It expires
+             *     with the playback link lifetime.
+             */
+            url: string;
+            /** @description The name the file is saved under. */
+            file_name: string;
+            /**
+             * Format: int64
+             * @description The file's size in bytes.
+             */
+            size: number;
+        };
         PlaybackRequest: {
             profile: components["schemas"]["ClientProfile"];
             preferences?: components["schemas"]["Preferences"];
@@ -8321,7 +8369,7 @@ export interface components {
          *     it streams files into the library instead of downloading them.
          *     `usenet` is moss's own Usenet engine: `host`, `port`, `use_tls`,
          *     `username` and `secret` are the Usenet provider's; `on_demand` works
-         *     as for `torrent`. `connections` is for `usenet` only.
+         *     as for `torrent`. `connections` and `verify` are for `usenet` only.
          *     Every other kind needs `host`.
          */
         DownloadClientInput: {
@@ -8378,6 +8426,16 @@ export interface components {
              */
             connections?: number;
             /**
+             * @description `usenet` only: how many articles a grab checks before it is
+             *     imported. `full` checks every segment of every playable file
+             *     (within `connections`); `sample` checks about 5%. A grab with an
+             *     article gone fails and its release is blocklisted. Any other
+             *     kind refuses it (`invalid_download_client`, field `verify`).
+             * @default full
+             * @enum {string}
+             */
+            verify: "full" | "sample";
+            /**
              * @description The titles whose grabs may use this client (see `listTags`). Left
              *     out: none. A bad tag is `invalid_download_client`, field `tags`.
              */
@@ -8408,6 +8466,11 @@ export interface components {
             seed_minutes?: number | null;
             /** @description `usenet`: connections to the provider. Null for other kinds. */
             connections: number | null;
+            /**
+             * @description `usenet`: the article check at grab. A client saved before the setting shows `full`. Null for other kinds.
+             * @enum {string|null}
+             */
+            verify: "full" | "sample" | null;
             tags: components["schemas"]["TagList"];
             /** Format: date-time */
             created_at: string;
@@ -15457,6 +15520,41 @@ export interface operations {
             };
         };
     };
+    startFileDownload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link and what it saves. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileDownload"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /**
+             * @description Unknown or removed file, a file no longer on disk, or a file in a
+             *     library the user may not see (`not_found`).
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getProgress: {
         parameters: {
             query?: never;
@@ -17691,8 +17789,17 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A manifest, segment or subtitle file. The type varies. */
+            /** @description A manifest, segment or subtitle file, or an original file. The type varies. */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+            /** @description Part of an original file, for a `Range` request. */
+            206: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17707,8 +17814,22 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The token is valid for another file. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Not found. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The `Range` starts past the end of the original file. */
+            416: {
                 headers: {
                     [name: string]: unknown;
                 };
