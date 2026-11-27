@@ -261,6 +261,8 @@ pub(super) struct TrackParseCtx {
     pub min_pts_delay: i64,
     pub frame_tcs: Vec<u64>,
     pub block_first: Vec<bool>,
+    /// The key frame that closed the track (not part of it), when one did.
+    pub end_tc: Option<u64>,
     pub subtitle: bool,
     pub md_index: usize,
     pub sub_blocks: Vec<crate::media::SubtitleBlock>,
@@ -355,7 +357,7 @@ pub(super) fn retime_presentations(tc: &mut TrackParseCtx) {
     let mut total = 0u64;
     for (i, &s) in order.iter().enumerate() {
         if i + 1 == order.len() {
-            for frame in &tc.frames[s..] {
+            for frame in &tc.frames[s..s + span[s] as usize] {
                 total = total.wrapping_add(frame.duration as u64);
             }
             continue;
@@ -365,6 +367,79 @@ pub(super) fn retime_presentations(tc: &mut TrackParseCtx) {
         total = total.wrapping_add(dur);
     }
     tc.total_duration = total;
+}
+
+/// Lead of the key frame at `k`: how far its leading pictures (HEVC RASL,
+/// H.264 open-GOP B frames, decoded after it up to the next key) present
+/// before it. 0 for a closed GOP.
+fn key_lead(tc: &TrackParseCtx, k: usize, next: usize) -> u64 {
+    let min = tc.frame_tcs[k..next].iter().copied().min().unwrap_or(0);
+    tc.frame_tcs[k].saturating_sub(min)
+}
+
+/// A window that ends on a key frame (a cue window) knows that key's time
+/// but not its leading pictures (HEVC RASL, H.264 open-GOP B frames), which
+/// come after it in decode order and belong to the next window.
+/// `update_frame_timestamps` and `retime_presentations` run the window's
+/// last presented frame up to the end key, so with open GOPs its decode time
+/// overruns the boundary by the first key's lead: `slice_frames` dropped the
+/// last decode-order frames, and that frame overlapped the next segment's
+/// RASL pictures, which reference it (Chromium/VideoToolbox: -17694). Take
+/// the first key's lead off the tail, in presentation order: the window then
+/// spans `[first key, end key)` in decode time exactly. Closed GOPs have no
+/// lead and are unchanged.
+///
+/// When the end key leads by more than the first (an IDR window before open
+/// GOPs; its lead is taken from the window's last GOP, as open-GOP encoders
+/// give every CRA the same), the last presented frame would keep the
+/// difference and, sitting mid-way in decode order, push the frames decoded
+/// after it past it in presentation. Give the difference to the last frame
+/// in decode order instead: nothing after it in the window moves.
+pub(super) fn trim_open_gop_tail(tc: &mut TrackParseCtx) {
+    let n = tc.frames.len();
+    if tc.end_tc.is_none() || n == 0 || tc.frame_tcs.len() != n || tc.block_first.len() != n {
+        return;
+    }
+    let keys: Vec<usize> = (0..n)
+        .filter(|&i| tc.block_first[i] && tc.frames[i].key_frame != 0)
+        .collect();
+    let Some(&last_key) = keys.last() else {
+        return;
+    };
+    let first_next = keys.get(1).copied().unwrap_or(n);
+    let end_lead = key_lead(tc, last_key, n);
+    let first_lead = key_lead(tc, keys[0], first_next);
+    // Net, the tail loses `first_lead`; the presented-last frame loses the
+    // larger lead and the decoded-last frame gets back the difference.
+    let mut lead = end_lead.max(first_lead);
+    if lead == 0 {
+        return;
+    }
+    let slack = end_lead.saturating_sub(first_lead);
+    if slack > 0 {
+        let f = &mut tc.frames[n - 1];
+        f.duration = f.duration.wrapping_add(slack as u32);
+        tc.total_duration = tc.total_duration.wrapping_add(slack);
+    }
+    let starts: Vec<usize> = (0..n).filter(|i| tc.block_first[*i]).collect();
+    let mut order = starts.clone();
+    order.sort_by_key(|&i| tc.frame_tcs[i]);
+    for &s in order.iter().rev() {
+        if lead == 0 {
+            break;
+        }
+        let end = starts.iter().copied().find(|&b| b > s).unwrap_or(n);
+        let laces = (end - s) as u64;
+        let dur: u64 = tc.frames[s..end].iter().map(|f| f.duration as u64).sum();
+        // Keep at least one tick per frame.
+        let cut = lead.min(dur.saturating_sub(laces));
+        if cut == 0 {
+            continue;
+        }
+        spread_laces(&mut tc.frames, s, laces as u32, (dur - cut) as u32);
+        tc.total_duration = tc.total_duration.wrapping_sub(cut);
+        lead -= cut;
+    }
 }
 
 #[cfg(test)]
@@ -387,7 +462,10 @@ mod retime_tests {
             update_frame_timestamps(tc);
             tc.gop.push(entry(timecode, -1));
         }
-        tc.frames.push(media::Frame::default());
+        tc.frames.push(media::Frame {
+            key_frame: key as u32,
+            ..Default::default()
+        });
         tc.frame_tcs.push(timecode);
         tc.block_first.push(true);
         let last = tc.gop.last_mut().unwrap();
@@ -430,6 +508,79 @@ mod retime_tests {
         assert_eq!(tc.min_pts_delay, -42);
         assert_eq!(tc.frames[1].pts_delay as i32, 84);
         assert_eq!(tc.frames[2].pts_delay as i32, -42);
+    }
+    /// A cue window of an open-GOP stream: CRA 30 with RASL 24 and 27 in
+    /// front of it, closed by the next CRA at 57 (whose own RASL present at
+    /// 51 and 54). The window must span 57 - 30 in decode time, and its last
+    /// presented frame (48) must end at 51, not run to the end key.
+    #[test]
+    fn open_gop_window_ends_at_the_next_key() {
+        let mut tc = TrackParseCtx::default();
+        for (n, key) in [
+            (30, true),
+            (24, false),
+            (27, false),
+            (39, false),
+            (33, false),
+            (36, false),
+            (48, false),
+            (42, false),
+            (45, false),
+        ] {
+            feed(&mut tc, n, key);
+        }
+        tc.gop.push(entry(57, -1));
+        update_frame_timestamps(&mut tc);
+        retime_presentations(&mut tc);
+        assert_eq!(tc.total_duration, 33);
+        tc.end_tc = Some(57);
+        trim_open_gop_tail(&mut tc);
+        assert_eq!(
+            tc.frames.iter().map(|f| f.duration).collect::<Vec<_>>(),
+            [3; 9]
+        );
+        assert_eq!(tc.total_duration, 57 - 30);
+        // An IDR window (no lead) with an open GOP inside: the end key's
+        // lead is the inner CRA's (15 - 9), so 21 (the last presented) ends
+        // at 24, where the next window's first RASL presents.
+        let mut idr = TrackParseCtx::default();
+        for (n, key) in [
+            (0, true),
+            (6, false),
+            (3, false),
+            (15, true),
+            (9, false),
+            (12, false),
+            (21, false),
+            (18, false),
+        ] {
+            feed(&mut idr, n, key);
+        }
+        idr.gop.push(entry(30, -1));
+        update_frame_timestamps(&mut idr);
+        retime_presentations(&mut idr);
+        idr.end_tc = Some(30);
+        trim_open_gop_tail(&mut idr);
+        // The window still spans 30 - 0 in decode time: the 6 the IDR does
+        // not lead by goes to the last frame in decode order (18).
+        assert_eq!(
+            idr.frames.iter().map(|f| f.duration).collect::<Vec<_>>(),
+            [3, 3, 3, 3, 3, 3, 3, 9]
+        );
+        assert_eq!(idr.total_duration, 30);
+        // Closed GOP (no lead) or no end key: unchanged.
+        let mut closed = TrackParseCtx::default();
+        for (n, key) in [(30, true), (39, false), (33, false), (36, false)] {
+            feed(&mut closed, n, key);
+        }
+        closed.gop.push(entry(42, -1));
+        update_frame_timestamps(&mut closed);
+        retime_presentations(&mut closed);
+        closed.end_tc = Some(42);
+        let before = closed.frames.clone();
+        trim_open_gop_tail(&mut closed);
+        assert_eq!(closed.frames, before);
+        assert_eq!(closed.total_duration, 12);
     }
     // TestRetimeOpenGOPBoundary and TestRetimeOrderedUnchanged.
     #[test]
@@ -591,6 +742,7 @@ impl FrameParser {
                 WAIT_END if frame_tc >= self.end_time && self.av.first() == Some(&idx) => {
                     self.state = DONE;
                     self.contexts[idx].done = true;
+                    self.contexts[idx].end_tc = Some(frame_tc);
                     if self.av.iter().all(|&i| self.contexts[i].done) {
                         return Err(ERR_ALL_DONE.clone());
                     }
@@ -598,6 +750,7 @@ impl FrameParser {
                 }
                 DONE => {
                     self.contexts[idx].done = true;
+                    self.contexts[idx].end_tc = Some(frame_tc);
                     if self.av.iter().all(|&i| self.contexts[i].done) {
                         return Err(ERR_ALL_DONE.clone());
                     }
@@ -835,6 +988,7 @@ impl FrameParser {
                 update_frame_timestamps(tc);
             }
             retime_presentations(tc);
+            trim_open_gop_tail(tc);
             if let Some(pinned) = &self.pinned_min {
                 // Never above the window's own minimum: a delay below the
                 // subtracted value would wrap.

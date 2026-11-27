@@ -420,3 +420,184 @@ fn cues_flac_init_follows_streaminfo() {
         );
     }
 }
+
+fn find_bin(name: &str) -> Option<String> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+/// One fMP4 fragment's video run: tfdt and each sample's (duration,
+/// composition offset).
+fn fragment_run(seg: &[u8]) -> (u64, Vec<(u32, i32)>) {
+    fn boxes(buf: &[u8]) -> Vec<(&[u8; 4], &[u8])> {
+        let mut out = Vec::new();
+        let mut p = 0;
+        while p + 8 <= buf.len() {
+            let size = u32::from_be_bytes(buf[p..p + 4].try_into().unwrap()) as usize;
+            let kind: &[u8; 4] = buf[p + 4..p + 8].try_into().unwrap();
+            out.push((kind, &buf[p + 8..p + size]));
+            p += size;
+        }
+        out
+    }
+    let be32 = |b: &[u8], at: usize| u32::from_be_bytes(b[at..at + 4].try_into().unwrap());
+    let (mut tfdt, mut samples) = (None, Vec::new());
+    for (kind, moof) in boxes(seg) {
+        if kind != b"moof" {
+            continue;
+        }
+        for (kind, traf) in boxes(moof) {
+            if kind != b"traf" {
+                continue;
+            }
+            let mut default_dur = 0;
+            for (kind, b) in boxes(traf) {
+                let flags = be32(b, 0) & 0xff_ffff;
+                match kind {
+                    b"tfhd" if flags & 0x8 != 0 => {
+                        let at = 8
+                            + if flags & 0x1 != 0 { 8 } else { 0 }
+                            + if flags & 0x2 != 0 { 4 } else { 0 };
+                        default_dur = be32(b, at);
+                    }
+                    b"tfdt" if tfdt.is_none() => {
+                        tfdt = Some(if b[0] == 1 {
+                            u64::from_be_bytes(b[4..12].try_into().unwrap())
+                        } else {
+                            be32(b, 4) as u64
+                        });
+                    }
+                    b"trun" => {
+                        let mut p = 8;
+                        p += if flags & 0x1 != 0 { 4 } else { 0 };
+                        p += if flags & 0x4 != 0 { 4 } else { 0 };
+                        for _ in 0..be32(b, 4) {
+                            let mut dur = default_dur;
+                            if flags & 0x100 != 0 {
+                                dur = be32(b, p);
+                                p += 4;
+                            }
+                            p += if flags & 0x200 != 0 { 4 } else { 0 };
+                            p += if flags & 0x400 != 0 { 4 } else { 0 };
+                            let mut cto = 0;
+                            if flags & 0x800 != 0 {
+                                cto = be32(b, p) as i32;
+                                p += 4;
+                            }
+                            samples.push((dur, cto));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    (tfdt.expect("tfdt"), samples)
+}
+
+/// HEVC open GOP (CRA with RASL leading pictures, as x265 `open-gop=1`
+/// writes, and as the Night of the Living Dead 4K remux has). A cue window
+/// used to run its last presented frame up to the next key, past the next
+/// window's RASL pictures (which reference it), and its decode time passed
+/// the boundary by the window's own first-key lead, so `slice_frames`
+/// dropped the last two decode-order frames of every segment after the
+/// first. Chromium/VideoToolbox failed with -17694 at the boundary. The
+/// Cues path must serve every frame with decode time contiguous across
+/// segments, and no segment may overlap the next in presentation time.
+#[test]
+fn cues_open_gop_hevc_keeps_every_frame() {
+    let Some(ffmpeg) = find_bin("ffmpeg") else {
+        return;
+    };
+    let encoders = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .unwrap();
+    if !String::from_utf8_lossy(&encoders.stdout).contains(" libx265 ") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let name = "hevc_open_gop.mkv";
+    let out = std::process::Command::new(&ffmpeg)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=24:duration=12",
+            "-c:v",
+            "libx265",
+            "-preset",
+            "ultrafast",
+            "-x265-params",
+            "open-gop=1:keyint=48:min-keyint=48:scenecut=0:bframes=2:b-adapt=0:log-level=error",
+        ])
+        .arg(dir.path().join(name))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let root = dir.path().to_string_lossy().into_owned();
+    let playlist = format!("/hlsfmp4/{name}/index-v1.m3u8");
+    // 24 fps in a 90 kHz timescale, from 1 ms Matroska timecodes.
+    let frame = 3690..=3780;
+    for (label, min) in [("whole-file", u64::MAX), ("cues", 0)] {
+        let (e, _) = engine(&root, min);
+        let count = segment_count(&e, &playlist);
+        assert!(count >= 3, "{label}: {count} segments");
+        let (mut frames, mut prev) = (0, None);
+        for i in 1..=count {
+            let path = format!("/hlsfmp4/{name}/seg-{i}-v1.m4s");
+            let resp = get(&e, &path);
+            assert_eq!(resp.status, 200, "{label} {path}");
+            let (tfdt, samples) = fragment_run(&resp.body);
+            // (pts, duration) per sample, in decode order.
+            let mut dts = tfdt as i64;
+            let mut pts = Vec::new();
+            for &(dur, cto) in &samples {
+                pts.push((dts + cto as i64, dur as i64));
+                dts += dur as i64;
+            }
+            let first_pts = pts.iter().map(|p| p.0).min().unwrap();
+            if let Some((dts_end, last_end)) = prev {
+                assert_eq!(tfdt as i64, dts_end, "{label} {path}: decode time");
+                // Never an overlap (beyond the 1 ms Matroska timecodes round
+                // to): the next segment's RASL pictures reference this one's
+                // last presented frame. After the IDR window a Cues load
+                // leaves a gap of the next key's lead (2 frames), which
+                // Chromium bridges.
+                assert!(
+                    (-90..=2 * 3780 + 90).contains(&(first_pts - last_end)),
+                    "{label} {path}: presentation {last_end} -> {first_pts}"
+                );
+            }
+            let last = pts.iter().max().unwrap();
+            assert!(
+                frame.contains(&last.1),
+                "{label} {path}: last presented {last:?}"
+            );
+            // Every sample is one frame long but the last in decode order,
+            // which may carry the decode time the first window's IDR does not
+            // lead by.
+            let n = samples.len();
+            assert!(
+                samples[..n - 1]
+                    .iter()
+                    .all(|s| frame.contains(&(s.0 as i64))),
+                "{label} {path}: durations {:?}",
+                samples.iter().map(|s| s.0).collect::<Vec<_>>()
+            );
+            prev = Some((dts, last.0 + last.1));
+            frames += n;
+        }
+        assert_eq!(frames, 12 * 24, "{label}: frames served");
+    }
+}
