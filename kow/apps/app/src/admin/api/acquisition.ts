@@ -9,7 +9,9 @@ export type IndexerInput = S['IndexerInput']
 export type IndexerTestResult = S['IndexerTestResult']
 export type IndexerStatus = S['IndexerStatus']
 export type DownloadClient = S['DownloadClient']
-export type DownloadClientInput = S['DownloadClientInput']
+/** The generator makes a field with a default required. moss refuses `verify` on every kind except `usenet`, so it is
+    optional here. */
+export type DownloadClientInput = Omit<S['DownloadClientInput'], 'verify'> & Partial<Pick<S['DownloadClientInput'], 'verify'>>
 export type DownloadClientTestResult = S['DownloadClientTestResult']
 export type DownloadItem = S['DownloadItem']
 export type RemotePathMapping = S['RemotePathMapping']

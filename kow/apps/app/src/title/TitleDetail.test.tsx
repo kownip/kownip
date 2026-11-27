@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
@@ -139,7 +139,7 @@ const twoSeasons = { kind: 'series', series: { id: 's1', library_id: 'l1', title
 const guide = {
   seasons: [{ number: 1, title: 'Season 1' }, { number: 2, title: 'Season 2' }],
   items: [
-    { id: 'e1', series_id: 's1', season_number: 1, number: 1, title: 'Pilot', overview: 'It starts.', air_date: '2024-01-02', runtime_s: 2700, availability: 'available', playable: true, files: [] },
+    { id: 'e1', series_id: 's1', season_number: 1, number: 1, title: 'Pilot', overview: 'It starts.', air_date: '2024-01-02', runtime_s: 2700, availability: 'available', playable: true, files: [{ id: 'fe1', playable: true, tracks: [] }] },
     { id: 'e2', series_id: 's1', season_number: 1, number: 2, title: 'Second', availability: 'available', playable: true, files: [] },
     { id: 'e3', series_id: 's1', season_number: 2, number: 1, title: 'Return', availability: 'available', playable: true, files: [] },
   ],
@@ -468,4 +468,64 @@ test('phone: a viewer gets no title actions in More', async () => {
   await waitFor(() => expect(fetch).toHaveBeenCalled())
   const menu = await openMore()
   expect(menuLabels(menu)).toEqual(['Mark all watched', 'Refresh metadata'])
+})
+
+/* ---- Download: moss signs a link to the file, and an anchor click saves it ---- */
+
+/** moss for the download tests: POST /files/{id}/download answers a link, or 404 with `fail`. Returns the paths posted. */
+function downloadServer({ fail = false } = {}) {
+  const posts: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const path = String(url).split('?')[0]!
+    if (init?.method === 'POST' && path.startsWith('/api/v1/files/')) {
+      posts.push(path)
+      return fail
+        ? new Response(JSON.stringify({ error: { code: 'not_found', message: 'The file is gone.' } }), { status: 404 })
+        : new Response(JSON.stringify({ url: '/video/tok/original/Dune.mkv', file_name: 'Dune (2021).mkv', size: 42 }), { status: 200 })
+    }
+    return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no' } }), { status: 404 })
+  }))
+  const clicks: { href: string | null; download: string }[] = []
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { clicks.push({ href: this.getAttribute('href'), download: this.download }) })
+  onTestFinished(() => click.mockRestore())
+  return { posts, clicks }
+}
+
+test('download: a film asks moss for the link of its file and saves it through an anchor', async () => {
+  phoneWidth()
+  const { posts, clicks } = downloadServer()
+  mount(movie, null)
+  fireEvent.click(within(await openMore()).getByRole('menuitem', { name: 'Download' }))
+  await waitFor(() => expect(clicks).toHaveLength(1))
+  expect(posts).toEqual(['/api/v1/files/f1/download'])
+  expect(clicks[0]).toEqual({ href: '/video/tok/original/Dune.mkv', download: 'Dune (2021).mkv' })
+  expect(document.querySelector('a[download]')).toBeNull()
+})
+
+test("download: an episode row's menu saves that episode's file", async () => {
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  const { posts, clicks } = downloadServer()
+  mount(twoSeasons, null)
+  fireEvent.click(await screen.findByRole('button', { name: 'Actions for Pilot' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Download' }))
+  await waitFor(() => expect(clicks).toHaveLength(1))
+  expect(posts).toEqual(['/api/v1/files/fe1/download'])
+})
+
+test('download: an episode with no file has no Download action', async () => {
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(twoSeasons, null)
+  fireEvent.click(await screen.findByRole('button', { name: 'Actions for Second' }))
+  await screen.findByRole('menuitem', { name: /^Details/ })
+  expect(screen.queryByRole('menuitem', { name: 'Download' })).toBeNull()
+})
+
+test('download: a refusal shows an error toast and saves nothing', async () => {
+  phoneWidth()
+  const { posts, clicks } = downloadServer({ fail: true })
+  mount(movie, null)
+  fireEvent.click(within(await openMore()).getByRole('menuitem', { name: 'Download' }))
+  expect(await screen.findByText(/The file is gone/)).toBeInTheDocument()
+  expect(posts).toEqual(['/api/v1/files/f1/download'])
+  expect(clicks).toHaveLength(0)
 })

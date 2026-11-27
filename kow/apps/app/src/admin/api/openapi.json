@@ -10010,6 +10010,55 @@
         }
       }
     },
+    "/api/v1/files/{id}/download": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "startFileDownload",
+        "summary": "Get a link to save a file as it is",
+        "description": "Returns a signed link to the original file of a movie or episode, to\nsave it to the device. `id` is a video file id (`file_id` of a\nplayback response, or a title's file list). The link has the same\nlifetime as a playback link; use it as it is.\n\nGET on the link answers the file's bytes, unchanged, with\n`Content-Disposition: attachment` naming `file_name`, `Accept-Ranges:\nbytes` and `Content-Length`. One `Range` is honoured (206, or 416\npast the end); several ranges get the whole file. An on-demand file\nis read from its download source as the client reads, and `size` is\nthe stream's size.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The link and what it saves.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileDownload"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "description": "Unknown or removed file, a file no longer on disk, or a file in a\nlibrary the user may not see (`not_found`).\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/items/{id}/progress": {
       "parameters": [
         {
@@ -13715,7 +13764,7 @@
       "get": {
         "operationId": "getMedia",
         "summary": "Media (HLS or DASH) served by vod",
-        "description": "Not a JSON endpoint. Registered as the prefix `/video/` and handled by\nthe vod engine. The `token` is the signed link segment from the\nplayback response, and `path` is the manifest or segment path.\nClients must use the URL returned by `startPlayback` as it is; the\nexact paths under `path` belong to vod, not to this contract. The\ntoken is the only credential, so the operation sets no security\nscheme.\n",
+        "description": "Not a JSON endpoint. Registered as the prefix `/video/` and handled by\nthe vod engine. The `token` is the signed link segment from the\nplayback response, and `path` is the manifest or segment path. The\nlink `startFileDownload` returns lives here too and serves the\noriginal file (see that operation).\nClients must use the URL returned by `startPlayback` as it is; the\nexact paths under `path` belong to vod, not to this contract. The\ntoken is the only credential, so the operation sets no security\nscheme.\n",
         "tags": [
           "user",
           "admin"
@@ -13742,7 +13791,18 @@
         ],
         "responses": {
           "200": {
-            "description": "A manifest, segment or subtitle file. The type varies.",
+            "description": "A manifest, segment or subtitle file, or an original file. The type varies.",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Part of an original file, for a `Range` request.",
             "content": {
               "*/*": {
                 "schema": {
@@ -13755,8 +13815,14 @@
           "401": {
             "description": "Missing, invalid or expired token."
           },
+          "403": {
+            "description": "The token is valid for another file."
+          },
           "404": {
             "description": "Not found."
+          },
+          "416": {
+            "description": "The `Range` starts past the end of the original file."
           }
         }
       }
@@ -19953,6 +20019,30 @@
           }
         }
       },
+      "FileDownload": {
+        "type": "object",
+        "required": [
+          "url",
+          "file_name",
+          "size"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The signed link, relative to the server (`/video/...`). It expires\nwith the playback link lifetime.\n"
+          },
+          "file_name": {
+            "type": "string",
+            "description": "The name the file is saved under."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "The file's size in bytes."
+          }
+        }
+      },
       "PlaybackRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -21463,7 +21553,7 @@
       },
       "DownloadClientInput": {
         "type": "object",
-        "description": "A download client to add, replace or test. Unknown fields are refused.\nA blackhole needs `watch_folder` and `completed_folder` and no host.\n`torrent` is moss's own torrent engine: no host; with `on_demand`\nit streams files into the library instead of downloading them.\n`usenet` is moss's own Usenet engine: `host`, `port`, `use_tls`,\n`username` and `secret` are the Usenet provider's; `on_demand` works\nas for `torrent`. `connections` is for `usenet` only.\nEvery other kind needs `host`.\n",
+        "description": "A download client to add, replace or test. Unknown fields are refused.\nA blackhole needs `watch_folder` and `completed_folder` and no host.\n`torrent` is moss's own torrent engine: no host; with `on_demand`\nit streams files into the library instead of downloading them.\n`usenet` is moss's own Usenet engine: `host`, `port`, `use_tls`,\n`username` and `secret` are the Usenet provider's; `on_demand` works\nas for `torrent`. `connections` and `verify` are for `usenet` only.\nEvery other kind needs `host`.\n",
         "required": [
           "name",
           "kind"
@@ -21582,6 +21672,15 @@
             "maximum": 100,
             "description": "`usenet` only: connections the engine opens to the provider. Left\nout, 8. Match your provider's plan. A change applies to the running\nengine. Any other kind refuses it.\n"
           },
+          "verify": {
+            "type": "string",
+            "enum": [
+              "full",
+              "sample"
+            ],
+            "default": "full",
+            "description": "`usenet` only: how many articles a grab checks before it is\nimported. `full` checks every segment of every playable file\n(within `connections`); `sample` checks about 5%. A grab with an\narticle gone fails and its release is blocklisted. Any other\nkind refuses it (`invalid_download_client`, field `verify`).\n"
+          },
           "tags": {
             "allOf": [
               {
@@ -21614,6 +21713,7 @@
           "completed_folder",
           "on_demand",
           "connections",
+          "verify",
           "tags",
           "created_at",
           "updated_at"
@@ -21700,6 +21800,15 @@
             "type": "integer",
             "nullable": true,
             "description": "`usenet`: connections to the provider. Null for other kinds."
+          },
+          "verify": {
+            "type": "string",
+            "enum": [
+              "full",
+              "sample"
+            ],
+            "nullable": true,
+            "description": "`usenet`: the article check at grab. A client saved before the setting shows `full`. Null for other kinds."
           },
           "tags": {
             "$ref": "#/components/schemas/TagList"

@@ -17,7 +17,7 @@ import { useInTitleSheet } from './TitleSheet'
 import { ActionRow, LabelledAction, LabelledMenu, PlayLeft, PlayRow, PlaySide } from './LabelledActions'
 import { loadContinue, loadEpisode, loadLibrary, loadMore, loadSeriesEpisodes, loadSeriesProgress } from './api'
 import { DemoError, isDemo } from './demo'
-import { clock, isPartial, loadProgress, loadSubtitle, saveSubtitle, resumeAt, setWatched, type Progress, type SubtitlePick } from './playback'
+import { clock, downloadFile, isPartial, loadProgress, loadSubtitle, saveSubtitle, resumeAt, setWatched, type Progress, type SubtitlePick } from './playback'
 import { audioChoices, needsTranscode, specLine, subtitleChoices, videoLabel, type SubtitleChoice } from './specs'
 import { SeriesLanguages } from './SeriesLanguages'
 import { TitleActions, useTitleActionEntries, type TitleAction } from './TitleActions'
@@ -82,6 +82,15 @@ function useEpisode(id: string | undefined, on = true) {
 }
 
 const mainFile = (files: VideoFile[] | undefined) => files?.find((f) => f.playable) ?? files?.[0]
+
+/** Download for an item: saves `file` (the one playback picks). Undefined when there is no file, so the action is hidden. */
+function useDownload() {
+  const toast = useToast()
+  const showError = useErrorToast()
+  return (itemId: string, file: VideoFile | undefined) => file && (() => {
+    downloadFile(itemId, file.id).catch((err: unknown) => (err instanceof DemoError ? toast(err.message) : showError(err, "Couldn't start the download")))
+  })
+}
 
 /* ---- playback ---- */
 
@@ -263,13 +272,13 @@ function useEpisodeSubtitle(ep: OwnedEpisode, on: boolean) {
 
 /** The episode's "…" menu on a wide screen: Play from beginning, Mark watched or unwatched, Details and Download. The
     phone's episode sheet lists the same actions, except Details: the sheet shows the details itself. */
-export function episodeMenu({ watched, playFromStart, toggleWatched, onDetails, download }: { watched: boolean; playFromStart: () => void; toggleWatched: () => void; onDetails: () => void; download: () => void }): MenuEntry[] {
+export function episodeMenu({ watched, playFromStart, toggleWatched, onDetails, download }: { watched: boolean; playFromStart: () => void; toggleWatched: () => void; onDetails: () => void; /** Left out when the episode has no file. */ download?: () => void }): MenuEntry[] {
   return [
     { label: 'Play from beginning', icon: <RefreshIcon />, onSelect: playFromStart },
     { label: watched ? 'Mark unwatched' : 'Mark watched', icon: <CheckIcon />, onSelect: toggleWatched },
     'separator',
     { label: 'Details…', icon: <InfoIcon />, onSelect: onDetails },
-    { label: 'Download', icon: <DownloadIcon />, onSelect: download },
+    ...(download ? [{ label: 'Download', icon: <DownloadIcon />, onSelect: download }] : []),
   ]
 }
 
@@ -316,7 +325,7 @@ function EpisodeRow({ ep, progress, eyebrow, selected, onSelect, onFocus, play, 
   /** An administrator's Automatic Search and Manual Search, at the end of the "…" menu. */
   searches?: MenuEntry[]
 }) {
-  const toast = useToast()
+  const download = useDownload()
   const toggleWatched = useWatchedToggle()
   const file = mainFile(ep.files)
   const { subtitle, selectSubtitle } = useEpisodeSubtitle(ep, selected)
@@ -329,7 +338,7 @@ function EpisodeRow({ ep, progress, eyebrow, selected, onSelect, onFocus, play, 
   const from = resumeAt(progress ?? null)
   const thumb = posterSrc(ep.thumb_url, getConfig().apiBase)
   const entries = [
-    ...episodeMenu({ watched, playFromStart: () => playEp(0), toggleWatched: () => toggleWatched(ep.id, progress, durationMs, ep.series_id), onDetails, download: () => toast(mockMessage('Download')) }),
+    ...episodeMenu({ watched, playFromStart: () => playEp(0), toggleWatched: () => toggleWatched(ep.id, progress, durationMs, ep.series_id), onDetails, download: download(ep.id, file) }),
     ...withSeparator(searches),
   ]
   return (
@@ -525,7 +534,7 @@ export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClo
 function SheetActions({ ep, progress, title, eyebrow, play, onClose, rememberReturn, overview, searches }: {
   ep: OwnedEpisode; progress?: Progress | null; title: string; eyebrow: string; play: Play; onClose: () => void; rememberReturn?: () => void; overview: ReactNode; searches: MenuEntry[]
 }) {
-  const toast = useToast()
+  const download = useDownload()
   const toggleWatched = useWatchedToggle()
   const { choices, subtitle, selectSubtitle } = useEpisodeSubtitle(ep, true)
   const partial = isPartial(progress)
@@ -536,7 +545,7 @@ function SheetActions({ ep, progress, title, eyebrow, play, onClose, rememberRet
     playFromStart: () => start(0),
     toggleWatched: () => toggleWatched(ep.id, progress, (ep.runtime_s ?? 0) * 1000, ep.series_id),
     onDetails: () => {},
-    download: () => toast(mockMessage('Download')),
+    download: download(ep.id, mainFile(ep.files)),
   }).flatMap((entry) => (entry !== 'separator' && 'onSelect' in entry && entry.label !== 'Details…' ? [entry] : []))
   // Play from beginning sits beside Play (part watched only); Watched and Subtitles are round actions; the rest of the
   // menu is behind More.
@@ -1185,6 +1194,9 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const progressById = new Map(seriesProgress.data?.items.map((entry) => [entry.episode_id, entry]) ?? [])
   const progress = title.kind === 'movie' ? movieProgress : itemId ? progressById.get(itemId) : undefined
   const movieFile = title.kind === 'movie' ? mainFile(title.movie.files) : undefined
+  // Download saves the version picked in the Version menu, else the one Play starts with.
+  const download = useDownload()
+  const downloadMovie = download(info.id, title.kind === 'movie' ? title.movie.files.find((f) => f.id === fileId) ?? movieFile : undefined)
   // An un-probed file plays too: moss probes it when the stream starts.
   const playable = title.kind === 'movie' ? !!movieFile : !!hero
   const code = hero ? `S${hero.season.number}·E${hero.ep.number}` : ''
@@ -1206,7 +1218,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const ref = { kind: title.kind, id: info.id, title: info.title }
   const closeDialog = () => setDialog(null)
   const baseMore: MenuEntry[] = title.kind === 'movie'
-    ? [{ label: 'File info…', icon: <InfoIcon />, onSelect: () => setShowInfo(true) }, { label: 'Download', icon: <DownloadIcon />, onSelect: () => toast(mockMessage('Download')) }]
+    ? [{ label: 'File info…', icon: <InfoIcon />, onSelect: () => setShowInfo(true) }, ...(downloadMovie ? [{ label: 'Download', icon: <DownloadIcon />, onSelect: downloadMovie }] : [])]
     : [{ label: 'Mark all watched', icon: <CheckIcon />, onSelect: () => toast(mockMessage('Mark all watched')) }, { label: 'Refresh metadata', icon: <RefreshIcon />, onSelect: () => toast(mockMessage('Refresh metadata')) }]
   const [automaticMovie, manualMovieEntry] = searchEntries(onSearchMonitored, () => setManualMovie(true))
   // An administrator's searches for the film: Automatic Search runs the movie search job, as Search Movie does.

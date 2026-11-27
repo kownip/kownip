@@ -18,6 +18,8 @@ interface ClientModalProps {
 interface Refusal { field?: string; text: string }
 
 type Protocol = 'torrent' | 'usenet'
+/** The Usenet engine's article check: every article, or about 5 %. */
+type Verify = NonNullable<DownloadClientInput['verify']>
 /** The engine choice: a client kind, or kownip's on-demand engine (the built-in kind of the protocol, `on_demand`). */
 type Engine = ClientKind | 'on_demand'
 
@@ -86,7 +88,7 @@ type SectionKey = 'connection' | 'downloads' | 'cleanup'
 /** The section of each field moss can refuse, so a refusal opens it. Name, kind and engine are always in view. */
 const SECTION_OF: Record<string, SectionKey> = {
   host: 'connection', port: 'connection', url_base: 'connection', username: 'connection', secret: 'connection',
-  watch_folder: 'connection', completed_folder: 'connection', connections: 'connection',
+  watch_folder: 'connection', completed_folder: 'connection', connections: 'connection', verify: 'connection',
   category: 'downloads', priority: 'downloads', seed_ratio: 'downloads', seed_minutes: 'downloads',
 }
 
@@ -132,6 +134,8 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
   const [ratio, setRatio] = useState(client?.seed_ratio != null ? String(client.seed_ratio) : '')
   const [minutes, setMinutes] = useState(client?.seed_minutes != null ? String(client.seed_minutes) : '')
   const [connections, setConnections] = useState(client?.connections != null ? String(client.connections) : '')
+  // A client saved before the setting (null or missing) checks every article.
+  const [verify, setVerify] = useState<Verify>(client?.verify ?? 'full')
   const [refusal, setRefusal] = useState<Refusal>()
   const [result, setResult] = useState<DownloadClientTestResult>()
   const [deleting, setDeleting] = useState(false)
@@ -164,6 +168,7 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
     ...(kind === 'torrent' && minutes ? { seed_minutes: Number(minutes) } : {}),
     // Usenet only; left out, moss opens 8.
     ...(kind === 'usenet' && connections ? { connections: Number(connections) } : {}),
+    ...(kind === 'usenet' ? { verify } : {}),
   })
   const edit = () => { setRefusal(undefined); setResult(undefined) }
 
@@ -407,6 +412,14 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
         {kind === 'usenet' && (
           <Field label="Connections" hint="Match your provider's plan." error={errorOf('connections')}>
             <input type="number" min={1} max={100} value={connections} placeholder="8" onChange={(e) => { setConnections(e.target.value); edit() }} />
+          </Field>
+        )}
+        {kind === 'usenet' && (
+          <Field label="Article check" wide hint="Before a release is added, check that its articles exist on the server. Every article is slower but finds more broken releases." error={errorOf('verify')}>
+            <select value={verify} onChange={(e) => { setVerify(e.target.value as Verify); edit() }}>
+              <option value="full">Every article</option>
+              <option value="sample">A sample (5 %)</option>
+            </select>
           </Field>
         )}
         {needsHost && kind !== 'usenet' && (
