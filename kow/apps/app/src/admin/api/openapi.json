@@ -2069,7 +2069,7 @@
       "put": {
         "operationId": "replaceDownloadClient",
         "summary": "Replace a download client",
-        "description": "Same checks as `createDownloadClient`. A `secret` left out keeps the\nstored one; an empty one clears it.\n",
+        "description": "Same checks as `createDownloadClient`. A `secret` left out keeps the\nstored one; an empty one clears it. A `usenet` client whose host,\nport or user name changes makes its `suspect` and `inconclusive`\nstream files due for a health check now, with state `unknown`.\n",
         "tags": [
           "admin"
         ],
@@ -4393,6 +4393,77 @@
         }
       }
     },
+    "/api/v1/admin/files/{id}/health-check": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "checkFileHealth",
+        "summary": "Check a Usenet stream file's articles now",
+        "description": "Runs the health check of a Usenet stream file now (STAT of every\nsegment, BODY of the first and 2 random ones) and answers its new\nhealth. The two-miss rule holds: a first miss gives `suspect`; only\na second miss in a row gives `unhealthy` and runs the client's\n`on_unhealthy` action. When the release kept PAR2 volumes and the\nclient's `repair` is `on`, a second miss gives `repairing` instead\nand the repair runs in the background. When the action removed the\nfile, `health` is null. A connection, login or time-out error gives\n`inconclusive`. A file that is not a live Usenet stream file is\n404; a check of the file already running is 409 `already_running`.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file's health after the check.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "file_id",
+                    "health"
+                  ],
+                  "properties": {
+                    "file_id": {
+                      "type": "string"
+                    },
+                    "health": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/FileHealth"
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "A check of the file is already running (`already_running`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/files/delete": {
       "post": {
         "operationId": "deleteFiles",
@@ -4513,7 +4584,7 @@
       "get": {
         "operationId": "listSeriesHistory",
         "summary": "The history of a series",
-        "description": "What happened to the series, newest first, a page at a time\n(`next_cursor` is null on the last page). Events: `grabbed`\n(`data`: indexer, indexer_id, client, size, guid, and `manual: true`\nfor a release an administrator picked), `imported` (path, file_id),\n`upgraded` (an import added a file while the item had one;\nold_quality, old_path, old_file_id, path, and `old_deleted`: whether\nthe import deleted the old file, which stays on a read-only library\nor when the delete fails), `download_failed`\n(reason, and `manual: true` when an administrator marked it or\nremoved it with the blocklist), `file_deleted` (path, file_id),\n`file_renamed` (old_path, new_path, file_id) and `file_moved`\n(old_path, new_path, old_library_id, new_library_id, file_id). A grab writes one row\nper listed episode in the library, or one row with no episode for a\nwhole season; a grab whose title is not in its library writes none.\n",
+        "description": "What happened to the series, newest first, a page at a time\n(`next_cursor` is null on the last page). Events: `grabbed`\n(`data`: indexer, indexer_id, client, size, guid, and `manual: true`\nfor a release an administrator picked), `imported` (path, file_id),\n`upgraded` (an import added a file while the item had one;\nold_quality, old_path, old_file_id, path, and `old_deleted`: whether\nthe import deleted the old file, which stays on a read-only library\nor when the delete fails), `download_failed`\n(reason, and `manual: true` when an administrator marked it or\nremoved it with the blocklist), `file_deleted` (path, file_id),\n`file_renamed` (old_path, new_path, file_id), `file_moved`\n(old_path, new_path, old_library_id, new_library_id, file_id),\n`health_check_failed` (a Usenet stream file missed articles at two\nchecks in a row; reason, missing, action, removed, path,\nfile_id) and `health_check_repaired` (its gone articles were\nrebuilt from PAR2; reason, segments, path, file_id). A grab writes one row\nper listed episode in the library, or one row with no episode for a\nwhole season; a grab whose title is not in its library writes none.\n",
         "tags": [
           "admin"
         ],
@@ -4600,7 +4671,7 @@
       "get": {
         "operationId": "listMovieHistory",
         "summary": "The history of a movie",
-        "description": "What happened to the movie, newest first, a page at a time\n(`next_cursor` is null on the last page). Events: `grabbed`\n(`data`: indexer, indexer_id, client, size, guid, and `manual: true`\nfor a release an administrator picked), `imported` (path, file_id),\n`upgraded` (an import added a file while the item had one;\nold_quality, old_path, old_file_id, path, and `old_deleted`: whether\nthe import deleted the old file, which stays on a read-only library\nor when the delete fails), `download_failed`\n(reason, and `manual: true` when an administrator marked it or\nremoved it with the blocklist), `file_deleted` (path, file_id),\n`file_renamed` (old_path, new_path, file_id) and `file_moved`\n(old_path, new_path, old_library_id, new_library_id, file_id). A grab writes one row\nper listed episode in the library, or one row with no episode for a\nwhole season; a grab whose title is not in its library writes none.\n",
+        "description": "What happened to the movie, newest first, a page at a time\n(`next_cursor` is null on the last page). Events: `grabbed`\n(`data`: indexer, indexer_id, client, size, guid, and `manual: true`\nfor a release an administrator picked), `imported` (path, file_id),\n`upgraded` (an import added a file while the item had one;\nold_quality, old_path, old_file_id, path, and `old_deleted`: whether\nthe import deleted the old file, which stays on a read-only library\nor when the delete fails), `download_failed`\n(reason, and `manual: true` when an administrator marked it or\nremoved it with the blocklist), `file_deleted` (path, file_id),\n`file_renamed` (old_path, new_path, file_id), `file_moved`\n(old_path, new_path, old_library_id, new_library_id, file_id),\n`health_check_failed` (a Usenet stream file missed articles at two\nchecks in a row; reason, missing, action, removed, path,\nfile_id) and `health_check_repaired` (its gone articles were\nrebuilt from PAR2; reason, segments, path, file_id). A grab writes one row\nper listed episode in the library, or one row with no episode for a\nwhole season; a grab whose title is not in its library writes none.\n",
         "tags": [
           "admin"
         ],
@@ -15345,7 +15416,8 @@
           "quality_source",
           "episodes",
           "custom_format_score",
-          "custom_formats"
+          "custom_formats",
+          "health"
         ],
         "properties": {
           "id": {
@@ -15430,6 +15502,52 @@
             "items": {
               "type": "string"
             }
+          },
+          "health": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FileHealth"
+              }
+            ],
+            "nullable": true,
+            "description": "Usenet stream files only; null for other files."
+          }
+        }
+      },
+      "FileHealth": {
+        "type": "object",
+        "description": "The article health of a Usenet stream file. Checks run on a\nschedule: after a healthy check the next is `posted + 2 × (now −\nposted)`, 1 to 90 days away, ±10 %. `suspect`: one check missed\narticles, checked again in 15 minutes. `unhealthy`: two in a row\ndid. `repairing`: two in a row did and a PAR2 repair is queued or\nrunning (the action waits for it). `repaired`: every article is\nthere, some rebuilt from PAR2; scheduled like `healthy`.\n`inconclusive`: the provider could not be reached, tried again\nin 30 minutes. A playback read that met a missing article makes the\nfile due now.\n",
+        "required": [
+          "state",
+          "last_check_at",
+          "next_check_at",
+          "missing_count"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "healthy",
+              "suspect",
+              "unhealthy",
+              "inconclusive",
+              "repairing",
+              "repaired"
+            ]
+          },
+          "last_check_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "next_check_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "missing_count": {
+            "type": "integer",
+            "description": "Articles missing or damaged at the last check."
           }
         }
       },
@@ -15458,7 +15576,9 @@
               "download_failed",
               "file_deleted",
               "file_renamed",
-              "file_moved"
+              "file_moved",
+              "health_check_failed",
+              "health_check_repaired"
             ]
           },
           "episode": {
@@ -21679,7 +21799,26 @@
               "sample"
             ],
             "default": "full",
-            "description": "`usenet` only: how many articles a grab checks before it is\nimported. `full` checks every segment of every playable file\n(within `connections`); `sample` checks about 5%. A grab with an\narticle gone fails and its release is blocklisted. Any other\nkind refuses it (`invalid_download_client`, field `verify`).\n"
+            "description": "`usenet` only: how many articles a grab checks before it is\nimported. `full` checks every segment of every playable file\n(within `connections`); `sample` checks about 5%. A grab with an\narticle gone fails and its release is blocklisted. Any other\nkind refuses it (`invalid_download_client`, field `verify`).\nA file imported after a `full` check counts as health-checked\nat import.\n"
+          },
+          "on_unhealthy": {
+            "type": "string",
+            "enum": [
+              "research",
+              "remove",
+              "nothing"
+            ],
+            "default": "research",
+            "description": "`usenet` only: what happens when a stream file misses articles\nat two health checks in a row. `research` blocklists the\nrelease, deletes the file and searches again when the item is\nmonitored; `remove` does the same without the search; `nothing`\nonly writes the `health_check_failed` history event (every\naction writes it once). Any other kind refuses it\n(`invalid_download_client`, field `on_unhealthy`).\n"
+          },
+          "repair": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off"
+            ],
+            "default": "on",
+            "description": "`usenet` only: whether a stream file that misses articles at two\nhealth checks in a row is first repaired from the release's PAR2\nvolumes. `on` runs the repair in the background (one at a time)\nand the `on_unhealthy` action only when it fails; `off` runs the\naction at once. Any other kind refuses it\n(`invalid_download_client`, field `repair`).\n"
           },
           "tags": {
             "allOf": [
@@ -21714,6 +21853,8 @@
           "on_demand",
           "connections",
           "verify",
+          "on_unhealthy",
+          "repair",
           "tags",
           "created_at",
           "updated_at"
@@ -21809,6 +21950,25 @@
             ],
             "nullable": true,
             "description": "`usenet`: the article check at grab. A client saved before the setting shows `full`. Null for other kinds."
+          },
+          "on_unhealthy": {
+            "type": "string",
+            "enum": [
+              "research",
+              "remove",
+              "nothing"
+            ],
+            "nullable": true,
+            "description": "`usenet`: the action after two failed health checks. A client saved before the setting shows `research`. Null for other kinds."
+          },
+          "repair": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off"
+            ],
+            "nullable": true,
+            "description": "`usenet`: whether a failed health check repairs from PAR2 first. A client saved before the setting shows `on`. Null for other kinds."
           },
           "tags": {
             "$ref": "#/components/schemas/TagList"

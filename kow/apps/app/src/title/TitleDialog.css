@@ -38,6 +38,10 @@
 .tdm-code { margin-right: 8px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tdm-facts { margin: 2px 0 0; color: var(--muted); font-size: var(--fs-xs); }
 .btn.tdm-edit-btn { height: 32px; padding: 0 14px; font-size: var(--fs-sm); }
+.tdm-health { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }
+.tdm-health-facts { color: var(--muted); font-size: var(--fs-xs); }
+.btn.tdm-check-btn { height: 26px; padding: 0 10px; font-size: var(--fs-xs); }
+.tdm-health-note { flex-basis: 100%; margin: 0; color: var(--pill-negative-ink); font-size: var(--fs-xs); }
 .tdm-edit { display: grid; gap: var(--space-md); padding: var(--space-md) 14px; border-top: 1px solid var(--surface-line); }
 .tdm-edit-actions { display: flex; justify-content: flex-end; gap: 10px; }
 

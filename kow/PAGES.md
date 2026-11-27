@@ -647,7 +647,9 @@ change. The admin portal keeps its own frame.
   toggles; series monitoring is edited only in Monitoring (preset plus the season and episode tree, saved together).
   Edit sends only the changed fields; tags are chips with suggestions from `GET /admin/tags` and moss's rule
   (`titleAdmin.ts`, `tagProblem`); a new path asks to move the files first. Delete stays off until the name is typed.
-  Mark failed, file delete and the path move ask first (`ConfirmDialog`).
+  Mark failed, file delete and the path move ask first (`ConfirmDialog`). In Manage files a Usenet stream file has a
+  health line: a `Pill` with its state in words (`HEALTH_LABEL`), the last check time and Check now. Check now stays
+  busy until moss answers (it can take minutes).
 - **Request card and Request dialog** (`search/RequestCard.tsx`, `search/RequestDialog.tsx`, in `TitleDialog`): on the
   Search page a film or series that no library holds opens a quick info card (poster, facts, genres, overview, and
   its state: in your library with Open, requested with the status, or not requested with Quick request and

@@ -1,17 +1,49 @@
 // The Manage files dialog of a title (Manage Episodes for a series), as Sonarr's: the title's files with their
 // episodes, quality, languages, release group and size. Edit sets a file's quality, languages and release group;
-// the chosen files can be deleted from disk, after a confirm.
+// the chosen files can be deleted from disk, after a confirm. A Usenet stream file shows its article health, and
+// Check now runs its health check.
 import { useId, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Checkbox, ConfirmDialog, Select, TextInput } from '@kow/shared'
+import { ApiError, Checkbox, ConfirmDialog, Pill, Select, TextInput, type PillTone } from '@kow/shared'
 import { TitleDialog } from './TitleDialog'
+import { agoText } from '../libraries/model'
 import {
-  deleteFiles, episodeCode, filesKey, formatSize, loadFiles, loadQualities, refusalText, updateFile,
-  type DeleteFilesResult, type TitleFile, type TitleRef,
+  checkFileHealth, deleteFiles, episodeCode, filesKey, formatSize, loadFiles, loadQualities, refusalText, updateFile,
+  type DeleteFilesResult, type FileHealth, type TitleFile, type TitleRef,
 } from './titleAdmin'
 
 const fileName = (path: string) => path.split('/').at(-1) ?? path
 const codes = (f: TitleFile) => f.episodes.map((e) => episodeCode(e.season, e.number)).join(', ')
+
+/** Each health state in words, with its pill tone. */
+export const HEALTH_LABEL: Record<FileHealth['state'], { text: string; tone: PillTone }> = {
+  unknown: { text: 'Not checked yet', tone: 'neutral' },
+  healthy: { text: 'Healthy', tone: 'positive' },
+  suspect: { text: 'Checking again soon', tone: 'warning' },
+  unhealthy: { text: 'Broken', tone: 'negative' },
+  inconclusive: { text: 'Could not check', tone: 'warning' },
+  repairing: { text: 'Repairing', tone: 'running' },
+  repaired: { text: 'Repaired', tone: 'positive' },
+}
+
+/** The health line of a Usenet stream file: its state, the last check and Check now. */
+function HealthLine({ file, health, checking, note, onCheck }: {
+  file: TitleFile; health: FileHealth; checking: boolean; note?: string; onCheck: () => void
+}) {
+  const label = HEALTH_LABEL[health.state]
+  const ago = agoText(health.last_check_at ?? undefined)
+  const missing = health.missing_count > 0 && health.state !== 'healthy' && health.state !== 'repaired'
+    ? `${health.missing_count} ${health.missing_count === 1 ? 'article' : 'articles'} missing` : null
+  return (
+    <div className="tdm-health">
+      <Pill tone={checking ? 'running' : label.tone}>{checking ? 'Checking' : label.text}</Pill>
+      {(ago || missing) && <span className="tdm-health-facts">{[ago && `Checked ${ago}`, missing].filter(Boolean).join(' · ')}</span>}
+      <button type="button" className="btn tdm-check-btn" disabled={checking} aria-busy={checking}
+        aria-label={`Check now ${fileName(file.rel_path)}`} onClick={onCheck}>{checking ? 'Checking…' : 'Check now'}</button>
+      {note && <p className="tdm-health-note" role="alert">{note}</p>}
+    </div>
+  )
+}
 
 /** The body of a file edit: only the fields that changed. Languages are a comma list; an empty group clears it. */
 export function filePatch(file: TitleFile, draft: { quality: string; languages: string; release_group: string }) {
@@ -80,6 +112,8 @@ export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose
   const [asking, setAsking] = useState(false)
   const [pending, setPending] = useState(false)
   const [result, setResult] = useState<{ text: string; failed: string[] } | null>(null)
+  const [checking, setChecking] = useState<ReadonlySet<string>>(new Set())
+  const [checkNotes, setCheckNotes] = useState<ReadonlyMap<string, string>>(new Map())
   const items = files.data?.items ?? []
   const picked = items.filter((f) => chosen.has(f.id))
   const pathOf = new Map(items.map((f) => [f.id, f.rel_path]))
@@ -89,6 +123,31 @@ export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose
     void client.invalidateQueries({ queryKey: key })
     void client.invalidateQueries({ queryKey: ['title', title.id] })
     if (title.kind === 'series') void client.invalidateQueries({ queryKey: ['series-episodes', title.id] })
+  }
+
+  const note = (fileId: string, text?: string) => setCheckNotes((m) => {
+    const next = new Map(m)
+    if (text) next.set(fileId, text); else next.delete(fileId)
+    return next
+  })
+  // A check can take minutes: the row stays busy until moss answers.
+  const check = async (fileId: string) => {
+    setChecking((s) => new Set(s).add(fileId))
+    note(fileId)
+    try {
+      const res = await checkFileHealth(fileId)
+      if (res.health === null) {
+        // The check's action removed the file.
+        refresh()
+      } else {
+        const health = res.health
+        client.setQueryData<{ items: TitleFile[] }>(key, (old) => old && { ...old, items: old.items.map((f) => (f.id === fileId ? { ...f, health } : f)) })
+      }
+    } catch (err) {
+      note(fileId, err instanceof ApiError && err.status === 409 ? 'A check is already running.' : refusalText(err, "Couldn't check the file"))
+    } finally {
+      setChecking((s) => { const next = new Set(s); next.delete(fileId); return next })
+    }
   }
 
   const remove = async () => {
@@ -129,6 +188,7 @@ export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose
                 <div className="tdm-text">
                   <p className="tdm-name" title={f.rel_path}>{f.episodes.length > 0 && <span className="tdm-code">{codes(f)}</span>}{fileName(f.rel_path)}</p>
                   <p className="tdm-facts">{facts.join(' · ')}</p>
+                  {f.health && <HealthLine file={f} health={f.health} checking={checking.has(f.id)} note={checkNotes.get(f.id)} onCheck={() => void check(f.id)} />}
                 </div>
                 <button type="button" className="btn tdm-edit-btn" aria-expanded={editing === f.id} aria-label={`Edit ${fileName(f.rel_path)}`}
                   onClick={() => setEditing(editing === f.id ? null : f.id)}>Edit</button>

@@ -842,7 +842,9 @@ export interface paths {
         /**
          * Replace a download client
          * @description Same checks as `createDownloadClient`. A `secret` left out keeps the
-         *     stored one; an empty one clears it.
+         *     stored one; an empty one clears it. A `usenet` client whose host,
+         *     port or user name changes makes its `suspect` and `inconclusive`
+         *     stream files due for a health check now, with state `unknown`.
          */
         put: operations["replaceDownloadClient"];
         post?: never;
@@ -1840,6 +1842,37 @@ export interface paths {
         patch: operations["updateFile"];
         trace?: never;
     };
+    "/api/v1/admin/files/{id}/health-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a Usenet stream file's articles now
+         * @description Runs the health check of a Usenet stream file now (STAT of every
+         *     segment, BODY of the first and 2 random ones) and answers its new
+         *     health. The two-miss rule holds: a first miss gives `suspect`; only
+         *     a second miss in a row gives `unhealthy` and runs the client's
+         *     `on_unhealthy` action. When the release kept PAR2 volumes and the
+         *     client's `repair` is `on`, a second miss gives `repairing` instead
+         *     and the repair runs in the background. When the action removed the
+         *     file, `health` is null. A connection, login or time-out error gives
+         *     `inconclusive`. A file that is not a live Usenet stream file is
+         *     404; a check of the file already running is 409 `already_running`.
+         */
+        post: operations["checkFileHealth"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/files/delete": {
         parameters: {
             query?: never;
@@ -1889,8 +1922,12 @@ export interface paths {
          *     or when the delete fails), `download_failed`
          *     (reason, and `manual: true` when an administrator marked it or
          *     removed it with the blocklist), `file_deleted` (path, file_id),
-         *     `file_renamed` (old_path, new_path, file_id) and `file_moved`
-         *     (old_path, new_path, old_library_id, new_library_id, file_id). A grab writes one row
+         *     `file_renamed` (old_path, new_path, file_id), `file_moved`
+         *     (old_path, new_path, old_library_id, new_library_id, file_id),
+         *     `health_check_failed` (a Usenet stream file missed articles at two
+         *     checks in a row; reason, missing, action, removed, path,
+         *     file_id) and `health_check_repaired` (its gone articles were
+         *     rebuilt from PAR2; reason, segments, path, file_id). A grab writes one row
          *     per listed episode in the library, or one row with no episode for a
          *     whole season; a grab whose title is not in its library writes none.
          */
@@ -1924,8 +1961,12 @@ export interface paths {
          *     or when the delete fails), `download_failed`
          *     (reason, and `manual: true` when an administrator marked it or
          *     removed it with the blocklist), `file_deleted` (path, file_id),
-         *     `file_renamed` (old_path, new_path, file_id) and `file_moved`
-         *     (old_path, new_path, old_library_id, new_library_id, file_id). A grab writes one row
+         *     `file_renamed` (old_path, new_path, file_id), `file_moved`
+         *     (old_path, new_path, old_library_id, new_library_id, file_id),
+         *     `health_check_failed` (a Usenet stream file missed articles at two
+         *     checks in a row; reason, missing, action, removed, path,
+         *     file_id) and `health_check_repaired` (its gone articles were
+         *     rebuilt from PAR2; reason, segments, path, file_id). A grab writes one row
          *     per listed episode in the library, or one row with no episode for a
          *     whole season; a grab whose title is not in its library writes none.
          */
@@ -5868,11 +5909,35 @@ export interface components {
             custom_format_score: number | null;
             /** @description The names of the custom formats the file name matches. */
             custom_formats: string[];
+            /** @description Usenet stream files only; null for other files. */
+            health: components["schemas"]["FileHealth"] | null;
+        };
+        /**
+         * @description The article health of a Usenet stream file. Checks run on a
+         *     schedule: after a healthy check the next is `posted + 2 × (now −
+         *     posted)`, 1 to 90 days away, ±10 %. `suspect`: one check missed
+         *     articles, checked again in 15 minutes. `unhealthy`: two in a row
+         *     did. `repairing`: two in a row did and a PAR2 repair is queued or
+         *     running (the action waits for it). `repaired`: every article is
+         *     there, some rebuilt from PAR2; scheduled like `healthy`.
+         *     `inconclusive`: the provider could not be reached, tried again
+         *     in 30 minutes. A playback read that met a missing article makes the
+         *     file due now.
+         */
+        FileHealth: {
+            /** @enum {string} */
+            state: "unknown" | "healthy" | "suspect" | "unhealthy" | "inconclusive" | "repairing" | "repaired";
+            /** Format: date-time */
+            last_check_at: string | null;
+            /** Format: date-time */
+            next_check_at: string;
+            /** @description Articles missing or damaged at the last check. */
+            missing_count: number;
         };
         HistoryEntry: {
             id: string;
             /** @enum {string} */
-            event: "grabbed" | "imported" | "upgraded" | "download_failed" | "file_deleted" | "file_renamed" | "file_moved";
+            event: "grabbed" | "imported" | "upgraded" | "download_failed" | "file_deleted" | "file_renamed" | "file_moved" | "health_check_failed" | "health_check_repaired";
             episode: {
                 id: string;
                 /** @description Null when the episode is gone. */
@@ -8431,10 +8496,35 @@ export interface components {
              *     (within `connections`); `sample` checks about 5%. A grab with an
              *     article gone fails and its release is blocklisted. Any other
              *     kind refuses it (`invalid_download_client`, field `verify`).
+             *     A file imported after a `full` check counts as health-checked
+             *     at import.
              * @default full
              * @enum {string}
              */
             verify: "full" | "sample";
+            /**
+             * @description `usenet` only: what happens when a stream file misses articles
+             *     at two health checks in a row. `research` blocklists the
+             *     release, deletes the file and searches again when the item is
+             *     monitored; `remove` does the same without the search; `nothing`
+             *     only writes the `health_check_failed` history event (every
+             *     action writes it once). Any other kind refuses it
+             *     (`invalid_download_client`, field `on_unhealthy`).
+             * @default research
+             * @enum {string}
+             */
+            on_unhealthy: "research" | "remove" | "nothing";
+            /**
+             * @description `usenet` only: whether a stream file that misses articles at two
+             *     health checks in a row is first repaired from the release's PAR2
+             *     volumes. `on` runs the repair in the background (one at a time)
+             *     and the `on_unhealthy` action only when it fails; `off` runs the
+             *     action at once. Any other kind refuses it
+             *     (`invalid_download_client`, field `repair`).
+             * @default on
+             * @enum {string}
+             */
+            repair: "on" | "off";
             /**
              * @description The titles whose grabs may use this client (see `listTags`). Left
              *     out: none. A bad tag is `invalid_download_client`, field `tags`.
@@ -8471,6 +8561,16 @@ export interface components {
              * @enum {string|null}
              */
             verify: "full" | "sample" | null;
+            /**
+             * @description `usenet`: the action after two failed health checks. A client saved before the setting shows `research`. Null for other kinds.
+             * @enum {string|null}
+             */
+            on_unhealthy: "research" | "remove" | "nothing" | null;
+            /**
+             * @description `usenet`: whether a failed health check repairs from PAR2 first. A client saved before the setting shows `on`. Null for other kinds.
+             * @enum {string|null}
+             */
+            repair: "on" | "off" | null;
             tags: components["schemas"]["TagList"];
             /** Format: date-time */
             created_at: string;
@@ -12428,6 +12528,43 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    checkFileHealth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file's health after the check. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        file_id: string;
+                        health: components["schemas"]["FileHealth"] | null;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description A check of the file is already running (`already_running`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     deleteFiles: {

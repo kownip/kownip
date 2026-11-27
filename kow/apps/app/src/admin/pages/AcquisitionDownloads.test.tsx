@@ -11,7 +11,8 @@ const T = '2026-01-01T00:00:00Z'
 const clientBase = {
   id: 'c1', name: 'SAB', kind: 'sabnzbd', protocol: 'usenet', host: 'sab.lan', port: 8080, use_tls: false, url_base: '', username: '',
   secret_set: true, category: 'kownip', priority: 1, enabled: true, remove_completed: true, remove_failed: true,
-  watch_folder: '', completed_folder: '', on_demand: false, seed_ratio: null, seed_minutes: null, connections: null as number | null, verify: null as 'full' | 'sample' | null, created_at: T, updated_at: T,
+  watch_folder: '', completed_folder: '', on_demand: false, seed_ratio: null, seed_minutes: null, connections: null as number | null, verify: null as 'full' | 'sample' | null,
+  on_unhealthy: null as 'research' | 'remove' | 'nothing' | null, repair: null as 'on' | 'off' | null, created_at: T, updated_at: T,
 }
 
 /** moss's indexer, client, mapping, search, grab, blocklist and request routes, in memory. */
@@ -434,6 +435,71 @@ test('Article check: editing shows the saved value; a client saved before the se
   fireEvent.click(within(list).getByRole('button', { name: 'Edit Old' }))
   dialog = within(await screen.findByRole('dialog', { name: 'Edit Old' }))
   expect(dialog.getByLabelText('Article check')).toHaveProperty('value', 'full')
+})
+
+test('health settings: a new Usenet client sends the defaults, then the chosen values; other kinds send none', async () => {
+  renderPage('/download/clients')
+  const list = await screen.findByRole('list', { name: 'Download Clients' })
+  const add = async (protocol: string, name?: string) => {
+    fireEvent.click(within(list).getByRole('button', { name: /Add download client/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add Download Client' })
+    const form = within(within(dialog).getByRole('form', { name: 'Add Download Client' }))
+    fireEvent.click(form.getByRole('radio', { name: protocol }))
+    if (name) fireEvent.click(form.getByRole('radio', { name }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next' }))
+    return { panel: within(dialog), form }
+  }
+  const posted = () => sent('POST', '/api/v1/admin/download-clients')
+
+  let { panel, form } = await add('Usenet')
+  const broken = form.getByLabelText('When a file is broken')
+  expect(broken).toHaveProperty('value', 'research')
+  expect(within(broken).getAllByRole('option').map((o) => o.textContent)).toEqual(['Search for another release', 'Remove the file', 'Do nothing'])
+  const par2 = form.getByLabelText('PAR2 repair')
+  expect(par2).toHaveProperty('value', 'on')
+  expect(within(par2).getAllByRole('option').map((o) => o.textContent)).toEqual(['On', 'Off'])
+  expect(form.getByText(/This happens when a missing article is found twice/)).toBeTruthy()
+  expect(form.getByText(/This reads the whole release once/)).toBeTruthy()
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(1))
+  expect(posted()[0]!.body).toMatchObject({ kind: 'usenet', on_unhealthy: 'research', repair: 'on' })
+
+  ;({ panel, form } = await add('Usenet'))
+  fireEvent.change(form.getByLabelText('When a file is broken'), { target: { value: 'nothing' } })
+  fireEvent.change(form.getByLabelText('PAR2 repair'), { target: { value: 'off' } })
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(2))
+  expect(posted()[1]!.body).toMatchObject({ kind: 'usenet', on_unhealthy: 'nothing', repair: 'off' })
+
+  ;({ panel, form } = await add('Torrent', 'Torrent Engine'))
+  expect(form.queryByLabelText('When a file is broken')).toBeNull()
+  expect(form.queryByLabelText('PAR2 repair')).toBeNull()
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(3))
+  expect(posted()[2]!.body).not.toHaveProperty('on_unhealthy')
+  expect(posted()[2]!.body).not.toHaveProperty('repair')
+})
+
+test('health settings: editing shows the saved values; a client saved before the settings shows the defaults', async () => {
+  server = fakeServer([
+    { id: 'c3', name: 'News', kind: 'usenet', host: 'news.example', port: 563, use_tls: true, on_unhealthy: 'remove', repair: 'off' },
+    { id: 'c4', name: 'Old', kind: 'usenet', host: 'old.example', port: 563, use_tls: true },
+  ])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download/clients')
+  const list = await screen.findByRole('list', { name: 'Download Clients' })
+  fireEvent.click(within(list).getByRole('button', { name: 'Edit News' }))
+  let dialog = within(await screen.findByRole('dialog', { name: 'Edit News' }))
+  expect(dialog.getByLabelText('When a file is broken')).toHaveProperty('value', 'remove')
+  expect(dialog.getByLabelText('PAR2 repair')).toHaveProperty('value', 'off')
+  fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(sent('PUT', '/api/v1/admin/download-clients/c3')).toHaveLength(1))
+  expect(sent('PUT', '/api/v1/admin/download-clients/c3')[0]!.body).toMatchObject({ on_unhealthy: 'remove', repair: 'off' })
+
+  fireEvent.click(within(list).getByRole('button', { name: 'Edit Old' }))
+  dialog = within(await screen.findByRole('dialog', { name: 'Edit Old' }))
+  expect(dialog.getByLabelText('When a file is broken')).toHaveProperty('value', 'research')
+  expect(dialog.getByLabelText('PAR2 repair')).toHaveProperty('value', 'on')
 })
 
 test('searches, shows each verdict and grabs a release', async () => {
