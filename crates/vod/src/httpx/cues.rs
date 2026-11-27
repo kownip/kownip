@@ -306,12 +306,7 @@ impl MkvLazy {
         // The earliest raw time any track needs (`to_ticks` rounds down).
         let s_raw = (to_ticks(start_ms) as i64).wrapping_sub(max_off).max(0) as u64;
         let times = &self.cues.times;
-        let start = times
-            .iter()
-            .rev()
-            .find(|&&t| t <= s_raw)
-            .copied()
-            .unwrap_or(0);
+        let at = times.iter().rposition(|&t| t <= s_raw);
         // The planner reads up to the first cue at or after the latest raw
         // time any track needs (rounded up), plus its extra bytes: enough for
         // the successor of the segment's last frame, which gives its duration.
@@ -324,17 +319,42 @@ impl MkvLazy {
         };
         let end = end.min(self.cues.duration);
         let mut r = reader(counters, file);
-        let window = crate::mkv::Demuxer
-            .read_cue_window(
-                self.base.as_ref(),
-                &mut r,
-                start,
-                end,
-                file.size().max(0) as u64,
-                Some(tl.min_pts.clone()),
-                true,
-            )
-            .map_err(super::map_demuxer_error)?;
+        let mut read = |start| {
+            crate::mkv::Demuxer
+                .read_cue_window(
+                    self.base.as_ref(),
+                    &mut r,
+                    start,
+                    end,
+                    file.size().max(0) as u64,
+                    Some(tl.min_pts.clone()),
+                    true,
+                )
+                .map_err(super::map_demuxer_error)
+        };
+        let mut window = read(at.map_or(0, |i| times[i]))?;
+        // A track other than the first whose window starts a frame or more
+        // (and under a second) after the raw time the segment needs from it
+        // lost frames stored before the start cue's cluster (a laced audio
+        // block that began in the previous cluster): read once more from the
+        // cue before.
+        let late = |window: &crate::mkv::CueWindow| {
+            let start = to_ticks(start_ms) as i64;
+            let av_tracks = skeleton.iter().zip(&window.tracks).enumerate();
+            av_tracks
+                .filter(|(_, (t, _))| av(t))
+                .skip(1)
+                .any(|(i, (_, raw))| {
+                    let need = start.wrapping_sub(tl.offsets.get(i).copied().unwrap_or(0));
+                    let first = raw.first_frame_time_offset as i64;
+                    raw.frames.first().is_some_and(|f| {
+                        (f.duration as i64..scale as i64).contains(&first.wrapping_sub(need))
+                    })
+                })
+        };
+        if let Some(i) = at.filter(|&i| i > 0 && late(&window)) {
+            window = read(times[i - 1])?;
+        }
         let mut out = Vec::with_capacity(skeleton.len());
         for (i, (base, raw)) in skeleton.iter().zip(window.tracks).enumerate() {
             let mut track = base.clone();

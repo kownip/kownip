@@ -732,10 +732,15 @@ impl FrameParser {
             });
             match self.state {
                 WAIT_START => {
-                    if frame_tc < self.start_time {
+                    // A cue window (`raw`) keeps the other tracks' frames from
+                    // the start of the read: a laced audio block can start
+                    // before the start cue and still hold frames the segment
+                    // needs (the caller slices every track by decode time).
+                    let lead = self.av.first() == Some(&idx);
+                    if frame_tc < self.start_time && (lead || !self.raw) {
                         return Ok(());
                     }
-                    if self.av.first() == Some(&idx) {
+                    if lead {
                         self.state = WAIT_END;
                     }
                 }
@@ -748,7 +753,12 @@ impl FrameParser {
                     }
                     return Ok(());
                 }
-                DONE => {
+                // A cue window (`raw`) keeps every other track until its own
+                // frames reach `end_time`: a muxer interleaves by decode
+                // time, so audio up to the end key's presentation time is
+                // stored after that key, in the next cluster. Stopping there
+                // drops a frame and the next window's audio starts late.
+                DONE if !self.raw || frame_tc >= self.end_time => {
                     self.contexts[idx].done = true;
                     self.contexts[idx].end_tc = Some(frame_tc);
                     if self.av.iter().all(|&i| self.contexts[i].done) {
