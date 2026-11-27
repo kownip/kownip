@@ -1102,7 +1102,8 @@ impl FrameParser {
                 }
             })
             .collect();
-        crate::media::shift_tracks(&mut md.tracks, &shifts);
+        let origin = window_origin(md);
+        crate::media::shift_tracks(&mut md.tracks, &shifts, origin.as_deref());
         if md.duration_unknown {
             let end = self
                 .av
@@ -1156,6 +1157,27 @@ pub(super) fn parse_frame_window(
         super::dts_derive::derive_dts_in_window(track, window, window_base);
     }
     Ok(())
+}
+/// The timeline origin `shift_tracks` must use for a window that starts later
+/// in the file: the first cue's time in each track's ticks, so the constant
+/// that keeps timestamps non-negative is the one the whole-file parse computes
+/// (from its first frames, which sit at the first cue) and not one from the
+/// window's own, later, first frames. A window starts later when its start
+/// time is past the first cue's time (`get_read_frames_request` sets a window
+/// from the file's start to exactly that time). `None` (each track's own first
+/// frame) for a window from the file's start, and for a file without cues
+/// (every window is then the whole segment).
+fn window_origin(md: &BaseMetadata) -> Option<Vec<u64>> {
+    let first = md.cues.first()?;
+    if md.start_time <= first.time {
+        return None;
+    }
+    Some(
+        md.tracks
+            .iter()
+            .map(|t| crate::media::rescale_time(first.time, md.timescale, t.media_info.timescale))
+            .collect(),
+    )
 }
 pub(super) fn parse_all_impl(
     data: &[u8],

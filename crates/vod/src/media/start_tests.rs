@@ -107,3 +107,30 @@ fn records_how_far_each_track_moved() {
     assert_eq!(tracks[0].start_shift, 5000);
     assert_eq!(tracks[1].start_shift, 5000 * 48);
 }
+
+/// A window from later in the file computes the constant from the file's
+/// origin, so it gets the whole-file parse's timeline; without one, the
+/// window's own late first frames need no constant and land `shift` early.
+#[test]
+fn shift_tracks_origin_keeps_window_on_file_timeline() {
+    let mut whole = vec![video(0, 0), audio(0, 4)];
+    shift_tracks(&mut whole, &[83, 0], None);
+    assert_eq!(whole[0].timeline_late, 83);
+    assert_eq!(whole[0].first_frame_time_offset, 0);
+    assert_eq!(whole[1].first_frame_time_offset, 83 * 48);
+
+    let window = || vec![video(8467, 0), audio(8460 * 48, 4)];
+    let mut own = window();
+    shift_tracks(&mut own, &[83, 0], None);
+    assert_eq!(own[0].timeline_late, 0);
+    assert_eq!(own[0].first_frame_time_offset, 8467 - 83);
+
+    let mut fixed = window();
+    shift_tracks(&mut fixed, &[83, 0], Some(&[0, 0]));
+    assert_eq!(
+        fixed.iter().map(|t| t.timeline_late).collect::<Vec<_>>(),
+        [83, 83 * 48]
+    );
+    assert_eq!(fixed[0].first_frame_time_offset, 8467);
+    assert_eq!(fixed[1].first_frame_time_offset, (8460 + 83) * 48);
+}

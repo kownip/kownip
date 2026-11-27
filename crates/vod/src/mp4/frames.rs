@@ -1267,7 +1267,7 @@ fn read_frames_impl(
         result.track_count[tm.info.media_type.0 as usize] += 1;
         result.tracks.push(out);
     }
-    media::shift_tracks(&mut result.tracks, &shifts);
+    media::shift_tracks(&mut result.tracks, &shifts, None);
     result.total_track_count = result.tracks.len() as u32;
     Ok(())
 }

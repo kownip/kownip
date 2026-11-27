@@ -638,12 +638,19 @@ pub fn start_at_first_video_frame(tracks: &mut [Track]) -> Vec<usize> {
 /// constant, the same for all tracks, moves the set later by as much as the
 /// worst track needs. A/V sync is the difference between the shifts and stays
 /// as the source has it. Nothing moves when every shift is 0.
-pub fn shift_tracks(tracks: &mut [Track], shifts: &[u64]) {
+///
+/// `origin` (per track, in the track's ticks) replaces each track's
+/// `first_frame_time_offset` when the constant is computed, and only there.
+/// A parse of a window that starts later in the file passes the file's start
+/// timeline, so the constant (and so the timeline) is the one the whole-file
+/// parse gets; `None` uses the tracks' own first frames.
+pub fn shift_tracks(tracks: &mut [Track], shifts: &[u64], origin: Option<&[u64]>) {
     let mut late_us = 0u64;
-    for (t, &shift) in tracks.iter().zip(shifts) {
+    for (i, (t, &shift)) in tracks.iter().zip(shifts).enumerate() {
         let scale = t.media_info.timescale as u64;
-        if shift > t.first_frame_time_offset && scale != 0 {
-            let need = shift - t.first_frame_time_offset;
+        let first = origin.map_or(t.first_frame_time_offset, |o| o[i]);
+        if shift > first && scale != 0 {
+            let need = shift - first;
             late_us = late_us.max(need.wrapping_mul(1_000_000).div_ceil(scale));
         }
     }
