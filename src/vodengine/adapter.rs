@@ -154,9 +154,35 @@ impl SyncEngine for SyncVod<'_> {
 
 #[async_trait]
 impl Engine for VodAdapter {
-    async fn serve(&self, request: VodRequest) -> VodResponse {
+    async fn serve(&self, mut request: VodRequest) -> VodResponse {
         let engine = Arc::clone(&self.engine);
-        match tokio::task::spawn_blocking(move || engine.handler().handle(&request)).await {
+        // vod builds the whole answer before the first byte goes out. When
+        // the client gives up (hls.js aborts a slow segment and asks again),
+        // axum drops this future; the guard then fires the token, which ends
+        // the build at its next read of an on-demand file instead of leaving
+        // it to download on a blocking thread. The same token cancels the
+        // request's vod context (vod watches it while it waits on a
+        // transcode).
+        let token = CancellationToken::new();
+        let _stop_on_drop = token.clone().drop_guard();
+        let (context, stop) = request.context.with_cancel();
+        request.context = context;
+        let watched = token.clone();
+        let watcher = tokio::spawn(async move {
+            watched.cancelled().await;
+            stop.cancel();
+        });
+        let read_cancel = token.clone();
+        let joined = tokio::task::spawn_blocking(move || {
+            crate::storage::stream::with_read_cancel(read_cancel, || {
+                engine.handler().handle(&request)
+            })
+        })
+        .await;
+        // The answer is built; this only ends the watcher.
+        token.cancel();
+        let _ = watcher.await;
+        match joined {
             Ok(response) => response,
             Err(e) => {
                 let status = 500;
