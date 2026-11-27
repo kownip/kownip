@@ -429,9 +429,16 @@ fn find_bin(name: &str) -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
-/// One fMP4 fragment's video run: tfdt and each sample's (duration,
-/// composition offset).
+/// One fMP4 fragment's first run (the video): tfdt and each sample's
+/// (duration, composition offset).
 fn fragment_run(seg: &[u8]) -> (u64, Vec<(u32, i32)>) {
+    let (_, tfdt, samples) = fragment_runs(seg).swap_remove(0);
+    (tfdt, samples)
+}
+
+/// Every track run of one fMP4 fragment, in traf order: track ID, tfdt and
+/// each sample's (duration, composition offset).
+fn fragment_runs(seg: &[u8]) -> Vec<(u32, u64, Vec<(u32, i32)>)> {
     fn boxes(buf: &[u8]) -> Vec<(&[u8; 4], &[u8])> {
         let mut out = Vec::new();
         let mut p = 0;
@@ -444,7 +451,7 @@ fn fragment_run(seg: &[u8]) -> (u64, Vec<(u32, i32)>) {
         out
     }
     let be32 = |b: &[u8], at: usize| u32::from_be_bytes(b[at..at + 4].try_into().unwrap());
-    let (mut tfdt, mut samples) = (None, Vec::new());
+    let mut runs = Vec::new();
     for (kind, moof) in boxes(seg) {
         if kind != b"moof" {
             continue;
@@ -453,11 +460,16 @@ fn fragment_run(seg: &[u8]) -> (u64, Vec<(u32, i32)>) {
             if kind != b"traf" {
                 continue;
             }
-            let mut default_dur = 0;
+            let (mut tfdt, mut samples) = (None, Vec::new());
+            let (mut id, mut default_dur) = (0, 0);
             for (kind, b) in boxes(traf) {
                 let flags = be32(b, 0) & 0xff_ffff;
                 match kind {
-                    b"tfhd" if flags & 0x8 != 0 => {
+                    b"tfhd" => {
+                        id = be32(b, 4);
+                        if flags & 0x8 == 0 {
+                            continue;
+                        }
                         let at = 8
                             + if flags & 0x1 != 0 { 8 } else { 0 }
                             + if flags & 0x2 != 0 { 4 } else { 0 };
@@ -493,9 +505,11 @@ fn fragment_run(seg: &[u8]) -> (u64, Vec<(u32, i32)>) {
                     _ => {}
                 }
             }
+            runs.push((id, tfdt.expect("tfdt"), samples));
         }
     }
-    (tfdt.expect("tfdt"), samples)
+    assert!(!runs.is_empty(), "no traf");
+    runs
 }
 
 /// HEVC open GOP (CRA with RASL leading pictures, as x265 `open-gop=1`
@@ -599,5 +613,128 @@ fn cues_open_gop_hevc_keeps_every_frame() {
             frames += n;
         }
         assert_eq!(frames, 12 * 24, "{label}: frames served");
+    }
+}
+
+/// The audio of an open-GOP HEVC + FLAC Matroska (the Night of the Living
+/// Dead 4K remux's layout). A muxer interleaves by decode time, so the audio
+/// up to a key's presentation time is stored after that key, in the next
+/// cluster. A Cues window used to stop every track at the first frame after
+/// the end key, so the last FLAC frame of the segment went missing, the next
+/// segment's audio decode time jumped by just over two frames, and Chromium's
+/// MSE treated that as a discontinuity on every track of the SourceBuffer.
+/// That reset the video's coded frame group mid-GOP, and the next RASL
+/// picture failed in VideoToolbox (-17694). Every track's decode time must run
+/// on across segments, in both paths.
+#[test]
+fn cues_open_gop_hevc_audio_is_contiguous() {
+    let Some(ffmpeg) = find_bin("ffmpeg") else {
+        return;
+    };
+    let encoders = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .unwrap();
+    if !String::from_utf8_lossy(&encoders.stdout).contains(" libx265 ") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let name = "hevc_open_gop_flac.mkv";
+    let out = std::process::Command::new(&ffmpeg)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=24000/1001:duration=12",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=14",
+            "-c:v",
+            "libx265",
+            "-preset",
+            "ultrafast",
+            "-x265-params",
+            "open-gop=1:keyint=48:min-keyint=48:scenecut=0:bframes=2:b-adapt=0:log-level=error",
+            "-c:a",
+            "flac",
+        ])
+        .arg(dir.path().join(name))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // mkvmerge laces the audio (eight FLAC frames a block), so a block can
+    // start before a window's start cue and still hold frames it needs. The
+    // subtitle track's cues (one every 50 ms, as the real file's subtitle
+    // cues) put start cues inside such blocks.
+    let mut names = vec![name.to_owned()];
+    if let Some(mkvmerge) = find_bin("mkvmerge") {
+        let laced = "hevc_open_gop_flac_laced.mkv";
+        let mut srt = String::new();
+        for n in 0..240u32 {
+            let at = |ms: u32| format!("00:00:{:02},{:03}", ms / 1000, ms % 1000);
+            let start = n * 50;
+            srt += &format!("{}\n{} --> {}\nx\n\n", n + 1, at(start), at(start + 40));
+        }
+        std::fs::write(dir.path().join("subs.srt"), srt).unwrap();
+        let out = std::process::Command::new(mkvmerge)
+            .args(["-q", "-o"])
+            .arg(dir.path().join(laced))
+            .arg(dir.path().join(name))
+            .arg(dir.path().join("subs.srt"))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        names.push(laced.to_owned());
+    }
+    let root = dir.path().to_string_lossy().into_owned();
+    for name in &names {
+        audio_runs_on(&root, name);
+    }
+}
+
+/// Every track of `name` starts each fragment where the previous one ended,
+/// and all fourteen seconds of its audio are served, in both paths.
+fn audio_runs_on(root: &str, name: &str) {
+    let playlist = format!("/hlsfmp4/{name}/index-v1-a1.m3u8");
+    for (label, min) in [("whole-file", u64::MAX), ("cues", 0)] {
+        let label = format!("{name} {label}");
+        let (e, _) = engine(root, min);
+        let count = segment_count(&e, &playlist);
+        assert!(count >= 3, "{label}: {count} segments");
+        // Per track ID: the decode time the next fragment must start at, and
+        // the total served.
+        let mut next = std::collections::HashMap::new();
+        let mut served = std::collections::HashMap::new();
+        for i in 1..=count {
+            let path = format!("/hlsfmp4/{name}/seg-{i}-v1-a1.m4s");
+            let resp = get(&e, &path);
+            assert_eq!(resp.status, 200, "{label} {path}");
+            for (id, tfdt, samples) in fragment_runs(&resp.body) {
+                let duration: u64 = samples.iter().map(|s| s.0 as u64).sum();
+                if let Some(&at) = next.get(&id) {
+                    assert_eq!(tfdt, at, "{label} {path}: track {id} decode time");
+                }
+                next.insert(id, tfdt + duration);
+                *served.entry(id).or_insert(0) += duration;
+            }
+        }
+        let audio = served[&2];
+        // All fourteen seconds of the audio, within a frame.
+        assert!(
+            (14 * 90_000 - 8_640..=14 * 90_000 + 8_640).contains(&audio),
+            "{label}: audio served {audio}"
+        );
     }
 }
