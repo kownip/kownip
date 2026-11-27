@@ -14,6 +14,10 @@ name = "moss"
 path = "src/main.rs"
 
 [[bin]]
+name = "usenet-check"
+path = "src/bin/usenet-check.rs"
+
+[[bin]]
 name = "tmdb-stub"
 path = "src/bin/tmdb-stub.rs"
 required-features = ["mock"]

@@ -20,6 +20,7 @@ pub mod qbittorrent;
 pub mod sabnzbd;
 mod torrent_file;
 pub mod transmission;
+pub mod usenet_check;
 
 #[cfg(test)]
 mod adapter_tests;
@@ -29,6 +30,10 @@ mod engine_torrent_tests;
 mod engine_usenet_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod usenet_check_tests;
+#[cfg(test)]
+pub(crate) mod usenet_testkit;
 
 use std::time::Duration;
 
@@ -183,6 +188,39 @@ pub struct Connection {
     /// Built-in Usenet engine: connections to open to the provider; `None`
     /// uses the engine's default.
     pub connections: Option<u32>,
+    /// Built-in Usenet engine: how many articles a grab checks.
+    pub verify: Verify,
+}
+
+/// How many articles the built-in Usenet engine checks (STAT) when it adds
+/// a release. A missing article fails the grab.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verify {
+    /// Every article of every playable file (video files and the archive
+    /// volumes that hold them).
+    #[default]
+    Full,
+    /// A sample of about 5 % of the articles.
+    Sample,
+}
+
+impl Verify {
+    /// Every value, in the order the API lists them.
+    pub const ALL: [Verify; 2] = [Verify::Full, Verify::Sample];
+
+    /// The stored and API name.
+    pub fn key(self) -> &'static str {
+        match self {
+            Verify::Full => "full",
+            Verify::Sample => "sample",
+        }
+    }
+
+    /// The value with the name `key`.
+    pub fn from_key(key: &str) -> Option<Verify> {
+        Verify::ALL.into_iter().find(|v| v.key() == key)
+    }
 }
 
 /// The output path of an on-demand download: what follows names the item in

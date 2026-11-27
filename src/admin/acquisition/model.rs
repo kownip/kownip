@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::download::{ClientKind, Connection, DEFAULT_CATEGORY};
+use crate::download::{ClientKind, Connection, Verify, DEFAULT_CATEGORY};
 use crate::indexer::{check_base_url, Feed, IndexerKind};
 use crate::platform::api::{self, ErrorCode, Expected, Got, Invalid};
 use crate::platform::secrets::Secret;
@@ -195,6 +195,11 @@ pub struct ClientSettings {
     /// The built-in Usenet engine: connections to open to the provider.
     #[serde(default)]
     pub connections: Option<u32>,
+    /// The built-in Usenet engine: how many articles a grab checks. `None`
+    /// for other kinds, and for a client saved before the setting (it
+    /// works as `full`).
+    #[serde(default)]
+    pub verify: Option<Verify>,
     /// Tags: a title's grabs go to the client only when it has none or
     /// shares one with the title (`acquisition::tags`).
     #[serde(default)]
@@ -223,6 +228,7 @@ impl ClientSettings {
             seed_ratio: self.seed_ratio,
             seed_minutes: self.seed_minutes,
             connections: self.connections,
+            verify: self.verify.unwrap_or_default(),
         }
     }
 }
@@ -333,6 +339,8 @@ pub struct ClientInput {
     seed_minutes: Option<i64>,
     #[serde(default)]
     connections: Option<i64>,
+    #[serde(default)]
+    verify: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
 }
@@ -617,6 +625,20 @@ impl ClientInput {
                 )
             }
         };
+        let verify = match (kind == ClientKind::BuiltinUsenet, self.verify.as_deref()) {
+            (true, None) => Some(Verify::default()),
+            (true, Some(v)) => Some(Verify::from_key(v.trim()).ok_or_else(|| {
+                let keys = Verify::ALL.map(Verify::key);
+                Invalid::new("verify", Expected::OneOf, Got::Unknown)
+                    .allowed(keys)
+                    .error(CODE, format!("verify must be one of {}", keys.join(", ")))
+            })?),
+            (false, None) => None,
+            (false, Some(_)) => {
+                return Err(Invalid::new("verify", Expected::OneOf, Got::Malformed)
+                    .error(CODE, "verify is only for the usenet kind"))
+            }
+        };
         let watch_folder = folder("watch_folder", &self.watch_folder)?;
         let completed_folder = folder("completed_folder", &self.completed_folder)?;
         if host.contains(['/', ' ', '?', '#', '@']) || host.contains("://") {
@@ -671,6 +693,7 @@ impl ClientInput {
             seed_ratio,
             seed_minutes,
             connections,
+            verify,
             tags: crate::acquisition::tags::check(CODE, "tags", &self.tags)?,
         };
         Ok((settings, secret(CODE, "secret", self.secret.as_deref())?))

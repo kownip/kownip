@@ -1556,6 +1556,94 @@ async fn usenet_client_connections() {
 }
 
 #[tokio::test]
+async fn usenet_client_verify() {
+    let (app, db) = app().await;
+    let post = |body: Value| {
+        let app = app.clone();
+        async move {
+            call(
+                &app,
+                Method::POST,
+                "/api/v1/admin/download-clients",
+                Some(body),
+                ADMIN,
+            )
+            .await
+        }
+    };
+    let usenet = |name: &str| {
+        json!({"name": name, "kind": "usenet", "host": "news.example", "port": 563,
+               "use_tls": true, "username": "u", "secret": "p"})
+    };
+
+    // Left out: full.
+    let (status, created) = post(usenet("U1")).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["verify"], "full");
+    let uri = format!(
+        "/api/v1/admin/download-clients/{}",
+        created["id"].as_str().unwrap()
+    );
+
+    // Set to sample on replace.
+    let mut body = usenet("U1");
+    body["verify"] = json!("sample");
+    let (status, changed) = call(&app, Method::PUT, &uri, Some(body), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["verify"], "sample");
+
+    // A client saved before the setting shows (and works as) full.
+    let id = created["id"].as_str().unwrap();
+    let row = db
+        .db()
+        .query("SELECT body FROM download_clients WHERE id = ?")
+        .bind(id)
+        .fetch_one(db.db())
+        .await
+        .unwrap();
+    let mut stored: Value = serde_json::from_str(&row.get::<String>("body").unwrap()).unwrap();
+    stored.as_object_mut().unwrap().remove("verify");
+    db.db()
+        .query("UPDATE download_clients SET body = ? WHERE id = ?")
+        .bind(stored.to_string())
+        .bind(id)
+        .execute(db.db())
+        .await
+        .unwrap();
+    let (status, old) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{old}");
+    assert_eq!(old["verify"], "full");
+
+    // Unknown values.
+    for v in [json!("half"), json!(""), json!("FULL ")] {
+        let mut body = usenet("U2");
+        body["verify"] = v.clone();
+        let (status, answer) = post(body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{v}: {answer}");
+        assert_eq!(code(&answer), "invalid_download_client", "{v}: {answer}");
+    }
+    let mut body = usenet("U2");
+    body["verify"] = json!("half");
+    let (_, answer) = post(body).await;
+    assert_eq!(answer["error"]["details"]["field"], "verify");
+    assert_eq!(
+        answer["error"]["details"]["allowed"],
+        json!(["full", "sample"])
+    );
+
+    // Other kinds refuse it, and show null.
+    let sab = json!({"name": "S", "kind": "sabnzbd", "host": "sab.lan", "secret": "k"});
+    let mut body = sab.clone();
+    body["verify"] = json!("full");
+    let (status, answer) = post(body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["error"]["details"]["field"], "verify");
+    let (status, created) = post(sab).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["verify"], Value::Null);
+}
+
+#[tokio::test]
 async fn a_found_release_lists_its_languages_and_custom_formats() {
     let fake = FakeHttp::start(|seen: &Seen| match seen.q("t") {
         "caps" => ok(CAPS),

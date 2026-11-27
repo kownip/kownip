@@ -14,6 +14,11 @@
 //! from the provider, fail at import with InfiniDysk's reason; the poller
 //! blocklists them.
 //!
+//! The `verify` setting picks how many articles the import checks: `full`
+//! (every segment of every playable file) or `sample` (InfiniDysk's 5%).
+//! The import also keeps the PAR2 set and the posted date
+//! ([`UsenetRelease`]); the poller stores them for later checks and repair.
+//!
 //! Jobs are saved under `<folder>/.jobs/` (state, file layouts, the NZB):
 //! after a restart an unfinished job starts again where it can (a known
 //! layout skips the import). On-demand files survive anyway: their markers
@@ -36,7 +41,7 @@ use tokio::io::AsyncWriteExt;
 
 use super::{
     ClientKind, ClientStatus, Connection, DownloadClient, DownloadItem, Error, Grab, GrabSource,
-    ItemStatus,
+    ItemStatus, Verify,
 };
 use crate::storage::stream::Stream;
 
@@ -98,6 +103,117 @@ impl Server {
     }
 }
 
+/// The parts of an NZB kept after import: the PAR2 set and the posted date.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct UsenetRelease {
+    /// The earliest file date in the NZB, in Unix ms.
+    pub posted_at: Option<i64>,
+    /// The PAR2 volumes, in NZB order.
+    pub par2: Vec<Par2Volume>,
+}
+
+/// One PAR2 file of a post.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Par2Volume {
+    /// The file name from the NZB subject.
+    pub name: String,
+    /// The decoded size of the whole file (from the first article); `None`
+    /// when the article could not be read.
+    pub size: Option<u64>,
+    /// The segments, in order.
+    pub segments: Vec<Par2Segment>,
+}
+
+/// One article of a PAR2 file.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Par2Segment {
+    /// The message id, without angle brackets.
+    pub id: String,
+    /// The article size in the NZB (encoded bytes).
+    pub bytes: u32,
+    /// The decoded size; `None` when the file size is not known.
+    #[serde(default)]
+    pub size: Option<u32>,
+}
+
+/// The import rules for `verify`: `full` checks every segment.
+pub fn rules(verify: Verify) -> Rules {
+    Rules {
+        check_percent: match verify {
+            Verify::Full => 100,
+            Verify::Sample => infinidysk_core::media::SAMPLE_PERCENT,
+        },
+        ..Rules::default()
+    }
+}
+
+/// Reads the PAR2 set and the posted date of `nzb`. It reads the first
+/// article of each PAR2 file for the file size. A read that fails leaves
+/// the sizes `None`.
+pub async fn release_of(client: &Client, nzb: &infinidysk_queue::nzb::Nzb) -> UsenetRelease {
+    let posted_at = nzb
+        .files
+        .iter()
+        .filter_map(|f| f.date)
+        .min()
+        .map(|s| s.saturating_mul(1000));
+    // The pool limits the connections; a post has few PAR2 files.
+    let par2 = futures_util::future::join_all(
+        nzb.files
+            .iter()
+            .filter(|f| f.name().to_ascii_lowercase().ends_with(".par2") && !f.segments.is_empty())
+            .map(|f| par2_volume(client, f.name().to_string(), f.segments.clone())),
+    )
+    .await;
+    UsenetRelease { posted_at, par2 }
+}
+
+/// One PAR2 file: its segments, and the sizes from its first article.
+async fn par2_volume(
+    client: &Client,
+    name: String,
+    segments: Vec<infinidysk_queue::nzb::Segment>,
+) -> Par2Volume {
+    let first = client
+        .body_with(
+            &segments[0].id,
+            infinidysk_nntp::Workload::Queue,
+            None,
+            None,
+            None,
+        )
+        .await;
+    let (size, part) = match first {
+        Ok(b) => (Some(b.file_size), Some(b.data.len() as u64)),
+        Err(e) => {
+            tracing::warn!(error = %e, "usenet engine: cannot read a PAR2 article");
+            (None, None)
+        }
+    };
+    let n = segments.len() as u64;
+    let segments = segments
+        .into_iter()
+        .enumerate()
+        .map(|(i, seg)| {
+            let decoded = match (size, part) {
+                (Some(_), Some(part)) if (i as u64) + 1 < n => Some(part),
+                (Some(total), Some(part)) => Some(total.saturating_sub(part * (n - 1))),
+                _ => None,
+            };
+            Par2Segment {
+                id: seg.id,
+                bytes: seg.bytes,
+                size: decoded.and_then(|d| u32::try_from(d).ok()),
+            }
+        })
+        .collect();
+    Par2Volume {
+        name,
+        size,
+        segments,
+    }
+}
+
 /// What a job is doing.
 #[derive(Debug, Clone, PartialEq)]
 enum State {
@@ -113,7 +229,10 @@ struct Job {
     name: String,
     category: String,
     on_demand: bool,
+    verify: Verify,
     state: State,
+    /// The PAR2 set and posted date, once the import ran.
+    release: Option<UsenetRelease>,
     /// Each file: its path in the job and its layout.
     files: Vec<(String, FileMeta)>,
     total: u64,
@@ -128,6 +247,11 @@ struct Saved {
     name: String,
     category: String,
     on_demand: bool,
+    /// Missing in a job saved before the setting: `full`.
+    #[serde(default)]
+    verify: Verify,
+    #[serde(default)]
+    release: Option<UsenetRelease>,
     /// `importing`, `downloading`, `completed` or `failed`.
     state: String,
     message: Option<String>,
@@ -216,6 +340,12 @@ fn safe(part: &str) -> String {
         "" | "." | ".." => "_".into(),
         s => s.into(),
     }
+}
+
+/// A new NNTP client for `server`, apart from the engines (the
+/// `usenet-check` command uses it). It opens at most `server.connections`.
+pub fn client_for(server: &Server) -> Result<Client, Error> {
+    Ok(Client::new([provider(server)?]))
 }
 
 /// The provider `server` describes: its endpoint and a connection pool.
@@ -312,6 +442,7 @@ impl UsenetEngine {
         name: &str,
         category: &str,
         on_demand: bool,
+        verify: Verify,
     ) -> Result<String, Error> {
         let xml = infinidysk_queue::nzb::decompress(nzb).map_err(err)?;
         infinidysk_queue::nzb::parse(&xml).map_err(err)?;
@@ -323,7 +454,9 @@ impl UsenetEngine {
                 name: name.to_string(),
                 category: category.to_string(),
                 on_demand,
+                verify,
                 state: State::Importing,
+                release: None,
                 files: Vec::new(),
                 total: 0,
                 dir,
@@ -360,7 +493,7 @@ impl UsenetEngine {
                     &parsed,
                     &job.name,
                     &job.category,
-                    &Rules::default(),
+                    &rules(job.verify),
                     None,
                     Arc::new(Progress::default()),
                     None,
@@ -386,9 +519,11 @@ impl UsenetEngine {
                     }
                 };
                 let total = files.iter().map(|(_, m)| m.size()).sum();
+                let release = release_of(&engine.client, &parsed).await;
                 if let Some(j) = engine.jobs.lock().expect("jobs").get_mut(&job_id) {
                     j.files = files.clone();
                     j.total = total;
+                    j.release = Some(release);
                 }
                 engine.save(&job_id);
                 files
@@ -437,6 +572,8 @@ impl UsenetEngine {
                 name: j.name.clone(),
                 category: j.category.clone(),
                 on_demand: j.on_demand,
+                verify: j.verify,
+                release: j.release.clone(),
                 state: state.into(),
                 message,
                 files,
@@ -505,6 +642,8 @@ impl UsenetEngine {
                     name: saved.name,
                     category: saved.category,
                     on_demand: saved.on_demand,
+                    verify: saved.verify,
+                    release: saved.release,
                     state,
                     files,
                     total: saved.total,
@@ -630,6 +769,17 @@ impl UsenetEngine {
             .collect()
     }
 
+    /// The PAR2 set and posted date of job `id`, once its import ran.
+    pub fn release(&self, id: &str) -> Option<UsenetRelease> {
+        self.jobs.lock().expect("jobs").get(id)?.release.clone()
+    }
+
+    /// The NNTP client, for checks of stored layouts (see
+    /// [`crate::download::usenet_check`]).
+    pub fn client(&self) -> &Arc<Client> {
+        &self.client
+    }
+
     /// A seekable playback reader over the file `name` whose layout is
     /// `blob` (from [`UsenetEngine::files`]): stream priority, [`READ_AHEAD`]
     /// in flight within the shared budget, prewarm and hedging. `name`
@@ -705,6 +855,7 @@ impl DownloadClient for BuiltinUsenet {
             &grab.name,
             self.connection.category(),
             self.connection.on_demand,
+            self.connection.verify,
         )
     }
 

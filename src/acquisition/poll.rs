@@ -280,6 +280,31 @@ impl Poller {
         }
     }
 
+    /// Stores the PAR2 set and posted date of a built-in Usenet job, before
+    /// the job (and its NZB) is removed. A failure is logged.
+    async fn keep_usenet_release(&self, grab: &GrabRecord) {
+        let id = &grab.client_item_id;
+        let Some(engine) = download::engine_usenet::with_job(id).await else {
+            return;
+        };
+        let Some(release) = engine.release(id) else {
+            return;
+        };
+        let store = super::usenet_release::UsenetReleases::new(self.grabs.db().clone());
+        if let Err(e) = store
+            .save(
+                id,
+                Some(&grab.id),
+                &grab.release_title,
+                &release,
+                Timestamp::now(),
+            )
+            .await
+        {
+            tracing::warn!(grab = %grab.id, error = %e, "downloads: cannot store the PAR2 set");
+        }
+    }
+
     /// Imports a completed download; whether it was imported.
     async fn complete(
         &self,
@@ -317,6 +342,7 @@ impl Poller {
         {
             Ok(imported) => {
                 let message = format!("imported {} file(s)", imported.files.len());
+                self.keep_usenet_release(grab).await;
                 self.set(grab, state::IMPORTED, Some(&message)).await;
                 if let Some(events) = &self.events {
                     events.imported(&grab.id).await;
