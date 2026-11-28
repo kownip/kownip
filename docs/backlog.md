@@ -261,3 +261,85 @@ nothing stores release profiles or calls the engine yet.
 - **"Try a release" in kow** could call the engine (a test route that returns the rejections). Add it with the
   release profile screen.
 
+
+## Media segments
+
+Design: `docs/media-segments.md` (local). Parked until the S2 harness shows a gap the TODO items S0 to S5 leave. Also parked: a user-facing Plex marker import (Plex is a tuning input only, decided 2026-11-24).
+
+- **Film credits classifier.** Per-second labels on the end window: speech (WebRTC VAD), cut rate (`scdet`), picture
+  stats; then tract with Silero VAD (~2 MB) and a mobile text detector (~3-5 MB) if the rules fall short. Gate:
+  harness score on films with Plex or community credits, including films with several credits blocks.
+- **Subtitle timing signal.** Dialogue gaps in external subtitle files (and OP/ED styles in ASS) as window and edge
+  hints, zero media reads. Gate: harness shows it moves edges closer on the gold set.
+- **Viewer seek signal.** Many users seeking over the same span of the same file. Gate: a test with recorded
+  sessions; harness score.
+- **MKV Cues bitrate as a credits window hint.** Fragile (no Cues in some files, none in MP4). Gate: harness shows it
+  narrows the window without missing credits.
+- **AniSkip without MAL ids.** moss stores no MAL ids; map them from a public anime id list. Gate: tests for the
+  mapping; anime episodes get AniSkip data.
+
+## Debrid download clients (Real-Debrid, AllDebrid, Premiumize, TorBox)
+
+GitHub issue #9 (possible feature, priority low). Moves to `TODO.md` when it becomes next. Decided 2026-11-25: all four services, each its own client kind (`realdebrid`, `alldebrid`, `premiumize`,
+`torbox`), with the built-in engines' two modes (`on_demand` flag), and Usenet where the service takes NZBs
+(TorBox; Premiumize only if its docs confirm it). API token auth only (OAuth, device and PIN flows: backlog). API
+facts were collected from the official docs on 2026-11-25. Check each endpoint against the live docs when you build
+its adapter; marked unknowns are listed per item. No real account is used in tests: every adapter is tested
+against a stub server in `src/mock/`.
+
+- **DB1. Shared debrid base, two-protocol kinds, Real-Debrid in download mode.** (a) `ClientKind::protocols()`
+  returns a set; `grab.rs:442/570` and `admin/acquisition/mod.rs:123/432` match on "takes this protocol";
+  the API shows `protocols` (a list) next to `protocol`. (b) `src/download/debrid/mod.rs`: trait `DebridService`
+  (add magnet, add .torrent, add NZB, list or get item with status, progress and files, file link, delete,
+  account) and one `DebridClient` that implements `DownloadClient` over it. Services have no categories:
+  migration `debrid_items(client_id, item_id, category, added_at)` records what moss added, and `items()` lists
+  only those. Host is optional for debrid kinds (it defaults to the service API; tests point it at the stub);
+  the token goes in `secret`. Each client has a request limiter (Real-Debrid 250/min; a 429 waits, honours
+  `Retry-After`, and does not spend the budget again). (c) Download mode: when the service reports the item ready,
+  a fetcher pulls each selected file over HTTPS into `<data dir>/debrid/<category>/<item>`, resumes with `Range`
+  after a restart (state in the same table), and the item is `Completed` only after the local copy is done.
+  (d) `realdebrid.rs`: `addMagnet`, `PUT addTorrent`, `selectFiles` (video and subtitle files, no samples),
+  `torrents/info`, `unrestrict/link`, `torrents/delete`, `GET /user` for test (premium and expiry). Status
+  map: `magnet_conversion/waiting_files_selection/queued` → Queued; `downloading/compressing/uploading` →
+  Downloading; `downloaded` → fetch; `magnet_error/error/virus/dead` → Failed with the text. Error code 8 or HTTP
+  401 → `Error::Auth`. Unknowns: the body encoding of `addTorrent`; the field names in `info` and `user`.
+  Gate: stub tests for add (magnet, file, URL source fetched by moss), file selection, every status, auth refused,
+  429 with `Retry-After`, an interrupted fetch resumed by range, delete with and without data, `items()` hiding
+  items moss did not add; a test that a two-protocol client is picked for both protocols; spec (kinds enum,
+  `protocols`); `make check`.
+- **DB2. On-demand mode for debrid.** `Marker::Debrid { client, item, file, size, name }` (client = the client
+  id; no token in the marker). On-demand adds the item, waits until it is ready (no local fetch), then the
+  importer writes markers as for the torrent engine (`EngineStreams` gets a debrid branch). `EngineOpener` asks the
+  service for a fresh link on each open, and again on 403, 404, 410 or an expired link. A range reader (AsyncRead
+  plus AsyncSeek over HTTP `Range`) reads ahead in 4 MiB blocks and keeps one connection per open stream. An item
+  that is gone from the service fails the read with a clear message. Gate: stub tests for open, seek, read-ahead,
+  link refresh after 403, item deleted, a server without `Range` support (refused with a message); vod probes a
+  marker served from the stub (fixture file); `make check`.
+- **DB3. AllDebrid, Premiumize and TorBox adapters (both modes).** AllDebrid: `v4/magnet/upload` and
+  `/upload/file`, `v4.1/magnet/status` (codes 0-3 active, 4 ready, 5-15 failed), `v4/magnet/files`,
+  `v4/link/unlock` (poll `link/delayed` at 5 s or more), `v4/magnet/delete`, `v4/user`; limit 600/min and
+  12/s; error `{status, error:{code,message}}`, `AUTH_BAD_APIKEY` → Auth. Premiumize: `transfer/create`
+  (`src`), `transfer/list`, `folder/list` and `item/details` (`link`), `transfer/delete`, `account/info`;
+  errors come back as HTTP 200 with `status: error` (`authentication_failed` → Auth, `rate_limit_reached` → back
+  off). TorBox: `torrents/createtorrent`, `usenet/createusenetdownload` (file or link), `mylist`,
+  `requestdl` (link valid about 3 h), `controltorrent`/`controlusenetdownload` delete, `user/me`; limits 300/min
+  and 60/h for uncached `createtorrent`; `BAD_TOKEN` → Auth, 403 = not in the plan. Unknowns: AllDebrid's file
+  field name (`files[]`), Premiumize NZB support, TorBox status values and the delete body. Gate: per adapter,
+  the DB1 and DB2 stub test list; TorBox Usenet add and stream; `make check`.
+- **DB4. Cache check and health.** Premiumize `cache/check`, TorBox `checkcached` (batches of 100) and
+  AllDebrid if it has one (Real-Debrid has none since Nov 2024). When the grab's client has a cache check,
+  search marks each release cached or not, and the decision engine prefers a cached release for on-demand
+  clients. The on-demand health task re-checks debrid markers (item gone, account expired) and reports them in
+  the client's status. Gate: stub tests for the batch check, the ranking with and without the check, health
+  for a deleted item and an expired account; spec; `make check`.
+
+kow follows after DB1 is in the pinned spec: Download client form for the four kinds (token field, no host, no
+category, the on-demand switch, a link to each service's token page). Add it to `kow/TODO.md` then.
+
+## Title management
+
+- **Tell vod when an upgrade deletes a file.** An upgrade import deletes the old file (T7), but the catalog has no
+  hook to drop vod's cache entry for that path, so the entry only ages out. Parked because the stale entry is harmless
+  until the cache fills. Gate: a test that an upgrade delete drops the old path from the vod cache.
+
+- **A scan can start during a title move.** `App::busy` makes renames and library deletes wait for a move, but starting a scan does not check it. Gate: a test that a scan request during a move answers 409 `library_busy` (or waits).
