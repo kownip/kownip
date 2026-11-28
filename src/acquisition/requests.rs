@@ -483,6 +483,35 @@ impl RequestStore {
         rows.iter().map(scan).collect()
     }
 
+    /// The open requests (pending, wanted, grabbed) for the title
+    /// `metadata_id`, oldest first.
+    pub async fn open_for_title(&self, metadata_id: &str) -> Result<Vec<RequestRecord>, db::Error> {
+        let sql = format!(
+            "SELECT {COLUMNS} FROM requests WHERE metadata_id = ? \
+             AND state IN ('pending', 'wanted', 'grabbed') ORDER BY created_at, id"
+        );
+        let rows = self
+            .db
+            .query(&sql)
+            .bind(metadata_id)
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter().map(scan).collect()
+    }
+
+    /// The grabs that open requests point to.
+    pub async fn open_grab_ids(&self) -> Result<std::collections::HashSet<String>, db::Error> {
+        let rows = self
+            .db
+            .query(
+                "SELECT grab_id FROM requests WHERE grab_id IS NOT NULL \
+                 AND state IN ('pending', 'wanted', 'grabbed')",
+            )
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter().map(|row| row.get("grab_id")).collect()
+    }
+
     /// The name shown for each user who made a request: the display name,
     /// else the user name.
     pub async fn user_names(&self) -> Result<std::collections::HashMap<String, String>, db::Error> {
@@ -872,6 +901,11 @@ impl Requests {
     /// The store, for the routes.
     pub fn store(&self) -> &RequestStore {
         &self.store
+    }
+
+    /// The facts of the title `metadata_id`; `None` when there is none.
+    pub async fn title_facts(&self, metadata_id: &str) -> Result<Option<TitleFacts>, String> {
+        self.titles.title(metadata_id).await
     }
 
     /// The title and year of each of `metadata_ids` that still exists. A

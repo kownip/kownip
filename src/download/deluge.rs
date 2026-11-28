@@ -290,4 +290,17 @@ impl DownloadClient for Deluge {
             other => other.map(|_| ()),
         }
     }
+
+    async fn pause(&self, id: &str) -> Result<(), Error> {
+        // Deluge 2 takes one id; an unknown one is refused.
+        self.call("core.pause_torrent", json!([id.to_ascii_lowercase()]))
+            .await?;
+        Ok(())
+    }
+
+    async fn resume(&self, id: &str) -> Result<(), Error> {
+        self.call("core.resume_torrent", json!([id.to_ascii_lowercase()]))
+            .await?;
+        Ok(())
+    }
 }

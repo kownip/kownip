@@ -483,6 +483,11 @@ impl Grabber {
         &self.clients
     }
 
+    /// The grab store.
+    pub fn grab_store(&self) -> &GrabStore {
+        &self.grabs
+    }
+
     /// The enabled clients a title with `tags` may use (the tag rule), by
     /// priority then name: the clients a request may pin. The first of each
     /// protocol is the one an unpinned grab picks.

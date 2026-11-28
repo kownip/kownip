@@ -308,6 +308,20 @@ impl DownloadClient for Sabnzbd {
         .await?;
         Ok(())
     }
+
+    async fn pause(&self, id: &str) -> Result<(), Error> {
+        // Only a queued job can be paused; an unknown id is not an error
+        // (the API does not tell).
+        self.get("queue", &[("name", "pause"), ("value", id)])
+            .await?;
+        Ok(())
+    }
+
+    async fn resume(&self, id: &str) -> Result<(), Error> {
+        self.get("queue", &[("name", "resume"), ("value", id)])
+            .await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
