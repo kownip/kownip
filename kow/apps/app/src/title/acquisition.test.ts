@@ -51,6 +51,13 @@ describe('episodeActivity', () => {
     expect(episodeActivity([item({ grab: grab({ live: live({ status: 'completed' }) }) })], 1, 2, false)?.kind).toBe('importing')
   })
 
+  test('an import_failed grab shows its message, and wins over a completed client status', () => {
+    const a = episodeActivity([item({ grab: grab({ state: 'import_failed', message: 'No episode matches', live: live({ status: 'completed' }) }) })], 1, 2, false)!
+    expect(a).toMatchObject({ kind: 'import_failed', message: 'No episode matches' })
+    expect(activityLabel(a)).toBe('Import failed')
+    expect(a.progress).toBeUndefined()
+  })
+
   test('paused, warning and failed client states', () => {
     const paused = episodeActivity([item({ grab: grab({ live: live({ status: 'paused' }) }) })], 1, 2, false)!
     expect(paused.kind).toBe('paused')

@@ -152,6 +152,42 @@ test('Try another release removes the grab with blocklist=true', async () => {
   await waitFor(() => expect(moss.actions()).toEqual([{ method: 'DELETE', url: '/api/v1/admin/grabs/g1?blocklist=true' }]))
 })
 
+const importFailed: TitleAcquisition[] = [{ season: 1, episodes: [2], request: null, grab: grab({ state: 'import_failed', message: 'No episode matches', live: { ...live, status: 'completed' } }) as never }]
+
+test('a failed import shows the reason, with Retry import and Pick another release for an administrator', async () => {
+  const moss = server(true, importFailed)
+  mount()
+  const sel = await selectRow('1-2')
+  expect(within(sel).getByRole('progressbar', { name: 'Import failed' })).toBeInTheDocument()
+  expect(sel.querySelector('.acq-card-note')).toHaveTextContent('No episode matches')
+  fireEvent.click(within(sel).getByRole('button', { name: 'Retry import' }))
+  await waitFor(() => expect(moss.actions()).toEqual([{ method: 'POST', url: '/api/v1/admin/grabs/g1/import' }]))
+  fireEvent.click(within(sel).getByRole('button', { name: 'Pick another release' }))
+  await waitFor(() => expect(moss.actions()).toContainEqual({ method: 'DELETE', url: '/api/v1/admin/grabs/g1?blocklist=true' }))
+})
+
+test('a person who is not an administrator sees the failed import and the reason, with no actions', async () => {
+  server(false, importFailed)
+  mount()
+  const sel = await selectRow('1-2')
+  expect(within(sel).getByRole('progressbar', { name: 'Import failed' })).toBeInTheDocument()
+  expect(sel.querySelector('.acq-card-note')).toHaveTextContent('No episode matches')
+  expect(within(sel).queryByRole('button', { name: 'Retry import' })).not.toBeInTheDocument()
+  expect(within(sel).queryByRole('button', { name: 'Pick another release' })).not.toBeInTheDocument()
+})
+
+test('Try another release does not count the removed grab as an import', async () => {
+  acquisitionTiming.pollMs = 20
+  const moss = server(true, downloading)
+  mount()
+  const sel = await selectRow('1-2')
+  fireEvent.click(within(sel).getByRole('button', { name: 'Try another release' }))
+  await waitFor(() => expect(moss.actions()).toHaveLength(1))
+  moss.set([])
+  await waitFor(() => expect(row('1-2')).not.toHaveClass('has-acq'))
+  expect(document.body).not.toHaveTextContent('Added just now')
+})
+
 test('Cancel download asks first, then removes the grab and the request', async () => {
   const moss = server(true, [{ season: 1, episodes: [2], request: request() as never, grab: grab() as never }])
   mount()

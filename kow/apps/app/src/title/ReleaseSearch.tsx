@@ -4,7 +4,7 @@
 // (TitleDialog.tsx) it is a modal on a wide screen and a bottom sheet at phone width.
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckIcon, ConfirmDialog, Drawer, ErrorIcon, RefreshIcon, Segmented, useErrorToast, usePhoneLayout, useToast } from '@kow/shared'
+import { ApiError, CheckIcon, ConfirmDialog, Drawer, ErrorIcon, RefreshIcon, Segmented, useErrorToast, usePhoneLayout, useToast } from '@kow/shared'
 import { sendGrab, type FoundRelease, type GrabTarget, type ReleaseSearchResult } from './searches'
 import { refreshAcquisition } from './acquisition'
 import './ReleaseSearch.css'
@@ -155,7 +155,8 @@ export function ReleaseSearch({ what, queryKey, load, target, onClose }: Release
       toast(`Sent ${made.release_title} to ${made.client_name}`)
       void refreshAcquisition(client)
     } catch (err) {
-      showError(err, "Couldn't grab the release")
+      if (err instanceof ApiError && err.code === 'grab_exists') toast('This release is already being downloaded.')
+      else showError(err, "Couldn't grab the release")
     } finally {
       setPending(undefined)
     }

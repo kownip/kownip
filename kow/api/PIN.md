@@ -5,8 +5,8 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `152cf5a23e5feb85238f499420696c2efec84cf0` (`feat(acquisition): add title acquisition status and grab pause/resume`)
-- Copied: 2026-11-27, from a clean working tree (no uncommitted changes under `api/`)
+- moss commit: `ef3f9f6a7e2a60acbaf6713bc5cec3e7d84c6804` (`fix(acquisition): import anime by absolute number and park failed imports`)
+- Copied: 2026-11-28, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 
 To refresh: run `api/sync.sh`, then `npm run gen:api` in `web/`, check the

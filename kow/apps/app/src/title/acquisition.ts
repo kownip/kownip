@@ -49,7 +49,7 @@ export const refreshAcquisition = (client: QueryClient) => client.invalidateQuer
 
 /* ---- one episode's status ---- */
 
-export type ActivityKind = 'downloading' | 'paused' | 'stalled' | 'failed' | 'importing' | 'queued' | 'searching' | 'requested'
+export type ActivityKind = 'downloading' | 'paused' | 'stalled' | 'failed' | 'import_failed' | 'importing' | 'queued' | 'searching' | 'requested'
 
 export interface EpisodeActivity {
   kind: ActivityKind
@@ -98,6 +98,7 @@ export function episodeActivity(items: readonly TitleAcquisition[], season: numb
     etaSeconds: eta ?? undefined,
     speed: remaining !== undefined && remaining > 0 && eta !== undefined && eta > 0 ? remaining / eta : undefined,
   }
+  if (grab.state === 'import_failed') return { ...base, kind: 'import_failed', message: grab.message ?? undefined }
   if (grab.state === 'completed' || live?.status === 'completed') return { ...base, kind: 'importing' }
   switch (live?.status) {
     case 'paused': return { ...base, ...numbers, kind: 'paused' }
@@ -149,6 +150,7 @@ export function activityLabel(a: EpisodeActivity): string {
     case 'paused': return pc ? `Paused · ${pc}` : 'Paused'
     case 'stalled': return pc ? `Stalled · ${pc}` : 'Stalled'
     case 'failed': return 'Download failed'
+    case 'import_failed': return 'Import failed'
     case 'importing': return 'Importing'
     case 'queued': return a.upgrading ? 'Upgrade queued' : 'Queued'
     case 'searching': return 'Searching'
@@ -181,6 +183,7 @@ export function laneText(a: EpisodeActivity, now = Date.now()): { label: string;
     case 'paused': return { label, side: '', sub: downloadedLine(a) }
     case 'stalled': return { label, side: '', sub: a.message ?? 'The download does not move' }
     case 'failed': return { label, side: '', sub: a.message ?? 'The client stopped the download' }
+    case 'import_failed': return { label, side: '', sub: a.message ?? 'The download could not be imported' }
     case 'importing': return { label, side: '', sub: 'Adding to the library' }
     case 'queued': return { label, side: '', sub: a.message ?? (a.grab ? `Waiting in ${a.grab.client_name}` : 'Waiting for the client') }
     case 'searching': return { label, side: a.request?.searched_at ? `Last search ${ago(a.request.searched_at, now)}` : '', sub: `Requested ${requestedLine(a, now)}` }
@@ -230,7 +233,12 @@ export function useAcquisitionActions(titleId: string) {
     pause: (grabId: string) => { setLive(grabId, 'paused'); return run(() => request(`${ADMIN}/grabs/${at(grabId)}/pause`, { method: 'POST' }), "Couldn't pause the download") },
     resume: (grabId: string) => { setLive(grabId, 'downloading'); return run(() => request(`${ADMIN}/grabs/${at(grabId)}/resume`, { method: 'POST' }), "Couldn't resume the download") },
     /** Block this release and let moss search for another one. */
-    retry: (grabId: string) => run(() => request(`${ADMIN}/grabs/${at(grabId)}?blocklist=true`, { method: 'DELETE' }), "Couldn't remove the release", 'Searching for another release…'),
+    retry: (grabId: string) => {
+      markCanceled(grabId)
+      return run(() => request(`${ADMIN}/grabs/${at(grabId)}?blocklist=true`, { method: 'DELETE' }), "Couldn't remove the release", 'Searching for another release…')
+    },
+    /** Try again to import a finished download that moss could not import. */
+    retryImport: (grabId: string) => run(() => request(`${ADMIN}/grabs/${at(grabId)}/import`, { method: 'POST' }), "Couldn't retry the import", 'Trying the import again…'),
     /** Stop the download, and the request it was for, so moss does not search again. */
     cancelDownload: (grabId: string, requestId?: string) => {
       markCanceled(grabId)
