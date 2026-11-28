@@ -149,9 +149,21 @@ pub struct TitleFacts {
     /// Whether the row holds the provider's full details (false for a title
     /// only seen in a search).
     pub detailed: bool,
+    /// A Japanese animation: the original language is Japanese and the
+    /// genres include Animation.
+    pub anime: bool,
 }
 
 impl TitleFacts {
+    /// The `series_type` a request gets when it names none.
+    pub fn default_series_type(&self) -> &'static str {
+        if self.anime {
+            "anime"
+        } else {
+            "standard"
+        }
+    }
+
     /// Whether the provider's details should be fetched before a search:
     /// the row is a search hit, or it lacks the id indexers search by (the
     /// IMDb id of a film, the TVDB id of a series).
@@ -221,6 +233,7 @@ impl Titles for crate::catalog::Store {
                 .flatten(),
             runtime_minutes: (t.runtime_s > 0).then(|| t.runtime_s as f64 / 60.0),
             detailed: t.detailed,
+            anime: t.original_language == "ja" && t.genres.iter().any(|g| g == "Animation"),
         }))
     }
 
@@ -1097,7 +1110,10 @@ impl Requests {
             .await
             .map_err(store_err)?
             .ok_or(RequestError::NoLibrary)?;
-        let options = new.options;
+        let mut options = new.options;
+        if !movie && options.series_type.is_none() {
+            options.series_type = Some(title.default_series_type().into());
+        }
         let seasons: Vec<Option<u32>> = if movie {
             if library.kind != "movies" {
                 return Err(RequestError::Mismatch(
@@ -1363,7 +1379,7 @@ impl Requests {
                 search: true,
                 monitor: (!movie).then(|| "all".into()),
                 monitor_new_seasons: (!movie).then(|| "all".into()),
-                series_type: (!movie).then(|| "standard".into()),
+                series_type: (!movie).then(|| title.default_series_type().into()),
                 minimum_availability: movie.then(|| "released".into()),
                 seasons: seasons
                     .iter()
@@ -1603,6 +1619,7 @@ impl Requests {
                         .map(|n| TargetEpisode {
                             number: *n,
                             title: String::new(),
+                            absolute: None,
                         })
                         .collect(),
                     folder: r.options.folder.clone(),
@@ -1710,7 +1727,7 @@ impl GrabEvents for Requests {
         }
     }
 
-    async fn failed(&self, grab_id: &str, reason: &str) {
+    async fn failed(&self, grab_id: &str, reason: &str, research: bool) {
         let Ok(Some(mut r)) = self.store.by_grab(grab_id).await else {
             return;
         };
@@ -1721,14 +1738,31 @@ impl GrabEvents for Requests {
             tracing::error!(request = %r.id, error = %e, "requests: cannot save the request");
             return;
         }
-        self.run_search(r).await;
+        if research {
+            self.run_search(r).await;
+        }
+    }
+
+    /// The import failed and waits for an administrator: the request keeps
+    /// its state and shows why; nothing is searched.
+    async fn import_failed(&self, grab_id: &str, reason: &str) {
+        let Ok(Some(mut r)) = self.store.by_grab(grab_id).await else {
+            return;
+        };
+        r.reason = Some(format!("the import failed: {reason}"));
+        r.updated_at = Timestamp::now();
+        if let Err(e) = self.store.save(&r).await {
+            tracing::error!(request = %r.id, error = %e, "requests: cannot save the request");
+        }
     }
 
     /// A removed and blocked release counts as a failure: the next release is
     /// searched for. A release removed without blocking cancels the request.
     async fn removed(&self, grab_id: &str, blocked: bool) {
         if blocked {
-            return self.failed(grab_id, "removed by an administrator").await;
+            return self
+                .failed(grab_id, "removed by an administrator", true)
+                .await;
         }
         let Ok(Some(mut r)) = self.store.by_grab(grab_id).await else {
             return;

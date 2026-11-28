@@ -379,6 +379,9 @@ pub(crate) async fn grab_best<'a>(
         };
         match grabber.grab_as(&grab, manual).await {
             Ok(record) => return Ok(Some(record)),
+            // The same release is already coming: do not take another one for
+            // the same thing.
+            Err(e @ GrabError::AlreadyGrabbed { .. }) => return Err((e, found.protocol)),
             Err(e) => last = Some((e, found.protocol)),
         }
     }
@@ -807,7 +810,7 @@ impl TitleSearch {
     pub(super) fn target(
         title: &Title,
         season: Option<u32>,
-        episodes: &[u32],
+        episodes: &[(u32, Option<u32>)],
     ) -> serde_json::Value {
         let target = match title.kind {
             TitleKind::Movie => Target::Movie {
@@ -830,9 +833,10 @@ impl TitleSearch {
                 season: season.unwrap_or(1),
                 episodes: episodes
                     .iter()
-                    .map(|n| TargetEpisode {
+                    .map(|(n, absolute)| TargetEpisode {
                         number: *n,
                         title: String::new(),
+                        absolute: *absolute,
                     })
                     .collect(),
                 folder: None,
@@ -935,7 +939,11 @@ impl TitleSearch {
                 Self::target(
                     title,
                     item.season,
-                    &item.number.into_iter().collect::<Vec<_>>(),
+                    &item
+                        .number
+                        .map(|n| (n, item.absolute))
+                        .into_iter()
+                        .collect::<Vec<_>>(),
                 ),
             ),
         };
@@ -1027,7 +1035,10 @@ impl TitleSearch {
                     .collect::<Option<Vec<Held>>>()
                     .and_then(|all| all.into_iter().reduce(|a, b| worse(&title.profile, a, b)));
                 let input = Self::input(title, episodes[0], false, held, true);
-                let numbers: Vec<u32> = episodes.iter().filter_map(|e| e.number).collect();
+                let numbers: Vec<(u32, Option<u32>)> = episodes
+                    .iter()
+                    .filter_map(|e| e.number.map(|n| (n, e.absolute)))
+                    .collect();
                 let target = Self::target(title, Some(season), &numbers);
                 let outcome = self.run(&input, Fit::Pack(season), &target).await?;
                 let ids: Vec<String> = episodes.iter().map(|e| e.id.clone()).collect();

@@ -870,7 +870,10 @@ impl App {
                     blocklist::Blocklist::new(database.clone()),
                     importer,
                 )
-                .with_events(Arc::clone(&requests) as Arc<dyn poll::GrabEvents>),
+                .with_events(crate::acquisition::redownload::events(
+                    Arc::clone(&requests),
+                    Arc::clone(&title_search),
+                )),
             )
             .start(poll_token.clone())
         };

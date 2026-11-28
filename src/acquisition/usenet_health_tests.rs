@@ -163,6 +163,8 @@ fn client(port: u16, action: OnUnhealthy, connections: u32) -> ClientSettings {
         connections: Some(connections),
         verify: None,
         on_unhealthy: Some(action),
+        on_import_failure: None,
+        redownload_failed: None,
         repair: None,
         tags: Vec::new(),
     }

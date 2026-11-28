@@ -20,8 +20,11 @@ use tokio_util::sync::CancellationToken;
 use super::blocklist::Blocklist;
 use super::grab::{state, GrabRecord, GrabStore};
 use super::import::{Importer, Target};
+use crate::admin::acquisition::model::ClientSettings;
 use crate::admin::acquisition::store::{Error as StoreError, Store as ClientStore};
-use crate::download::{self, map_path, DownloadItem, ItemStatus, RemotePathMapping};
+use crate::download::{
+    self, map_path, DownloadItem, ItemStatus, OnImportFailure, RemotePathMapping,
+};
 use crate::timestamp::Timestamp;
 
 /// Passes without the grab in its client before it is lost.
@@ -50,12 +53,45 @@ pub struct PollReport {
 pub trait GrabEvents: Send + Sync {
     /// The grab was imported.
     async fn imported(&self, grab_id: &str);
-    /// The grab failed (its release is blocklisted by now).
-    async fn failed(&self, grab_id: &str, reason: &str);
+    /// The grab failed (its release is blocklisted by now). `research` is
+    /// whether to search again (the client's `redownload_failed`).
+    async fn failed(&self, grab_id: &str, reason: &str, research: bool);
     /// An administrator removed the grab from its client; `blocked` when the
     /// release went on the blocklist too.
     async fn removed(&self, grab_id: &str, blocked: bool) {
         let _ = (grab_id, blocked);
+    }
+    /// The import of the finished download failed and waits for an
+    /// administrator.
+    async fn import_failed(&self, grab_id: &str, reason: &str) {
+        let _ = (grab_id, reason);
+    }
+}
+
+/// Tells every listener in order.
+pub struct Fanout(pub Vec<Arc<dyn GrabEvents>>);
+
+#[async_trait::async_trait]
+impl GrabEvents for Fanout {
+    async fn imported(&self, grab_id: &str) {
+        for e in &self.0 {
+            e.imported(grab_id).await;
+        }
+    }
+    async fn failed(&self, grab_id: &str, reason: &str, research: bool) {
+        for e in &self.0 {
+            e.failed(grab_id, reason, research).await;
+        }
+    }
+    async fn removed(&self, grab_id: &str, blocked: bool) {
+        for e in &self.0 {
+            e.removed(grab_id, blocked).await;
+        }
+    }
+    async fn import_failed(&self, grab_id: &str, reason: &str) {
+        for e in &self.0 {
+            e.import_failed(grab_id, reason).await;
+        }
     }
 }
 
@@ -217,20 +253,13 @@ impl Poller {
                             .await;
                     }
                     ItemStatus::Failed => {
-                        self.fail(grab, item, adapter.as_ref(), stored.settings.remove_failed)
+                        self.fail(grab, item, adapter.as_ref(), &stored.settings)
                             .await;
                         report.failed += 1;
                     }
                     ItemStatus::Completed => {
                         let done = self
-                            .complete(
-                                grab,
-                                item,
-                                adapter.as_ref(),
-                                &mappings,
-                                &stored.settings.host,
-                                stored.settings.remove_completed,
-                            )
+                            .complete(grab, item, adapter.as_ref(), &mappings, &stored.settings)
                             .await;
                         if done {
                             report.imported += 1;
@@ -242,17 +271,8 @@ impl Poller {
         report
     }
 
-    async fn fail(
-        &self,
-        grab: &GrabRecord,
-        item: &DownloadItem,
-        adapter: &dyn download::DownloadClient,
-        remove: bool,
-    ) {
-        let reason = item
-            .message
-            .clone()
-            .unwrap_or_else(|| "the download failed".to_string());
+    /// Puts the grab's release on the blocklist; a failure is logged.
+    async fn blocklist_release(&self, grab: &GrabRecord, reason: &str) {
         if let Err(e) = self
             .blocklist
             .add(
@@ -261,13 +281,28 @@ impl Poller {
                 grab.protocol,
                 grab.indexer_id.as_deref(),
                 Some(&grab.id),
-                &reason,
+                reason,
                 Timestamp::now(),
             )
             .await
         {
             tracing::error!(grab = %grab.id, error = %e, "downloads: cannot blocklist the release");
         }
+    }
+
+    async fn fail(
+        &self,
+        grab: &GrabRecord,
+        item: &DownloadItem,
+        adapter: &dyn download::DownloadClient,
+        settings: &ClientSettings,
+    ) {
+        let remove = settings.remove_failed;
+        let reason = item
+            .message
+            .clone()
+            .unwrap_or_else(|| "the download failed".to_string());
+        self.blocklist_release(grab, &reason).await;
         self.set(grab, state::FAILED, Some(&reason)).await;
         crate::catalog::history::download_failed(self.grabs.db(), grab, &reason, false).await;
         if remove {
@@ -276,7 +311,13 @@ impl Poller {
             }
         }
         if let Some(events) = &self.events {
-            events.failed(&grab.id, &reason).await;
+            events
+                .failed(
+                    &grab.id,
+                    &reason,
+                    settings.redownload_failed.unwrap_or(true),
+                )
+                .await;
         }
     }
 
@@ -319,9 +360,12 @@ impl Poller {
         item: &DownloadItem,
         adapter: &dyn download::DownloadClient,
         mappings: &[RemotePathMapping],
-        host: &str,
-        remove: bool,
+        settings: &ClientSettings,
     ) -> bool {
+        let host = settings.host.as_str();
+        let remove = settings.remove_completed;
+        let remove_failed = settings.remove_failed;
+        let on_import_failure = settings.on_import_failure.unwrap_or_default();
         let Some(remote) = item.output_path.as_deref() else {
             self.set(
                 grab,
@@ -362,7 +406,30 @@ impl Poller {
                 true
             }
             Err(e) => {
-                self.set(grab, state::COMPLETED, Some(&e.to_string())).await;
+                let reason = e.to_string();
+                tracing::warn!(grab = %grab.id, error = %reason, "downloads: the import failed");
+                crate::catalog::history::import_failed(self.grabs.db(), grab, &reason).await;
+                match on_import_failure {
+                    OnImportFailure::Wait => {
+                        self.set(grab, state::IMPORT_FAILED, Some(&reason)).await;
+                        if let Some(events) = &self.events {
+                            events.import_failed(&grab.id, &reason).await;
+                        }
+                    }
+                    OnImportFailure::Research => {
+                        let reason = format!("the import failed: {reason}");
+                        self.blocklist_release(grab, &reason).await;
+                        self.set(grab, state::FAILED, Some(&reason)).await;
+                        if remove_failed {
+                            if let Err(e) = adapter.remove(&grab.client_item_id, true).await {
+                                tracing::warn!(grab = %grab.id, error = %e, "downloads: cannot remove the download");
+                            }
+                        }
+                        if let Some(events) = &self.events {
+                            events.failed(&grab.id, &reason, true).await;
+                        }
+                    }
+                }
                 false
             }
         }

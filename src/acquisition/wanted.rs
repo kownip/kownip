@@ -291,7 +291,7 @@ struct InFlight {
 impl InFlight {
     async fn load(db: &Db) -> Result<InFlight, db::Error> {
         let mut out = InFlight::default();
-        for grab in GrabStore::new(db.clone()).open().await? {
+        for grab in GrabStore::new(db.clone()).active().await? {
             out.add(db, &grab).await?;
         }
         Ok(out)
@@ -739,7 +739,10 @@ impl Wanted {
             };
             apply_fit(&mut outcome, fit);
             let season = chosen[0].season;
-            let numbers: Vec<u32> = chosen.iter().filter_map(|i| i.number).collect();
+            let numbers: Vec<(u32, Option<u32>)> = chosen
+                .iter()
+                .filter_map(|i| i.number.map(|n| (n, i.absolute)))
+                .collect();
             let target = match title.kind {
                 TitleKind::Movie => TitleSearch::target(title, None, &[]),
                 TitleKind::Series => TitleSearch::target(title, season, &numbers),

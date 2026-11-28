@@ -1673,7 +1673,7 @@ paths:
         - name: state
           in: query
           schema: { type: string }
-          description: "States to list, comma-separated: grabbed, downloading, completed, imported, failed, lost, removed."
+          description: "States to list, comma-separated: grabbed, downloading, completed, import_failed, imported, failed, lost, removed."
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
@@ -1748,10 +1748,13 @@ paths:
       operationId: deleteGrab
       summary: Remove a download
       description: |
-        Removes an open download from its client and marks the grab
-        `removed`. With `blocklist` the release goes on the blocklist and a
+        Removes an open download, or one whose import failed, from its
+        client and marks the grab `removed`. With `blocklist` the release goes on the blocklist and a
         request that followed it searches for the next release; without it the
-        request is cancelled. A download that is over is `grab_closed` (409).
+        request is cancelled. With `blocklist` a grab no request holds is
+        searched again for the next release (the item's episode or film), as
+        Sonarr's "remove and blocklist, search for replacement". A download
+        that is over is `grab_closed` (409).
       tags: [admin]
       security:
         - bearerAuth: []
@@ -1812,6 +1815,37 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "502":
           $ref: "#/components/responses/DownloadClientError"
+  /api/v1/admin/grabs/{id}/import:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: retryGrabImport
+      summary: Retry the import of a download
+      description: |
+        Sets a grab whose import failed (`import_failed`) back to
+        `completed`; the poller imports it on its next pass. Answers with the
+        grab. Any other state is `grab_closed` (409).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "202":
+          description: The import will be tried again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Grab" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The import of the grab did not fail (`grab_closed`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/grabs/{id}/resume:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -1846,7 +1880,8 @@ paths:
       operationId: getDownloadQueue
       summary: The download queue
       description: |
-        The open grabs (grabbed, downloading, completed), newest first, each
+        The open grabs (grabbed, downloading, completed) and the grabs whose
+        import failed (`import_failed`, with `message` saying why), newest first, each
         with what its client says about it now. Each client is asked once; a
         client that fails gives `client_error` on its grabs.
       tags: [admin]
@@ -9036,7 +9071,8 @@ components:
         No enabled download client takes the release (`no_download_client`;
         `error.details.reason` is `tags` when clients exist but the title's
         tags allow none of them), or the indexer takes no more grabs for now (`indexer_limit_reached`,
-        `error.details.until` says when it frees up, if known).
+        `error.details.until` says when it frees up, if known), or the release
+        is already being downloaded (`grab_exists`, `error.details.grab_id`).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -9605,7 +9641,7 @@ components:
         id: { type: string }
         event:
           type: string
-          enum: [grabbed, imported, upgraded, download_failed, file_deleted, file_renamed, file_moved, health_check_failed, health_check_repaired]
+          enum: [grabbed, imported, import_failed, upgraded, download_failed, file_deleted, file_renamed, file_moved, health_check_failed, health_check_repaired]
         episode:
           type: object
           nullable: true
@@ -9912,6 +9948,7 @@ components:
         - `email_taken` (409): Another user has this email address.
         - `format_name_taken` (409): Another custom format has that name.
         - `grab_closed` (409): The download is over; only an open download can be removed, paused or resumed.
+        - `grab_exists` (409): The release is already being downloaded; `details.grab_id` names the grab.
         - `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.
         - `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.
         - `indexer_name_taken` (409): Another indexer has that name.
@@ -10052,6 +10089,7 @@ components:
         - email_taken
         - format_name_taken
         - grab_closed
+        - grab_exists
         - history_not_failable
         - indexer_limit_reached
         - indexer_name_taken
@@ -12656,6 +12694,24 @@ components:
             only writes the `health_check_failed` history event (every
             action writes it once). Any other kind refuses it
             (`invalid_download_client`, field `on_unhealthy`).
+        on_import_failure:
+          type: string
+          enum: [wait, research]
+          default: wait
+          description: |
+            What a finished download that cannot be imported does (any kind).
+            `wait` keeps the download and sets the grab `import_failed` until
+            an administrator retries the import or removes it, as Sonarr does;
+            `research` blocklists the release, sets the grab `failed`, removes
+            the download when `remove_failed` is on, and searches again when
+            the item is monitored.
+        redownload_failed:
+          type: boolean
+          default: true
+          description: |
+            Search again after a failed download (any kind): the release is
+            blocklisted and the next one is searched for, also when no
+            request asked for the grab.
         repair:
           type: string
           enum: ["on", "off"]
@@ -12677,7 +12733,7 @@ components:
       type: object
       required: [id, name, kind, protocol, host, port, use_tls, url_base, username, secret_set,
                  category, priority, enabled, remove_completed, remove_failed, watch_folder,
-                 completed_folder, on_demand, connections, verify, on_unhealthy, repair, tags,
+                 completed_folder, on_demand, connections, verify, on_unhealthy, on_import_failure, redownload_failed, repair, tags,
                  created_at, updated_at]
       properties:
         id: { type: string }
@@ -12713,6 +12769,13 @@ components:
           enum: [research, remove, nothing]
           nullable: true
           description: "`usenet`: the action after two failed health checks. A client saved before the setting shows `research`. Null for other kinds."
+        on_import_failure:
+          type: string
+          enum: [wait, research]
+          description: "What a finished download that cannot be imported does. A client saved before the setting shows `wait`."
+        redownload_failed:
+          type: boolean
+          description: "Whether a failed download is searched for again. A client saved before the setting shows `true`."
         repair:
           type: string
           enum: ["on", "off"]
@@ -13136,10 +13199,13 @@ components:
             - $ref: "#/components/schemas/GrabTarget"
         state:
           type: string
-          enum: [grabbed, downloading, completed, imported, failed, lost, removed]
+          enum: [grabbed, downloading, completed, import_failed, imported, failed, lost, removed]
           description: |
             `grabbed` sent; `downloading` in the client; `completed` finished
-            but not imported (`message` says why); `imported` in the library;
+            but not imported (`message` says why); `import_failed` finished
+            but the import failed, and it waits for an administrator to retry
+            the import (`retryGrabImport`) or remove the download (`message`
+            says why); `imported` in the library;
             `failed` blocklisted; `lost` the client no longer has it; `removed`
             an administrator removed it. moss polls the clients every minute.
         message: { type: string, nullable: true }
@@ -13214,7 +13280,7 @@ components:
                  created_at, message, live, client_error, can_pause]
       properties:
         id: { type: string }
-        state: { type: string, enum: [grabbed, downloading, completed] }
+        state: { type: string, enum: [grabbed, downloading, completed, import_failed] }
         release_title: { type: string }
         indexer_name: { type: string, nullable: true, description: Null when the indexer is unknown or was deleted. }
         client_name: { type: string }
@@ -13248,7 +13314,7 @@ components:
         What a grab is for, so the finished download can be imported: a film
         (`kind: movie`) or episodes of one season (`kind: episode`; no
         `episodes` takes the whole season). Without a target the download is
-        left in the client and its grab stays `completed` with a message.
+        left in the client and its grab is `import_failed` with a message.
       required: [kind, library_id, title]
       additionalProperties: false
       properties:
@@ -13270,6 +13336,7 @@ components:
             properties:
               number: { type: integer }
               title: { type: string }
+              absolute: { type: integer, description: The absolute number (anime), when known. }
     TitleRequestInput:
       type: object
       required: [metadata_id]

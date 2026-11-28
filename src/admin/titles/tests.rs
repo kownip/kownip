@@ -646,6 +646,8 @@ async fn the_tags_route_counts_every_use() {
         connections: None,
         verify: None,
         on_unhealthy: None,
+        on_import_failure: None,
+        redownload_failed: None,
         repair: None,
         tags: vec!["4k".into()],
     };

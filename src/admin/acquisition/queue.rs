@@ -1,6 +1,7 @@
 //! The download queue and history:
 //!
-//! - `GET /api/v1/admin/download-queue`: the open grabs, each with what its client
+//! - `GET /api/v1/admin/download-queue`: the open grabs and those whose import
+//!   failed, each with what its client
 //!   says about it now (one call per client).
 //! - `GET /api/v1/admin/grabs?state=..&limit=..&cursor=..`: grabs, newest
 //!   first, a page at a time (the history is the finished states).
@@ -8,6 +9,8 @@
 //!   an open grab from its client.
 //! - `POST /api/v1/admin/grabs/{id}/pause`, `.../resume`: pause or resume
 //!   an open grab in its client.
+//! - `POST /api/v1/admin/grabs/{id}/import`: retry the import of a grab
+//!   whose import failed.
 
 use axum::extract::Request;
 use axum::response::Response;
@@ -29,7 +32,7 @@ const DEFAULT_LIMIT: i64 = 50;
 /// The largest history page.
 const MAX_LIMIT: i64 = 500;
 
-/// One open grab with its client's view of it.
+/// One open grab (or one whose import failed) with its client's view of it.
 #[derive(Serialize)]
 struct QueueEntry<'a> {
     #[serde(flatten)]
@@ -136,7 +139,7 @@ impl Handler {
     }
 
     pub(super) async fn queue(&self, _request: Request) -> Result<Response, Failure> {
-        let open = self.grab_store.open().await.map_err(Failure::internal)?;
+        let open = self.grab_store.active().await.map_err(Failure::internal)?;
         let activity = Activity::ask(&self.store, &self.client_http, &open)
             .await
             .map_err(Failure::internal)?;
@@ -150,7 +153,8 @@ impl Handler {
                     grab: grab_view(g),
                     live: look.live,
                     client_error: look.client_error,
-                    can_pause: look.can_pause,
+                    // Only an open download can be paused (`switch_grab`).
+                    can_pause: look.can_pause && state::OPEN.contains(&g.state.as_str()),
                 }
             })
             .collect();
@@ -162,6 +166,37 @@ impl Handler {
 
     pub(super) async fn pause_grab(&self, request: Request) -> Result<Response, Failure> {
         self.switch_grab(request, Switch::Pause).await
+    }
+
+    /// Sets a grab whose import failed back to `completed`; the poller
+    /// imports it on its next pass.
+    pub(super) async fn retry_grab_import(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        let grab = self
+            .grab_store
+            .get(&id)
+            .await
+            .map_err(Failure::internal)?
+            .ok_or_else(|| Failure::from(api::not_found("grab", &id, "grab not found")))?;
+        if grab.state != state::IMPORT_FAILED {
+            return Err(api::conflict(
+                ErrorCode::GrabClosed,
+                "only a download whose import failed can be retried",
+            )
+            .with_details(json!({ "state": grab.state }))
+            .into());
+        }
+        self.grab_store
+            .set_state(&grab.id, state::COMPLETED, None, Timestamp::now())
+            .await
+            .map_err(Failure::internal)?;
+        let grab = self
+            .grab_store
+            .get(&id)
+            .await
+            .map_err(Failure::internal)?
+            .ok_or_else(|| Failure::from(api::not_found("grab", &id, "grab not found")))?;
+        Ok(api::write_json(StatusCode::ACCEPTED, &grab_view(&grab)))
     }
 
     pub(super) async fn resume_grab(&self, request: Request) -> Result<Response, Failure> {
@@ -247,7 +282,7 @@ impl Handler {
             .await
             .map_err(Failure::internal)?
             .ok_or_else(|| Failure::from(api::not_found("grab", &id, "grab not found")))?;
-        if !state::OPEN.contains(&grab.state.as_str()) {
+        if !state::ACTIVE.contains(&grab.state.as_str()) {
             return Err(api::conflict(
                 ErrorCode::GrabClosed,
                 "the download is over; only an open download can be removed",

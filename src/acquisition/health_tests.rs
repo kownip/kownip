@@ -158,6 +158,8 @@ fn client(name: &str, port: u16, priority: u8, enabled: bool) -> ClientSettings 
         connections: None,
         verify: None,
         on_unhealthy: None,
+        on_import_failure: None,
+        redownload_failed: None,
         repair: None,
         tags: Vec::new(),
     }
@@ -230,6 +232,13 @@ fn input(interactive: bool) -> SearchInput {
         held: None,
         tags: None,
     }
+}
+
+/// A request for another release (a release being downloaded is refused).
+fn grab_request_n(s: &Setup, n: u32) -> GrabRequest {
+    let mut r = grab_request(s);
+    r.guid = format!("{}-{n}", r.guid);
+    r
 }
 
 fn grab_request(s: &Setup) -> GrabRequest {
@@ -457,7 +466,7 @@ async fn the_grab_limit_refuses_before_fetching() {
         .unwrap();
     s.grabber.grab(&grab_request(&s)).await.unwrap();
     let calls = s.indexer.calls();
-    let err = s.grabber.grab(&grab_request(&s)).await.unwrap_err();
+    let err = s.grabber.grab(&grab_request_n(&s, 462)).await.unwrap_err();
     assert!(
         matches!(&err, GrabError::Limited { indexer, until: Some(_), .. } if indexer == "Feed"),
         "{err:?}"
@@ -478,7 +487,7 @@ async fn a_download_limit_from_the_indexer_pauses_grabs_only() {
         .await
         .unwrap();
     s.indexer.set(Mode::TooMany);
-    let err = s.grabber.grab(&grab_request(&s)).await.unwrap_err();
+    let err = s.grabber.grab(&grab_request_n(&s, 483)).await.unwrap_err();
     assert!(matches!(err, GrabError::Limited { .. }), "{err:?}");
     let status = s.health.status("i1").await.unwrap();
     assert!(near(
@@ -490,7 +499,7 @@ async fn a_download_limit_from_the_indexer_pauses_grabs_only() {
     s.indexer.set(Mode::Answer);
     let calls = s.indexer.calls();
     assert!(matches!(
-        s.grabber.grab(&grab_request(&s)).await,
+        s.grabber.grab(&grab_request_n(&s, 495)).await,
         Err(GrabError::Limited { .. })
     ));
     assert_eq!(s.indexer.calls(), calls);
@@ -519,14 +528,14 @@ async fn grabs_go_to_the_client_the_indexer_names() {
         .update_client("c2", &client("Pinned", port, 9, false), None, now)
         .await
         .unwrap();
-    let err = s.grabber.grab(&grab_request(&s)).await.unwrap_err();
+    let err = s.grabber.grab(&grab_request_n(&s, 524)).await.unwrap_err();
     assert!(
         matches!(&err, GrabError::PinnedClient(m) if m.contains("disabled")),
         "{err:?}"
     );
 
     s.store.delete_client("c2").await.unwrap();
-    let err = s.grabber.grab(&grab_request(&s)).await.unwrap_err();
+    let err = s.grabber.grab(&grab_request_n(&s, 531)).await.unwrap_err();
     assert!(
         matches!(&err, GrabError::PinnedClient(m) if m.contains("no longer exists")),
         "{err:?}"

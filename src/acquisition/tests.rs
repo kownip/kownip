@@ -365,6 +365,8 @@ mod grabs {
             connections: None,
             verify: None,
             on_unhealthy: None,
+            on_import_failure: None,
+            redownload_failed: None,
             repair: None,
             tags: Vec::new(),
         }
@@ -486,6 +488,7 @@ mod grabs {
         // A magnet link with no download link.
         let mut req = request(&g, Protocol::Torrent, None);
         req.magnet_url = Some(format!("magnet:?xt=urn:btih:{MAGNET_HASH}"));
+        req.guid = "guid-2".into();
         let record = g.grabber.grab(&req).await.unwrap();
         assert_eq!(record.client_item_id, MAGNET_HASH);
     }
@@ -810,6 +813,7 @@ mod imports {
             episodes: vec![TargetEpisode {
                 number: 2,
                 title: "Second".into(),
+                absolute: None,
             }],
             folder: None,
             tags: Vec::new(),
@@ -849,6 +853,254 @@ mod imports {
         let files = files_under(i.shows.path());
         assert_eq!(files.len(), 2, "season 2 is left out: {files:?}");
         assert!(files.iter().any(|f| f.contains("S01E01")));
+    }
+
+    fn anime_target(season: u32, episodes: Vec<TargetEpisode>) -> Target {
+        Target::Episode {
+            library_id: "ls".into(),
+            title: "Jujutsu Kaisen".into(),
+            year: Some(2020),
+            imdb_id: None,
+            tmdb_id: None,
+            tvdb_id: Some(377543),
+            season,
+            episodes,
+            folder: None,
+            tags: Vec::new(),
+            client_id: None,
+        }
+    }
+
+    fn tep(number: u32, title: &str, absolute: Option<u32>) -> TargetEpisode {
+        TargetEpisode {
+            number,
+            title: title.into(),
+            absolute,
+        }
+    }
+
+    const KAIZOKU: &str = "[Kaizoku].Jujutsu.Kaisen-03.BD.1080p.[F87A51A2]";
+
+    #[tokio::test]
+    async fn an_absolute_numbered_file_imports() {
+        let i = setup().await;
+        let job = i.downloads.path().join(KAIZOKU);
+        write(&job.join(format!("{KAIZOKU}.mkv")), 1000);
+        let target = anime_target(1, vec![tep(3, "Girl of Steel", Some(3))]);
+        i.importer
+            .import(
+                Some(&target),
+                job.to_str().unwrap(),
+                KAIZOKU,
+                Protocol::Torrent,
+            )
+            .await
+            .unwrap();
+        let files = files_under(i.shows.path());
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(files[0].contains("S01E03 - Girl of Steel"), "{files:?}");
+    }
+
+    #[tokio::test]
+    async fn an_old_target_without_absolute_imports_a_lone_file() {
+        let i = setup().await;
+        let job = i.downloads.path().join(KAIZOKU);
+        write(&job.join(format!("{KAIZOKU}.mkv")), 1000);
+        let target = anime_target(1, vec![tep(3, "Girl of Steel", None)]);
+        i.importer
+            .import(
+                Some(&target),
+                job.to_str().unwrap(),
+                KAIZOKU,
+                Protocol::Torrent,
+            )
+            .await
+            .unwrap();
+        let files = files_under(i.shows.path());
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(files[0].contains("S01E03"), "{files:?}");
+    }
+
+    #[tokio::test]
+    async fn absolute_numbers_map_to_later_seasons() {
+        let i = setup().await;
+        let release = "[SubsPlease] Jujutsu Kaisen - 25 (1080p) [ABCD1234]";
+        let job = i.downloads.path().join(release);
+        write(&job.join(format!("{release}.mkv")), 1000);
+        let target = anime_target(2, vec![tep(1, "", Some(25))]);
+        i.importer
+            .import(
+                Some(&target),
+                job.to_str().unwrap(),
+                release,
+                Protocol::Torrent,
+            )
+            .await
+            .unwrap();
+        let files = files_under(i.shows.path());
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(files[0].contains("S02E01"), "{files:?}");
+
+        // A pack of two files in one job.
+        for entry in std::fs::read_dir(i.shows.path()).unwrap() {
+            std::fs::remove_dir_all(entry.unwrap().path()).unwrap();
+        }
+        let pack = "[SubsPlease] Jujutsu Kaisen - 25-26 (1080p) [BATCH]";
+        let job = i.downloads.path().join(pack);
+        write(
+            &job.join("[SubsPlease] Jujutsu Kaisen - 25 (1080p) [ABCD1234].mkv"),
+            1000,
+        );
+        write(
+            &job.join("[SubsPlease] Jujutsu Kaisen - 26 (1080p) [ABCD1235].mkv"),
+            1000,
+        );
+        let target = anime_target(2, vec![tep(1, "", Some(25)), tep(2, "", Some(26))]);
+        i.importer
+            .import(
+                Some(&target),
+                job.to_str().unwrap(),
+                pack,
+                Protocol::Torrent,
+            )
+            .await
+            .unwrap();
+        let files = files_under(i.shows.path());
+        assert_eq!(files.len(), 2, "{files:?}");
+        assert!(files.iter().any(|f| f.contains("S02E01")), "{files:?}");
+        assert!(files.iter().any(|f| f.contains("S02E02")), "{files:?}");
+    }
+
+    #[tokio::test]
+    async fn a_file_for_another_episode_says_which_file() {
+        let i = setup().await;
+        let release = "[Kaizoku].Jujutsu.Kaisen-04.BD.1080p.[F87A51A3]";
+        let job = i.downloads.path().join(release);
+        write(&job.join(format!("{release}.mkv")), 1000);
+        let target = anime_target(1, vec![tep(3, "", Some(3))]);
+        let err = i
+            .importer
+            .import(
+                Some(&target),
+                job.to_str().unwrap(),
+                release,
+                Protocol::Torrent,
+            )
+            .await
+            .unwrap_err();
+        match err {
+            ImportError::NoEpisodeMatch(name) => assert!(name.contains("Kaisen-04"), "{name}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(files_under(i.shows.path()).is_empty());
+    }
+
+    /// A show library whose series "The Show (2008)" already has a file in
+    /// `The Show (2008)/Season 01/`, and an importer over the real catalog.
+    async fn show_with_a_folder(i: &I, with_file: bool) -> (Importer, std::path::PathBuf, String) {
+        let catalog = Arc::new(crate::catalog::Store::new(i.db.db().clone()));
+        let root = i.shows.path().to_path_buf();
+        let mut library = crate::catalog::Library {
+            name: "Shows".into(),
+            kind: crate::catalog::KIND_SHOWS.into(),
+            root_path: root.to_str().unwrap().into(),
+            ..crate::catalog::Library::default()
+        };
+        catalog.create_library(&mut library).await.unwrap();
+        let mut series = crate::catalog::Series {
+            library_id: library.id.clone(),
+            title: "The Show".into(),
+            sort_title: "The Show".into(),
+            year: 2008,
+            ..crate::catalog::Series::default()
+        };
+        catalog.create_series(&mut series).await.unwrap();
+        i.db.query(
+            "INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) VALUES (?, ?, 'tvdb', '81189')",
+        )
+        .bind(crate::catalog::OWNER_SERIES)
+        .bind(series.id.as_str())
+        .execute(i.db.db())
+        .await
+        .unwrap();
+        if with_file {
+            let mut season = crate::catalog::Season {
+                series_id: series.id.clone(),
+                number: 1,
+                ..crate::catalog::Season::default()
+            };
+            catalog.create_season(&mut season).await.unwrap();
+            let mut episode = crate::catalog::Episode {
+                season_id: season.id.clone(),
+                series_id: series.id.clone(),
+                number: 1,
+                ..crate::catalog::Episode::default()
+            };
+            catalog.save_episode(&mut episode).await.unwrap();
+            let mut file = crate::catalog::VideoFile {
+                owner_kind: crate::catalog::OWNER_EPISODE.into(),
+                owner_id: episode.id.clone(),
+                library_id: library.id.clone(),
+                rel_path: "The Show (2008)/Season 01/The Show - S01E01.mkv".into(),
+                size: 100,
+                mtime: Timestamp(1_000),
+                version: "v1".into(),
+                ..crate::catalog::VideoFile::default()
+            };
+            catalog.save_video_file(&mut file, &mut []).await.unwrap();
+        }
+        let importer = Importer::new(
+            catalog,
+            NamingStore::new(i.db.db().clone()),
+            QualityStore::new(i.db.db().clone()),
+            None,
+        );
+        (importer, root, library.id)
+    }
+
+    fn show_target(library_id: &str, folder: Option<&str>) -> Target {
+        Target::Episode {
+            library_id: library_id.into(),
+            title: "The Show".into(),
+            year: Some(2008),
+            imdb_id: None,
+            tmdb_id: None,
+            tvdb_id: Some(81189),
+            season: 1,
+            episodes: vec![tep(2, "Second", None)],
+            folder: folder.map(str::to_string),
+            tags: Vec::new(),
+            client_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_import_goes_into_the_titles_existing_folder() {
+        let release = "The.Show.S01E02.720p.WEB-DL-GRP";
+        for (with_file, folder, want) in [
+            (true, None, "The Show (2008)/Season 1/"),
+            (false, None, "The Show/Season 1/"),
+            (true, Some("Picked"), "Picked/Season 1/"),
+        ] {
+            let i = setup().await;
+            let (importer, root, library_id) = show_with_a_folder(&i, with_file).await;
+            let job = i.downloads.path().join(release);
+            write(&job.join(format!("{release}.mkv")), 1000);
+            let target = show_target(&library_id, folder);
+            importer
+                .import(
+                    Some(&target),
+                    job.to_str().unwrap(),
+                    release,
+                    Protocol::Torrent,
+                )
+                .await
+                .unwrap();
+            let files = files_under(&root);
+            let new: Vec<&String> = files.iter().filter(|f| f.contains("S01E02")).collect();
+            assert_eq!(new.len(), 1, "{files:?}");
+            assert!(new[0].starts_with(want), "{want}: {files:?}");
+        }
     }
 
     #[tokio::test]
@@ -914,6 +1166,8 @@ mod imports {
             connections: None,
             verify: None,
             on_unhealthy: None,
+            on_import_failure: None,
+            redownload_failed: None,
             repair: None,
             tags: Vec::new(),
         }
@@ -1049,6 +1303,140 @@ mod imports {
         }
         assert_eq!(get("g_gone").await.state, state::LOST);
         assert_eq!(get("g_busy").await.state, state::DOWNLOADING, "still seen");
+    }
+
+    /// A completed download whose job holds only a sample: the import
+    /// fails. Runs two passes and returns what the store holds.
+    async fn failed_import(
+        on_import_failure: Option<crate::download::OnImportFailure>,
+    ) -> (
+        I,
+        GrabStore,
+        Blocklist,
+        crate::acquisition::poll::PollReport,
+        crate::acquisition::poll::PollReport,
+    ) {
+        let fake = FakeHttp::start(|seen: &Seen| match (seen.q("mode"), seen.q("name")) {
+            (_, "delete") => ok(r#"{"status": true}"#),
+            ("history", _) => ok(r#"{"history": {"slots": [
+                {"nzo_id": "n_done", "name": "Done", "category": "kownip", "status": "Completed",
+                 "bytes": 4000, "storage": "/downloads/complete/The.Movie.2021.1080p.WEB-DL.H.264-GRP"}]}}"#),
+            _ => ok(r#"{"queue": {"paused": false, "slots": []}}"#),
+        })
+        .await;
+        let i = setup().await;
+        write(
+            &i.downloads
+                .path()
+                .join("complete")
+                .join(MOVIE_RELEASE)
+                .join("sample.mkv"),
+            10,
+        );
+        let catalog = crate::catalog::Store::new(i.db.db().clone());
+        let mut library = crate::catalog::Library {
+            id: "lm".into(),
+            name: "Films".into(),
+            kind: crate::catalog::KIND_MOVIES.into(),
+            root_path: i.movies.path().to_str().unwrap().into(),
+            ..crate::catalog::Library::default()
+        };
+        catalog.create_library(&mut library).await.unwrap();
+        let mut movie = crate::catalog::Movie {
+            library_id: "lm".into(),
+            title: "The Movie".into(),
+            sort_title: "The Movie".into(),
+            year: 2021,
+            ..crate::catalog::Movie::default()
+        };
+        catalog.create_movie(&mut movie).await.unwrap();
+        i.db.query(
+            "INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) VALUES (?, ?, 'tmdb', '603')",
+        )
+        .bind(crate::catalog::OWNER_MOVIE)
+        .bind(movie.id.as_str())
+        .execute(i.db.db())
+        .await
+        .unwrap();
+        let clients = IndexerStore::new(i.db.db().clone());
+        let mut settings = sab_client(fake.port);
+        settings.on_import_failure = on_import_failure;
+        clients
+            .create_client("c0", &settings, &Secret::new("k"), Timestamp::now())
+            .await
+            .unwrap();
+        clients
+            .create_mapping(
+                "m0",
+                &MappingSettings {
+                    host: "127.0.0.1".into(),
+                    remote_path: "/downloads".into(),
+                    local_path: i.downloads.path().to_str().unwrap().into(),
+                },
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        let grabs = GrabStore::new(i.db.db().clone());
+        grabs
+            .insert(&grab("g1", Some("c0"), "n_done", MOVIE_RELEASE))
+            .await
+            .unwrap();
+        let blocklist = Blocklist::new(i.db.db().clone());
+        let poller = Poller::new(
+            grabs.clone(),
+            clients,
+            blocklist.clone(),
+            i.importer.clone(),
+        );
+        let first = poller.poll_once().await;
+        let second = poller.poll_once().await;
+        (i, grabs, blocklist, first, second)
+    }
+
+    #[tokio::test]
+    async fn a_failed_import_waits_for_an_administrator() {
+        let (i, grabs, blocklist, first, second) = failed_import(None).await;
+        assert_eq!(first.checked, 1);
+        assert_eq!(first.imported, 0);
+        assert_eq!(second.checked, 0, "an import_failed grab is not polled");
+        let stored = grabs.get("g1").await.unwrap().unwrap();
+        assert_eq!(stored.state, state::IMPORT_FAILED);
+        let message = stored.message.unwrap();
+        assert!(message.starts_with("import: no video file"), "{message}");
+        assert!(blocklist.list().await.unwrap().is_empty());
+        let rows =
+            i.db.query("SELECT event, data FROM title_history WHERE grab_id = ?")
+                .bind("g1")
+                .fetch_all(i.db.db())
+                .await
+                .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].get::<String>("event").unwrap(), "import_failed");
+    }
+
+    #[tokio::test]
+    async fn a_failed_import_can_research() {
+        let (i, grabs, blocklist, first, second) =
+            failed_import(Some(crate::download::OnImportFailure::Research)).await;
+        assert_eq!(first.checked, 1);
+        assert_eq!(second.checked, 0);
+        let stored = grabs.get("g1").await.unwrap().unwrap();
+        assert_eq!(stored.state, state::FAILED);
+        let blocked = blocklist.list().await.unwrap();
+        assert_eq!(blocked.len(), 1);
+        assert!(
+            blocked[0].reason.starts_with("the import failed:"),
+            "{}",
+            blocked[0].reason
+        );
+        let rows =
+            i.db.query("SELECT event FROM title_history WHERE grab_id = ?")
+                .bind("g1")
+                .fetch_all(i.db.db())
+                .await
+                .unwrap();
+        assert_eq!(rows.len(), 1, "only import_failed, no download_failed");
     }
 
     #[tokio::test]
@@ -1246,6 +1634,7 @@ mod request_flow {
                     imdb_id: with_ids.then(|| "tt0133093".into()),
                     tvdb_id: None,
                     detailed: fetched.is_some(),
+                    anime: false,
                 }),
                 "t_hit_show" => Some(TitleFacts {
                     kind: "series".into(),
@@ -1256,6 +1645,7 @@ mod request_flow {
                     imdb_id: with_ids.then(|| "tt0903747".into()),
                     tvdb_id: with_ids.then_some(81189),
                     detailed: fetched.is_some(),
+                    anime: false,
                 }),
                 "t_movie" => Some(TitleFacts {
                     kind: "movie".into(),
@@ -1266,6 +1656,7 @@ mod request_flow {
                     imdb_id: None,
                     tvdb_id: None,
                     detailed: true,
+                    anime: false,
                 }),
                 "t_show" => Some(TitleFacts {
                     kind: "series".into(),
@@ -1276,6 +1667,18 @@ mod request_flow {
                     imdb_id: None,
                     tvdb_id: None,
                     detailed: true,
+                    anime: false,
+                }),
+                "t_anime" => Some(TitleFacts {
+                    kind: "series".into(),
+                    title: "The Anime".into(),
+                    year: Some(2020),
+                    tmdb_id: Some(1397),
+                    runtime_minutes: Some(24.0),
+                    imdb_id: None,
+                    tvdb_id: None,
+                    detailed: true,
+                    anime: true,
                 }),
                 "t_episode" => Some(TitleFacts {
                     kind: "episode".into(),
@@ -1286,6 +1689,7 @@ mod request_flow {
                     imdb_id: None,
                     tvdb_id: None,
                     detailed: true,
+                    anime: false,
                 }),
                 _ => None,
             })
@@ -1309,6 +1713,7 @@ mod request_flow {
             };
             Ok(match id {
                 "t_show" => vec![season(0, 2), season(1, 7), season(2, 13)],
+                "t_anime" => vec![season(1, 12), season(2, 12)],
                 _ => Vec::new(),
             })
         }
@@ -1579,6 +1984,8 @@ mod request_flow {
                     connections: None,
                     verify: None,
                     on_unhealthy: None,
+                    on_import_failure: None,
+                    redownload_failed: None,
                     repair: None,
                     tags: Vec::new(),
                 },
@@ -1676,7 +2083,7 @@ mod request_flow {
             )
             .await
             .unwrap();
-        r.requests.failed(&first, "CRC failed").await;
+        r.requests.failed(&first, "CRC failed", true).await;
         let got = r.requests.get_for(&ADMIN, &req.id).await.unwrap();
         assert_eq!(got.state, state::GRABBED);
         let second = got.grab_id.clone().unwrap();
@@ -2146,6 +2553,8 @@ mod request_flow {
                     connections: None,
                     verify: None,
                     on_unhealthy: None,
+                    on_import_failure: None,
+                    redownload_failed: None,
                     repair: None,
                     tags: tags.iter().map(|t| t.to_string()).collect(),
                 },
@@ -2311,6 +2720,31 @@ mod request_flow {
             r.requests.create(&ADMIN, both).await,
             Err(RequestError::Invalid("seasons", _))
         ));
+    }
+
+    #[tokio::test]
+    async fn a_japanese_animation_defaults_to_the_anime_series_type() {
+        let r = setup_zoo().await;
+        let standard = r.requests.options(&ADMIN, true, "t_show").await.unwrap();
+        assert_eq!(standard.defaults.series_type.as_deref(), Some("standard"));
+        let anime = r.requests.options(&ADMIN, true, "t_anime").await.unwrap();
+        assert_eq!(anime.defaults.series_type.as_deref(), Some("anime"));
+
+        // A request that names no series_type gets the same inferred one.
+        let got = r.requests.create(&ADMIN, quick("t_anime")).await.unwrap();
+        assert_eq!(got.options.series_type.as_deref(), Some("anime"));
+        let got = r.requests.create(&ADMIN, quick("t_show")).await.unwrap();
+        assert_eq!(got.options.series_type.as_deref(), Some("standard"));
+        // A series_type the request names is kept.
+        let named = with_options(
+            quick("t_anime"),
+            TitleOptions {
+                series_type: Some("standard".into()),
+                ..Default::default()
+            },
+        );
+        let got = r.requests.create(&ADMIN, named).await.unwrap();
+        assert_eq!(got.options.series_type.as_deref(), Some("standard"));
     }
 
     #[tokio::test]
@@ -2702,6 +3136,7 @@ mod request_settings {
                 imdb_id: Some("tt0133093".into()),
                 tvdb_id: None,
                 detailed: true,
+                anime: false,
             }))
         }
         async fn set_wanted(&self, _: &str, _: bool) -> Result<(), String> {

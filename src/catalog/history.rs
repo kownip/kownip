@@ -22,6 +22,8 @@ pub mod event {
     pub const GRABBED: &str = "grabbed";
     /// A downloaded file was added to the library.
     pub const IMPORTED: &str = "imported";
+    /// A finished download could not be imported.
+    pub const IMPORT_FAILED: &str = "import_failed";
     /// A download failed, or an administrator marked it failed.
     pub const DOWNLOAD_FAILED: &str = "download_failed";
     /// An administrator deleted a file.
@@ -286,6 +288,13 @@ pub async fn download_failed(db: &Db, grab: &GrabRecord, reason: &str, manual: b
         data.insert("manual".into(), json!(true));
     }
     for_grab(db, grab, event::DOWNLOAD_FAILED, Json::Object(data)).await;
+}
+
+/// `import_failed`: the finished download of `grab` could not be imported
+/// for `reason`.
+pub async fn import_failed(db: &Db, grab: &GrabRecord, reason: &str) {
+    let data = json!({ "reason": reason });
+    for_grab(db, grab, event::IMPORT_FAILED, data).await;
 }
 
 /// A file row as history needs it.

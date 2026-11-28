@@ -140,6 +140,7 @@ codes! {
     EmailTaken = "email_taken", CONFLICT, "Another user has this email address.";
     FormatNameTaken = "format_name_taken", CONFLICT, "Another custom format has that name.";
     GrabClosed = "grab_closed", CONFLICT, "The download is over; only an open download can be removed, paused or resumed.";
+    GrabExists = "grab_exists", CONFLICT, "The release is already being downloaded; `details.grab_id` names the grab.";
     HistoryNotFailable = "history_not_failable", CONFLICT, "Only a grabbed or imported history row of a download can be marked failed.";
     IndexerLimitReached = "indexer_limit_reached", CONFLICT, "The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.";
     IndexerNameTaken = "indexer_name_taken", CONFLICT, "Another indexer has that name.";

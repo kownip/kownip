@@ -84,6 +84,8 @@ async fn the_command_reports_on_an_nzb_with_the_configured_client() {
         connections: Some(8),
         verify: None,
         on_unhealthy: None,
+        on_import_failure: None,
+        redownload_failed: None,
         repair: None,
         tags: Vec::new(),
     };

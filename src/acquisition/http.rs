@@ -751,7 +751,7 @@ impl Handler {
             records.retain(|r| r.user_id == actor.id);
         }
         let grab_store = self.requests.grabber().grab_store();
-        let open: Vec<GrabRecord> = grab_store.open().await.map_err(Failure::internal)?;
+        let open: Vec<GrabRecord> = grab_store.active().await.map_err(Failure::internal)?;
         let by_id: std::collections::HashMap<&str, &GrabRecord> =
             open.iter().map(|g| (g.id.as_str(), g)).collect();
         let held = store.open_grab_ids().await.map_err(Failure::internal)?;

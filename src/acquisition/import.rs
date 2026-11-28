@@ -16,7 +16,7 @@ use thiserror::Error;
 use crate::admin::naming::store::Store as NamingStore;
 use crate::admin::quality::store::Store as QualityStore;
 use crate::naming::{EpisodeInfo, FileInfo, Limits, MovieInfo, QualityName, SeriesInfo};
-use crate::release::{parse, Protocol};
+use crate::release::{parse, Episodes, Protocol};
 
 /// Video file extensions an import takes.
 pub const VIDEO_EXTENSIONS: &[&str] = &[
@@ -98,6 +98,9 @@ pub struct TargetEpisode {
     /// Its title, for the file name.
     #[serde(default)]
     pub title: String,
+    /// The absolute number (anime), when the grab knew it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub absolute: Option<u32>,
 }
 
 impl Target {
@@ -145,6 +148,22 @@ pub trait Libraries: Send + Sync {
     async fn libraries(&self) -> Result<Vec<LibraryInfo>, String> {
         Ok(Vec::new())
     }
+    /// The folder under the library root that already holds the files of
+    /// the title with these ids (`kind` is `movie` or `series`): the first
+    /// path component of its files, the most common when there are several
+    /// (ties go to the oldest file). `None` when no title matches or it has
+    /// no files.
+    async fn title_folder(
+        &self,
+        library_id: &str,
+        kind: &str,
+        tmdb: Option<u32>,
+        tvdb: Option<u32>,
+        imdb: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        let _ = (library_id, kind, tmdb, tvdb, imdb);
+        Ok(None)
+    }
 }
 
 #[async_trait]
@@ -158,6 +177,73 @@ impl Libraries for crate::catalog::Store {
             Err(crate::catalog::Error::NotFound) => Ok(None),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    async fn title_folder(
+        &self,
+        library_id: &str,
+        kind: &str,
+        tmdb: Option<u32>,
+        tvdb: Option<u32>,
+        imdb: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        let movie = kind == "movie";
+        let target = serde_json::json!({
+            "kind": if movie { "movie" } else { "episode" },
+            "library_id": library_id,
+            "tmdb_id": tmdb,
+            "tvdb_id": tvdb,
+            "imdb_id": imdb,
+        });
+        let db = self.db();
+        let titles = crate::catalog::history::targets(db, &target)
+            .await
+            .map_err(|e| e.to_string())?;
+        // Folder -> (files, oldest file).
+        let mut folders: std::collections::HashMap<String, (usize, i64)> = Default::default();
+        let mut seen = std::collections::HashSet::new();
+        for title in titles.iter().filter(|t| seen.insert(t.id.clone())) {
+            let rows = if movie {
+                db.query(
+                    "SELECT rel_path, added_at FROM video_files \
+                     WHERE owner_kind = ? AND owner_id = ? AND removed_at IS NULL",
+                )
+                .bind(crate::catalog::OWNER_MOVIE)
+                .bind(title.id.as_str())
+                .fetch_all(db)
+                .await
+            } else {
+                db.query(
+                    "SELECT rel_path, added_at FROM video_files \
+                     WHERE owner_kind = ? AND removed_at IS NULL AND owner_id IN \
+                     (SELECT id FROM episodes WHERE series_id = ?)",
+                )
+                .bind(crate::catalog::OWNER_EPISODE)
+                .bind(title.id.as_str())
+                .fetch_all(db)
+                .await
+            }
+            .map_err(|e| e.to_string())?;
+            for row in &rows {
+                let rel: String = row.get("rel_path").map_err(|e| e.to_string())?;
+                let added: i64 = row.get("added_at").map_err(|e| e.to_string())?;
+                let Some((first, _)) = rel.split_once('/') else {
+                    continue;
+                };
+                let entry = folders.entry(first.to_string()).or_insert((0, added));
+                entry.0 += 1;
+                entry.1 = entry.1.min(added);
+            }
+        }
+        Ok(folders
+            .into_iter()
+            .max_by(|a, b| {
+                a.1 .0
+                    .cmp(&b.1 .0)
+                    .then(b.1 .1.cmp(&a.1 .1))
+                    .then(b.0.cmp(&a.0))
+            })
+            .map(|(folder, _)| folder))
     }
 
     async fn libraries(&self) -> Result<Vec<LibraryInfo>, String> {
@@ -225,6 +311,9 @@ pub enum ImportError {
     /// The download folder holds no video file moss could use.
     #[error("import: no video file for the title in {0}")]
     NoVideo(String),
+    /// Video files were found, but none is a wanted episode.
+    #[error("import: could not tell which episode {0} is")]
+    NoEpisodeMatch(String),
     /// The naming engine gave no name.
     #[error("import: the naming settings give no file name")]
     NoName,
@@ -237,6 +326,55 @@ pub enum ImportError {
     /// A store failed.
     #[error("import: {0}")]
     Store(String),
+}
+
+/// The wanted episodes (number, title) one video file stands for. Order:
+/// season and episode numbers first (the season must be the target's; a
+/// target that lists episodes keeps only those), then absolute numbers
+/// against the target's absolute numbers, then, for a lone file with no
+/// episode number that the target's single episode does not contradict, that
+/// one episode (grabs stored before `absolute` existed, renamed files).
+fn match_episodes(
+    numbers: &Episodes,
+    season: u32,
+    wanted: &[TargetEpisode],
+    single: bool,
+) -> Vec<(u32, String)> {
+    let mut out: Vec<(u32, String)> = Vec::new();
+    if !numbers.episodes.is_empty() {
+        let file_season = numbers.seasons.first().copied().unwrap_or(season);
+        if file_season == season {
+            out = numbers
+                .episodes
+                .iter()
+                .filter(|n| wanted.is_empty() || wanted.iter().any(|e| e.number == **n))
+                .map(|n| {
+                    let title = wanted
+                        .iter()
+                        .find(|e| e.number == *n)
+                        .map(|e| e.title.clone())
+                        .unwrap_or_default();
+                    (*n, title)
+                })
+                .collect();
+        }
+    } else if !numbers.absolute.is_empty() {
+        out = wanted
+            .iter()
+            .filter(|e| e.absolute.is_some_and(|a| numbers.absolute.contains(&a)))
+            .map(|e| (e.number, e.title.clone()))
+            .collect();
+    }
+    if out.is_empty() && single && numbers.episodes.is_empty() && wanted.len() == 1 {
+        let e = &wanted[0];
+        let contradicts = e
+            .absolute
+            .is_some_and(|x| !numbers.absolute.is_empty() && !numbers.absolute.contains(&x));
+        if !contradicts {
+            out.push((e.number, e.title.clone()));
+        }
+    }
+    out
 }
 
 /// What an import did.
@@ -481,6 +619,34 @@ impl Importer {
         })
     }
 
+    /// The title folder to import into: the one a request picked, else the
+    /// one that already holds the title's files, else `None` (the naming
+    /// engine's folder). A failed lookup is logged and counts as none.
+    async fn existing_folder(
+        &self,
+        picked: &Option<String>,
+        library_id: &str,
+        kind: &str,
+        tmdb: Option<u32>,
+        tvdb: Option<u32>,
+        imdb: Option<&str>,
+    ) -> Option<String> {
+        if picked.is_some() {
+            return picked.clone();
+        }
+        match self
+            .libraries
+            .title_folder(library_id, kind, tmdb, tvdb, imdb)
+            .await
+        {
+            Ok(folder) => folder,
+            Err(e) => {
+                tracing::warn!(library = %library_id, error = %e, "import: cannot look up the title's folder");
+                None
+            }
+        }
+    }
+
     /// Imports the download at `local_path` (a file or folder as moss sees
     /// it) for `target`.
     pub async fn import(
@@ -559,6 +725,7 @@ impl Importer {
         {
             return Err(ImportError::Io(format!("the request's {problem}")));
         }
+        let library_id = target.library_id().to_string();
         let mut plan: Vec<(Video, PathBuf)> = Vec::new();
         match target {
             Target::Movie {
@@ -588,11 +755,19 @@ impl Importer {
                 if name.is_empty() {
                     return Err(ImportError::NoName);
                 }
+                let existing = self
+                    .existing_folder(
+                        folder,
+                        &library_id,
+                        "movie",
+                        *tmdb_id,
+                        None,
+                        imdb_id.as_deref(),
+                    )
+                    .await;
                 let rel = format!(
                     "{}/{name}{}",
-                    folder
-                        .clone()
-                        .unwrap_or_else(|| config.movie_folder_name(&info)),
+                    existing.unwrap_or_else(|| config.movie_folder_name(&info)),
                     ext_of(video, &file)
                 );
                 plan.push((video.clone(), join(&library.root_path, &rel)));
@@ -619,6 +794,16 @@ impl Importer {
                     tmdb: *tmdb_id,
                     ..SeriesInfo::default()
                 };
+                let existing = self
+                    .existing_folder(
+                        folder,
+                        &library_id,
+                        "series",
+                        *tmdb_id,
+                        *tvdb_id,
+                        imdb_id.as_deref(),
+                    )
+                    .await;
                 let single = found.len() == 1;
                 for video in &found {
                     // A lone file may be renamed by the poster: the release
@@ -629,25 +814,15 @@ impl Importer {
                         .and_then(|n| n.to_str())
                         .unwrap_or("");
                     let mut numbers = parse(file_name).episodes;
-                    if numbers.episodes.is_empty() && single {
+                    if numbers.episodes.is_empty() && numbers.absolute.is_empty() && single {
                         numbers = parse(release_title).episodes;
                     }
-                    let file_season = numbers.seasons.first().copied().unwrap_or(*season);
-                    if file_season != *season || numbers.episodes.is_empty() {
-                        continue;
-                    }
-                    let eps: Vec<EpisodeInfo> = numbers
-                        .episodes
-                        .iter()
-                        .filter(|n| episodes.is_empty() || episodes.iter().any(|e| e.number == **n))
-                        .map(|n| EpisodeInfo {
+                    let eps: Vec<EpisodeInfo> = match_episodes(&numbers, *season, episodes, single)
+                        .into_iter()
+                        .map(|(number, title)| EpisodeInfo {
                             season: *season,
-                            number: *n,
-                            title: episodes
-                                .iter()
-                                .find(|e| e.number == *n)
-                                .map(|e| e.title.clone())
-                                .unwrap_or_default(),
+                            number,
+                            title,
                             ..EpisodeInfo::default()
                         })
                         .collect();
@@ -663,7 +838,7 @@ impl Importer {
                     }
                     let rel = format!(
                         "{}/{}/{name}{}",
-                        folder
+                        existing
                             .clone()
                             .unwrap_or_else(|| config.series_folder_name(&series)),
                         config.season_folder_name(&series, *season, None),
@@ -672,7 +847,19 @@ impl Importer {
                     plan.push((video.clone(), join(&library.root_path, &rel)));
                 }
                 if plan.is_empty() {
-                    return Err(ImportError::NoVideo(local_path.to_string()));
+                    if found.is_empty() {
+                        return Err(ImportError::NoVideo(local_path.to_string()));
+                    }
+                    let names: Vec<String> = found
+                        .iter()
+                        .map(|v| {
+                            v.path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default()
+                        })
+                        .collect();
+                    return Err(ImportError::NoEpisodeMatch(names.join(", ")));
                 }
             }
         }
@@ -690,7 +877,6 @@ impl Importer {
         .await
         .map_err(|e| ImportError::Io(e.to_string()))??;
 
-        let library_id = target.library_id().to_string();
         if let Some(db) = &self.marks {
             for (_, to) in &plan {
                 let Some(rel) = rel_of(&library.root_path, to) else {

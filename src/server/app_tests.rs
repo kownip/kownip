@@ -500,6 +500,7 @@ async fn routes() {
         "GET /api/v1/admin/grabs",
         "POST /api/v1/admin/grabs",
         "DELETE /api/v1/admin/grabs/{id}",
+        "POST /api/v1/admin/grabs/{id}/import",
         "POST /api/v1/admin/grabs/{id}/pause",
         "POST /api/v1/admin/grabs/{id}/resume",
         "GET /api/v1/admin/download-queue",

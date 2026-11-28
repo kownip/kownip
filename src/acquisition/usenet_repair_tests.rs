@@ -284,6 +284,8 @@ fn client(port: u16, repair: RepairSetting, connections: u32) -> ClientSettings 
         connections: Some(connections),
         verify: None,
         on_unhealthy: Some(OnUnhealthy::Remove),
+        on_import_failure: None,
+        redownload_failed: None,
         repair: Some(repair),
         tags: Vec::new(),
     }

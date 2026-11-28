@@ -80,6 +80,17 @@ pub(crate) fn grab_failure(e: GrabError, protocol: Protocol) -> Failure {
                 .with_details(json!({ "reason": problem.code }))
                 .into()
         }
+        e @ GrabError::AlreadyGrabbed { .. } => {
+            let GrabError::AlreadyGrabbed { grab_id } = &e else {
+                unreachable!()
+            };
+            api::conflict(
+                ErrorCode::GrabExists,
+                "the release is already being downloaded",
+            )
+            .with_details(json!({ "grab_id": grab_id }))
+            .into()
+        }
         e @ GrabError::Store(_) => Failure::internal(e),
     }
 }

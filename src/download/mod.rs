@@ -267,6 +267,36 @@ impl OnUnhealthy {
     }
 }
 
+/// What a finished download that cannot be imported does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnImportFailure {
+    /// Park the grab as `import_failed` for an administrator to retry or
+    /// remove.
+    #[default]
+    Wait,
+    /// Blocklist the release, fail the grab and search again.
+    Research,
+}
+
+impl OnImportFailure {
+    /// Every value, in the order the API lists them.
+    pub const ALL: [OnImportFailure; 2] = [OnImportFailure::Wait, OnImportFailure::Research];
+
+    /// The stored and API name.
+    pub fn key(self) -> &'static str {
+        match self {
+            OnImportFailure::Wait => "wait",
+            OnImportFailure::Research => "research",
+        }
+    }
+
+    /// The value with the name `key`.
+    pub fn from_key(key: &str) -> Option<OnImportFailure> {
+        OnImportFailure::ALL.into_iter().find(|v| v.key() == key)
+    }
+}
+
 /// Whether the built-in Usenet engine's health check repairs a file from
 /// the release's PAR2 volumes before it runs the `on_unhealthy` action.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

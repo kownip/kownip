@@ -33,6 +33,9 @@ pub mod state {
     pub const DOWNLOADING: &str = "downloading";
     /// The client finished; not imported yet.
     pub const COMPLETED: &str = "completed";
+    /// The client finished but the import failed; waits for an
+    /// administrator to retry the import or remove the download.
+    pub const IMPORT_FAILED: &str = "import_failed";
     /// The files are in the library.
     pub const IMPORTED: &str = "imported";
     /// The download failed.
@@ -42,10 +45,11 @@ pub mod state {
     /// An administrator removed it from the client.
     pub const REMOVED: &str = "removed";
     /// Every state, in the order a download moves through them.
-    pub const ALL: [&str; 7] = [
+    pub const ALL: [&str; 8] = [
         GRABBED,
         DOWNLOADING,
         COMPLETED,
+        IMPORT_FAILED,
         IMPORTED,
         FAILED,
         LOST,
@@ -53,6 +57,9 @@ pub mod state {
     ];
     /// The states of a download that is not over.
     pub const OPEN: [&str; 3] = [GRABBED, DOWNLOADING, COMPLETED];
+    /// The states of a download that still shows: open, or waiting for an
+    /// administrator.
+    pub const ACTIVE: [&str; 4] = [GRABBED, DOWNLOADING, COMPLETED, IMPORT_FAILED];
 }
 
 /// The protocol's stored name.
@@ -170,6 +177,13 @@ pub enum GrabError {
     /// The client refused or failed.
     #[error(transparent)]
     Client(download::Error),
+    /// The same release is already being downloaded (an active grab has
+    /// its guid and indexer, or its info hash).
+    #[error("grab: the release is already being downloaded")]
+    AlreadyGrabbed {
+        /// The active grab.
+        grab_id: String,
+    },
     /// The database failed.
     #[error("grab: {0}")]
     Store(String),
@@ -335,6 +349,60 @@ impl GrabStore {
             .bind(state::GRABBED)
             .bind(state::DOWNLOADING)
             .bind(state::COMPLETED)
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter().map(scan).collect()
+    }
+
+    /// The active grab of the same release: the same non-empty `guid` from
+    /// the same indexer, or the same non-empty `info_hash`.
+    pub async fn find_active(
+        &self,
+        guid: &str,
+        indexer_id: Option<&str>,
+        info_hash: Option<&str>,
+    ) -> Result<Option<GrabRecord>, db::Error> {
+        let guid = if guid.is_empty() { None } else { Some(guid) };
+        let hash = info_hash.filter(|h| !h.is_empty());
+        if guid.is_none() && hash.is_none() {
+            return Ok(None);
+        }
+        let sql = format!(
+            "SELECT {COLUMNS} FROM grabs WHERE state IN (?, ?, ?, ?) AND (\
+             (? IS NOT NULL AND guid = ? AND COALESCE(indexer_id, '') = ?) \
+             OR (? IS NOT NULL AND LOWER(info_hash) = LOWER(?))) \
+             ORDER BY created_at, id LIMIT 1"
+        );
+        let row = self
+            .db
+            .query(&sql)
+            .bind(state::GRABBED)
+            .bind(state::DOWNLOADING)
+            .bind(state::COMPLETED)
+            .bind(state::IMPORT_FAILED)
+            .bind(guid.map(str::to_string))
+            .bind(guid.unwrap_or("").to_string())
+            .bind(indexer_id.unwrap_or("").to_string())
+            .bind(hash.map(str::to_string))
+            .bind(hash.unwrap_or("").to_string())
+            .fetch_optional(&self.db)
+            .await?;
+        row.as_ref().map(scan).transpose()
+    }
+
+    /// Grabs that still show (open, or waiting for an administrator after a
+    /// failed import), oldest first.
+    pub async fn active(&self) -> Result<Vec<GrabRecord>, db::Error> {
+        let sql = format!(
+            "SELECT {COLUMNS} FROM grabs WHERE state IN (?, ?, ?, ?) ORDER BY created_at, id"
+        );
+        let rows = self
+            .db
+            .query(&sql)
+            .bind(state::GRABBED)
+            .bind(state::DOWNLOADING)
+            .bind(state::COMPLETED)
+            .bind(state::IMPORT_FAILED)
             .fetch_all(&self.db)
             .await?;
         rows.iter().map(scan).collect()
@@ -695,6 +763,18 @@ impl Grabber {
     /// (kept in the `grabbed` history row).
     pub async fn grab_as(&self, req: &GrabRequest, manual: bool) -> Result<GrabRecord, GrabError> {
         let now = Timestamp::now();
+        if let Some(active) = self
+            .grabs
+            .find_active(
+                &req.guid,
+                req.indexer_id.as_deref(),
+                req.info_hash.as_deref(),
+            )
+            .await
+            .map_err(|e| GrabError::Store(e.to_string()))?
+        {
+            return Err(GrabError::AlreadyGrabbed { grab_id: active.id });
+        }
         // An indexer that is gone (or a grab with none) has no limits.
         let indexer = match req.indexer_id.as_deref() {
             Some(id) => self.clients.get_indexer(id).await.ok(),

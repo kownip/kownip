@@ -181,6 +181,8 @@ async fn env() -> Env {
             connections: None,
             verify: None,
             on_unhealthy: None,
+            on_import_failure: None,
+            redownload_failed: None,
             repair: None,
             tags: Vec::new(),
         },
@@ -656,13 +658,13 @@ async fn the_missing_job_searches_and_grabs_missing_items() {
     .await;
     env.list(&[
         "The.Movie.2021.1080p.WEB-DL.H.264-GRP",
-        "Show.S01E01.1080p.WEB-DL.H.264-GRP",
+        "Show.S01E01.720p.WEB-DL.H.264-GRP",
     ]);
     let result = env.run_job(wanted::JOB_MISSING).await;
     assert_eq!(result["titles"], 2, "{result}");
     assert_eq!(result["wanted"], 2, "{result}");
     assert_eq!(result["searched"], 2);
-    assert_eq!(result["grabbed"], 2);
+    assert_eq!(result["grabbed"], 2, "{result}");
     assert_eq!(result["nothing_found"], 0);
     assert_eq!(result["grabs"].as_array().unwrap().len(), 2);
     assert_eq!(env.searches().len(), 2);
@@ -808,6 +810,140 @@ async fn an_item_with_an_open_grab_is_skipped() {
     assert_eq!(result.skipped_in_flight, 1);
     assert_eq!(result.wanted, 0);
     assert_eq!(env.grabs_sent(), 1);
+}
+
+#[tokio::test]
+async fn an_item_whose_import_failed_is_skipped() {
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES, "hd").await;
+    env.movie(&films).await;
+    env.list(&["The.Movie.2021.1080p.WEB-DL.H.264-GRP"]);
+    assert_eq!(env.missing().await.grabbed, 1);
+    env.exec("UPDATE grabs SET state = 'import_failed'", &[])
+        .await;
+    env.exec("UPDATE movies SET searched_at = NULL", &[]).await;
+    let result = env.missing().await;
+    assert_eq!(result.skipped_in_flight, 1);
+    assert_eq!(result.wanted, 0);
+    assert_eq!(env.grabs_sent(), 1, "it waits for an administrator");
+}
+
+/// A film grabbed by the wanted job (no request), then failed: the grab id
+/// and the two releases the indexer lists.
+async fn failed_grab(env: &mut Env) -> String {
+    let films = env.library(KIND_MOVIES, "hd").await;
+    env.movie(&films).await;
+    env.list(&[
+        "The.Movie.2021.1080p.WEB-DL.H.264-BEST",
+        "The.Movie.2021.720p.WEB-DL.H.264-NEXT",
+    ]);
+    assert_eq!(env.missing().await.grabbed, 1);
+    let grabs = super::grab::GrabStore::new(env.db.db().clone());
+    let grab = grabs.active().await.unwrap().remove(0);
+    assert_eq!(grab.release_title, "The.Movie.2021.1080p.WEB-DL.H.264-BEST");
+    super::blocklist::Blocklist::new(env.db.db().clone())
+        .add(
+            &grab.release_title,
+            None,
+            grab.protocol,
+            grab.indexer_id.as_deref(),
+            Some(&grab.id),
+            "CRC failed",
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    grabs
+        .set_state(&grab.id, "failed", Some("CRC failed"), Timestamp::now())
+        .await
+        .unwrap();
+    grab.id
+}
+
+fn redownload(env: &Env) -> super::redownload::Redownload {
+    super::redownload::Redownload::new(
+        env.db.db().clone(),
+        super::requests::RequestStore::new(env.db.db().clone()),
+        Arc::clone(&env.search),
+    )
+}
+
+#[tokio::test]
+async fn a_failed_grab_without_a_request_is_searched_again() {
+    use super::poll::GrabEvents;
+    let mut env = env().await;
+    let id = failed_grab(&mut env).await;
+    redownload(&env).failed(&id, "CRC failed", true).await;
+    let mut waited = 0;
+    while env.grabs_sent() < 2 && waited < 100 {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        waited += 1;
+    }
+    assert_eq!(env.grabs_sent(), 2, "the next release is grabbed");
+    let grabs = super::grab::GrabStore::new(env.db.db().clone());
+    let next = grabs.active().await.unwrap();
+    assert_eq!(next.len(), 1);
+    assert_eq!(
+        next[0].release_title,
+        "The.Movie.2021.720p.WEB-DL.H.264-NEXT"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_grab_is_not_searched_when_the_client_says_no() {
+    use super::poll::GrabEvents;
+    let mut env = env().await;
+    let id = failed_grab(&mut env).await;
+    redownload(&env).failed(&id, "CRC failed", false).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(env.grabs_sent(), 1);
+}
+
+#[tokio::test]
+async fn a_grab_a_request_holds_is_left_to_the_request() {
+    let mut env = env().await;
+    let id = failed_grab(&mut env).await;
+    let store = super::requests::RequestStore::new(env.db.db().clone());
+    store
+        .insert(&super::requests::RequestRecord {
+            id: "r1".into(),
+            user_id: "u1".into(),
+            metadata_id: "t1".into(),
+            kind: "movie".into(),
+            library_id: "lm".into(),
+            profile_id: "hd".into(),
+            season: None,
+            episodes: Vec::new(),
+            state: "grabbed".into(),
+            reason: None,
+            grab_id: Some(id.clone()),
+            approved_by: None,
+            searched_at: None,
+            created_at: Timestamp(1_700_000_000_000),
+            updated_at: Timestamp(1_700_000_000_000),
+            options: Default::default(),
+        })
+        .await
+        .unwrap();
+    redownload(&env).research(&id).await;
+    assert_eq!(env.grabs_sent(), 1, "Requests searches, not Redownload");
+}
+
+#[tokio::test]
+async fn a_removed_and_blocked_grab_is_searched_again_but_a_plain_removal_is_not() {
+    use super::poll::GrabEvents;
+    let mut env = env().await;
+    let id = failed_grab(&mut env).await;
+    redownload(&env).removed(&id, false).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(env.grabs_sent(), 1, "not blocked: nothing");
+    redownload(&env).removed(&id, true).await;
+    let mut waited = 0;
+    while env.grabs_sent() < 2 && waited < 100 {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        waited += 1;
+    }
+    assert_eq!(env.grabs_sent(), 2);
 }
 
 #[tokio::test]

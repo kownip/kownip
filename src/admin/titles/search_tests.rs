@@ -194,6 +194,8 @@ async fn env() -> Env {
             connections: None,
             verify: None,
             on_unhealthy: None,
+            on_import_failure: None,
+            redownload_failed: None,
             repair: None,
             tags: Vec::new(),
         },

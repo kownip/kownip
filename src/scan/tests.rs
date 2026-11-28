@@ -3089,6 +3089,30 @@ async fn rescan_skips_a_series_deleted_with_exclusion() {
         .expect("other show back");
 }
 
+#[tokio::test]
+async fn a_year_less_folder_scans_into_the_series_of_any_year() {
+    let f = Fixture::shows().await;
+    f.write("Show (2020)/Season 1/Show - S01E01.mkv", "aaaa");
+    f.scan().await;
+    let dated = f
+        .store
+        .find_series(&f.lib.id, "Show", 2020)
+        .await
+        .expect("the dated series");
+    f.write("Show/Season 1/Show - S01E02.mkv", "bbbb");
+    f.scan().await;
+    assert_eq!(f.store.list_series(&f.lib.id).await.unwrap().len(), 1);
+    let found = f
+        .store
+        .find_series(&f.lib.id, "Show", 0)
+        .await
+        .expect("found without a year");
+    assert_eq!(found.id, dated.id);
+    let seasons = f.store.list_seasons(&dated.id).await.unwrap();
+    let episodes = f.store.list_episodes(&seasons[0].id).await.unwrap();
+    assert_eq!(episodes.len(), 2, "{episodes:?}");
+}
+
 // --- probe cancellation and single flight (D16) ---------------------------
 
 /// A download that delivers 1 KiB every 5 ms and counts what it delivered.

@@ -1046,7 +1046,7 @@ async fn grabs_are_sent_listed_and_refused() {
     let (app, _db) = app().await;
     let uri = "/api/v1/admin/grabs";
     let release = |path: &str| {
-        json!({"indexer_id": "i1", "title": "The.Movie.2021.1080p.WEB-DL-GRP", "guid": "g1",
+        json!({"indexer_id": "i1", "title": "The.Movie.2021.1080p.WEB-DL-GRP", "guid": format!("g1{path}"),
                "protocol": "usenet", "download_url": format!("{}{path}", fake.url()),
                "size": 4294967296u64, "quality": "webdl-1080p"})
     };
@@ -1193,6 +1193,37 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
     assert_eq!(entry["live"]["eta_seconds"], 60);
     assert_eq!(entry["can_pause"], true);
 
+    // A grab whose import failed stays in the queue, with its message.
+    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    grabs
+        .set_state(
+            grab["id"].as_str().unwrap(),
+            "import_failed",
+            Some("import: no video file"),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    let (_, queue) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/download-queue",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(queue["items"][0]["state"], "import_failed", "{queue}");
+    assert_eq!(queue["items"][0]["message"], "import: no video file");
+    grabs
+        .set_state(
+            grab["id"].as_str().unwrap(),
+            "downloading",
+            None,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+
     // Remove it and block the release.
     let uri = format!(
         "/api/v1/admin/grabs/{}?blocklist=true",
@@ -1276,6 +1307,52 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
     .await;
     assert_eq!(queue["items"][0]["live"], Value::Null);
     assert!(queue["items"][0]["client_error"].is_string(), "{queue}");
+}
+
+#[tokio::test]
+async fn a_release_already_being_downloaded_is_refused() {
+    let queue = queue_sab();
+    let fake = FakeHttp::start(move |seen: &Seen| queue(seen)).await;
+    let (app, db) = app().await;
+    call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(sab("SAB", fake.port)),
+        ADMIN,
+    )
+    .await;
+    let release = json!({"title": "Release", "guid": "g1", "protocol": "usenet",
+                         "download_url": format!("{}/get/1", fake.url())});
+    let post = || {
+        call(
+            &app,
+            Method::POST,
+            "/api/v1/admin/grabs",
+            Some(release.clone()),
+            ADMIN,
+        )
+    };
+    let (status, first) = post().await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    let (status, body) = post().await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "grab_exists");
+    assert_eq!(body["error"]["details"]["grab_id"], first["id"]);
+
+    // Once the first is over, the release can be grabbed again.
+    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    grabs
+        .set_state(
+            first["id"].as_str().unwrap(),
+            "imported",
+            None,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    let (status, body) = post().await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
 }
 
 #[tokio::test]
@@ -1402,6 +1479,211 @@ async fn a_download_pauses_and_resumes() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(code(&body), "grab_closed");
     assert_eq!(body["error"]["details"]["state"], "removed");
+}
+
+#[tokio::test]
+async fn a_failed_import_can_be_retried_or_removed() {
+    let (app, db) = app().await;
+    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    for (id, state) in [("g-failed", "import_failed"), ("g-done", "imported")] {
+        let now = Timestamp::now();
+        grabs
+            .insert(&crate::acquisition::grab::GrabRecord {
+                id: id.into(),
+                client_id: None,
+                client_name: "SAB".into(),
+                client_item_id: format!("nzo_{id}"),
+                protocol: crate::release::Protocol::Usenet,
+                indexer_id: None,
+                release_title: format!("Release.{id}"),
+                guid: format!("guid-{id}"),
+                info_hash: None,
+                size: None,
+                quality: None,
+                target: None,
+                state: state.to_string(),
+                message: Some("import: no video file".into()),
+                created_at: now,
+                updated_at: now,
+            })
+            .await
+            .unwrap();
+    }
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs/g-done/import",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "grab_closed");
+    assert_eq!(body["error"]["details"]["state"], "imported");
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs/nope/import",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs/g-failed/import",
+        None,
+        Some(false),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs/g-failed/import",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["state"], "completed");
+    assert_eq!(body["message"], Value::Null);
+    let stored = grabs.get("g-failed").await.unwrap().unwrap();
+    assert_eq!(stored.state, "completed");
+
+    // A grab whose import failed can be removed.
+    grabs
+        .set_state("g-failed", "import_failed", Some("x"), Timestamp::now())
+        .await
+        .unwrap();
+    let (status, body) = call(
+        &app,
+        Method::DELETE,
+        "/api/v1/admin/grabs/g-failed",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let stored = grabs.get("g-failed").await.unwrap().unwrap();
+    assert_eq!(stored.state, "removed");
+}
+
+/// Records the `removed` events the handler sends.
+#[derive(Default)]
+struct Removals(std::sync::Mutex<Vec<(String, bool)>>);
+
+#[async_trait::async_trait]
+impl crate::acquisition::poll::GrabEvents for Removals {
+    async fn imported(&self, _grab_id: &str) {}
+    async fn failed(&self, _grab_id: &str, _reason: &str, _research: bool) {}
+    async fn removed(&self, grab_id: &str, blocked: bool) {
+        self.0.lock().unwrap().push((grab_id.to_string(), blocked));
+    }
+}
+
+#[tokio::test]
+async fn deleting_a_grab_tells_the_listeners_whether_it_was_blocked() {
+    let db = dbtest::open_test_db().await;
+    let events = std::sync::Arc::new(Removals::default());
+    let mut mux = api::Mux::new();
+    Handler::new(
+        Store::new(db.db().clone()),
+        crate::admin::quality::store::Store::new(db.db().clone()),
+    )
+    .with_events(events.clone())
+    .routes(&mut mux);
+    let app = mux.router();
+    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    for id in ["g1", "g2"] {
+        let now = Timestamp::now();
+        grabs
+            .insert(&crate::acquisition::grab::GrabRecord {
+                id: id.into(),
+                client_id: None,
+                client_name: "SAB".into(),
+                client_item_id: format!("nzo_{id}"),
+                protocol: crate::release::Protocol::Usenet,
+                indexer_id: None,
+                release_title: format!("Release.{id}"),
+                guid: format!("guid-{id}"),
+                info_hash: None,
+                size: None,
+                quality: None,
+                target: None,
+                state: "downloading".into(),
+                message: None,
+                created_at: now,
+                updated_at: now,
+            })
+            .await
+            .unwrap();
+    }
+    for uri in [
+        "/api/v1/admin/grabs/g1?blocklist=true",
+        "/api/v1/admin/grabs/g2",
+    ] {
+        let (status, body) = call(&app, Method::DELETE, uri, None, ADMIN).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    }
+    assert_eq!(
+        *events.0.lock().unwrap(),
+        [("g1".to_string(), true), ("g2".to_string(), false)]
+    );
+}
+
+#[tokio::test]
+async fn client_on_import_failure() {
+    let (app, _db) = app().await;
+    let post = |body: Value| {
+        let app = app.clone();
+        async move {
+            call(
+                &app,
+                Method::POST,
+                "/api/v1/admin/download-clients",
+                Some(body),
+                ADMIN,
+            )
+            .await
+        }
+    };
+    let qb = json!({"name": "Q", "kind": "qbittorrent", "host": "127.0.0.1"});
+    let (status, created) = post(qb.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["on_import_failure"], "wait");
+    assert_eq!(created["redownload_failed"], true);
+
+    let mut body = qb.clone();
+    body["name"] = json!("Q2");
+    body["on_import_failure"] = json!("research");
+    let (status, created) = post(body).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["on_import_failure"], "research");
+
+    let mut body = qb;
+    body["name"] = json!("Q3");
+    body["on_import_failure"] = json!("bogus");
+    let (status, answer) = post(body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(code(&answer), "invalid_download_client");
+    assert_eq!(answer["error"]["details"]["field"], "on_import_failure");
+    assert_eq!(
+        answer["error"]["details"]["allowed"],
+        json!(["wait", "research"])
+    );
+
+    let mut body = json!({"name": "Q4", "kind": "qbittorrent", "host": "127.0.0.1"});
+    body["redownload_failed"] = json!(false);
+    let (status, created) = post(body.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["redownload_failed"], false);
+    body["name"] = json!("Q5");
+    body["redownload_failed"] = json!("yes");
+    let (status, answer) = post(body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
 }
 
 #[tokio::test]

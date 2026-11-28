@@ -488,12 +488,14 @@ impl Store {
         let mut query = format!(
             "SELECT {MOVIE_SELECT_COLS} FROM movies WHERE library_id = ? AND LOWER(title) = LOWER(?)"
         );
+        // A folder with no year finds the title of any year (once metadata
+        // sets the year, a year-less folder still belongs to it): a title
+        // with no year first, then the oldest.
         if year == 0 {
-            query.push_str(" AND year IS NULL");
+            query.push_str(" ORDER BY (year IS NULL) DESC, added_at, id LIMIT 1");
         } else {
-            query.push_str(" AND year = ?");
+            query.push_str(" AND year = ? ORDER BY added_at, id LIMIT 1");
         }
-        query.push_str(" ORDER BY added_at, id LIMIT 1");
         let mut q = self
             .db
             .query(&query)
@@ -753,12 +755,14 @@ impl Store {
         let mut query = format!(
             "SELECT {SERIES_SELECT_COLS} FROM series WHERE library_id = ? AND LOWER(title) = LOWER(?)"
         );
+        // A folder with no year finds the title of any year (once metadata
+        // sets the year, a year-less folder still belongs to it): a title
+        // with no year first, then the oldest.
         if year == 0 {
-            query.push_str(" AND year IS NULL");
+            query.push_str(" ORDER BY (year IS NULL) DESC, added_at, id LIMIT 1");
         } else {
-            query.push_str(" AND year = ?");
+            query.push_str(" AND year = ? ORDER BY added_at, id LIMIT 1");
         }
-        query.push_str(" ORDER BY added_at, id LIMIT 1");
         let mut q = self
             .db
             .query(&query)

@@ -123,6 +123,10 @@ struct ClientBody<'a> {
 
 fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
     let mut settings = s.settings.clone();
+    // A client saved before `on_import_failure` works as `wait`.
+    settings.on_import_failure = Some(settings.on_import_failure.unwrap_or_default());
+    // A client saved before `redownload_failed` works as `true`.
+    settings.redownload_failed = Some(settings.redownload_failed.unwrap_or(true));
     // A Usenet client saved before `verify`, `on_unhealthy` or `repair`
     // existed works as `full`, `research` and `on`.
     if settings.client_kind() == crate::download::ClientKind::BuiltinUsenet {
@@ -337,6 +341,7 @@ impl Handler {
         route!("DELETE /api/v1/admin/grabs/{id}", delete_grab);
         route!("POST /api/v1/admin/grabs/{id}/pause", pause_grab);
         route!("POST /api/v1/admin/grabs/{id}/resume", resume_grab);
+        route!("POST /api/v1/admin/grabs/{id}/import", retry_grab_import);
         route!("GET /api/v1/admin/download-queue", queue);
         route!("GET /api/v1/admin/library-profiles", list_library_profiles);
         route!(

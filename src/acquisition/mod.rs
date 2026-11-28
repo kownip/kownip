@@ -25,6 +25,7 @@ pub mod health;
 pub mod http;
 pub mod import;
 pub mod poll;
+pub mod redownload;
 pub mod requests;
 pub mod search;
 pub mod streams;

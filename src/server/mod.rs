@@ -604,7 +604,14 @@ impl Server {
             crate::admin::quality::store::Store::new(deps.db.clone()),
         );
         match deps.requests.clone() {
-            Some(requests) => acquisition.with_events(requests).routes(&mut mux),
+            Some(requests) => acquisition
+                .with_events(crate::acquisition::redownload::events(
+                    requests,
+                    Arc::new(crate::acquisition::titles::TitleSearch::from_db(
+                        deps.db.clone(),
+                    )),
+                ))
+                .routes(&mut mux),
             None => acquisition.routes(&mut mux),
         }
         if let Some(requests) = deps.requests.clone() {
@@ -637,7 +644,12 @@ impl Server {
                 titles = titles.with_catalog(catalog);
             }
             if let Some(requests) = deps.requests.clone() {
-                titles = titles.with_events(requests);
+                titles = titles.with_events(crate::acquisition::redownload::events(
+                    requests,
+                    Arc::new(crate::acquisition::titles::TitleSearch::from_db(
+                        deps.db.clone(),
+                    )),
+                ));
             }
             // The `title-search` job kind is registered in `app` (step 20);
             // the routes only start jobs of it.

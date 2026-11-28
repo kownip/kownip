@@ -6,7 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::download::{ClientKind, Connection, OnUnhealthy, Repair, Verify, DEFAULT_CATEGORY};
+use crate::download::{
+    ClientKind, Connection, OnImportFailure, OnUnhealthy, Repair, Verify, DEFAULT_CATEGORY,
+};
 use crate::indexer::{check_base_url, Feed, IndexerKind};
 use crate::platform::api::{self, ErrorCode, Expected, Got, Invalid};
 use crate::platform::secrets::Secret;
@@ -205,6 +207,14 @@ pub struct ClientSettings {
     /// works as `research`).
     #[serde(default)]
     pub on_unhealthy: Option<OnUnhealthy>,
+    /// What a finished download that cannot be imported does. `None` for a
+    /// client saved before the setting (it works as `wait`).
+    #[serde(default)]
+    pub on_import_failure: Option<OnImportFailure>,
+    /// Search again after a failed download. `None` for a client saved
+    /// before the setting (it works as `true`).
+    #[serde(default)]
+    pub redownload_failed: Option<bool>,
     /// The built-in Usenet engine: whether a failed health check repairs
     /// from PAR2 first. `None` for other kinds, and for a client saved
     /// before the setting (it works as `on`).
@@ -353,6 +363,10 @@ pub struct ClientInput {
     verify: Option<String>,
     #[serde(default)]
     on_unhealthy: Option<String>,
+    #[serde(default)]
+    on_import_failure: Option<String>,
+    #[serde(default)]
+    redownload_failed: Option<bool>,
     #[serde(default)]
     repair: Option<String>,
     #[serde(default)]
@@ -675,6 +689,18 @@ impl ClientInput {
                 )
             }
         };
+        let on_import_failure = match self.on_import_failure.as_deref() {
+            None => Some(OnImportFailure::default()),
+            Some(v) => Some(OnImportFailure::from_key(v.trim()).ok_or_else(|| {
+                let keys = OnImportFailure::ALL.map(OnImportFailure::key);
+                Invalid::new("on_import_failure", Expected::OneOf, Got::Unknown)
+                    .allowed(keys)
+                    .error(
+                        CODE,
+                        format!("on_import_failure must be one of {}", keys.join(", ")),
+                    )
+            })?),
+        };
         let repair = match (kind == ClientKind::BuiltinUsenet, self.repair.as_deref()) {
             (true, None) => Some(Repair::default()),
             (true, Some(v)) => Some(Repair::from_key(v.trim()).ok_or_else(|| {
@@ -745,6 +771,8 @@ impl ClientInput {
             connections,
             verify,
             on_unhealthy,
+            on_import_failure,
+            redownload_failed: Some(self.redownload_failed.unwrap_or(true)),
             repair,
             tags: crate::acquisition::tags::check(CODE, "tags", &self.tags)?,
         };
