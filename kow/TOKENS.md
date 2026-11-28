@@ -217,7 +217,9 @@ Components on top:
   token of its own because a menu row is denser than a nav item and must not
   borrow the pill radius. The panel is portalled to `<body>`, so a table's scroller
   can never clip it. A chosen entry is a neutral white 12% wash with full-strength ink
-  (never a check mark); hover is neutral white 12%. Menus never nest. `triggerMaterial` puts a chrome
+  (never a check mark); hover is neutral white 12%. The one exception is a `toggle` entry in a menu of actions
+  (`role="menuitemcheckbox"`, the title page's Download overview): no wash, ink unchanged, and a `CheckIcon` at the
+  right while it is on, because a wash would read as the chosen value of a picker. Menus never nest. `triggerMaterial` puts a chrome
   role on the trigger, for an icon trigger that is quiet at rest and glass on hover (the title page's `.quiet`
   buttons: the `control` role with its fill, blur and edge switched off until hover, focus or open).
   `container` (a ref) draws the panel into that element instead of `<body>`: the player passes its root, since a
@@ -417,6 +419,18 @@ status dot is `--pill-positive-ink` (active) or `--faint`. A chip is outlined; t
 and `--ground`; a required chip uses `--pill-positive-*` and a negated chip `--pill-negative-*`. The member tip of a group
 chip is `data-material="tip"`. `CloneIcon` (`packages/shared/src/icons/`) is the Clone button. The size slider's track is a
 curve (value to the power 1/1.1), and the size-per-hour tip under a size field is also `data-material="tip"`. The profile editor's size rows (`.psize-*`, in `ProfileSizeRow.css`) use `--control` borders, with `--accent` on a row that has its own limits. A "Not built yet" tag (`.acq-soon`, in `Acquisition.css`) uses `--pill-warning-*`.
+
+## Added with the title page download status
+
+`title/AcquisitionStatus.tsx` and `.css` (classes `acq-*`). The progress ring, the bars and the progress button fill use
+`--text` (white is "on the way"), with tracks in `color-mix` of `--text`; paused or stalled uses `--warning`, failed
+`--negative`, and `--accent` means only "in the library" (the chip and strip segments of held episodes, the complete
+check). The status lane and the card text use `--fs-*`, `--muted` and `--faint`. The progress button
+is a `--control-height` pill at `--radius-control` (44px in a row at 820px and below, the same as the row's other
+buttons; `--phone-action` in the phone sheet) on the `control` material, with its fill width in `--acq-fill`; the card is the `well` material. Bars are `--radius-control`. The season chip
+count is `--faint` on a chip at rest and a dark tint on the pressed (white) chip. Transitions use `--dur-*` and
+`--ease-*` only. New icons (`packages/shared/src/icons/`, 20px, stroke 1.5): `SwapIcon` (Try another release),
+`ClockIcon` (queued, requested) and `WarningIcon` (stalled, failed).
 
 ## Added with the Lounge widget
 

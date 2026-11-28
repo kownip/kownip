@@ -162,7 +162,7 @@ test('phone: a season chip swaps the episodes in place', async () => {
   vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
   mount(twoSeasons, null)
   await screen.findByRole('button', { name: /Pilot/ })
-  fireEvent.click(screen.getByRole('button', { name: 'Season 2' }))
+  fireEvent.click(screen.getByRole('button', { name: /^Season 2\b/ }))
   await screen.findByRole('button', { name: /Return/ })
   expect(screen.queryByRole('button', { name: /Pilot/ })).toBeNull()
 })

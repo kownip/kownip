@@ -1,0 +1,136 @@
+/* The title page's download and request status (AcquisitionStatus.tsx). White is "on the way", the accent green is "in the
+   library" (and only that: the green watch bar is never used for a download), the warning colour is "paused or stuck". */
+
+/* ---- marks ---- */
+.acq-ring, .acq-spin { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.acq-ring-track { stroke: color-mix(in srgb, currentColor 28%, transparent); }
+.acq-ring-fill { transition: stroke-dasharray var(--dur-slow) var(--ease-out); }
+.acq-spin { animation: acq-turn var(--dur-loop) var(--ease-in-out) infinite; }
+@keyframes acq-turn { to { rotate: 360deg; } }
+.acq-icon { flex: none; width: 18px; height: 18px; }
+
+/* A 4px bar (3px on the phone): white to the progress, warning while paused or stuck, hatched while moss imports. */
+.acq-bar, .acq-pbar { display: block; height: 4px; border-radius: var(--radius-control); background: color-mix(in srgb, var(--text) 14%, transparent); overflow: hidden; }
+.acq-pbar { height: 3px; }
+.acq-bar > i, .acq-pbar > i { display: block; height: 100%; border-radius: inherit; background: var(--text); transition: width var(--dur-slow) var(--ease-out); }
+.acq-bar:is([data-kind="paused"], [data-kind="stalled"]) > i, .acq-pbar:is([data-kind="paused"], [data-kind="stalled"]) > i { background: var(--warning); }
+.acq-bar[data-kind="importing"] > i, .acq-pbar[data-kind="importing"] > i { background: repeating-linear-gradient(-45deg, var(--text) 0 4px, color-mix(in srgb, var(--text) 35%, transparent) 4px 8px); }
+
+/* ---- the row's lane (the fourth column of an unselected row) ---- */
+.td-m.acq-m { align-self: center; white-space: normal; text-align: left; }
+.acq-lane { display: grid; gap: 6px; min-width: 0; }
+.acq-lane-top { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text); font-size: var(--fs-sm); }
+.acq-lane-top b { overflow: hidden; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.acq-side { flex: none; margin-left: auto; color: var(--faint); font-size: var(--fs-xs); }
+.acq-sub { overflow: hidden; color: var(--faint); font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis; }
+.acq-lane:is([data-kind="paused"], [data-kind="stalled"]) .acq-lane-top { color: var(--warning); }
+.acq-lane[data-kind="failed"] .acq-lane-top { color: var(--negative); }
+
+/* ---- the selected row's main control ---- */
+/* A glass pill as big as Play, with a translucent white fill that grows with the download. */
+.acq-pbtn { position: relative; isolation: isolate; display: inline-flex; align-items: center; gap: 8px; height: var(--control-height); padding: 0 16px; overflow: hidden; border: 0; border-radius: var(--radius-control); color: var(--text); font: inherit; font-weight: 500; white-space: nowrap; }
+button.acq-pbtn { cursor: pointer; }
+.acq-pbtn.is-wide { width: 100%; height: var(--phone-action); justify-content: center; }
+.acq-pfill { position: absolute; inset: 0 auto 0 0; z-index: -1; width: var(--acq-fill, 0%); background: color-mix(in srgb, var(--text) 22%, transparent); transition: width var(--dur-slow) var(--ease-out), background-color var(--dur-fast) var(--ease-soft); }
+.acq-pbtn[data-kind="importing"] .acq-pfill { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 22%, transparent) 0 6px, color-mix(in srgb, var(--text) 10%, transparent) 6px 12px); }
+.acq-pbtn:is([data-kind="paused"], [data-kind="stalled"]) .acq-pfill { background: color-mix(in srgb, var(--warning) 38%, transparent); }
+.acq-pbtn:is([data-kind="paused"], [data-kind="stalled"]) { color: var(--warning); }
+.acq-picon { position: relative; display: grid; flex: none; width: 18px; height: 18px; }
+.acq-picon > svg { grid-area: 1 / 1; width: 18px; height: 18px; transition: opacity var(--dur-fast) var(--ease-soft); }
+.acq-play { fill: currentColor; stroke: none; }
+.acq-pause { opacity: 0; }
+/* Hover or focus on a button that pauses: the ring gives way to the pause mark. */
+button.acq-pbtn:is(:hover, :focus-visible) .acq-picon > svg:first-child:not(:only-child) { opacity: 0; }
+button.acq-pbtn:is(:hover, :focus-visible) .acq-pause { opacity: 1; }
+button.acq-pbtn:focus-visible { outline: 2px solid var(--text); outline-offset: 4px; }
+.acq-ptext { display: contents; }
+.acq-plabel { overflow: hidden; text-overflow: ellipsis; }
+.acq-pleft { padding-left: 10px; border-left: 1px solid color-mix(in srgb, var(--text) 25%, transparent); color: var(--muted); font-weight: 400; }
+
+.acq-primary { gap: 8px; white-space: nowrap; }
+.acq-primary.is-wide { width: 100%; height: var(--phone-action); }
+.acq-primary svg { width: 18px; height: 18px; }
+.acq-pill:disabled { color: var(--muted); cursor: default; opacity: 1; }
+.td-ibtn.acq-danger:is(:hover, :focus-visible) { color: var(--negative); }
+
+/* ---- the card, in the place of the row's spec line ---- */
+.td-foot.acq-foot { display: block; padding-top: 0; border-top: 0; }
+.acq-card { display: grid; gap: 10px; min-width: 0; padding: 12px 14px; }
+.acq-card p { margin: 0; }
+.acq-card-head { color: var(--text); font-size: var(--fs-sm); font-weight: 600; }
+.acq-card-top { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.acq-rel { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--text); font-size: var(--fs-sm); white-space: nowrap; text-overflow: ellipsis; }
+.acq-card-title { flex: 1 1 auto; color: var(--text); font-size: var(--fs-sm); font-weight: 600; }
+.acq-src { flex: none; color: var(--faint); font-size: var(--fs-xs); }
+.acq-card-note { color: var(--warning); font-size: var(--fs-xs); }
+.acq-card-note[data-kind="failed"] { color: var(--negative); }
+.acq-cells { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 16px; margin: 0; }
+.acq-card.is-compact .acq-cells { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.acq-cell { min-width: 0; }
+.acq-cell dt { color: var(--faint); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.acq-cell dd { margin: 2px 0 0; overflow: hidden; color: var(--text); font-size: var(--fs-sm); white-space: nowrap; text-overflow: ellipsis; }
+
+/* ---- season chips: a count and a 3px bar (green: held, white: on the way) ---- */
+.td-chip.acq-chip { position: relative; display: inline-flex; align-items: center; gap: 8px; }
+.acq-count { color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.acq-count.is-done { display: grid; color: var(--accent); }
+.acq-count.is-done svg { width: 14px; height: 14px; }
+.acq-chipbar { position: absolute; right: 14px; bottom: 4px; left: 14px; display: flex; height: 3px; overflow: hidden; border-radius: var(--radius-control); background: color-mix(in srgb, var(--text) 10%, transparent); }
+.acq-chipbar > i { display: block; height: 100%; }
+.acq-chip-owned { background: var(--accent); }
+.acq-chip-coming { background: var(--text); }
+/* The pressed chip is white: the count and the bar take dark tints of the same colours. */
+.td-chip[aria-pressed="true"] .acq-count { color: color-mix(in srgb, var(--ground) 60%, transparent); }
+.td-chip[aria-pressed="true"] .acq-count.is-done { color: var(--ground); }
+.td-chip[aria-pressed="true"] .acq-chipbar { background: color-mix(in srgb, var(--ground) 12%, transparent); }
+.td-chip[aria-pressed="true"] .acq-chip-owned { background: color-mix(in srgb, var(--accent) 55%, var(--ground)); }
+.td-chip[aria-pressed="true"] .acq-chip-coming { background: color-mix(in srgb, var(--ground) 45%, transparent); }
+
+/* ---- the Download overview strip, under the chips ---- */
+.acq-strip { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; margin: -4px 0 16px; padding-inline: var(--td-inset); }
+.acq-strip-sum { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+.acq-strip-sum b { color: var(--text); font-weight: 600; }
+.acq-strip-coming { color: var(--text); }
+.acq-segs { display: flex; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.acq-seg { flex: 1 1 0; min-width: 2px; height: 8px; border-radius: var(--radius-control); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.acq-seg[data-state="owned"] { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.acq-seg[data-state="downloading"] { background: linear-gradient(90deg, var(--text) var(--acq-fill, 0%), color-mix(in srgb, var(--text) 16%, transparent) var(--acq-fill, 0%)); }
+.acq-seg[data-state="importing"] { background: var(--text); }
+.acq-seg[data-state="searching"] { background: color-mix(in srgb, var(--text) 35%, transparent); }
+.acq-seg[data-state="requested"] { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 45%, transparent) 0 3px, transparent 3px 6px); }
+.acq-strip-x { grid-area: 1 / 2 / 3 / 3; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: var(--radius-control); color: var(--muted); }
+.acq-strip-x svg { width: 18px; height: 18px; }
+.acq-strip-x:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.acq-strip.is-compact { gap: 6px 8px; margin: 2px 0 8px; padding-inline: 0; }
+.acq-strip.is-compact .acq-strip-sum { font-size: var(--fs-xs); }
+.acq-strip.is-compact .acq-segs { gap: 2px; }
+.acq-strip.is-compact .acq-seg { height: 6px; }
+.acq-strip.is-compact .acq-strip-x { width: 32px; height: 32px; }
+
+/* ---- the phone ---- */
+.acq-pstatus { display: grid; gap: 3px; min-width: 0; }
+.acq-pstatus-t { overflow: hidden; color: var(--text); font-size: var(--fs-2xs); font-weight: 600; line-height: 1.25; white-space: nowrap; text-overflow: ellipsis; }
+.acq-pstatus:is([data-kind="paused"], [data-kind="stalled"]) .acq-pstatus-t { color: var(--warning); }
+.acq-pstatus[data-kind="failed"] .acq-pstatus-t { color: var(--negative); }
+.acq-still { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; color: var(--text); }
+.acq-still > svg { width: 28px; height: 28px; padding: 4px; border-radius: 50%; background: var(--scrim); }
+.acq-sheet-main { display: flex; margin-top: var(--space-md); }
+.td-sheet .acq-card { margin-bottom: var(--space-lg); }
+.acq-added { color: var(--accent); }
+
+/* ---- rows with something on the way: only these change ---- */
+/* A 280px status column on an unselected row; the selected row drops the lane and shows the length, as owned rows do. */
+@media (min-width: 821px) {
+  .td-ep.has-acq:not(.is-sel) { grid-template-columns: 28px 168px minmax(0, 1fr) 280px 40px; }
+}
+/* A missing episode on its way is less dimmed than one nobody fetches. */
+.td-ep.is-missing.has-acq { opacity: 0.8; }
+.td-ep.is-missing.has-acq.is-sel { opacity: 1; }
+.td-ep.is-missing.has-acq .td-th { filter: grayscale(0.5); }
+@media (max-width: 820px) {
+  .td-ep .acq-pbtn, .td-ep .acq-primary { flex: 1 1 0; min-width: 0; height: 44px; }
+}
+@media (max-width: 760px) {
+  .td-pep.is-missing.is-coming { opacity: 0.85; }
+  .td-pep.is-missing.is-coming .td-pep-th { filter: grayscale(0.4); }
+}

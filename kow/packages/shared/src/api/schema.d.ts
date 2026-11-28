@@ -1050,6 +1050,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/grabs/{id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause a download
+         * @description Pauses an open download in its client. The grab state does not
+         *     change; `live.status` shows `paused` after the next poll. A
+         *     download that is over is `grab_closed` (409). A client that cannot
+         *     pause (see `QueueEntry.can_pause`), or a deleted client, is
+         *     `pause_unsupported` (409).
+         */
+        post: operations["pauseGrab"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/grabs/{id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume a paused download
+         * @description Resumes an open download in its client. The same rules as
+         *     `pauseGrab` apply.
+         */
+        post: operations["resumeGrab"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/download-queue": {
         parameters: {
             query?: never;
@@ -1286,6 +1335,43 @@ export interface paths {
          *     download is left in its client. A closed request is `request_state`.
          */
         delete: operations["cancelRequest"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/titles/{id}/acquisition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The catalog id of a film or a show (`movies.id` or `series.id`,
+                 *     as the title page uses). A guide row id (`metadata_id`) also
+                 *     works.
+                 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * The open requests and downloads of a title
+         * @description The title's open requests (`pending`, `wanted`, `grabbed`), each
+         *     with its open download, and the open downloads for the title that
+         *     no request holds. A download with no request matches the title by
+         *     kind and an equal TMDB, TVDB or IMDb id.
+         *
+         *     An administrator sees all items. Another user sees only items with
+         *     their own request, and no download without a request.
+         *
+         *     Items are in this order: the film, then by season, then by the
+         *     lowest episode (a whole season first). The download clients are
+         *     asked only when an item has a download.
+         */
+        get: operations["getTitleAcquisition"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6204,7 +6290,7 @@ export interface components {
          *     - `download_client_name_taken` (409): Another download client has that name.
          *     - `email_taken` (409): Another user has this email address.
          *     - `format_name_taken` (409): Another custom format has that name.
-         *     - `grab_closed` (409): The download is over; only an open download can be removed.
+         *     - `grab_closed` (409): The download is over; only an open download can be removed, paused or resumed.
          *     - `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.
          *     - `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.
          *     - `indexer_name_taken` (409): Another indexer has that name.
@@ -6225,6 +6311,7 @@ export interface components {
          *     - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
          *     - `passkey_exists` (409): The passkey is already registered.
          *     - `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
+         *     - `pause_unsupported` (409): The download client cannot pause or resume the download, or it was deleted.
          *     - `path_mapping_taken` (409): Another mapping has that host and remote folder.
          *     - `profile_name_taken` (409): Another profile has that name.
          *     - `request_state` (409): The request is not in a state that allows this.
@@ -6254,7 +6341,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "grab_closed" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "grab_closed" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -8997,19 +9084,78 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description What the download client says about a download now. */
+        DownloadLive: {
+            /** @enum {string} */
+            status: "queued" | "downloading" | "paused" | "completed" | "failed" | "warning";
+            total_bytes: number | null;
+            remaining_bytes: number | null;
+            eta_seconds: number | null;
+            message: string | null;
+            seeding: boolean;
+        };
         QueueEntry: components["schemas"]["Grab"] & {
             /** @description What the client says now; null when it could not be asked or does not list the download. */
-            live: {
-                /** @enum {string} */
-                status: "queued" | "downloading" | "paused" | "completed" | "failed" | "warning";
-                total_bytes: number | null;
-                remaining_bytes: number | null;
-                eta_seconds: number | null;
-                message: string | null;
-                seeding: boolean;
-            } | null;
+            live: components["schemas"]["DownloadLive"] | null;
             /** @description Why the client could not be asked. */
             client_error: string | null;
+            /**
+             * @description True when the client still exists and its kind can pause
+             *     (see `pauseGrab`). Blackhole clients and the built-in
+             *     Usenet engine cannot pause.
+             */
+            can_pause: boolean;
+        };
+        /**
+         * @description One part of a title: the film, a whole season (`episodes` empty) or
+         *     some episodes of a season. It has an open request, an open
+         *     download, or both.
+         */
+        TitleAcquisition: {
+            /** @description Null for a film. */
+            season: number | null;
+            /** @description The episode numbers, lowest first. Empty for a film or a whole season. */
+            episodes: number[];
+            /** @description The open request; null for a download no request holds. */
+            request: components["schemas"]["TitleAcquisitionRequest"] | null;
+            /** @description The open download; null when the request has none. */
+            grab: components["schemas"]["TitleAcquisitionGrab"] | null;
+        };
+        TitleAcquisitionRequest: {
+            id: string;
+            /** @enum {string} */
+            state: "pending" | "wanted" | "grabbed";
+            user_id: string;
+            /** @description The requester's display name; null when the user is gone. */
+            requested_by: string | null;
+            /** @description True when the caller made the request. */
+            mine: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            searched_at: string | null;
+        };
+        TitleAcquisitionGrab: {
+            id: string;
+            /** @enum {string} */
+            state: "grabbed" | "downloading" | "completed";
+            release_title: string;
+            /** @description Null when the indexer is unknown or was deleted. */
+            indexer_name: string | null;
+            client_name: string;
+            /** @enum {string} */
+            protocol: "usenet" | "torrent";
+            size: number | null;
+            quality: string | null;
+            /** Format: date-time */
+            created_at: string;
+            message: string | null;
+            /** @description What the client says now; null when it could not be asked or does not list the download. */
+            live: components["schemas"]["DownloadLive"] | null;
+            /** @description Why the client could not be asked. */
+            client_error: string | null;
+            /** @description As `QueueEntry.can_pause`. */
+            can_pause: boolean;
         };
         BlocklistEntry: {
             id: string;
@@ -11551,6 +11697,72 @@ export interface operations {
             502: components["responses"]["GrabFailed"];
         };
     };
+    pauseGrab: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paused. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The download is over (`grab_closed`), or its client cannot pause (`pause_unsupported`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            502: components["responses"]["DownloadClientError"];
+        };
+    };
+    resumeGrab: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Resumed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The download is over (`grab_closed`), or its client cannot resume (`pause_unsupported`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            502: components["responses"]["DownloadClientError"];
+        };
+    };
     getDownloadQueue: {
         parameters: {
             query?: never;
@@ -11789,6 +12001,37 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["RequestState"];
+        };
+    };
+    getTitleAcquisition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The catalog id of a film or a show (`movies.id` or `series.id`,
+                 *     as the title page uses). A guide row id (`metadata_id`) also
+                 *     works.
+                 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The items. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["TitleAcquisition"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
         };
     };
     approveRequest: {

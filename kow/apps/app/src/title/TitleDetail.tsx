@@ -29,6 +29,8 @@ import { EditTitleDialog } from './EditTitleDialog'
 import { DeleteTitleDialog } from './DeleteTitleDialog'
 import { episodeTarget, movieTarget, searchEpisodeReleases, searchMovieReleases, useEpisodeSearch, useTitleSearch, useWantedCount } from './searches'
 import { ReleaseSearch } from './ReleaseSearch'
+import { activityLabel, episodeActivity, useAcquisitionActions, useImportRefresh, useOverviewSetting, useTitleAcquisition, type AcquisitionActions, type EpisodeActivity } from './acquisition'
+import { ChipCount, OverviewStrip, PhoneStatus, RowAcquisition, SheetAcquisition, StatusLane, StillRing, AcquisitionCard, segmentLabel, segmentState, type SeasonCount } from './AcquisitionStatus'
 import { EpisodeFacts, fileRows } from './EpisodeFacts'
 import { usePhoneLayout } from '../phone/PhoneChrome'
 import { useBackdropScroll } from '../phone/backdropScroll'
@@ -308,22 +310,31 @@ function useEpisodeSearches(series: Series, monitoring: Monitoring) {
     if (!id) return []
     return searchEntries(() => void search(id, place(ep)), () => setManual({ ep, id }))
   }
+  /** Opens Manual Search for the episode, or undefined when it cannot (see `entries`). */
+  const choose = (ep: EpisodeListItem) => {
+    const id = monitoring.on ? ep.id ?? monitoring.episode(ep.season_number, ep.number)?.id : undefined
+    return id ? () => setManual({ ep, id }) : undefined
+  }
   const dialog = manual && (
     <ReleaseSearch what={`${series.title} · ${place(manual.ep)}${manual.ep.title ? ` · ${manual.ep.title}` : ''}`} queryKey={['episode', manual.id]}
       load={(refresh) => searchEpisodeReleases(manual.id, refresh)} target={episodeTarget(series, manual.ep)} onClose={() => setManual(undefined)} />
   )
-  return { entries, dialog }
+  return { entries, choose, dialog }
 }
 
 /** What an administrator sees of an episode's monitoring: whether the row is dimmed (its series, season or episode is
     not monitored). The Monitoring dialog changes the flags. */
 type RowMonitor = { unmonitored: boolean }
 
-function EpisodeRow({ ep, progress, eyebrow, selected, onSelect, onFocus, play, onDetails, rememberReturn, monitor, searches = [] }: {
+function EpisodeRow({ ep, progress, eyebrow, selected, onSelect, onFocus, play, onDetails, rememberReturn, monitor, searches = [], acq, justAdded }: {
   ep: OwnedEpisode; progress: Progress | null | undefined; /** The series and the episode's place in it, for the player's loading screen. */ eyebrow: string; selected: boolean; onSelect: (ev: { currentTarget: Element }) => void; play: Play
   onDetails: () => void; onFocus: () => void; rememberReturn: () => void; monitor?: RowMonitor
   /** An administrator's Automatic Search and Manual Search, at the end of the "…" menu. */
   searches?: MenuEntry[]
+  /** A grab that replaces the file (an upgrade): the lane on the unselected row, the card on the selected one. */
+  acq?: EpisodeActivity | null
+  /** Added to the library while the page was open. */
+  justAdded?: boolean
 }) {
   const download = useDownload()
   const toggleWatched = useWatchedToggle()
@@ -342,7 +353,7 @@ function EpisodeRow({ ep, progress, eyebrow, selected, onSelect, onFocus, play, 
     ...withSeparator(searches),
   ]
   return (
-    <li id={`episode-${ep.id}`} className={`td-ep${selected ? ' is-sel' : ''}${watched ? ' is-watched' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}`} data-ep={ep.id} data-episode-playable={ep.playable || undefined}>
+    <li id={`episode-${ep.id}`} className={`td-ep${selected ? ' is-sel' : ''}${watched ? ' is-watched' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}${acq ? ' has-acq' : ''}`} data-ep={ep.id} data-episode-playable={ep.playable || undefined}>
       <span className="td-n">{ep.number}</span>
       {/* The picture selects the episode like the rest of the row; only the play button in its middle plays. */}
       {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- the title button beside it is the keyboard way to select */}
@@ -376,11 +387,13 @@ function EpisodeRow({ ep, progress, eyebrow, selected, onSelect, onFocus, play, 
               </span>
               <span className="td-end"><SubtitleMenu choices={subtitleChoices(file)} current={subtitle} onPick={selectSubtitle} /></span>
             </div>
-            <div className="td-foot"><p className="td-specs">{specLine(file) || ' '}{needsTranscode(file) && <span className="td-transcode" title="This browser cannot play the file as it is, so kownip converts it while you watch. It starts a little slower and uses the server's CPU."> · Transcodes to play</span>}</p></div>
+            {acq ? <div className="td-foot acq-foot"><AcquisitionCard a={acq} header={activityLabel(acq)} /></div> : <div className="td-foot"><p className="td-specs">{specLine(file) || ' '}{needsTranscode(file) && <span className="td-transcode" title="This browser cannot play the file as it is, so kownip converts it while you watch. It starts a little slower and uses the server's CPU."> · Transcodes to play</span>}</p></div>}
           </div>
         </div>
       </div>
-      <span className="td-m">{minutes(ep.runtime_s)}{partial && <em>{left(progress)}</em>}</span>
+      {acq && !selected
+        ? <span className="td-m acq-m"><StatusLane a={acq} /></span>
+        : <span className="td-m">{minutes(ep.runtime_s)}{partial ? <em>{left(progress)}</em> : justAdded && <em className="acq-added">Added just now</em>}</span>}
       <Menu label={`Actions for ${label}`} items={entries} triggerClassName="td-kebab quiet" triggerMaterial="control" triggerLabel={`Actions for ${label}`}><DotsIcon /></Menu>
     </li>
   )
@@ -398,13 +411,17 @@ function episodeMeta(ep: EpisodeListItem, owned: boolean): string {
 
 /** An episode the server does not hold, from the provider's guide: greyed, with nothing to play, but selectable like
     the others so its description and status can be read. */
-function MissingRow({ ep, selected, onSelect, onFocus, onDetails, monitor, searches = [] }: { ep: EpisodeListItem; selected: boolean; onSelect: () => void; onFocus: () => void; onDetails: () => void; monitor?: RowMonitor; searches?: MenuEntry[] }) {
+function MissingRow({ ep, selected, onSelect, onFocus, onDetails, monitor, searches = [], acq, admin = false, actions, onChoose }: {
+  ep: EpisodeListItem; selected: boolean; onSelect: () => void; onFocus: () => void; onDetails: () => void; monitor?: RowMonitor; searches?: MenuEntry[]
+  /** What moss does to fetch the episode: a lane on the row, and the progress, the actions and the card when selected. */
+  acq?: EpisodeActivity | null; admin?: boolean; actions?: AcquisitionActions; onChoose?: () => void
+}) {
   const label = ep.title || `episode ${ep.number}`
   const aired = airDate(ep.air_date)
   const status = ep.availability === 'unaired' ? (aired ? `Airs ${aired}` : 'Not aired yet') : 'Not downloaded'
   const key = `${ep.season_number}-${ep.number}`
   return (
-    <li id={`episode-${key}`} className={`td-ep is-missing${selected ? ' is-sel' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}`} data-ep={key}>
+    <li id={`episode-${key}`} className={`td-ep is-missing${selected ? ' is-sel' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}${acq ? ' has-acq' : ''}`} data-ep={key}>
       <span className="td-n">{ep.number}</span>
       {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- the title button beside it is the keyboard way to select */}
       <div className="td-th" data-material="tile" style={{ background: art(`${ep.season_number}-${ep.number}`, posterSrc(ep.thumb_url, getConfig().apiBase)) }} onClick={onSelect} />
@@ -415,10 +432,16 @@ function MissingRow({ ep, selected, onSelect, onFocus, onDetails, monitor, searc
           {ep.overview && <span className="td-d">{ep.overview}</span>}
         </button>
         <div className="td-more" inert={!selected}>
-          <div className="td-more-in"><div className="td-acts"><DetailsBtn label={label} onClick={onDetails} /></div></div>
+          <div className="td-more-in">
+            {acq && actions
+              ? <RowAcquisition a={acq} admin={admin} actions={actions} onChoose={onChoose} details={<DetailsBtn label={label} onClick={onDetails} />} />
+              : <div className="td-acts"><DetailsBtn label={label} onClick={onDetails} /></div>}
+          </div>
         </div>
       </div>
-      <span className="td-m">{status}</span>
+      {acq && !selected
+        ? <span className="td-m acq-m"><StatusLane a={acq} /></span>
+        : <span className="td-m">{acq ? minutes(ep.runtime_s) : status}</span>}
       {searches.length > 0
         ? <Menu label={`Actions for ${label}`} items={searches} triggerClassName="td-kebab quiet" triggerMaterial="control" triggerLabel={`Actions for ${label}`}><DotsIcon /></Menu>
         : <span aria-hidden="true" />}
@@ -460,7 +483,11 @@ const SWIPE_KEYS: Record<SwipeSlot, keyof SwipeChoices> = { 'left-short': 'leftS
 /** One line per episode at phone width: the still on the left (badge, progress, watched mark), then the title, the air
     date and two lines of the overview. The whole row opens the episode's sheet; a swipe runs the actions set in
     Preferences (SwipeRow). */
-export function PhoneEpisodeRow({ ep, progress, onOpen, monitor, swipes = {} }: { ep: EpisodeListItem; progress?: Progress | null; onOpen: () => void; monitor?: RowMonitor; swipes?: SwipeChoices }) {
+export function PhoneEpisodeRow({ ep, progress, onOpen, monitor, swipes = {}, acq, justAdded }: {
+  ep: EpisodeListItem; progress?: Progress | null; onOpen: () => void; monitor?: RowMonitor; swipes?: SwipeChoices
+  /** What moss does to fetch (or upgrade) the episode: a status line with a bar, and a ring on the still while it downloads. */
+  acq?: EpisodeActivity | null; justAdded?: boolean
+}) {
   const owned = isOwned(ep)
   const partial = owned && isPartial(progress)
   const watched = owned && !!progress?.watched
@@ -468,16 +495,18 @@ export function PhoneEpisodeRow({ ep, progress, onOpen, monitor, swipes = {} }: 
   const status = ep.availability === 'unaired' ? (aired ? `Airs ${aired}` : 'Not aired yet') : 'Not downloaded'
   const key = owned ? ep.id : `${ep.season_number}-${ep.number}`
   return (
-    <SwipeRow className={`td-pep${owned ? '' : ' is-missing'}${watched ? ' is-watched' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}`} data-ep={key} choices={swipes}>
+    <SwipeRow className={`td-pep${owned ? '' : ' is-missing'}${watched ? ' is-watched' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}${acq ? ' is-coming' : ''}`} data-ep={key} choices={swipes}>
       <button type="button" className="td-pep-btn" aria-haspopup="dialog" onClick={onOpen}>
         <span className="td-pep-th" data-material="tile" style={{ background: art(key, posterSrc(ep.thumb_url, getConfig().apiBase)) }}>
           <span className="td-pep-badge">E{ep.number}</span>
           {watched && <span className="td-pep-done" role="img" aria-label="Watched"><CheckIcon /></span>}
           {partial && <i className="td-prog"><i style={{ width: `${(progress.position_ms / progress.duration_ms) * 100}%` }} /></i>}
+          {acq && !owned && (acq.kind === 'downloading' || acq.kind === 'importing') && <StillRing a={acq} />}
         </span>
         <span className="td-pep-txt">
           <b>{ep.title || `Episode ${ep.number}`}</b>
-          {(owned ? aired : status) && <span className="td-pep-date">{owned ? aired : status}</span>}
+          {acq ? <PhoneStatus a={acq} />
+            : (owned ? aired : status) && <span className="td-pep-date">{owned ? aired : status}{justAdded && owned && <span className="acq-added"> · Added just now</span>}</span>}
           {ep.overview && <span className="td-pep-d">{ep.overview}</span>}
         </span>
       </button>
@@ -491,10 +520,12 @@ export function PhoneEpisodeRow({ ep, progress, onOpen, monitor, swipes = {} }: 
     (the only time left) with Play from beginning beside it when part watched, round actions (Watched, Subtitles, More:
     the rest of the wide screen's "…" menu), the overview (four lines, a tap opens the rest), then the credits, the file
     and the links. Playing closes the sheet first, so the player is not under it. */
-export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClose, rememberReturn, searches = [] }: {
+export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClose, rememberReturn, searches = [], acq, admin = false, actions, onChoose }: {
   ep: EpisodeListItem; season: Season; links: (episode?: Episode) => Link[]; progress?: Progress | null; eyebrow: string; play: Play; onClose: () => void; rememberReturn?: () => void
   /** An administrator's Automatic Search and Manual Search: in More, or as round actions for an episode not held. */
   searches?: MenuEntry[]
+  /** What moss does to fetch the episode, while it is not held: the progress, the actions and the card. */
+  acq?: EpisodeActivity | null; admin?: boolean; actions?: AcquisitionActions; onChoose?: () => void
 }) {
   const owned = isOwned(ep)
   const title = ep.title || `Episode ${ep.number}`
@@ -516,6 +547,11 @@ export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClo
       </div>
       {owned
         ? <SheetActions ep={ep} progress={progress} title={title} eyebrow={eyebrow} play={play} onClose={onClose} rememberReturn={rememberReturn} overview={overview} searches={searches} />
+        : acq && actions
+        ? <>
+            <SheetAcquisition a={acq} admin={admin} actions={actions} onChoose={onChoose} searches={searches} />
+            {overview}
+          </>
         : <>
             {searches.length > 0 && (
               <ActionRow label="Episode actions">
@@ -634,14 +670,30 @@ function EpisodeDetails({ items, current, onStep, series, season, progress, play
 
 /** Season chips directly above a scrolling episode list. The list opens with the episode to watch near the top
     and fades before its top and bottom edges. */
-function SeasonList({ series, progress, progressPending, play, onCurrent, focus, reveal, fillViewport }: {
+function SeasonList({ series, progress, progressPending, play, onCurrent, focus, reveal, fillViewport, overview }: {
   series: Series; progress: Map<string, Progress>; progressPending: boolean; play: Play
   onCurrent: (ep: OwnedEpisode, season: Season) => void; focus?: Episode
   /** Scroll the page down to the episode once the list is ready (arriving from Continue watching or an episode link). */
   reveal?: boolean
   fillViewport: boolean
+  /** The Download overview strip under the chips: shown or not, and the switch (its × turns it off). */
+  overview?: { shown: boolean; setShown: (on: boolean) => void }
 }) {
   const guide = useQuery({ queryKey: ['series-episodes', series.id], retry: false, queryFn: () => loadSeriesEpisodes(series.id) })
+  const { state: auth } = useAuth()
+  const admin = auth.status === 'signedIn' && auth.user.is_admin
+  const acquisition = useTitleAcquisition(series.id)
+  const justAdded = useImportRefresh(series.id, acquisition.data)
+  const acqActions = useAcquisitionActions(series.id)
+  const acqItems = acquisition.data?.items ?? []
+  /** What moss does to fetch (or upgrade) an episode, or null. */
+  const activityOf = (e: EpisodeListItem) => episodeActivity(acqItems, e.season_number, e.number, isOwned(e))
+  /** A season's chip count: held, all aired ones, and on the way. Undefined until the guide arrives. */
+  const countOf = (n: number): SeasonCount | undefined => {
+    if (!guide.data) return undefined
+    const eps = guide.data.items.filter((e) => e.season_number === n && e.availability !== 'unaired')
+    return { owned: eps.filter(isOwned).length, total: eps.length, coming: eps.filter((e) => !isOwned(e) && activityOf(e)).length }
+  }
   const monitoring = useSeriesMonitoring(series.id)
   const searches = useEpisodeSearches(series, monitoring)
   const swipeSettings = useSwipes()
@@ -803,26 +855,44 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
   }, [settled, season?.number, selectedId, reveal, series.id])
 
   if (!season) return null
+  // The sheet follows the list: an episode that arrives while its sheet is open turns into the owned one.
+  const sheetEp = sheet && ((guide.data?.items ?? []).find((e) => e.season_number === sheet.season_number && e.number === sheet.number) ?? sheet)
   return (
     <section className="td-list" aria-label="Episodes">
       <div className="td-lhead">
         <div className="td-chips" role="group" aria-label="Season">
-          {seasons.map((s) => (
-            <button key={s.number} type="button" className="td-chip quiet" data-material="control" aria-pressed={s.number === season.number} onClick={() => { if (s.number !== season.number) { setHeld(scroller.current?.offsetHeight ?? 0); setSeasonDirection(s.number < season.number ? -1 : 1); setChosen(s.number) } }}>{seasonName(s)}</button>
-          ))}
+          {seasons.map((s) => {
+            const count = countOf(s.number)
+            return (
+              <button key={s.number} type="button" className={`td-chip quiet${count ? ' acq-chip' : ''}`} data-material="control" aria-pressed={s.number === season.number}
+                aria-label={count ? `${seasonName(s)}, ${count.owned} of ${count.total}` : undefined}
+                onClick={() => { if (s.number !== season.number) { setHeld(scroller.current?.offsetHeight ?? 0); setSeasonDirection(s.number < season.number ? -1 : 1); setChosen(s.number) } }}>
+                {seasonName(s)}{count && <ChipCount count={count} />}
+              </button>
+            )
+          })}
         </div>
         <span className="td-count">{items.length} {items.length === 1 ? 'episode' : 'episodes'}</span>
       </div>
+      {overview?.shown && countOf(season.number) && (
+        <OverviewStrip name={seasonName(season)} count={countOf(season.number)!} compact={phone} onClose={() => overview.setShown(false)}
+          segments={items.map((e) => {
+            const { state, progress: share } = segmentState(isOwned(e), isOwned(e) ? null : activityOf(e))
+            return { key: episodeKey(e), label: segmentLabel(e.number, e.title ?? '', state, share), state, progress: share }
+          })} />
+      )}
       {guide.isError && <p className="tp-error" role="alert">The episodes could not be loaded.</p>}
       <ul key={season.number} ref={scroller} className="td-scroll" data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled || fillViewport ? undefined : { minHeight: held }}>
-        {phone ? items.map((e) => <PhoneEpisodeRow key={isOwned(e) ? e.id : `${e.season_number}-${e.number}`} ep={e} progress={isOwned(e) ? progress.get(e.id) : undefined} onOpen={() => setSheet(e)} monitor={monitorOf(e)} swipes={swipesOf(e)} />)
-        : items.map((e) => !isOwned(e) ? <MissingRow key={episodeKey(e)} ep={e} monitor={monitorOf(e)} searches={searches.entries(e)} selected={episodeKey(e) === selectedId} onSelect={() => select(episodeKey(e))} onFocus={() => { stopFollowing.current(); setPicked({ season: season.number, id: episodeKey(e) }); if (isKeyboardInput()) followFocused() }} onDetails={() => setDetails(episodeKey(e))} /> : (
-          <EpisodeRow key={e.id} ep={e} monitor={monitorOf(e)} searches={searches.entries(e)} progress={progress.get(e.id)} eyebrow={episodeEyebrow(series.title, season, e)} selected={e.id === selectedId} play={play}
+        {phone ? items.map((e) => <PhoneEpisodeRow key={isOwned(e) ? e.id : `${e.season_number}-${e.number}`} ep={e} progress={isOwned(e) ? progress.get(e.id) : undefined} onOpen={() => setSheet(e)} monitor={monitorOf(e)} swipes={swipesOf(e)}
+          acq={activityOf(e)} justAdded={justAdded(e.season_number, e.number)} />)
+        : items.map((e) => !isOwned(e) ? <MissingRow key={episodeKey(e)} ep={e} monitor={monitorOf(e)} searches={searches.entries(e)} acq={activityOf(e)} admin={admin} actions={acqActions} onChoose={searches.choose(e)} selected={episodeKey(e) === selectedId} onSelect={() => select(episodeKey(e))} onFocus={() => { stopFollowing.current(); setPicked({ season: season.number, id: episodeKey(e) }); if (isKeyboardInput()) followFocused() }} onDetails={() => setDetails(episodeKey(e))} /> : (
+          <EpisodeRow key={e.id} ep={e} monitor={monitorOf(e)} searches={searches.entries(e)} acq={activityOf(e)} justAdded={justAdded(e.season_number, e.number)} progress={progress.get(e.id)} eyebrow={episodeEyebrow(series.title, season, e)} selected={e.id === selectedId} play={play}
             onSelect={() => select(e.id)} onFocus={() => { stopFollowing.current(); setPicked({ season: season.number, id: e.id }); if (isKeyboardInput()) followFocused() }} onDetails={() => setDetails(e.id)} rememberReturn={() => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: e.id } }} />
         ))}
       </ul>
-      {phone && sheet && <EpisodeSheet ep={sheet} season={season} searches={searches.entries(sheet)} links={(full) => episodeLinks(series, sheet, full)} progress={isOwned(sheet) ? progress.get(sheet.id) : undefined} eyebrow={episodeEyebrow(series.title, season, sheet)} play={play} onClose={() => setSheet(undefined)}
-        rememberReturn={isOwned(sheet) ? () => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: sheet.id } } : undefined} />}
+      {phone && sheetEp && <EpisodeSheet ep={sheetEp} season={season} searches={searches.entries(sheetEp)} links={(full) => episodeLinks(series, sheetEp, full)} progress={isOwned(sheetEp) ? progress.get(sheetEp.id) : undefined} eyebrow={episodeEyebrow(series.title, season, sheetEp)} play={play} onClose={() => setSheet(undefined)}
+        acq={activityOf(sheetEp)} admin={admin} actions={acqActions} onChoose={searches.choose(sheetEp)}
+        rememberReturn={isOwned(sheetEp) ? () => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: sheetEp.id } } : undefined} />}
       {!phone && details && items.some((e) => episodeKey(e) === details) && <EpisodeDetails items={items} current={details} onStep={(key) => { setDetails(key); select(key) }} series={series} season={season} progress={progress} play={play}
         onClose={() => setDetails(undefined)} rememberReturn={(id) => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: id } }} />}
       {searches.dialog}
@@ -1217,9 +1287,13 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   }
   const ref = { kind: title.kind, id: info.id, title: info.title }
   const closeDialog = () => setDialog(null)
+  const overview = useOverviewSetting()
+  const overviewEntry: MenuEntry[] = title.kind === 'series' && overview.userId
+    ? [{ label: 'Download overview', toggle: true, checked: overview.shown, onSelect: () => overview.setShown(!overview.shown) }]
+    : []
   const baseMore: MenuEntry[] = title.kind === 'movie'
     ? [{ label: 'File info…', icon: <InfoIcon />, onSelect: () => setShowInfo(true) }, ...(downloadMovie ? [{ label: 'Download', icon: <DownloadIcon />, onSelect: downloadMovie }] : [])]
-    : [{ label: 'Mark all watched', icon: <CheckIcon />, onSelect: () => toast(mockMessage('Mark all watched')) }, { label: 'Refresh metadata', icon: <RefreshIcon />, onSelect: () => toast(mockMessage('Refresh metadata')) }]
+    : [{ label: 'Mark all watched', icon: <CheckIcon />, onSelect: () => toast(mockMessage('Mark all watched')) }, { label: 'Refresh metadata', icon: <RefreshIcon />, onSelect: () => toast(mockMessage('Refresh metadata')) }, ...overviewEntry]
   const [automaticMovie, manualMovieEntry] = searchEntries(onSearchMonitored, () => setManualMovie(true))
   // An administrator's searches for the film: Automatic Search runs the movie search job, as Search Movie does.
   const more: MenuEntry[] = title.kind === 'movie' && admin ? [...baseMore, 'separator', automaticMovie!, manualMovieEntry!] : baseMore
@@ -1309,7 +1383,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
           {dialog === 'history' && <HistoryDialog title={ref} onClose={closeDialog} />}
           {dialog === 'edit' && <EditTitleDialog title={ref} onClose={closeDialog} />}
           {dialog === 'delete' && <DeleteTitleDialog title={ref} onClose={closeDialog} onDeleted={() => { closeDialog(); closeTitle(navigate) }} />}
-          {title.kind === 'series' && <SeasonList series={title.series} progress={progressById} progressPending={seriesProgress.isPending} play={play} onCurrent={onCurrent} focus={focus} reveal={reveal} fillViewport={heroCollapsed} />}
+          {title.kind === 'series' && <SeasonList series={title.series} progress={progressById} progressPending={seriesProgress.isPending} play={play} onCurrent={onCurrent} focus={focus} reveal={reveal} fillViewport={heroCollapsed} overview={overview} />}
         </main>
       </div>
       {player}

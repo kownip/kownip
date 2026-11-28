@@ -3,9 +3,10 @@
 // load); each refused release explains itself in a popover, and grabbing one asks first. Like the other title dialogs
 // (TitleDialog.tsx) it is a modal on a wide screen and a bottom sheet at phone width.
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckIcon, ConfirmDialog, Drawer, ErrorIcon, RefreshIcon, Segmented, useErrorToast, usePhoneLayout, useToast } from '@kow/shared'
 import { sendGrab, type FoundRelease, type GrabTarget, type ReleaseSearchResult } from './searches'
+import { refreshAcquisition } from './acquisition'
 import './ReleaseSearch.css'
 
 type SortKey = 'verdict' | 'source' | 'title' | 'quality' | 'languages' | 'score' | 'size' | 'age' | 'peers'
@@ -143,6 +144,7 @@ export function ReleaseSearch({ what, queryKey, load, target, onClose }: Release
   const captionId = useId()
   const popId = useId()
   const phone = usePhoneLayout()
+  const client = useQueryClient()
 
   const grab = async (release: FoundRelease) => {
     const key = releaseKey(release)
@@ -151,6 +153,7 @@ export function ReleaseSearch({ what, queryKey, load, target, onClose }: Release
       const made = await sendGrab(release, target)
       setGrabbed((s) => new Set(s).add(key))
       toast(`Sent ${made.release_title} to ${made.client_name}`)
+      void refreshAcquisition(client)
     } catch (err) {
       showError(err, "Couldn't grab the release")
     } finally {

@@ -12,6 +12,7 @@ import {
   type RefObject,
 } from 'react'
 import type { GlassRole } from '../materials/materials'
+import { CheckIcon } from '../icons/CheckIcon'
 import { KeyboardShortcut } from './KeyboardShortcut'
 import { useOverlayRoot } from './ModalLayer'
 import './Menu.css'
@@ -29,6 +30,9 @@ export type MenuEntry =
       shortcut?: string
       /** State of a single-choice or multi-choice entry; see `selection` on the menu. */
       checked?: boolean
+      /** A setting that turns on and off by itself, in a menu of actions: a menuitemcheckbox with a check mark at
+          the end while `checked`, and no wash. It does not need `selection` on the menu. */
+      toggle?: boolean
       /** `danger`: an action that removes or ends something, in the danger colour. */
       tone?: 'danger'
       /** The entry cannot be chosen (it is busy). */
@@ -370,18 +374,20 @@ export function Menu({
                 </div>
               )
             }
-            const role = entry.checked === undefined || selection === undefined
+            const role = entry.toggle
+              ? 'menuitemcheckbox'
+              : entry.checked === undefined || selection === undefined
               ? 'menuitem'
               : selection === 'single'
                 ? 'menuitemradio'
                 : 'menuitemcheckbox'
-            const selected = entry.checked === true
+            const selected = entry.checked === true && !entry.toggle
             return (
               <button
                 key={`${role}-${entry.key ?? entry.label}`}
                 type="button"
                 disabled={entry.disabled}
-                className={[selected && 'selected', entry.icon && 'has-icon'].filter(Boolean).join(' ') || undefined}
+                className={[selected && 'selected', (entry.icon || entry.toggle) && 'has-icon', entry.toggle && 'is-toggle'].filter(Boolean).join(' ') || undefined}
                 data-tone={entry.tone}
                 role={role}
                 aria-checked={role === 'menuitem' ? undefined : Boolean(entry.checked)}
@@ -389,7 +395,8 @@ export function Menu({
                 onClick={(event) => choose(event, entry)}
               >
                 {entry.icon}
-                {entry.icon ? <span>{entry.label}</span> : entry.label}
+                {entry.icon || entry.toggle ? <span>{entry.label}</span> : entry.label}
+                {entry.toggle && <CheckIcon className="menu-check" data-on={entry.checked ? '' : undefined} />}
                 {entry.shortcut && <span className="menu-shortcut" aria-hidden="true"><KeyboardShortcut keys={entry.shortcut} /></span>}
               </button>
             )
