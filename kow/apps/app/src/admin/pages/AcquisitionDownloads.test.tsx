@@ -16,7 +16,7 @@ const clientBase = {
 }
 
 /** moss's indexer, client, mapping, search, grab, blocklist and request routes, in memory. */
-function fakeServer(extraClients: Record<string, unknown>[] = []) {
+function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = []) {
   const calls: { method: string; path: string; body: Record<string, unknown> }[] = []
   let indexers = [{
     id: 'i1', name: 'Feed', kind: 'newznab', protocol: 'usenet', base_url: 'https://feed.example', api_path: '/api', api_key_set: true,
@@ -45,6 +45,7 @@ function fakeServer(extraClients: Record<string, unknown>[] = []) {
     live: { status: 'downloading', total_bytes: 2_000_000_000, remaining_bytes: 500_000_000, eta_seconds: 3900, message: null, seeding: false },
     client_error: null,
   }]
+  if (extraQueue.length) queue = [...queue, ...(extraQueue as typeof queue)]
   let defaults: { library_id: string; profile_id: string }[] = []
   let config = [{
     key: 'KOWNIP_ACQUISITION_REQUIRE_APPROVAL', type: 'enum', value: 'true', source: 'default', default: 'true', writable: true,
@@ -103,6 +104,7 @@ function fakeServer(extraClients: Record<string, unknown>[] = []) {
       return json(200, page)
     }
     if (path === '/api/v1/admin/download-queue') return json(200, { items: queue })
+    if (path === '/api/v1/admin/grabs/q2/import' && method === 'POST') return new Response(null, { status: 202 })
     if (path === '/api/v1/admin/grabs/q1' && method === 'DELETE') { queue = []; return new Response(null, { status: 204 }) }
     if (path === '/api/v1/libraries') return json(200, { items: [{ id: 'l1', name: 'Films' }] })
     if (path === '/api/v1/admin/library-profiles') return json(200, { items: defaults })
@@ -565,6 +567,61 @@ test('the queue shows live progress, and a download can be removed and blocked',
   expect(await screen.findByText('Nothing is downloading.')).toBeTruthy()
   expect(server.calls.some((c) => c.method === 'DELETE' && c.path === '/api/v1/admin/grabs/q1')).toBe(true)
   expect(server.fetcher.mock.calls.some(([u]) => String(u).includes('/grabs/q1?blocklist=true'))).toBe(true)
+})
+
+test('the queue shows a failed import with its reason, and Retry import calls moss', async () => {
+  server = fakeServer([], [{
+    ...{ id: 'q2', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q2', protocol: 'usenet', indexer_id: 'i1', release_title: 'Stuck.Release', guid: 'q2', info_hash: null, size: 1, quality: 'webdl-1080p', target: null, created_at: T, updated_at: T },
+    state: 'import_failed', message: 'No episode matches', live: null, client_error: null,
+  }])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download')
+  const table = await screen.findByRole('table', { name: 'Queue' })
+  const status = await within(table).findByText('Import failed')
+  expect(status).toHaveAttribute('title', 'No episode matches')
+  expect(within(table).queryByRole('button', { name: 'Retry import of Busy.Release' })).toBeNull()
+  fireEvent.click(within(table).getByRole('button', { name: 'Retry import of Stuck.Release' }))
+  await waitFor(() => expect(sent('POST', '/api/v1/admin/grabs/q2/import')).toHaveLength(1))
+  expect(await screen.findByText('Trying the import again…')).toBeTruthy()
+})
+
+test('client settings: the import and redownload options default, and are sent for a torrent and a usenet client', async () => {
+  renderPage('/download/clients')
+  const list = await screen.findByRole('list', { name: 'Download Clients' })
+  const posted = () => sent('POST', '/api/v1/admin/download-clients')
+  const add = async (protocol: string, name?: string) => {
+    fireEvent.click(within(list).getByRole('button', { name: /Add download client/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add Download Client' })
+    const form = within(within(dialog).getByRole('form', { name: 'Add Download Client' }))
+    fireEvent.click(form.getByRole('radio', { name: protocol }))
+    if (name) fireEvent.click(form.getByRole('radio', { name }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next' }))
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Cleanup' }))
+    return { panel: within(dialog), form }
+  }
+
+  let { panel, form } = await add('Torrent', 'Torrent Engine')
+  const when = form.getByLabelText('When an import fails')
+  expect(when).toHaveProperty('value', 'wait')
+  expect(within(when).getAllByRole('option').map((o) => o.textContent)).toEqual(['Wait for me', 'Search for another release'])
+  expect(form.getByRole('switch', { name: 'Search again after a failed download' })).toHaveAttribute('aria-checked', 'true')
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(1))
+  expect(posted()[0]!.body).toMatchObject({ kind: 'torrent', on_import_failure: 'wait', redownload_failed: true })
+
+  ;({ panel, form } = await add('Torrent', 'Torrent Engine'))
+  fireEvent.change(form.getByLabelText('When an import fails'), { target: { value: 'research' } })
+  fireEvent.click(form.getByRole('switch', { name: 'Search again after a failed download' }))
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(2))
+  expect(posted()[1]!.body).toMatchObject({ kind: 'torrent', on_import_failure: 'research', redownload_failed: false })
+
+  ;({ panel, form } = await add('Usenet'))
+  fireEvent.change(form.getByLabelText('When an import fails'), { target: { value: 'research' } })
+  fireEvent.click(form.getByRole('switch', { name: 'Search again after a failed download' }))
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(3))
+  expect(posted()[2]!.body).toMatchObject({ kind: 'usenet', on_import_failure: 'research', redownload_failed: false })
 })
 
 test('the history loads older downloads on request', async () => {

@@ -10,9 +10,11 @@ export type IndexerTestResult = S['IndexerTestResult']
 export type IndexerStatus = S['IndexerStatus']
 export type DownloadClient = S['DownloadClient']
 /** The generator makes a field with a default required. moss refuses `verify`, `on_unhealthy` and `repair` on every kind
-    except `usenet`, so they are optional here. */
+    except `usenet`, so they are optional here. `on_import_failure` and `redownload_failed` have a default on every
+    kind, so they are optional too. */
 type UsenetOnly = 'verify' | 'on_unhealthy' | 'repair'
-export type DownloadClientInput = Omit<S['DownloadClientInput'], UsenetOnly> & Partial<Pick<S['DownloadClientInput'], UsenetOnly>>
+type Defaulted = UsenetOnly | 'on_import_failure' | 'redownload_failed'
+export type DownloadClientInput = Omit<S['DownloadClientInput'], Defaulted> & Partial<Pick<S['DownloadClientInput'], Defaulted>>
 export type DownloadClientTestResult = S['DownloadClientTestResult']
 export type DownloadItem = S['DownloadItem']
 export type RemotePathMapping = S['RemotePathMapping']
@@ -79,6 +81,8 @@ export const listHistory = (cursor?: string) =>
   )
 export const removeGrab = (grab: string, blocklist: boolean) =>
   request<undefined>(`/api/v1/admin/grabs/${id(grab)}?blocklist=${blocklist}`, { method: 'DELETE' })
+/** Try again to import a download that finished but could not be imported. */
+export const retryGrabImport = (grab: string) => request<undefined>(`/api/v1/admin/grabs/${id(grab)}/import`, { method: 'POST' })
 
 /** Every library's default quality profile (libraries with none are left out). */
 export const listLibraryProfiles = () =>
@@ -156,6 +160,7 @@ export const useActOnRequest = () =>
   useSaving(({ requestId, action }: { requestId: string; action: RequestAction }) => actOnRequest(requestId, action), [keys.requests, keys.grabs])
 export const useRemoveGrab = () =>
   useSaving(({ grab, blocklist }: { grab: string; blocklist: boolean }) => removeGrab(grab, blocklist), [keys.queue, keys.history, keys.blocklist, keys.requests])
+export const useRetryGrabImport = () => useSaving(retryGrabImport, [keys.queue, keys.history])
 export const useSetLibraryProfile = () =>
   useSaving(({ library, profile }: { library: string; profile: string | null }) => setLibraryProfile(library, profile), [keys.libraryProfiles])
 export const useCancelRequest = () => useSaving(cancelRequest, [keys.requests])

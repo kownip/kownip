@@ -11,6 +11,7 @@ export const EVENT_NAMES: Record<HistoryEntry['event'], string> = {
   imported: 'Imported',
   upgraded: 'Upgraded',
   download_failed: 'Download failed',
+  import_failed: 'Import failed',
   file_deleted: 'File deleted',
   file_renamed: 'File renamed',
   file_moved: 'File moved',

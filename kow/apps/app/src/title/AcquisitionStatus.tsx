@@ -5,7 +5,7 @@
 import { useId, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import {
-  CheckIcon, ClockIcon, CloseIcon, ConfirmDialog, DotsIcon, ExternalIcon, PauseIcon, PlayIcon, SearchIcon, StopIcon, SwapIcon, UserIcon, WarningIcon,
+  CheckIcon, ClockIcon, CloseIcon, ConfirmDialog, DotsIcon, ExternalIcon, PauseIcon, PlayIcon, RefreshIcon, SearchIcon, StopIcon, SwapIcon, UserIcon, WarningIcon,
   type MenuEntry,
 } from '@kow/shared'
 import { ActionRow, LabelledAction, LabelledMenu } from './LabelledActions'
@@ -43,7 +43,7 @@ function Spinner() {
 /** The mark before a status: a ring while bytes arrive, a turning arc while moss works, a clock while it waits, a
     triangle when something is wrong. */
 export function ActivityIcon({ a }: { a: EpisodeActivity }) {
-  if (a.kind === 'stalled' || a.kind === 'failed') return <WarningIcon className="acq-icon" />
+  if (a.kind === 'stalled' || a.kind === 'failed' || a.kind === 'import_failed') return <WarningIcon className="acq-icon" />
   if (a.kind === 'requested' || (a.kind === 'queued' && a.progress === undefined)) return <ClockIcon className="acq-icon" />
   if (a.progress !== undefined && a.kind !== 'importing' && a.kind !== 'searching') return <Ring value={a.progress} />
   return <Spinner />
@@ -144,8 +144,11 @@ export function useAcquisitionControls(a: EpisodeActivity | null, admin: boolean
   const grab = a?.grab
   const req = a?.request
   if (a && admin && grab) {
+    if (a.kind === 'import_failed') controls.push({ key: 'retry-import', label: 'Retry import', short: 'Retry import', icon: <RefreshIcon />, run: () => void actions.retryImport(grab.id) })
     controls.push(
-      { key: 'retry', label: 'Try another release', short: 'Other release', icon: <SwapIcon />, run: () => void actions.retry(grab.id) },
+      a.kind === 'import_failed'
+        ? { key: 'retry', label: 'Pick another release', short: 'Other release', icon: <SwapIcon />, run: () => void actions.retry(grab.id) }
+        : { key: 'retry', label: 'Try another release', short: 'Other release', icon: <SwapIcon />, run: () => void actions.retry(grab.id) },
       { key: 'cancel', label: 'Cancel download', short: 'Cancel', icon: <CloseIcon />, danger: true, run: () => setConfirm(true) },
     )
   } else if (a && admin && req && a.kind === 'searching') {
@@ -229,7 +232,7 @@ export function AcquisitionCard({ a, header, compact }: { a: EpisodeActivity; he
         <span className="acq-rel" title={grab?.release_title}>{grab?.release_title ?? activityLabel(a)}</span>
         {source && <span className="acq-src">{source}</span>}
       </p>
-      {(a.kind === 'stalled' || a.kind === 'failed' || (a.kind === 'queued' && a.message)) && a.message && <p className="acq-card-note" data-kind={a.kind}>{a.message}</p>}
+      {(a.kind === 'stalled' || a.kind === 'failed' || a.kind === 'import_failed' || (a.kind === 'queued' && a.message)) && a.message && <p className="acq-card-note" data-kind={a.kind}>{a.message}</p>}
       <dl className="acq-cells">
         <Cell label="Downloaded">{downloadedLine(a)}</Cell>
         <Cell label="Speed">{a.kind === 'downloading' ? speedLine(a) : '—'}</Cell>

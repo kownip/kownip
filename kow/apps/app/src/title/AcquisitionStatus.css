@@ -24,7 +24,7 @@
 .acq-side { flex: none; margin-left: auto; color: var(--faint); font-size: var(--fs-xs); }
 .acq-sub { overflow: hidden; color: var(--faint); font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis; }
 .acq-lane:is([data-kind="paused"], [data-kind="stalled"]) .acq-lane-top { color: var(--warning); }
-.acq-lane[data-kind="failed"] .acq-lane-top { color: var(--negative); }
+.acq-lane:is([data-kind="failed"], [data-kind="import_failed"]) .acq-lane-top { color: var(--negative); }
 
 /* ---- the selected row's main control ---- */
 /* A glass pill as big as Play, with a translucent white fill that grows with the download. */
@@ -63,7 +63,7 @@ button.acq-pbtn:focus-visible { outline: 2px solid var(--text); outline-offset: 
 .acq-card-title { flex: 1 1 auto; color: var(--text); font-size: var(--fs-sm); font-weight: 600; }
 .acq-src { flex: none; color: var(--faint); font-size: var(--fs-xs); }
 .acq-card-note { color: var(--warning); font-size: var(--fs-xs); }
-.acq-card-note[data-kind="failed"] { color: var(--negative); }
+.acq-card-note:is([data-kind="failed"], [data-kind="import_failed"]) { color: var(--negative); }
 .acq-cells { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 16px; margin: 0; }
 .acq-card.is-compact .acq-cells { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .acq-cell { min-width: 0; }
@@ -111,7 +111,7 @@ button.acq-pbtn:focus-visible { outline: 2px solid var(--text); outline-offset: 
 .acq-pstatus { display: grid; gap: 3px; min-width: 0; }
 .acq-pstatus-t { overflow: hidden; color: var(--text); font-size: var(--fs-2xs); font-weight: 600; line-height: 1.25; white-space: nowrap; text-overflow: ellipsis; }
 .acq-pstatus:is([data-kind="paused"], [data-kind="stalled"]) .acq-pstatus-t { color: var(--warning); }
-.acq-pstatus[data-kind="failed"] .acq-pstatus-t { color: var(--negative); }
+.acq-pstatus:is([data-kind="failed"], [data-kind="import_failed"]) .acq-pstatus-t { color: var(--negative); }
 .acq-still { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; color: var(--text); }
 .acq-still > svg { width: 28px; height: 28px; padding: 4px; border-radius: 50%; background: var(--scrim); }
 .acq-sheet-main { display: flex; margin-top: var(--space-md); }

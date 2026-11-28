@@ -1039,10 +1039,13 @@ export interface paths {
         post?: never;
         /**
          * Remove a download
-         * @description Removes an open download from its client and marks the grab
-         *     `removed`. With `blocklist` the release goes on the blocklist and a
+         * @description Removes an open download, or one whose import failed, from its
+         *     client and marks the grab `removed`. With `blocklist` the release goes on the blocklist and a
          *     request that followed it searches for the next release; without it the
-         *     request is cancelled. A download that is over is `grab_closed` (409).
+         *     request is cancelled. With `blocklist` a grab no request holds is
+         *     searched again for the next release (the item's episode or film), as
+         *     Sonarr's "remove and blocklist, search for replacement". A download
+         *     that is over is `grab_closed` (409).
          */
         delete: operations["deleteGrab"];
         options?: never;
@@ -1070,6 +1073,30 @@ export interface paths {
          *     `pause_unsupported` (409).
          */
         post: operations["pauseGrab"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/grabs/{id}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry the import of a download
+         * @description Sets a grab whose import failed (`import_failed`) back to
+         *     `completed`; the poller imports it on its next pass. Answers with the
+         *     grab. Any other state is `grab_closed` (409).
+         */
+        post: operations["retryGrabImport"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1108,7 +1135,8 @@ export interface paths {
         };
         /**
          * The download queue
-         * @description The open grabs (grabbed, downloading, completed), newest first, each
+         * @description The open grabs (grabbed, downloading, completed) and the grabs whose
+         *     import failed (`import_failed`, with `message` saying why), newest first, each
          *     with what its client says about it now. Each client is asked once; a
          *     client that fails gives `client_error` on its grabs.
          */
@@ -6023,7 +6051,7 @@ export interface components {
         HistoryEntry: {
             id: string;
             /** @enum {string} */
-            event: "grabbed" | "imported" | "upgraded" | "download_failed" | "file_deleted" | "file_renamed" | "file_moved" | "health_check_failed" | "health_check_repaired";
+            event: "grabbed" | "imported" | "import_failed" | "upgraded" | "download_failed" | "file_deleted" | "file_renamed" | "file_moved" | "health_check_failed" | "health_check_repaired";
             episode: {
                 id: string;
                 /** @description Null when the episode is gone. */
@@ -6291,6 +6319,7 @@ export interface components {
          *     - `email_taken` (409): Another user has this email address.
          *     - `format_name_taken` (409): Another custom format has that name.
          *     - `grab_closed` (409): The download is over; only an open download can be removed, paused or resumed.
+         *     - `grab_exists` (409): The release is already being downloaded; `details.grab_id` names the grab.
          *     - `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.
          *     - `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.
          *     - `indexer_name_taken` (409): Another indexer has that name.
@@ -6341,7 +6370,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "grab_closed" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -8602,6 +8631,24 @@ export interface components {
              */
             on_unhealthy: "research" | "remove" | "nothing";
             /**
+             * @description What a finished download that cannot be imported does (any kind).
+             *     `wait` keeps the download and sets the grab `import_failed` until
+             *     an administrator retries the import or removes it, as Sonarr does;
+             *     `research` blocklists the release, sets the grab `failed`, removes
+             *     the download when `remove_failed` is on, and searches again when
+             *     the item is monitored.
+             * @default wait
+             * @enum {string}
+             */
+            on_import_failure: "wait" | "research";
+            /**
+             * @description Search again after a failed download (any kind): the release is
+             *     blocklisted and the next one is searched for, also when no
+             *     request asked for the grab.
+             * @default true
+             */
+            redownload_failed: boolean;
+            /**
              * @description `usenet` only: whether a stream file that misses articles at two
              *     health checks in a row is first repaired from the release's PAR2
              *     volumes. `on` runs the repair in the background (one at a time)
@@ -8653,6 +8700,13 @@ export interface components {
              * @enum {string|null}
              */
             on_unhealthy: "research" | "remove" | "nothing" | null;
+            /**
+             * @description What a finished download that cannot be imported does. A client saved before the setting shows `wait`.
+             * @enum {string}
+             */
+            on_import_failure: "wait" | "research";
+            /** @description Whether a failed download is searched for again. A client saved before the setting shows `true`. */
+            redownload_failed: boolean;
             /**
              * @description `usenet`: whether a failed health check repairs from PAR2 first. A client saved before the setting shows `on`. Null for other kinds.
              * @enum {string|null}
@@ -9072,12 +9126,15 @@ export interface components {
             target: components["schemas"]["GrabTarget"] | null;
             /**
              * @description `grabbed` sent; `downloading` in the client; `completed` finished
-             *     but not imported (`message` says why); `imported` in the library;
+             *     but not imported (`message` says why); `import_failed` finished
+             *     but the import failed, and it waits for an administrator to retry
+             *     the import (`retryGrabImport`) or remove the download (`message`
+             *     says why); `imported` in the library;
              *     `failed` blocklisted; `lost` the client no longer has it; `removed`
              *     an administrator removed it. moss polls the clients every minute.
              * @enum {string}
              */
-            state: "grabbed" | "downloading" | "completed" | "imported" | "failed" | "lost" | "removed";
+            state: "grabbed" | "downloading" | "completed" | "import_failed" | "imported" | "failed" | "lost" | "removed";
             message: string | null;
             /** Format: date-time */
             created_at: string;
@@ -9138,7 +9195,7 @@ export interface components {
         TitleAcquisitionGrab: {
             id: string;
             /** @enum {string} */
-            state: "grabbed" | "downloading" | "completed";
+            state: "grabbed" | "downloading" | "completed" | "import_failed";
             release_title: string;
             /** @description Null when the indexer is unknown or was deleted. */
             indexer_name: string | null;
@@ -9174,7 +9231,7 @@ export interface components {
          * @description What a grab is for, so the finished download can be imported: a film
          *     (`kind: movie`) or episodes of one season (`kind: episode`; no
          *     `episodes` takes the whole season). Without a target the download is
-         *     left in the client and its grab stays `completed` with a message.
+         *     left in the client and its grab is `import_failed` with a message.
          */
         GrabTarget: {
             /** @enum {string} */
@@ -9192,6 +9249,8 @@ export interface components {
             episodes?: {
                 number: number;
                 title?: string;
+                /** @description The absolute number (anime) */
+                absolute?: number;
             }[];
         };
         /**
@@ -10035,7 +10094,8 @@ export interface components {
          * @description No enabled download client takes the release (`no_download_client`;
          *     `error.details.reason` is `tags` when clients exist but the title's
          *     tags allow none of them), or the indexer takes no more grabs for now (`indexer_limit_reached`,
-         *     `error.details.until` says when it frees up, if known).
+         *     `error.details.until` says when it frees up, if known), or the release
+         *     is already being downloaded (`grab_exists`, `error.details.grab_id`).
          */
         GrabRefused: {
             headers: {
@@ -11601,7 +11661,7 @@ export interface operations {
     listGrabs: {
         parameters: {
             query?: {
-                /** @description States to list, comma-separated: grabbed, downloading, completed, imported, failed, lost, removed. */
+                /** @description States to list, comma-separated: grabbed, downloading, completed, import_failed, imported, failed, lost, removed. */
                 state?: string;
                 limit?: number;
                 /** @description The opaque `next_cursor` of the previous page. */
@@ -11728,6 +11788,40 @@ export interface operations {
                 };
             };
             502: components["responses"]["DownloadClientError"];
+        };
+    };
+    retryGrabImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The import will be tried again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Grab"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The import of the grab did not fail (`grab_closed`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     resumeGrab: {

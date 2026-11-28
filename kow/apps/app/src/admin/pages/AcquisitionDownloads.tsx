@@ -4,7 +4,7 @@
 import { useState, type FormEvent } from 'react'
 import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, PlayIcon, SkeletonBar, Surface, Switch, useErrorToast, useToast, EmptyState } from '@kow/shared'
 import {
-  canResume, clientEngineName, indexerPause, kindInfo, useActOnRequest, useHistory, useLibraryProfiles, useQueue, useRemoveGrab, useSetLibraryProfile, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useDeleteMapping,
+  canResume, clientEngineName, indexerPause, kindInfo, useActOnRequest, useHistory, useLibraryProfiles, useQueue, useRemoveGrab, useRetryGrabImport, useSetLibraryProfile, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useDeleteMapping,
   useGrab, useIndexers, useMappings, useRequests, useResumeIndexer, useSaveMapping, useSearchReleases,
   type DownloadClient, type FoundRelease, type Grab, type Indexer, type QueueEntry, type ReleaseSearchInput, type RequestAction, type TitleRequest,
 } from '../api/acquisition'
@@ -310,7 +310,7 @@ export function SearchPanel() {
         ...(release.size != null ? { size: release.size } : {}),
         quality: release.quality,
       },
-      { onSuccess: (made) => toast(`Sent ${made.release_title} to ${made.client_name}.`), onError: (e) => showError(e, "Couldn't grab the release") },
+      { onSuccess: (made) => toast(`Sent ${made.release_title} to ${made.client_name}.`), onError: (e) => (e instanceof ApiError && e.code === 'grab_exists' ? toast('This release is already being downloaded.') : showError(e, "Couldn't grab the release")) },
     )
 
   const columns: DataTableColumn<FoundRelease, SearchColumn>[] = [
@@ -432,6 +432,7 @@ const LIVE_LABEL: Record<NonNullable<QueueEntry['live']>['status'], string> = {
 
 /** What a queue row says about its download: the client's word, else why the client could not say. */
 export function queueStatus(entry: QueueEntry): string {
+  if (entry.state === 'import_failed') return 'Import failed'
   if (entry.live) return entry.live.seeding ? 'Seeding' : LIVE_LABEL[entry.live.status]
   if (entry.client_error) return 'Client not reached'
   return entry.state === 'completed' ? 'Waiting to import' : 'Not in the client'
@@ -494,6 +495,9 @@ export function QueuePanel() {
   const queueQ = useQueue()
   const prefs = useTablePrefs(QUEUE_TABLE, [])
   const removal = useQueueRemove()
+  const retryImport = useRetryGrabImport()
+  const toast = useToast()
+  const showError = useErrorToast()
   const items = queueQ.data?.items ?? []
 
   const columns: DataTableColumn<QueueEntry, QueueColumn>[] = [
@@ -503,7 +507,7 @@ export function QueuePanel() {
       id: 'status',
       header: 'Status',
       render: (e) => queueStatus(e),
-      cellTitle: (e) => e.client_error ?? e.live?.message ?? e.message ?? undefined,
+      cellTitle: (e) => (e.state === 'import_failed' ? e.message : null) ?? e.client_error ?? e.live?.message ?? e.message ?? undefined,
       sortValue: (e) => queueStatus(e),
     },
     {
@@ -518,9 +522,22 @@ export function QueuePanel() {
       header: 'Remove',
       headerHidden: true,
       render: (e) => (
-        <button type="button" className="btn text" aria-label={`Remove ${e.release_title}`} onClick={() => removal.ask(e)}>
-          Remove
-        </button>
+        <>
+          {e.state === 'import_failed' && (
+            <button
+              type="button"
+              className="btn text"
+              aria-label={`Retry import of ${e.release_title}`}
+              disabled={retryImport.isPending}
+              onClick={() => retryImport.mutate(e.id, { onSuccess: () => toast('Trying the import again…'), onError: (err) => showError(err, "Couldn't retry the import") })}
+            >
+              Retry import
+            </button>
+          )}
+          <button type="button" className="btn text" aria-label={`Remove ${e.release_title}`} onClick={() => removal.ask(e)}>
+            Remove
+          </button>
+        </>
       ),
     },
   ]
@@ -541,6 +558,7 @@ export function QueuePanel() {
 
 const RESULT_LABEL: Record<string, string> = {
   imported: 'Imported',
+  import_failed: 'Import failed',
   failed: 'Failed',
   lost: 'Lost',
   removed: 'Removed',

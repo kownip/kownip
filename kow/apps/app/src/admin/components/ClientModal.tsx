@@ -24,6 +24,8 @@ type Verify = NonNullable<DownloadClientInput['verify']>
 type OnUnhealthy = NonNullable<DownloadClientInput['on_unhealthy']>
 /** Whether a broken Usenet file is first rebuilt from the release's PAR2 files. */
 type Repair = NonNullable<DownloadClientInput['repair']>
+/** What kownip does when a finished download cannot be imported: wait for an admin, or search for another release. */
+type OnImportFailure = NonNullable<DownloadClientInput['on_import_failure']>
 /** The engine choice: a client kind, or kownip's on-demand engine (the built-in kind of the protocol, `on_demand`). */
 type Engine = ClientKind | 'on_demand'
 
@@ -94,6 +96,7 @@ const SECTION_OF: Record<string, SectionKey> = {
   host: 'connection', port: 'connection', url_base: 'connection', username: 'connection', secret: 'connection',
   watch_folder: 'connection', completed_folder: 'connection', connections: 'connection', verify: 'connection',
   on_unhealthy: 'connection', repair: 'connection',
+  on_import_failure: 'cleanup', redownload_failed: 'cleanup',
   category: 'downloads', priority: 'downloads', seed_ratio: 'downloads', seed_minutes: 'downloads',
 }
 
@@ -134,6 +137,8 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
   const [enabled, setEnabled] = useState(client?.enabled ?? true)
   const [removeCompleted, setRemoveCompleted] = useState(client?.remove_completed ?? true)
   const [removeFailed, setRemoveFailed] = useState(client?.remove_failed ?? true)
+  const [onImportFailure, setOnImportFailure] = useState<OnImportFailure>(client?.on_import_failure ?? 'wait')
+  const [redownloadFailed, setRedownloadFailed] = useState(client?.redownload_failed ?? true)
   const [watch, setWatch] = useState(client?.watch_folder ?? '')
   const [done, setDone] = useState(client?.completed_folder ?? '')
   const [ratio, setRatio] = useState(client?.seed_ratio != null ? String(client.seed_ratio) : '')
@@ -169,6 +174,8 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
     enabled,
     remove_completed: removeCompleted,
     remove_failed: removeFailed,
+    on_import_failure: onImportFailure,
+    redownload_failed: redownloadFailed,
     watch_folder: info.folders ? watch.trim() : '',
     completed_folder: info.folders ? done.trim() : '',
     on_demand: onDemand,
@@ -507,7 +514,15 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
         <ToggleList>
           <ToggleRow label="Remove completed downloads after import" checked={removeCompleted} onChange={(on) => { setRemoveCompleted(on); edit() }} />
           <ToggleRow label="Remove failed downloads" checked={removeFailed} onChange={(on) => { setRemoveFailed(on); edit() }} />
+          <ToggleRow label="Search again after a failed download" hint="Block the release and look for another one, also for downloads that no request asked for." checked={redownloadFailed} onChange={(on) => { setRedownloadFailed(on); edit() }} />
         </ToggleList>
+        {errorOf('redownload_failed') && <span className="mform-error" role="alert">{errorOf('redownload_failed')}</span>}
+        <Field label="When an import fails" wide hint="Wait keeps the download until you retry the import or remove it. Search blocks this release and looks for another one." error={errorOf('on_import_failure')}>
+          <select value={onImportFailure} onChange={(e) => { setOnImportFailure(e.target.value as OnImportFailure); edit() }}>
+            <option value="wait">Wait for me</option>
+            <option value="research">Search for another release</option>
+          </select>
+        </Field>
       </FormGroup>
     ),
   }
