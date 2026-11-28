@@ -10,7 +10,7 @@
 /* ---- header ---- */
 .hm-bar { position: sticky; top: var(--gap); z-index: 20; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--gap); min-height: var(--header-h); padding: 0 var(--gap) 0 var(--pad); margin-bottom: var(--gap); }
 .hm-bar--bare { padding-left: 0; }
-.hm-brand { justify-self: start; display: inline-flex; align-items: center; gap: 10px; color: var(--muted); }
+.hm-brand { justify-self: start; display: inline-flex; align-items: center; gap: 10px; color: var(--text); }
 .hm-brand svg { height: 28px; width: auto; }
 .hm-brand .brand-mark { display: none; }
 @media (max-width: 480px) {
