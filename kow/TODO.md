@@ -11,6 +11,14 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 
 ## Title page
 
+- [ ] Import failures (moss "Anime imports and import failures", after it is in the pinned spec). (1) Download
+  client settings, every kind: "When an import fails" (Wait for me / Search for another release) and a "Search
+  again after a failed download" switch. (2) Title page: a grab in `import_failed` shows "Import failed" and the
+  reason; an admin gets Retry import (`POST /admin/grabs/{id}/import`) and Pick another release (delete with
+  blocklist). (3) Admin queue: "Import failed" status, the reason, and Retry import. Gate: tests for the client
+  fields, the title-page state and actions and the queue row; lint and typecheck; desktop and 390px in a browser.
+  Branch: feat/import-failed, worktree: /Users/littlerandom/development/kownip-worktrees/anime-import/kow
+
 - [ ] Show the space full-size episode stills use (moss `GET /api/v1/admin/images/usage`) beside the moss stills settings, after it is in the pinned spec. The settings themselves (`KOWNIP_METADATA_STILLS*`) show on the settings screen with no change. Gate: a test for the usage line; check that the three settings show and save; lint and typecheck; desktop and 390px in a browser.
 
 - [ ] Follow the moss item "Every listed episode is a library episode", after it is in the pinned spec. (1) A
@@ -22,8 +30,6 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   Gate: tests for the delete confirm, both up-next texts and the season count; lint and typecheck; desktop and
   390px in a browser.
 
-
-- [ ] **Request dialog (K5).** Clicking a search result opens a quick info card (poster, title, year, rating, runtime, genres, a short overview, and whether it is in a library or already requested) with two actions: Quick request (one click, server defaults: default library, profile and client; for a series the monitor default and all seasons; searches now) and Request… (opens the granular modal). Request… opens a request modal (like Seerr's) in place of `RequestBox`: a Server dropdown (the moss servers kow knows; disabled when there is one), then library, quality profile, download client, tags, folder name, Search now; for a series a seasons and episodes picker, monitor preset, monitor new seasons and series type; for a film minimum availability. Advanced fields show only with `request_advanced`; other users see library and seasons. Fields come from `GET /requests/options`. Waits for moss T8. Gate: tests for the card's states (available, requested, not requested), the quick request body (defaults only), the request body per kind, the disabled single-server dropdown, hidden advanced fields without the permission, and errors; lint and typecheck.
 
 ## Libraries
 
