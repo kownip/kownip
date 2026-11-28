@@ -68,6 +68,10 @@
 .menu button:disabled { opacity: 0.6; cursor: progress; }
 .menu .has-icon { display: flex; align-items: center; gap: 12px; }
 .menu .has-icon svg { width: 18px; height: 18px; flex: none; color: var(--muted); }
+/* A setting in a menu of actions (Download overview): a check mark at the end while it is on, no wash. */
+.menu .is-toggle .menu-check { margin-left: auto; color: var(--text); opacity: 0; transition: opacity var(--dur-fast) var(--ease-soft); }
+.menu .is-toggle .menu-check[data-on] { opacity: 1; }
+.menu [role="menuitemcheckbox"].is-toggle:not(.selected) { color: var(--text); }
 .menu .menu-shortcut { margin-left: auto; padding-left: 12px; color: var(--muted); font-size: var(--fs-xs); }
 .menu [role="menuitem"]:hover,
 .menu [role="menuitemradio"]:hover,

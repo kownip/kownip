@@ -268,3 +268,23 @@ test('a keep-open entry leaves the menu open, and a disabled entry cannot be cho
   fireEvent.click(item)
   expect(busy).not.toHaveBeenCalled()
 })
+
+test('a toggle entry in a menu of actions is a menuitemcheckbox with a check mark while on, and no wash', () => {
+  const onSelect = vi.fn()
+  const { trigger } = renderMenu([
+    { label: 'Rename', onSelect: () => {} },
+    { label: 'Download overview', toggle: true, checked: true, onSelect },
+    { label: 'Show hidden', toggle: true, checked: false, onSelect: () => {} },
+  ])
+  fireEvent.click(trigger)
+  expect(screen.getByRole('menuitem', { name: 'Rename' })).not.toHaveAttribute('aria-checked')
+  const on = screen.getByRole('menuitemcheckbox', { name: 'Download overview' })
+  expect(on).toHaveAttribute('aria-checked', 'true')
+  expect(on).not.toHaveClass('selected')
+  expect(on.querySelector('.menu-check')).toHaveAttribute('data-on')
+  const off = screen.getByRole('menuitemcheckbox', { name: 'Show hidden' })
+  expect(off).toHaveAttribute('aria-checked', 'false')
+  expect(off.querySelector('.menu-check')).not.toHaveAttribute('data-on')
+  fireEvent.click(on)
+  expect(onSelect).toHaveBeenCalledTimes(1)
+})

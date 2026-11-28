@@ -24,6 +24,8 @@ export function recordCreated(client: QueryClient, created: TitleRequestCreated)
   const { also_created: more = [], ...first } = created
   client.setQueryData<{ items: TitleRequest[] }>(MY_REQUESTS_KEY, (old) => ({ items: [first, ...more, ...(old?.items ?? [])] }))
   void client.invalidateQueries({ queryKey: MY_REQUESTS_KEY })
+  // The title page shows the request in its episode rows.
+  void client.invalidateQueries({ queryKey: ['title-acquisition'] })
 }
 
 /** The moss servers kow knows. kow talks to one server: the one in `config.json` (`apiBase`), else the page's own. */

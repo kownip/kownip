@@ -658,6 +658,23 @@ change. The admin portal keeps its own frame.
   `request_advanced` also profile, client, the series options or minimum availability, tags (`TagField` with the
   tags from `GET /requests/options`), folder name and Search now. The body has only what differs from the defaults.
   The Discover page has the same two actions (`RequestActions`).
+- **Download status on the title page** (`title/acquisition.ts`, `title/AcquisitionStatus.tsx`): kow reads
+  `GET /titles/{id}/acquisition` (every 5 s while anything is on the way, else on focus and after any action) and maps
+  each episode to one state: requested, searching, queued, downloading, paused, stalled, failed or importing
+  (`episodeActivity`; a grab wins over a request; an item with no episodes covers its season). Wide screen: a row that
+  is not selected shows a status lane in the length column (mark, label, time left, bar, size and speed). The selected
+  row shows the progress button in the place of Play (an administrator pauses or resumes it when the client can;
+  anyone else sees a `progressbar`), the actions (administrator: Try another release, Cancel download with a
+  confirmation, or Choose a release and Stop searching, or Decline; a requester: Cancel request for their own request),
+  Open in Downloads for administrators, and the card with the release, the source, the size and who asked. While
+  searching or requested, the button is Search now or Approve for an administrator and a disabled pill for others.
+  An owned episode with a grab is an upgrade: the lane and card, with "Upgrading 42%". When a grab goes away, kow reads
+  the episodes again, and the new row says "Added just now" for this session. Season chips show "held of aired" with a
+  small bar, and a check when the season is complete. More actions has a Download overview toggle (series, signed in;
+  kept per user in `localStorage` as `kownip.title.overview.<userId>`) that shows a strip of one segment per episode
+  above the episodes, with an × to hide it. Phone: the row has a status line and a bar, and a ring on the still while it
+  downloads or imports; the episode sheet has the progress button across the width, then the labelled actions (Other
+  release, Cancel, Downloads, More) and a compact card.
 - **Library tab**: the libraries as a grouped list (the servers first when there are several). A library page has a
   three-column poster grid and one Sort and filter chip that opens a bottom sheet.
 - **Bottom sheets**: `Drawer variant="bottom"`, which always opens to just under the top safe area (every bottom sheet is as tall as the title sheet). A grab bar, then a header

@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `274d467fa53cdbacf4bae5723e0f6236c9a5e644` (`feat(usenet): PAR2 repair for streamed files`)
+- moss commit: `152cf5a23e5feb85238f499420696c2efec84cf0` (`feat(acquisition): add title acquisition status and grab pause/resume`)
 - Copied: 2026-11-27, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

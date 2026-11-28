@@ -2,11 +2,12 @@
 // follow it in a toast; an episode's Automatic Search waits for its answer; Manual Search lists releases to grab
 // (ReleaseSearch.tsx). See moss/docs/title-management.md, section 6.
 import { useCallback, useEffect, useRef } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, request, useAuth, useErrorToast, useToast, type components } from '@kow/shared'
 import { loadSeriesEpisodes } from './api'
 import { isDemo } from './demo'
 import { isWanted, loadSeriesMonitoring, monitoringKey } from './Monitoring'
+import { refreshAcquisition } from './acquisition'
 
 type Job = components['schemas']['Job']
 type JobStarted = components['schemas']['JobStarted']
@@ -60,6 +61,7 @@ export function jobOutcome(job: Job, kind: 'series' | 'movie'): string {
 export function useTitleSearch() {
   const toast = useToast()
   const showError = useErrorToast()
+  const client = useQueryClient()
   const live = useRef(true)
   useEffect(() => {
     live.current = true
@@ -92,7 +94,8 @@ export function useTitleSearch() {
       }
     }
     toast(jobOutcome(job, kind))
-  }, [toast, showError])
+    void refreshAcquisition(client)
+  }, [toast, showError, client])
 }
 
 /** The toast for an episode's Automatic Search. */
@@ -112,6 +115,7 @@ export function episodeOutcome(result: EpisodeSearchResult): string {
 export function useEpisodeSearch() {
   const toast = useToast()
   const showError = useErrorToast()
+  const client = useQueryClient()
   return useCallback(async (episodeId: string, label: string) => {
     toast(`Searching for ${label}…`, { sticky: true })
     try {
@@ -120,8 +124,10 @@ export function useEpisodeSearch() {
     } catch (err) {
       if (isNoProfile(err)) toast(NO_PROFILE)
       else showError(err, `Couldn't search for ${label}`)
+    } finally {
+      void refreshAcquisition(client)
     }
-  }, [toast, showError])
+  }, [toast, showError, client])
 }
 
 /** The body of a release search. `refresh` asks every indexer again instead of answering from moss's cache (60 minutes). */

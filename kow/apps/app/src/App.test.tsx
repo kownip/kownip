@@ -127,7 +127,7 @@ test('the series hero folds to the title and facts while keeping the selected se
   renderAt('/title/t1')
   const collapse = await screen.findByRole('button', { name: 'Collapse hero' })
   expect(collapse.closest('.hero-actions')).toBeInTheDocument()
-  const season = screen.getByRole('button', { name: 'Season 3' })
+  const season = screen.getByRole('button', { name: /^Season 3\b/ })
   fireEvent.click(season)
   collapse.focus()
   fireEvent.click(collapse)

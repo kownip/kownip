@@ -1780,6 +1780,67 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "502":
           $ref: "#/components/responses/GrabFailed"
+  /api/v1/admin/grabs/{id}/pause:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: pauseGrab
+      summary: Pause a download
+      description: |
+        Pauses an open download in its client. The grab state does not
+        change; `live.status` shows `paused` after the next poll. A
+        download that is over is `grab_closed` (409). A client that cannot
+        pause (see `QueueEntry.can_pause`), or a deleted client, is
+        `pause_unsupported` (409).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Paused.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The download is over (`grab_closed`), or its client cannot pause (`pause_unsupported`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          $ref: "#/components/responses/DownloadClientError"
+  /api/v1/admin/grabs/{id}/resume:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: resumeGrab
+      summary: Resume a paused download
+      description: |
+        Resumes an open download in its client. The same rules as
+        `pauseGrab` apply.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Resumed.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The download is over (`grab_closed`), or its client cannot resume (`pause_unsupported`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          $ref: "#/components/responses/DownloadClientError"
   /api/v1/admin/download-queue:
     get:
       operationId: getDownloadQueue
@@ -2102,6 +2163,51 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/RequestState"
+  /api/v1/titles/{id}/acquisition:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: |
+          The catalog id of a film or a show (`movies.id` or `series.id`,
+          as the title page uses). A guide row id (`metadata_id`) also
+          works.
+        schema: { type: string }
+    get:
+      operationId: getTitleAcquisition
+      summary: The open requests and downloads of a title
+      description: |
+        The title's open requests (`pending`, `wanted`, `grabbed`), each
+        with its open download, and the open downloads for the title that
+        no request holds. A download with no request matches the title by
+        kind and an equal TMDB, TVDB or IMDb id.
+
+        An administrator sees all items. Another user sees only items with
+        their own request, and no download without a request.
+
+        Items are in this order: the film, then by season, then by the
+        lowest episode (a whole season first). The download clients are
+        asked only when an item has a download.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The items.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/TitleAcquisition" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/admin/requests/{id}/approve:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -9805,7 +9911,7 @@ components:
         - `download_client_name_taken` (409): Another download client has that name.
         - `email_taken` (409): Another user has this email address.
         - `format_name_taken` (409): Another custom format has that name.
-        - `grab_closed` (409): The download is over; only an open download can be removed.
+        - `grab_closed` (409): The download is over; only an open download can be removed, paused or resumed.
         - `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.
         - `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.
         - `indexer_name_taken` (409): Another indexer has that name.
@@ -9826,6 +9932,7 @@ components:
         - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
         - `passkey_exists` (409): The passkey is already registered.
         - `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
+        - `pause_unsupported` (409): The download client cannot pause or resume the download, or it was deleted.
         - `path_mapping_taken` (409): Another mapping has that host and remote folder.
         - `profile_name_taken` (409): Another profile has that name.
         - `request_state` (409): The request is not in a state that allows this.
@@ -9965,6 +10072,7 @@ components:
         - oidc_unavailable
         - passkey_exists
         - passkeys_unavailable
+        - pause_unsupported
         - path_mapping_taken
         - profile_name_taken
         - request_state
@@ -13037,25 +13145,91 @@ components:
         message: { type: string, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    DownloadLive:
+      type: object
+      description: What the download client says about a download now.
+      required: [status, total_bytes, remaining_bytes, eta_seconds, message, seeding]
+      properties:
+        status: { type: string, enum: [queued, downloading, paused, completed, failed, warning] }
+        total_bytes: { type: integer, nullable: true }
+        remaining_bytes: { type: integer, nullable: true }
+        eta_seconds: { type: integer, nullable: true }
+        message: { type: string, nullable: true }
+        seeding: { type: boolean }
     QueueEntry:
       allOf:
         - $ref: "#/components/schemas/Grab"
         - type: object
-          required: [live, client_error]
+          required: [live, client_error, can_pause]
           properties:
             live:
               nullable: true
               description: What the client says now; null when it could not be asked or does not list the download.
-              type: object
-              required: [status, total_bytes, remaining_bytes, eta_seconds, message, seeding]
-              properties:
-                status: { type: string, enum: [queued, downloading, paused, completed, failed, warning] }
-                total_bytes: { type: integer, nullable: true }
-                remaining_bytes: { type: integer, nullable: true }
-                eta_seconds: { type: integer, nullable: true }
-                message: { type: string, nullable: true }
-                seeding: { type: boolean }
+              allOf:
+                - $ref: "#/components/schemas/DownloadLive"
             client_error: { type: string, nullable: true, description: Why the client could not be asked. }
+            can_pause:
+              type: boolean
+              description: |
+                True when the client still exists and its kind can pause
+                (see `pauseGrab`). Blackhole clients and the built-in
+                Usenet engine cannot pause.
+    TitleAcquisition:
+      type: object
+      description: |
+        One part of a title: the film, a whole season (`episodes` empty) or
+        some episodes of a season. It has an open request, an open
+        download, or both.
+      required: [season, episodes, request, grab]
+      properties:
+        season: { type: integer, nullable: true, description: Null for a film. }
+        episodes:
+          type: array
+          items: { type: integer }
+          description: The episode numbers, lowest first. Empty for a film or a whole season.
+        request:
+          nullable: true
+          description: The open request; null for a download no request holds.
+          allOf:
+            - $ref: "#/components/schemas/TitleAcquisitionRequest"
+        grab:
+          nullable: true
+          description: The open download; null when the request has none.
+          allOf:
+            - $ref: "#/components/schemas/TitleAcquisitionGrab"
+    TitleAcquisitionRequest:
+      type: object
+      required: [id, state, user_id, requested_by, mine, created_at, searched_at]
+      properties:
+        id: { type: string }
+        state: { type: string, enum: [pending, wanted, grabbed] }
+        user_id: { type: string }
+        requested_by: { type: string, nullable: true, description: The requester's display name; null when the user is gone. }
+        mine: { type: boolean, description: True when the caller made the request. }
+        created_at: { type: string, format: date-time }
+        searched_at: { type: string, format: date-time, nullable: true }
+    TitleAcquisitionGrab:
+      type: object
+      required: [id, state, release_title, indexer_name, client_name, protocol, size, quality,
+                 created_at, message, live, client_error, can_pause]
+      properties:
+        id: { type: string }
+        state: { type: string, enum: [grabbed, downloading, completed] }
+        release_title: { type: string }
+        indexer_name: { type: string, nullable: true, description: Null when the indexer is unknown or was deleted. }
+        client_name: { type: string }
+        protocol: { type: string, enum: [usenet, torrent] }
+        size: { type: integer, nullable: true }
+        quality: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        message: { type: string, nullable: true }
+        live:
+          nullable: true
+          description: What the client says now; null when it could not be asked or does not list the download.
+          allOf:
+            - $ref: "#/components/schemas/DownloadLive"
+        client_error: { type: string, nullable: true, description: Why the client could not be asked. }
+        can_pause: { type: boolean, description: As `QueueEntry.can_pause`. }
     BlocklistEntry:
       type: object
       required: [id, release_title, info_hash, protocol, indexer_id, grab_id, reason, created_at]
