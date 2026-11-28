@@ -139,7 +139,7 @@ codes! {
     DownloadClientNameTaken = "download_client_name_taken", CONFLICT, "Another download client has that name.";
     EmailTaken = "email_taken", CONFLICT, "Another user has this email address.";
     FormatNameTaken = "format_name_taken", CONFLICT, "Another custom format has that name.";
-    GrabClosed = "grab_closed", CONFLICT, "The download is over; only an open download can be removed.";
+    GrabClosed = "grab_closed", CONFLICT, "The download is over; only an open download can be removed, paused or resumed.";
     HistoryNotFailable = "history_not_failable", CONFLICT, "Only a grabbed or imported history row of a download can be marked failed.";
     IndexerLimitReached = "indexer_limit_reached", CONFLICT, "The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.";
     IndexerNameTaken = "indexer_name_taken", CONFLICT, "Another indexer has that name.";
@@ -160,6 +160,7 @@ codes! {
     OidcUnavailable = "oidc_unavailable", CONFLICT, "Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.";
     PasskeyExists = "passkey_exists", CONFLICT, "The passkey is already registered.";
     PasskeysUnavailable = "passkeys_unavailable", CONFLICT, "Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.";
+    PauseUnsupported = "pause_unsupported", CONFLICT, "The download client cannot pause or resume the download, or it was deleted.";
     PathMappingTaken = "path_mapping_taken", CONFLICT, "Another mapping has that host and remote folder.";
     ProfileNameTaken = "profile_name_taken", CONFLICT, "Another profile has that name.";
     RequestState = "request_state", CONFLICT, "The request is not in a state that allows this.";

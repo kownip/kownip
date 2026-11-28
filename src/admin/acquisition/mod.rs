@@ -12,6 +12,8 @@
 //! - `POST /api/v1/admin/download-client-tests`: version and output folders.
 //! - `GET`, `POST /api/v1/admin/grabs`: the newest grabs; send a release to
 //!   a client (see [`grabs`]).
+//! - `DELETE /api/v1/admin/grabs/{id}`, `POST .../pause`, `POST .../resume`,
+//!   `GET /api/v1/admin/download-queue` (see `queue.rs`).
 //! - `GET /api/v1/admin/blocklist`, `DELETE /api/v1/admin/blocklist/{id}`.
 //! - `POST /api/v1/admin/release-searches`: search every enabled indexer and
 //!   judge the releases with a quality profile (see [`searches`]).
@@ -190,6 +192,7 @@ pub(super) fn client_problem(e: &download::Error) -> Problem {
         download::Error::Http(_) => "http",
         download::Error::Answer(_) => "bad_answer",
         download::Error::Refused(_) => "refused",
+        download::Error::Unsupported(_) => "unsupported",
     };
     Problem {
         code,
@@ -332,6 +335,8 @@ impl Handler {
         route!("GET /api/v1/admin/grabs", list_grabs);
         route!("POST /api/v1/admin/grabs", create_grab);
         route!("DELETE /api/v1/admin/grabs/{id}", delete_grab);
+        route!("POST /api/v1/admin/grabs/{id}/pause", pause_grab);
+        route!("POST /api/v1/admin/grabs/{id}/resume", resume_grab);
         route!("GET /api/v1/admin/download-queue", queue);
         route!("GET /api/v1/admin/library-profiles", list_library_profiles);
         route!(

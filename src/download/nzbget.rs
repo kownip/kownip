@@ -24,6 +24,18 @@ impl Nzbget {
         Nzbget { connection, http }
     }
 
+    /// Runs `command` on the queue group `id`. NZBGet answers false when
+    /// the queue has no such group.
+    async fn edit_group(&self, command: &str, id: &str) -> Result<(), Error> {
+        let missing = || Error::Refused(format!("NZBGet has no download {id} in its queue"));
+        let n = id.parse::<i64>().map_err(|_| missing())?;
+        // editqueue(Command, Param, IDs).
+        match self.call("editqueue", json!([command, "", [n]])).await? {
+            Value::Bool(false) => Err(missing()),
+            _ => Ok(()),
+        }
+    }
+
     async fn call(&self, method: &str, params: Value) -> Result<Value, Error> {
         let url = format!("{}/jsonrpc", self.connection.base_url());
         let body = json!({ "version": "1.1", "id": 1, "method": method, "params": params });
@@ -245,5 +257,13 @@ impl DownloadClient for Nzbget {
         self.call("editqueue", json!([history_cmd, "", [n]]))
             .await?;
         Ok(())
+    }
+
+    async fn pause(&self, id: &str) -> Result<(), Error> {
+        self.edit_group("GroupPause", id).await
+    }
+
+    async fn resume(&self, id: &str) -> Result<(), Error> {
+        self.edit_group("GroupResume", id).await
     }
 }

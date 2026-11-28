@@ -149,6 +149,12 @@ impl ClientKind {
         !self.is_blackhole() && self != ClientKind::BuiltinTorrent
     }
 
+    /// Whether moss can pause and resume its downloads. A blackhole has no
+    /// API for it; the built-in Usenet engine cannot hold a job yet.
+    pub fn can_pause(self) -> bool {
+        !self.is_blackhole() && self != ClientKind::BuiltinUsenet
+    }
+
     /// Whether it is a pair of folders rather than a program on the network.
     pub fn is_blackhole(self) -> bool {
         matches!(
@@ -436,6 +442,9 @@ pub enum Error {
     /// The client read the request and refused it.
     #[error("download client: refused: {0}")]
     Refused(String),
+    /// The client kind cannot do this.
+    #[error("download client: {0} is not supported by this client")]
+    Unsupported(&'static str),
 }
 
 impl Error {
@@ -470,6 +479,21 @@ pub trait DownloadClient: Send + Sync {
     /// Removes an item, and its files when `delete_data` is set. Removing an
     /// item the client no longer has is not an error.
     async fn remove(&self, id: &str, delete_data: bool) -> Result<(), Error>;
+
+    /// Pauses an item; it keeps its data and stays listed. When the client
+    /// says it has no such item, that error is returned; when the client
+    /// cannot tell, a missing item is not an error.
+    async fn pause(&self, id: &str) -> Result<(), Error> {
+        let _ = id;
+        Err(Error::Unsupported("pause"))
+    }
+
+    /// Resumes a paused item. A missing item is handled as in
+    /// [`Self::pause`].
+    async fn resume(&self, id: &str) -> Result<(), Error> {
+        let _ = id;
+        Err(Error::Unsupported("resume"))
+    }
 }
 
 /// The HTTP client the adapters share: a timeout, no proxy surprises.

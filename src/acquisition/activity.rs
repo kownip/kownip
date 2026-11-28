@@ -1,0 +1,126 @@
+//! What the download clients say about open grabs now. The download queue
+//! and the title acquisition route both use it: each client is asked once,
+//! and each grab is matched to its item by the client's id (case does not
+//! matter).
+
+use std::collections::HashMap;
+
+use serde::Serialize;
+
+use super::grab::GrabRecord;
+use crate::admin::acquisition::store::{Error as StoreError, Store as ClientStore};
+use crate::download::{self, ClientKind, DownloadItem, ItemStatus};
+
+/// What the client says about a grab now (the API's `DownloadLive`).
+#[derive(Debug, Serialize)]
+pub struct Live<'a> {
+    status: ItemStatus,
+    total_bytes: Option<u64>,
+    remaining_bytes: Option<u64>,
+    eta_seconds: Option<u64>,
+    message: Option<&'a str>,
+    seeding: bool,
+}
+
+impl<'a> Live<'a> {
+    fn of(i: &'a DownloadItem) -> Live<'a> {
+        Live {
+            status: i.status,
+            total_bytes: i.total_bytes,
+            remaining_bytes: i.remaining_bytes,
+            eta_seconds: i.eta.map(|d| d.as_secs()),
+            message: i.message.as_deref(),
+            seeding: i.seeding,
+        }
+    }
+}
+
+/// One client's answer: its kind and its items, or why it could not be
+/// asked. The kind is `None` when the client was deleted.
+struct Answer {
+    kind: Option<ClientKind>,
+    items: Result<Vec<DownloadItem>, String>,
+}
+
+/// The clients' answers for a set of grabs.
+#[derive(Default)]
+pub struct Activity {
+    answers: HashMap<String, Answer>,
+}
+
+/// One grab as its client sees it.
+pub struct Look<'a> {
+    /// `None` when the client could not be asked or does not list it.
+    pub live: Option<Live<'a>>,
+    /// Why the client could not be asked.
+    pub client_error: Option<String>,
+    /// Whether an administrator can pause and resume the grab: its client
+    /// still exists and its kind can pause.
+    pub can_pause: bool,
+}
+
+impl Activity {
+    /// Asks each client of `grabs` once for its items. A store failure is
+    /// an error; a client failure is kept for its grabs.
+    pub async fn ask<'g>(
+        clients: &ClientStore,
+        http: &reqwest::Client,
+        grabs: impl IntoIterator<Item = &'g GrabRecord>,
+    ) -> Result<Activity, StoreError> {
+        let mut answers: HashMap<String, Answer> = HashMap::new();
+        for client_id in grabs.into_iter().filter_map(|g| g.client_id.as_deref()) {
+            if answers.contains_key(client_id) {
+                continue;
+            }
+            let answer = match clients.get_client(client_id).await {
+                Ok(stored) => {
+                    let kind = stored.settings.client_kind();
+                    let adapter = download::build(
+                        kind,
+                        stored.settings.connection(&stored.secret),
+                        http.clone(),
+                    );
+                    Answer {
+                        kind: Some(kind),
+                        items: adapter.items().await.map_err(|e| e.to_string()),
+                    }
+                }
+                Err(StoreError::NotFound) => Answer {
+                    kind: None,
+                    items: Err("the download client was deleted".into()),
+                },
+                Err(e) => return Err(e),
+            };
+            answers.insert(client_id.to_string(), answer);
+        }
+        Ok(Activity { answers })
+    }
+
+    /// What the client of `g` says about it.
+    pub fn look(&self, g: &GrabRecord) -> Look<'_> {
+        let answer = g.client_id.as_deref().and_then(|c| self.answers.get(c));
+        let Some(answer) = answer else {
+            return Look {
+                live: None,
+                client_error: Some("the grab has no download client".into()),
+                can_pause: false,
+            };
+        };
+        let can_pause = answer.kind.is_some_and(ClientKind::can_pause);
+        match &answer.items {
+            Ok(items) => Look {
+                live: items
+                    .iter()
+                    .find(|i| i.id.eq_ignore_ascii_case(&g.client_item_id))
+                    .map(Live::of),
+                client_error: None,
+                can_pause,
+            },
+            Err(e) => Look {
+                live: None,
+                client_error: Some(e.clone()),
+                can_pause,
+            },
+        }
+    }
+}

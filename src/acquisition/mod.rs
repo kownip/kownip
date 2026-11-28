@@ -3,6 +3,7 @@
 //! a release are pure and live in [`crate::release`]. Design:
 //! `docs/downloaders.md`.
 //!
+//! - [`activity`]: what the clients say about open grabs now.
 //! - [`search`]: ask every enabled indexer, decide and rank what they list.
 //! - [`health`]: indexer back-off, limits and the search result cache.
 //! - [`grab`]: send a release to a download client and record it.
@@ -17,6 +18,7 @@
 //! - [`wanted`]: the timed `wanted-missing`, `wanted-cutoff` and `rss-sync`
 //!   jobs.
 
+pub mod activity;
 pub mod blocklist;
 pub mod grab;
 pub mod health;
@@ -35,6 +37,8 @@ pub mod wanted;
 
 #[cfg(test)]
 mod health_tests;
+#[cfg(test)]
+mod http_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

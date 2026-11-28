@@ -256,4 +256,17 @@ impl DownloadClient for Transmission {
         .await?;
         Ok(())
     }
+
+    async fn pause(&self, id: &str) -> Result<(), Error> {
+        // An unknown hash is not an error (the RPC does not tell).
+        self.call("torrent-stop", json!({ "ids": [id.to_ascii_lowercase()] }))
+            .await?;
+        Ok(())
+    }
+
+    async fn resume(&self, id: &str) -> Result<(), Error> {
+        self.call("torrent-start", json!({ "ids": [id.to_ascii_lowercase()] }))
+            .await?;
+        Ok(())
+    }
 }

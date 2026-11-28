@@ -1191,6 +1191,7 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
     assert_eq!(entry["live"]["total_bytes"], 2048u64 * 1024 * 1024);
     assert_eq!(entry["live"]["remaining_bytes"], 1024u64 * 1024 * 1024);
     assert_eq!(entry["live"]["eta_seconds"], 60);
+    assert_eq!(entry["can_pause"], true);
 
     // Remove it and block the release.
     let uri = format!(
@@ -1275,6 +1276,132 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
     .await;
     assert_eq!(queue["items"][0]["live"], Value::Null);
     assert!(queue["items"][0]["client_error"].is_string(), "{queue}");
+}
+
+#[tokio::test]
+async fn a_download_pauses_and_resumes() {
+    let queue = queue_sab();
+    let fake = FakeHttp::start(move |seen: &Seen| match (seen.q("mode"), seen.q("name")) {
+        ("queue", "pause") | ("queue", "resume") => ok(r#"{"status": true}"#),
+        _ => queue(seen),
+    })
+    .await;
+    let (app, db) = app().await;
+    let (_, client) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(sab("SAB", fake.port)),
+        ADMIN,
+    )
+    .await;
+    let release = json!({"title": "Release", "guid": "g1", "protocol": "usenet",
+                         "download_url": format!("{}/get/1", fake.url())});
+    let (status, grab) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs",
+        Some(release),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{grab}");
+    let id = grab["id"].as_str().unwrap().to_string();
+
+    for verb in ["pause", "resume"] {
+        let uri = format!("/api/v1/admin/grabs/{id}/{verb}");
+        let (status, body) = call(&app, Method::POST, &uri, None, ADMIN).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{verb}: {body}");
+        assert!(
+            fake.seen()
+                .iter()
+                .any(|s| s.q("name") == verb && s.q("value") == "nzo_1"),
+            "{verb}"
+        );
+        let (status, _) = call(&app, Method::POST, &uri, None, Some(false)).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{verb} needs an administrator"
+        );
+    }
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs/nope/pause",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    // A blackhole cannot pause, and neither can a grab whose client was
+    // deleted (its client id is gone).
+    let watch = tempfile::tempdir().unwrap();
+    let done = tempfile::tempdir().unwrap();
+    let (_, hole) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(json!({"name": "Hole", "kind": "torrent_blackhole",
+                    "watch_folder": watch.path().to_str().unwrap(),
+                    "completed_folder": done.path().to_str().unwrap()})),
+        ADMIN,
+    )
+    .await;
+    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    let record = grabs.get(&id).await.unwrap().unwrap();
+    for (grab_id, client_id) in [
+        ("g-hole", Some(hole["id"].as_str().unwrap().to_string())),
+        ("g-none", None),
+    ] {
+        let mut other = record.clone();
+        other.id = grab_id.into();
+        other.client_id = client_id;
+        grabs.insert(&other).await.unwrap();
+        let uri = format!("/api/v1/admin/grabs/{grab_id}/pause");
+        let (status, body) = call(&app, Method::POST, &uri, None, ADMIN).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{grab_id}: {body}");
+        assert_eq!(code(&body), "pause_unsupported", "{grab_id}");
+    }
+    let (_, queue) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/download-queue",
+        None,
+        ADMIN,
+    )
+    .await;
+    for entry in queue["items"].as_array().unwrap() {
+        let expect = entry["id"] == id.as_str();
+        assert_eq!(entry["can_pause"], expect, "{entry}");
+    }
+
+    // A client that cannot be reached is a client error.
+    let store = Store::new(db.db().clone());
+    let client_id = client["id"].as_str().unwrap();
+    let mut settings = store.get_client(client_id).await.unwrap().settings;
+    settings.port = closed_port().await;
+    store
+        .update_client(client_id, &settings, None, Timestamp::now())
+        .await
+        .unwrap();
+    let uri = format!("/api/v1/admin/grabs/{id}/resume");
+    let (status, body) = call(&app, Method::POST, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert_eq!(code(&body), "download_client_error");
+    assert_eq!(body["error"]["details"]["reason"], "connect", "{body}");
+
+    // A download that is over is closed.
+    grabs
+        .set_state(&id, "removed", None, Timestamp::now())
+        .await
+        .unwrap();
+    let uri = format!("/api/v1/admin/grabs/{id}/pause");
+    let (status, body) = call(&app, Method::POST, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "grab_closed");
+    assert_eq!(body["error"]["details"]["state"], "removed");
 }
 
 #[tokio::test]
