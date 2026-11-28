@@ -11,13 +11,7 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 
 ## Title page
 
-- [ ] Import failures (moss "Anime imports and import failures", after it is in the pinned spec). (1) Download
-  client settings, every kind: "When an import fails" (Wait for me / Search for another release) and a "Search
-  again after a failed download" switch. (2) Title page: a grab in `import_failed` shows "Import failed" and the
-  reason; an admin gets Retry import (`POST /admin/grabs/{id}/import`) and Pick another release (delete with
-  blocklist). (3) Admin queue: "Import failed" status, the reason, and Retry import. Gate: tests for the client
-  fields, the title-page state and actions and the queue row; lint and typecheck; desktop and 390px in a browser.
-  Branch: feat/import-failed, worktree: /Users/littlerandom/development/kownip-worktrees/anime-import/kow
+- [ ] Check the import-failed screens in a browser (client settings, title page Import failed with Retry import and Pick another release, admin queue row). Gate: desktop and 390px.
 
 - [ ] Show the space full-size episode stills use (moss `GET /api/v1/admin/images/usage`) beside the moss stills settings, after it is in the pinned spec. The settings themselves (`KOWNIP_METADATA_STILLS*`) show on the settings screen with no change. Gate: a test for the usage line; check that the three settings show and save; lint and typecheck; desktop and 390px in a browser.
 
