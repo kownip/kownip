@@ -6,10 +6,38 @@
     .acq-mappings h2, .acq-activity h2 { margin: 0; font-size: var(--fs-lg); }
     .acq-mapping-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
     .acq-mapping-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); overflow-wrap: anywhere; }
-    .acq-mapping-form, .acq-search-form { display: flex; flex-wrap: wrap; gap: 8px; }
-    .acq-mapping-form input, .acq-search-form input, .acq-search-form select {
+    .acq-mapping-form { display: flex; flex-wrap: wrap; gap: 8px; }
+    .acq-mapping-form input {
       flex: 1 1 140px; min-width: 0; height: var(--control-height); padding: 0 12px;
       border-radius: 10px; border: 1px solid var(--control); background: var(--surface); color: var(--text);
+    }
+    /* Release search: one panel. The kind and the profile on top, then one tall row: the title field leads, the
+       short detail fields and the Search button follow. */
+    .acq-search-panel { display: grid; gap: var(--space-md); padding: var(--pad); }
+    .acq-search-form { display: grid; gap: var(--space-md); }
+    .acq-search-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    .acq-search-row { display: flex; flex-wrap: wrap; gap: 10px; }
+    .acq-search-row .kow-input { height: var(--field-h); }
+    .acq-search-query { position: relative; display: flex; flex: 1 1 280px; min-width: 0; }
+    .acq-search-query svg { position: absolute; top: 50%; left: 16px; width: var(--icon); height: var(--icon); translate: 0 -50%; color: var(--faint); pointer-events: none; transition: color var(--dur-fast) var(--ease-soft); }
+    .acq-search-query:focus-within svg { color: var(--text); }
+    .acq-search-query .kow-input { flex: 1; padding-left: 46px; font-size: var(--fs-base); }
+    .acq-search-short { flex: 0 1 108px; }
+    .acq-search-id { flex: 0 1 160px; }
+    .acq-search-go { height: var(--field-h); padding-inline: 26px; }
+    .acq-search-note {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; padding-top: var(--space-md);
+      border-top: 1px solid var(--surface-faint); color: var(--muted); font-size: var(--fs-sm);
+    }
+    .acq-search-note svg { flex: none; width: var(--icon); height: var(--icon); color: var(--warning); }
+    .acq-search-note span { flex: 1 1 240px; }
+    .acq-search-note a { color: var(--accent); font-weight: 600; text-decoration: none; }
+    .acq-search-note a:hover { text-decoration: underline; }
+    @media (max-width: 760px) {
+      .acq-search-panel { padding: var(--gap); }
+      .acq-search-query { flex-basis: 100%; }
+      .acq-search-short, .acq-search-id { flex: 1 1 0; }
+      .acq-search-go { flex: 1 1 100%; }
     }
     .acq-search, .acq-activity, .acq-requests { display: grid; gap: var(--gap); }
     .acq-refused { color: var(--faint); }

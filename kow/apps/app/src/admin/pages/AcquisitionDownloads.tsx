@@ -2,7 +2,8 @@
    and each client's queue), release search, the download queue, history and blocklist, the requests and the
    request settings. The rules that judge a release (profiles, formats, sizes) are in ReleaseSettings. */
 import { useState, type FormEvent } from 'react'
-import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, PlayIcon, SkeletonBar, Surface, Switch, useErrorToast, useToast, EmptyState } from '@kow/shared'
+import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, InfoIcon, PlayIcon, SearchIcon, Segmented, Select, SkeletonBar, Surface, Switch, TextInput, useErrorToast, useToast, EmptyState } from '@kow/shared'
+import { Link } from '../router'
 import {
   canResume, clientEngineName, indexerPause, kindInfo, useActOnRequest, useHistory, useLibraryProfiles, useQueue, useRemoveGrab, useSetLibraryProfile, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useDeleteMapping,
   useGrab, useIndexers, useMappings, useRequests, useResumeIndexer, useSaveMapping, useSearchReleases,
@@ -343,31 +344,48 @@ export function SearchPanel() {
 
   return (
     <div className="acq-search">
-      <form className="acq-search-form" onSubmit={run} aria-label="Search for releases">
-        <select aria-label="Kind" value={kind} onChange={(e) => setKind(e.target.value as ReleaseSearchInput['kind'])}>
-          <option value="movie">Film</option>
-          <option value="episode">Episode</option>
-          <option value="text">Text</option>
-        </select>
-        <input aria-label="Title" placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
-        {kind === 'movie' && <input aria-label="Year" placeholder="Year" inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} />}
-        {kind === 'episode' && (
-          <>
-            <input aria-label="Season" placeholder="Season" inputMode="numeric" value={season} onChange={(e) => setSeason(e.target.value)} />
-            <input aria-label="Episode" placeholder="Episode" inputMode="numeric" value={episode} onChange={(e) => setEpisode(e.target.value)} />
-          </>
+      <Surface variant="panel" className="acq-search-panel">
+        <form className="acq-search-form" onSubmit={run} aria-label="Search for releases">
+          <div className="acq-search-top">
+            <Segmented
+              label="Kind"
+              options={['movie', 'episode', 'text']}
+              labels={{ movie: 'Film', episode: 'Episode', text: 'Text' }}
+              value={kind}
+              onChange={(v) => setKind(v as ReleaseSearchInput['kind'])}
+            />
+            <Select
+              name="Quality profile"
+              value={profiles.find((p) => p.id === profileId)?.name ?? 'None'}
+              items={profiles.map((p) => ({ label: p.name, checked: p.id === profileId, onSelect: () => setProfile(p.id) }))}
+            />
+          </div>
+          <div className="acq-search-row">
+            <div className="acq-search-query">
+              <SearchIcon />
+              <TextInput aria-label="Title" placeholder={kind === 'text' ? 'Search text' : 'Title'} value={title} onChange={(e) => setTitle(e.target.value)} />
+            </div>
+            {kind === 'movie' && <TextInput className="acq-search-short" aria-label="Year" placeholder="Year" inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} />}
+            {kind === 'episode' && (
+              <>
+                <TextInput className="acq-search-short" aria-label="Season" placeholder="Season" inputMode="numeric" value={season} onChange={(e) => setSeason(e.target.value)} />
+                <TextInput className="acq-search-short" aria-label="Episode" placeholder="Episode" inputMode="numeric" value={episode} onChange={(e) => setEpisode(e.target.value)} />
+              </>
+            )}
+            {kind !== 'text' && <TextInput className="acq-search-id" aria-label="IMDb id" placeholder="IMDb id" value={imdb} onChange={(e) => setImdb(e.target.value)} />}
+            <button className="btn primary acq-search-go" type="submit" disabled={search.isPending || !profileId || (!title.trim() && !imdb.trim())}>
+              {search.isPending ? 'Searching…' : 'Search'}
+            </button>
+          </div>
+        </form>
+        {profiles.length === 0 && !profilesQ.isPending && (
+          <p className="acq-search-note">
+            <InfoIcon />
+            <span>Add a quality profile first: it decides which releases are accepted.</span>
+            <Link to="/releases/profiles">Open Profiles</Link>
+          </p>
         )}
-        {kind !== 'text' && <input aria-label="IMDb id" placeholder="IMDb id" value={imdb} onChange={(e) => setImdb(e.target.value)} />}
-        <select aria-label="Quality profile" value={profileId} onChange={(e) => setProfile(e.target.value)}>
-          {/* With no profile yet the picker is not a blank box: it says what it is for. */}
-          {profiles.length === 0 && <option value="" disabled>Quality profile</option>}
-          {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-        <button className="btn primary" type="submit" disabled={search.isPending || !profileId || (!title.trim() && !imdb.trim())}>
-          {search.isPending ? 'Searching…' : 'Search'}
-        </button>
-      </form>
-      {profiles.length === 0 && !profilesQ.isPending && <p className="acq-help">Add a quality profile first: it decides which releases are accepted.</p>}
+      </Surface>
       {error && <p className="form-error" role="alert">{error}</p>}
       {result && (
         <>
