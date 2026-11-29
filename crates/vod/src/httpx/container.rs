@@ -60,15 +60,18 @@ pub fn load_file(
     if !data.is_empty() {
         let (n, error) = file.read_at(&mut data, 0);
         if n != data.len() {
-            if let Some(error) = error {
+            if let Some(error) = &error {
                 if error.is(&crate::source::ERR_CHANGED) {
-                    return Err(error);
+                    return Err(error.clone());
                 }
             }
-            return Err(super::not_found(format!(
-                "failed to open {}",
-                crate::gofmt::quote_bytes(id.as_bytes())
-            )));
+            return Err(super::source_failed(
+                format!(
+                    "failed to open {}",
+                    crate::gofmt::quote_bytes(id.as_bytes())
+                ),
+                error.as_ref(),
+            ));
         }
     }
     if !crate::subtitles::is_webvtt(&data) {

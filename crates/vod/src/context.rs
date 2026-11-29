@@ -306,6 +306,14 @@ impl Context {
         }
     }
 
+    /// A token that is cancelled when this context (or an ancestor) is
+    /// cancelled, for code that waits with Tokio rather than on a `Context`.
+    /// A deadline does not cancel it (this port has no timer thread): bound a
+    /// wait on a timeout context by its deadline as well.
+    pub fn cancel_token(&self) -> CancellationToken {
+        self.inner.token.child_token()
+    }
+
     /// `context.AfterFunc`: runs `f` on its own task once the context is done.
     /// The returned handle's `stop` reports whether it stopped `f` from running.
     ///

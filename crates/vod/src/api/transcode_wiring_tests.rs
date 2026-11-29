@@ -116,6 +116,62 @@ fn transcode_subtitle_rendition_map() {
     );
 }
 
+/// The routes [`subtitle_location`] names answer for a remux and for a
+/// converted stream: the playlist, every segment it lists in both formats,
+/// and the ASS head. Their cue times are media times.
+#[test]
+fn subtitle_location_routes_answer() {
+    let _slot = crate::test_support::child_slot();
+    let _encoder = crate::test_support::serial_slot("real-encoder");
+    let Some(ffmpeg) = ffmpeg() else {
+        return;
+    };
+    let Some(_) = corpus() else {
+        return;
+    };
+    let engine = transcode_engine(&ffmpeg, std::time::Duration::from_secs(30));
+    let remux = Target {
+        video: 1,
+        audio: 1,
+        ..Target::new(PROTOCOL_HLS, PACKAGER_MPEGTS)
+    };
+    let converted = Target {
+        only_selected: true,
+        transcode: Some(TranscodeSpec {
+            video_codec: "h264".into(),
+            max_height: 480,
+            max_bitrate_bps: 1_000_000,
+            ..Default::default()
+        }),
+        ..remux.clone()
+    };
+    for target in [remux, converted] {
+        // Track 3 of the fixture is ASS; WebVTT serves every text track.
+        let at = subtitle_location("avc_aac_subs.mkv", &target, 3).unwrap();
+        let playlist = String::from_utf8(get_ok(&engine, &format!("/{}", at.playlist))).unwrap();
+        let count = playlist
+            .lines()
+            .filter(|l| l.starts_with("#EXTINF"))
+            .count();
+        assert!(count > 0, "{}: no segments", at.playlist);
+        let head = get_ok(&engine, &format!("/{}", at.ass_head));
+        assert!(String::from_utf8_lossy(&head).contains("[Events]"));
+        for index in 1..=count {
+            let index = index.to_string();
+            for pattern in [&at.vtt_segment, &at.ass_segment] {
+                let path = format!("/{}", pattern.replace(SUBTITLE_SEGMENT_INDEX, &index));
+                let body = String::from_utf8(get_ok(&engine, &path)).unwrap();
+                // A converted stream's WebVTT maps LOCAL zero to its MPEG-TS
+                // start for a native player; the cue times stay media times.
+                for line in body.lines().filter(|l| l.starts_with("X-TIMESTAMP-MAP")) {
+                    assert!(target.transcode.is_some(), "{path}: remux map {line}");
+                    assert_eq!(line, "X-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn transcode_end_to_end() {
     // Spawns a child process (Go oracle, helper or ffmpeg): one slot from

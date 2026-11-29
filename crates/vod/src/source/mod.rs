@@ -18,6 +18,42 @@ use crate::gotime::Time;
 pub mod httpfile;
 pub mod sourcetest;
 
+thread_local! {
+    /// The context of the work the reads on this thread serve, if any.
+    static READ_CONTEXT: std::cell::RefCell<Option<Context>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with `ctx` as this thread's read context: the context whose work
+/// every [`File`] read made inside `f`, on this thread, serves. vod opens files
+/// detached from the request (one open file serves many requests), so a
+/// `File` cannot see a request's cancellation through `Source::open`; a `File`
+/// whose reads can block (an on-demand download) asks [`read_context`] instead
+/// and stops a read when that context is done.
+///
+/// The engine sets it around each request and probe. A load shared by
+/// concurrent requests runs under a context of its own, which ends only when
+/// no request waits for the load any more. The previous read context is put
+/// back when `f` returns or unwinds.
+pub fn with_read_context<R>(ctx: &Context, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Context>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            READ_CONTEXT.with(|slot| *slot.borrow_mut() = previous);
+        }
+    }
+    let previous = READ_CONTEXT.with(|slot| slot.borrow_mut().replace(ctx.clone()));
+    let _restore = Restore(previous);
+    f()
+}
+
+/// This thread's read context (see [`with_read_context`]). `None` outside the
+/// engine's request and probe paths, for example on a background build.
+pub fn read_context() -> Option<Context> {
+    READ_CONTEXT.with(|slot| slot.borrow().clone())
+}
+
 /// Id is an opaque media item ID: the exact bytes the request path carried.
 ///
 /// Go's `string` is a byte string, so `Source.Open(ctx, id)` can pass a
@@ -207,6 +243,18 @@ pub trait Source: Send + Sync {
     fn open(&self, ctx: &Context, id: &Id) -> Result<Box<dyn File>>;
 }
 
+/// How a read relates to the reads around it, for a source that reads ahead
+/// (a download fetches the bytes after a read before they are asked for).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// The next reads continue near this one (a segment's media, a frame
+    /// window): reading ahead pays off.
+    Sequential,
+    /// A small read on its own (a subtitle block, a cluster head): the bytes
+    /// after it are not wanted, so reading ahead only costs.
+    Small,
+}
+
 /// File is one opened media item. Implementations must be safe for concurrent
 /// `read_at`, and `read_at` must return an error on a short read (io.ReaderAt
 /// contract: n < buf.len() implies an error; EOF at end of file is the
@@ -216,6 +264,13 @@ pub trait Source: Send + Sync {
 /// an error (`n == buf.len()` with EOF at the end of the file, or a short read).
 pub trait File: Send + Sync {
     fn read_at(&self, buf: &mut [u8], off: i64) -> (usize, Option<Error>);
+    /// `read_at` with what the read is for. A source that reads ahead reads
+    /// only these bytes for [`Access::Small`]; the default ignores the hint.
+    /// Wrappers forward it.
+    fn read_at_access(&self, buf: &mut [u8], off: i64, access: Access) -> (usize, Option<Error>) {
+        let _ = access;
+        self.read_at(buf, off)
+    }
     fn close(&self) -> Result<()>;
     fn size(&self) -> i64;
     fn mod_time(&self) -> Time;

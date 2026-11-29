@@ -39,24 +39,202 @@
 //!   count and the last segment's length can differ by a few milliseconds,
 //!   and the init segments carry the Info durations and a 0 esds bitrate.
 //! - The I-frames playlist needs every key frame: it answers 400.
-//! - Embedded text subtitles (SRT, ASS, WebVTT) and raw PGS are not offered:
-//!   their blocks live in the clusters.
+//! - Embedded subtitles live in the clusters, so none is read at load. The
+//!   manifests and the subtitle playlists offer every text track (SRT,
+//!   ASS/SSA, WebVTT) by its codec, and an ASS/SSA head
+//!   (`sub-tN-head.ass`) is its CodecPrivate, all with no read.
+//!   - **Segments** (`seg-K-tN.vtt`, `seg-K-tN.ass`): every window read
+//!     (`MkvLazy::window`) keeps the text subtitle blocks of the clusters it
+//!     parsed, with their payloads, in the asset's harvest. A subtitle
+//!     segment fills the harvest for its span from the cheapest source: the
+//!     harvest already holds it (its video segment was read: no read), or
+//!     the read of its video segment's window that is running (joined);
+//!     else only the cued subtitle blocks whose CueTime is in the span and
+//!     the heads of their clusters (`MkvLazy::read_cued_span`, a few small
+//!     reads, once per span); else, when the Cues do not locate every text
+//!     subtitle block, the window of the video segment with the same index.
+//!     It serves the blocks that start in it, on the
+//!     whole-file timeline: ASS rows as `ass_events` builds them, WebVTT as
+//!     the whole-file load converts the blocks. A cue that started in an
+//!     earlier segment is in that segment only (the whole-file WebVTT
+//!     segments repeat it), so a client that seeks fetches the segments of
+//!     `SUBTITLE_LOOKBACK_MS` before the target too; each of those reads its
+//!     own cued blocks. A block without a duration ends at the next start
+//!     in its segment. A segment of a transcode rendition uses the spans
+//!     and windows of its own grid. The whole-file caps do not apply; a window whose
+//!     payloads are over the per-window cap makes its track answer errors.
+//!   - **Whole documents** (`sub-tN.ass`, `sub-tN.sup`, the DASH
+//!     `sub-tN.vtt`): every block of the track is read once
+//!     (`mkv::Demuxer::read_subtitle_blocks`: the cued blocks, else a walk
+//!     that reads only subtitle payloads), put on the whole-file timeline
+//!     with the timeline constants, and converted as the whole-file load
+//!     converts them; a request waits up to the subtitle wait for that build
+//!     (then 503) and a failed read answers its error. Once built, a track
+//!     the caps drop is no longer offered.
 //! - Exactness assumes every key frame of the first track starts a cue, closed
 //!   GOPs, and the same minimum presentation delay as in the first two GOPs;
 //!   a file that breaks these still plays, with boundaries on cue times.
 use super::{FrameWindowReader, ReadCounters};
-use crate::{error::Result, media, source::File};
-use std::sync::OnceLock;
+use crate::{
+    error::Result,
+    media,
+    source::{File, Id},
+    subtitles::Doc,
+};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    sync::{Arc, Condvar, Mutex, OnceLock},
+    time::Instant,
+};
 
 /// The default `Engine::set_mkv_cues_min_size`: Matroska files at or above
 /// this size load through their Cues.
 pub const DEFAULT_MKV_CUES_MIN_SIZE: u64 = 256 << 20;
+
+/// The default `Engine::set_subtitle_wait`: as long as a request waits for a
+/// transcoded segment (`TranscodeOptions.segment_timeout`'s default).
+pub const DEFAULT_SUBTITLE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The Cues-loaded state of a Matroska asset.
 pub struct MkvLazy {
     pub base: Box<dyn media::BaseMetadata>,
     pub cues: crate::mkv::CueIndex,
     pub timeline: OnceLock<LazyTimeline>,
+    /// Held while the timeline loads, so concurrent requests (a player asks
+    /// for the video and subtitle playlists and segments at once) share one
+    /// startup read instead of each reading the opening window.
+    timeline_load: Mutex<()>,
+    /// The subtitle tracks, once built (see [`MkvLazy::claim_subtitles`]).
+    pub subtitles: OnceLock<LazySubtitles>,
+    /// Whether a build is running or the last one failed, so one build runs
+    /// at a time and waiters join it.
+    subtitle_build: Mutex<SubtitleBuild>,
+    subtitle_built: Condvar,
+    /// The windows being read, the last few read, and the text subtitle
+    /// blocks every window read so far (see [`MkvLazy::window`]).
+    windows: Mutex<WindowState>,
+    window_read: Condvar,
+}
+
+/// How many window results an asset keeps: a video segment and the subtitle
+/// requests of the same segment (and a player's retry) share one read.
+const RECENT_WINDOWS: usize = 4;
+
+/// A window: its start and end in ms on the whole-file timeline (`None`: to
+/// the end), as `segment_tracks` asks for it.
+type WindowKey = (u64, Option<u64>);
+
+#[derive(Default)]
+struct WindowState {
+    running: HashSet<WindowKey>,
+    recent: VecDeque<(WindowKey, Arc<Vec<media::Track>>)>,
+    harvest: Harvest,
+    /// The cued subtitle reads running ([`MkvLazy::read_cued_span`]), by raw
+    /// ms range.
+    cue_reads: HashSet<(u64, u64)>,
+    /// The Cues do not locate every text subtitle block: subtitle segments
+    /// read windows.
+    cues_unusable: bool,
+}
+
+/// The text subtitle blocks (SRT, ASS, SSA, WebVTT) the windows parsed, with
+/// their payloads, on the raw cluster timeline.
+#[derive(Default)]
+struct Harvest {
+    /// The raw ms ranges the windows parsed whole: sorted, disjoint.
+    covered: Vec<(u64, u64)>,
+    /// By track position: the blocks by file offset.
+    tracks: HashMap<usize, BTreeMap<u64, HarvestBlock>>,
+    /// Tracks a window could not keep the payloads of (over the per-window
+    /// payload cap): their segments answer an error.
+    unreadable: HashSet<usize>,
+}
+
+struct HarvestBlock {
+    start_ms: u32,
+    duration_ms: u32,
+    data: Vec<u8>,
+}
+
+/// What one window read found for the harvest.
+struct WindowSubtitles {
+    /// The raw ms range parsed whole: from the start cue to the end cue.
+    covered: (u64, u64),
+    tracks: Vec<(usize, media::Track)>,
+}
+
+impl Harvest {
+    fn add(&mut self, found: WindowSubtitles) {
+        for (pos, track) in found.tracks {
+            let payloads = track
+                .subtitle_payloads
+                .filter(|p| p.len() == track.subtitle_blocks.len());
+            let Some(payloads) =
+                payloads.or_else(|| track.subtitle_blocks.is_empty().then(Vec::new))
+            else {
+                self.unreadable.insert(pos);
+                continue;
+            };
+            if track.subtitle_truncated {
+                self.unreadable.insert(pos);
+                continue;
+            }
+            let blocks = self.tracks.entry(pos).or_default();
+            for (b, data) in track.subtitle_blocks.into_iter().zip(payloads) {
+                blocks.entry(b.offset).or_insert(HarvestBlock {
+                    start_ms: b.start_ms,
+                    duration_ms: b.duration_ms,
+                    data,
+                });
+            }
+        }
+        let (mut from, mut to) = found.covered;
+        let mut merged = Vec::with_capacity(self.covered.len() + 1);
+        for &(a, b) in &self.covered {
+            if b < from || a > to {
+                merged.push((a, b));
+            } else {
+                from = from.min(a);
+                to = to.max(b);
+            }
+        }
+        merged.push((from, to));
+        merged.sort_unstable();
+        self.covered = merged;
+    }
+}
+
+/// The state of an asset's subtitle build before it succeeds.
+#[derive(Debug, Default)]
+enum SubtitleBuild {
+    /// None has run, or a failure was answered to a waiter.
+    #[default]
+    Idle,
+    Running,
+    /// The last build failed; the next waiter answers this error.
+    Failed(crate::error::Error),
+}
+
+/// What [`MkvLazy::wait_subtitles`] found.
+pub enum SubtitleWait<'a> {
+    Built(&'a LazySubtitles),
+    /// No build is running: the caller starts one and waits again.
+    Idle,
+    /// The deadline passed while a build was still running.
+    TimedOut,
+}
+
+/// The embedded subtitles of a Cues-loaded asset, as the whole-file load has
+/// them.
+#[derive(Debug)]
+pub struct LazySubtitles {
+    /// The asset's tracks; subtitle tracks carry their blocks on the
+    /// whole-file timeline (no payloads).
+    pub tracks: Vec<media::Track>,
+    /// The converted text tracks (`extract_subtitle_docs`), by track index.
+    pub docs: HashMap<usize, Doc>,
+    /// How the blocks were found.
+    pub source: crate::mkv::SubtitleSource,
 }
 
 impl std::fmt::Debug for MkvLazy {
@@ -64,6 +242,7 @@ impl std::fmt::Debug for MkvLazy {
         f.debug_struct("MkvLazy")
             .field("cues", &self.cues)
             .field("timeline", &self.timeline.get())
+            .field("subtitles", &self.subtitles.get())
             .finish()
     }
 }
@@ -84,11 +263,85 @@ pub struct LazyTimeline {
     /// `timeline_late` / `start_shift` per track, for the served tracks.
     pub late: Vec<u64>,
     pub start_shift: Vec<u64>,
+    /// What the whole-file path adds to a subtitle block's `start_ms`
+    /// (`shift_tracks`' late start, rounded up to ms) and then subtracts
+    /// (`start_at_first_video_frame`'s shift, in ms).
+    pub subtitle_late_ms: u64,
+    pub subtitle_shift_ms: u64,
 }
 
 fn av(track: &media::Track) -> bool {
     track.media_info.media_type == media::MediaType::Video
         || track.media_info.media_type == media::MediaType::Audio
+}
+
+/// A subtitle track whose blocks a window keeps with their payloads.
+fn text_subtitle(track: &media::Track) -> bool {
+    track.media_info.media_type == media::MediaType::Subtitle
+        && matches!(
+            track.media_info.codec_id,
+            media::CodecId::SRT
+                | media::CodecId::ASS
+                | media::CodecId::SSA
+                | media::CodecId::WebVTT
+        )
+}
+
+/// A subtitle block's raw cluster time in ms on the whole-file timeline, as
+/// the whole-file load moves it: `shift_tracks`' late start, then
+/// `start_at_first_video_frame`'s shift.
+fn subtitle_time(tl: &LazyTimeline, timescale: u32, raw_ms: u64) -> u64 {
+    let mut ms = raw_ms.min(u32::MAX as u64) as i64;
+    if timescale != 0 {
+        ms = (ms + tl.subtitle_late_ms as i64).max(0);
+    }
+    (ms as u64).saturating_sub(tl.subtitle_shift_ms)
+}
+
+/// The least raw cluster time in ms that [`subtitle_time`] maps to `ms` or
+/// later: a block is in `[from, to)` on the subtitle timeline exactly when
+/// its raw time is in `[raw_subtitle_ms(from), raw_subtitle_ms(to))`.
+fn raw_subtitle_ms(tl: &LazyTimeline, timescale: u32, ms: u64) -> u64 {
+    if ms == 0 {
+        return 0;
+    }
+    let late = if timescale != 0 {
+        tl.subtitle_late_ms
+    } else {
+        0
+    };
+    ms.saturating_add(tl.subtitle_shift_ms).saturating_sub(late)
+}
+
+/// The first time in `[from, to)` on the subtitle timeline of a track with
+/// `timescale` that no range of `covered` (raw cluster ms, sorted and merged)
+/// reaches. A range read from the start of the file covers from 0: the
+/// late-start move can map raw 0 past 0, but no block is stored before the
+/// first cluster, so nothing lies in between.
+fn first_gap(
+    covered: &[(u64, u64)],
+    tl: &LazyTimeline,
+    timescale: u32,
+    from: u64,
+    to: u64,
+) -> Option<u64> {
+    let mut at = from;
+    for &(a, b) in covered {
+        let a = if a == 0 {
+            0
+        } else {
+            subtitle_time(tl, timescale, a)
+        };
+        let b = subtitle_time(tl, timescale, b);
+        if at >= to {
+            break;
+        }
+        if a > at {
+            return Some(at);
+        }
+        at = at.max(b);
+    }
+    (at < to).then_some(at)
 }
 
 fn needs_first_frame(track: &media::Track) -> bool {
@@ -114,6 +367,12 @@ pub fn load_lazy(
         base,
         cues,
         timeline: OnceLock::new(),
+        timeline_load: Mutex::new(()),
+        subtitles: OnceLock::new(),
+        subtitle_build: Mutex::new(SubtitleBuild::Idle),
+        subtitle_built: Condvar::new(),
+        windows: Mutex::default(),
+        window_read: Condvar::new(),
     };
     if tracks.tracks.iter().any(needs_first_frame) {
         let (timeline, mut first) = startup(counters, file, &lazy, ignore_edit_list)?;
@@ -211,8 +470,19 @@ fn startup(
     }
     let mut tl = LazyTimeline {
         origin_ms: super::presentation_origin_millis(&tracks),
+        subtitle_late_ms: window.late_us.div_ceil(1000),
         ..Default::default()
     };
+    // The video track `start_at_first_video_frame` moved the set by: its
+    // `start_shift` is the shift, in its own ticks.
+    if let Some(video) = tracks.iter().find(|t| {
+        t.media_info.media_type == media::MediaType::Video
+            && !t.frames.is_empty()
+            && t.media_info.timescale != 0
+    }) {
+        tl.subtitle_shift_ms =
+            media::rescale_time(video.start_shift, video.media_info.timescale, 1000);
+    }
     for (i, t) in tracks.iter().enumerate() {
         let min = window.min_pts_delays.get(i).copied().unwrap_or(0);
         let shift = min.min(0).unsigned_abs();
@@ -244,9 +514,132 @@ impl MkvLazy {
         if let Some(tl) = self.timeline.get() {
             return Ok(tl);
         }
+        // One load at a time; a waiter finds the timeline set. A failed load
+        // sets nothing, so the next caller tries again.
+        let _loading = self.timeline_load.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tl) = self.timeline.get() {
+            return Ok(tl);
+        }
         let (tl, _) = startup(counters, file, self, ignore_edit_list)?;
         let _ = self.timeline.set(tl);
         Ok(self.timeline.get().expect("timeline was just set"))
+    }
+
+    /// Claim the subtitle build: true when the caller must run
+    /// [`MkvLazy::build_subtitles`] and hand the result to
+    /// [`MkvLazy::finish_subtitles`]; false when the tracks are built or a
+    /// build is already running (the caller joins it with
+    /// [`MkvLazy::wait_subtitles`]). A failed build is started again.
+    pub fn claim_subtitles(&self) -> bool {
+        if self.subtitles.get().is_some() {
+            return false;
+        }
+        let mut state = self
+            .subtitle_build
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if self.subtitles.get().is_some() || matches!(*state, SubtitleBuild::Running) {
+            return false;
+        }
+        *state = SubtitleBuild::Running;
+        true
+    }
+
+    /// Record the result of a claimed build and wake its waiters.
+    pub fn finish_subtitles(&self, result: Result<LazySubtitles>) {
+        let mut state = self
+            .subtitle_build
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *state = match result {
+            Ok(subs) => {
+                let _ = self.subtitles.set(subs);
+                SubtitleBuild::Idle
+            }
+            Err(error) => SubtitleBuild::Failed(error),
+        };
+        self.subtitle_built.notify_all();
+    }
+
+    /// Wait until `deadline` for the running build. A failed build answers
+    /// its error once; the next caller starts a new build.
+    pub fn wait_subtitles(&self, deadline: Instant) -> Result<SubtitleWait<'_>> {
+        let mut state = self
+            .subtitle_build
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(subs) = self.subtitles.get() {
+                return Ok(SubtitleWait::Built(subs));
+            }
+            match std::mem::take(&mut *state) {
+                SubtitleBuild::Idle => return Ok(SubtitleWait::Idle),
+                SubtitleBuild::Failed(error) => return Err(error),
+                SubtitleBuild::Running => *state = SubtitleBuild::Running,
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(SubtitleWait::TimedOut);
+            }
+            state = self
+                .subtitle_built
+                .wait_timeout(state, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+
+    /// Read and convert the subtitle tracks (see the module notes). `skeleton`
+    /// is the asset's tracks. Call it only after a successful
+    /// [`MkvLazy::claim_subtitles`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_subtitles(
+        &self,
+        counters: &ReadCounters,
+        logger: &crate::transcode::log::Logger,
+        file: &dyn File,
+        id: &Id,
+        skeleton: &[media::Track],
+        ignore_edit_list: bool,
+    ) -> Result<LazySubtitles> {
+        let tl = self.timeline(counters, file, ignore_edit_list)?;
+        let mut r = reader(counters, file);
+        let (raw, source) = crate::mkv::Demuxer
+            .read_subtitle_blocks(self.base.as_ref(), &mut r, file.size().max(0) as u64)
+            .map_err(super::map_demuxer_error)?;
+        let mut tracks = skeleton.to_vec();
+        for (track, raw) in tracks.iter_mut().zip(raw) {
+            if track.media_info.media_type != media::MediaType::Subtitle {
+                continue;
+            }
+            track.subtitle_blocks = raw.subtitle_blocks;
+            track.subtitle_truncated = raw.subtitle_truncated;
+            track.subtitle_payloads = raw.subtitle_payloads;
+            // The whole-file order: `shift_tracks`, then
+            // `start_at_first_video_frame`.
+            let scale = track.media_info.timescale;
+            for b in &mut track.subtitle_blocks {
+                b.start_ms = subtitle_time(tl, scale, b.start_ms as u64) as u32;
+            }
+        }
+        let docs = super::extract_subtitle_docs(counters, logger, file, id, &tracks);
+        // The raw route (`sub-tN.ass`) builds its body from the ASS and SSA
+        // payloads: they were read here, so they stay (each track is under
+        // the byte cap or not served). Reading them again costs a second pass
+        // over the file, which on an on-demand file is a second download.
+        for track in &mut tracks {
+            if !matches!(
+                track.media_info.codec_id,
+                media::CodecId::ASS | media::CodecId::SSA
+            ) {
+                track.subtitle_payloads = None;
+            }
+        }
+        Ok(LazySubtitles {
+            tracks,
+            docs,
+            source,
+        })
     }
 
     /// The key-frame grid (`key_frame_grid`'s shape) from the cue times of
@@ -282,9 +675,14 @@ impl MkvLazy {
         Some((durations, bounds[0] as i64))
     }
 
-    /// Read and normalise the frames of `[start_ms, end_ms)` (`None`: to the
-    /// end) for every track. Tracks keep the metadata of `skeleton`.
-    pub fn window_tracks(
+    /// The frames of `[start_ms, end_ms)` (`None`: to the end) for every
+    /// track, read once per window: a request for a window another request is
+    /// reading waits for that read (until `deadline`, then 503), and the last
+    /// `RECENT_WINDOWS` results are kept. Every read adds its text subtitle
+    /// blocks to the asset's harvest ([`MkvLazy::harvested`]). A failed read
+    /// answers its error to the reader; its waiters read again.
+    #[allow(clippy::too_many_arguments)]
+    pub fn window(
         &self,
         counters: &ReadCounters,
         file: &dyn File,
@@ -292,7 +690,223 @@ impl MkvLazy {
         skeleton: &[media::Track],
         start_ms: u64,
         end_ms: Option<u64>,
-    ) -> Result<Vec<media::Track>> {
+        deadline: Option<Instant>,
+    ) -> Result<Arc<Vec<media::Track>>> {
+        let key = (start_ms, end_ms);
+        let mut state = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(at) = state.recent.iter().position(|(k, _)| *k == key) {
+                let hit = state.recent.remove(at).expect("position is in range");
+                let tracks = hit.1.clone();
+                state.recent.push_front(hit);
+                return Ok(tracks);
+            }
+            if !state.running.contains(&key) {
+                break;
+            }
+            state = match deadline {
+                None => self
+                    .window_read
+                    .wait(state)
+                    .unwrap_or_else(|e| e.into_inner()),
+                Some(deadline) => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Err(super::unavailable(format!(
+                            "the window at {start_ms} ms is still being read"
+                        )));
+                    }
+                    self.window_read
+                        .wait_timeout(state, left)
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0
+                }
+            };
+        }
+        state.running.insert(key);
+        drop(state);
+        let result = self.read_window(counters, file, tl, skeleton, start_ms, end_ms);
+        let mut state = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        state.running.remove(&key);
+        let out = result.map(|(tracks, found)| {
+            state.harvest.add(found);
+            let tracks = Arc::new(tracks);
+            state.recent.push_front((key, tracks.clone()));
+            state.recent.truncate(RECENT_WINDOWS);
+            tracks
+        });
+        drop(state);
+        self.window_read.notify_all();
+        out
+    }
+
+    /// Whether a read of the window `[start_ms, end_ms)` is running.
+    pub fn window_running(&self, start_ms: u64, end_ms: Option<u64>) -> bool {
+        let state = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        state.running.contains(&(start_ms, end_ms))
+    }
+
+    /// Add the text subtitle blocks whose start on the whole-file timeline of
+    /// `track` is in `[from, to)` to the harvest by reading only those blocks
+    /// through the Cues (and the heads of their clusters), once: a request for
+    /// a span another request is reading waits for that read (until
+    /// `deadline`, then 503). The harvest then answers exactly what a window
+    /// read over the span would. `Ok(false)` when the Cues do not locate
+    /// every text subtitle block of the file (remembered: the caller reads
+    /// windows).
+    #[allow(clippy::too_many_arguments)]
+    pub fn read_cued_span(
+        &self,
+        counters: &ReadCounters,
+        file: &dyn File,
+        tl: &LazyTimeline,
+        skeleton: &[media::Track],
+        track: &media::Track,
+        from: u64,
+        to: u64,
+        deadline: Instant,
+    ) -> Result<bool> {
+        let timescale = track.media_info.timescale;
+        let key = (
+            raw_subtitle_ms(tl, timescale, from),
+            raw_subtitle_ms(tl, timescale, to),
+        );
+        let mut state = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if state.cues_unusable {
+                return Ok(false);
+            }
+            if first_gap(&state.harvest.covered, tl, timescale, from, to).is_none() {
+                return Ok(true);
+            }
+            if !state.cue_reads.contains(&key) {
+                break;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(super::unavailable(format!(
+                    "the subtitle blocks at {from} ms are still being read"
+                )));
+            }
+            state = self
+                .window_read
+                .wait_timeout(state, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        state.cue_reads.insert(key);
+        drop(state);
+        let mut r = reader(counters, file);
+        let result = crate::mkv::Demuxer
+            .read_cued_subtitle_span(
+                self.base.as_ref(),
+                &mut r,
+                file.size().max(0) as u64,
+                key.0,
+                key.1,
+            )
+            .map_err(super::map_demuxer_error);
+        let mut state = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        state.cue_reads.remove(&key);
+        let out = match result {
+            Ok(Some(raw)) => {
+                let tracks = skeleton
+                    .iter()
+                    .zip(raw)
+                    .enumerate()
+                    .filter(|(_, (t, _))| text_subtitle(t))
+                    .map(|(i, (_, raw))| (i, raw))
+                    .collect();
+                state.harvest.add(WindowSubtitles {
+                    covered: key,
+                    tracks,
+                });
+                Ok(true)
+            }
+            Ok(None) => {
+                state.cues_unusable = true;
+                Ok(false)
+            }
+            Err(e) => Err(e),
+        };
+        drop(state);
+        self.window_read.notify_all();
+        out
+    }
+
+    /// The harvested blocks of the subtitle track at `pos` whose start on the
+    /// whole-file timeline is in `[from, to)`, in file order, on that
+    /// timeline. `Err` when a window could not keep the track's payloads.
+    pub fn harvested(
+        &self,
+        tl: &LazyTimeline,
+        track: &media::Track,
+        pos: usize,
+        from: u64,
+        to: u64,
+    ) -> Result<Vec<crate::subtitles::Block>> {
+        let state = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        if state.harvest.unreadable.contains(&pos) {
+            return Err(crate::error::Error::new(format!(
+                "subtitle track {}: a window's subtitle payloads are over the cap",
+                track.index + 1
+            )));
+        }
+        let Some(blocks) = state.harvest.tracks.get(&pos) else {
+            return Ok(Vec::new());
+        };
+        Ok(blocks
+            .values()
+            .filter_map(|b| {
+                let start = subtitle_time(tl, track.media_info.timescale, b.start_ms as u64);
+                (from..to)
+                    .contains(&start)
+                    .then(|| crate::subtitles::Block {
+                        start_ms: start as i64,
+                        duration_ms: b.duration_ms as i64,
+                        data: b.data.clone(),
+                    })
+            })
+            .collect())
+    }
+
+    /// The first time in `[from, to)` (whole-file timeline of `track`) no
+    /// window has parsed, or `None` when the windows read so far cover it.
+    pub fn harvest_gap(
+        &self,
+        tl: &LazyTimeline,
+        track: &media::Track,
+        from: u64,
+        to: u64,
+    ) -> Option<u64> {
+        let state = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        first_gap(
+            &state.harvest.covered,
+            tl,
+            track.media_info.timescale,
+            from,
+            to,
+        )
+    }
+
+    /// The end of the file in ms on the whole-file timeline of `track`.
+    pub fn subtitle_end(&self, tl: &LazyTimeline, track: &media::Track) -> u64 {
+        let end = media::rescale_time(self.cues.duration, self.cues.timescale, 1000);
+        subtitle_time(tl, track.media_info.timescale, end)
+    }
+
+    /// Read and normalise the frames of `[start_ms, end_ms)` (`None`: to the
+    /// end) for every track. Tracks keep the metadata of `skeleton`; the text
+    /// subtitle blocks of the clusters read come back apart.
+    fn read_window(
+        &self,
+        counters: &ReadCounters,
+        file: &dyn File,
+        tl: &LazyTimeline,
+        skeleton: &[media::Track],
+        start_ms: u64,
+        end_ms: Option<u64>,
+    ) -> Result<(Vec<media::Track>, WindowSubtitles)> {
         let scale = self.cues.timescale as u64;
         let to_ticks = |ms: u64| ms.wrapping_mul(scale) / 1000;
         let offsets: Vec<i64> = skeleton
@@ -332,7 +946,8 @@ impl MkvLazy {
                 )
                 .map_err(super::map_demuxer_error)
         };
-        let mut window = read(at.map_or(0, |i| times[i]))?;
+        let mut read_from = at.map_or(0, |i| times[i]);
+        let mut window = read(read_from)?;
         // A track other than the first whose window starts a frame or more
         // (and under a second) after the raw time the segment needs from it
         // lost frames stored before the start cue's cluster (a laced audio
@@ -353,14 +968,35 @@ impl MkvLazy {
                 })
         };
         if let Some(i) = at.filter(|&i| i > 0 && late(&window)) {
-            window = read(times[i - 1])?;
+            read_from = times[i - 1];
+            window = read(read_from)?;
         }
+        // The planner reads every cluster up to the first cue at or after
+        // `end`: those clusters are parsed whole, so the harvest is complete
+        // for the raw range from the start cue to that cue.
+        let read_to = times
+            .iter()
+            .copied()
+            .find(|&t| t >= end)
+            .unwrap_or(self.cues.duration)
+            .min(self.cues.duration);
+        let to_ms = |t: u64| media::rescale_time(t, self.cues.timescale, 1000);
+        let mut found = WindowSubtitles {
+            covered: (to_ms(read_from), to_ms(read_to)),
+            tracks: Vec::new(),
+        };
         let mut out = Vec::with_capacity(skeleton.len());
         for (i, (base, raw)) in skeleton.iter().zip(window.tracks).enumerate() {
             let mut track = base.clone();
             track.frames.clear();
             track.timeline_late = tl.late.get(i).copied().unwrap_or(0);
             track.start_shift = tl.start_shift.get(i).copied().unwrap_or(0);
+            if text_subtitle(base) {
+                found.tracks.push((i, raw));
+                track.total_frames_duration = 0;
+                out.push(track);
+                continue;
+            }
             if !av(base) || raw.frames.is_empty() {
                 track.total_frames_duration = 0;
                 out.push(track);
@@ -388,7 +1024,7 @@ impl MkvLazy {
             track.total_frames_size = track.frames.iter().map(|f| f.size as u64).sum();
             out.push(track);
         }
-        Ok(out)
+        Ok((out, found))
     }
 }
 
@@ -405,5 +1041,84 @@ pub fn asset_presentation_origin_millis(asset: &super::Asset) -> u64 {
             .map_or(0, |&t| media::rescale_time(t, lazy.cues.timescale, 1000)),
         Some(_) => 0,
         None => super::presentation_origin_millis(&asset.tracks),
+    }
+}
+
+#[cfg(test)]
+mod harvest_tests {
+    use super::*;
+
+    fn track(blocks: &[(u64, u32)], payloads: Option<usize>, truncated: bool) -> media::Track {
+        media::Track {
+            subtitle_blocks: blocks
+                .iter()
+                .map(|&(offset, start_ms)| media::SubtitleBlock {
+                    offset,
+                    size: 1,
+                    start_ms,
+                    duration_ms: 100,
+                })
+                .collect(),
+            subtitle_payloads: payloads.map(|n| vec![b"x".to_vec(); n]),
+            subtitle_truncated: truncated,
+            ..Default::default()
+        }
+    }
+
+    /// A window read from the start of the file covers the subtitle
+    /// timeline from 0, also when the late-start move maps raw 0 past 0 (the
+    /// first segment of such a file used to report a gap at 0 ms); a hole
+    /// between two windows is still a gap.
+    #[test]
+    fn gap_from_the_start_of_the_file() {
+        let tl = LazyTimeline {
+            subtitle_late_ms: 42,
+            ..Default::default()
+        };
+        assert_eq!(first_gap(&[(0, 4000)], &tl, 1000, 0, 4000), None);
+        assert_eq!(first_gap(&[(0, 4000)], &tl, 1000, 0, 5000), Some(4042));
+        assert_eq!(first_gap(&[(100, 4000)], &tl, 1000, 0, 4000), Some(0));
+        assert_eq!(
+            first_gap(&[(0, 2000), (3000, 6000)], &tl, 1000, 0, 6000),
+            Some(2042)
+        );
+        let shifted = LazyTimeline {
+            subtitle_late_ms: 42,
+            subtitle_shift_ms: 42,
+            ..Default::default()
+        };
+        assert_eq!(first_gap(&[(0, 4000)], &shifted, 1000, 0, 4000), None);
+    }
+
+    /// Windows add their blocks once each (by file offset) and merge what
+    /// they cover; a track a window could not keep the payloads of is
+    /// unreadable from then on.
+    #[test]
+    fn windows_merge_into_the_harvest() {
+        let mut h = Harvest::default();
+        h.add(WindowSubtitles {
+            covered: (0, 4000),
+            tracks: vec![(2, track(&[(10, 500), (20, 3000)], Some(2), false))],
+        });
+        h.add(WindowSubtitles {
+            covered: (3000, 8000),
+            tracks: vec![
+                (2, track(&[(20, 3000), (30, 6000)], Some(2), false)),
+                (3, track(&[(40, 6500)], None, false)),
+                (4, track(&[(50, 7000)], Some(1), true)),
+                (5, track(&[], None, false)),
+            ],
+        });
+        h.add(WindowSubtitles {
+            covered: (12000, 16000),
+            tracks: Vec::new(),
+        });
+        assert_eq!(h.covered, vec![(0, 8000), (12000, 16000)]);
+        let offsets: Vec<_> = h.tracks[&2].keys().copied().collect();
+        assert_eq!(offsets, vec![10, 20, 30]);
+        assert!(h.tracks[&5].is_empty());
+        let mut unreadable: Vec<_> = h.unreadable.iter().copied().collect();
+        unreadable.sort_unstable();
+        assert_eq!(unreadable, vec![3, 4]);
     }
 }

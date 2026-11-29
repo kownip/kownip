@@ -8,6 +8,11 @@ use crate::{ebml, error::Error};
 
 pub trait WindowReader {
     fn read_window(&mut self, dst: &mut [u8], offset: u64) -> Result<usize, Error>;
+    /// A small read on its own (a cluster head, a block peek): the source
+    /// should not read ahead past it. Defaults to `read_window`.
+    fn read_small(&mut self, dst: &mut [u8], offset: u64) -> Result<usize, Error> {
+        self.read_window(dst, offset)
+    }
 }
 const READ_WINDOW_CHUNK: u64 = 8 << 20;
 struct WindowStream<'a> {
@@ -108,7 +113,7 @@ pub(super) fn parse_frame_window_stream(
 
 /// The streamed window parse with the cue-window options of [`FrameParser`]
 /// (`pinned_min`, `raw`). Returns the per-track minimum presentation delays
-/// the window used.
+/// the window used and `shift_tracks`' late start in microseconds.
 pub(super) fn parse_frame_window_stream_with(
     md: &mut BaseMetadata,
     reader: &mut dyn WindowReader,
@@ -117,7 +122,7 @@ pub(super) fn parse_frame_window_stream_with(
     chunk: u64,
     pinned_min: Option<Vec<i64>>,
     raw: bool,
-) -> Result<Vec<i64>, Error> {
+) -> Result<(Vec<i64>, u64), Error> {
     if size == 0 {
         return Err(bad("mkv_read_frames: empty frame data"));
     }
@@ -142,8 +147,8 @@ pub(super) fn parse_frame_window_stream_with(
     }
     parser.finish_tracks(&md.default_durs);
     let mins = parser.min_pts_delays();
-    parser.apply_to(md);
-    Ok(mins)
+    let late_us = parser.apply_to(md);
+    Ok((mins, late_us))
 }
 fn parse_cluster_stream(
     parser: &mut FrameParser,
@@ -184,6 +189,99 @@ fn parse_cluster_stream(
                 let bytes = stream.fill(payload, size)?;
                 parser.buf_base = payload;
                 parser.parse_block_group(&mut ebml::Cursor::over(bytes), bytes.len(), *tc)?;
+            }
+            _ => {}
+        }
+        pos = payload + size;
+    }
+    Ok(())
+}
+
+/// The subtitle blocks of the clusters in `[offset, offset + size)`, fed to
+/// `parser` as [`parse_cluster_stream`] feeds them. Every element head is
+/// read; only a subtitle block's payload is, so `chunk` (the read size) can be
+/// small and the payload of a large frame is skipped.
+pub(super) fn walk_subtitle_blocks(
+    parser: &mut FrameParser,
+    reader: &mut dyn WindowReader,
+    offset: u64,
+    size: u64,
+    chunk: u64,
+) -> Result<(), Error> {
+    let mut stream = WindowStream::new(reader, offset, size, chunk);
+    let mut pos = stream.start;
+    while pos < stream.end {
+        let (id, n) = stream.read_id(pos, stream.end)?;
+        let (size, payload) = stream.read_size(pos + n as u64, stream.end, id == ID_CLUSTER)?;
+        if id == ID_CLUSTER {
+            walk_cluster(parser, &mut stream, payload, payload + size)?;
+        }
+        pos = payload + size;
+    }
+    Ok(())
+}
+fn walk_cluster(
+    parser: &mut FrameParser,
+    stream: &mut WindowStream<'_>,
+    mut pos: u64,
+    end: u64,
+) -> Result<(), Error> {
+    let mut tc = 0;
+    let subs: std::collections::HashSet<u64> = parser.subs.keys().copied().collect();
+    let subtitle = |stream: &mut WindowStream<'_>, at: u64, size: u64| -> Result<bool, Error> {
+        let head = stream.fill(at, size.min(8))?;
+        let (track, _) = ebml::Cursor::over(head)
+            .read_num(8, true)
+            .map_err(|e| Error::wrap(format!("mkv_parse_frame: track number: {e}"), &e))?;
+        Ok(subs.contains(&track))
+    };
+    while pos < end {
+        let (id, n) = stream.read_id(pos, end)?;
+        let (size, payload) = stream.read_size(
+            pos + n as u64,
+            end,
+            id == ID_SIMPLE_BLOCK || id == ID_BLOCK_GROUP,
+        )?;
+        match id {
+            ID_CLUSTER_TIMECODE => {
+                if size > 8 {
+                    return Err(Error::wrap(
+                        format!(
+                            "ebml: bad data: ebml_parse_element: invalid size for element: {}",
+                            *ebml::ERR_BAD_DATA
+                        ),
+                        &ebml::ERR_BAD_DATA,
+                    ));
+                }
+                tc = stream
+                    .fill(payload, size)?
+                    .iter()
+                    .fold(0, |v, b| v << 8 | *b as u64);
+            }
+            ID_SIMPLE_BLOCK if subtitle(stream, payload, size)? => {
+                let bytes = stream.fill(payload, size)?;
+                parser.buf_base = payload;
+                parser.parse_block(bytes, 0, tc, -1, 0)?;
+            }
+            ID_BLOCK_GROUP => {
+                let group_end = payload + size;
+                let mut child = payload;
+                let mut wanted = false;
+                while child < group_end {
+                    let (cid, cn) = stream.read_id(child, group_end)?;
+                    let (csize, cpayload) =
+                        stream.read_size(child + cn as u64, group_end, cid == ID_BLOCK)?;
+                    if cid == ID_BLOCK {
+                        wanted = subtitle(stream, cpayload, csize)?;
+                        break;
+                    }
+                    child = cpayload + csize;
+                }
+                if wanted {
+                    let bytes = stream.fill(payload, size)?;
+                    parser.buf_base = payload;
+                    parser.parse_block_group(&mut ebml::Cursor::over(bytes), bytes.len(), tc)?;
+                }
             }
             _ => {}
         }

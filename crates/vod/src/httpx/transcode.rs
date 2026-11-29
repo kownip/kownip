@@ -300,7 +300,8 @@ impl Engine {
         let mut rest = route.clone();
         rest.tokens.as_mut().unwrap().tracks.masks[MediaType::Audio.0 as usize] =
             Default::default();
-        let tracks = super::serve_tracks(&rest, asset.format, &asset.tracks, &asset.subtitle_docs)?;
+        let tracks =
+            super::serve_tracks(&rest, asset.format, &asset.tracks, &asset.subtitle_offer())?;
         if !tracks
             .iter()
             .any(|t| t.media_info.media_type == MediaType::Video)
@@ -455,7 +456,7 @@ impl Engine {
             // A subtitle rendition of a transcoded stream: the cues are the
             // remux's, the grid is the encoder's (plan D4).
             let tracks =
-                super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_docs)?;
+                super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_offer())?;
             if tracks.is_empty()
                 || !tracks
                     .iter()
@@ -740,7 +741,7 @@ fn text_subtitle(asset: &super::Asset, i: usize) -> bool {
     if asset.subtitle.is_some() {
         return asset.tracks[i].media_info.codec_id == media::CodecId::WebVTT;
     }
-    asset.subtitle_docs.contains_key(&i)
+    super::SubtitleOffer::offers(&asset.subtitle_offer(), i)
 }
 
 fn embedded_subtitle_asset(asset: &super::Asset) -> bool {

@@ -200,6 +200,8 @@ pub struct CueWindow {
     /// The byte range read.
     pub offset: u64,
     pub size: u64,
+    /// `shift_tracks`' late start in microseconds (0 for a raw window).
+    pub late_us: u64,
 }
 
 impl Demuxer {
@@ -283,13 +285,14 @@ impl Demuxer {
                 min_pts_delays: Vec::new(),
                 offset: req.offset,
                 size: 0,
+                late_us: 0,
             });
         }
         let size = req.size.min(file_size - req.offset);
         md.start_time = req.start_time;
         md.end_time = req.end_time;
         md.read_offset = req.offset;
-        let mins = window_stream::parse_frame_window_stream_with(
+        let (mins, late_us) = window_stream::parse_frame_window_stream_with(
             &mut md, r, req.offset, size, 0, pinned_min, raw,
         )?;
         Ok(CueWindow {
@@ -297,6 +300,7 @@ impl Demuxer {
             min_pts_delays: mins,
             offset: req.offset,
             size,
+            late_us,
         })
     }
 }

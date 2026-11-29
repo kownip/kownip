@@ -29,7 +29,35 @@ pub(super) fn normalized(data: &[u8]) -> Vec<u8> {
     }
     out
 }
+/// A whole ASS/SSA document: [`ass_header`] then [`ass_events`].
 pub fn build_ass_file(codec_private: &[u8], blocks: &[Block]) -> Vec<u8> {
+    let mut out = ass_header(codec_private);
+    out.extend_from_slice(&ass_events(blocks));
+    out
+}
+
+/// The document head of an ASS/SSA track: its CodecPrivate (script info,
+/// styles, the `[Events]` format line) without trailing line breaks, plus one
+/// `\n`; [`DEFAULT_ASS_HEADER`] when CodecPrivate is blank.
+pub fn ass_header(codec_private: &[u8]) -> Vec<u8> {
+    let blank = std::str::from_utf8(codec_private).is_ok_and(|s| s.trim().is_empty());
+    if blank {
+        return DEFAULT_ASS_HEADER.as_bytes().to_vec();
+    }
+    let end = codec_private
+        .iter()
+        .rposition(|&b| b != b'\r' && b != b'\n')
+        .map_or(0, |i| i + 1);
+    let mut h = codec_private[..end].to_vec();
+    h.push(b'\n');
+    h
+}
+
+/// The `Dialogue:` rows of `blocks` (Matroska ASS/SSA block payloads), one
+/// per line, in ReadOrder. A block without a duration ends at the next later
+/// start among `blocks`, else 5 s after its start: for a part of a track
+/// (a segment) that next start is looked up in that part only.
+pub fn ass_events(blocks: &[Block]) -> Vec<u8> {
     let mut starts: Vec<_> = blocks.iter().map(|b| b.start_ms).collect();
     starts.sort_unstable();
     let mut rows: Vec<(i64, Vec<u8>)> = Vec::new();
@@ -76,18 +104,7 @@ pub fn build_ass_file(codec_private: &[u8], blocks: &[Block]) -> Vec<u8> {
         }
     }
     rows.sort_by_key(|r| r.0);
-    let blank = std::str::from_utf8(codec_private).is_ok_and(|s| s.trim().is_empty());
-    let mut out = if blank {
-        DEFAULT_ASS_HEADER.as_bytes().to_vec()
-    } else {
-        let end = codec_private
-            .iter()
-            .rposition(|&b| b != b'\r' && b != b'\n')
-            .map_or(0, |i| i + 1);
-        let mut h = codec_private[..end].to_vec();
-        h.push(b'\n');
-        h
-    };
+    let mut out = Vec::new();
     for (_, row) in rows {
         out.extend_from_slice(&row);
         out.push(b'\n');
