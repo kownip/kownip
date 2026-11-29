@@ -206,6 +206,32 @@ test('phone: a film\u2019s More menu has one automatic search (Search Movie), th
   expect(labels).not.toContain('Automatic Search')
 })
 
+test('phone: the episode sheet\u2019s round Automatic shows Searching… until moss answers, then the toast says the result', async () => {
+  phoneWidth()
+  let answer!: (r: Response) => void
+  const moss = server(true)
+  const base = vi.mocked(fetch).getMockImplementation()!
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (String(url).startsWith('/api/v1/admin/episodes/e2/search')) {
+      moss.calls.push({ method: 'POST', path: '/api/v1/admin/episodes/e2/search', body: undefined })
+      return new Promise<Response>((resolve) => { answer = resolve })
+    }
+    return base(url as string, init)
+  })
+  mount(series)
+  fireEvent.click(await screen.findByRole('button', { name: /Second/ }))
+  const sheet = await screen.findByRole('dialog', { name: 'S1 · E2' })
+  fireEvent.click(within(sheet).getByRole('button', { name: 'Automatic Search' }))
+  const busy = await within(sheet).findByRole('button', { name: 'Searching' })
+  expect(busy).toBeDisabled()
+  expect(toastText()).toBe('Searching for S1 E2…')
+  fireEvent.click(busy)
+  expect(moss.posts()).toHaveLength(1)
+  answer(json([200, { outcome: 'no_results', reasons: [], releases_found: 0, indexers_asked: 2 }]))
+  await waitFor(() => expect(toastText()).toBe('No releases found'))
+  expect(within(sheet).getByRole('button', { name: 'Automatic Search' })).toBeEnabled()
+})
+
 test('a viewer sees no search anywhere: no nine-dot row, no episode searches, no film searches', async () => {
   server(false)
   mount(series)

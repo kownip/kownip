@@ -5,7 +5,7 @@ import { Tabs, tabPanelId, usePhoneLayout } from '@kow/shared'
 import { DOWNLOAD_PATH, DOWNLOAD_VIEWS } from '../components/navItems'
 import { SectionNav } from '../components/SectionNav'
 import { Navigate, useNavigate } from '../router'
-import { BlocklistPanel, ClientsPanel, HistoryPanel, IndexersPanel, QueuePanel } from './AcquisitionDownloads'
+import { BlocklistPanel, ClientsPanel, GrabsPanel, HistoryPanel, IndexersPanel, QueuePanel } from './AcquisitionDownloads'
 import './pages.css'
 import './Acquisition.css'
 import { PageLead } from '../components/PageLead'
@@ -14,12 +14,16 @@ type View = 'queue' | 'history' | 'blocklist' | 'indexers' | 'clients'
 
 const PANELS = { history: HistoryPanel, blocklist: BlocklistPanel, indexers: IndexersPanel, clients: ClientsPanel }
 
-/** The Download page (the queue, no tabs) and its other pages, one route each under one tab strip. Its pages are in
+/** The Download page (the queue, no tabs, or some downloads a link names) and its other pages, one route each under one tab strip. Its pages are in
     the side rail, and in the selector under the title on a phone. */
 export function Download({ view = 'queue' }: { view?: View }) {
   const phone = usePhoneLayout()
   // An old link names the page in the query (`/download?tab=history`).
-  const old = useSearchParams()[0].get('tab')
+  const params = useSearchParams()[0]
+  const old = params.get('tab')
+  // A link to some downloads: one request's (`?request=`), or one grab, among its request's (`?grab=`).
+  const request = params.get('request') || undefined
+  const grab = params.get('grab') || undefined
   const navigate = useNavigate()
   if (view === 'queue' && (old === 'history' || old === 'blocklist')) return <Navigate to={`${DOWNLOAD_PATH}/${old}`} replace />
   const Panel = view === 'queue' ? null : PANELS[view]
@@ -29,7 +33,9 @@ export function Download({ view = 'queue' }: { view?: View }) {
       <PageLead id={`download.${view}`} />
       <SectionNav page={DOWNLOAD_PATH} />
       {Panel === null ? (
-        <section className="acq-view" aria-label="Queue"><QueuePanel /></section>
+        <section className="acq-view" aria-label={request || grab ? 'Downloads' : 'Queue'}>
+          {request || grab ? <GrabsPanel key={`${request ?? ''}:${grab ?? ''}`} request={request} grab={grab} /> : <QueuePanel />}
+        </section>
       ) : (
         <>
           {!phone && (

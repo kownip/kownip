@@ -25,9 +25,9 @@ export function ActionRow({ label, children }: { label: string; children: ReactN
 }
 
 /** A round action with its label under it. `name` is the full accessible name when the label is short. */
-export function LabelledAction({ label, name, icon, pressed, onClick }: { label: string; name?: string; icon: ReactNode; pressed?: boolean; onClick: () => void }) {
+export function LabelledAction({ label, name, icon, pressed, busy, onClick }: { label: string; name?: string; icon: ReactNode; pressed?: boolean; /** Its work is running: dimmed, and it cannot be pressed again. */ busy?: boolean; onClick: () => void }) {
   return (
-    <button type="button" className="la-act" aria-label={name ?? label} aria-pressed={pressed} onClick={onClick}>
+    <button type="button" className="la-act" aria-label={name ?? label} aria-pressed={pressed} aria-busy={busy || undefined} disabled={busy} onClick={onClick}>
       <span className="la-disc" data-material="control">{icon}</span>
       <span className="la-label" aria-hidden="true">{label}</span>
     </button>

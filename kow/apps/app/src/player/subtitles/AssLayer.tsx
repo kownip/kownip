@@ -7,51 +7,96 @@ import modernWasmUrl from 'jassub/dist/wasm/jassub-worker-modern.wasm?url'
 import wasmWorkerUrl from 'jassub/dist/wasm/jassub-worker.js?url'
 import modernWasmWorkerUrl from 'jassub/dist/wasm/jassub-worker-modern.js?url'
 import defaultFontUrl from 'jassub/dist/default.woff2?url'
-import { attachmentFonts, folderOf } from './fonts'
+import { folderOf, streamAttachmentFonts } from './fonts'
+import { dialogueLines } from './ass'
+import { startFeed, type SubtitleSegments } from './feed'
 
 interface AssLayerProps {
   video: RefObject<HTMLVideoElement | null>
-  /** The `.ass` document, absolute. */
-  url: string
-  /** The file could not be drawn (no WebAssembly, or the document would not load). */
+  /** The ASS track's segments, absolute. */
+  segments: SubtitleSegments
+  /** libass could not draw the file (no WebAssembly): the viewer's style can stand in. */
   onFail: () => void
+  /** The subtitles did not load, or they hold no cue (see the feed's empty rule): there is nothing to draw in any style. */
+  onMissing: () => void
 }
 
-/** The file's own look: libass draws the document over the picture, with the fonts the file carries. The canvas is put next
-    to the video by JASSUB and follows its box, so it sits under the controls that come after it. */
-export default function AssLayer({ video, url, onFail }: AssLayerProps) {
+/** The file's own look: libass draws the script over the picture, with the fonts the file carries. libass starts from the
+    script header alone and the default font, each segment's new `Dialogue:` lines are added as they arrive, and so is each of
+    the file's fonts (a font is redrawn in as it comes, so none of them holds the first line). The canvas is put next to the
+    video by JASSUB and follows its box, so it sits under the controls that come after it. */
+export default function AssLayer({ video, segments, onFail, onMissing }: AssLayerProps) {
   useEffect(() => {
     const el = video.current
     if (!el) return
+    const headerUrl = segments.header_url
+    if (headerUrl === undefined) { onMissing(); return }
     const abort = new AbortController()
     let jassub: JASSUB | undefined
     let gone = false
-    void (async () => {
-      const fonts = await attachmentFonts(folderOf(url), abort.signal)
-      if (gone) return
-      try {
-        jassub = new JASSUB({
-          video: el,
-          subUrl: new URL(url, document.baseURI).href, // the worker resolves a relative one against itself
-          fonts,
-          availableFonts: { 'liberation sans': defaultFontUrl },
-          workerUrl,
-          wasmUrl,
-          modernWasmUrl,
-          wasmWorkerUrl,
-          modernWasmWorkerUrl,
-          queryFonts: 'local',
-        })
-        await jassub.ready
-      } catch {
-        if (!gone) onFail()
-      }
-    })()
+    // libass, once it is ready: the header comes first, then each segment's lines in turn. `undefined` when it could not start.
+    let drawing: Promise<JASSUB | undefined> = Promise.resolve(undefined)
+    // libass once it has started (or could not): the fonts wait for this, not for the lines.
+    let started: (j: JASSUB | undefined) => void = () => {}
+    const ready = new Promise<JASSUB | undefined>((resolve) => { started = resolve })
+    const broken = () => { if (!gone) onFail(); return undefined }
+    void streamAttachmentFonts(folderOf(headerUrl), abort.signal, (font) => {
+      void ready.then(async (j) => {
+        if (!j || gone) return
+        await j.renderer.addFonts([font])
+        // libass picks the font up from the next frame; a paused picture is drawn again now.
+        if (!gone) await j.resize()
+      }).catch(() => {})
+    })
+    // libass adds every line it is given (ass_process_data does not skip a line it has), so a line that comes again in a
+    // lookback segment is dropped here. The whole line is the key: it holds the start, the end and the text.
+    const seen = new Set<string>()
+    startFeed({
+      video: el,
+      segments,
+      signal: abort.signal,
+      onFail: onMissing,
+      onHeader: (header) => {
+        drawing = (async () => {
+          try {
+            jassub = new JASSUB({
+              video: el,
+              subContent: header,
+              availableFonts: { 'liberation sans': defaultFontUrl },
+              workerUrl,
+              wasmUrl,
+              modernWasmUrl,
+              wasmWorkerUrl,
+              modernWasmWorkerUrl,
+              queryFonts: 'local',
+            })
+            await jassub.ready
+            return jassub
+          } catch {
+            return broken()
+          }
+        })()
+        void drawing.then(started)
+      },
+      onSegment: (text) => {
+        const lines = dialogueLines(text)
+        const fresh = lines.filter((line) => !seen.has(line) && !!seen.add(line))
+        if (fresh.length) {
+          drawing = drawing.then(async (j) => {
+            if (!j || gone) return j
+            await j.renderer.processData(fresh.join('\n'))
+            return j
+          }).catch(broken)
+        }
+        return lines.length
+      },
+    })
     return () => {
       gone = true
+      started(undefined)
       abort.abort()
       void jassub?.destroy().catch(() => {})
     }
-  }, [video, url]) // eslint-disable-line react-hooks/exhaustive-deps -- onFail only sets state
+  }, [video, segments]) // eslint-disable-line react-hooks/exhaustive-deps -- onFail and onMissing only set state
   return null
 }

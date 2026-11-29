@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import './Toast.css'
 
 export interface ToastAction {
@@ -14,8 +15,20 @@ export interface ToastProps {
   onHold?: (held: boolean) => void
 }
 
+/** The open modal dialog drawn last (a sheet over the page, a dialog over the sheet), or null. The page under a modal
+    dialog is covered and inert, so a toast shown while one is open goes inside it. */
+function topModal(): HTMLDialogElement | null {
+  if (typeof document === 'undefined') return null
+  const open = [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')].filter((d) => {
+    try { return d.matches(':modal') } catch { return true }
+  })
+  return open[open.length - 1] ?? null
+}
+
 export function Toast({ message, action, onHold }: ToastProps) {
-  return (
+  // Chosen when the message is shown: a dialog that opens later covers the toast until the next one.
+  const host = message === null ? null : topModal()
+  const toast = (
     <div
       className="toast"
       role="status"
@@ -37,4 +50,5 @@ export function Toast({ message, action, onHold }: ToastProps) {
       )}
     </div>
   )
+  return host ? createPortal(toast, host) : toast
 }

@@ -1,12 +1,13 @@
 // The Edit dialog of a title, as Sonarr's and Radarr's: monitored, quality profile, tags, the series options (series
-// type, monitor new seasons) or the film's minimum availability, and the folder. Save sends only the changed fields.
+// type, monitor new seasons, episode numbering) or the film's minimum availability, and the folder. Save sends only the changed fields.
 // A new folder moves the files, so Save asks first.
 import { useId, useState, type ReactNode } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { ConfirmDialog, Select, Switch, TextInput, useToast } from '@kow/shared'
 import { TitleDialog } from './TitleDialog'
 import { TagField } from './TagField'
 import { monitoringKey } from './Monitoring'
+import { refreshAcquisition } from './acquisition'
 import {
   TAGS_KEY, loadProfiles, loadSettings, normalizeTag, refusalText, refusedField, saveSettings, settingsKey, tagProblem,
   type MovieSettings, type MovieSettingsPatch, type SeriesSettings, type SeriesSettingsPatch, type TitleRef,
@@ -20,6 +21,7 @@ type Draft = {
   path: string | null
   series_type?: SeriesSettings['series_type']
   monitor_new_seasons?: SeriesSettings['monitor_new_seasons']
+  episode_order?: SeriesSettings['episode_order']
   minimum_availability?: MovieSettings['minimum_availability']
 }
 
@@ -29,13 +31,16 @@ export const SERIES_TYPES: Array<{ value: SeriesSettings['series_type']; label: 
 export const NEW_SEASONS: Array<{ value: SeriesSettings['monitor_new_seasons']; label: string }> = [
   { value: 'all', label: 'All Seasons' }, { value: 'none', label: 'None' },
 ]
+export const EPISODE_ORDERS: Array<{ value: SeriesSettings['episode_order']; label: string }> = [
+  { value: 'seasons', label: 'Seasons and episodes' }, { value: 'absolute', label: 'Absolute' },
+]
 export const AVAILABILITY: Array<{ value: MovieSettings['minimum_availability']; label: string }> = [
   { value: 'announced', label: 'Announced' }, { value: 'in_cinemas', label: 'In Cinemas' }, { value: 'released', label: 'Released' },
 ]
 
 const draftOf = (s: Settings): Draft => ({
   monitored: s.monitored, profile_id: s.profile_id, tags: s.tags, path: s.path,
-  ...('series_type' in s ? { series_type: s.series_type, monitor_new_seasons: s.monitor_new_seasons } : { minimum_availability: s.minimum_availability }),
+  ...('series_type' in s ? { series_type: s.series_type, monitor_new_seasons: s.monitor_new_seasons, episode_order: s.episode_order } : { minimum_availability: s.minimum_availability }),
 })
 
 /** The body to send: the fields of `draft` that differ from `base`. A path is compared without its outer slashes. */
@@ -46,6 +51,7 @@ export function settingsPatch(base: Draft, draft: Draft): SeriesSettingsPatch & 
   if (draft.tags.join() !== base.tags.join()) patch.tags = draft.tags
   if (draft.series_type && draft.series_type !== base.series_type) patch.series_type = draft.series_type
   if (draft.monitor_new_seasons && draft.monitor_new_seasons !== base.monitor_new_seasons) patch.monitor_new_seasons = draft.monitor_new_seasons
+  if (draft.episode_order && draft.episode_order !== base.episode_order) patch.episode_order = draft.episode_order
   if (draft.minimum_availability && draft.minimum_availability !== base.minimum_availability) patch.minimum_availability = draft.minimum_availability
   if (draft.path !== null && trimSlashes(draft.path) !== trimSlashes(base.path ?? '')) patch.path = trimSlashes(draft.path)
   return patch
@@ -66,6 +72,14 @@ export function Row({ label, hint, error, children }: { label: string; hint?: st
 
 const choose = <T extends string>(options: Array<{ value: T; label: string }>, value: T | undefined, set: (v: T) => void) =>
   options.map((o) => ({ label: o.label, checked: o.value === value, onSelect: () => set(o.value) }))
+
+/** Loads the seasons, episodes, progress, monitoring and requests of series `id` again. */
+function reloadSeasons(client: QueryClient, id: string) {
+  for (const key of [['title', id], ['series-episodes', id], ['series-progress', id], ['continue-watching', id], monitoringKey(id)]) {
+    void client.invalidateQueries({ queryKey: key })
+  }
+  void refreshAcquisition(client)
+}
 
 export function EditTitleDialog({ title, onClose }: { title: TitleRef; onClose: () => void }) {
   const client = useQueryClient()
@@ -98,6 +112,8 @@ export function EditTitleDialog({ title, onClose }: { title: TitleRef; onClose: 
       void client.invalidateQueries({ queryKey: settingsKey(title) })
       if (patch.tags) void client.invalidateQueries({ queryKey: TAGS_KEY })
       if (patch.monitored !== undefined && title.kind === 'series') void client.invalidateQueries({ queryKey: monitoringKey(title.id) })
+      // moss moves the episodes to the new seasons before it answers, so the title page loads them again.
+      if (patch.episode_order) reloadSeasons(client, title.id)
       if (res && 'promoted' in res) toast('Moving the files. The job runs in the background.')
       onClose()
     } catch (err) {
@@ -143,6 +159,9 @@ export function EditTitleDialog({ title, onClose }: { title: TitleRef; onClose: 
           </Row>
           <Row label="Monitor new seasons" hint="Whether a season that is added later is monitored.">
             <Select field name="Monitor new seasons" value={NEW_SEASONS.find((o) => o.value === draft.monitor_new_seasons)?.label ?? ''} items={choose(NEW_SEASONS, draft.monitor_new_seasons, (monitor_new_seasons) => set({ monitor_new_seasons }))} />
+          </Row>
+          <Row label="Episode numbering" hint="Absolute puts all episodes in season 1, numbered 1, 2, 3 and on. Files keep their names.">
+            <Select field name="Episode numbering" value={EPISODE_ORDERS.find((o) => o.value === draft.episode_order)?.label ?? ''} items={choose(EPISODE_ORDERS, draft.episode_order, (episode_order) => set({ episode_order }))} />
           </Row>
         </> : (
           <Row label="Minimum availability" hint="When search starts to look for the movie.">

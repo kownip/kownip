@@ -1,7 +1,7 @@
 // The title editing dialogs Manage files, History, Edit and Delete: what each one sends, how it shows moss's refusals,
 // and that each is a centred modal on a wide screen and a bottom drawer at phone width.
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
@@ -26,7 +26,7 @@ const file = (id: string, rel_path: string, episode?: [number, number]) => ({
 const health = (state: string, extra: Record<string, unknown> = {}) =>
   ({ state, last_check_at: new Date(Date.now() - 2 * 3_600_000).toISOString(), next_check_at: '2026-12-01T00:00:00Z', missing_count: 0, ...extra })
 const streamed = (h: unknown) => ({ ...file('f9', 'Night Train (2020)/Night Train.mkv'), health: h })
-const SERIES_SETTINGS = { id: 's1', library_id: 'l1', monitored: true, profile_id: null, tags: ['anime'], path: 'Ashfall', series_type: 'standard', monitor_new_seasons: 'all' }
+const SERIES_SETTINGS = { id: 's1', library_id: 'l1', monitored: true, profile_id: null, tags: ['anime'], path: 'Ashfall', series_type: 'standard', monitor_new_seasons: 'all', episode_order: 'seasons' }
 const MOVIE_SETTINGS = { id: 'm1', library_id: 'l2', monitored: true, profile_id: 'p1', tags: [], path: null, minimum_availability: 'released' }
 
 type Call = { method: string; path: string; query: string; body?: unknown }
@@ -299,6 +299,46 @@ test('edit: a series sends the changed profile, type, new-season rule and tags',
   await waitFor(() => expect(onClose).toHaveBeenCalled())
 })
 
+test('edit: episode numbering shows the saved order, sends a change and reloads the seasons', async () => {
+  const moss = server({ 'GET /api/v1/admin/series/s1/settings': [200, { ...SERIES_SETTINGS, episode_order: 'absolute' }] })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const reload = vi.spyOn(client, 'invalidateQueries')
+  const onClose = vi.fn()
+  render(
+    <QueryClientProvider client={client}>
+      <AuthProvider><MemoryRouter><ToastProvider><EditTitleDialog title={SERIES} onClose={onClose} /></ToastProvider></MemoryRouter></AuthProvider>
+    </QueryClientProvider>,
+  )
+  fireEvent.click(await screen.findByRole('button', { name: 'Episode numbering: Absolute' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Seasons and episodes' }))
+  expect(screen.getByRole('button', { name: 'Episode numbering: Seasons and episodes' })).toBeInTheDocument()
+  fireEvent.click(footButton('Save'))
+  await waitFor(() => expect(moss.writes()).toEqual([{
+    method: 'PATCH', path: '/api/v1/admin/series/s1/settings', query: '', body: { episode_order: 'seasons' },
+  }]))
+  await waitFor(() => expect(onClose).toHaveBeenCalled())
+  const keys = reload.mock.calls.map(([filters]) => JSON.stringify(filters?.queryKey))
+  for (const key of [['title', 's1'], ['series-episodes', 's1'], ['series-progress', 's1']]) expect(keys).toContain(JSON.stringify(key))
+})
+
+test('edit: other changes do not reload the seasons', async () => {
+  server()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const reload = vi.spyOn(client, 'invalidateQueries')
+  const onClose = vi.fn()
+  render(
+    <QueryClientProvider client={client}>
+      <AuthProvider><MemoryRouter><ToastProvider><EditTitleDialog title={SERIES} onClose={onClose} /></ToastProvider></MemoryRouter></AuthProvider>
+    </QueryClientProvider>,
+  )
+  expect(await screen.findByRole('button', { name: 'Episode numbering: Seasons and episodes' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Series type: Standard' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Anime' }))
+  fireEvent.click(footButton('Save'))
+  await waitFor(() => expect(onClose).toHaveBeenCalled())
+  expect(reload.mock.calls.map(([filters]) => JSON.stringify(filters?.queryKey))).not.toContain(JSON.stringify(['series-episodes', 's1']))
+})
+
 test('edit: a bad tag is refused before anything is sent', async () => {
   const moss = server()
   mount(<EditTitleDialog title={SERIES} onClose={vi.fn()} />)
@@ -359,6 +399,7 @@ test('edit: a film has minimum availability, no series fields, and no path to mo
   fireEvent.click(await screen.findByRole('button', { name: 'Minimum availability: Released' }))
   fireEvent.click(await screen.findByRole('menuitemradio', { name: 'In Cinemas' }))
   expect(screen.queryByRole('button', { name: /^Series type/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Episode numbering/ })).toBeNull()
   expect(screen.getByLabelText('Path')).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Quality profile: HD-1080p' })).toBeInTheDocument()
   fireEvent.click(footButton('Save'))
@@ -367,20 +408,19 @@ test('edit: a film has minimum availability, no series fields, and no path to mo
 
 /* ---- Delete ---- */
 
-test('delete: Delete stays off until the name is typed; the choices go in the query', async () => {
+test('delete: a plain confirm; Delete is on at once, closes at once and sends the choices', async () => {
   const moss = server()
   const onDeleted = vi.fn()
   mount(<DeleteTitleDialog title={SERIES} onClose={vi.fn()} onDeleted={onDeleted} />)
+  expect(screen.getByRole('dialog', { name: 'Delete Series' })).toHaveTextContent('Delete "Ashfall" from the library?')
+  expect(screen.queryByRole('textbox')).toBeNull()
   const del = footButton('Delete')
-  expect(del).toBeDisabled()
+  expect(del).toBeEnabled()
   expect(screen.getByRole('checkbox', { name: 'Exclude from scans' })).toBeChecked()
-  fireEvent.change(screen.getByLabelText('Type the name to confirm'), { target: { value: 'ashfall' } })
-  expect(del).toBeDisabled()
-  fireEvent.change(screen.getByLabelText('Type the name to confirm'), { target: { value: 'Ashfall' } })
   fireEvent.click(screen.getByRole('checkbox', { name: 'Exclude from scans' }))
   fireEvent.click(del)
+  expect(onDeleted).toHaveBeenCalled()
   await waitFor(() => expect(moss.writes()).toEqual([{ method: 'DELETE', path: '/api/v1/admin/series/s1', query: 'delete_files=false&exclude=false', body: undefined }]))
-  await waitFor(() => expect(onDeleted).toHaveBeenCalled())
 })
 
 test('delete: with the files, exclusion is off and the query asks for the files', async () => {
@@ -388,29 +428,27 @@ test('delete: with the files, exclusion is off and the query asks for the files'
   mount(<DeleteTitleDialog title={MOVIE} onClose={vi.fn()} onDeleted={vi.fn()} />)
   fireEvent.click(screen.getByRole('checkbox', { name: 'Delete the movie folder and its files' }))
   expect(screen.getByRole('checkbox', { name: 'Exclude from scans' })).toBeDisabled()
-  fireEvent.change(screen.getByLabelText('Type the name to confirm'), { target: { value: 'Night Train' } })
   fireEvent.click(footButton('Delete'))
   await waitFor(() => expect(moss.writes()).toEqual([{ method: 'DELETE', path: '/api/v1/admin/movies/m1', query: 'delete_files=true&exclude=false', body: undefined }]))
 })
 
-test('delete: files moss could not delete are listed, and a read-only library is said', async () => {
+test('delete: a refusal shows as a toast after the dialog has closed', async () => {
   server({ 'DELETE /api/v1/admin/movies/m1': refuse('files_not_deleted', 'x', { failed: [{ path: 'Night Train (2020)/Night Train.mkv', reason: 'busy' }], removed_file_ids: [] }) })
-  const onDeleted = vi.fn()
-  mount(<DeleteTitleDialog title={MOVIE} onClose={vi.fn()} onDeleted={onDeleted} />)
+  function Host() {
+    const [open, setOpen] = useState(true)
+    return open ? <DeleteTitleDialog title={MOVIE} onClose={vi.fn()} onDeleted={() => setOpen(false)} /> : null
+  }
+  mount(<Host />)
   fireEvent.click(screen.getByRole('checkbox', { name: 'Delete the movie folder and its files' }))
-  fireEvent.change(screen.getByLabelText('Type the name to confirm'), { target: { value: 'Night Train' } })
   fireEvent.click(footButton('Delete'))
-  const alert = await screen.findByRole('alert')
-  expect(alert).toHaveTextContent('Some files could not be deleted, so the movie is kept.')
-  expect(alert).toHaveTextContent('Night Train (2020)/Night Train.mkv: busy')
-  expect(onDeleted).not.toHaveBeenCalled()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(await screen.findByText('Some files could not be deleted, so "Night Train" is kept. Delete again to finish.')).toBeInTheDocument()
   cleanup()
 
   server({ 'DELETE /api/v1/admin/movies/m1': refuse('files_not_writable', 'ro') })
-  mount(<DeleteTitleDialog title={MOVIE} onClose={vi.fn()} onDeleted={vi.fn()} />)
-  fireEvent.change(screen.getByLabelText('Type the name to confirm'), { target: { value: 'Night Train' } })
+  mount(<Host />)
   fireEvent.click(footButton('Delete'))
-  expect(await screen.findByRole('alert')).toHaveTextContent('kownip cannot write to the library folder')
+  expect(await screen.findByText(/^Couldn't delete "Night Train"\. kownip cannot write to the library folder/)).toBeInTheDocument()
 })
 
 /* ---- phone width ---- */

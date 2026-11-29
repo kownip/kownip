@@ -281,3 +281,26 @@ test('the breadcrumb links back to jobs', async () => {
   await screen.findByRole('heading', { name: 'Scan · Films', level: 1 })
   expect(document.querySelector('.crumb')).toHaveAttribute('href', '/admin/jobs')
 })
+
+test('a search job lists each search; a grabbed one links to its download', async () => {
+  const searchJob = {
+    id: 'j-srch', kind: 'request-search', key: 'r1', subject: 'Show · Season 1', state: 'succeeded',
+    started_at: ago(5), finished_at: ago(4), tasks: { total: 1, done: 1, failed: 0 },
+    result: {
+      wanted: 3, searched: 3, grabbed: 2, nothing_found: 1, failed: 0,
+      searches: [
+        { kind: 'season', season: 1, outcome: 'grabbed', grab_id: 'g7', release_title: 'Show.S01.1080p' },
+        { kind: 'episode', season: 1, episode: 3, outcome: 'no_results' },
+      ],
+    },
+  }
+  serve('j-srch', searchJob)
+  renderJob('/jobs/j-srch')
+
+  expect(await screen.findByRole('heading', { name: 'Request search · Show · Season 1', level: 1 })).toBeInTheDocument()
+  const list = screen.getByRole('heading', { name: 'Searches', level: 2 }).closest('section')!
+  const items = within(list).getAllByRole('listitem')
+  expect(items.map((li) => li.textContent)).toEqual(['Season 1 packGrabbed: Show.S01.1080p', 'S01E03Not found'])
+  expect(within(items[0]!).getByRole('link')).toHaveAttribute('href', '/admin/download?grab=g7')
+  expect(within(items[1]!).queryByRole('link')).not.toBeInTheDocument()
+})

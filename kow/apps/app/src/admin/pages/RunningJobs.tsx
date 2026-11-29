@@ -1,6 +1,6 @@
 import { Link } from '../router'
 import { Progress } from '../components/JobProgress'
-import { elapsedSeconds, formatElapsed, jobTitle, type JobRow } from './jobsModel'
+import { elapsedSeconds, formatElapsed, jobTarget, jobTitle, type JobRow } from './jobsModel'
 import './RunningJobs.css'
 
 const SHOWN = 4
@@ -18,7 +18,7 @@ export function RunningJobs({ rows, now }: { rows: JobRow[]; now: Date }) {
           {shown.map((row) => (
             <li key={row.job.id}>
               <Link className="rj-title" to={`/jobs/${row.job.id}`}>{jobTitle(row)}</Link>
-              <span className="rj-bar"><Progress job={row.job} library={row.library?.name ?? 'Library'} /></span>
+              <span className="rj-bar"><Progress job={row.job} library={jobTarget(row.job, row.library)} /></span>
               <span className="rj-time">{formatElapsed(elapsedSeconds(row.job, now))}</span>
             </li>
           ))}

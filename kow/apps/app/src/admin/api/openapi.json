@@ -2502,7 +2502,7 @@
       "get": {
         "operationId": "listGrabs",
         "summary": "Grabs",
-        "description": "Releases sent to a download client, newest first, a page at a time.\n`state` filters (comma-separated or repeated); the history is\n`imported,failed,lost,removed`. An unknown state is `invalid_state`.\n",
+        "description": "Releases sent to a download client, newest first, a page at a time.\n`state` filters (comma-separated or repeated); the history is\n`imported,failed,lost,removed`. An unknown state is `invalid_state`.\n`request` lists only the grabs of one request (`Grab.request_id`);\nwithout `state` that is every grab it made, in any state.\n",
         "tags": [
           "admin"
         ],
@@ -2521,7 +2521,15 @@
             "schema": {
               "type": "string"
             },
-            "description": "States to list, comma-separated: grabbed, downloading, completed, imported, failed, lost, removed."
+            "description": "States to list, comma-separated: grabbed, downloading, completed, importing, import_failed, imported, failed, lost, removed."
+          },
+          {
+            "name": "request",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A request id. Only the grabs that request's searches made."
           },
           {
             "name": "limit",
@@ -2636,10 +2644,47 @@
           "$ref": "#/components/parameters/Id"
         }
       ],
+      "get": {
+        "operationId": "getGrab",
+        "summary": "Get a download",
+        "description": "One grab, in any state.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The grab.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Grab"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
       "delete": {
         "operationId": "deleteGrab",
         "summary": "Remove a download",
-        "description": "Removes an open download from its client and marks the grab\n`removed`. With `blocklist` the release goes on the blocklist and a\nrequest that followed it searches for the next release; without it the\nrequest is cancelled. A download that is over is `grab_closed` (409).\n",
+        "description": "Removes an open download, or one whose import failed, from its\nclient and marks the grab `removed`. With `blocklist` the release goes on the blocklist and a\nrequest that followed it searches for the next release; without it the\nrequest is cancelled. With `blocklist` a grab no request holds is\nsearched again for the next release (the item's episode or film), as\nSonarr's \"remove and blocklist, search for replacement\". A download\nthat is over is `grab_closed` (409).\n",
         "tags": [
           "admin"
         ],
@@ -2699,11 +2744,165 @@
         }
       }
     },
+    "/api/v1/admin/grabs/{id}/pause": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "pauseGrab",
+        "summary": "Pause a download",
+        "description": "Pauses an open download in its client. The grab state does not\nchange; `live.status` shows `paused` after the next poll. A\ndownload that is over is `grab_closed` (409). A client that cannot\npause (see `QueueEntry.can_pause`), or a deleted client, is\n`pause_unsupported` (409).\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Paused."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The download is over (`grab_closed`), or its client cannot pause (`pause_unsupported`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "$ref": "#/components/responses/DownloadClientError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/grabs/{id}/import": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "retryGrabImport",
+        "summary": "Retry the import of a download",
+        "description": "Sets a grab whose import failed (`import_failed`) back to\n`completed`; the poller imports it on its next pass. Answers with the\ngrab. Any other state is `grab_closed` (409).\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The import will be tried again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Grab"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The import of the grab did not fail (`grab_closed`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/grabs/{id}/resume": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "resumeGrab",
+        "summary": "Resume a paused download",
+        "description": "Resumes an open download in its client. The same rules as\n`pauseGrab` apply.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Resumed."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The download is over (`grab_closed`), or its client cannot resume (`pause_unsupported`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "$ref": "#/components/responses/DownloadClientError"
+          }
+        }
+      }
+    },
     "/api/v1/admin/download-queue": {
       "get": {
         "operationId": "getDownloadQueue",
         "summary": "The download queue",
-        "description": "The open grabs (grabbed, downloading, completed), newest first, each\nwith what its client says about it now. Each client is asked once; a\nclient that fails gives `client_error` on its grabs.\n",
+        "description": "The open grabs (grabbed, downloading, completed, importing) and the grabs whose\nimport failed (`import_failed`, with `message` saying why), newest first, each\nwith what its client says about it now. Each client is asked once; a\nclient that fails gives `client_error` on its grabs.\n",
         "tags": [
           "admin"
         ],
@@ -2892,7 +3091,7 @@
       "post": {
         "operationId": "createRequest",
         "summary": "Ask for a film or episodes",
-        "description": "Asks for a film (`metadata_id` of a film) or for a series\n(`metadata_id` of a series): episodes of one season (`season`, and\n`episodes`; no `episodes` asks for the whole season), several\nseasons (`seasons`), or, with neither, every season the guide knows\nbut the specials (season 0). A request of several seasons makes one\nrecord per season: the answer is the first (lowest season) and\n`also_created` holds the others. A body with only `metadata_id`\ntakes every default (kow's Quick request); `getRequestOptions` lists\nthe choices and the defaults.\n\n`library_id` defaults to the first library of the title's kind, by\nname, that the caller may see; a user who is not an administrator\nmay request only into a library they may see. `profile_id` defaults\nto the library's default profile, else the first quality profile by\nname.\n\nThe advanced fields (`profile_id`, `client_id`, `tags`, `folder`,\n`search`, `monitor`, `monitor_new_seasons`, `series_type`,\n`minimum_availability`) need the `request_advanced` permission\n(administrators have it): without it a body that sets one is 403\n`missing_permission` (`error.details.permission` is\n`request_advanced`, `error.details.field` the field). `library_id`,\n`season`, `seasons` and `episodes` are open to every user. A series\nfield on a film, or `minimum_availability` on a series, is\n`invalid_request`.\n\n`folder` is checked when the request is made: one path segment (no\n`/` or `\\`, not `.` or `..`, no control characters, at most 255\nbytes) else `invalid_request`; a name the library already holds\nwith other files (a file, a link, or a folder with entries that is\nnot the title's own) is 409 `folder_taken` (`error.details.path`).\n`client_id` must name an enabled client that the tag rule lets the\ntitle use (the request's `tags` with the title's), else\n`invalid_request` on `client_id`; the grab then uses that client.\n\nAn administrator's request is approved at once and, unless `search`\nis false, searched before this answers (`state` is then `grabbed` or\n`wanted` with a `reason`); another user's waits as `pending` unless\nthe setting \"Requests need approval\" is off. With `search: false`\nnothing is searched at creation or approval; the periodic search\ntakes the request up once its retry interval has passed. A bad body\nor unknown title, library or profile is `invalid_request`\n(`error.details.field` names it).\n\n`tags`, `series_type`, `monitor_new_seasons` and\n`minimum_availability` are written to the title once, when the\nrequest first monitors it (at approval, or when the scan links the\ntitle). The tags are added to the title's tags; the others replace\nits settings. `folder` names the title folder at import.\n\n`monitor` (series; default `all`) picks the episodes to monitor\nwith the rule of the series preset of the same name (`first` is\n`first_season`, `latest` is `last_season`): `all` every episode,\n`future` the undated ones and those that air after today,\n`missing` those without a file, `existing` those with one, `first`\nseason 1 only, `latest` the highest season only, `none` nothing\n(not even the series). The rule applies inside the seasons asked\nfor: `seasons` (or `season` and `episodes`) limit what is\nrequested, and `monitor` picks inside that. So `seasons: [2, 3]`\nwith `monitor: latest` monitors only season 3 when the show has no\nlater one, and nothing when it has. A `first` or `latest` rule that\ntakes none of the asked seasons monitors nothing, not even the\nseries, as `none` does. Monitoring only turns flags on; it never\nturns off what an administrator set.\n\nAn approved request monitors what it asks for in its library: the\nfilm, or the series, the season and the asked episodes (the whole\nseason when none is named). Rows already in the library are\nmonitored at approval. Rows that come later are monitored when they\narrive, while the request is `wanted`, `grabbed` or `available`:\nwhen the scan or refresh links the film or series to its title, and\nwhen it adds an episode of the asked season. Such a new episode is\nmonitored when the request asks for the whole season or lists it,\nand the request's `monitor` rule takes it.\nAn unlisted one that aired before the series was added (the first\nguide fill) stays off; an unlisted one that is undated or airs on\nor after that day takes its season's flag, so an administrator's\nseason setting wins for new airings.\n",
+        "description": "Asks for a film (`metadata_id` of a film) or for a series\n(`metadata_id` of a series): episodes of one season (`season`, and\n`episodes`; no `episodes` asks for the whole season), several\nseasons (`seasons`), or, with neither, every season but the\nspecials (season 0). A request of several seasons makes one record\nper season: the answer is the first (lowest season) and\n`also_created` holds the others. A series request with no season\n(kow's Quick request) is one record with `season: null`, which\nstands for every season but the specials until the later step\n(below) splits it into one record per season. A body with only\n`metadata_id` takes every default; `getRequestOptions` lists the\nchoices and the defaults.\n\nOne open request (`pending`, `wanted` or `grabbed`) per title,\nlibrary and season; a film has one per title and library. A request\nfor a season that has an open request widens it (the union of the\nepisodes; no `episodes`, the whole season, wins) and the answer is\nthat record. While a series has an open record with `season: null`,\na request for any season but the specials is covered by it: the\nanswer is that record and nothing new is stored. A film with an\nopen request in the library is 409 `request_exists`\n(`error.details.request_id` names it). The answer is 201 when a\nrecord was made or widened, 200 when an open one already covered\neverything asked.\n\nThe POST only checks the body, stores the records and, for a request\napproved at once, adds the title to the library: it makes no\nprovider call and no indexer search. `title_id` is then the\nlibrary's film or series id (the title page), with the request's\nprofile, folder, series type, tags and monitor options;\n`searching` is true when the later step runs. The later step runs\nafter the answer: it fetches the title's details and guide, splits\na `season: null` record into one record per season (a season that\nhas an open request widens that request instead), sets the series\ntype from the details (anime or standard) when the request named\nnone and the series was just added (a series already in the\nlibrary keeps its type), then monitors and searches season after\nseason. When it fails (the provider is down, no season is known)\nthe records stay `wanted` with the cause in `reason`, the title\nstays in the library, and the periodic search tries again.\n\n`library_id` defaults to the first library of the title's kind, by\nname, that the caller may see; a user who is not an administrator\nmay request only into a library they may see. `profile_id` defaults\nto the library's default profile, else the first quality profile by\nname.\n\nThe advanced fields (`profile_id`, `client_id`, `tags`, `folder`,\n`search`, `monitor`, `monitor_new_seasons`, `series_type`,\n`minimum_availability`) need the `request_advanced` permission\n(administrators have it): without it a body that sets one is 403\n`missing_permission` (`error.details.permission` is\n`request_advanced`, `error.details.field` the field). `library_id`,\n`season`, `seasons` and `episodes` are open to every user. A series\nfield on a film, or `minimum_availability` on a series, is\n`invalid_request`.\n\n`folder` is checked when the request is made: one path segment (no\n`/` or `\\`, not `.` or `..`, no control characters, at most 255\nbytes) else `invalid_request`; a name the library already holds\nwith other files (a file, a link, or a folder with entries that is\nnot the title's own) is 409 `folder_taken` (`error.details.path`).\n`client_id` must name an enabled client that the tag rule lets the\ntitle use (the request's `tags` with the title's), else\n`invalid_request` on `client_id`; the grab then uses that client.\n\nAn administrator's request is approved at once and, unless `search`\nis false, searched by the later step after this answers (`state` is\n`wanted` in the answer); another user's waits as `pending` unless\nthe setting \"Requests need approval\" is off. A `pending` request\nadds nothing to the library; approving it runs the same add and\nlater step. With `search: false`\nnothing is searched at creation or approval; the periodic search\ntakes the request up once its retry interval has passed. A bad body\nor unknown title, library or profile is `invalid_request`\n(`error.details.field` names it).\n\n`tags`, `series_type`, `monitor_new_seasons` and\n`minimum_availability` are written to the title once, when the\nrequest first monitors it (at approval, or when the scan links the\ntitle). The tags are added to the title's tags; the others replace\nits settings. `folder` names the title folder at import.\n\n`monitor` (series; default `all`) picks the episodes to monitor\nwith the rule of the series preset of the same name (`first` is\n`first_season`, `latest` is `last_season`): `all` every episode,\n`future` the undated ones and those that air after today,\n`missing` those without a file, `existing` those with one, `first`\nseason 1 only, `latest` the highest season only, `none` nothing\n(not even the series). The rule applies inside the seasons asked\nfor: `seasons` (or `season` and `episodes`) limit what is\nrequested, and `monitor` picks inside that. So `seasons: [2, 3]`\nwith `monitor: latest` monitors only season 3 when the show has no\nlater one, and nothing when it has. A `first` or `latest` rule that\ntakes none of the asked seasons monitors nothing, not even the\nseries, as `none` does. Monitoring only turns flags on; it never\nturns off what an administrator set.\n\nAn approved request monitors what it asks for in its library: the\nfilm, or the series, the season and the asked episodes (the whole\nseason when none is named). Rows already in the library are\nmonitored at approval. Rows that come later are monitored when they\narrive, while the request is `wanted`, `grabbed` or `available`:\nwhen the scan or refresh links the film or series to its title, and\nwhen it adds an episode of the asked season. Such a new episode is\nmonitored when the request asks for the whole season or lists it,\nand the request's `monitor` rule takes it.\nAn unlisted one that aired before the series was added (the first\nguide fill) stays off; an unlisted one that is undated or airs on\nor after that day takes its season's flag, so an administrator's\nseason setting wins for new airings.\n",
         "tags": [
           "user"
         ],
@@ -2915,8 +3114,18 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "An open request already covered everything asked; it is the answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleRequestCreated"
+                }
+              }
+            }
+          },
           "201": {
-            "description": "The request.",
+            "description": "The request; a record was made or widened.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2942,7 +3151,7 @@
             }
           },
           "409": {
-            "description": "The `folder` is taken (`folder_taken`).",
+            "description": "The `folder` is taken (`folder_taken`), or the film already has an open request in the library (`request_exists`, `error.details.request_id`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3010,7 +3219,7 @@
       "get": {
         "operationId": "getRequestOptions",
         "summary": "What a request may pick",
-        "description": "What the caller may pick when requesting the film or series\n`metadata_id`, and the defaults a request with only `metadata_id`\ntakes. Every caller sees `libraries` (those of the title's kind\nthey may see, by name; the first is the default) and, for a series,\n`seasons` (from the stored guide, fetched from the provider when\nnone is stored). `profiles`, `clients` and `tags` are filled only\nfor a caller with the `request_advanced` permission (`advanced` is\ntrue); otherwise they are empty. `clients` lists the enabled\nclients the tag rule lets the title use, by priority; `default`\nmarks each protocol's automatic pick. `defaults.client_id` is null:\nwithout a pin moss picks the client at grab time. An unknown title\nis `invalid_request` on `metadata_id`.\n",
+        "description": "What the caller may pick when requesting the film or series\n`metadata_id`, and the defaults a request with only `metadata_id`\ntakes. Every caller sees `libraries` (those of the title's kind\nthey may see, by name; the first is the default) and, for a series,\nthe seasons of each library (`libraries[].seasons`; `seasons` is the\ndefault library's). A library that holds the series lists its own\nseasons, in the series' episode order; otherwise they come from the\nstored guide, fetched from the provider when none is stored. `profiles`, `clients` and `tags` are filled only\nfor a caller with the `request_advanced` permission (`advanced` is\ntrue); otherwise they are empty. `clients` lists the enabled\nclients the tag rule lets the title use, by priority; `default`\nmarks each protocol's automatic pick. `defaults.client_id` is null:\nwithout a pin moss picks the client at grab time. An unknown title\nis `invalid_request` on `metadata_id`.\n",
         "tags": [
           "user"
         ],
@@ -3130,6 +3339,64 @@
         }
       }
     },
+    "/api/v1/titles/{id}/acquisition": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The catalog id of a film or a show (`movies.id` or `series.id`,\nas the title page uses). A guide row id (`metadata_id`) also\nworks.\n",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getTitleAcquisition",
+        "summary": "The open requests and downloads of a title",
+        "description": "The title's open requests (`pending`, `wanted`, `grabbed`), each\nwith its open download, and the open downloads for the title that\nno request holds. A download with no request matches the title by\nkind and an equal TMDB, TVDB or IMDb id.\n\nA download imported less than 10 minutes ago (`imported`, with\n`imported_at`) stays while the catalog does not have all its files\nyet (the library scan has not saved them), with its request, which\nis `available` by then. It goes once the scan saves its files, or\nafter the 10 minutes.\n\nAn administrator sees all items. Another user sees only items with\ntheir own request, and no download without a request.\n\nItems are in this order: the film, then by season, then by the\nlowest episode (a whole season first). The download clients are\nasked only when an item has a download.\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The items.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TitleAcquisition"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/api/v1/admin/requests/{id}/approve": {
       "parameters": [
         {
@@ -3139,7 +3406,7 @@
       "post": {
         "operationId": "approveRequest",
         "summary": "Approve a pending request",
-        "description": "Approves and searches it at once. A request that is not `pending` is `request_state`.",
+        "description": "Approves it: the title is added to the library at once (as for an\nadministrator's `createRequest`) and the later step (details,\nsplit of a `season: null` record, series type, monitor, search)\nruns after the answer. A request that is not `pending` is\n`request_state`.\n",
         "tags": [
           "admin"
         ],
@@ -3153,11 +3420,35 @@
         ],
         "responses": {
           "200": {
-            "description": "The request after its search.",
+            "description": "The request, now `wanted`.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TitleRequest"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/TitleRequest"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "title_id",
+                        "searching"
+                      ],
+                      "properties": {
+                        "title_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "The library's film or series id; null when the title could not be added."
+                        },
+                        "searching": {
+                          "type": "boolean",
+                          "description": "The later step runs."
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -3670,7 +3961,7 @@
       "patch": {
         "operationId": "updateSeriesSettings",
         "summary": "Change a series' management settings",
-        "description": "Changes the fields that are present; absent fields stay. A null\n`profile_id` returns the series to its library's default profile.\nChanging the flag here does not change any season or episode flag\n(use `setSeriesMonitoring` for that).\n\nRefused with 400 `invalid_request`:\n\n- a `series_type` or `monitor_new_seasons` outside its enum (the\n  details list the allowed values);\n- a `profile_id` that names no quality profile, or is empty;\n- a `library_id` that names no library, or a library of the other\n  kind (field `library_id`);\n- a `path` that is not a plain relative folder (empty, absolute\n  after trimming the slashes, `..`, or reaching outside the root\n  through a link), a folder inside the current one or holding it,\n  a `path` on a title with no live file, or a null `path` while the\n  title has files (field `path`);\n- a tag that is empty, longer than 40 characters or holds a\n  character outside `a-z`, `0-9` and `-` after trimming and\n  lower-casing, or more than 50 distinct tags (field `tags`).\n\n`tags` replaces the title's whole list (trimmed, lower-cased,\nrepeats dropped); `[]` clears it. Tags pick the indexers and download\nclients the title's searches and grabs may use (see `listTags`).\n\n`minimum_availability` is a movie field and is refused as an unknown\nfield (400 `invalid_json`).\n\n**Moving.** A `path` or `library_id` that differs from the current\none moves the title: the other fields are saved, then a\n`title-move` job starts (key `series:<id>` or `movie:<id>`) and the\nanswer is 202 with the job. Sending back the current values is no\nmove (200). The job moves each video file on disk (a rename, or a\ncopy then delete across file systems), then points its record at\nthe new place in one step, writes `file_moved` history and tells\nthe player. Sidecars of each file move with it; when the old folder\nholds only this title, the rest of it (images, NFO, extras) follows\nand the empty folder is removed. The first file that cannot move\nstops the job (state `failed`): moved files point at the new place,\nthe rest at the old one, and the title keeps its library until\nevery file moved. Sending the same change again finishes the move.\nThe result is a `TitleMoveJobResult`.\n\nChecked before anything changes: 409 `library_busy` while either\nlibrary has a scan, metadata refresh or another move queued,\nrunning or paused; 403 `files_not_writable` when either root is\nread-only; 409 `folder_taken` when the target folder exists, is not\nempty and holds anything but this title's files (`details.path`).\n501 `not_implemented` when the server has no catalog or scheduler.\n",
+        "description": "Changes the fields that are present; absent fields stay. A null\n`profile_id` returns the series to its library's default profile.\nChanging the flag here does not change any season or episode flag\n(use `setSeriesMonitoring` for that).\n\nRefused with 400 `invalid_request`:\n\n- a `series_type`, `monitor_new_seasons` or `episode_order` outside\n  its enum (the details list the allowed values);\n- a `profile_id` that names no quality profile, or is empty;\n- a `library_id` that names no library, or a library of the other\n  kind (field `library_id`);\n- a `path` that is not a plain relative folder (empty, absolute\n  after trimming the slashes, `..`, or reaching outside the root\n  through a link), a folder inside the current one or holding it,\n  a `path` on a title with no live file, or a null `path` while the\n  title has files (field `path`);\n- a tag that is empty, longer than 40 characters or holds a\n  character outside `a-z`, `0-9` and `-` after trimming and\n  lower-casing, or more than 50 distinct tags (field `tags`).\n\n`tags` replaces the title's whole list (trimmed, lower-cased,\nrepeats dropped); `[]` clears it. Tags pick the indexers and download\nclients the title's searches and grabs may use (see `listTags`).\n\n`minimum_availability` is a movie field and is refused as an unknown\nfield (400 `invalid_json`).\n\nA changed `episode_order` refreshes the series' metadata before the\nanswer, so its seasons and episodes are already in the new order\n(see `SeriesSettings.episode_order`). When that refresh fails the\nsetting is still saved and the next metadata refresh moves the\nepisodes.\n\n**Moving.** A `path` or `library_id` that differs from the current\none moves the title: the other fields are saved, then a\n`title-move` job starts (key `series:<id>` or `movie:<id>`) and the\nanswer is 202 with the job. Sending back the current values is no\nmove (200). The job moves each video file on disk (a rename, or a\ncopy then delete across file systems), then points its record at\nthe new place in one step, writes `file_moved` history and tells\nthe player. Sidecars of each file move with it; when the old folder\nholds only this title, the rest of it (images, NFO, extras) follows\nand the empty folder is removed. The first file that cannot move\nstops the job (state `failed`): moved files point at the new place,\nthe rest at the old one, and the title keeps its library until\nevery file moved. Sending the same change again finishes the move.\nThe result is a `TitleMoveJobResult`.\n\nChecked before anything changes: 409 `library_busy` while either\nlibrary has a scan, metadata refresh or another move queued,\nrunning or paused; 403 `files_not_writable` when either root is\nread-only; 409 `folder_taken` when the target folder exists, is not\nempty and holds anything but this title's files (`details.path`).\n501 `not_implemented` when the server has no catalog or scheduler.\n",
         "tags": [
           "admin"
         ],
@@ -3925,7 +4216,7 @@
       "patch": {
         "operationId": "updateMovieSettings",
         "summary": "Change a movie's management settings",
-        "description": "Changes the fields that are present; absent fields stay. A null\n`profile_id` returns the movie to its library's default profile.\nThe refusals and the move (a `path` or `library_id` change, 202 with\na `title-move` job) are those of `updateSeriesSettings`, with\n`minimum_availability` in place of the series enums. A film that\nchanges library leaves its collection. `series_type`\nand `monitor_new_seasons` are refused as unknown fields\n(400 `invalid_json`).\n",
+        "description": "Changes the fields that are present; absent fields stay. A null\n`profile_id` returns the movie to its library's default profile.\nThe refusals and the move (a `path` or `library_id` change, 202 with\na `title-move` job) are those of `updateSeriesSettings`, with\n`minimum_availability` in place of the series enums. A film that\nchanges library leaves its collection. `series_type`,\n`monitor_new_seasons` and `episode_order` are refused as unknown\nfields (400 `invalid_json`).\n",
         "tags": [
           "admin"
         ],
@@ -14177,7 +14468,7 @@
         }
       },
       "GrabRefused": {
-        "description": "No enabled download client takes the release (`no_download_client`;\n`error.details.reason` is `tags` when clients exist but the title's\ntags allow none of them), or the indexer takes no more grabs for now (`indexer_limit_reached`,\n`error.details.until` says when it frees up, if known).\n",
+        "description": "No enabled download client takes the release (`no_download_client`;\n`error.details.reason` is `tags` when clients exist but the title's\ntags allow none of them), or the indexer takes no more grabs for now (`indexer_limit_reached`,\n`error.details.until` says when it frees up, if known), or the release\nis already being downloaded (`grab_exists`, `error.details.grab_id`).\n",
         "content": {
           "application/json": {
             "schema": {
@@ -15572,6 +15863,7 @@
             "enum": [
               "grabbed",
               "imported",
+              "import_failed",
               "upgraded",
               "download_failed",
               "file_deleted",
@@ -15705,7 +15997,8 @@
           "tags",
           "path",
           "series_type",
-          "monitor_new_seasons"
+          "monitor_new_seasons",
+          "episode_order"
         ],
         "properties": {
           "id": {
@@ -15745,6 +16038,14 @@
               "none"
             ],
             "description": "Whether a season a scan or refresh adds is monitored. With `all`\na new season is monitored when the series is and the season is\nnew: it has no air date, or airs on or after the day the series\nwas added (so the first guide fill does not monitor the seasons\nthat aired before). With `none` it is not. A new season 0\n(specials) is never monitored on its own. A new episode takes its\nseason's flag, except that an open request for its season\nmonitors it when asked for and holds back an unlisted episode\nthat aired before the series was added (see `createRequest`).\n"
+          },
+          "episode_order": {
+            "type": "string",
+            "enum": [
+              "seasons",
+              "absolute"
+            ],
+            "description": "How the series numbers its episodes. `seasons` (the default):\nthe aired seasons, from TVDB's aired order when TVDB knows the\nseries, else from a TMDB episode group that splits a season TMDB\nlists as one long season, else from TMDB's season list.\n`absolute`: every numbered episode in one season 1, numbered\n1, 2, 3 and on. Specials stay in season 0 in both.\n\nA change moves the episode rows in place: an episode keeps its\nid, files, watch state and monitored flag, and gets the season\nand number of the same episode in the new order. Every numbered\nepisode's `absolute_number` is its place in the whole list\n(specials have none). Searches, release matching, import and\nfile names follow the order; a release named in the other order\n(`S02E01` in `absolute` order, `S01E25` in `seasons` order) is\nmatched too. The series' open season requests move with their\nepisodes. Files on disk keep their names.\n"
           }
         }
       },
@@ -15785,6 +16086,14 @@
               "all",
               "none"
             ]
+          },
+          "episode_order": {
+            "type": "string",
+            "enum": [
+              "seasons",
+              "absolute"
+            ],
+            "description": "A change regroups the episodes before the answer (see `SeriesSettings.episode_order`)."
           }
         }
       },
@@ -15962,7 +16271,7 @@
       },
       "ErrorCode": {
         "type": "string",
-        "description": "Every `error.code` the server sends, with the status it comes with.\nGenerated from `src/platform/api/codes.rs`.\n\n- `empty_patch` (400): The patch sets no field.\n- `invalid_access` (400): A replace request left out a required list.\n- `invalid_after` (400): The `after` value is not a non-negative integer.\n- `invalid_client` (400): A field of the client info is too long.\n- `invalid_client_name` (400): The client name is too long.\n- `invalid_client_field` (400): A client field is invalid; the message names it.\n- `invalid_collection_id` (400): The collection filter is too long.\n- `invalid_cursor` (400): The pagination cursor is malformed.\n- `invalid_download_client` (400): The download client settings are invalid.\n- `invalid_email` (400): The email address is not valid.\n- `invalid_format` (400): The custom format is invalid.\n- `invalid_genre` (400): The genre filter is too long.\n- `invalid_grab` (400): The release to grab is invalid.\n- `invalid_id` (400): The id in the body does not match the path.\n- `invalid_indexer` (400): The indexer settings are invalid.\n- `invalid_items` (400): The import holds too few or too many folders.\n- `invalid_json` (400): The JSON body is malformed or has unknown fields.\n- `invalid_kind` (400): The kind is not one of the allowed values.\n- `invalid_last_event_id` (400): Last-Event-ID is not a non-negative integer.\n- `invalid_level` (400): The log level is not one of the allowed values.\n- `invalid_library_id` (400): The library filter is invalid.\n- `invalid_limit` (400): The page size is out of range.\n- `invalid_min_items` (400): min_items is out of range.\n- `invalid_name` (400): The name is empty or too long.\n- `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.\n- `invalid_note` (400): The note is too long.\n- `invalid_passkey_name` (400): The passkey name must be 1 to 64 characters.\n- `invalid_password` (400): The new password does not meet the rules.\n- `invalid_path` (400): The path is missing or invalid.\n- `invalid_path_mapping` (400): The remote path mapping is invalid.\n- `invalid_position` (400): The position is out of range.\n- `invalid_preference` (400): The preference value is invalid.\n- `invalid_preferences` (400): The preferences document is invalid.\n- `invalid_priority` (400): The priority is not one of the allowed values.\n- `invalid_profile` (400): The quality profile is invalid.\n- `invalid_quality` (400): The quality definition is invalid.\n- `invalid_query` (400): The search query is invalid.\n- `invalid_query_string` (400): The query string is malformed.\n- `invalid_release_name` (400): The release name is empty or too long.\n- `invalid_report` (400): The report names neither a request nor a job.\n- `invalid_request` (400): The request for a title is invalid; `details.field` names the field.\n- `invalid_role` (400): The role is invalid.\n- `invalid_root_path` (400): The library root path is invalid.\n- `invalid_scan_interval` (400): The scan interval is out of range.\n- `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.\n- `invalid_schedule` (400): The schedule is not a valid interval or cron pattern.\n- `invalid_season` (400): The season is not a number.\n- `invalid_setting` (400): The settings request is invalid.\n- `invalid_size_limits` (400): The size limits are invalid.\n- `invalid_sort` (400): The sort order is not one of the allowed values.\n- `invalid_state` (400): The state filter is not one of the allowed values.\n- `invalid_step` (400): The step is not one of the allowed values.\n- `invalid_subtitle` (400): The subtitle track is invalid.\n- `invalid_tag` (400): The tag filter is too long.\n- `invalid_time` (400): A time is not an RFC 3339 time, or a needed time window is missing.\n- `invalid_title` (400): The title is too long.\n- `invalid_ttl` (400): ttl_minutes must be 1 to 10080.\n- `invalid_user` (400): A user field is invalid.\n- `invalid_username` (400): The username does not meet the rules.\n- `invalid_value` (400): A setting value is invalid.\n- `invalid_window` (400): The time window is not a positive duration.\n- `invalid_year` (400): The year is not a four-digit year.\n- `not_a_directory` (400): The path is not a directory.\n- `passkey_rejected` (400): The authenticator response was not accepted.\n- `too_many_shortcuts` (400): The user keeps the most shortcuts allowed.\n- `unknown_format` (400): A score names a custom format that does not exist.\n- `unsafe_root` (400): Files are not deleted from the top of a disk.\n- `invalid_credentials` (401): The username or password is wrong.\n- `invalid_login_code` (401): The login code is invalid, used or expired.\n- `unauthenticated` (401): No valid session was sent.\n- `files_not_writable` (403): The server cannot write to the library folder.\n- `forbidden` (403): The operation needs an administrator.\n- `forbidden_origin` (403): The page origin may not open a Lounge Room socket.\n- `loopback_only` (403): The operation is open only from a loopback address.\n- `missing_permission` (403): The user lacks a permission the request needs; `details.permission` names it.\n- `online_search_disabled` (403): Online search is turned off for users.\n- `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.\n- `permission_denied` (403): The server may not read the path.\n- `file_not_found` (404): The file does not belong to the item.\n- `no_preference` (404): Nothing is stored for the preference.\n- `no_progress` (404): No progress is stored for the item.\n- `not_found` (404): The resource does not exist; `details` names it.\n- `path_not_found` (404): The directory does not exist.\n- `unknown_preference` (404): No preference has that name.\n- `already_running` (409): The same job is already running.\n- `already_set_up` (409): An administrator already exists.\n- `client_is_public` (409): A public client has no secrets.\n- `download_client_name_taken` (409): Another download client has that name.\n- `email_taken` (409): Another user has this email address.\n- `format_name_taken` (409): Another custom format has that name.\n- `grab_closed` (409): The download is over; only an open download can be removed.\n- `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.\n- `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.\n- `indexer_name_taken` (409): Another indexer has that name.\n- `job_inactive` (409): The task's job was canceled or failed.\n- `last_admin` (409): The change would leave no enabled administrator.\n- `last_sign_in_method` (409): The change would leave the account with no way to sign in.\n- `folder_taken` (409): The target folder already holds files that are not the title's.\n- `library_busy` (409): A scan, metadata refresh or title move holds the library.\n- `library_exists` (409): Another library uses this root path.\n- `no_download_client` (409): No enabled download client takes the release's protocol, or none the title's tags allow.\n- `no_profile` (409): No quality profile exists to judge releases.\n- `no_playable_file` (409): The item has no file to play.\n- `not_failed` (409): The task is not failed.\n- `not_in_library` (409): No library holds the title.\n- `not_paused` (409): The job is not paused.\n- `not_probed` (409): The file has not been probed.\n- `not_running` (409): The job is no longer active.\n- `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.\n- `passkey_exists` (409): The passkey is already registered.\n- `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.\n- `path_mapping_taken` (409): Another mapping has that host and remote folder.\n- `profile_name_taken` (409): Another profile has that name.\n- `request_state` (409): The request is not in a state that allows this.\n- `role_name_taken` (409): Another role has that name.\n- `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.\n- `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.\n- `too_many_secrets` (409): The client keeps the most secrets allowed.\n- `username_taken` (409): Another user has that username.\n- `user_in_room` (409): The user is already in a Lounge Room.\n- `body_too_large` (413): The request body is too large.\n- `bad_name` (422): The Lounge Room name is invalid.\n- `cannot_play` (422): No playback plan fits the file and client.\n- `no_file` (422): The item has no playable file for a Lounge Room.\n- `probe_failed` (422): The file could not be probed.\n- `issues_full` (429): The issue list is full until an admin resolves or deletes issues.\n- `rate_limited` (429): Too many requests; wait for Retry-After.\n- `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.\n- `files_not_deleted` (500): Some files could not be deleted from disk; the title is kept and `details.failed` lists them.\n- `internal` (500): An internal error; the cause is in the server log.\n- `not_implemented` (501): The feature is not configured on this server.\n- `download_client_error` (502): The download client failed or could not be reached.\n- `indexer_error` (502): The indexer failed or could not be reached.\n- `provider_error` (502): No metadata provider answered.\n- `no_providers` (503): No metadata provider is configured.\n- `preparing` (503): The file is being prepared for its first play; retry after Retry-After.\n- `transcode_busy` (503): Transcoding is at capacity.\n- `unhealthy` (503): The database is unreachable.\n",
+        "description": "Every `error.code` the server sends, with the status it comes with.\nGenerated from `src/platform/api/codes.rs`.\n\n- `empty_patch` (400): The patch sets no field.\n- `invalid_access` (400): A replace request left out a required list.\n- `invalid_after` (400): The `after` value is not a non-negative integer.\n- `invalid_client` (400): A field of the client info is too long.\n- `invalid_client_name` (400): The client name is too long.\n- `invalid_client_field` (400): A client field is invalid; the message names it.\n- `invalid_collection_id` (400): The collection filter is too long.\n- `invalid_cursor` (400): The pagination cursor is malformed.\n- `invalid_download_client` (400): The download client settings are invalid.\n- `invalid_email` (400): The email address is not valid.\n- `invalid_format` (400): The custom format is invalid.\n- `invalid_genre` (400): The genre filter is too long.\n- `invalid_grab` (400): The release to grab is invalid.\n- `invalid_id` (400): The id in the body does not match the path.\n- `invalid_indexer` (400): The indexer settings are invalid.\n- `invalid_items` (400): The import holds too few or too many folders.\n- `invalid_json` (400): The JSON body is malformed or has unknown fields.\n- `invalid_kind` (400): The kind is not one of the allowed values.\n- `invalid_last_event_id` (400): Last-Event-ID is not a non-negative integer.\n- `invalid_level` (400): The log level is not one of the allowed values.\n- `invalid_library_id` (400): The library filter is invalid.\n- `invalid_limit` (400): The page size is out of range.\n- `invalid_min_items` (400): min_items is out of range.\n- `invalid_name` (400): The name is empty or too long.\n- `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.\n- `invalid_note` (400): The note is too long.\n- `invalid_passkey_name` (400): The passkey name must be 1 to 64 characters.\n- `invalid_password` (400): The new password does not meet the rules.\n- `invalid_path` (400): The path is missing or invalid.\n- `invalid_path_mapping` (400): The remote path mapping is invalid.\n- `invalid_position` (400): The position is out of range.\n- `invalid_preference` (400): The preference value is invalid.\n- `invalid_preferences` (400): The preferences document is invalid.\n- `invalid_priority` (400): The priority is not one of the allowed values.\n- `invalid_profile` (400): The quality profile is invalid.\n- `invalid_quality` (400): The quality definition is invalid.\n- `invalid_query` (400): The search query is invalid.\n- `invalid_query_string` (400): The query string is malformed.\n- `invalid_release_name` (400): The release name is empty or too long.\n- `invalid_report` (400): The report names neither a request nor a job.\n- `invalid_request` (400): The request for a title is invalid; `details.field` names the field.\n- `invalid_role` (400): The role is invalid.\n- `invalid_root_path` (400): The library root path is invalid.\n- `invalid_scan_interval` (400): The scan interval is out of range.\n- `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.\n- `invalid_schedule` (400): The schedule is not a valid interval or cron pattern.\n- `invalid_season` (400): The season is not a number.\n- `invalid_setting` (400): The settings request is invalid.\n- `invalid_size_limits` (400): The size limits are invalid.\n- `invalid_sort` (400): The sort order is not one of the allowed values.\n- `invalid_state` (400): The state filter is not one of the allowed values.\n- `invalid_step` (400): The step is not one of the allowed values.\n- `invalid_subtitle` (400): The subtitle track is invalid.\n- `invalid_tag` (400): The tag filter is too long.\n- `invalid_time` (400): A time is not an RFC 3339 time, or a needed time window is missing.\n- `invalid_title` (400): The title is too long.\n- `invalid_ttl` (400): ttl_minutes must be 1 to 10080.\n- `invalid_user` (400): A user field is invalid.\n- `invalid_username` (400): The username does not meet the rules.\n- `invalid_value` (400): A setting value is invalid.\n- `invalid_window` (400): The time window is not a positive duration.\n- `invalid_year` (400): The year is not a four-digit year.\n- `not_a_directory` (400): The path is not a directory.\n- `passkey_rejected` (400): The authenticator response was not accepted.\n- `too_many_shortcuts` (400): The user keeps the most shortcuts allowed.\n- `unknown_format` (400): A score names a custom format that does not exist.\n- `unsafe_root` (400): Files are not deleted from the top of a disk.\n- `invalid_credentials` (401): The username or password is wrong.\n- `invalid_login_code` (401): The login code is invalid, used or expired.\n- `unauthenticated` (401): No valid session was sent.\n- `files_not_writable` (403): The server cannot write to the library folder.\n- `forbidden` (403): The operation needs an administrator.\n- `forbidden_origin` (403): The page origin may not open a Lounge Room socket.\n- `loopback_only` (403): The operation is open only from a loopback address.\n- `missing_permission` (403): The user lacks a permission the request needs; `details.permission` names it.\n- `online_search_disabled` (403): Online search is turned off for users.\n- `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.\n- `permission_denied` (403): The server may not read the path.\n- `file_not_found` (404): The file does not belong to the item.\n- `no_preference` (404): Nothing is stored for the preference.\n- `no_progress` (404): No progress is stored for the item.\n- `not_found` (404): The resource does not exist; `details` names it.\n- `path_not_found` (404): The directory does not exist.\n- `unknown_preference` (404): No preference has that name.\n- `already_running` (409): The same job is already running.\n- `already_set_up` (409): An administrator already exists.\n- `client_is_public` (409): A public client has no secrets.\n- `download_client_name_taken` (409): Another download client has that name.\n- `email_taken` (409): Another user has this email address.\n- `format_name_taken` (409): Another custom format has that name.\n- `grab_closed` (409): The download is over; only an open download can be removed, paused or resumed.\n- `grab_exists` (409): The release is already being downloaded; `details.grab_id` names the grab.\n- `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.\n- `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.\n- `indexer_name_taken` (409): Another indexer has that name.\n- `job_inactive` (409): The task's job was canceled or failed.\n- `last_admin` (409): The change would leave no enabled administrator.\n- `last_sign_in_method` (409): The change would leave the account with no way to sign in.\n- `folder_taken` (409): The target folder already holds files that are not the title's.\n- `library_busy` (409): A scan, metadata refresh or title move holds the library.\n- `library_exists` (409): Another library uses this root path.\n- `no_download_client` (409): No enabled download client takes the release's protocol, or none the title's tags allow.\n- `no_profile` (409): No quality profile exists to judge releases.\n- `no_playable_file` (409): The item has no file to play.\n- `not_failed` (409): The task is not failed.\n- `not_in_library` (409): No library holds the title.\n- `not_paused` (409): The job is not paused.\n- `not_probed` (409): The file has not been probed.\n- `not_running` (409): The job is no longer active.\n- `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.\n- `passkey_exists` (409): The passkey is already registered.\n- `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.\n- `pause_unsupported` (409): The download client cannot pause or resume the download, or it was deleted.\n- `path_mapping_taken` (409): Another mapping has that host and remote folder.\n- `profile_name_taken` (409): Another profile has that name.\n- `request_exists` (409): The film already has an open request in that library; `details.request_id` names it.\n- `request_state` (409): The request is not in a state that allows this.\n- `role_name_taken` (409): Another role has that name.\n- `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.\n- `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.\n- `too_many_secrets` (409): The client keeps the most secrets allowed.\n- `username_taken` (409): Another user has that username.\n- `user_in_room` (409): The user is already in a Lounge Room.\n- `body_too_large` (413): The request body is too large.\n- `bad_name` (422): The Lounge Room name is invalid.\n- `cannot_play` (422): No playback plan fits the file and client.\n- `no_file` (422): The item has no playable file for a Lounge Room.\n- `probe_failed` (422): The file could not be probed.\n- `issues_full` (429): The issue list is full until an admin resolves or deletes issues.\n- `rate_limited` (429): Too many requests; wait for Retry-After.\n- `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.\n- `files_not_deleted` (500): Some files could not be deleted from disk; the title is kept and `details.failed` lists them.\n- `internal` (500): An internal error; the cause is in the server log.\n- `not_implemented` (501): The feature is not configured on this server.\n- `download_client_error` (502): The download client failed or could not be reached.\n- `indexer_error` (502): The indexer failed or could not be reached.\n- `provider_error` (502): No metadata provider answered.\n- `no_providers` (503): No metadata provider is configured.\n- `preparing` (503): The file is being prepared for its first play; retry after Retry-After.\n- `transcode_busy` (503): Transcoding is at capacity.\n- `unhealthy` (503): The database is unreachable.\n",
         "enum": [
           "empty_patch",
           "invalid_access",
@@ -16055,6 +16364,7 @@
           "email_taken",
           "format_name_taken",
           "grab_closed",
+          "grab_exists",
           "history_not_failable",
           "indexer_limit_reached",
           "indexer_name_taken",
@@ -16075,8 +16385,10 @@
           "oidc_unavailable",
           "passkey_exists",
           "passkeys_unavailable",
+          "pause_unsupported",
           "path_mapping_taken",
           "profile_name_taken",
+          "request_exists",
           "request_state",
           "role_name_taken",
           "role_restricts_client",
@@ -17331,6 +17643,7 @@
           "id",
           "kind",
           "key",
+          "subject",
           "state",
           "priority",
           "created_at",
@@ -17342,13 +17655,14 @@
           },
           "kind": {
             "type": "string",
-            "description": "`scan`, `metadata` and `reindex` (search index rebuild);\n`title-search` and `title-move` (one title); `wanted-missing`,\n`wanted-cutoff` and `rss-sync` (the timed Wanted searches).\n`progress` and `result` follow the kind.\n",
+            "description": "`scan`, `metadata` and `reindex` (search index rebuild);\n`title-search` and `title-move` (one title); `request-search`\n(one request: what the request asks for, made by the requester);\n`wanted-missing`, `wanted-cutoff` and `rss-sync` (the timed Wanted\nsearches). `progress` and `result` follow the kind.\n",
             "enum": [
               "scan",
               "metadata",
               "reindex",
               "title-search",
               "title-move",
+              "request-search",
               "wanted-missing",
               "wanted-cutoff",
               "rss-sync"
@@ -17356,7 +17670,14 @@
           },
           "key": {
             "type": "string",
-            "description": "What the job runs on: the library id for `scan` and `metadata`\n(`changes:<provider>` for the timed metadata refresh), `search` for\n`reindex`, `series:<id>` or `movie:<id>` for `title-search` and\n`title-move`, and the kind itself for `wanted-missing`,\n`wanted-cutoff` and `rss-sync`.\n"
+            "description": "What the job runs on: the library id for `scan` and `metadata`\n(`changes:<provider>` for the timed metadata refresh), `search` for\n`reindex`, `series:<id>` or `movie:<id>` for `title-search` and\n`title-move`, the request id for `request-search`, and the kind\nitself for `wanted-missing`,\n`wanted-cutoff` and `rss-sync`.\n"
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the job runs on, in words; set for `request-search`,\n`title-search` and `title-move`, null for the other kinds (their\n`key` names a library or a provider). A film has its year\n(\"Dune (2021)\"); a series request adds what it asks for\n(\"Severance · Season 2\", \"Severance · S02E04\",\n\"Severance · Season 2 · 3 episodes\", \"Severance · All seasons\").\nA start that joins an active job keeps the job's subject.\n"
           },
           "state": {
             "type": "string",
@@ -17426,7 +17747,7 @@
             ]
           },
           "result": {
-            "description": "Kept even when the job failed. A `title-search` job's result is a\n`TitleSearchJobResult`; a `title-move` job's is a\n`TitleMoveJobResult`; a `wanted-missing` or `wanted-cutoff` job's\nis a `WantedJobResult`; an `rss-sync` job's is an\n`RssSyncJobResult`.\n",
+            "description": "Kept even when the job failed. A `title-search` or\n`request-search` job's result is a `TitleSearchJobResult`; a `title-move` job's is a\n`TitleMoveJobResult`; a `wanted-missing` or `wanted-cutoff` job's\nis a `WantedJobResult`; an `rss-sync` job's is an\n`RssSyncJobResult`.\n",
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ScanResult"
@@ -20398,7 +20719,7 @@
             }
           },
           "subtitle": {
-            "description": "The chosen subtitle track as a file the client renders itself:\n`format: ass` is a complete .ass document for libass (ASS and SSA\ntracks in Matroska or WebM), `format: vtt` is a complete WebVTT\ndocument (SRT and WebVTT tracks in Matroska or WebM), and\n`format: pgs` is a raw .sup stream for a bitmap renderer (PGS\ntracks in Matroska). Otherwise null,\nso a client that cannot render a format ignores the object. It\nis also null for a track burned into the picture (`transcode_reason: burn_subtitle`).\nA transcoded stream with a selected text track keeps its document:\nit is served from the source file.\n",
+            "description": "The chosen subtitle track, which the client renders itself.\n`format: ass` (ASS and SSA tracks in Matroska or WebM) and\n`format: vtt` (SRT and WebVTT tracks in Matroska or WebM) come in\n`segments`; `format: pgs` (PGS tracks in Matroska) is a raw .sup\nstream at `url` for a bitmap renderer. Otherwise null, so a\nclient that cannot render a format ignores the object. It is also\nnull for a track burned into the picture\n(`transcode_reason: burn_subtitle`) and for a track the engine\ndoes not serve. A transcoded stream with a selected text track\nkeeps its subtitles: they are read from the source file.\n",
             "type": [
               "object",
               "null"
@@ -20406,8 +20727,7 @@
             "required": [
               "number",
               "format",
-              "codec",
-              "url"
+              "codec"
             ],
             "properties": {
               "number": {
@@ -20428,7 +20748,39 @@
                 "type": "string"
               },
               "url": {
-                "type": "string"
+                "type": "string",
+                "description": "The whole raw document. Present for `format: pgs` only."
+              },
+              "segments": {
+                "description": "Present for `format: ass` and `format: vtt`. The subtitles in\nsegments on the stream's time grid, whatever the stream's\nprotocol. A segment holds the cues that start in it. The\nclient fetches the playlist once and maps the playhead to a\nsegment with its `#EXTINF` durations; it fetches the segment\nunder the playhead and one or two ahead. After a seek it also\nfetches the segments up to `lookback_ms` before the target,\nbecause a cue still on screen there started earlier. A cue can\narrive twice (a lookback segment fetched again), so the client\ndrops duplicates. Cue times are media times (a WebVTT segment\nof a transcoded stream may carry an `X-TIMESTAMP-MAP` header;\nit maps LOCAL zero and the client ignores it). A segment answers\n503 while the engine's read of that part of the file is still\nrunning (retry it), and an error, never an empty 200, when the\ntrack cannot be read.\n",
+                "type": "object",
+                "required": [
+                  "playlist_url",
+                  "segment_url",
+                  "first_index",
+                  "lookback_ms"
+                ],
+                "properties": {
+                  "playlist_url": {
+                    "type": "string",
+                    "description": "The subtitle playlist (HLS media playlist)."
+                  },
+                  "segment_url": {
+                    "type": "string",
+                    "description": "One segment, with `{index}` in place of the segment's\nnumber (the playlist's first segment is `first_index`, the\nnext is `first_index + 1`). A `vtt` segment is a WebVTT\ndocument; an `ass` segment is the `Dialogue:` lines of its\ncues, to add to the script `header_url` names.\n"
+                  },
+                  "first_index": {
+                    "type": "integer"
+                  },
+                  "lookback_ms": {
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "header_url": {
+                    "type": "string",
+                    "description": "The ASS script without events (script info, styles, the\nevents format line). Present for `format: ass` only.\n"
+                  }
+                }
               }
             }
           },
@@ -21811,6 +22163,20 @@
             "default": "research",
             "description": "`usenet` only: what happens when a stream file misses articles\nat two health checks in a row. `research` blocklists the\nrelease, deletes the file and searches again when the item is\nmonitored; `remove` does the same without the search; `nothing`\nonly writes the `health_check_failed` history event (every\naction writes it once). Any other kind refuses it\n(`invalid_download_client`, field `on_unhealthy`).\n"
           },
+          "on_import_failure": {
+            "type": "string",
+            "enum": [
+              "wait",
+              "research"
+            ],
+            "default": "wait",
+            "description": "What a finished download that cannot be imported does (any kind).\n`wait` keeps the download and sets the grab `import_failed` until\nan administrator retries the import or removes it, as Sonarr does;\n`research` blocklists the release, sets the grab `failed`, removes\nthe download when `remove_failed` is on, and searches again when\nthe item is monitored.\n"
+          },
+          "redownload_failed": {
+            "type": "boolean",
+            "default": true,
+            "description": "Search again after a failed download (any kind): the release is\nblocklisted and the next one is searched for, also when no\nrequest asked for the grab.\n"
+          },
           "repair": {
             "type": "string",
             "enum": [
@@ -21854,6 +22220,8 @@
           "connections",
           "verify",
           "on_unhealthy",
+          "on_import_failure",
+          "redownload_failed",
           "repair",
           "tags",
           "created_at",
@@ -21961,6 +22329,18 @@
             "nullable": true,
             "description": "`usenet`: the action after two failed health checks. A client saved before the setting shows `research`. Null for other kinds."
           },
+          "on_import_failure": {
+            "type": "string",
+            "enum": [
+              "wait",
+              "research"
+            ],
+            "description": "What a finished download that cannot be imported does. A client saved before the setting shows `wait`."
+          },
+          "redownload_failed": {
+            "type": "boolean",
+            "description": "Whether a failed download is searched for again. A client saved before the setting shows `true`."
+          },
           "repair": {
             "type": "string",
             "enum": [
@@ -22039,7 +22419,9 @@
           "output_path",
           "local_path",
           "message",
-          "seeding"
+          "seeding",
+          "step",
+          "step_percent"
         ],
         "properties": {
           "id": {
@@ -22058,14 +22440,17 @@
               "queued",
               "paused",
               "downloading",
+              "checking",
               "completed",
               "failed",
               "warning"
-            ]
+            ],
+            "description": "`checking`: the built-in Usenet engine checks the post (its\nheaders, its files, that its articles exist) before it downloads\nor streams it; `step` and `step_percent` say how far it got.\n"
           },
           "total_bytes": {
             "type": "integer",
-            "nullable": true
+            "nullable": true,
+            "description": "While `checking`, the post's encoded size (the NZB's article sizes)."
           },
           "remaining_bytes": {
             "type": "integer",
@@ -22093,6 +22478,18 @@
           "seeding": {
             "type": "boolean",
             "description": "A completed torrent that is still seeding."
+          },
+          "step": {
+            "type": "string",
+            "nullable": true,
+            "description": "While `checking`, the step the engine is on, as a label (for example \"Checking articles\"); null otherwise."
+          },
+          "step_percent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "nullable": true,
+            "description": "While `checking`, how far the check got; null otherwise."
           }
         }
       },
@@ -23086,7 +23483,8 @@
           "state",
           "message",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "request_id"
         ],
         "properties": {
           "id": {
@@ -23147,12 +23545,14 @@
               "grabbed",
               "downloading",
               "completed",
+              "importing",
+              "import_failed",
               "imported",
               "failed",
               "lost",
               "removed"
             ],
-            "description": "`grabbed` sent; `downloading` in the client; `completed` finished\nbut not imported (`message` says why); `imported` in the library;\n`failed` blocklisted; `lost` the client no longer has it; `removed`\nan administrator removed it. moss polls the clients every minute.\n"
+            "description": "`grabbed` sent; `downloading` in the client; `completed` finished\nbut not imported (`message` says why); `importing` moss is\nimporting the files now (a stop puts it back to `completed`, and\nthe import runs again); `import_failed` finished\nbut the import failed, and it waits for an administrator to retry\nthe import (`retryGrabImport`) or remove the download (`message`\nsays why); `imported` in the library;\n`failed` blocklisted; `lost` the client no longer has it; `removed`\nan administrator removed it. moss polls the clients every minute,\nand at once after a new grab or when a built-in Usenet job\nfinishes or fails.\n"
           },
           "message": {
             "type": "string",
@@ -23165,6 +23565,74 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The request whose search made the grab; null for a grab no request made."
+          }
+        }
+      },
+      "DownloadLive": {
+        "type": "object",
+        "description": "What the download client says about a download now.",
+        "required": [
+          "status",
+          "total_bytes",
+          "remaining_bytes",
+          "eta_seconds",
+          "message",
+          "seeding",
+          "step",
+          "step_percent"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "downloading",
+              "checking",
+              "paused",
+              "completed",
+              "failed",
+              "warning"
+            ],
+            "description": "`checking`: the built-in Usenet engine checks the post (its\nheaders, its files, that its articles exist) before it downloads\nor streams it; `step` and `step_percent` say how far it got.\n"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "nullable": true,
+            "description": "While `checking`, the post's encoded size (the NZB's article sizes)."
+          },
+          "remaining_bytes": {
+            "type": "integer",
+            "nullable": true
+          },
+          "eta_seconds": {
+            "type": "integer",
+            "nullable": true
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "seeding": {
+            "type": "boolean"
+          },
+          "step": {
+            "type": "string",
+            "nullable": true,
+            "description": "While `checking`, the step the engine is on, as a label (for example \"Checking articles\"); null otherwise."
+          },
+          "step_percent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "nullable": true,
+            "description": "While `checking`, how far the check got; null otherwise."
           }
         }
       },
@@ -23177,62 +23645,259 @@
             "type": "object",
             "required": [
               "live",
-              "client_error"
+              "client_error",
+              "can_pause"
             ],
             "properties": {
               "live": {
                 "nullable": true,
                 "description": "What the client says now; null when it could not be asked or does not list the download.",
-                "type": "object",
-                "required": [
-                  "status",
-                  "total_bytes",
-                  "remaining_bytes",
-                  "eta_seconds",
-                  "message",
-                  "seeding"
-                ],
-                "properties": {
-                  "status": {
-                    "type": "string",
-                    "enum": [
-                      "queued",
-                      "downloading",
-                      "paused",
-                      "completed",
-                      "failed",
-                      "warning"
-                    ]
-                  },
-                  "total_bytes": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "remaining_bytes": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "eta_seconds": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "message": {
-                    "type": "string",
-                    "nullable": true
-                  },
-                  "seeding": {
-                    "type": "boolean"
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/DownloadLive"
                   }
-                }
+                ]
               },
               "client_error": {
                 "type": "string",
                 "nullable": true,
                 "description": "Why the client could not be asked."
+              },
+              "can_pause": {
+                "type": "boolean",
+                "description": "True when the client still exists and its kind can pause\n(see `pauseGrab`). Blackhole clients and the built-in\nUsenet engine cannot pause.\n"
               }
             }
           }
         ]
+      },
+      "TitleAcquisition": {
+        "type": "object",
+        "description": "One part of a title: the film, a whole season (`episodes` empty) or\nsome episodes of a season. It has an open request, an open\ndownload, or both.\n",
+        "required": [
+          "season",
+          "episodes",
+          "request",
+          "grab"
+        ],
+        "properties": {
+          "season": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Null for a film."
+          },
+          "episodes": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "The episode numbers, lowest first. Empty for a film or a whole season."
+          },
+          "request": {
+            "nullable": true,
+            "description": "The open request; null for a download no request holds.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TitleAcquisitionRequest"
+              }
+            ]
+          },
+          "grab": {
+            "nullable": true,
+            "description": "The open download; null when the request has none.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TitleAcquisitionGrab"
+              }
+            ]
+          }
+        }
+      },
+      "TitleAcquisitionRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "user_id",
+          "requested_by",
+          "mine",
+          "created_at",
+          "searched_at",
+          "searching",
+          "reason",
+          "next_search_at",
+          "job_id",
+          "episodes_total",
+          "episodes_covered"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "wanted",
+              "grabbed",
+              "available"
+            ],
+            "description": "`available` only beside a just-imported download (see `getTitleAcquisition`)."
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string",
+            "nullable": true,
+            "description": "The requester's display name; null when the user is gone."
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "True when the caller made the request."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "searched_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "searching": {
+            "type": "boolean",
+            "description": "True while moss searches the request's releases now."
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true,
+            "description": "The last search's outcome while `wanted` (for example \"no releases were found\"); null when there is none."
+          },
+          "next_search_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When moss searches a `wanted` request again on its own: after a\ndownload failed because the Usenet providers were unavailable, the\nretry time (10 minutes, then 30 minutes, 1 hour, then 6 hours for\neach such failure in a row); else the last search plus 6 hours (a\nrequest never searched: from when it was made or approved). Null\nfor other states. The search runs at the next sweep after this\ntime (the sweep runs every 15 minutes).\n"
+          },
+          "job_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "The `request-search` job that searched the request last, or searches it now (see the jobs routes); null before its first search."
+          },
+          "episodes_total": {
+            "type": "integer",
+            "nullable": true,
+            "description": "The aired episodes the request asks for (unaired ones are left out). Null for a film, and for a series not in the request's library yet."
+          },
+          "episodes_covered": {
+            "type": "integer",
+            "nullable": true,
+            "description": "How many of `episodes_total` have a file in the library or an imported download of the request. Null when `episodes_total` is."
+          }
+        }
+      },
+      "TitleAcquisitionGrab": {
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "release_title",
+          "indexer_name",
+          "client_name",
+          "protocol",
+          "size",
+          "quality",
+          "created_at",
+          "imported_at",
+          "message",
+          "live",
+          "client_error",
+          "can_pause",
+          "episodes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "grabbed",
+              "downloading",
+              "completed",
+              "importing",
+              "imported",
+              "import_failed"
+            ],
+            "description": "`imported` only while the catalog does not have its files yet (see `getTitleAcquisition`); its `live` is null."
+          },
+          "imported_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When it was imported; null unless `imported`."
+          },
+          "release_title": {
+            "type": "string"
+          },
+          "indexer_name": {
+            "type": "string",
+            "nullable": true,
+            "description": "Null when the indexer is unknown or was deleted."
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "usenet",
+              "torrent"
+            ]
+          },
+          "size": {
+            "type": "integer",
+            "nullable": true
+          },
+          "quality": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "live": {
+            "nullable": true,
+            "description": "What the client says now; null when it could not be asked or does not list the download.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DownloadLive"
+              }
+            ]
+          },
+          "client_error": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why the client could not be asked."
+          },
+          "can_pause": {
+            "type": "boolean",
+            "description": "As `QueueEntry.can_pause`."
+          },
+          "episodes": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "The episode numbers of the item's season the download holds,\nlowest first: those its target lists, else those its release\nname holds. A season pack (the target lists no episodes and the\nrelease names none) holds every episode of the season the\nstored guide knows. Empty for a film, for a release numbered\nonly by absolute episode, and for a season the guide does not\nknow.\n"
+          }
+        }
       },
       "BlocklistEntry": {
         "type": "object",
@@ -23284,7 +23949,7 @@
       },
       "GrabTarget": {
         "type": "object",
-        "description": "What a grab is for, so the finished download can be imported: a film\n(`kind: movie`) or episodes of one season (`kind: episode`; no\n`episodes` takes the whole season). Without a target the download is\nleft in the client and its grab stays `completed` with a message.\n",
+        "description": "What a grab is for, so the finished download can be imported: a film\n(`kind: movie`) or episodes of one season (`kind: episode`; no\n`episodes` takes the whole season). Without a target the download is\nleft in the client and its grab is `import_failed` with a message.\n",
         "required": [
           "kind",
           "library_id",
@@ -23337,6 +24002,11 @@
                 },
                 "title": {
                   "type": "string"
+                },
+                "absolute": {
+                  "type": "integer",
+                  "description": "The absolute number (anime)",
+                  "when known.": null
                 }
               }
             }
@@ -23524,8 +24194,23 @@
                 "items": {
                   "$ref": "#/components/schemas/TitleRequest"
                 }
+              },
+              "title_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The library's film or series id (the title page) when the title is in the library; a request approved at once adds it. Null for a `pending` request of a title the library does not have."
+              },
+              "searching": {
+                "type": "boolean",
+                "description": "The later step (details, split, series type, monitor, search) runs after this answer."
               }
-            }
+            },
+            "required": [
+              "title_id",
+              "searching"
+            ]
           }
         ]
       },
@@ -23565,7 +24250,8 @@
                 "id",
                 "name",
                 "profile_id",
-                "default"
+                "default",
+                "seasons"
               ],
               "properties": {
                 "id": {
@@ -23583,6 +24269,13 @@
                 },
                 "default": {
                   "type": "boolean"
+                },
+                "seasons": {
+                  "type": "array",
+                  "description": "Series only; empty for a film. The seasons a request into\nthis library names: the library series' own seasons, in\nits episode order, when the title is in this library;\nelse the guide's, in seasons order.\n",
+                  "items": {
+                    "$ref": "#/components/schemas/RequestSeason"
+                  }
                 }
               }
             }
@@ -23651,33 +24344,9 @@
           },
           "seasons": {
             "type": "array",
-            "description": "Series only; empty for a film.",
+            "description": "Series only; empty for a film. The default library's `seasons`.",
             "items": {
-              "type": "object",
-              "required": [
-                "number",
-                "name",
-                "episode_count",
-                "air_date"
-              ],
-              "properties": {
-                "number": {
-                  "type": "integer"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "episode_count": {
-                  "type": "integer"
-                },
-                "air_date": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "format": "date"
-                }
-              }
+              "$ref": "#/components/schemas/RequestSeason"
             }
           },
           "defaults": {
@@ -23758,9 +24427,36 @@
                 "items": {
                   "type": "integer"
                 },
-                "description": "Series only; every known season but 0."
+                "description": "Series only; every season of the default library's `seasons` but 0."
               }
             }
+          }
+        }
+      },
+      "RequestSeason": {
+        "type": "object",
+        "required": [
+          "number",
+          "name",
+          "episode_count",
+          "air_date"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "episode_count": {
+            "type": "integer"
+          },
+          "air_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
           }
         }
       },
@@ -23792,7 +24488,12 @@
           "searched_at",
           "created_at",
           "updated_at",
-          "options"
+          "options",
+          "searching",
+          "job_id",
+          "episodes_total",
+          "episodes_covered",
+          "next_search_at"
         ],
         "properties": {
           "id": {
@@ -23833,7 +24534,8 @@
           },
           "season": {
             "type": "integer",
-            "nullable": true
+            "nullable": true,
+            "description": "The season. Null for a film, and for a series request with no\nseason (every season but the specials) until the later step\nsplits it into one record per season.\n"
           },
           "episodes": {
             "type": "array",
@@ -23851,7 +24553,7 @@
               "declined",
               "cancelled"
             ],
-            "description": "`pending` waits for an administrator; `wanted` is searched (the\nlast search's outcome is in `reason`); `grabbed` has an open\ndownload (`grab_id`); `available` was imported. A failed download\ngoes back to `wanted` and is searched again.\n"
+            "description": "`pending` waits for an administrator; `wanted` is searched (what\nis still missing, such as \"No release found yet for 4 of 12\nepisodes (E2–E5)\", is in `reason`); `grabbed` has one or more open\ndownloads (a season pack, or one per episode; `grab_id` is the\nlatest); `available` has every aired episode it asks for (a film:\nthe film) in the library. A failed download goes back to `wanted`\n(while no other download of the request is open) and is searched\nagain; one that failed because the Usenet providers were\nunavailable waits for `next_search_at` instead.\n"
           },
           "reason": {
             "type": "string",
@@ -23859,7 +24561,8 @@
           },
           "grab_id": {
             "type": "string",
-            "nullable": true
+            "nullable": true,
+            "description": "The open or last download of the request."
           },
           "approved_by": {
             "type": "string",
@@ -23880,6 +24583,31 @@
           },
           "options": {
             "$ref": "#/components/schemas/TitleRequestOptions"
+          },
+          "searching": {
+            "type": "boolean",
+            "description": "True while moss searches the request's releases now, or its `request-search` job waits to run."
+          },
+          "job_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "The `request-search` job that searched the request last, or searches it now (see the jobs routes); null before its first search."
+          },
+          "episodes_total": {
+            "type": "integer",
+            "nullable": true,
+            "description": "The aired episodes the request asks for (unaired ones are left out). Null for a film, and for a series not in the request's library yet."
+          },
+          "episodes_covered": {
+            "type": "integer",
+            "nullable": true,
+            "description": "How many of `episodes_total` have a file in the library or an imported download of the request. Null when `episodes_total` is."
+          },
+          "next_search_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "When moss searches a `wanted` request again on its own: after a\ndownload failed because the Usenet providers were unavailable, the\nretry time (10 minutes, then 30 minutes, 1 hour, then 6 hours for\neach such failure in a row); else the last search plus 6 hours (a\nrequest never searched: from when it was made or approved). Null\nfor other states. The search runs at the next sweep after this\ntime (the sweep runs every 15 minutes).\n"
           }
         }
       },

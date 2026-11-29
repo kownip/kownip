@@ -16,7 +16,7 @@ const clientBase = {
 }
 
 /** moss's indexer, client, mapping, search, grab, blocklist and request routes, in memory. */
-function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = []) {
+function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = []) {
   const calls: { method: string; path: string; body: Record<string, unknown> }[] = []
   let indexers = [{
     id: 'i1', name: 'Feed', kind: 'newznab', protocol: 'usenet', base_url: 'https://feed.example', api_path: '/api', api_key_set: true,
@@ -33,7 +33,9 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
   let requests = [{
     id: 'r1', user_id: 'u2', requested_by: 'Alice', metadata_id: 'm1', title: 'The Movie', year: 2021, kind: 'movie', library_id: 'l1', profile_id: 'p1', season: null, episodes: [],
     state: 'pending', reason: null, grab_id: null as string | null, approved_by: null, searched_at: null, created_at: T, updated_at: T,
+    job_id: null as string | null, episodes_total: null as number | null, episodes_covered: null as number | null,
   }]
+  if (extraRequests.length) requests = [...requests, ...extraRequests.map((extra) => ({ ...requests[0]!, ...extra }))]
   let blocked = [{ id: 'b1', release_title: 'Bad.Release', info_hash: null, protocol: 'usenet', indexer_id: 'i1', grab_id: 'g0', reason: 'CRC failed', created_at: T }]
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
   const grab = (id: string, title: string, state: string, message: string | null) => ({
@@ -97,6 +99,11 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
       })
     }
     if (path === '/api/v1/admin/grabs' && method === 'POST') return json(201, { id: 'g1', client_id: 'c1', client_name: 'SAB', client_item_id: 'n2', protocol: 'usenet', indexer_id: 'i1', release_title: body.title, guid: body.guid, info_hash: null, size: body.size, quality: body.quality, target: null, state: 'grabbed', message: null, created_at: T, updated_at: T })
+    if (path === '/api/v1/admin/grabs' && url.includes('request=r1')) {
+      return json(200, { items: [{ ...grab('g4', 'First.Try', 'failed', 'CRC failed'), request_id: 'r1' }, { ...grab('q1', 'Busy.Release', 'downloading', null), request_id: 'r1', created_at: '2026-01-02T00:00:00Z' }], next_cursor: null })
+    }
+    if (path === '/api/v1/admin/grabs/g4' && method === 'GET') return json(200, { ...grab('g4', 'First.Try', 'failed', 'CRC failed'), request_id: 'r1' })
+    if (path === '/api/v1/admin/grabs/g8' && method === 'GET') return json(200, { ...grab('g8', 'Lone.Release', 'imported', null), request_id: null })
     if (path === '/api/v1/admin/grabs') {
       const page = url.includes('cursor=c2')
         ? { items: [grab('g2', 'Older.Release', 'failed', 'CRC failed')], next_cursor: null }
@@ -665,4 +672,144 @@ test('the request settings change approval and a library default profile', async
   fireEvent.change(select, { target: { value: 'p1' } })
   await waitFor(() => expect(sent('PUT', '/api/v1/admin/libraries/l1/quality-profile')).toHaveLength(1))
   expect(sent('PUT', '/api/v1/admin/libraries/l1/quality-profile')[0]!.body).toEqual({ profile_id: 'p1' })
+})
+
+test('requestTitle: the season, "all seasons" for a series request with no season, nothing for a film', async () => {
+  const { requestTitle } = await import('./AcquisitionDownloads')
+  const r = { title: 'Ashfall', year: 2019, metadata_id: 's1', kind: 'episode', season: 2, episodes: [1, 2] } as Parameters<typeof requestTitle>[0]
+  expect(requestTitle(r)).toBe('Ashfall (2019) · season 2 · episodes 1, 2')
+  expect(requestTitle({ ...r, season: null, episodes: [] })).toBe('Ashfall (2019) · all seasons')
+  expect(requestTitle({ ...r, kind: 'movie', season: null, episodes: [] })).toBe('Ashfall (2019)')
+})
+
+test('queueStatus: the stage names of the title page, moss\'s import state first', async () => {
+  const { queueStatus, progress } = await import('./AcquisitionDownloads')
+  type Entry = Parameters<typeof queueStatus>[0]
+  const live = { status: 'downloading', total_bytes: 2_000_000_000, remaining_bytes: 500_000_000, eta_seconds: 60, message: null, seeding: false }
+  const e = (over: Record<string, unknown>) => ({ state: 'downloading', client_name: 'SAB', client_error: null, live, ...over }) as unknown as Entry
+  expect(queueStatus(e({}))).toBe('Downloading')
+  expect(queueStatus(e({ live: { ...live, status: 'queued' } }))).toBe('Sent to SAB')
+  const checking = e({ live: { ...live, status: 'checking', step: 'Reading PAR2', step_percent: 40 } })
+  expect(queueStatus(checking)).toBe('Verifying · Reading PAR2 · 40%')
+  expect(progress(checking)).toBe('')
+  expect(queueStatus(e({ live: { ...live, status: 'checking', step: null, step_percent: null } }))).toBe('Verifying')
+  expect(queueStatus(e({ live: { ...live, status: 'paused' } }))).toBe('Paused')
+  expect(queueStatus(e({ live: { ...live, status: 'warning' } }))).toBe('Stalled')
+  expect(queueStatus(e({ live: { ...live, status: 'failed' } }))).toBe('Download failed')
+  expect(queueStatus(e({ live: { ...live, status: 'completed' } }))).toBe('Importing')
+  expect(queueStatus(e({ state: 'completed', live: null }))).toBe('Importing')
+  expect(queueStatus(e({ state: 'importing', live: { ...live, status: 'completed' } }))).toBe('Importing')
+  expect(queueStatus(e({ state: 'imported', live: { ...live, status: 'completed', seeding: true } }))).toBe('Adding to library')
+  expect(queueStatus(e({ state: 'import_failed' }))).toBe('Import failed')
+  expect(queueStatus(e({ live: { ...live, seeding: true } }))).toBe('Seeding')
+  expect(queueStatus(e({ live: null, client_error: 'refused' }))).toBe('Client not reached')
+})
+
+test('the queue shows a checking release as Verifying', async () => {
+  cleanup()
+  server = fakeServer([], [{
+    id: 'q2', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q2', protocol: 'usenet', indexer_id: 'i1', release_title: 'Check.Release', guid: 'q2',
+    info_hash: null, size: 1_000_000_000, quality: 'webdl-1080p', target: null, state: 'downloading', message: null, created_at: T, updated_at: T,
+    live: { status: 'checking', total_bytes: 1_000_000_000, remaining_bytes: 0, eta_seconds: null, message: null, seeding: false, step: 'Checking articles', step_percent: 72 },
+    client_error: null,
+  }])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download')
+  const table = await screen.findByRole('table', { name: 'Queue' })
+  expect(await within(table).findByText('Verifying · Checking articles · 72%')).toBeTruthy()
+})
+
+test('request states use the stage names; a wanted request reads Searching only while a search runs', async () => {
+  const { requestLabel } = await import('./AcquisitionDownloads')
+  type R = Parameters<typeof requestLabel>[0]
+  const r = (state: string, searching?: boolean) => ({ state, searching }) as unknown as R
+  expect(requestLabel(r('pending'))).toBe('Waiting for approval')
+  expect(requestLabel(r('wanted', true))).toBe('Searching')
+  expect(requestLabel(r('wanted', false))).toBe('Not found yet')
+  expect(requestLabel(r('wanted'))).toBe('Not found yet')
+  expect(requestLabel(r('grabbed'))).toBe('Downloading')
+  expect(requestLabel(r('available'))).toBe('Added')
+})
+
+test('queueStatus: a wait for the Usenet provider says when the engine tries again, with no percent and no time left', async () => {
+  const { progress, queueEta, queueStatus } = await import('./AcquisitionDownloads')
+  type Entry = Parameters<typeof queueStatus>[0]
+  const e = {
+    state: 'downloading', client_name: 'kownip', client_error: null,
+    live: { status: 'checking', total_bytes: 1_000_000_000, remaining_bytes: 0, eta_seconds: 120, message: null, seeding: false, step: 'Waiting for the Usenet provider', step_percent: 0 },
+  } as unknown as Entry
+  expect(queueStatus(e)).toBe('Verifying · Waiting for the Usenet provider · retrying in 2 min')
+  expect(progress(e)).toBe('')
+  expect(queueEta(e)).toBe('')
+})
+
+test('the All requests table shows a series request\'s episode count and links to its search job; a film shows no count', async () => {
+  cleanup()
+  server = fakeServer([], [], [
+    { id: 'r3', state: 'wanted', job_id: 'j1' },
+    {
+      id: 'r2', title: 'Ashfall', year: 2019, kind: 'episode', season: 1, state: 'wanted', job_id: 'j7', episodes_total: 12, episodes_covered: 6,
+      reason: 'No release found yet for 6 of 12 episodes (E7–E12)',
+    },
+  ])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/requests/all')
+  const table = await screen.findByRole('table', { name: 'Requests' })
+  expect(await within(table).findByText('6 of 12 episodes')).toBeTruthy()
+  expect(within(table).getAllByText(/episodes$/)).toHaveLength(1)
+  const link = within(table).getByRole('link', { name: 'View job for Ashfall (2019) · season 1' })
+  expect(link).toHaveAttribute('href', adminPath('/jobs/j7'))
+  expect(within(table).getByRole('link', { name: 'View job for The Movie (2021)' })).toHaveAttribute('href', adminPath('/jobs/j1'))
+  // The pending request r1 has no job yet: no link.
+  expect(within(table).getAllByRole('link', { name: /^View job/ })).toHaveLength(2)
+})
+
+test('the queue shows the episode count of the request a download is for', async () => {
+  cleanup()
+  server = fakeServer([], [], [{ id: 'r2', title: 'Ashfall', kind: 'episode', season: 1, state: 'grabbed', grab_id: 'q1', episodes_total: 12, episodes_covered: 4 }])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download')
+  const table = await screen.findByRole('table', { name: 'Queue' })
+  expect(await within(table).findByText('4 of 12 episodes')).toBeTruthy()
+})
+
+test('?request= lists the downloads of one request, with a chip that clears the view', async () => {
+  renderPage('/download?request=r1')
+  const table = await screen.findByRole('table', { name: 'Downloads for The Movie (2021)' })
+  await waitFor(() => expect(within(table).getByText('First.Try')).toBeTruthy())
+  expect(within(table).getAllByRole('row').slice(1).map((r) => r.textContent)).toEqual([
+    expect.stringContaining('Busy.Release'), expect.stringContaining('First.Try'),
+  ])
+  expect(within(table).getByRole('button', { name: 'Remove Busy.Release' })).toBeTruthy()
+  expect(within(table).queryByRole('button', { name: 'Remove First.Try' })).toBeNull()
+  expect(server.fetcher.mock.calls.some(([u]) => String(u).startsWith('/api/v1/admin/grabs?') && String(u).includes('request=r1'))).toBe(true)
+  const clear = screen.getByRole('link', { name: 'Show the whole queue' })
+  expect(clear).toHaveTextContent('×')
+  fireEvent.click(clear)
+  expect(await screen.findByRole('table', { name: 'Queue' })).toBeTruthy()
+})
+
+test('?grab= shows the request the grab is for and highlights the grab', async () => {
+  renderPage('/download?grab=g4')
+  const table = await screen.findByRole('table', { name: 'Downloads for The Movie (2021)' })
+  const row = await within(table).findByText('First.Try')
+  expect(row.closest('tr')).toHaveAttribute('data-selected')
+  expect(within(table).getByText('Busy.Release').closest('tr')).not.toHaveAttribute('data-selected')
+})
+
+test('?grab= for a grab with no request shows that grab alone', async () => {
+  renderPage('/download?grab=g8')
+  const table = await screen.findByRole('table', { name: 'Download: Lone.Release' })
+  expect(within(table).getByText('Lone.Release').closest('tr')).toHaveAttribute('data-selected')
+})
+
+test('the requests table links a request that has a grab to its downloads', async () => {
+  cleanup()
+  server = fakeServer([], [], [{ id: 'r2', title: 'Ashfall', year: 2019, kind: 'episode', season: 1, state: 'grabbed', grab_id: 'q1' }])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/requests/all')
+  const table = await screen.findByRole('table', { name: 'Requests' })
+  const link = await within(table).findByRole('link', { name: 'View downloads for Ashfall (2019) · season 1' })
+  expect(link).toHaveAttribute('href', adminPath('/download?request=r2'))
+  expect(within(table).getAllByRole('link', { name: /^View downloads/ })).toHaveLength(1)
 })

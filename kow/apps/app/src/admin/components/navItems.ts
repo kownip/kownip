@@ -36,6 +36,10 @@ export const REQUESTS_PATH = '/requests'
 export const REQUESTS_SETTINGS = '/requests/settings'
 export const RELEASES_PATH = '/releases'
 export const DOWNLOAD_PATH = '/download'
+/** The Download page with one grab highlighted, among the other downloads of its request when a request made it. */
+export const grabDownloadsPath = (grabId: string) => `${DOWNLOAD_PATH}?grab=${encodeURIComponent(grabId)}`
+/** The Download page with every download of one request. */
+export const requestDownloadsPath = (requestId: string) => `${DOWNLOAD_PATH}?request=${encodeURIComponent(requestId)}`
 
 /** A tab of a page's settings view, or one of a page's other pages: a route under the page, with its icon in the side
     rail. */

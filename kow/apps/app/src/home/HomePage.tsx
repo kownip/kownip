@@ -12,7 +12,8 @@ import { useCatalogSearch } from './useCatalogSearch'
 import { adminHitPath, useAdminSearch } from './adminHits'
 import { SlashTip } from './SlashTip'
 import { fetchDeferredRow, useContinueWatching, useDeferredRows, useHomeRows, useLibraries, usePinnedShortcuts, type DeferredRow, type HomeRow } from './useHomeRows'
-import { cacheRow, prioritizeRow, readCachedRow, scheduleRow } from './deferredRows'
+import { isDropped } from '../title/dropTitle'
+import { cacheRow, prioritizeRow, readCachedRow, ROW_STORE_PREFIX, scheduleRow } from './deferredRows'
 import { Popover } from './Popover'
 import { FINDER_SCALE, LARGE_LIST, fitSpot, getSpot, keptResults, resetSpot, setSpot, getLarge, toggleLarge, useLarge, useSpot, type Spot } from './finderSpot'
 import { MAX_PINNED_SHORTCUTS, MAX_ROW, art, type Title } from './mock'
@@ -870,7 +871,8 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
   }, [])
   useHomeScopes(page, skipHeroKeyboard)
   const { resuming, resumeReady, resumeSlots, resumeListReady = resumeReady, rows, rowsReady, collections = [], libraryRows = [], deferredRows = [], rowStorageKey = '' } = data
-  const featured = !showHero ? undefined : hovered ?? (resumeReady ? resuming[0] ?? (rowsReady ? rows[0]?.items[0] : undefined) : undefined)
+  // A title deleted just now leaves the hero at once, even when the person last pointed at it.
+  const featured = !showHero ? undefined : (hovered && !isDropped(hovered.id) ? hovered : undefined) ?? (resumeReady ? resuming[0] ?? (rowsReady ? rows[0]?.items[0] : undefined) : undefined)
   const { data: readyHero } = useQuery({
     queryKey: ['home-hero-ready', featured?.kind, featured?.id],
     queryFn: () => prepareHero(client, featured!),
@@ -1051,7 +1053,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
 /** The post-sign-in front page: everything on it comes from moss. `chrome` decides how the glass pieces are drawn. */
 export function HomePage({ chrome }: { chrome: Chrome }) {
   const { state } = useAuth()
-  const rowStorageKey = `kow.home.rows.v1:${getConfig().apiBase || location.origin}:${state.status === 'signedIn' ? state.user.id : ''}`
+  const rowStorageKey = `${ROW_STORE_PREFIX}${getConfig().apiBase || location.origin}:${state.status === 'signedIn' ? state.user.id : ''}`
   const { items: resuming, slots: resumeSlots, ready: resumeReady, listReady: resumeListReady } = useContinueWatching()
   const { rows, ready: rowsReady } = useHomeRows(rowStorageKey)
   const deferredRows = useDeferredRows()
