@@ -18,6 +18,18 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   counts episodes without loading them. Gate: progress and catalog tests for the new fields and the slimmer seasons;
   spec updated and re-pinned in kow; `make check`. Branch: perf/home-load, worktree: ../kownip-worktrees/home-load/moss
 
+- [ ] **One series row per show.** (Found 2026-11-28 on Jujutsu Kaisen: three rows for one TMDB id in one
+  library, made by imports before `ef3f9f6`; the user's title page was the newest row, while imports attach to the
+  oldest, so a working grab looked like a failure.) (1) A library holds one series (or film) per TMDB id: a scan or
+  import that would make a second row uses the first, and an existing duplicate is merged into the oldest row
+  (episodes, files, watch progress, history, tags, requests). (2) A grab's target names the series (or film) row it
+  was started from, and the import attaches to that row. (3) The redownload log says "a release is already on its
+  way" (info), not "the search failed", when the found release is already being downloaded. (4) Fix the `poll.rs`
+  module comment: a failed import parks as `import_failed`, it is not retried every pass. Gate: scan and import tests
+  (a second folder for the same TMDB id uses the first row; two existing rows merge with files, progress and
+  history), an import test that a target's row id wins, a redownload test for the log level; spec if the target
+  shape shows; `make check`.
+
 - [ ] **Fix the server-info tests broken by the passkeys switch** (found 2026-11-23, after `4f527ba`
   "feat(signin): apply the public URL at once and add a passkeys switch"). `GET /api/v1/server` no longer returns
   `passkeys` (it is null), so `server::tests::server_info_needs_no_sign_in` and
