@@ -34,7 +34,20 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   transcode tests. Source at git tag `go-final`. Gate: Rust integration tests
   with the same assertions, run by `make -C tests check-transcode`.
 
+- [ ] Read a Cues-path MKV segment once. The segment builder parses the cue window (whole clusters, all tracks),
+  then seeks back and reads the frame data again; over a streamed file that is two downloads (NOTLD: 100 MB read
+  for a 43 MB segment). Keep the window bytes, or a small byte cache on `FrameWindowReader`. Gate: a counting-reader
+  test (bytes read <= window size plus slack); goldens unchanged; `make -C tests ci`.
+
+- [ ] Cue window planner waits on subtitle cues. For a file whose Cues list subtitle tracks, a window's planned read size can reach GBs (NOTLD: ~2.8 GB) because the planner waits for every cued track to reach the end time. Parsing stops early, so only needed bytes are read, but the planner should ignore subtitle cues. Gate: a planner test; goldens unchanged.
+
 ## 2. Known defects
+
+- [ ] **Chrome rejects MKV AAC init (`mp4a` samplesize 0)**: an MKV AAC track has no BitDepth, `mkv/reader.rs` `audio_params` takes `bits = 0`, and `mp4/stsd_synth.rs` `write_audio_entry` writes it (as nginx-vod-module does); Chrome's MSE accepts only 8/16/24/32 and fails with `CHUNK_DEMUXER_ERROR_APPEND_FAILED` (S01E24 of The Apothecary Diaries; Safari and ffprobe accept 0). Fix: write 16 when the bit depth is absent (ISO 14496-12 template); DTS keeps its derive path. Gate: a stsd test; Chrome plays the init (MSE); goldens that copy the reference's 0 updated or registered as a deliberate difference.
+
+- [ ] **MKV open-GOP window lead** (branch `fix/mkv-open-gop-lead`, worktree `../kownip-worktrees/mkv-open-gop-lead/vod`; also the cue-mode "video ~83 ms behind audio" after the first GOP): a ranged/window parse (`parse_all` with a range, `read_frames_window`) that starts at an open-GOP key shows the whole window one lead (~83 ms on the real fixture, e.g. 12000/24000/40000 ms) later than the full parse: the window's dts origin is the key's pts, but its leading frames present before it. The raw cue path is not affected. Gate: extend `c1_tests::real_fixture_windows_on_file_timeline` to those starts; goldens unchanged; `make -C tests ci`.
+
+
 
 - [ ] **K1 Subtitle-only DASH (G8)**: MPD reports `PT0.000S`, init URL is 500.
   Gate: valid MPD with a working init, or a documented refusal (vod-test xfail G8).
