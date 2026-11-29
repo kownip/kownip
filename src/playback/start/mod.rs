@@ -1079,20 +1079,12 @@ impl Handler {
         // and they share the single expires_at.
         let token = self.signer.issue_session(&file.id, &session_id, ttl, now);
         let rel = location.trim_start_matches('/').to_string();
-        // A burned-in track is part of the picture, so there is no .ass document
-        // for it. The .ass route is keyed by the item and track, not by the
-        // manifest, so a transcoded stream with a selected text track still has
-        // one.
-        let subtitle = if selection
-            .target
-            .transcode
-            .as_ref()
-            .is_none_or(|t| t.burn_subtitle == 0)
-        {
-            subtitle_file(&info, selection.subtitle, &rel, &token, &file.id)
-        } else {
-            None
-        };
+        // The track is offered from the probed metadata alone: the start
+        // reads nothing from the source for it, so a source that fails now
+        // (a refused download connection) does not take the track away. A
+        // subtitle fetch that fails later is the client's to report.
+        let subtitle = subtitle_document(&info, &selection)
+            .and_then(|document| document.reference(&rel, &token, &file.id, &selection.target));
         let mut processing = TrackProcessing::default();
         if selection.video != 0 {
             processing.video = crate::vodengine::MODE_REMUX.to_string();
@@ -1214,7 +1206,8 @@ pub(crate) struct TrackSelection {
     subtitle: i64,
 }
 
-/// Names a complete source subtitle document for the client to render.
+/// Names the source subtitles of the selected track for the client to render:
+/// the segmented routes of a text track, or the raw document of a PGS track.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct SubtitleRef {
     number: i64,
@@ -1222,7 +1215,32 @@ pub(crate) struct SubtitleRef {
     codec: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     language: String,
-    url: String,
+    /// The whole raw document (`sub-tN.sup`), for a PGS track only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+    /// The segmented routes, for a text track (`ass` and `vtt`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    segments: Option<SubtitleSegments>,
+}
+
+/// The segmented routes of a text subtitle track. A segment holds the cues
+/// that start in it; the playlist's `#EXTINF` lines give the grid. Every URL
+/// shares the session's token.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct SubtitleSegments {
+    /// The subtitle playlist (`index-tN.m3u8`).
+    playlist_url: String,
+    /// One segment, with `{index}` where the segment's number goes: the
+    /// WebVTT cues of a `vtt` track, the `[Events]` lines of an `ass` track.
+    segment_url: String,
+    /// The number of the playlist's first segment.
+    first_index: u32,
+    /// After a seek, the client also fetches the segments this far before
+    /// the target: a cue on screen there started up to this much earlier.
+    lookback_ms: u64,
+    /// The ASS header (script info and styles), for an `ass` track only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    header_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -1326,46 +1344,100 @@ fn probed(file: &VideoFile) -> bool {
     !raw.is_empty() && raw != "null"
 }
 
-/// Returns a source subtitle document independent of whether video is
-/// transcoded. VTT uses vod's full-document DASH route, which shares the
-/// playback session's token.
-fn subtitle_file(
-    info: &MediaInfo,
-    number: i64,
-    rel: &str,
-    token: &str,
-    file_id: &str,
-) -> Option<SubtitleRef> {
-    if number == 0 || (info.container != "matroska" && info.container != "webm") {
+/// The source subtitles a selection offers: the selected text or PGS track of
+/// a Matroska or WebM file. A burned-in track is part of the picture, so it
+/// offers none. A transcoded stream with a selected text track still offers
+/// it: the routes read the source file.
+fn subtitle_document<'a>(
+    info: &'a MediaInfo,
+    selection: &selection::Selection,
+) -> Option<SubtitleDocument<'a>> {
+    let burned = selection
+        .target
+        .transcode
+        .as_ref()
+        .is_some_and(|t| t.burn_subtitle != 0);
+    let number = selection.subtitle;
+    if burned || number == 0 || (info.container != "matroska" && info.container != "webm") {
         return None;
     }
-    for track in &info.tracks {
-        if track.track_type != crate::vodengine::TRACK_SUBTITLE || track.number != number {
-            continue;
+    let track = info
+        .tracks
+        .iter()
+        .find(|t| t.track_type == crate::vodengine::TRACK_SUBTITLE && t.number == number)?;
+    let (format, extension) = if selection::is_raw_pgs(track) {
+        ("pgs", "sup")
+    } else if track.subtitle_format == "srt" || track.subtitle_format == "webvtt" {
+        ("vtt", "vtt")
+    } else if track.subtitle_format == "ass" || track.subtitle_format == "ssa" {
+        ("ass", "ass")
+    } else {
+        return None;
+    };
+    Some(SubtitleDocument {
+        track,
+        number,
+        format,
+        extension,
+    })
+}
+
+/// A subtitle track the start can offer.
+struct SubtitleDocument<'a> {
+    track: &'a crate::vodengine::Track,
+    number: i64,
+    format: &'static str,
+    extension: &'static str,
+}
+
+impl SubtitleDocument<'_> {
+    /// The track's reference. A text track gets vod's segmented routes, which
+    /// [`crate::vodengine::subtitle_location`] names for the session's target;
+    /// a PGS track gets its raw document beside the manifest. All share the
+    /// session's token. `None` when vod refuses the target, which the start's
+    /// own `location` call has already accepted.
+    fn reference(
+        &self,
+        rel: &str,
+        token: &str,
+        file_id: &str,
+        target: &crate::vodengine::Target,
+    ) -> Option<SubtitleRef> {
+        let video = |path: &str| format!("/video/{token}/{path}");
+        let mut reference = SubtitleRef {
+            number: self.number,
+            format: self.format.to_string(),
+            codec: self.track.subtitle_format.clone(),
+            language: self.track.language.clone(),
+            url: None,
+            segments: None,
+        };
+        if self.format == "pgs" {
+            let name = format!("sub-t{}.{}", self.number, self.extension);
+            reference.url = Some(video(&path_join(&path_dir(rel), &name)));
+            return Some(reference);
         }
-        let mut format = "ass";
-        let mut extension = "ass";
-        let mut rel = rel.to_string();
-        if selection::is_raw_pgs(track) {
-            format = "pgs";
-            extension = "sup";
-        } else if track.subtitle_format == "srt" || track.subtitle_format == "webvtt" {
-            format = "vtt";
-            extension = "vtt";
-            rel = path_join("dash", &path_join(file_id, "manifest.mpd"));
-        } else if track.subtitle_format != "ass" && track.subtitle_format != "ssa" {
-            return None;
-        }
-        let name = format!("sub-t{}.{extension}", track.number);
-        return Some(SubtitleRef {
-            number: track.number,
-            format: format.to_string(),
-            codec: track.subtitle_format.clone(),
-            language: track.language.clone(),
-            url: format!("/video/{token}/{}", path_join(&path_dir(&rel), &name)),
+        let at = match crate::vodengine::subtitle_location(file_id, target, self.number) {
+            Ok(at) => at,
+            Err(error) => {
+                tracing::warn!(file_id, track = self.number, %error, "subtitle routes not named");
+                return None;
+            }
+        };
+        let ass = self.format == "ass";
+        reference.segments = Some(SubtitleSegments {
+            playlist_url: video(&at.playlist),
+            segment_url: video(if ass {
+                &at.ass_segment
+            } else {
+                &at.vtt_segment
+            }),
+            first_index: 1,
+            lookback_ms: crate::vodengine::SUBTITLE_LOOKBACK_MS,
+            header_url: ass.then(|| video(&at.ass_head)),
         });
+        Some(reference)
     }
-    None
 }
 
 /// The `details` of the cannot-play answer: Go's

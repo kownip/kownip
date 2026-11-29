@@ -478,6 +478,32 @@ pub(crate) struct DecodedSubtitle {
     pub(crate) language: String,
     #[serde(default)]
     pub(crate) url: String,
+    #[serde(default)]
+    pub(crate) segments: Option<DecodedSegments>,
+}
+
+/// The `subtitle.segments` object of a start answer.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub(crate) struct DecodedSegments {
+    pub(crate) playlist_url: String,
+    pub(crate) segment_url: String,
+    pub(crate) first_index: u32,
+    pub(crate) lookback_ms: u64,
+    #[serde(default)]
+    pub(crate) header_url: Option<String>,
+}
+
+/// The segments of ASS track `number` of file `f1` under the test token, on
+/// vod's fMP4 HLS route; `token` is the target's video transcode token.
+fn ass_segments(number: i64, token: &str) -> DecodedSegments {
+    let dir = format!("/video/{TEST_TOKEN}/hlsfmp4/f1");
+    DecodedSegments {
+        playlist_url: format!("{dir}/index-t{number}{token}.m3u8"),
+        segment_url: format!("{dir}/seg-{{index}}-t{number}{token}.ass"),
+        first_index: 1,
+        lookback_ms: crate::vodengine::SUBTITLE_LOOKBACK_MS,
+        header_url: Some(format!("{dir}/sub-t{number}-head.ass")),
+    }
 }
 
 pub(crate) fn decode_response(raw: &[u8]) -> DecodedResponse {
@@ -1220,7 +1246,7 @@ async fn explicit_subtitle_track() {
     assert!(
         got.subtitle
             .as_ref()
-            .is_some_and(|subtitle| subtitle.url.ends_with("/sub-t2.ass")),
+            .is_some_and(|subtitle| subtitle.segments == Some(ass_segments(2, ""))),
         "wrong subtitle returned: {}",
         String::from_utf8_lossy(&raw)
     );
@@ -1272,10 +1298,57 @@ async fn subtitle_ass() {
             format: "ass".to_string(),
             codec: "ass".to_string(),
             language: "eng".to_string(),
-            url: format!("/video/{TEST_TOKEN}/hlsfmp4/f1/sub-t1.ass"),
+            url: String::new(),
+            segments: Some(ass_segments(1, "")),
         })
     );
     assert_eq!(got.expires_at, "2026-01-02T04:14:05Z");
+}
+
+/// The start offers the selected subtitle track from the probed metadata
+/// alone. The engine has no subtitle question to answer, so a source that
+/// fails at start (a refused download connection) cannot take the track
+/// away; a later fetch that fails is the client's to report.
+#[tokio::test]
+async fn subtitle_offered_from_metadata() {
+    let first = subtitle_track("ass", "eng");
+    let mut second = subtitle_track("srt", "eng");
+    second.index = 3;
+    second.number = 2;
+    let mut info: crate::vodengine::MediaInfo =
+        serde_json::from_str(&subtitle_media_info("matroska", first)).expect("info");
+    info.tracks.push(second);
+    let mut file = probed_file("f1", "", "a.mkv");
+    file.media_info = serde_json::to_string(&info).expect("json");
+    let harness = server(
+        FakeItems {
+            files: BTreeMap::from([("m1".to_string(), vec![file])]),
+            ..FakeItems::default()
+        },
+        FakeEngine::default(),
+    );
+    let profile = r#""profile":{"protocols":["hls"],"packagers":["fmp4"],"video_codecs":["h264"],"audio_codecs":["aac"]}"#;
+
+    let body = format!(r#"{{{profile},"subtitle_track":1}}"#);
+    let (status, _, raw) = harness.post("m1", &body).await;
+    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+    let got = decode_response(&raw);
+    assert_eq!(got.tracks.subtitle, 1);
+    assert!(
+        got.subtitle
+            .as_ref()
+            .is_some_and(|subtitle| subtitle.segments == Some(ass_segments(1, ""))),
+        "ASS track not offered: {}",
+        String::from_utf8_lossy(&raw)
+    );
+
+    let body = format!(r#"{{{profile},"subtitle_track":2}}"#);
+    let (status, _, raw) = harness.post("m1", &body).await;
+    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+    let got = decode_response(&raw);
+    assert_eq!(got.tracks.subtitle, 2);
+    let subtitle = got.subtitle.expect("the SRT track is offered");
+    assert_eq!((subtitle.number, subtitle.format.as_str()), (2, "vtt"));
 }
 
 #[tokio::test]
@@ -1315,6 +1388,7 @@ async fn subtitle_pgs() {
             codec: "pgs".to_string(),
             language: "eng".to_string(),
             url: format!("/video/{TEST_TOKEN}/hlsfmp4/f1/sub-t1.sup"),
+            segments: None,
         })
     );
 }
@@ -1344,13 +1418,11 @@ async fn subtitle_pgs_without_raw_route_is_null() {
 
 #[tokio::test]
 async fn subtitle_url_follows_protocol() {
-    #[allow(clippy::type_complexity)]
     let cases: [(
         &str,
         &str,
         &str,
         Option<crate::vodengine::Capabilities>,
-        &str,
         &str,
     ); 3] = [
         (
@@ -1359,7 +1431,6 @@ async fn subtitle_url_follows_protocol() {
             "fmp4",
             None,
             "hlsfmp4/f1/master-v1-a1-t1.m3u8",
-            "hlsfmp4/f1",
         ),
         (
             "hls mpegts",
@@ -1377,7 +1448,6 @@ async fn subtitle_url_follows_protocol() {
                 ..crate::vodengine::Capabilities::default()
             }),
             "hls/f1/master-v1-a1-t1.m3u8",
-            "hls/f1",
         ),
         (
             "dash fmp4",
@@ -1395,10 +1465,11 @@ async fn subtitle_url_follows_protocol() {
                 ..crate::vodengine::Capabilities::default()
             }),
             "dash/f1/manifest-v1-a1-t1.mpd",
-            "dash/f1",
         ),
     ];
-    for (name, protocol, packager, caps, location, ass_dir) in cases {
+    // The segments are on vod's fMP4 HLS route whatever the stream's
+    // protocol: the client fetches them itself.
+    for (name, protocol, packager, caps, location) in cases {
         let mut file = probed_file("f1", "", "a.mkv");
         file.media_info = subtitle_media_info("matroska", subtitle_track("ass", "eng"));
         let served_location = location.to_string();
@@ -1428,11 +1499,8 @@ async fn subtitle_url_follows_protocol() {
             .clone()
             .unwrap_or_else(|| panic!("{name}: subtitle = null"));
         assert_eq!(got.url, format!("/video/{TEST_TOKEN}/{location}"), "{name}");
-        assert_eq!(
-            subtitle.url,
-            format!("/video/{TEST_TOKEN}/{ass_dir}/sub-t1.ass"),
-            "{name}"
-        );
+        assert_eq!(subtitle.url, "", "{name}");
+        assert_eq!(subtitle.segments, Some(ass_segments(1, "")), "{name}");
     }
 }
 
@@ -1466,15 +1534,20 @@ async fn subtitle_url_passes_signed_link() {
     assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
     let got = decode_response(&raw);
     let subtitle = got.subtitle.clone().expect("subtitle");
+    let segments = subtitle.segments.expect("segments");
     let token = got.url.split('/').nth(2).expect("token");
-    assert!(
-        subtitle.url.starts_with(&format!("/video/{token}/")),
-        "subtitle.url {:?} does not share the main url's token",
-        subtitle.url
-    );
+    let segment = segments.segment_url.replace("{index}", "3");
+    let header = segments.header_url.expect("header_url");
+    let urls = [&got.url, &segments.playlist_url, &segment, &header];
+    for url in &urls[1..] {
+        assert!(
+            url.starts_with(&format!("/video/{token}/")),
+            "{url:?} does not share the main url's token"
+        );
+    }
 
-    // The signer the server mounts accepts both URLs, the way /video/ does.
-    for url in [&got.url, &subtitle.url] {
+    // The signer the server mounts accepts every URL, the way /video/ does.
+    for url in urls {
         let rest = url.strip_prefix("/video").expect("prefix");
         let authorized = signer
             .authorize(rest, Timestamp::now())
@@ -1572,13 +1645,27 @@ async fn subtitle_formats() {
             .subtitle
             .unwrap_or_else(|| panic!("{name}: subtitle = null"));
         assert_eq!(subtitle.codec, want_codec, "{name}");
+        let segments = subtitle
+            .segments
+            .unwrap_or_else(|| panic!("{name}: no segments"));
+        assert_eq!(subtitle.url, "", "{name}");
         if want_codec == "srt" || want_codec == "webvtt" {
             assert_eq!(subtitle.format, "vtt", "{name}");
-            assert!(
-                subtitle.url.ends_with("/dash/f1/sub-t1.vtt"),
-                "{name}: {}",
-                subtitle.url
+            let dir = format!("/video/{TEST_TOKEN}/hlsfmp4/f1");
+            assert_eq!(
+                segments,
+                DecodedSegments {
+                    playlist_url: format!("{dir}/index-t1.m3u8"),
+                    segment_url: format!("{dir}/seg-{{index}}-t1.vtt"),
+                    first_index: 1,
+                    lookback_ms: crate::vodengine::SUBTITLE_LOOKBACK_MS,
+                    header_url: None,
+                },
+                "{name}"
             );
+        } else {
+            assert_eq!(subtitle.format, "ass", "{name}");
+            assert_eq!(segments, ass_segments(1, ""), "{name}");
         }
     }
 }
@@ -1619,7 +1706,14 @@ async fn subtitle_language_omitted() {
         !subtitle.contains_key("language"),
         "subtitle has a language key, want it omitted"
     );
-    assert!(subtitle.contains_key("url"), "subtitle has no url");
+    assert!(
+        subtitle.contains_key("segments"),
+        "subtitle has no segments"
+    );
+    assert!(
+        !subtitle.contains_key("url"),
+        "a text track has no whole-document url"
+    );
 }
 
 /// A fake engine that advertises both HLS transcodes on top of a remux matrix,
@@ -2015,10 +2109,10 @@ async fn subtitle_url_on_transcode() {
     let got = decode_response(&raw);
     assert_eq!(got.mode, "transcode");
     let subtitle = got.subtitle.unwrap_or_else(|| panic!("subtitle = null"));
-    assert_eq!(
-        subtitle.url,
-        format!("/video/{TEST_TOKEN}/hlsfmp4/f1/sub-t1.ass")
-    );
+    // The segments sit on the converted stream's grid, as vod's own master
+    // playlist names the rendition.
+    assert_eq!(subtitle.url, "");
+    assert_eq!(subtitle.segments, Some(ass_segments(1, "-qh720r4000")));
 }
 
 const QUALITY_BODY: &str = r#"{

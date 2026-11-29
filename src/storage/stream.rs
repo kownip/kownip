@@ -149,8 +149,45 @@ pub fn original_name(path: &std::path::Path) -> String {
 }
 
 /// A seekable byte source an engine hands out (always used pinned).
-pub trait Stream: AsyncRead + AsyncSeek + Send {}
-impl<T: AsyncRead + AsyncSeek + Send> Stream for T {}
+pub trait Stream: AsyncRead + AsyncSeek + Send {
+    /// The caller reads no further than `end` until the next call, so a
+    /// stream that reads ahead fetches nothing past it. The default ignores
+    /// it (the stream has no read-ahead to bound).
+    fn set_end(self: Pin<&mut Self>, end: u64) {
+        let _ = end;
+    }
+}
+
+/// An in-memory stream.
+impl<T: AsRef<[u8]> + Unpin + Send> Stream for std::io::Cursor<T> {}
+
+/// A stream whose read-ahead cannot be bounded: `set_end` is ignored.
+pub struct Unbounded<T>(pub T);
+
+impl<T: AsyncRead + Unpin> AsyncRead for Unbounded<T> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_read(cx, buf)
+    }
+}
+
+impl<T: AsyncSeek + Unpin> AsyncSeek for Unbounded<T> {
+    fn start_seek(mut self: Pin<&mut Self>, position: SeekFrom) -> std::io::Result<()> {
+        Pin::new(&mut self.0).start_seek(position)
+    }
+
+    fn poll_complete(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<u64>> {
+        Pin::new(&mut self.0).poll_complete(cx)
+    }
+}
+
+impl<T: AsyncRead + AsyncSeek + Unpin + Send> Stream for Unbounded<T> {}
 
 /// Opens readers for markers. The app installs one at start.
 pub trait Opener: Send + Sync {
@@ -179,11 +216,11 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Runs `f` (a blocking engine call) with `cancel` as the cancellation of
-/// every on-demand read it makes on this thread. vod reads its source on the
-/// calling thread, and its own context does not reach the source (vod opens
-/// detached), so this is how a cancelled probe, or a segment whose client
-/// went away, stops a download mid-read.
+/// Runs `f` (a blocking read path) with `cancel` as the cancellation of
+/// every on-demand read it makes on this thread, so a reader whose client
+/// went away stops a download mid-read. Reads made for vod take vod's read
+/// context instead (see `StreamedFile`), which knows when a load several
+/// requests share may stop.
 pub fn with_read_cancel<R>(
     cancel: tokio_util::sync::CancellationToken,
     f: impl FnOnce() -> R,
@@ -249,6 +286,9 @@ struct Slot {
 #[derive(Default)]
 struct Pool {
     slots: Vec<Slot>,
+    /// The stream for small reads ([`BlockingReader::read_small`]), apart
+    /// from the read-ahead streams so it never resets their windows.
+    point: Option<Slot>,
     /// Streams being opened (they count against the limit).
     opening: usize,
     tick: u64,
@@ -312,8 +352,14 @@ impl Pool {
     }
 
     /// Takes out extra slots idle for [`IDLE_CLOSE`]; one slot always stays.
+    /// The point stream goes too when idle that long.
     fn take_stale(&mut self, now: std::time::Instant) -> Vec<Slot> {
         let mut stale = Vec::new();
+        if self.point.as_ref().is_some_and(|p| {
+            p.busy == 0 && now.saturating_duration_since(p.idle_since) >= IDLE_CLOSE
+        }) {
+            stale.extend(self.point.take());
+        }
         let mut i = 0;
         while i < self.slots.len() {
             let s = &self.slots[i];
@@ -340,7 +386,12 @@ struct Busy {
 impl Drop for Busy {
     fn drop(&mut self) {
         let mut pool = self.pool.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(slot) = pool.slots.iter_mut().find(|s| s.id == self.id) {
+        let Pool { slots, point, .. } = &mut *pool;
+        if let Some(slot) = slots
+            .iter_mut()
+            .chain(point.as_mut())
+            .find(|s| s.id == self.id)
+        {
             slot.busy = slot.busy.saturating_sub(1);
             slot.idle_since = std::time::Instant::now();
         }
@@ -416,7 +467,9 @@ impl BlockingReader {
         let slots = {
             let mut pool = self.lock();
             pool.closed = true;
-            std::mem::take(&mut pool.slots)
+            let mut slots = std::mem::take(&mut pool.slots);
+            slots.extend(pool.point.take());
+            slots
         };
         self.drop_on_runtime(slots);
     }
@@ -486,6 +539,64 @@ impl BlockingReader {
         }
     }
 
+    /// The point stream, marked busy; opened on first use. `None` when no
+    /// stream can be opened for it (no reopen, or the engine refused).
+    fn pick_point(&self) -> std::io::Result<Option<(u64, SharedStream)>> {
+        let Some(reopen) = self.reopen.as_ref() else {
+            return Ok(None);
+        };
+        let take = |pool: &mut Pool| {
+            pool.tick += 1;
+            let tick = pool.tick;
+            pool.point.as_mut().map(|p| {
+                p.busy += 1;
+                p.used = tick;
+                (p.id, Arc::clone(&p.stream))
+            })
+        };
+        let mut pool = self.lock();
+        if pool.closed {
+            return Err(std::io::Error::other("the file is closed"));
+        }
+        let stale = pool.take_stale(std::time::Instant::now());
+        let found = take(&mut pool);
+        drop(pool);
+        self.drop_on_runtime(stale);
+        if found.is_some() {
+            return Ok(found);
+        }
+        let opened = match reopen() {
+            Ok(stream) => stream,
+            Err(error) => {
+                tracing::warn!(%error, "stream: could not open a reader for small reads");
+                return Ok(None);
+            }
+        };
+        let mut pool = self.lock();
+        if pool.closed {
+            return Err(std::io::Error::other("the file is closed"));
+        }
+        if pool.point.is_none() {
+            let id = pool.next_id;
+            pool.next_id += 1;
+            pool.point = Some(Slot {
+                id,
+                stream: Arc::new(tokio::sync::Mutex::new(opened)),
+                end: 0,
+                busy: 0,
+                used: 0,
+                idle_since: std::time::Instant::now(),
+            });
+            Ok(take(&mut pool))
+        } else {
+            // Another small read opened it meanwhile.
+            let found = take(&mut pool);
+            drop(pool);
+            self.runtime.spawn(async move { drop(opened) });
+            Ok(found)
+        }
+    }
+
     /// Reads `buf.len()` bytes at `offset`, or fewer at the end of the file.
     /// Never call it from an async task: it blocks the thread.
     pub fn read_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
@@ -498,6 +609,41 @@ impl BlockingReader {
         }
         let want = buf.len().min((self.size - offset) as usize);
         let (id, stream) = self.pick(offset, want as u64)?;
+        self.read_on(stream, id, buf, offset, want, false, cancel)
+    }
+
+    /// [`read_at`](Self::read_at) for a small read on its own (a subtitle
+    /// block, a cluster head): it goes to the point stream, bounded to these
+    /// bytes, so the download fetches only the segments they are in and no
+    /// read-ahead stream moves. Without a reopen it is a plain `read_at`.
+    pub fn read_small(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+        if offset >= self.size {
+            return Ok(0);
+        }
+        let cancel = read_cancel().unwrap_or_default();
+        if cancel.is_cancelled() {
+            return Err(read_cancelled());
+        }
+        let want = buf.len().min((self.size - offset) as usize);
+        match self.pick_point()? {
+            Some((id, stream)) => self.read_on(stream, id, buf, offset, want, true, cancel),
+            None => self.read_at(buf, offset),
+        }
+    }
+
+    /// Reads `want` bytes at `offset` from `stream` (slot `id`, marked busy),
+    /// bounded to them when `bounded`.
+    #[allow(clippy::too_many_arguments)]
+    fn read_on(
+        &self,
+        stream: SharedStream,
+        id: u64,
+        buf: &mut [u8],
+        offset: u64,
+        want: usize,
+        bounded: bool,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> std::io::Result<usize> {
         let busy = Busy {
             pool: Arc::clone(&self.pool),
             id,
@@ -507,6 +653,9 @@ impl BlockingReader {
         self.runtime.spawn(async move {
             let read = tokio::time::timeout(timeout, async move {
                 let mut s = stream.lock().await;
+                if bounded {
+                    s.as_mut().set_end(offset + want as u64);
+                }
                 s.seek(SeekFrom::Start(offset)).await?;
                 let mut out = vec![0u8; want];
                 s.read_exact(&mut out).await?;
@@ -639,6 +788,7 @@ mod tests {
                 std::task::Poll::Pending
             }
         }
+        impl Stream for Stalled {}
         impl AsyncSeek for Stalled {
             fn start_seek(self: Pin<&mut Self>, _: SeekFrom) -> std::io::Result<()> {
                 Ok(())
@@ -700,6 +850,122 @@ mod tests {
         ) -> std::task::Poll<std::io::Result<u64>> {
             std::task::Poll::Ready(Ok(self.pos))
         }
+    }
+
+    impl Stream for Counted {}
+
+    /// A download in segments of [`SEGMENT`] bytes, read ahead like
+    /// InfiniDysk's reader: a read fetches its segment and the [`AHEAD`]
+    /// after it, but none past the end set with `set_end`. `fetched` holds
+    /// every segment fetched.
+    struct Segmented {
+        pos: u64,
+        size: u64,
+        end: Option<u64>,
+        fetched: Arc<std::sync::Mutex<std::collections::BTreeSet<u64>>>,
+    }
+    const SEGMENT: u64 = 700 << 10;
+    const AHEAD: u64 = 16;
+
+    impl AsyncRead for Segmented {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            let segment = self.pos / SEGMENT;
+            let last = self.size.div_ceil(SEGMENT);
+            let ahead_end = match self.end {
+                Some(end) => end.div_ceil(SEGMENT).min(segment + 1 + AHEAD),
+                None => segment + 1 + AHEAD,
+            };
+            {
+                let mut fetched = self.fetched.lock().unwrap();
+                fetched.insert(segment);
+                fetched.extend(segment + 1..ahead_end.min(last));
+            }
+            let n = (buf.remaining() as u64)
+                .min(SEGMENT - self.pos % SEGMENT)
+                .min(self.size - self.pos) as usize;
+            let pos = self.pos;
+            let bytes: Vec<u8> = (0..n as u64).map(|i| ((pos + i) % 251) as u8).collect();
+            buf.put_slice(&bytes);
+            self.pos += n as u64;
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    impl AsyncSeek for Segmented {
+        fn start_seek(mut self: Pin<&mut Self>, to: SeekFrom) -> std::io::Result<()> {
+            let SeekFrom::Start(at) = to else {
+                unreachable!("only absolute seeks")
+            };
+            self.pos = at;
+            Ok(())
+        }
+        fn poll_complete(
+            self: Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<u64>> {
+            std::task::Poll::Ready(Ok(self.pos))
+        }
+    }
+
+    impl Stream for Segmented {
+        fn set_end(mut self: Pin<&mut Self>, end: u64) {
+            self.end = Some(end);
+        }
+    }
+
+    /// A small read (a subtitle block, a cluster head) fetches only the
+    /// segments its bytes are in, from a stream of its own: the read-ahead
+    /// streams neither move nor grow. A sequential read keeps its read-ahead.
+    #[test]
+    fn a_small_read_fetches_only_its_segments() {
+        let rt = runtime();
+        let size = 1u64 << 30;
+        let fetched = Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()));
+        let opened = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let open = {
+            let (fetched, opened) = (Arc::clone(&fetched), Arc::clone(&opened));
+            move || -> Pin<Box<dyn Stream>> {
+                opened.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Box::pin(Segmented {
+                    pos: 0,
+                    size,
+                    end: None,
+                    fetched: Arc::clone(&fetched),
+                })
+            }
+        };
+        let reader = BlockingReader::new(open(), rt.handle().clone(), size)
+            .with_pool(Arc::new(move || Ok(open())), POOL_STREAMS);
+        let take = || std::mem::take(&mut *fetched.lock().unwrap());
+
+        // A 4 KiB peek inside segment 1000, then a 64 B cluster head across
+        // the boundary of segments 1200 and 1201.
+        let mut peek = vec![0u8; 4096];
+        let at = 1000 * SEGMENT + 100;
+        assert_eq!(reader.read_small(&mut peek, at).unwrap(), 4096);
+        assert_eq!(peek[0], (at % 251) as u8);
+        assert_eq!(take().into_iter().collect::<Vec<_>>(), [1000]);
+        let mut head = vec![0u8; 64];
+        let at = 1201 * SEGMENT - 10;
+        assert_eq!(reader.read_small(&mut head, at).unwrap(), 64);
+        assert_eq!(head[63], ((at + 63) % 251) as u8);
+        assert_eq!(take().into_iter().collect::<Vec<_>>(), [1200, 1201]);
+        assert_eq!(
+            reader.streams(),
+            1,
+            "the read-ahead streams stay as they were"
+        );
+        assert_eq!(opened.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        // A sequential read near segment 1200 still reads ahead.
+        let mut chunk = vec![0u8; 1 << 20];
+        reader.read_at(&mut chunk, 1200 * SEGMENT).unwrap();
+        let ahead = take();
+        assert!(ahead.len() as u64 > AHEAD, "{ahead:?}");
     }
 
     struct Counters {
@@ -832,6 +1098,7 @@ mod tests {
                 std::task::Poll::Pending
             }
         }
+        impl Stream for Stalled {}
         impl AsyncSeek for Stalled {
             fn start_seek(self: Pin<&mut Self>, _: SeekFrom) -> std::io::Result<()> {
                 Ok(())

@@ -67,6 +67,69 @@ fn local_storage_reads_a_marker_through_the_opener() {
     assert!(err.is_some(), "a short read reports EOF");
 }
 
+/// A read made for vod stops when vod's read context for the thread is
+/// cancelled, and only then: a load several requests share keeps reading
+/// after the request that started it went away. Outside vod the thread's
+/// read cancellation applies.
+#[test]
+fn reads_for_vod_follow_the_vod_read_context() {
+    use crate::storage::stream::with_read_cancel;
+    use vod::source::with_read_context;
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let data: Vec<u8> = (0..5000u32).map(|i| (i % 199) as u8).collect();
+    let root = tempfile::tempdir().unwrap();
+    let marker = Marker::Torrent {
+        hash: "abc".into(),
+        file: 3,
+        size: data.len() as u64,
+        name: "x.mkv".into(),
+    };
+    std::fs::write(
+        root.path().join("Film.kownip-stream"),
+        serde_json::to_string(&marker).unwrap(),
+    )
+    .unwrap();
+    let source = local::new(Arc::new(local::Fixed::new([(
+        "f1".to_string(),
+        root.path().to_str().unwrap().to_string(),
+        "Film.kownip-stream".to_string(),
+    )])))
+    .with_opener(Arc::new(CursorOpener {
+        data: data.clone(),
+        runtime: rt.handle().clone(),
+    }));
+    let background = vod::context::Context::background();
+    let file =
+        vod::source::Source::open(&source, &background, &vod::source::Id::from("f1")).unwrap();
+    let mut buf = vec![0u8; 100];
+    let fired = tokio_util::sync::CancellationToken::new();
+    fired.cancel();
+
+    // A live vod read context reads, whatever the thread's cancellation.
+    let (live, _cancel_live) = background.with_cancel();
+    let (n, err) = with_read_cancel(fired.clone(), || {
+        with_read_context(&live, || file.read_at(&mut buf, 1000))
+    });
+    assert_eq!((n, err.is_none()), (100, true));
+    assert_eq!(buf, data[1000..1100]);
+
+    // A cancelled one stops the read.
+    let (gone, cancel_gone) = background.with_cancel();
+    cancel_gone.cancel();
+    let (n, err) = with_read_context(&gone, || file.read_at(&mut buf, 2000));
+    assert_eq!(n, 0);
+    assert!(err.unwrap().message().contains("the read was cancelled"));
+
+    // Outside vod, the thread's cancellation applies.
+    let (n, err) = with_read_cancel(fired, || file.read_at(&mut buf, 3000));
+    assert_eq!(n, 0);
+    assert!(err.unwrap().message().contains("the read was cancelled"));
+}
+
 /// A download that delivers 1 KiB every 5 ms and counts what it delivered.
 struct SlowStream {
     pos: u64,
@@ -108,6 +171,8 @@ impl tokio::io::AsyncSeek for SlowStream {
         std::task::Poll::Ready(Ok(self.pos))
     }
 }
+
+impl Stream for SlowStream {}
 
 /// Opens a [`SlowStream`] for any marker; `read` counts the bytes delivered.
 pub(crate) struct SlowOpener {

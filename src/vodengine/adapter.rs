@@ -158,11 +158,12 @@ impl Engine for VodAdapter {
         let engine = Arc::clone(&self.engine);
         // vod builds the whole answer before the first byte goes out. When
         // the client gives up (hls.js aborts a slow segment and asks again),
-        // axum drops this future; the guard then fires the token, which ends
-        // the build at its next read of an on-demand file instead of leaving
-        // it to download on a blocking thread. The same token cancels the
-        // request's vod context (vod watches it while it waits on a
-        // transcode).
+        // axum drops this future; the guard then fires the token, which
+        // cancels the request's vod context. vod makes that context the read
+        // context of the request's reads, so an on-demand file stops reading
+        // for it instead of downloading on a blocking thread (a load other
+        // requests share runs under its own context), and vod watches it
+        // while it waits on a transcode.
         let token = CancellationToken::new();
         let _stop_on_drop = token.clone().drop_guard();
         let (context, stop) = request.context.with_cancel();
@@ -172,13 +173,7 @@ impl Engine for VodAdapter {
             watched.cancelled().await;
             stop.cancel();
         });
-        let read_cancel = token.clone();
-        let joined = tokio::task::spawn_blocking(move || {
-            crate::storage::stream::with_read_cancel(read_cancel, || {
-                engine.handler().handle(&request)
-            })
-        })
-        .await;
+        let joined = tokio::task::spawn_blocking(move || engine.handler().handle(&request)).await;
         // The answer is built; this only ends the watcher.
         token.cancel();
         let _ = watcher.await;
@@ -211,8 +206,8 @@ impl Engine for VodAdapter {
         let _stop_on_drop = token.clone().drop_guard();
         // vod takes its own Context; the token is the bridge. The watcher ends
         // the probe the way the Go code's ctx cancellation does: vod checks it
-        // between reads. The same token reaches on-demand files (opened on
-        // the blocking thread), which stop a read that is under way.
+        // between reads, and it is the read context of the probe's reads, so
+        // an on-demand file stops a read that is under way.
         let (context, stop) = vod::context::Context::background().with_cancel();
         let watched = token.clone();
         let watcher = tokio::spawn(async move {
@@ -220,13 +215,8 @@ impl Engine for VodAdapter {
             stop.cancel();
         });
         let probe_context = context.clone();
-        let read_cancel = token.clone();
-        let joined = tokio::task::spawn_blocking(move || {
-            crate::storage::stream::with_read_cancel(read_cancel, || {
-                engine.probe(&probe_context, id.as_bytes())
-            })
-        })
-        .await;
+        let joined =
+            tokio::task::spawn_blocking(move || engine.probe(&probe_context, id.as_bytes())).await;
         // Cancelling here ends the watcher at once; the probe is over.
         token.cancel();
         let _ = watcher.await;

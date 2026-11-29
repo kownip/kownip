@@ -189,70 +189,87 @@ async fn requires_a_signed_link() {
     }
 }
 
+/// An engine that answers every request with one canned status, body and
+/// headers.
+struct CannedEngine {
+    status: u16,
+    body: Vec<u8>,
+    headers: std::collections::BTreeMap<String, String>,
+}
+
+#[async_trait]
+impl crate::vodengine::Engine for CannedEngine {
+    async fn serve(&self, _request: VodRequest) -> VodResponse {
+        VodResponse {
+            status: self.status,
+            body: self.body.clone(),
+            headers: self.headers.clone(),
+            ..VodResponse::default()
+        }
+    }
+    async fn probe(
+        &self,
+        _id: &str,
+        _cancel: &tokio_util::sync::CancellationToken,
+    ) -> VodResult<MediaInfo> {
+        Err(Error::new("not used"))
+    }
+    async fn capabilities(&self) -> crate::vodengine::Capabilities {
+        crate::vodengine::SyncEngine::capabilities(self)
+    }
+    async fn can_serve(&self, info: &MediaInfo, target: &Target) -> VodResult<Verdict> {
+        crate::vodengine::SyncEngine::can_serve(self, info, target)
+    }
+    async fn location(&self, id: &str, target: &Target) -> VodResult<String> {
+        crate::vodengine::SyncEngine::location(self, id, target)
+    }
+    async fn with_engine(
+        &self,
+        task: crate::vodengine::EngineTask,
+    ) -> VodResult<crate::vodengine::TaskOutput> {
+        // The mount never asks for one hop; the fake's answers are plain data.
+        Ok(task(self))
+    }
+    async fn invalidate(&self, _id: &str) {}
+    async fn set_hardware(&self, _settings: &crate::vodengine::HWSettings) -> VodResult<()> {
+        Ok(())
+    }
+    async fn close(&self) -> VodResult<()> {
+        Ok(())
+    }
+}
+
+impl crate::vodengine::SyncEngine for CannedEngine {
+    fn capabilities(&self) -> crate::vodengine::Capabilities {
+        crate::vodengine::Capabilities::default()
+    }
+    fn can_serve(&self, _info: &MediaInfo, _target: &Target) -> VodResult<Verdict> {
+        Err(Error::new("not used"))
+    }
+    fn location(&self, _id: &str, _target: &Target) -> VodResult<String> {
+        Err(Error::new("not used"))
+    }
+}
+
+fn canned_mount(engine: CannedEngine) -> (Arc<VideoMount>, String) {
+    let signer =
+        Arc::new(Signer::new(&Secret::new("test-signing-key-0123456789")).expect("signer"));
+    let counter = crate::playback::mediabytes::Counter::new(None);
+    let engine: Arc<dyn crate::vodengine::Engine> = Arc::new(engine);
+    let mount = Arc::new(VideoMount::new(Arc::clone(&signer), engine, counter, None));
+    let token = signer.issue_session("abc", "", Duration(3600 * 1_000_000_000), Timestamp::now());
+    (mount, token)
+}
+
 /// A body over 2048 bytes is chunked by net/http, so no Content-Length is set;
 /// a smaller one is framed with one.
 #[tokio::test]
 async fn large_pages_get_no_content_length() {
-    struct PageEngine;
-    #[async_trait]
-    impl crate::vodengine::Engine for PageEngine {
-        async fn serve(&self, _request: VodRequest) -> VodResponse {
-            VodResponse {
-                status: 404,
-                body: vec![b'x'; 3000],
-                ..VodResponse::default()
-            }
-        }
-        async fn probe(
-            &self,
-            _id: &str,
-            _cancel: &tokio_util::sync::CancellationToken,
-        ) -> VodResult<MediaInfo> {
-            Err(Error::new("not used"))
-        }
-        async fn capabilities(&self) -> crate::vodengine::Capabilities {
-            crate::vodengine::SyncEngine::capabilities(self)
-        }
-        async fn can_serve(&self, info: &MediaInfo, target: &Target) -> VodResult<Verdict> {
-            crate::vodengine::SyncEngine::can_serve(self, info, target)
-        }
-        async fn location(&self, id: &str, target: &Target) -> VodResult<String> {
-            crate::vodengine::SyncEngine::location(self, id, target)
-        }
-        async fn with_engine(
-            &self,
-            task: crate::vodengine::EngineTask,
-        ) -> VodResult<crate::vodengine::TaskOutput> {
-            // The mount never asks for one hop; the fake's answers are plain data.
-            Ok(task(self))
-        }
-        async fn invalidate(&self, _id: &str) {}
-        async fn set_hardware(&self, _settings: &crate::vodengine::HWSettings) -> VodResult<()> {
-            Ok(())
-        }
-        async fn close(&self) -> VodResult<()> {
-            Ok(())
-        }
-    }
-
-    impl crate::vodengine::SyncEngine for PageEngine {
-        fn capabilities(&self) -> crate::vodengine::Capabilities {
-            crate::vodengine::Capabilities::default()
-        }
-        fn can_serve(&self, _info: &MediaInfo, _target: &Target) -> VodResult<Verdict> {
-            Err(Error::new("not used"))
-        }
-        fn location(&self, _id: &str, _target: &Target) -> VodResult<String> {
-            Err(Error::new("not used"))
-        }
-    }
-
-    let signer =
-        Arc::new(Signer::new(&Secret::new("test-signing-key-0123456789")).expect("signer"));
-    let counter = crate::playback::mediabytes::Counter::new(None);
-    let engine: Arc<dyn crate::vodengine::Engine> = Arc::new(PageEngine);
-    let mount = Arc::new(VideoMount::new(Arc::clone(&signer), engine, counter, None));
-    let token = signer.issue_session("abc", "", Duration(3600 * 1_000_000_000), Timestamp::now());
+    let (mount, token) = canned_mount(CannedEngine {
+        status: 404,
+        body: vec![b'x'; 3000],
+        headers: std::collections::BTreeMap::new(),
+    });
     let (status, headers, body) = get(&mount, &format!("/video/{token}/hls/abc/master.m3u8")).await;
     assert_eq!(status, 404);
     assert_eq!(body.len(), 3000);
@@ -261,6 +278,45 @@ async fn large_pages_get_no_content_length() {
         None,
         "a page over the 2048-byte buffer is chunked"
     );
+}
+
+/// A subtitle route vod cannot answer reaches the client with vod's own
+/// status and body: a track it does not serve is a 404, and a segment whose
+/// read is still running at the deadline is a 503 the client retries. The
+/// mount never turns either into an empty 200.
+#[tokio::test]
+async fn subtitle_errors_keep_vods_status() {
+    for (status, text, path) in [
+        (404, "no subtitle track 9\n", "hlsfmp4/abc/seg-3-t9.vtt"),
+        (
+            503,
+            "subtitle read in progress\n",
+            "hlsfmp4/abc/seg-3-t2.ass",
+        ),
+        (
+            503,
+            "subtitle read in progress\n",
+            "hlsfmp4/abc/sub-t2-head.ass",
+        ),
+    ] {
+        let headers = std::collections::BTreeMap::from([(
+            "content-type".to_string(),
+            "text/plain; charset=utf-8".to_string(),
+        )]);
+        let (mount, token) = canned_mount(CannedEngine {
+            status,
+            body: text.as_bytes().to_vec(),
+            headers,
+        });
+        let (got, headers, body) = get(&mount, &format!("/video/{token}/{path}")).await;
+        assert_eq!(got, status, "{path}");
+        assert_eq!(String::from_utf8_lossy(&body), text, "{path}");
+        assert_eq!(
+            headers.get("content-type").and_then(|v| v.to_str().ok()),
+            Some("text/plain; charset=utf-8"),
+            "{path}"
+        );
+    }
 }
 
 /// The body counter sees exactly the bytes a signed request is served.
