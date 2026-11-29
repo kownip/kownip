@@ -997,6 +997,8 @@ export interface paths {
          * @description Releases sent to a download client, newest first, a page at a time.
          *     `state` filters (comma-separated or repeated); the history is
          *     `imported,failed,lost,removed`. An unknown state is `invalid_state`.
+         *     `request` lists only the grabs of one request (`Grab.request_id`);
+         *     without `state` that is every grab it made, in any state.
          */
         get: operations["listGrabs"];
         put?: never;
@@ -1034,7 +1036,11 @@ export interface paths {
             };
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get a download
+         * @description One grab, in any state.
+         */
+        get: operations["getGrab"];
         put?: never;
         post?: never;
         /**
@@ -1135,7 +1141,7 @@ export interface paths {
         };
         /**
          * The download queue
-         * @description The open grabs (grabbed, downloading, completed) and the grabs whose
+         * @description The open grabs (grabbed, downloading, completed, importing) and the grabs whose
          *     import failed (`import_failed`, with `message` saying why), newest first, each
          *     with what its client says about it now. Each client is asked once; a
          *     client that fails gives `client_error` on its grabs.
@@ -1227,12 +1233,43 @@ export interface paths {
          * @description Asks for a film (`metadata_id` of a film) or for a series
          *     (`metadata_id` of a series): episodes of one season (`season`, and
          *     `episodes`; no `episodes` asks for the whole season), several
-         *     seasons (`seasons`), or, with neither, every season the guide knows
-         *     but the specials (season 0). A request of several seasons makes one
-         *     record per season: the answer is the first (lowest season) and
-         *     `also_created` holds the others. A body with only `metadata_id`
-         *     takes every default (kow's Quick request); `getRequestOptions` lists
-         *     the choices and the defaults.
+         *     seasons (`seasons`), or, with neither, every season but the
+         *     specials (season 0). A request of several seasons makes one record
+         *     per season: the answer is the first (lowest season) and
+         *     `also_created` holds the others. A series request with no season
+         *     (kow's Quick request) is one record with `season: null`, which
+         *     stands for every season but the specials until the later step
+         *     (below) splits it into one record per season. A body with only
+         *     `metadata_id` takes every default; `getRequestOptions` lists the
+         *     choices and the defaults.
+         *
+         *     One open request (`pending`, `wanted` or `grabbed`) per title,
+         *     library and season; a film has one per title and library. A request
+         *     for a season that has an open request widens it (the union of the
+         *     episodes; no `episodes`, the whole season, wins) and the answer is
+         *     that record. While a series has an open record with `season: null`,
+         *     a request for any season but the specials is covered by it: the
+         *     answer is that record and nothing new is stored. A film with an
+         *     open request in the library is 409 `request_exists`
+         *     (`error.details.request_id` names it). The answer is 201 when a
+         *     record was made or widened, 200 when an open one already covered
+         *     everything asked.
+         *
+         *     The POST only checks the body, stores the records and, for a request
+         *     approved at once, adds the title to the library: it makes no
+         *     provider call and no indexer search. `title_id` is then the
+         *     library's film or series id (the title page), with the request's
+         *     profile, folder, series type, tags and monitor options;
+         *     `searching` is true when the later step runs. The later step runs
+         *     after the answer: it fetches the title's details and guide, splits
+         *     a `season: null` record into one record per season (a season that
+         *     has an open request widens that request instead), sets the series
+         *     type from the details (anime or standard) when the request named
+         *     none and the series was just added (a series already in the
+         *     library keeps its type), then monitors and searches season after
+         *     season. When it fails (the provider is down, no season is known)
+         *     the records stay `wanted` with the cause in `reason`, the title
+         *     stays in the library, and the periodic search tries again.
          *
          *     `library_id` defaults to the first library of the title's kind, by
          *     name, that the caller may see; a user who is not an administrator
@@ -1260,9 +1297,11 @@ export interface paths {
          *     `invalid_request` on `client_id`; the grab then uses that client.
          *
          *     An administrator's request is approved at once and, unless `search`
-         *     is false, searched before this answers (`state` is then `grabbed` or
-         *     `wanted` with a `reason`); another user's waits as `pending` unless
-         *     the setting "Requests need approval" is off. With `search: false`
+         *     is false, searched by the later step after this answers (`state` is
+         *     `wanted` in the answer); another user's waits as `pending` unless
+         *     the setting "Requests need approval" is off. A `pending` request
+         *     adds nothing to the library; approving it runs the same add and
+         *     later step. With `search: false`
          *     nothing is searched at creation or approval; the periodic search
          *     takes the request up once its retry interval has passed. A bad body
          *     or unknown title, library or profile is `invalid_request`
@@ -1323,8 +1362,10 @@ export interface paths {
          *     `metadata_id`, and the defaults a request with only `metadata_id`
          *     takes. Every caller sees `libraries` (those of the title's kind
          *     they may see, by name; the first is the default) and, for a series,
-         *     `seasons` (from the stored guide, fetched from the provider when
-         *     none is stored). `profiles`, `clients` and `tags` are filled only
+         *     the seasons of each library (`libraries[].seasons`; `seasons` is the
+         *     default library's). A library that holds the series lists its own
+         *     seasons, in the series' episode order; otherwise they come from the
+         *     stored guide, fetched from the provider when none is stored. `profiles`, `clients` and `tags` are filled only
          *     for a caller with the `request_advanced` permission (`advanced` is
          *     true); otherwise they are empty. `clients` lists the enabled
          *     clients the tag rule lets the title use, by priority; `default`
@@ -1389,6 +1430,12 @@ export interface paths {
          *     no request holds. A download with no request matches the title by
          *     kind and an equal TMDB, TVDB or IMDb id.
          *
+         *     A download imported less than 10 minutes ago (`imported`, with
+         *     `imported_at`) stays while the catalog does not have all its files
+         *     yet (the library scan has not saved them), with its request, which
+         *     is `available` by then. It goes once the scan saves its files, or
+         *     after the 10 minutes.
+         *
          *     An administrator sees all items. Another user sees only items with
          *     their own request, and no download without a request.
          *
@@ -1418,7 +1465,11 @@ export interface paths {
         put?: never;
         /**
          * Approve a pending request
-         * @description Approves and searches it at once. A request that is not `pending` is `request_state`.
+         * @description Approves it: the title is added to the library at once (as for an
+         *     administrator's `createRequest`) and the later step (details,
+         *     split of a `season: null` record, series type, monitor, search)
+         *     runs after the answer. A request that is not `pending` is
+         *     `request_state`.
          */
         post: operations["approveRequest"];
         delete?: never;
@@ -1655,8 +1706,8 @@ export interface paths {
          *
          *     Refused with 400 `invalid_request`:
          *
-         *     - a `series_type` or `monitor_new_seasons` outside its enum (the
-         *       details list the allowed values);
+         *     - a `series_type`, `monitor_new_seasons` or `episode_order` outside
+         *       its enum (the details list the allowed values);
          *     - a `profile_id` that names no quality profile, or is empty;
          *     - a `library_id` that names no library, or a library of the other
          *       kind (field `library_id`);
@@ -1675,6 +1726,12 @@ export interface paths {
          *
          *     `minimum_availability` is a movie field and is refused as an unknown
          *     field (400 `invalid_json`).
+         *
+         *     A changed `episode_order` refreshes the series' metadata before the
+         *     answer, so its seasons and episodes are already in the new order
+         *     (see `SeriesSettings.episode_order`). When that refresh fails the
+         *     setting is still saved and the next metadata refresh moves the
+         *     episodes.
          *
          *     **Moving.** A `path` or `library_id` that differs from the current
          *     one moves the title: the other fields are saved, then a
@@ -1783,9 +1840,9 @@ export interface paths {
          *     The refusals and the move (a `path` or `library_id` change, 202 with
          *     a `title-move` job) are those of `updateSeriesSettings`, with
          *     `minimum_availability` in place of the series enums. A film that
-         *     changes library leaves its collection. `series_type`
-         *     and `monitor_new_seasons` are refused as unknown fields
-         *     (400 `invalid_json`).
+         *     changes library leaves its collection. `series_type`,
+         *     `monitor_new_seasons` and `episode_order` are refused as unknown
+         *     fields (400 `invalid_json`).
          */
         patch: operations["updateMovieSettings"];
         trace?: never;
@@ -6114,6 +6171,26 @@ export interface components {
              * @enum {string}
              */
             monitor_new_seasons: "all" | "none";
+            /**
+             * @description How the series numbers its episodes. `seasons` (the default):
+             *     the aired seasons, from TVDB's aired order when TVDB knows the
+             *     series, else from a TMDB episode group that splits a season TMDB
+             *     lists as one long season, else from TMDB's season list.
+             *     `absolute`: every numbered episode in one season 1, numbered
+             *     1, 2, 3 and on. Specials stay in season 0 in both.
+             *
+             *     A change moves the episode rows in place: an episode keeps its
+             *     id, files, watch state and monitored flag, and gets the season
+             *     and number of the same episode in the new order. Every numbered
+             *     episode's `absolute_number` is its place in the whole list
+             *     (specials have none). Searches, release matching, import and
+             *     file names follow the order; a release named in the other order
+             *     (`S02E01` in `absolute` order, `S01E25` in `seasons` order) is
+             *     matched too. The series' open season requests move with their
+             *     episodes. Files on disk keep their names.
+             * @enum {string}
+             */
+            episode_order: "seasons" | "absolute";
         };
         SeriesSettingsPatch: {
             monitored?: boolean;
@@ -6127,6 +6204,11 @@ export interface components {
             series_type?: "standard" | "daily" | "anime";
             /** @enum {string} */
             monitor_new_seasons?: "all" | "none";
+            /**
+             * @description A change regroups the episodes before the answer (see `SeriesSettings.episode_order`).
+             * @enum {string}
+             */
+            episode_order?: "seasons" | "absolute";
         };
         MovieSettings: {
             id: string;
@@ -6343,6 +6425,7 @@ export interface components {
          *     - `pause_unsupported` (409): The download client cannot pause or resume the download, or it was deleted.
          *     - `path_mapping_taken` (409): Another mapping has that host and remote folder.
          *     - `profile_name_taken` (409): Another profile has that name.
+         *     - `request_exists` (409): The film already has an open request in that library; `details.request_id` names it.
          *     - `request_state` (409): The request is not in a state that allows this.
          *     - `role_name_taken` (409): Another role has that name.
          *     - `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.
@@ -6370,7 +6453,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -6854,20 +6937,32 @@ export interface components {
             id: string;
             /**
              * @description `scan`, `metadata` and `reindex` (search index rebuild);
-             *     `title-search` and `title-move` (one title); `wanted-missing`,
-             *     `wanted-cutoff` and `rss-sync` (the timed Wanted searches).
-             *     `progress` and `result` follow the kind.
+             *     `title-search` and `title-move` (one title); `request-search`
+             *     (one request: what the request asks for, made by the requester);
+             *     `wanted-missing`, `wanted-cutoff` and `rss-sync` (the timed Wanted
+             *     searches). `progress` and `result` follow the kind.
              * @enum {string}
              */
-            kind: "scan" | "metadata" | "reindex" | "title-search" | "title-move" | "wanted-missing" | "wanted-cutoff" | "rss-sync";
+            kind: "scan" | "metadata" | "reindex" | "title-search" | "title-move" | "request-search" | "wanted-missing" | "wanted-cutoff" | "rss-sync";
             /**
              * @description What the job runs on: the library id for `scan` and `metadata`
              *     (`changes:<provider>` for the timed metadata refresh), `search` for
              *     `reindex`, `series:<id>` or `movie:<id>` for `title-search` and
-             *     `title-move`, and the kind itself for `wanted-missing`,
+             *     `title-move`, the request id for `request-search`, and the kind
+             *     itself for `wanted-missing`,
              *     `wanted-cutoff` and `rss-sync`.
              */
             key: string;
+            /**
+             * @description What the job runs on, in words; set for `request-search`,
+             *     `title-search` and `title-move`, null for the other kinds (their
+             *     `key` names a library or a provider). A film has its year
+             *     ("Dune (2021)"); a series request adds what it asks for
+             *     ("Severance · Season 2", "Severance · S02E04",
+             *     "Severance · Season 2 · 3 episodes", "Severance · All seasons").
+             *     A start that joins an active job keeps the job's subject.
+             */
+            subject: string | null;
             /**
              * @description `queued` means no task has started yet. `completed` means the job
              *     ran to the end, even if some files failed; see the schema
@@ -6904,8 +6999,8 @@ export interface components {
             /** @description Latest snapshot. Omitted until the job reports. */
             progress?: components["schemas"]["ScanProgress"] | components["schemas"]["MetadataProgress"] | components["schemas"]["TitleSearchJobResult"] | components["schemas"]["TitleMoveJobResult"] | components["schemas"]["WantedJobResult"] | components["schemas"]["RssSyncJobResult"];
             /**
-             * @description Kept even when the job failed. A `title-search` job's result is a
-             *     `TitleSearchJobResult`; a `title-move` job's is a
+             * @description Kept even when the job failed. A `title-search` or
+             *     `request-search` job's result is a `TitleSearchJobResult`; a `title-move` job's is a
              *     `TitleMoveJobResult`; a `wanted-missing` or `wanted-cutoff` job's
              *     is a `WantedJobResult`; an `rss-sync` job's is an
              *     `RssSyncJobResult`.
@@ -8048,16 +8143,16 @@ export interface components {
                 subtitle: number;
             };
             /**
-             * @description The chosen subtitle track as a file the client renders itself:
-             *     `format: ass` is a complete .ass document for libass (ASS and SSA
-             *     tracks in Matroska or WebM), `format: vtt` is a complete WebVTT
-             *     document (SRT and WebVTT tracks in Matroska or WebM), and
-             *     `format: pgs` is a raw .sup stream for a bitmap renderer (PGS
-             *     tracks in Matroska). Otherwise null,
-             *     so a client that cannot render a format ignores the object. It
-             *     is also null for a track burned into the picture (`transcode_reason: burn_subtitle`).
-             *     A transcoded stream with a selected text track keeps its document:
-             *     it is served from the source file.
+             * @description The chosen subtitle track, which the client renders itself.
+             *     `format: ass` (ASS and SSA tracks in Matroska or WebM) and
+             *     `format: vtt` (SRT and WebVTT tracks in Matroska or WebM) come in
+             *     `segments`; `format: pgs` (PGS tracks in Matroska) is a raw .sup
+             *     stream at `url` for a bitmap renderer. Otherwise null, so a
+             *     client that cannot render a format ignores the object. It is also
+             *     null for a track burned into the picture
+             *     (`transcode_reason: burn_subtitle`) and for a track the engine
+             *     does not serve. A transcoded stream with a selected text track
+             *     keeps its subtitles: they are read from the source file.
              */
             subtitle: {
                 number: number;
@@ -8065,7 +8160,45 @@ export interface components {
                 format: "ass" | "pgs" | "vtt";
                 codec: string;
                 language?: string;
-                url: string;
+                /** @description The whole raw document. Present for `format: pgs` only. */
+                url?: string;
+                /**
+                 * @description Present for `format: ass` and `format: vtt`. The subtitles in
+                 *     segments on the stream's time grid, whatever the stream's
+                 *     protocol. A segment holds the cues that start in it. The
+                 *     client fetches the playlist once and maps the playhead to a
+                 *     segment with its `#EXTINF` durations; it fetches the segment
+                 *     under the playhead and one or two ahead. After a seek it also
+                 *     fetches the segments up to `lookback_ms` before the target,
+                 *     because a cue still on screen there started earlier. A cue can
+                 *     arrive twice (a lookback segment fetched again), so the client
+                 *     drops duplicates. Cue times are media times (a WebVTT segment
+                 *     of a transcoded stream may carry an `X-TIMESTAMP-MAP` header;
+                 *     it maps LOCAL zero and the client ignores it). A segment answers
+                 *     503 while the engine's read of that part of the file is still
+                 *     running (retry it), and an error, never an empty 200, when the
+                 *     track cannot be read.
+                 */
+                segments?: {
+                    /** @description The subtitle playlist (HLS media playlist). */
+                    playlist_url: string;
+                    /**
+                     * @description One segment, with `{index}` in place of the segment's
+                     *     number (the playlist's first segment is `first_index`, the
+                     *     next is `first_index + 1`). A `vtt` segment is a WebVTT
+                     *     document; an `ass` segment is the `Dialogue:` lines of its
+                     *     cues, to add to the script `header_url` names.
+                     */
+                    segment_url: string;
+                    first_index: number;
+                    /** Format: int64 */
+                    lookback_ms: number;
+                    /**
+                     * @description The ASS script without events (script info, styles, the
+                     *     events format line). Present for `format: ass` only.
+                     */
+                    header_url?: string;
+                };
             } | null;
             unavailable: components["schemas"]["UnavailableTrack"][];
             /** Format: int64 */
@@ -8736,8 +8869,14 @@ export interface components {
             id: string;
             title: string;
             category: string;
-            /** @enum {string} */
-            status: "queued" | "paused" | "downloading" | "completed" | "failed" | "warning";
+            /**
+             * @description `checking`: the built-in Usenet engine checks the post (its
+             *     headers, its files, that its articles exist) before it downloads
+             *     or streams it; `step` and `step_percent` say how far it got.
+             * @enum {string}
+             */
+            status: "queued" | "paused" | "downloading" | "checking" | "completed" | "failed" | "warning";
+            /** @description While `checking`, the post's encoded size (the NZB's article sizes). */
             total_bytes: number | null;
             remaining_bytes: number | null;
             eta_seconds: number | null;
@@ -8748,6 +8887,10 @@ export interface components {
             message: string | null;
             /** @description A completed torrent that is still seeding. */
             seeding: boolean;
+            /** @description While `checking`, the step the engine is on, as a label (for example "Checking articles"); null otherwise. */
+            step: string | null;
+            /** @description While `checking`, how far the check got; null otherwise. */
+            step_percent: number | null;
         };
         RemotePathMappingInput: {
             /** @description The client's host as set on the client. */
@@ -9126,30 +9269,46 @@ export interface components {
             target: components["schemas"]["GrabTarget"] | null;
             /**
              * @description `grabbed` sent; `downloading` in the client; `completed` finished
-             *     but not imported (`message` says why); `import_failed` finished
+             *     but not imported (`message` says why); `importing` moss is
+             *     importing the files now (a stop puts it back to `completed`, and
+             *     the import runs again); `import_failed` finished
              *     but the import failed, and it waits for an administrator to retry
              *     the import (`retryGrabImport`) or remove the download (`message`
              *     says why); `imported` in the library;
              *     `failed` blocklisted; `lost` the client no longer has it; `removed`
-             *     an administrator removed it. moss polls the clients every minute.
+             *     an administrator removed it. moss polls the clients every minute,
+             *     and at once after a new grab or when a built-in Usenet job
+             *     finishes or fails.
              * @enum {string}
              */
-            state: "grabbed" | "downloading" | "completed" | "import_failed" | "imported" | "failed" | "lost" | "removed";
+            state: "grabbed" | "downloading" | "completed" | "importing" | "import_failed" | "imported" | "failed" | "lost" | "removed";
             message: string | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            /** @description The request whose search made the grab; null for a grab no request made. */
+            request_id: string | null;
         };
         /** @description What the download client says about a download now. */
         DownloadLive: {
-            /** @enum {string} */
-            status: "queued" | "downloading" | "paused" | "completed" | "failed" | "warning";
+            /**
+             * @description `checking`: the built-in Usenet engine checks the post (its
+             *     headers, its files, that its articles exist) before it downloads
+             *     or streams it; `step` and `step_percent` say how far it got.
+             * @enum {string}
+             */
+            status: "queued" | "downloading" | "checking" | "paused" | "completed" | "failed" | "warning";
+            /** @description While `checking`, the post's encoded size (the NZB's article sizes). */
             total_bytes: number | null;
             remaining_bytes: number | null;
             eta_seconds: number | null;
             message: string | null;
             seeding: boolean;
+            /** @description While `checking`, the step the engine is on, as a label (for example "Checking articles"); null otherwise. */
+            step: string | null;
+            /** @description While `checking`, how far the check got; null otherwise. */
+            step_percent: number | null;
         };
         QueueEntry: components["schemas"]["Grab"] & {
             /** @description What the client says now; null when it could not be asked or does not list the download. */
@@ -9180,8 +9339,11 @@ export interface components {
         };
         TitleAcquisitionRequest: {
             id: string;
-            /** @enum {string} */
-            state: "pending" | "wanted" | "grabbed";
+            /**
+             * @description `available` only beside a just-imported download (see `getTitleAcquisition`).
+             * @enum {string}
+             */
+            state: "pending" | "wanted" | "grabbed" | "available";
             user_id: string;
             /** @description The requester's display name; null when the user is gone. */
             requested_by: string | null;
@@ -9191,11 +9353,40 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             searched_at: string | null;
+            /** @description True while moss searches the request's releases now. */
+            searching: boolean;
+            /** @description The last search's outcome while `wanted` (for example "no releases were found"); null when there is none. */
+            reason: string | null;
+            /**
+             * Format: date-time
+             * @description When moss searches a `wanted` request again on its own: after a
+             *     download failed because the Usenet providers were unavailable, the
+             *     retry time (10 minutes, then 30 minutes, 1 hour, then 6 hours for
+             *     each such failure in a row); else the last search plus 6 hours (a
+             *     request never searched: from when it was made or approved). Null
+             *     for other states. The search runs at the next sweep after this
+             *     time (the sweep runs every 15 minutes).
+             */
+            next_search_at: string | null;
+            /** @description The `request-search` job that searched the request last, or searches it now (see the jobs routes); null before its first search. */
+            job_id: string | null;
+            /** @description The aired episodes the request asks for (unaired ones are left out). Null for a film, and for a series not in the request's library yet. */
+            episodes_total: number | null;
+            /** @description How many of `episodes_total` have a file in the library or an imported download of the request. Null when `episodes_total` is. */
+            episodes_covered: number | null;
         };
         TitleAcquisitionGrab: {
             id: string;
-            /** @enum {string} */
-            state: "grabbed" | "downloading" | "completed" | "import_failed";
+            /**
+             * @description `imported` only while the catalog does not have its files yet (see `getTitleAcquisition`); its `live` is null.
+             * @enum {string}
+             */
+            state: "grabbed" | "downloading" | "completed" | "importing" | "imported" | "import_failed";
+            /**
+             * Format: date-time
+             * @description When it was imported; null unless `imported`.
+             */
+            imported_at: string | null;
             release_title: string;
             /** @description Null when the indexer is unknown or was deleted. */
             indexer_name: string | null;
@@ -9213,6 +9404,16 @@ export interface components {
             client_error: string | null;
             /** @description As `QueueEntry.can_pause`. */
             can_pause: boolean;
+            /**
+             * @description The episode numbers of the item's season the download holds,
+             *     lowest first: those its target lists, else those its release
+             *     name holds. A season pack (the target lists no episodes and the
+             *     release names none) holds every episode of the season the
+             *     stored guide knows. Empty for a film, for a release numbered
+             *     only by absolute episode, and for a season the guide does not
+             *     know.
+             */
+            episodes: number[];
         };
         BlocklistEntry: {
             id: string;
@@ -9324,6 +9525,10 @@ export interface components {
         TitleRequestCreated: components["schemas"]["TitleRequest"] & {
             /** @description The records for the other seasons when the request named several; absent for one. */
             also_created?: components["schemas"]["TitleRequest"][];
+            /** @description The library's film or series id (the title page) when the title is in the library; a request approved at once adds it. Null for a `pending` request of a title the library does not have. */
+            title_id: string | null;
+            /** @description The later step (details, split, series type, monitor, search) runs after this answer. */
+            searching: boolean;
         };
         RequestOptions: {
             metadata_id: string;
@@ -9337,6 +9542,13 @@ export interface components {
                 /** @description The profile a request into this library takes by default. */
                 profile_id: string | null;
                 default: boolean;
+                /**
+                 * @description Series only; empty for a film. The seasons a request into
+                 *     this library names: the library series' own seasons, in
+                 *     its episode order, when the title is in this library;
+                 *     else the guide's, in seasons order.
+                 */
+                seasons: components["schemas"]["RequestSeason"][];
             }[];
             /** @description Empty without `request_advanced`. */
             profiles: {
@@ -9355,14 +9567,8 @@ export interface components {
             }[];
             /** @description Tags in use on titles, indexers and clients. Empty without `request_advanced`. */
             tags: string[];
-            /** @description Series only; empty for a film. */
-            seasons: {
-                number: number;
-                name: string;
-                episode_count: number;
-                /** Format: date */
-                air_date: string | null;
-            }[];
+            /** @description Series only; empty for a film. The default library's `seasons`. */
+            seasons: components["schemas"]["RequestSeason"][];
             defaults: {
                 library_id: string | null;
                 profile_id: string | null;
@@ -9380,9 +9586,16 @@ export interface components {
                 series_type: string | null;
                 /** @description Film only. */
                 minimum_availability: string | null;
-                /** @description Series only; every known season but 0. */
+                /** @description Series only; every season of the default library's `seasons` but 0. */
                 seasons: number[];
             };
+        };
+        RequestSeason: {
+            number: number;
+            name: string;
+            episode_count: number;
+            /** Format: date */
+            air_date: string | null;
         };
         /**
          * @description `request_advanced`: pick the advanced request fields (profile,
@@ -9404,17 +9617,28 @@ export interface components {
             kind: "movie" | "episode";
             library_id: string;
             profile_id: string;
+            /**
+             * @description The season. Null for a film, and for a series request with no
+             *     season (every season but the specials) until the later step
+             *     splits it into one record per season.
+             */
             season: number | null;
             episodes: number[];
             /**
-             * @description `pending` waits for an administrator; `wanted` is searched (the
-             *     last search's outcome is in `reason`); `grabbed` has an open
-             *     download (`grab_id`); `available` was imported. A failed download
-             *     goes back to `wanted` and is searched again.
+             * @description `pending` waits for an administrator; `wanted` is searched (what
+             *     is still missing, such as "No release found yet for 4 of 12
+             *     episodes (E2–E5)", is in `reason`); `grabbed` has one or more open
+             *     downloads (a season pack, or one per episode; `grab_id` is the
+             *     latest); `available` has every aired episode it asks for (a film:
+             *     the film) in the library. A failed download goes back to `wanted`
+             *     (while no other download of the request is open) and is searched
+             *     again; one that failed because the Usenet providers were
+             *     unavailable waits for `next_search_at` instead.
              * @enum {string}
              */
             state: "pending" | "wanted" | "grabbed" | "available" | "declined" | "cancelled";
             reason: string | null;
+            /** @description The open or last download of the request. */
             grab_id: string | null;
             approved_by: string | null;
             /** Format: date-time */
@@ -9424,6 +9648,25 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             options: components["schemas"]["TitleRequestOptions"];
+            /** @description True while moss searches the request's releases now, or its `request-search` job waits to run. */
+            searching: boolean;
+            /** @description The `request-search` job that searched the request last, or searches it now (see the jobs routes); null before its first search. */
+            job_id: string | null;
+            /** @description The aired episodes the request asks for (unaired ones are left out). Null for a film, and for a series not in the request's library yet. */
+            episodes_total: number | null;
+            /** @description How many of `episodes_total` have a file in the library or an imported download of the request. Null when `episodes_total` is. */
+            episodes_covered: number | null;
+            /**
+             * Format: date-time
+             * @description When moss searches a `wanted` request again on its own: after a
+             *     download failed because the Usenet providers were unavailable, the
+             *     retry time (10 minutes, then 30 minutes, 1 hour, then 6 hours for
+             *     each such failure in a row); else the last search plus 6 hours (a
+             *     request never searched: from when it was made or approved). Null
+             *     for other states. The search runs at the next sweep after this
+             *     time (the sweep runs every 15 minutes).
+             */
+            next_search_at: string | null;
         };
         QualityProfile: components["schemas"]["QualityProfileInput"] & {
             id: string;
@@ -11661,8 +11904,10 @@ export interface operations {
     listGrabs: {
         parameters: {
             query?: {
-                /** @description States to list, comma-separated: grabbed, downloading, completed, import_failed, imported, failed, lost, removed. */
+                /** @description States to list, comma-separated: grabbed, downloading, completed, importing, import_failed, imported, failed, lost, removed. */
                 state?: string;
+                /** @description A request id. Only the grabs that request's searches made. */
+                request?: string;
                 limit?: number;
                 /** @description The opaque `next_cursor` of the previous page. */
                 cursor?: components["parameters"]["Cursor"];
@@ -11718,6 +11963,31 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["GrabRefused"];
             502: components["responses"]["GrabFailed"];
+        };
+    };
+    getGrab: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The grab. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Grab"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     deleteGrab: {
@@ -11993,7 +12263,16 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The request. */
+            /** @description An open request already covered everything asked; it is the answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleRequestCreated"];
+                };
+            };
+            /** @description The request; a record was made or widened. */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -12013,7 +12292,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The `folder` is taken (`folder_taken`). */
+            /** @description The `folder` is taken (`folder_taken`), or the film already has an open request in the library (`request_exists`, `error.details.request_id`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12139,13 +12418,18 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The request after its search. */
+            /** @description The request, now `wanted`. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TitleRequest"];
+                    "application/json": components["schemas"]["TitleRequest"] & {
+                        /** @description The library's film or series id; null when the title could not be added. */
+                        title_id: string | null;
+                        /** @description The later step runs. */
+                        searching: boolean;
+                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
