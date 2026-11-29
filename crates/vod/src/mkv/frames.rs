@@ -1068,7 +1068,8 @@ impl FrameParser {
             .map(|tc| if tc.subtitle { 0 } else { tc.min_pts_delay })
             .collect()
     }
-    pub fn apply_to(self, md: &mut BaseMetadata) {
+    /// Returns `shift_tracks`' late start in microseconds (0 in raw mode).
+    pub fn apply_to(self, md: &mut BaseMetadata) -> u64 {
         for (i, tc) in self.contexts.iter().enumerate() {
             let t = &mut md.tracks[i];
             if tc.subtitle {
@@ -1087,7 +1088,7 @@ impl FrameParser {
             }
         }
         if self.raw {
-            return;
+            return 0;
         }
         // The demuxer raised every presentation time by the largest negative
         // delay; the timestamps move back by it (see `media::shift_tracks`).
@@ -1103,7 +1104,7 @@ impl FrameParser {
             })
             .collect();
         let origin = window_origin(md);
-        crate::media::shift_tracks(&mut md.tracks, &shifts, origin.as_deref());
+        let late_us = crate::media::shift_tracks(&mut md.tracks, &shifts, origin.as_deref());
         if md.duration_unknown {
             let end = self
                 .av
@@ -1124,6 +1125,7 @@ impl FrameParser {
                 }
             }
         }
+        late_us
     }
 }
 

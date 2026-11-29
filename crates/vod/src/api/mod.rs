@@ -24,6 +24,11 @@ pub use crate::httpx::{
     ERR_COMPLETION_DROPPED,
 };
 
+/// How far before a seek target a client fetches the segmented subtitles
+/// (`seg-K-tN.ass`, and `seg-K-tN.vtt` of a Cues-loaded Matroska file): a
+/// segment holds the cues that start in it.
+pub use crate::httpx::SUBTITLE_LOOKBACK_MS;
+
 /// Go's `context.Context` and the `context.CancelFunc` pair, re-exported
 /// because a request carries one: Go's server hands `ServeHTTP` a request
 /// whose context it cancels when the client disconnects, and an embedding

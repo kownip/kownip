@@ -122,3 +122,64 @@ pub fn location(id: impl AsRef<[u8]>, target: &Target) -> Result<String> {
         path_escape_bytes(id.as_ref())
     ))
 }
+
+/// The segment-index placeholder in [`SubtitleLocation`]'s segment paths: a
+/// client puts the 1-based number of a segment of the subtitle playlist there.
+pub const SUBTITLE_SEGMENT_INDEX: &str = "{index}";
+
+/// The segmented routes of one embedded text subtitle track, which a client
+/// that renders the subtitles itself fetches beside the stream: the playlist
+/// whose `#EXTINF` lines give the segment grid, and each segment's cues. A
+/// segment holds the cues that start in it, so after a seek the client also
+/// fetches the segments [`super::SUBTITLE_LOOKBACK_MS`] before the target.
+/// Every path is relative, like [`location`]'s.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SubtitleLocation {
+    /// The subtitle playlist (`index-tN.m3u8`).
+    pub playlist: String,
+    /// A WebVTT segment (`seg-{index}-tN.vtt`), for any text track.
+    pub vtt_segment: String,
+    /// An ASS events segment (`seg-{index}-tN.ass`): the `[Events]` lines
+    /// that start in it, for an ASS or SSA track.
+    pub ass_segment: String,
+    /// The ASS header (`sub-tN-head.ass`): the script info and styles, for an
+    /// ASS or SSA track. It comes from the track's codec data and reads no
+    /// cue.
+    pub ass_head: String,
+}
+
+/// SubtitleLocation returns the segmented routes of embedded subtitle track
+/// `number` (Track.Number as Probe reports it) of id, for the stream
+/// [`location`] names for `target`. The routes are on the fMP4 HLS route
+/// whatever the target's protocol and packager, and their cue times are
+/// media times (a converted stream's WebVTT adds an `X-TIMESTAMP-MAP` that
+/// maps LOCAL zero, for a native player). A target that converts the video adds its
+/// transcode token, as the master playlist's subtitle rendition does, so the
+/// grid is the converted stream's; a remux or audio-only conversion keeps the
+/// source's video grid. The target is checked as [`location`] checks it.
+/// The path says nothing of whether vod serves the track.
+pub fn subtitle_location(
+    id: impl AsRef<[u8]>,
+    target: &Target,
+    number: i64,
+) -> Result<SubtitleLocation> {
+    if number <= 0 {
+        return Err(Error::new(format!(
+            "vod: subtitle track number {number} is not positive"
+        )));
+    }
+    location(id.as_ref(), target)?;
+    let dir = format!("hlsfmp4/{}", path_escape_bytes(id.as_ref()));
+    let token = target
+        .transcode
+        .as_ref()
+        .map(|spec| format!("-{}", spec.to_spec().token()))
+        .unwrap_or_default();
+    let index = SUBTITLE_SEGMENT_INDEX;
+    Ok(SubtitleLocation {
+        playlist: format!("{dir}/index-t{number}{token}.m3u8"),
+        vtt_segment: format!("{dir}/seg-{index}-t{number}{token}.vtt"),
+        ass_segment: format!("{dir}/seg-{index}-t{number}{token}.ass"),
+        ass_head: format!("{dir}/sub-t{number}-head.ass"),
+    })
+}

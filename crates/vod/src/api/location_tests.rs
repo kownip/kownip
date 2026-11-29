@@ -1,7 +1,7 @@
 //! Ports of location_test.go: Location is a pure string builder, and the URL it
 //! builds must answer 200 exactly when CanServe says the Target is OK.
 use super::capability::{can_serve, pick_track, selected_indexes};
-use super::location::{location, path_escape};
+use super::location::{location, path_escape, subtitle_location, SUBTITLE_SEGMENT_INDEX};
 use super::types::*;
 use crate::verr;
 
@@ -930,4 +930,107 @@ fn attribute<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let rest = text[start..].strip_prefix('"')?;
     let end = rest.find('"')?;
     Some(&rest[..end])
+}
+
+#[test]
+fn subtitle_location_paths() {
+    let h720 = TranscodeSpec {
+        video_codec: "h264".into(),
+        max_height: 720,
+        max_bitrate_bps: 3_000_000,
+        ..Default::default()
+    };
+    let aac = AudioTranscodeSpec {
+        codec: "aac".into(),
+        channels: 2,
+        bitrate_bps: 128_000,
+    };
+    // Every target answers on the fMP4 HLS route; only a video conversion
+    // changes the grid, so only it carries a token.
+    for (name, target, token) in [
+        (
+            "hls fmp4",
+            Target {
+                video: 1,
+                audio: 2,
+                ..hls_fmp4()
+            },
+            "",
+        ),
+        (
+            "hls ts",
+            Target {
+                video: 1,
+                audio: 2,
+                ..hls_ts()
+            },
+            "",
+        ),
+        (
+            "dash fmp4",
+            Target {
+                video: 1,
+                audio: 2,
+                ..dash_fmp4()
+            },
+            "",
+        ),
+        (
+            "dash webm",
+            Target {
+                video: 1,
+                audio: 2,
+                ..dash_webm()
+            },
+            "",
+        ),
+        (
+            "video transcode",
+            Target {
+                video: 1,
+                audio: 2,
+                only_selected: true,
+                transcode: Some(h720),
+                ..hls_ts()
+            },
+            "-qh720r3000",
+        ),
+        (
+            "audio transcode",
+            Target {
+                video: 1,
+                audio: 2,
+                audio_transcode: Some(aac),
+                ..hls_fmp4()
+            },
+            "",
+        ),
+    ] {
+        let got = subtitle_location("a b", &target, 3).unwrap();
+        assert_eq!(
+            got,
+            super::location::SubtitleLocation {
+                playlist: format!("hlsfmp4/a%20b/index-t3{token}.m3u8"),
+                vtt_segment: format!("hlsfmp4/a%20b/seg-{{index}}-t3{token}.vtt"),
+                ass_segment: format!("hlsfmp4/a%20b/seg-{{index}}-t3{token}.ass"),
+                ass_head: "hlsfmp4/a%20b/sub-t3-head.ass".into(),
+            },
+            "{name}"
+        );
+        // The paths are the routes vod serves for track 3.
+        use crate::httpx::{parse_route, Kind};
+        let segment = |pattern: &str| format!("/{}", pattern.replace(SUBTITLE_SEGMENT_INDEX, "2"));
+        for (path, kind) in [
+            (format!("/{}", got.playlist), Kind::HlsIndex),
+            (segment(&got.vtt_segment), Kind::HlsVtt),
+            (segment(&got.ass_segment), Kind::HlsAss),
+            (format!("/{}", got.ass_head), Kind::SubtitleAssHead),
+        ] {
+            let route = parse_route(&path).unwrap_or_else(|e| panic!("{name}: {path}: {e}"));
+            assert_eq!(route.kind, kind, "{name}: {path}");
+            assert_eq!(&route.id[..], b"a b", "{name}: {path}");
+        }
+    }
+    assert!(subtitle_location("x", &hls_fmp4(), 0).is_err());
+    assert!(subtitle_location("x", &Target::new(PROTOCOL_HLS, "flv"), 1).is_err());
 }

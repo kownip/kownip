@@ -1,4 +1,7 @@
-use crate::{error::Error, source, verr};
+use crate::{
+    error::{Error, EOF},
+    source, verr,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusError {
@@ -58,6 +61,21 @@ pub fn range_not_satisfiable() -> Error {
 pub fn unavailable(message: impl Into<String>) -> Error {
     status_error(503, message, 0, None)
 }
+/// The status for a source that failed to open, or failed to read bytes it
+/// has. 404 when the source does not know the id, or when the bytes end
+/// early (a truncated file, which the reference answers 404 too). 502 for
+/// any other failure: the file exists but its bytes could not be fetched,
+/// for example a disk error or an upstream (a Usenet provider) that refused
+/// the connection. A client takes a 404 as "the file is gone", so a failure
+/// that can pass must never answer it.
+pub fn source_failed(message: impl Into<String>, cause: Option<&Error>) -> Error {
+    match cause {
+        Some(cause) if !cause.same(&EOF) && !cause.is(&source::ERR_NOT_FOUND) => {
+            status_error(502, message, 0, Some(cause))
+        }
+        _ => not_found(message),
+    }
+}
 pub fn status_code(error: &Error) -> u16 {
     error.direct_value::<StatusError>().map_or(500, |e| e.code)
 }
@@ -90,5 +108,20 @@ mod tests {
         assert_eq!(status_code(&busy), 503);
         assert_eq!(retry_after(&busy), 3);
         assert_eq!(status_code(&Error::new("other")), 500);
+    }
+    #[test]
+    fn source_failures_say_whose_fault() {
+        let gone = source_failed("failed to open", Some(&source::ERR_NOT_FOUND));
+        assert_eq!(status_code(&gone), 404);
+        assert!(gone.is(&source::ERR_NOT_FOUND));
+        let short = source_failed("failed to read", Some(&EOF));
+        assert_eq!(status_code(&short), 404);
+        assert_eq!(status_code(&source_failed("failed to read", None)), 404);
+        let refused = Error::new("provider refused the connection");
+        let upstream = source_failed("failed to open", Some(&refused));
+        assert_eq!(status_code(&upstream), 502);
+        assert_eq!(upstream.message(), "failed to open");
+        assert!(upstream.is(&refused));
+        assert!(!upstream.is(&source::ERR_NOT_FOUND));
     }
 }

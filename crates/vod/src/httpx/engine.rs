@@ -17,9 +17,74 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// One load shared by the concurrent requests for an asset. It runs under its
+/// own context, not under the context of the request that started it: a
+/// request that goes away leaves the load running while another still waits
+/// for it, and the load is cancelled only when no request waits any more.
 struct Flight {
-    result: Mutex<Option<Result<u64>>>,
+    state: Mutex<FlightState>,
     done: Condvar,
+    /// The load's context (and read context), cancelled when the last waiter
+    /// leaves before the load is done.
+    ctx: Context,
+    cancel: crate::context::CancelFunc,
+}
+
+struct FlightState {
+    result: Option<Result<u64>>,
+    /// The requests that wait for the result: the leader, which runs the
+    /// load, and every follower.
+    waiters: usize,
+    /// Every waiter left before the result and the load was cancelled: the
+    /// flight takes no new waiters, and its result is not an answer.
+    abandoned: bool,
+}
+
+impl Flight {
+    fn new() -> Self {
+        let (ctx, cancel) = Context::background().with_cancel();
+        Flight {
+            state: Mutex::new(FlightState {
+                result: None,
+                waiters: 1,
+                abandoned: false,
+            }),
+            done: Condvar::new(),
+            ctx,
+            cancel,
+        }
+    }
+}
+
+/// One request's place in a [`Flight`]. It leaves when its context is done
+/// (on the cancelling thread) or when it gives up waiting, whichever comes
+/// first, and only once.
+struct Waiter {
+    flight: Arc<Flight>,
+    left: std::sync::atomic::AtomicBool,
+}
+
+impl Waiter {
+    fn leave(&self) {
+        if self.left.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let mut state = self.flight.state.lock().unwrap();
+        if state.result.is_some() {
+            return;
+        }
+        state.waiters -= 1;
+        let abandon = state.waiters == 0;
+        if abandon {
+            state.abandoned = true;
+        }
+        drop(state);
+        // Wake a follower whose own request ended, so it stops waiting.
+        self.flight.done.notify_all();
+        if abandon {
+            self.flight.cancel.cancel();
+        }
+    }
 }
 
 /// Everything an Authorizer sees before the source is opened. The ID is passed
@@ -92,6 +157,17 @@ impl source::File for CountingFile<'_> {
         self.bytes.fetch_add(n as u64, Ordering::Relaxed);
         (n, error)
     }
+    fn read_at_access(
+        &self,
+        buf: &mut [u8],
+        off: i64,
+        access: source::Access,
+    ) -> (usize, Option<Error>) {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        let (n, error) = self.inner.read_at_access(buf, off, access);
+        self.bytes.fetch_add(n as u64, Ordering::Relaxed);
+        (n, error)
+    }
     fn close(&self) -> Result<()> {
         self.inner.close()
     }
@@ -123,12 +199,16 @@ pub struct Engine {
     source: Arc<dyn Source>,
     pub segment_conf: segment::Conf,
     pub cache: MetadataCache,
-    pub counters: ReadCounters,
+    pub counters: Arc<ReadCounters>,
     max_metadata_size: u64,
     pub(super) ignore_edit_list: bool,
     /// Matroska files with Cues at or above this size load through their
     /// Cues instead of a whole-file scan (see `cues.rs`).
     mkv_cues_min_size: u64,
+    /// How long a subtitle route waits for a Cues-loaded asset's subtitle
+    /// build (the whole-document routes), or for a window another request
+    /// is reading (the segmented routes).
+    pub(super) subtitle_wait: Duration,
     revalidate: Option<Duration>,
     flights: Mutex<HashMap<Id, Arc<Flight>>>,
     loads: AtomicU64,
@@ -163,10 +243,11 @@ impl Engine {
             source,
             segment_conf: conf,
             cache: MetadataCache::new(64),
-            counters: ReadCounters::default(),
+            counters: Arc::default(),
             max_metadata_size: 64 << 20,
             ignore_edit_list: false,
             mkv_cues_min_size: super::DEFAULT_MKV_CUES_MIN_SIZE,
+            subtitle_wait: super::DEFAULT_SUBTITLE_WAIT,
             revalidate: Some(Duration::from_secs(2)),
             flights: Mutex::new(HashMap::new()),
             loads: AtomicU64::new(0),
@@ -224,6 +305,16 @@ impl Engine {
     /// default is `DEFAULT_MKV_CUES_MIN_SIZE`. Call it before serving starts.
     pub fn set_mkv_cues_min_size(&mut self, size: u64) {
         self.mkv_cues_min_size = size;
+    }
+    /// How long a subtitle route waits for a Cues-loaded asset's subtitle
+    /// build before it answers 503; zero restores `DEFAULT_SUBTITLE_WAIT`.
+    /// Call it before serving starts.
+    pub fn set_subtitle_wait(&mut self, wait: Duration) {
+        self.subtitle_wait = if wait.is_zero() {
+            super::DEFAULT_SUBTITLE_WAIT
+        } else {
+            wait
+        };
     }
     pub fn set_ignore_edit_list(&mut self, ignore: bool) {
         self.ignore_edit_list = ignore;
@@ -362,36 +453,82 @@ impl Engine {
             }
         }
     }
+    /// The cache id of `id` loaded once for every concurrent request: the
+    /// first runs the load (see [`Flight`]), the others wait for its result.
+    /// A request whose own context ends stops waiting and answers that
+    /// context's error.
     fn flight(&self, ctx: &Context, id: &Id) -> Result<u64> {
-        if self.cache.is_closed() {
-            return Err(super::unavailable("engine is closed"));
-        }
-        let (flight, leader) = {
-            let mut flights = self.flights.lock().unwrap();
-            if let Some(flight) = flights.get(id) {
-                (flight.clone(), false)
-            } else {
-                let flight = Arc::new(Flight {
-                    result: Mutex::new(None),
-                    done: Condvar::new(),
+        loop {
+            if self.cache.is_closed() {
+                return Err(super::unavailable("engine is closed"));
+            }
+            let (flight, leader) = {
+                let mut flights = self.flights.lock().unwrap();
+                let joined = flights.get(id).filter(|flight| {
+                    let mut state = flight.state.lock().unwrap();
+                    if state.abandoned {
+                        return false;
+                    }
+                    state.waiters += 1;
+                    true
                 });
-                flights.insert(id.clone(), flight.clone());
-                (flight, true)
+                match joined {
+                    Some(flight) => (flight.clone(), false),
+                    None => {
+                        let flight = Arc::new(Flight::new());
+                        flights.insert(id.clone(), flight.clone());
+                        (flight, true)
+                    }
+                }
+            };
+            let waiter = Arc::new(Waiter {
+                flight: flight.clone(),
+                left: std::sync::atomic::AtomicBool::new(false),
+            });
+            // Registered with no lock held: it runs inline when `ctx` is
+            // already done.
+            let _watch = {
+                let waiter = waiter.clone();
+                ctx.on_done(move || waiter.leave())
+            };
+            let result = if leader {
+                let result = crate::source::with_read_context(&flight.ctx, || {
+                    self.load_or_revalidate(&flight.ctx, id)
+                });
+                let mut flights = self.flights.lock().unwrap();
+                flight.state.lock().unwrap().result = Some(result.clone());
+                if flights.get(id).is_some_and(|f| Arc::ptr_eq(f, &flight)) {
+                    flights.remove(id);
+                }
+                drop(flights);
+                flight.done.notify_all();
+                result
+            } else {
+                let mut state = flight.state.lock().unwrap();
+                loop {
+                    if let Some(result) = &state.result {
+                        break result.clone();
+                    }
+                    if let Some(error) = ctx.err() {
+                        drop(state);
+                        waiter.leave();
+                        return Err(error);
+                    }
+                    state = match ctx.deadline() {
+                        None => flight.done.wait(state).unwrap(),
+                        Some(deadline) => {
+                            let left = deadline.saturating_duration_since(Instant::now());
+                            flight.done.wait_timeout(state, left).unwrap().0
+                        }
+                    };
+                }
+            };
+            // A load cancelled because every waiter had left is no answer for
+            // a request that is still live: it loads again.
+            if result.is_err() && flight.state.lock().unwrap().abandoned && ctx.err().is_none() {
+                continue;
             }
-        };
-        if leader {
-            let result = self.load_or_revalidate(ctx, id);
-            let mut flights = self.flights.lock().unwrap();
-            *flight.result.lock().unwrap() = Some(result.clone());
-            flights.remove(id);
-            flight.done.notify_all();
-            result
-        } else {
-            let mut result = flight.result.lock().unwrap();
-            while result.is_none() {
-                result = flight.done.wait(result).unwrap();
-            }
-            result.clone().unwrap()
+            return result;
         }
     }
     fn load_or_revalidate(&self, ctx: &Context, id: &Id) -> Result<u64> {
@@ -430,10 +567,13 @@ impl Engine {
                         crate::gofmt::quote_bytes(id.as_bytes())
                     )))
                 } else {
-                    Err(super::not_found(format!(
-                        "failed to open {}",
-                        crate::gofmt::quote_bytes(id.as_bytes())
-                    )))
+                    Err(super::source_failed(
+                        format!(
+                            "failed to open {}",
+                            crate::gofmt::quote_bytes(id.as_bytes())
+                        ),
+                        Some(&error),
+                    ))
                 }
             }
         }
@@ -656,6 +796,73 @@ impl Engine {
             },
         ))
     }
+    /// Start the subtitle build of the leased asset on its own thread when it
+    /// is Cues-loaded, its tracks are not built and no build is running. It
+    /// returns at once. Only the whole-document routes (`sub-tN.ass`,
+    /// `sub-tN.sup`, the DASH `sub-tN.vtt`) of a Cues-loaded asset use it: it
+    /// reads every subtitle block of the file. The segmented routes harvest
+    /// from the video windows instead (see `cues.rs`).
+    pub(super) fn start_subtitle_build(&self, lease: &AssetLease) {
+        let Some(lazy) = &lease.asset().mkv_lazy else {
+            return;
+        };
+        if !lazy.claim_subtitles() {
+            return;
+        }
+        let entry = lease.entry();
+        let counters = self.counters.clone();
+        let logger = self.logger.clone();
+        let ignore_edit_list = self.ignore_edit_list;
+        let spawned = std::thread::Builder::new()
+            .name("vod-subtitles".into())
+            .spawn(move || {
+                let asset = &entry.asset;
+                let lazy = asset.mkv_lazy.as_ref().expect("a Cues-loaded asset");
+                let result = lazy.build_subtitles(
+                    &counters,
+                    &logger,
+                    entry.file.as_ref(),
+                    &asset.id,
+                    &asset.tracks,
+                    ignore_edit_list,
+                );
+                lazy.finish_subtitles(result);
+            });
+        if let Err(error) = spawned {
+            lazy.finish_subtitles(Err(crate::error::Error::new(format!(
+                "start the subtitle build: {error}"
+            ))));
+        }
+    }
+
+    /// The subtitle tracks of a Cues-loaded asset, waiting up to the subtitle
+    /// wait for its build (started here when none runs); `None` for any other
+    /// asset, whose tracks were read at load. A build still running at the
+    /// deadline answers 503 and keeps running; a failed build answers its
+    /// error.
+    pub(super) fn lazy_subtitles<'a>(
+        &self,
+        lease: &'a AssetLease,
+    ) -> Result<Option<&'a super::LazySubtitles>> {
+        let Some(lazy) = &lease.asset().mkv_lazy else {
+            return Ok(None);
+        };
+        let deadline = Instant::now() + self.subtitle_wait;
+        loop {
+            self.start_subtitle_build(lease);
+            match lazy.wait_subtitles(deadline)? {
+                super::SubtitleWait::Built(subs) => return Ok(Some(subs)),
+                super::SubtitleWait::Idle => continue,
+                super::SubtitleWait::TimedOut => {
+                    return Err(super::unavailable(format!(
+                        "the embedded subtitles of {} are still being read",
+                        crate::gofmt::quote_bytes(lease.asset().id.as_bytes())
+                    )))
+                }
+            }
+        }
+    }
+
     fn remember_format(&self, key: (Id, String), format: crate::media::FormatId) {
         let mut formats = self.index_formats.lock().unwrap();
         if formats.len() >= 1024 {
@@ -861,13 +1068,7 @@ mod tests {
         started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let joined = engine
-                .flights
-                .lock()
-                .unwrap()
-                .get(b"one".as_slice())
-                .map_or(0, Arc::strong_count);
-            if joined > n {
+            if flight_waiters(&engine, "one") == n {
                 break;
             }
             assert!(Instant::now() < deadline, "waiters did not join the flight");
@@ -881,6 +1082,184 @@ mod tests {
         }
         assert_eq!(source.opens.load(Ordering::SeqCst), 1);
         assert_eq!(engine.load_count(), 1);
+        assert!(!engine.close(None));
+    }
+    /// How many requests wait for the load of `id` (0: none runs).
+    fn flight_waiters(engine: &Engine, id: &str) -> usize {
+        engine
+            .flights
+            .lock()
+            .unwrap()
+            .get(id.as_bytes())
+            .map_or(0, |flight| flight.state.lock().unwrap().waiters)
+    }
+
+    /// Opens [`TestSource`] files whose reads behave like moss's on-demand
+    /// reads: a read fails once the reading thread's read context is done.
+    /// The first read waits until [`Hold::release`] or until that context
+    /// ends, and records the context it read under.
+    struct HeldSource {
+        source: Arc<TestSource>,
+        hold: Arc<Hold>,
+    }
+    #[derive(Default)]
+    struct Hold {
+        state: Mutex<HoldState>,
+        changed: Condvar,
+    }
+    #[derive(Default)]
+    struct HoldState {
+        reading: Option<Context>,
+        released: bool,
+    }
+    impl Hold {
+        fn release(&self) {
+            self.state.lock().unwrap().released = true;
+            self.changed.notify_all();
+        }
+        /// The read context of the first read, once it is reading.
+        fn reading(&self) -> Context {
+            let state = self.state.lock().unwrap();
+            let (state, timeout) = self
+                .changed
+                .wait_timeout_while(state, Duration::from_secs(5), |s| s.reading.is_none())
+                .unwrap();
+            assert!(!timeout.timed_out(), "the load did not start reading");
+            state.reading.clone().unwrap()
+        }
+    }
+    struct HeldFile {
+        file: Box<dyn source::File>,
+        hold: Arc<Hold>,
+    }
+    impl Source for HeldSource {
+        fn open(&self, ctx: &Context, id: &Id) -> Result<Box<dyn source::File>> {
+            Ok(Box::new(HeldFile {
+                file: self.source.open(ctx, id)?,
+                hold: self.hold.clone(),
+            }))
+        }
+    }
+    impl source::File for HeldFile {
+        fn read_at(&self, dst: &mut [u8], offset: i64) -> (usize, Option<Error>) {
+            let ctx = source::read_context().unwrap_or_default();
+            let first = {
+                let mut state = self.hold.state.lock().unwrap();
+                let first = state.reading.is_none();
+                if first {
+                    state.reading = Some(ctx.clone());
+                }
+                first
+            };
+            if first {
+                self.hold.changed.notify_all();
+                let hold = self.hold.clone();
+                let _watch = ctx.on_done(move || {
+                    let _state = hold.state.lock().unwrap();
+                    hold.changed.notify_all();
+                });
+                let state = self.hold.state.lock().unwrap();
+                let _state = self
+                    .hold
+                    .changed
+                    .wait_while(state, |s| !s.released && !ctx.is_done())
+                    .unwrap();
+            }
+            if let Some(error) = ctx.err() {
+                return (0, Some(error));
+            }
+            self.file.read_at(dst, offset)
+        }
+        fn close(&self) -> Result<()> {
+            self.file.close()
+        }
+        fn size(&self) -> i64 {
+            self.file.size()
+        }
+        fn mod_time(&self) -> Time {
+            self.file.mod_time()
+        }
+        fn version(&self) -> String {
+            self.file.version()
+        }
+    }
+    fn held_engine() -> (Arc<Engine>, Arc<TestSource>, Arc<Hold>) {
+        let source = source();
+        let hold = Arc::new(Hold::default());
+        let held = HeldSource {
+            source: source.clone(),
+            hold: hold.clone(),
+        };
+        (
+            Arc::new(Engine::new(Arc::new(held), 0).unwrap()),
+            source,
+            hold,
+        )
+    }
+    /// A request as the handler runs it: its reads use its context.
+    fn spawn_request(
+        engine: &Arc<Engine>,
+    ) -> (
+        crate::context::CancelFunc,
+        std::thread::JoinHandle<Result<String>>,
+    ) {
+        let (ctx, cancel) = Context::background().with_cancel();
+        let engine = engine.clone();
+        let worker = std::thread::spawn(move || {
+            source::with_read_context(&ctx, || {
+                engine
+                    .load_asset(&ctx, "one")
+                    .map(|lease| lease.version().to_string())
+            })
+        });
+        (cancel, worker)
+    }
+    fn wait_waiters(engine: &Engine, n: usize) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while flight_waiters(engine, "one") != n {
+            assert!(Instant::now() < deadline, "waiters did not join the flight");
+            std::thread::yield_now();
+        }
+    }
+    #[test]
+    fn a_shared_load_outlives_the_request_that_started_it() {
+        let (engine, source, hold) = held_engine();
+        let (cancel_first, first) = spawn_request(&engine);
+        let reading = hold.reading();
+        let (_cancel_second, second) = spawn_request(&engine);
+        wait_waiters(&engine, 2);
+        // The request that started the load goes away (a player aborts it).
+        cancel_first.cancel();
+        assert!(!reading.is_done(), "the load must not end with its leader");
+        assert_eq!(flight_waiters(&engine, "one"), 1);
+        hold.release();
+        assert_eq!(second.join().unwrap().unwrap(), "1");
+        let _ = first.join().unwrap();
+        assert_eq!(source.opens.load(Ordering::SeqCst), 1);
+        assert_eq!(engine.load_count(), 1);
+        assert!(!engine.close(None));
+    }
+    #[test]
+    fn a_shared_load_stops_when_every_request_left() {
+        let (engine, source, hold) = held_engine();
+        let (cancel_first, first) = spawn_request(&engine);
+        let reading = hold.reading();
+        let (cancel_second, second) = spawn_request(&engine);
+        wait_waiters(&engine, 2);
+        cancel_first.cancel();
+        assert!(!reading.is_done());
+        cancel_second.cancel();
+        // The last waiter left: the load's reads end at once.
+        assert!(reading.is_done(), "the load must stop with its last waiter");
+        assert!(first.join().unwrap().is_err());
+        assert!(second.join().unwrap().is_err());
+        assert!(engine.flights.lock().unwrap().is_empty());
+        // The cancelled load is not an answer: the next request loads again.
+        hold.release();
+        let lease = engine.load_asset(&Context::background(), "one").unwrap();
+        assert_eq!(lease.version(), "1");
+        drop(lease);
+        assert_eq!(source.opens.load(Ordering::SeqCst), 2);
         assert!(!engine.close(None));
     }
     #[test]

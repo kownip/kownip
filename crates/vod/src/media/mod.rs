@@ -644,7 +644,10 @@ pub fn start_at_first_video_frame(tracks: &mut [Track]) -> Vec<usize> {
 /// A parse of a window that starts later in the file passes the file's start
 /// timeline, so the constant (and so the timeline) is the one the whole-file
 /// parse gets; `None` uses the tracks' own first frames.
-pub fn shift_tracks(tracks: &mut [Track], shifts: &[u64], origin: Option<&[u64]>) {
+///
+/// Returns the late start in microseconds (0 when nothing moves); subtitle
+/// blocks move by `late_us.div_ceil(1000)` ms.
+pub fn shift_tracks(tracks: &mut [Track], shifts: &[u64], origin: Option<&[u64]>) -> u64 {
     let mut late_us = 0u64;
     for (i, (t, &shift)) in tracks.iter().zip(shifts).enumerate() {
         let scale = t.media_info.timescale as u64;
@@ -655,7 +658,7 @@ pub fn shift_tracks(tracks: &mut [Track], shifts: &[u64], origin: Option<&[u64]>
         }
     }
     if late_us == 0 && shifts.iter().all(|&s| s == 0) {
-        return;
+        return 0;
     }
     let late_ms = late_us.div_ceil(1000) as i64;
     for (t, &shift) in tracks.iter_mut().zip(shifts) {
@@ -673,4 +676,5 @@ pub fn shift_tracks(tracks: &mut [Track], shifts: &[u64], origin: Option<&[u64]>
             }
         }
     }
+    late_us
 }

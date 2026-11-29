@@ -56,6 +56,8 @@ mod snapshot_tests;
 
 #[cfg(test)]
 mod non_utf8_tests;
+#[cfg(test)]
+mod source_failure_tests;
 
 #[cfg(test)]
 mod logging_tests;

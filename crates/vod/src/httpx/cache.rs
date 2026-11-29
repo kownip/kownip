@@ -211,6 +211,12 @@ impl AssetLease {
     pub fn version(&self) -> &str {
         &self.entry.version
     }
+    /// The leased entry, for background work on its asset (the subtitle
+    /// build). It holds no lease: eviction or close still closes the file,
+    /// which ends that work's reads.
+    pub(crate) fn entry(&self) -> Arc<CacheEntry> {
+        self.entry.clone()
+    }
 }
 impl Drop for AssetLease {
     fn drop(&mut self) {

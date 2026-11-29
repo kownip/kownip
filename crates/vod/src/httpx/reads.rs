@@ -1,8 +1,8 @@
-use super::not_found;
+use super::{not_found, source_failed};
 use crate::{
     error::{Error, Result, EOF},
     media::READ_FLAG_ALLOW_EMPTY_READ,
-    source::{File, ERR_CHANGED},
+    source::{Access, File, ERR_CHANGED},
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -36,9 +36,10 @@ impl ReadCounters {
                 if error.is(&ERR_CHANGED) {
                     return Err(error.clone());
                 }
-                return Err(not_found(format!(
-                    "failed to read at offset {offset}: {error}"
-                )));
+                return Err(source_failed(
+                    format!("failed to read at offset {offset}: {error}"),
+                    Some(error),
+                ));
             }
             if n == 0 && !allow_empty {
                 return Err(not_found(format!(
@@ -64,10 +65,13 @@ impl ReadCounters {
                     if error.is(&ERR_CHANGED) {
                         return Err(error);
                     }
-                    return Err(not_found(format!(
-                        "failed to open {}",
-                        crate::gofmt::quote_bytes(id.as_bytes())
-                    )));
+                    return Err(source_failed(
+                        format!(
+                            "failed to open {}",
+                            crate::gofmt::quote_bytes(id.as_bytes())
+                        ),
+                        Some(&error),
+                    ));
                 }
             }
             head.truncate(n);
@@ -96,8 +100,8 @@ pub struct FrameWindowReader<'a> {
     pub size: u64,
     pub head: &'a [u8],
 }
-impl crate::mkv::WindowReader for FrameWindowReader<'_> {
-    fn read_window(&mut self, dst: &mut [u8], offset: u64) -> Result<usize> {
+impl FrameWindowReader<'_> {
+    fn read(&mut self, dst: &mut [u8], offset: u64, access: Access) -> Result<usize> {
         let end = self.offset.wrapping_add(self.size);
         if offset < self.offset || offset > end {
             return Err(not_found(format!(
@@ -122,9 +126,9 @@ impl crate::mkv::WindowReader for FrameWindowReader<'_> {
             return Ok(size);
         }
         let read_offset = offset + from_head as u64;
-        let (n, error) = self
-            .file
-            .read_at(&mut dst[from_head..size], read_offset as i64);
+        let (n, error) =
+            self.file
+                .read_at_access(&mut dst[from_head..size], read_offset as i64, access);
         self.counters
             .metadata
             .fetch_add(n as u64, Ordering::Relaxed);
@@ -133,9 +137,10 @@ impl crate::mkv::WindowReader for FrameWindowReader<'_> {
                 if error.is(&ERR_CHANGED) {
                     return Err(error);
                 }
-                return Err(not_found(format!(
-                    "failed to read at offset {read_offset}: {error}"
-                )));
+                return Err(source_failed(
+                    format!("failed to read at offset {read_offset}: {error}"),
+                    Some(&error),
+                ));
             }
             if n == 0 {
                 return Err(not_found(format!(
@@ -144,6 +149,14 @@ impl crate::mkv::WindowReader for FrameWindowReader<'_> {
             }
         }
         Ok(from_head + n)
+    }
+}
+impl crate::mkv::WindowReader for FrameWindowReader<'_> {
+    fn read_window(&mut self, dst: &mut [u8], offset: u64) -> Result<usize> {
+        self.read(dst, offset, Access::Sequential)
+    }
+    fn read_small(&mut self, dst: &mut [u8], offset: u64) -> Result<usize> {
+        self.read(dst, offset, Access::Small)
     }
 }
 

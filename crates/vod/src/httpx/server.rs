@@ -437,14 +437,20 @@ impl Engine {
                             &route,
                             asset.format,
                             &asset.tracks,
-                            &asset.subtitle_docs,
+                            &asset.subtitle_offer(),
                         )
                         .is_ok_and(|t| super::hls_segments_aligned(&route, &t))
                 }
                 _ => false,
-            };
+            } || self.subtitle_needs_timeline(&route, asset);
             if needs {
                 lazy.timeline(&self.counters, lease.file(), self.ignore_edit_list)?;
+            }
+            // The whole WebVTT document (DASH) waits for the embedded
+            // subtitle build. Segments come from the windows read
+            // (`segment_blocks`), and manifests and playlists from metadata.
+            if route.kind == Kind::DashVtt {
+                self.lazy_subtitles(&lease)?;
             }
         }
         let body = match route.kind {
@@ -483,13 +489,15 @@ impl Engine {
                 window = self.segment_window(&route, asset);
                 self.webm_fragment_body(&route, &lease)
             }
-            Kind::HlsVtt => self.subtitle_segment_body(&route, asset),
+            Kind::HlsVtt => self.subtitle_segment_body(&route, &lease),
+            Kind::HlsAss => self.ass_segment_body(&route, &lease),
+            Kind::SubtitleAssHead => self.ass_head_body(&route, asset),
             Kind::DashVtt => self.subtitle_file_body(&route, asset),
             Kind::SubtitleAss => self.raw_subtitle_body(&route, &lease, false),
             Kind::SubtitlePgs => self.raw_subtitle_body(&route, &lease, true),
             Kind::HlsEncryptionKey => Err(super::bad_request("unidentified request")),
             Kind::DashTtml => {
-                super::serve_tracks(&route, asset.format, &asset.tracks, &asset.subtitle_docs)?;
+                super::serve_tracks(&route, asset.format, &asset.tracks, &asset.subtitle_offer())?;
                 Err(super::not_found("subtitles are not implemented yet (T9)"))
             }
             _ => Err(super::not_implemented("request is not implemented yet")),
@@ -525,6 +533,14 @@ impl Engine {
     ///
     /// [`complete_with`]: super::RequestCompletion::complete_with
     pub fn serve(
+        self: &std::sync::Arc<Self>,
+        request: &Request,
+    ) -> (Response, Option<super::RequestCompletion>) {
+        // The request's reads stop when the request is cancelled (see
+        // `source::with_read_context`).
+        crate::source::with_read_context(&request.context, || self.serve_request(request))
+    }
+    fn serve_request(
         self: &std::sync::Arc<Self>,
         request: &Request,
     ) -> (Response, Option<super::RequestCompletion>) {

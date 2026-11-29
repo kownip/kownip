@@ -6,7 +6,7 @@
 //! opens and then closes, and never touches the metadata cache - no insert, no
 //! eviction, no lease, and no load counter. A library scan at ingest therefore
 //! cannot evict a hot asset (docs/plans/test-plan.md #4).
-use super::{not_found, unavailable, Asset, Engine};
+use super::{not_found, source_failed, unavailable, Asset, Engine};
 use crate::{
     context::{CancelFunc, Context},
     error::{Error, Result, EOF},
@@ -27,6 +27,17 @@ impl File for ProbeContextFile<'_> {
             return (0, Some(err));
         }
         self.file.read_at(buf, off)
+    }
+    fn read_at_access(
+        &self,
+        buf: &mut [u8],
+        off: i64,
+        access: crate::source::Access,
+    ) -> (usize, Option<Error>) {
+        if let Some(err) = self.ctx.err() {
+            return (0, Some(err));
+        }
+        self.file.read_at_access(buf, off, access)
     }
     fn close(&self) -> Result<()> {
         self.file.close()
@@ -255,7 +266,9 @@ impl Engine {
         with_extra: bool,
     ) -> Result<(Asset, String, Option<crate::mkv::Extra>)> {
         let (file, cancel) = self.open_source(ctx, id)?;
-        let result = self.probe_open_file(ctx, file.as_ref(), id, with_extra);
+        let result = crate::source::with_read_context(ctx, || {
+            self.probe_open_file(ctx, file.as_ref(), id, with_extra)
+        });
         cancel.cancel();
         let _ = file.close();
         let (asset, version, extra) = result?;
@@ -294,10 +307,13 @@ impl Engine {
                             crate::gofmt::quote_bytes(id.as_bytes())
                         )));
                     }
-                    return Err(not_found(format!(
-                        "failed to open {}",
-                        crate::gofmt::quote_bytes(id.as_bytes())
-                    )));
+                    return Err(source_failed(
+                        format!(
+                            "failed to open {}",
+                            crate::gofmt::quote_bytes(id.as_bytes())
+                        ),
+                        Some(&err),
+                    ));
                 }
             }
             head.truncate(n);

@@ -24,6 +24,9 @@ pub enum Kind {
     HlsInit,
     HlsEncryptionKey,
     HlsVtt,
+    /// `seg-K-tN.ass`: the `Dialogue:` rows of an ASS/SSA track that start
+    /// in segment K (`Engine::ass_segment_body`).
+    HlsAss,
     DashManifest,
     DashInit,
     DashFragment,
@@ -33,6 +36,9 @@ pub enum Kind {
     DashTtml,
     Attachment,
     SubtitleAss,
+    /// `sub-tN-head.ass`: the document head of an ASS/SSA track, from its
+    /// CodecPrivate.
+    SubtitleAssHead,
     SubtitlePgs,
 }
 const EXPECT_SEGMENT: u32 = 1;
@@ -58,6 +64,8 @@ pub fn select_descriptor(proto: Proto, name: &[u8]) -> Result<(Kind, &[u8], u32,
             Some((Kind::HlsFmp4, r, EXPECT_SEGMENT, H::Fmp4Segment))
         } else if let Some(r) = match_name(name, b"seg", b".vtt") {
             Some((Kind::HlsVtt, r, EXPECT_SEGMENT, H::VttSegment))
+        } else if let Some(r) = match_name(name, b"seg", b".ass") {
+            Some((Kind::HlsAss, r, EXPECT_SEGMENT, H::VttSegment))
         } else if let Some(n) = name.strip_suffix(b".m3u8") {
             if let Some(r) = n.strip_prefix(b"index") {
                 Some((Kind::HlsIndex, r, 0, H::Index))
@@ -656,7 +664,7 @@ pub struct Tokens {
 }
 fn transcode_kind(proto: Proto, kind: Kind) -> bool {
     match kind {
-        Kind::HlsMaster | Kind::HlsIndex | Kind::HlsVtt => proto != Proto::Dash,
+        Kind::HlsMaster | Kind::HlsIndex | Kind::HlsVtt | Kind::HlsAss => proto != Proto::Dash,
         Kind::HlsTs => proto == Proto::Hls,
         Kind::HlsFmp4 | Kind::HlsInit => proto == Proto::HlsFmp4,
         _ => false,
@@ -1094,6 +1102,17 @@ pub fn parse_route(escaped_path: &str) -> Result<Route> {
     // string: a name that is not valid UTF-8 matches the same prefixes and
     // suffixes and reaches the tokenizer as bytes, whose errors quote them
     // with `%q` (see the non-UTF-8 rows in `route_tests`).
+    if let Some(rest) = match_name(&name, b"sub", b"-head.ass") {
+        return Ok(Route {
+            proto,
+            id,
+            kind: Kind::SubtitleAssHead,
+            desc: RequestDesc::default(),
+            tokens: None,
+            attachment_index: 0,
+            subtitle_index: parse_subtitle_track_index(rest)?,
+        });
+    }
     if let Some(rest) = match_name(&name, b"sub", b".ass") {
         return Ok(Route {
             proto,
@@ -1199,6 +1218,16 @@ mod route_tests {
             assert_eq!((r.kind, r.attachment_index), (Kind::Attachment, 12));
             let r = parse_route(&format!("/{proto}/font.mkv/sub-t2.ass")).unwrap();
             assert_eq!((r.kind, r.subtitle_index), (Kind::SubtitleAss, 2));
+            let r = parse_route(&format!("/{proto}/font.mkv/sub-t3-head.ass")).unwrap();
+            assert_eq!((r.kind, r.subtitle_index), (Kind::SubtitleAssHead, 3));
+        }
+        // A segment of ASS events selects its track as a WebVTT segment does.
+        for proto in ["hls", "hlsfmp4"] {
+            let r = parse_route(&format!("/{proto}/font.mkv/seg-4-t2.ass")).unwrap();
+            let vtt = parse_route(&format!("/{proto}/font.mkv/seg-4-t2.vtt")).unwrap();
+            assert_eq!(r.kind, Kind::HlsAss);
+            assert_eq!(r.tokens, vtt.tokens);
+            assert_eq!(r.desc, vtt.desc);
         }
     }
     #[test]

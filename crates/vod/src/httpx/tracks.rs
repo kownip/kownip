@@ -87,12 +87,57 @@ mod tests {
     }
 }
 
+/// The embedded subtitle tracks (by track index) a request may select.
+pub trait SubtitleOffer {
+    fn offers(&self, track: usize) -> bool;
+}
+
+/// The converted tracks of a whole-file load.
+impl SubtitleOffer for std::collections::HashMap<usize, crate::subtitles::Doc> {
+    fn offers(&self, track: usize) -> bool {
+        self.contains_key(&track)
+    }
+}
+
+/// The embedded subtitle tracks of an asset: its converted tracks, or for a
+/// Cues-loaded asset (`cues.rs`) the converted tracks once they are read and
+/// every text track before that.
+pub struct AssetSubtitles<'a>(&'a super::Asset);
+
+impl super::Asset {
+    pub fn subtitle_offer(&self) -> AssetSubtitles<'_> {
+        AssetSubtitles(self)
+    }
+}
+
+impl SubtitleOffer for AssetSubtitles<'_> {
+    fn offers(&self, track: usize) -> bool {
+        let asset = self.0;
+        let Some(lazy) = &asset.mkv_lazy else {
+            return asset.subtitle_docs.contains_key(&track);
+        };
+        if let Some(subs) = lazy.subtitles.get() {
+            return subs.docs.contains_key(&track);
+        }
+        asset.tracks.get(track).is_some_and(|t| {
+            t.media_info.media_type == media::MediaType::Subtitle
+                && matches!(
+                    t.media_info.codec_id,
+                    media::CodecId::SRT
+                        | media::CodecId::ASS
+                        | media::CodecId::SSA
+                        | media::CodecId::WebVTT
+                )
+        })
+    }
+}
+
 /// Select tracks for a request before applying output timescale and codec names.
 pub fn request_tracks(
     route: &super::Route,
     format: media::FormatId,
     tracks: &[media::Track],
-    subtitle_docs: &std::collections::HashMap<usize, crate::subtitles::Doc>,
+    subtitle_docs: &impl SubtitleOffer,
 ) -> Result<Vec<media::Track>> {
     let Some(tokens) = route.tokens.as_ref() else {
         return Err(super::bad_request("no matching streams were found"));
@@ -108,7 +153,7 @@ pub fn request_tracks(
             && track.media_info.media_type == media::MediaType::Subtitle;
         if embedded {
             if !embedded_subtitle_route_allows(route)
-                || !subtitle_docs.contains_key(&i)
+                || !subtitle_docs.offers(i)
                 || !media::codec_in_mask(media::CodecId::WebVTT, route.desc.codecs_mask)
                 || !media::track_mask_is_bit_set(&tokens.tracks.masks[mt], track.index)
             {
@@ -172,17 +217,24 @@ pub fn request_tracks(
     Ok(out)
 }
 
+/// An HLS index playlist of a subtitle track alone (no audio or video).
+pub fn subtitle_index_route(route: &super::Route) -> bool {
+    route.kind == super::Kind::HlsIndex
+        && route.tokens.as_ref().is_some_and(|t| {
+            t.tracks.masks[..2]
+                .iter()
+                .all(|mask| mask.iter().all(|&word| word == 0))
+        })
+}
+
 fn embedded_subtitle_route_allows(route: &super::Route) -> bool {
     match route.kind {
         super::Kind::HlsMaster
         | super::Kind::DashManifest
         | super::Kind::HlsVtt
+        | super::Kind::HlsAss
         | super::Kind::DashVtt => true,
-        super::Kind::HlsIndex => route.tokens.as_ref().is_some_and(|t| {
-            t.tracks.masks[..2]
-                .iter()
-                .all(|mask| mask.iter().all(|&word| word == 0))
-        }),
+        super::Kind::HlsIndex => subtitle_index_route(route),
         _ => false,
     }
 }
@@ -192,7 +244,7 @@ pub fn serve_tracks(
     route: &super::Route,
     format: media::FormatId,
     tracks: &[media::Track],
-    subtitle_docs: &std::collections::HashMap<usize, crate::subtitles::Doc>,
+    subtitle_docs: &impl SubtitleOffer,
 ) -> Result<Vec<media::Track>> {
     let mut out = request_tracks(route, format, tracks, subtitle_docs)?;
     if let Some(tokens) = &route.tokens {

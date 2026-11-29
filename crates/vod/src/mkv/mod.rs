@@ -46,7 +46,9 @@ mod window_stream;
 pub use window_stream::WindowReader;
 mod demuxer;
 pub use demuxer::{CueIndex, CueWindow, Demuxer, MemoryReader, MkvBaseMetadata};
+mod subtitle_reads;
 pub use reader::MetadataReader;
+pub use subtitle_reads::SubtitleSource;
 mod extras;
 #[cfg(test)]
 mod metadata_tests;

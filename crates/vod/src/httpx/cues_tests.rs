@@ -5,31 +5,39 @@ use crate::{
     context::Context,
     error::{Error, Result},
     gotime::Time,
-    source::{File, Id, Source},
+    source::{Access, File, Id, Source},
 };
 use std::sync::{Arc, Mutex};
 
-/// Records the byte range of every read through the files it opens.
+/// Records the byte range of every read through the files it opens, and
+/// the access hint each read carried (a plain `read_at` is `Sequential`).
 struct RecordingSource {
     inner: Arc<dyn Source>,
     reads: Arc<Mutex<Vec<(u64, u64)>>>,
+    access: Arc<Mutex<Vec<Access>>>,
 }
 struct RecordingFile {
     file: Box<dyn File>,
     reads: Arc<Mutex<Vec<(u64, u64)>>>,
+    access: Arc<Mutex<Vec<Access>>>,
 }
 impl Source for RecordingSource {
     fn open(&self, ctx: &Context, id: &Id) -> Result<Box<dyn File>> {
         Ok(Box::new(RecordingFile {
             file: self.inner.open(ctx, id)?,
             reads: self.reads.clone(),
+            access: self.access.clone(),
         }))
     }
 }
 impl File for RecordingFile {
     fn read_at(&self, p: &mut [u8], off: i64) -> (usize, Option<Error>) {
-        let (n, err) = self.file.read_at(p, off);
+        self.read_at_access(p, off, Access::Sequential)
+    }
+    fn read_at_access(&self, p: &mut [u8], off: i64, access: Access) -> (usize, Option<Error>) {
+        let (n, err) = self.file.read_at_access(p, off, access);
         self.reads.lock().unwrap().push((off as u64, n as u64));
+        self.access.lock().unwrap().push(access);
         (n, err)
     }
     fn close(&self) -> Result<()> {
@@ -51,14 +59,25 @@ fn corpus() -> Option<String> {
 }
 
 fn engine(root: &str, cues_min_size: u64) -> (Arc<Engine>, Arc<Mutex<Vec<(u64, u64)>>>) {
+    let (engine, reads, _) = engine_with_access(root, cues_min_size);
+    (engine, reads)
+}
+
+type AccessLog = Arc<Mutex<Vec<Access>>>;
+fn engine_with_access(
+    root: &str,
+    cues_min_size: u64,
+) -> (Arc<Engine>, Arc<Mutex<Vec<(u64, u64)>>>, AccessLog) {
     let reads = Arc::new(Mutex::new(Vec::new()));
+    let access = Arc::new(Mutex::new(Vec::new()));
     let source = RecordingSource {
         inner: Arc::new(crate::source::DirSource::new(root.to_string())),
         reads: reads.clone(),
+        access: access.clone(),
     };
     let mut engine = Engine::new(Arc::new(source), 4000).unwrap();
     engine.set_mkv_cues_min_size(cues_min_size);
-    (Arc::new(engine), reads)
+    (Arc::new(engine), reads, access)
 }
 
 fn get(engine: &Arc<Engine>, path: &str) -> Response {
@@ -736,5 +755,923 @@ fn audio_runs_on(root: &str, name: &str) {
             (14 * 90_000 - 8_640..=14 * 90_000 + 8_640).contains(&audio),
             "{label}: audio served {audio}"
         );
+    }
+}
+
+/// The whole-document paths that serve the embedded subtitles of `name`:
+/// their bodies are compared byte for byte. (The segments of a Cues load hold
+/// the cues that start in them: `segmented_subtitles_match_whole_file`.)
+fn subtitle_paths(name: &str, raw: &[&str]) -> Vec<String> {
+    let mut paths = Vec::new();
+    for s in 1..=4 {
+        paths.push(format!("/dash/{name}/sub-t{s}.vtt"));
+    }
+    for p in raw {
+        paths.push(format!("/hls/{name}/{p}"));
+    }
+    paths
+}
+
+/// The paths that offer the embedded subtitles of `name`, and the part of
+/// each body that is about subtitles. The rest differs by design: a Cues load
+/// ends every track at the Info duration and has no frame bitrates (see
+/// `cues_segments_match_whole_file`), so the last segment of a subtitle
+/// playlist (which follows the asset duration) is left out too.
+fn offer_paths(name: &str) -> Vec<(String, fn(&[u8]) -> String)> {
+    fn master(b: &[u8]) -> String {
+        String::from_utf8_lossy(b)
+            .lines()
+            .filter(|l| l.starts_with("#EXT-X-MEDIA:TYPE=SUBTITLES"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+    fn mpd(b: &[u8]) -> String {
+        String::from_utf8_lossy(b)
+            .split("<AdaptationSet")
+            .filter(|a| a.contains("contentType=\"text\""))
+            .map(|a| a.split("</AdaptationSet>").next().unwrap_or(a))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+    fn playlist(b: &[u8]) -> String {
+        let text = String::from_utf8_lossy(b);
+        let mut lines: Vec<_> = text.lines().collect();
+        if let Some(last) = lines.iter().rposition(|l| l.starts_with("#EXTINF")) {
+            lines[last] = "#EXTINF";
+        }
+        lines.join("\n")
+    }
+    let mut paths: Vec<(String, fn(&[u8]) -> String)> = vec![
+        (format!("/hls/{name}/master.m3u8"), master),
+        (format!("/hlsfmp4/{name}/master.m3u8"), master),
+        (format!("/dash/{name}/manifest.mpd"), mpd),
+    ];
+    for s in 1..=4 {
+        paths.push((format!("/hls/{name}/index-t{s}.m3u8"), playlist));
+    }
+    paths
+}
+
+/// The differences between the two engines on `paths` (bodies compared
+/// whole) and `offers` (bodies compared through their function).
+fn diff_paths(
+    full: &Arc<Engine>,
+    lazy: &Arc<Engine>,
+    paths: &[String],
+    offers: &[(String, fn(&[u8]) -> String)],
+) -> Vec<String> {
+    let mut diffs = Vec::new();
+    let mut check = |path: &str, a: Response, b: Response, part: fn(&[u8]) -> String| {
+        if a.status != b.status || part(&a.body) != part(&b.body) {
+            diffs.push(format!(
+                "{path}: whole-file {} {} B, cues {} {} B",
+                a.status,
+                a.body.len(),
+                b.status,
+                b.body.len()
+            ));
+        }
+    };
+    for path in paths {
+        check(path, get(full, path), get(lazy, path), |b| format!("{b:?}"));
+    }
+    for (path, part) in offers {
+        check(path, get(full, path), get(lazy, path), *part);
+    }
+    diffs
+}
+
+fn lazy_source(engine: &Arc<Engine>, name: &str) -> Option<crate::mkv::SubtitleSource> {
+    let lease = engine.load_asset(&Context::background(), name).unwrap();
+    let lazy = lease.asset().mkv_lazy.clone().expect("a Cues load");
+    lazy.subtitles.get().map(|s| s.source)
+}
+
+/// The embedded subtitles of a Cues load (raw ASS and PGS, WebVTT files,
+/// playlists, and the manifests' offer) are the whole-file load's, byte for
+/// byte, whichever route reads them first.
+#[test]
+fn cues_subtitles_match_whole_file() {
+    let Some(root) = corpus() else { return };
+    for (name, raw) in [
+        (
+            "avc_aac_subs.mkv",
+            &["sub-t1.ass", "sub-t2.ass", "sub-t3.ass"][..],
+        ),
+        ("avc_aac_pgs.mkv", &["sub-t1.sup"][..]),
+    ] {
+        let paths = subtitle_paths(name, raw);
+        let offers = offer_paths(name);
+        // A whole-document request reads the blocks: try a raw track, a
+        // WebVTT file and a subtitle playlist (which reads none) first.
+        for first in 0..3 {
+            let (full, _) = engine(&root, u64::MAX);
+            let (lazy, _) = engine(&root, 0);
+            let diffs = match first {
+                0 => diff_paths(&full, &lazy, &paths[paths.len() - 1..], &[]),
+                1 => diff_paths(&full, &lazy, &paths[..1], &[]),
+                _ => diff_paths(&full, &lazy, &[], &offers[3..4]),
+            };
+            assert!(diffs.is_empty(), "{name}:\n{}", diffs.join("\n"));
+            let diffs = diff_paths(&full, &lazy, &paths, &offers);
+            assert!(diffs.is_empty(), "{name}:\n{}", diffs.join("\n"));
+            assert_eq!(
+                lazy_source(&lazy, name),
+                Some(crate::mkv::SubtitleSource::Cues),
+                "{name}"
+            );
+        }
+        // Before the read the manifests offer the same tracks.
+        let (full, _) = engine(&root, u64::MAX);
+        let (lazy, _) = engine(&root, 0);
+        let diffs = diff_paths(&full, &lazy, &[], &offers[..3]);
+        assert!(diffs.is_empty(), "{name} unread:\n{}", diffs.join("\n"));
+        assert_eq!(lazy_source(&lazy, name), None, "{name}");
+        // The raw track answers: the comparison is not of errors (sub-t1 and
+        // sub-t2 of avc_aac_subs.mkv are SRT, which has no raw route).
+        let (lazy, _) = engine(&root, 0);
+        for p in &raw[raw.len() - 1..] {
+            let r = get(&lazy, &format!("/hls/{name}/{p}"));
+            assert_eq!(r.status, 200, "{name} {p}");
+            assert!(!r.body.is_empty(), "{name} {p}");
+        }
+    }
+    let (lazy, _) = engine(&root, 0);
+    let master = get(&lazy, "/hls/avc_aac_subs.mkv/master.m3u8");
+    assert_eq!(
+        String::from_utf8_lossy(&master.body)
+            .matches("TYPE=SUBTITLES")
+            .count(),
+        3
+    );
+    let ass = get(&lazy, "/hls/avc_aac_subs.mkv/sub-t3.ass");
+    assert!(String::from_utf8_lossy(&ass.body).contains("\nDialogue:"));
+    for s in 1..=3 {
+        let vtt = get(&lazy, &format!("/dash/avc_aac_subs.mkv/sub-t{s}.vtt"));
+        assert_eq!(vtt.status, 200, "sub-t{s}.vtt");
+        assert!(
+            String::from_utf8_lossy(&vtt.body).contains(" --> "),
+            "sub-t{s}.vtt"
+        );
+    }
+}
+
+/// Probe and manifests read no subtitle block; the first subtitle request
+/// reads the cluster heads and the cued blocks only, once.
+#[test]
+fn cues_subtitle_reads() {
+    let Some(root) = corpus() else { return };
+    let name = "avc_aac_subs.mkv";
+    let size = std::fs::metadata(format!("{root}/{name}")).unwrap().len();
+    let (lazy, reads) = engine(&root, 0);
+    assert_eq!(get(&lazy, &format!("/hls/{name}/index.m3u8")).status, 200);
+    assert_eq!(
+        get(&lazy, &format!("/dash/{name}/manifest.mpd")).status,
+        200
+    );
+    take(&reads);
+    assert_eq!(
+        lazy_source(&lazy, name),
+        None,
+        "manifests read no subtitles"
+    );
+    // The timeline (the first two GOPs) is read by the first segment too.
+    assert_eq!(
+        get(&lazy, &format!("/hls/{name}/seg-1-v1-a1.ts")).status,
+        200
+    );
+    take(&reads);
+
+    let r = get(&lazy, &format!("/dash/{name}/sub-t3.vtt"));
+    assert_eq!(r.status, 200);
+    let build = take(&reads);
+    assert_eq!(
+        lazy_source(&lazy, name),
+        Some(crate::mkv::SubtitleSource::Cues)
+    );
+    // Cluster heads and blocks, each at most a 4 KiB peek (the blocks of
+    // this file are small).
+    assert!(build.iter().all(|&(_, n)| n <= 4 << 10), "{build:?}");
+    assert!(total(&build) < size / 20, "{} of {size} B", total(&build));
+
+    // Later subtitle requests read nothing more than their own data.
+    for path in [
+        format!("/dash/{name}/sub-t1.vtt"),
+        format!("/hls/{name}/index-t2.m3u8"),
+        format!("/hls/{name}/seg-1-t3.vtt"),
+    ] {
+        assert_eq!(get(&lazy, &path).status, 200, "{path}");
+    }
+    assert!(take(&reads).is_empty(), "the build is cached");
+    // A raw ASS track is built from the payloads the build read: no file
+    // read (an on-demand file would download them again).
+    assert_eq!(get(&lazy, &format!("/hls/{name}/sub-t3.ass")).status, 200);
+    let raw = take(&reads);
+    assert!(raw.is_empty(), "{raw:?}");
+    eprintln!(
+        "{name} ({size} B): subtitle build {} reads / {} B",
+        build.len(),
+        total(&build)
+    );
+}
+
+/// The walk (used when the Cues do not locate every subtitle block) finds the
+/// same blocks and payloads as the cue reads.
+#[test]
+fn subtitle_walk_matches_cues() {
+    struct Bytes(Vec<u8>);
+    impl crate::mkv::WindowReader for Bytes {
+        fn read_window(&mut self, dst: &mut [u8], off: u64) -> Result<usize> {
+            let at = (off as usize).min(self.0.len());
+            let n = dst.len().min(self.0.len() - at);
+            dst[..n].copy_from_slice(&self.0[at..at + n]);
+            Ok(n)
+        }
+    }
+    let Some(root) = corpus() else { return };
+    for name in ["avc_aac_subs.mkv", "avc_aac_pgs.mkv"] {
+        let (lazy, _) = engine(&root, 0);
+        let lease = lazy.load_asset(&Context::background(), name).unwrap();
+        let lazy = lease.asset().mkv_lazy.clone().unwrap();
+        let mut file = Bytes(std::fs::read(format!("{root}/{name}")).unwrap());
+        let size = file.0.len() as u64;
+        let (cued, source) = crate::mkv::Demuxer
+            .read_subtitle_blocks(lazy.base.as_ref(), &mut file, size)
+            .unwrap();
+        assert_eq!(source, crate::mkv::SubtitleSource::Cues, "{name}");
+        let (walked, source) = crate::mkv::Demuxer
+            .walk_subtitle_blocks(lazy.base.as_ref(), &mut file, size)
+            .unwrap();
+        assert_eq!(source, crate::mkv::SubtitleSource::Walk, "{name}");
+        let mut blocks = 0;
+        for (c, w) in cued.iter().zip(&walked) {
+            assert_eq!(c.subtitle_blocks, w.subtitle_blocks, "{name}");
+            assert_eq!(c.subtitle_payloads, w.subtitle_payloads, "{name}");
+            blocks += c.subtitle_blocks.len();
+        }
+        assert!(blocks > 0, "{name}");
+    }
+}
+
+/// A subtitle read that fails answers an error, never an empty document, and
+/// the next request reads again.
+#[test]
+fn cues_subtitle_read_error() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct Failing {
+        inner: Arc<dyn Source>,
+        fail: Arc<AtomicBool>,
+    }
+    struct FailingFile {
+        file: Box<dyn File>,
+        fail: Arc<AtomicBool>,
+    }
+    impl Source for Failing {
+        fn open(&self, ctx: &Context, id: &Id) -> Result<Box<dyn File>> {
+            Ok(Box::new(FailingFile {
+                file: self.inner.open(ctx, id)?,
+                fail: self.fail.clone(),
+            }))
+        }
+    }
+    impl File for FailingFile {
+        fn read_at(&self, p: &mut [u8], off: i64) -> (usize, Option<Error>) {
+            if self.fail.load(Ordering::SeqCst) {
+                return (0, Some(Error::new("injected read error")));
+            }
+            self.file.read_at(p, off)
+        }
+        fn close(&self) -> Result<()> {
+            self.file.close()
+        }
+        fn size(&self) -> i64 {
+            self.file.size()
+        }
+        fn mod_time(&self) -> Time {
+            self.file.mod_time()
+        }
+        fn version(&self) -> String {
+            self.file.version()
+        }
+    }
+    let Some(root) = corpus() else { return };
+    let name = "avc_aac_subs.mkv";
+    let fail = Arc::new(AtomicBool::new(false));
+    let source = Failing {
+        inner: Arc::new(crate::source::DirSource::new(root.clone())),
+        fail: fail.clone(),
+    };
+    let mut lazy = Engine::new(Arc::new(source), 4000).unwrap();
+    lazy.set_mkv_cues_min_size(0);
+    let lazy = Arc::new(lazy);
+    assert_eq!(
+        get(&lazy, &format!("/hls/{name}/seg-1-v1-a1.ts")).status,
+        200
+    );
+    fail.store(true, Ordering::SeqCst);
+    // Segment 3 was not read: its subtitle segments read its cued blocks.
+    for path in [
+        format!("/dash/{name}/sub-t3.vtt"),
+        format!("/hls/{name}/seg-3-t3.vtt"),
+        format!("/hls/{name}/seg-3-t1.vtt"),
+        format!("/hls/{name}/seg-3-t3.ass"),
+        format!("/hls/{name}/sub-t3.ass"),
+    ] {
+        let r = get(&lazy, &path);
+        assert!(r.status >= 400, "{path}: {}", r.status);
+    }
+    assert_eq!(lazy_source(&lazy, name), None);
+    // What reads nothing still answers: the playlist and the head from
+    // metadata, segment 1 from the window its video segment read.
+    for path in [
+        format!("/hls/{name}/index-t3.m3u8"),
+        format!("/hls/{name}/sub-t3-head.ass"),
+        format!("/hls/{name}/seg-1-t3.ass"),
+        format!("/hls/{name}/seg-1-t1.vtt"),
+    ] {
+        assert_eq!(get(&lazy, &path).status, 200, "{path}");
+    }
+    fail.store(false, Ordering::SeqCst);
+    let r = get(&lazy, &format!("/dash/{name}/sub-t3.vtt"));
+    assert_eq!(r.status, 200);
+    assert!(String::from_utf8_lossy(&r.body).contains(" --> "));
+    let r = get(&lazy, &format!("/hls/{name}/seg-3-t3.ass"));
+    assert_eq!(r.status, 200);
+    assert!(String::from_utf8_lossy(&r.body).starts_with("Dialogue: "));
+}
+
+/// Blocks every read while closed, and counts the readers it holds.
+#[derive(Default)]
+struct Gate {
+    state: Mutex<(bool, usize)>,
+    cv: std::sync::Condvar,
+}
+impl Gate {
+    fn set_closed(&self, closed: bool) {
+        self.state.lock().unwrap().0 = closed;
+        self.cv.notify_all();
+    }
+    fn held(&self) -> usize {
+        self.state.lock().unwrap().1
+    }
+    fn pass(&self) {
+        let mut state = self.state.lock().unwrap();
+        if state.0 {
+            state.1 += 1;
+            while state.0 {
+                state = self.cv.wait(state).unwrap();
+            }
+            state.1 -= 1;
+        }
+    }
+}
+struct GatedSource {
+    inner: Arc<dyn Source>,
+    gate: Arc<Gate>,
+}
+struct GatedFile {
+    file: Box<dyn File>,
+    gate: Arc<Gate>,
+}
+impl Source for GatedSource {
+    fn open(&self, ctx: &Context, id: &Id) -> Result<Box<dyn File>> {
+        Ok(Box::new(GatedFile {
+            file: self.inner.open(ctx, id)?,
+            gate: self.gate.clone(),
+        }))
+    }
+}
+impl File for GatedFile {
+    fn read_at(&self, p: &mut [u8], off: i64) -> (usize, Option<Error>) {
+        self.gate.pass();
+        self.file.read_at(p, off)
+    }
+    fn close(&self) -> Result<()> {
+        self.file.close()
+    }
+    fn size(&self) -> i64 {
+        self.file.size()
+    }
+    fn mod_time(&self) -> Time {
+        self.file.mod_time()
+    }
+    fn version(&self) -> String {
+        self.file.version()
+    }
+}
+
+fn gated_engine(root: &str, wait: std::time::Duration) -> (Arc<Engine>, Arc<Gate>) {
+    let gate = Arc::new(Gate::default());
+    let source = GatedSource {
+        inner: Arc::new(crate::source::DirSource::new(root.to_string())),
+        gate: gate.clone(),
+    };
+    let mut engine = Engine::new(Arc::new(source), 4000).unwrap();
+    engine.set_mkv_cues_min_size(0);
+    engine.set_subtitle_wait(wait);
+    (Arc::new(engine), gate)
+}
+
+/// A whole-document subtitle request that outwaits the build answers 503,
+/// not an empty document; the build goes on and a later request is served
+/// from it.
+#[test]
+fn subtitle_wait_times_out() {
+    let Some(root) = corpus() else { return };
+    let ctx = Context::background();
+    let name = "avc_aac_subs.mkv";
+    let (engine, gate) = gated_engine(&root, std::time::Duration::from_millis(200));
+    // Loaded into the serving cache (a probe is not cached): the requests
+    // below read nothing but the subtitle build's blocks.
+    drop(engine.load_asset(&ctx, name).unwrap());
+    gate.set_closed(true);
+    for path in [
+        format!("/hls/{name}/sub-t3.ass"),
+        format!("/dash/{name}/sub-t1.vtt"),
+    ] {
+        let r = get(&engine, &path);
+        assert_eq!(r.status, 503, "{path}");
+    }
+    assert_eq!(gate.held(), 1, "one build");
+    gate.set_closed(false);
+    let r = get(&engine, &format!("/dash/{name}/sub-t1.vtt"));
+    assert_eq!(r.status, 200);
+    assert!(String::from_utf8_lossy(&r.body).contains(" --> "));
+}
+
+/// The cue blocks of a WebVTT body (timing line and text), without its
+/// header and padding.
+fn vtt_cues(body: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(body)
+        .split("\n\n")
+        .map(|b| b.trim_matches('\n').to_string())
+        .filter(|b| b.contains(" --> "))
+        .collect()
+}
+
+/// The number of segments of an HLS playlist.
+fn playlist_segments(engine: &Arc<Engine>, path: &str) -> usize {
+    let r = get(engine, path);
+    assert_eq!(r.status, 200, "{path}");
+    String::from_utf8_lossy(&r.body).matches("#EXTINF").count()
+}
+
+/// The segmented routes of a Cues load hold the cues that start in each
+/// segment: in order, the segments are the whole-file track. For ASS the
+/// head and the events of every segment are the whole document, byte for
+/// byte; for SRT and ASS as WebVTT the segments' cues are the whole WebVTT
+/// file's. A whole-file asset answers the ASS routes the same way.
+#[test]
+fn segmented_subtitles_match_whole_file() {
+    let Some(root) = corpus() else { return };
+    let name = "avc_aac_subs.mkv";
+    let (full, _) = engine(&root, u64::MAX);
+    for proto in ["hls", "hlsfmp4"] {
+        let (lazy, _) = engine(&root, 0);
+        let count = playlist_segments(&lazy, &format!("/{proto}/{name}/index-t1.m3u8"));
+        assert!(count >= 3, "{count} segments");
+        for s in 1..=3 {
+            let whole = vtt_cues(&get(&full, &format!("/dash/{name}/sub-t{s}.vtt")).body);
+            assert!(!whole.is_empty(), "sub-t{s}.vtt");
+            let mut segmented = Vec::new();
+            for k in 1..=count {
+                let path = format!("/{proto}/{name}/seg-{k}-t{s}.vtt");
+                let r = get(&lazy, &path);
+                assert_eq!(r.status, 200, "{path}");
+                segmented.extend(vtt_cues(&r.body));
+            }
+            assert_eq!(segmented, whole, "{proto} t{s}");
+        }
+        let whole = get(&full, &format!("/{proto}/{name}/sub-t3.ass")).body;
+        for engine in [&lazy, &full] {
+            let mut doc = get(engine, &format!("/{proto}/{name}/sub-t3-head.ass")).body;
+            for k in 1..=count {
+                let r = get(engine, &format!("/{proto}/{name}/seg-{k}-t3.ass"));
+                assert_eq!(r.status, 200, "{proto} seg-{k}-t3.ass");
+                doc.extend_from_slice(&r.body);
+            }
+            assert_eq!(
+                String::from_utf8_lossy(&doc),
+                String::from_utf8_lossy(&whole),
+                "{proto}"
+            );
+        }
+        // The segmented routes built nothing whole.
+        assert_eq!(lazy_source(&lazy, name), None, "{proto}");
+    }
+}
+
+/// A client that seeks fetches the target segment and the segments of the
+/// lookback before it: the cue on screen at the target that started in an
+/// earlier segment is in that segment, not the target's. No video segment
+/// was read: each subtitle segment reads only its cued blocks.
+#[test]
+fn segmented_subtitle_seek_lookback() {
+    let Some(root) = corpus() else { return };
+    let name = "avc_aac_subs.mkv";
+    let (lazy, reads) = engine(&root, 0);
+    // The fMP4 playlist reads the timeline, as the player's start does.
+    get(&lazy, &format!("/hlsfmp4/{name}/index-t1.m3u8"));
+    take(&reads);
+    let small =
+        |reads: &[(u64, u64)]| reads.iter().all(|&(_, n)| n <= 4 << 10) && total(reads) <= 64 << 10;
+    // 4 s segments; t1 has a cue from 3 s to 5 s. Seek to 4.5 s: segment 2.
+    let target = get(&lazy, &format!("/hls/{name}/seg-2-t1.vtt"));
+    assert_eq!(target.status, 200);
+    let target_reads = take(&reads);
+    assert!(small(&target_reads), "{target_reads:?}");
+    let cue = "00:00:03.000 --> 00:00:05.000";
+    assert!(
+        !vtt_cues(&target.body).iter().any(|c| c.starts_with(cue)),
+        "the cue is in the segment it starts in"
+    );
+    const { assert!(4000 < SUBTITLE_LOOKBACK_MS) };
+    let back = get(&lazy, &format!("/hls/{name}/seg-1-t1.vtt"));
+    assert_eq!(back.status, 200);
+    assert!(
+        vtt_cues(&back.body).iter().any(|c| c.starts_with(cue)),
+        "{}",
+        String::from_utf8_lossy(&back.body)
+    );
+    let back_reads = take(&reads);
+    assert!(small(&back_reads), "{back_reads:?}");
+    // The ASS track: seek into segment 3, fetch it and the lookback.
+    let mut events = String::new();
+    for k in [3, 2, 1] {
+        let r = get(&lazy, &format!("/hls/{name}/seg-{k}-t3.ass"));
+        assert_eq!(r.status, 200);
+        events.push_str(&String::from_utf8_lossy(&r.body));
+        let r = take(&reads);
+        assert!(small(&r), "seg-{k}-t3.ass: {r:?}");
+    }
+    assert_eq!(
+        events.matches("Dialogue: ").count(),
+        2,
+        "every event within the lookback: {events}"
+    );
+    eprintln!(
+        "seek: target {} B, lookback {} B",
+        total(&target_reads),
+        total(&back_reads)
+    );
+}
+
+/// A cued subtitle segment tells the source its reads are small ones, so a
+/// source that reads ahead (a download) fetches only those bytes. A video
+/// segment's frame window keeps its sequential reads.
+#[test]
+fn cued_subtitle_reads_are_small_and_video_reads_sequential() {
+    let Some(root) = corpus() else { return };
+    let name = "avc_aac_subs.mkv";
+    let (engine, reads, access) = engine_with_access(&root, 0);
+    get(&engine, &format!("/hlsfmp4/{name}/index-t1.m3u8"));
+    take(&reads);
+    std::mem::take(&mut *access.lock().unwrap());
+    for path in [
+        format!("/hls/{name}/seg-2-t1.vtt"),
+        format!("/hls/{name}/seg-3-t3.ass"),
+    ] {
+        let r = get(&engine, &path);
+        assert_eq!(r.status, 200, "{path}");
+        assert!(!take(&reads).is_empty(), "{path}: the blocks are read");
+        let hints = std::mem::take(&mut *access.lock().unwrap());
+        assert!(
+            hints.iter().all(|&a| a == Access::Small),
+            "{path}: {hints:?}"
+        );
+    }
+    let r = get(&engine, &format!("/hlsfmp4/{name}/seg-2-v1-a1.m4s"));
+    assert_eq!(r.status, 200);
+    assert!(!take(&reads).is_empty());
+    let hints = std::mem::take(&mut *access.lock().unwrap());
+    assert!(
+        !hints.is_empty() && hints.iter().all(|&a| a == Access::Sequential),
+        "{hints:?}"
+    );
+}
+
+/// The subtitle paths of segment `k`.
+fn segment_subtitle_paths(proto: &str, name: &str, k: usize) -> [String; 4] {
+    [
+        format!("/{proto}/{name}/seg-{k}-t1.vtt"),
+        format!("/{proto}/{name}/seg-{k}-t2.vtt"),
+        format!("/{proto}/{name}/seg-{k}-t3.vtt"),
+        format!("/{proto}/{name}/seg-{k}-t3.ass"),
+    ]
+}
+
+/// A subtitle segment with no video read answers from its cued blocks, with
+/// a few small reads, exactly what it answers from the window its video
+/// segment read. Video segments read after it keep its answer and make the
+/// next subtitle request read nothing.
+#[test]
+fn cued_subtitle_segments_match_harvest() {
+    let Some(root) = corpus() else { return };
+    let name = "avc_aac_subs.mkv";
+    for (proto, ext) in [("hls", "ts"), ("hlsfmp4", "m4s")] {
+        let (windows, window_reads) = engine(&root, 0);
+        let (cued, cued_reads) = engine(&root, 0);
+        get(&cued, &format!("/hlsfmp4/{name}/index-t1.m3u8"));
+        take(&cued_reads);
+        let count = playlist_segments(&windows, &format!("/{proto}/{name}/index-t1.m3u8"));
+        assert!(count >= 3, "{count} segments");
+        let (mut video, mut subtitles) = (0, 0);
+        for k in 1..=count {
+            let r = get(&windows, &format!("/{proto}/{name}/seg-{k}-v1-a1.{ext}"));
+            assert_eq!(r.status, 200);
+            video += total(&take(&window_reads));
+            for path in segment_subtitle_paths(proto, name, k) {
+                let a = get(&windows, &path);
+                assert_eq!(a.status, 200, "{path}");
+                let r = take(&window_reads);
+                assert_eq!(total(&r), 0, "after the video: {path}: {r:?}");
+                let b = get(&cued, &path);
+                assert_eq!(b.status, 200, "{path}");
+                assert_eq!(
+                    String::from_utf8_lossy(&b.body),
+                    String::from_utf8_lossy(&a.body),
+                    "{path}"
+                );
+                let r = take(&cued_reads);
+                assert!(r.iter().all(|&(_, n)| n <= 4 << 10), "{path}: {r:?}");
+                subtitles += total(&r);
+            }
+        }
+        assert!(
+            subtitles * 50 < video,
+            "{proto}: {subtitles} B, video {video} B"
+        );
+        // The video read after the cued reads: the harvest keeps one copy.
+        for k in 1..=count {
+            let r = get(&cued, &format!("/{proto}/{name}/seg-{k}-v1-a1.{ext}"));
+            assert_eq!(r.status, 200);
+            take(&cued_reads);
+            for path in segment_subtitle_paths(proto, name, k) {
+                let a = get(&windows, &path).body;
+                let b = get(&cued, &path);
+                assert_eq!(b.status, 200, "{path}");
+                assert_eq!(
+                    String::from_utf8_lossy(&b.body),
+                    String::from_utf8_lossy(&a),
+                    "{path}"
+                );
+                let r = take(&cued_reads);
+                assert_eq!(total(&r), 0, "{path}: {r:?}");
+            }
+        }
+        assert_eq!(lazy_source(&cued, name), None, "{proto}");
+        eprintln!("{proto}: cued subtitle reads {subtitles} B, video reads {video} B");
+    }
+}
+
+/// When the Cues do not locate the subtitle blocks (mkvmerge `--cues
+/// N:none`), a subtitle segment reads its video segment's window, and the
+/// segments still add up to the whole-file document.
+#[test]
+fn uncued_subtitle_segments_read_windows() {
+    let Some(root) = corpus() else { return };
+    let Some(mkvmerge) = find_bin("mkvmerge") else {
+        eprintln!("skipping: no mkvmerge");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let name = "uncued.mkv";
+    let status = std::process::Command::new(mkvmerge)
+        .args(["-q", "-o"])
+        .arg(dir.path().join(name))
+        .args(["--cues", "2:none", "--cues", "3:none", "--cues", "4:none"])
+        .arg(format!("{root}/avc_aac_subs.mkv"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let dir = dir.path().to_string_lossy().into_owned();
+    let (full, _) = engine(&dir, u64::MAX);
+    let (lazy, reads) = engine(&dir, 0);
+    get(&lazy, &format!("/hlsfmp4/{name}/index-t1.m3u8"));
+    take(&reads);
+    let count = playlist_segments(&lazy, &format!("/hls/{name}/index-t1.m3u8"));
+    assert!(count >= 3, "{count} segments");
+    let whole = vtt_cues(&get(&full, &format!("/dash/{name}/sub-t1.vtt")).body);
+    assert!(!whole.is_empty());
+    let mut segmented = Vec::new();
+    for k in 1..=count {
+        let r = get(&lazy, &format!("/hls/{name}/seg-{k}-t1.vtt"));
+        assert_eq!(r.status, 200, "seg-{k}-t1.vtt");
+        segmented.extend(vtt_cues(&r.body));
+        // The last, short segment is in the windows read before it.
+        let r = take(&reads);
+        assert!(
+            k == count || r.iter().any(|&(_, n)| n > 64 << 10),
+            "seg-{k}: a window read: {r:?}"
+        );
+    }
+    assert_eq!(segmented, whole);
+    let mut doc = get(&lazy, &format!("/hls/{name}/sub-t3-head.ass")).body;
+    for k in 1..=count {
+        let r = get(&lazy, &format!("/hls/{name}/seg-{k}-t3.ass"));
+        assert_eq!(r.status, 200, "seg-{k}-t3.ass");
+        doc.extend_from_slice(&r.body);
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&doc),
+        String::from_utf8_lossy(&get(&full, &format!("/hls/{name}/sub-t3.ass")).body)
+    );
+}
+
+/// A subtitle segment after its video segment reads nothing: the window is
+/// read once, and its subtitle blocks kept. The head and the playlists read
+/// nothing either.
+#[test]
+fn subtitle_segment_after_video_reads_nothing() {
+    let Some(root) = corpus() else { return };
+    let name = "avc_aac_subs.mkv";
+    for (proto, ext) in [("hls", "ts"), ("hlsfmp4", "m4s")] {
+        let (lazy, reads) = engine(&root, 0);
+        get(&lazy, &format!("/{proto}/{name}/master.m3u8"));
+        take(&reads);
+        for path in [
+            format!("/{proto}/{name}/sub-t3-head.ass"),
+            format!("/{proto}/{name}/index-t1.m3u8"),
+            format!("/{proto}/{name}/index-t3.m3u8"),
+        ] {
+            assert_eq!(get(&lazy, &path).status, 200, "{path}");
+        }
+        // The fMP4 playlists are on the key-frame grid: the timeline (the
+        // first two cue intervals) is read once, as for the video playlist.
+        let timeline = take(&reads);
+        if proto == "hls" {
+            assert!(timeline.is_empty(), "{proto}: {timeline:?}");
+        }
+        for k in 1..=3 {
+            let video = get(&lazy, &format!("/{proto}/{name}/seg-{k}-v1-a1.{ext}"));
+            assert_eq!(video.status, 200, "{proto} {k}");
+            let video_reads = take(&reads);
+            assert!(!video_reads.is_empty());
+            for path in [
+                format!("/{proto}/{name}/seg-{k}-t1.vtt"),
+                format!("/{proto}/{name}/seg-{k}-t2.vtt"),
+                format!("/{proto}/{name}/seg-{k}-t3.vtt"),
+                format!("/{proto}/{name}/seg-{k}-t3.ass"),
+            ] {
+                assert_eq!(get(&lazy, &path).status, 200, "{path}");
+                let r = take(&reads);
+                assert_eq!(total(&r), 0, "{path}: {r:?}");
+            }
+        }
+    }
+}
+
+/// Subtitle requests while their video segment is being read join that
+/// read; without one, requests for one segment read its cued blocks once.
+/// One that outwaits the subtitle wait answers 503.
+#[test]
+fn subtitle_segments_single_flight() {
+    let Some(root) = corpus() else { return };
+    let name = "avc_aac_subs.mkv";
+    let wait_for = |gate: &Gate, n: usize| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while gate.held() < n {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no reader reached the gate"
+            );
+            std::thread::yield_now();
+        }
+    };
+    let spawn = |engine: &Arc<Engine>, path: String| {
+        let engine = engine.clone();
+        std::thread::spawn(move || (get(&engine, &path).status, path))
+    };
+    let subtitles = |k: usize| {
+        let mut paths = Vec::new();
+        for _ in 0..3 {
+            paths.push(format!("/hls/{name}/seg-{k}-t3.ass"));
+            paths.push(format!("/hls/{name}/seg-{k}-t1.vtt"));
+        }
+        paths
+    };
+    let (engine, gate) = gated_engine(&root, std::time::Duration::from_secs(30));
+    // The timeline is read with the gate open.
+    assert_eq!(
+        get(&engine, &format!("/hls/{name}/seg-1-v1-a1.ts")).status,
+        200
+    );
+    gate.set_closed(true);
+    let mut threads = vec![spawn(&engine, format!("/hls/{name}/seg-2-v1-a1.ts"))];
+    wait_for(&gate, 1);
+    threads.extend(subtitles(2).into_iter().map(|p| spawn(&engine, p)));
+    // Every request has had the time to reach the gate; one read is held.
+    for _ in 0..200 {
+        std::thread::yield_now();
+        assert_eq!(gate.held(), 1, "the subtitle requests join the window read");
+    }
+    // No video read: one cued read for segment 3's requests.
+    threads.extend(subtitles(3).into_iter().map(|p| spawn(&engine, p)));
+    wait_for(&gate, 2);
+    for _ in 0..200 {
+        std::thread::yield_now();
+        assert_eq!(gate.held(), 2, "one cued read");
+    }
+    gate.set_closed(false);
+    for t in threads {
+        let (status, path) = t.join().unwrap();
+        assert_eq!(status, 200, "{path}");
+    }
+
+    let (engine, gate) = gated_engine(&root, std::time::Duration::from_millis(200));
+    assert_eq!(
+        get(&engine, &format!("/hls/{name}/seg-1-v1-a1.ts")).status,
+        200
+    );
+    gate.set_closed(true);
+    let video = spawn(&engine, format!("/hls/{name}/seg-3-v1-a1.ts"));
+    wait_for(&gate, 1);
+    assert_eq!(
+        get(&engine, &format!("/hls/{name}/seg-3-t3.ass")).status,
+        503
+    );
+    let cued = spawn(&engine, format!("/hls/{name}/seg-2-t3.ass"));
+    wait_for(&gate, 2);
+    assert_eq!(
+        get(&engine, &format!("/hls/{name}/seg-2-t1.vtt")).status,
+        503
+    );
+    gate.set_closed(false);
+    assert_eq!(video.join().unwrap().0, 200);
+    assert_eq!(cued.join().unwrap().0, 200);
+    for k in [2, 3] {
+        assert_eq!(
+            get(&engine, &format!("/hls/{name}/seg-{k}-t3.ass")).status,
+            200
+        );
+    }
+}
+
+/// Requests that arrive together on a fresh asset (a player asks for the
+/// video and subtitle segments at once) share one timeline read.
+#[test]
+fn timeline_loads_once() {
+    let Some(root) = corpus() else { return };
+    let name = "avc_aac_subs.mkv";
+    let (engine, gate) = gated_engine(&root, std::time::Duration::from_secs(30));
+    // The master playlist loads the asset from its metadata alone.
+    assert_eq!(
+        get(&engine, &format!("/hls/{name}/master.m3u8")).status,
+        200
+    );
+    gate.set_closed(true);
+    let threads: Vec<_> = [
+        format!("/hls/{name}/seg-1-v1-a1.ts"),
+        format!("/hls/{name}/seg-2-v1-a1.ts"),
+        format!("/hls/{name}/seg-1-t3.ass"),
+        format!("/hls/{name}/seg-2-t1.vtt"),
+    ]
+    .into_iter()
+    .map(|path| {
+        let engine = engine.clone();
+        std::thread::spawn(move || (get(&engine, &path).status, path))
+    })
+    .collect();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while gate.held() < 1 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no reader reached the gate"
+        );
+        std::thread::yield_now();
+    }
+    for _ in 0..200 {
+        std::thread::yield_now();
+        assert_eq!(gate.held(), 1, "one timeline read");
+    }
+    gate.set_closed(false);
+    for t in threads {
+        let (status, path) = t.join().unwrap();
+        assert_eq!(status, 200, "{path}");
+    }
+}
+
+/// The segmented routes answer an error for a track they cannot serve, on
+/// both loads.
+#[test]
+fn segmented_subtitle_errors() {
+    let Some(root) = corpus() else { return };
+    for min in [0, u64::MAX] {
+        let (engine, _) = engine(&root, min);
+        for (path, status) in [
+            // An unknown track, an SRT track, a segment past the end.
+            ("/hls/avc_aac_subs.mkv/seg-1-t9.ass", 404),
+            ("/hls/avc_aac_subs.mkv/seg-1-t9.vtt", 404),
+            ("/hls/avc_aac_subs.mkv/seg-1-t1.ass", 404),
+            ("/hls/avc_aac_subs.mkv/seg-9-t3.ass", 404),
+            ("/hls/avc_aac_subs.mkv/sub-t9-head.ass", 404),
+            ("/hls/avc_aac_subs.mkv/sub-t1-head.ass", 404),
+            // PGS has no segmented route.
+            ("/hls/avc_aac_pgs.mkv/seg-1-t1.ass", 404),
+            ("/hls/avc_aac_pgs.mkv/sub-t1-head.ass", 404),
+            ("/hls/avc_aac.mkv/seg-1-t1.ass", 404),
+        ] {
+            assert_eq!(get(&engine, path).status, status, "{min} {path}");
+        }
     }
 }
