@@ -147,6 +147,10 @@ fn queue_item(slot: &Value, queue_paused: bool) -> Option<DownloadItem> {
         output_path: None,
         message: None,
         seeding: false,
+        step: None,
+        step_percent: None,
+        finished_at: None,
+        retryable: false,
     })
 }
 
@@ -177,6 +181,10 @@ fn history_item(slot: &Value) -> Option<DownloadItem> {
             fail
         },
         seeding: false,
+        step: None,
+        step_percent: None,
+        finished_at: None,
+        retryable: false,
     })
 }
 

@@ -34,7 +34,7 @@ impl Redownload {
     /// Searches for the items of grab `grab_id` now. Does nothing when a
     /// request holds the grab. Errors are logged.
     pub async fn research(&self, grab_id: &str) {
-        if matches!(self.requests.by_grab(grab_id).await, Ok(Some(_))) {
+        if !matches!(self.requests.holds_grab(grab_id).await, Ok(false)) {
             return;
         }
         let grab = match GrabStore::new(self.db.clone()).get(grab_id).await {
@@ -103,8 +103,8 @@ pub fn events(
 impl GrabEvents for Redownload {
     async fn imported(&self, _grab_id: &str) {}
 
-    async fn failed(&self, grab_id: &str, _reason: &str, research: bool) {
-        if research {
+    async fn failed(&self, grab_id: &str, _reason: &str, research: bool, transient: bool) {
+        if research && !transient {
             self.spawn(grab_id);
         }
     }

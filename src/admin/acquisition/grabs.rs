@@ -114,6 +114,7 @@ pub(crate) struct GrabView<'a> {
     message: Option<&'a str>,
     created_at: Timestamp,
     updated_at: Timestamp,
+    request_id: Option<&'a str>,
 }
 
 pub(crate) fn grab_view(g: &GrabRecord) -> GrabView<'_> {
@@ -134,6 +135,7 @@ pub(crate) fn grab_view(g: &GrabRecord) -> GrabView<'_> {
         message: g.message.as_deref(),
         created_at: g.created_at,
         updated_at: g.updated_at,
+        request_id: g.request_id.as_deref(),
     }
 }
 

@@ -67,7 +67,7 @@ impl Handler {
         let (Some(search), Some(starter)) = (&self.search, &self.starter) else {
             return Err(no_search());
         };
-        search
+        let subject = search
             .check(kind, &id)
             .await
             .map_err(search_failure(resource, &id))?;
@@ -75,7 +75,7 @@ impl Handler {
             .map(|u| u.id.clone())
             .unwrap_or_default();
         let (job, promoted) = starter
-            .start(kind, &id, &created_by)
+            .start(kind, &id, &subject, &created_by)
             .await
             .map_err(Failure::internal)?;
         let job = crate::admin::jobsapi::Handler::new(starter.scheduler().clone())

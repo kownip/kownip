@@ -1117,6 +1117,43 @@ impl Store {
         Ok(out)
     }
 
+    /// The seasons of the library series of `metadata_id` in `library_id`,
+    /// from its own rows, so in its episode order, as
+    /// [`Self::title_guide_seasons`] lists them. `None` when the title is
+    /// not in the library or its series has no season yet.
+    pub async fn library_seasons(
+        &self,
+        metadata_id: &str,
+        library_id: &str,
+    ) -> Result<Option<Vec<(i64, String, i64, String)>>> {
+        let rows = self
+            .db
+            .query(&self.q(
+                "SELECT s.number, s.title, s.air_date, COUNT(e.id) AS episodes \
+                 FROM seasons s JOIN series r ON r.id = s.series_id \
+                 LEFT JOIN episodes e ON e.season_id = s.id \
+                 WHERE r.metadata_id = ? AND r.library_id = ? \
+                 GROUP BY s.id, s.number, s.title, s.air_date ORDER BY s.number",
+            ))
+            .bind(metadata_id.to_string())
+            .bind(library_id.to_string())
+            .fetch_all(&self.db)
+            .await?;
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push((
+                row.get::<i64>("number")?,
+                row.get::<Option<String>>("title")?.unwrap_or_default(),
+                row.get::<i64>("episodes")?,
+                row.get::<Option<String>>("air_date")?.unwrap_or_default(),
+            ));
+        }
+        Ok(Some(out))
+    }
+
     /// The `titles_metadata` row of a guide episode, when the series has one.
     pub async fn guide_episode_id(
         &self,

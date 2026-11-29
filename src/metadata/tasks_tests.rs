@@ -418,6 +418,7 @@ async fn movie_task_refreshes_title() {
             &JobSpec {
                 kind: JOB_KIND.to_string(),
                 key: "lib-x".to_string(),
+                subject: None,
                 priority: Priority::Normal,
                 created_by: String::new(),
                 params: None,
@@ -451,6 +452,7 @@ async fn series_task_refreshes_series() {
             &JobSpec {
                 kind: JOB_KIND.to_string(),
                 key: "lib-y".to_string(),
+                subject: None,
                 priority: Priority::Normal,
                 created_by: String::new(),
                 params: None,
@@ -475,6 +477,7 @@ async fn title_task_for_vanished_title_is_done() {
             &JobSpec {
                 kind: JOB_KIND.to_string(),
                 key: "lib-z".to_string(),
+                subject: None,
                 priority: Priority::Normal,
                 created_by: String::new(),
                 params: None,
@@ -620,6 +623,7 @@ async fn manual_match_titles_are_skipped() {
             &JobSpec {
                 kind: JOB_KIND.to_string(),
                 key: "k".to_string(),
+                subject: None,
                 priority: Priority::Normal,
                 created_by: String::new(),
                 params: None,
@@ -813,6 +817,7 @@ async fn retries_on_provider_failure() {
             &JobSpec {
                 kind: JOB_KIND.to_string(),
                 key: "k".to_string(),
+                subject: None,
                 priority: Priority::Normal,
                 created_by: String::new(),
                 params: None,
@@ -854,6 +859,7 @@ async fn task_fails_after_attempts_are_used() {
             &JobSpec {
                 kind: JOB_KIND.to_string(),
                 key: "k".to_string(),
+                subject: None,
                 priority: Priority::Normal,
                 created_by: String::new(),
                 params: None,
@@ -888,6 +894,7 @@ async fn movie_task_retries_per_q_20() {
             &JobSpec {
                 kind: JOB_KIND.to_string(),
                 key: "k".to_string(),
+                subject: None,
                 priority: Priority::Normal,
                 created_by: String::new(),
                 params: None,
@@ -918,6 +925,7 @@ async fn series_task_retries_per_q_20() {
             &JobSpec {
                 kind: JOB_KIND.to_string(),
                 key: "k".to_string(),
+                subject: None,
                 priority: Priority::Normal,
                 created_by: String::new(),
                 params: None,
@@ -972,6 +980,7 @@ async fn provider_outage_is_unavailable() {
             &JobSpec {
                 kind: JOB_KIND.to_string(),
                 key: "k".to_string(),
+                subject: None,
                 priority: Priority::Normal,
                 created_by: String::new(),
                 params: None,
@@ -1225,6 +1234,7 @@ async fn changes_task_for_unknown_provider_is_permanent_failure() {
             &JobSpec {
                 kind: JOB_KIND.to_string(),
                 key: "changes:nope".to_string(),
+                subject: None,
                 priority: Priority::Normal,
                 created_by: String::new(),
                 params: None,

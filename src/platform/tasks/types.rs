@@ -225,6 +225,8 @@ pub struct Job {
     pub kind: String,
     /// Its dedup key.
     pub key: String,
+    /// What it runs on, in words; `None` when the kind and key name it.
+    pub subject: Option<String>,
     /// The priority it was created with.
     pub priority: Priority,
     /// Where it is in its life.
@@ -340,6 +342,10 @@ pub struct NewJob {
     pub kind: String,
     /// The dedup key.
     pub key: String,
+    /// What it runs on, in words (a title, a request); `None` when the kind
+    /// and key name it. A start that joins an active job fills the job's
+    /// subject only when it has none.
+    pub subject: Option<String>,
     /// The level.
     pub priority: Priority,
     /// The user id; empty for an automatic job.

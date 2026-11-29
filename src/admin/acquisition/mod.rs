@@ -12,7 +12,7 @@
 //! - `POST /api/v1/admin/download-client-tests`: version and output folders.
 //! - `GET`, `POST /api/v1/admin/grabs`: the newest grabs; send a release to
 //!   a client (see [`grabs`]).
-//! - `DELETE /api/v1/admin/grabs/{id}`, `POST .../pause`, `POST .../resume`,
+//! - `GET`, `DELETE /api/v1/admin/grabs/{id}`, `POST .../pause`, `POST .../resume`,
 //!   `GET /api/v1/admin/download-queue` (see `queue.rs`).
 //! - `GET /api/v1/admin/blocklist`, `DELETE /api/v1/admin/blocklist/{id}`.
 //! - `POST /api/v1/admin/release-searches`: search every enabled indexer and
@@ -178,6 +178,10 @@ struct ItemBody<'a> {
     local_path: Option<String>,
     message: Option<&'a str>,
     seeding: bool,
+    /// While `checking`: the step the engine is on, as a label.
+    step: Option<&'a str>,
+    /// While `checking`: how far the check got, 0 to 100.
+    step_percent: Option<u8>,
 }
 
 /// The failure of an outside call, as a test result shows it.
@@ -338,6 +342,7 @@ impl Handler {
         route!("POST /api/v1/admin/release-searches", release_search);
         route!("GET /api/v1/admin/grabs", list_grabs);
         route!("POST /api/v1/admin/grabs", create_grab);
+        route!("GET /api/v1/admin/grabs/{id}", get_grab);
         route!("DELETE /api/v1/admin/grabs/{id}", delete_grab);
         route!("POST /api/v1/admin/grabs/{id}/pause", pause_grab);
         route!("POST /api/v1/admin/grabs/{id}/resume", resume_grab);
@@ -727,6 +732,8 @@ impl Handler {
                     .map(|p| map_path(&mappings, host, p)),
                 message: i.message.as_deref(),
                 seeding: i.seeding,
+                step: i.step.as_deref(),
+                step_percent: i.step_percent,
             })
             .collect();
         Ok(api::write_json(StatusCode::OK, &json!({ "items": body })))

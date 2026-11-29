@@ -122,6 +122,7 @@ impl Starter {
                 &JobSpec {
                     kind: JOB_KIND.to_string(),
                     key: JOB_KEY.to_string(),
+                    subject: None,
                     priority: Priority::Requested,
                     created_by: created_by.to_string(),
                     params: None,

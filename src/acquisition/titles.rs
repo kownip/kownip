@@ -190,6 +190,16 @@ pub struct JobResult {
     pub searches: Vec<SearchRecord>,
 }
 
+/// A title in words, as a job's subject names it: a film with its year
+/// ("Dune (2021)"), a series by its name alone.
+pub fn title_subject(title: &str, year: Option<i64>, film: bool) -> String {
+    let title = title.trim();
+    match year.filter(|y| *y > 0) {
+        Some(year) if film => format!("{title} ({year})"),
+        _ => title.to_string(),
+    }
+}
+
 /// The facts of a film or series that every item shares.
 #[derive(Debug, Clone)]
 pub(super) struct Title {
@@ -204,6 +214,9 @@ pub(super) struct Title {
     pub(super) runtime_minutes: Option<f64>,
     pub(super) monitored: bool,
     pub(super) anime: bool,
+    /// The series numbers its episodes in absolute order (every numbered
+    /// episode in season 1): releases name them by their aired place.
+    pub(super) absolute_order: bool,
     /// The profile in effect: the title's, else the library default, else
     /// the first profile by name.
     pub(super) profile_id: String,
@@ -212,6 +225,36 @@ pub(super) struct Title {
     /// The title's tags: only indexers with no tags or a shared tag are
     /// asked (the grab applies the same rule to clients, from the target).
     pub(super) tags: Vec<String>,
+    /// The request a search is for, when it is a request's: its grabs carry
+    /// the request's id, folder, tags and client.
+    pub(super) request: Option<RequestTarget>,
+}
+
+/// What a request adds to the grabs of its search: its id (the grab keeps
+/// it in `grabs.request_id`) and the folder, tags and client it picked.
+#[derive(Debug, Clone, Default)]
+pub(super) struct RequestTarget {
+    pub(super) request_id: String,
+    pub(super) folder: Option<String>,
+    pub(super) tags: Vec<String>,
+    pub(super) client_id: Option<String>,
+}
+
+/// What a request search covers: the library title, the request's profile
+/// and series type, and its season and episodes.
+#[derive(Debug, Clone)]
+pub(super) struct RequestScope {
+    pub(super) kind: TitleKind,
+    /// The library row (`movies.id` or `series.id`).
+    pub(super) title_id: String,
+    pub(super) profile_id: String,
+    /// The request's series type is anime; `None` keeps the title's.
+    pub(super) anime: Option<bool>,
+    /// The season (series); `None` is every season.
+    pub(super) season: Option<u32>,
+    /// The episode numbers of the season; empty is all of them.
+    pub(super) episodes: Vec<u32>,
+    pub(super) target: RequestTarget,
 }
 
 /// One film or episode.
@@ -221,6 +264,10 @@ pub(super) struct Item {
     pub(super) season: Option<u32>,
     pub(super) number: Option<u32>,
     pub(super) absolute: Option<u32>,
+    /// An episode: its season and number in the series' other episode order
+    /// (its aired place in absolute order, its place in season 1 in seasons
+    /// order). A release may name it either way.
+    pub(super) alt: Option<(u32, u32)>,
     pub(super) runtime_minutes: Option<f64>,
     /// Itself, its season and its series are monitored (a film: itself).
     pub(super) monitored: bool,
@@ -235,9 +282,37 @@ pub(super) struct Item {
 }
 
 impl Item {
+    /// The season and number a search asks for: in absolute order the
+    /// aired place (releases follow it), else the episode's own.
+    pub(super) fn named(&self, title: &Title) -> (Option<u32>, Option<u32>) {
+        match self.alt {
+            Some((season, number)) if title.absolute_order => (Some(season), Some(number)),
+            _ => (self.season, self.number),
+        }
+    }
+
+    /// The fit of a release for this one episode.
+    pub(super) fn fit(&self) -> Fit {
+        Fit::Episode {
+            season: self.season.unwrap_or_default(),
+            number: self.number.unwrap_or_default(),
+            absolute: self.absolute,
+            alt: self.alt,
+        }
+    }
+
+    /// This episode as a grab target names it.
+    pub(super) fn target_episode(&self) -> Option<TargetItem> {
+        self.number.map(|n| TargetItem {
+            number: n,
+            absolute: self.absolute,
+            alt: self.alt,
+        })
+    }
+
     /// Whether the job searches it: monitored, aired, and missing or below
     /// the cutoff of a profile that allows upgrades.
-    fn wanted(&self, profile: &Profile) -> bool {
+    pub(super) fn wanted(&self, profile: &Profile) -> bool {
         self.monitored
             && self.aired
             && match &self.held {
@@ -275,7 +350,7 @@ fn minutes(runtime_s: Option<i64>) -> Option<f64> {
 /// (and a stream marker is only a name), so the file name has lost the
 /// group and tags the custom formats match: scored by it, the same release
 /// would beat its own file.
-fn held_of(
+pub(super) fn held_of(
     profile: &Profile,
     formats: &FormatSet,
     rel_path: &str,
@@ -315,17 +390,26 @@ pub(super) fn worse(profile: &Profile, a: Held, b: Held) -> Held {
     }
 }
 
+/// One episode of a grab target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct TargetItem {
+    pub(super) number: u32,
+    pub(super) absolute: Option<u32>,
+    pub(super) alt: Option<(u32, u32)>,
+}
+
 /// What a search was for: which accepted releases fit it.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Fit {
     /// A film: any release.
     Movie,
-    /// One episode: a release naming it (by season and number, or by
-    /// absolute number).
+    /// One episode: a release naming it (by season and number, by its
+    /// place in the other episode order, or by absolute number).
     Episode {
         season: u32,
         number: u32,
         absolute: Option<u32>,
+        alt: Option<(u32, u32)>,
     },
     /// A season pack of `season`.
     Pack(u32),
@@ -341,11 +425,15 @@ impl Fit {
                 season,
                 number,
                 absolute,
+                alt,
             } => {
                 let by_number = (e.seasons.is_empty() || e.seasons.contains(&season))
                     && e.episodes.contains(&number);
+                let by_alt =
+                    alt.is_some_and(|(s, n)| e.seasons.contains(&s) && e.episodes.contains(&n));
                 let by_absolute = absolute.is_some_and(|a| e.absolute.contains(&a));
-                (!(by_number || by_absolute)).then_some("The release is for another episode.")
+                (!(by_number || by_alt || by_absolute))
+                    .then_some("The release is for another episode.")
             }
             Fit::Pack(season) => (!(e.full_season && e.seasons == [season]))
                 .then_some("The release is not a pack of the season."),
@@ -457,6 +545,19 @@ impl TitleSearch {
         }
     }
 
+    /// A title search over `db` with `searcher` and `grabber` (requests
+    /// share theirs).
+    pub fn new(db: Db, searcher: Searcher, grabber: Grabber) -> TitleSearch {
+        let acquisition = AcquisitionStore::new(db.clone());
+        TitleSearch {
+            searcher,
+            grabber,
+            defaults: acquisition,
+            quality: QualityStore::new(db.clone()),
+            db,
+        }
+    }
+
     /// The searcher, for the release search routes.
     pub fn searcher(&self) -> &Searcher {
         &self.searcher
@@ -503,11 +604,11 @@ impl TitleSearch {
         let sql = match kind {
             TitleKind::Movie => {
                 "SELECT id, library_id, title, year, runtime_s, metadata_id, monitored, profile_id, \
-                 'standard' AS series_type FROM movies WHERE id = ?"
+                 'standard' AS series_type, 'seasons' AS episode_order FROM movies WHERE id = ?"
             }
             TitleKind::Series => {
                 "SELECT id, library_id, title, year, NULL AS runtime_s, metadata_id, monitored, \
-                 profile_id, series_type FROM series WHERE id = ?"
+                 profile_id, series_type, episode_order FROM series WHERE id = ?"
             }
         };
         let row = self
@@ -528,6 +629,7 @@ impl TitleSearch {
         let mut runtime_s: Option<i64> = row.get("runtime_s")?;
         let profile_id: Option<String> = row.get("profile_id")?;
         let series_type: String = row.get("series_type")?;
+        let episode_order: String = row.get("episode_order")?;
         let mut tmdb_id = None;
         let mut tvdb_id = None;
         let mut imdb_id = None;
@@ -595,10 +697,12 @@ impl TitleSearch {
             runtime_minutes: minutes(runtime_s),
             monitored: row.get("monitored")?,
             anime: series_type == "anime",
+            absolute_order: episode_order == crate::metadata::episode_order::ORDER_ABSOLUTE,
             profile_id,
             profile,
             formats: FormatSet::new(formats.iter().map(|f| (f.id.as_str(), &f.format))),
             tags,
+            request: None,
         })
     }
 
@@ -671,6 +775,7 @@ impl TitleSearch {
             season: None,
             number: None,
             absolute: None,
+            alt: None,
             runtime_minutes: title.runtime_minutes,
             monitored: title.monitored,
             aired: available,
@@ -687,8 +792,8 @@ impl TitleSearch {
         only: Option<&str>,
     ) -> Result<Vec<Item>, Error> {
         let mut sql = String::from(
-            "SELECT e.id, e.number, e.absolute_number, e.air_date, e.runtime_s, e.monitored, \
-             e.searched_at, \
+            "SELECT e.id, e.number, e.absolute_number, e.alt_season, e.alt_number, e.air_date, \
+             e.runtime_s, e.monitored, e.searched_at, \
              s.number AS season, s.monitored AS season_monitored \
              FROM episodes e JOIN seasons s ON s.id = e.season_id WHERE e.series_id = ?",
         );
@@ -729,11 +834,16 @@ impl TitleSearch {
             items.push(Item {
                 season: to_u32(r.get("season")?),
                 number: to_u32(r.get("number")?),
-                absolute: if title.anime {
+                // Absolute numbers name anime releases, and every release
+                // of a series in absolute order.
+                absolute: if title.anime || title.absolute_order {
                     to_u32(r.get("absolute_number")?).filter(|n| *n > 0)
                 } else {
                     None
                 },
+                alt: to_u32(r.get("alt_season")?)
+                    .zip(to_u32(r.get("alt_number")?))
+                    .filter(|(s, n)| *s > 0 && *n > 0),
                 runtime_minutes: minutes(r.get("runtime_s")?).or(title.runtime_minutes),
                 monitored: monitored && season_monitored && title.monitored,
                 aired: aired(air_date.as_deref(), &today),
@@ -775,15 +885,18 @@ impl TitleSearch {
                 imdb_id: title.imdb_id.clone(),
                 tmdb_id: title.tmdb_id,
             },
-            TitleKind::Series => Query::Episode {
-                title: title.title.clone(),
-                tvdb_id: title.tvdb_id,
-                tmdb_id: title.tmdb_id,
-                imdb_id: title.imdb_id.clone(),
-                season: item.season,
-                episode: if pack { None } else { item.number },
-                absolute: if pack { None } else { item.absolute },
-            },
+            TitleKind::Series => {
+                let (season, number) = item.named(title);
+                Query::Episode {
+                    title: title.title.clone(),
+                    tvdb_id: title.tvdb_id,
+                    tmdb_id: title.tmdb_id,
+                    imdb_id: title.imdb_id.clone(),
+                    season,
+                    episode: if pack { None } else { number },
+                    absolute: if pack { None } else { item.absolute },
+                }
+            }
         }
     }
 
@@ -810,8 +923,9 @@ impl TitleSearch {
     pub(super) fn target(
         title: &Title,
         season: Option<u32>,
-        episodes: &[(u32, Option<u32>)],
+        episodes: &[TargetItem],
     ) -> serde_json::Value {
+        let request = title.request.clone().unwrap_or_default();
         let target = match title.kind {
             TitleKind::Movie => Target::Movie {
                 library_id: title.library_id.clone(),
@@ -819,9 +933,9 @@ impl TitleSearch {
                 year: title.year,
                 imdb_id: title.imdb_id.clone(),
                 tmdb_id: title.tmdb_id,
-                folder: None,
-                tags: Vec::new(),
-                client_id: None,
+                folder: request.folder.clone(),
+                tags: request.tags.clone(),
+                client_id: request.client_id.clone(),
             },
             TitleKind::Series => Target::Episode {
                 library_id: title.library_id.clone(),
@@ -833,18 +947,28 @@ impl TitleSearch {
                 season: season.unwrap_or(1),
                 episodes: episodes
                     .iter()
-                    .map(|(n, absolute)| TargetEpisode {
-                        number: *n,
+                    .map(|e| TargetEpisode {
+                        number: e.number,
+                        season: None,
                         title: String::new(),
-                        absolute: *absolute,
+                        absolute: e.absolute,
+                        alt: e.alt.map(|(s, n)| [s, n]),
                     })
                     .collect(),
-                folder: None,
-                tags: Vec::new(),
-                client_id: None,
+                folder: request.folder.clone(),
+                tags: request.tags.clone(),
+                client_id: request.client_id.clone(),
             },
         };
-        serde_json::to_value(&target).expect("a target is JSON")
+        let mut value = serde_json::to_value(&target).expect("a target is JSON");
+        // The grab moves the request id to `grabs.request_id`.
+        if let (Some(r), Some(map)) = (&title.request, value.as_object_mut()) {
+            map.insert(
+                super::grab::REQUEST_KEY.into(),
+                serde_json::Value::String(r.request_id.clone()),
+            );
+        }
+        value
     }
 
     /// The release search input of episode `id`, as an administrator's
@@ -931,19 +1055,11 @@ impl TitleSearch {
         let (fit, target) = match title.kind {
             TitleKind::Movie => (Fit::Movie, Self::target(title, None, &[])),
             TitleKind::Series => (
-                Fit::Episode {
-                    season: item.season.unwrap_or_default(),
-                    number: item.number.unwrap_or_default(),
-                    absolute: item.absolute,
-                },
+                item.fit(),
                 Self::target(
                     title,
                     item.season,
-                    &item
-                        .number
-                        .map(|n| (n, item.absolute))
-                        .into_iter()
-                        .collect::<Vec<_>>(),
+                    &item.target_episode().into_iter().collect::<Vec<_>>(),
                 ),
             ),
         };
@@ -966,9 +1082,15 @@ impl TitleSearch {
     }
 
     /// Checks that title `id` of `kind` exists ([`Error::NotFound`]) and
-    /// that a quality profile is in effect for it ([`Error::NoProfile`]).
-    pub async fn check(&self, kind: TitleKind, id: &str) -> Result<(), Error> {
-        self.title(kind, id).await.map(|_| ())
+    /// that a quality profile is in effect for it ([`Error::NoProfile`]),
+    /// and returns the subject of its search job ([`title_subject`]).
+    pub async fn check(&self, kind: TitleKind, id: &str) -> Result<String, Error> {
+        let title = self.title(kind, id).await?;
+        Ok(title_subject(
+            &title.title,
+            title.year.map(i64::from),
+            kind == TitleKind::Movie,
+        ))
     }
 
     /// The job's work: searches every wanted item of title `id`, season
@@ -1001,6 +1123,117 @@ impl TitleSearch {
         Ok(result)
     }
 
+    /// A request's search (`super::requests`): the items of `scope` that
+    /// [`Item::wanted`] keeps (the request asks for them, so they count as
+    /// monitored; a film ignores its availability, as in
+    /// [`Self::search_title`]), less those an open grab already covers,
+    /// searched with [`Self::search_items`] (a season pack first when
+    /// [`SEASON_PACK_MIN`] or more are wanted). The search uses the
+    /// request's profile and series type, adds its tags to the title's, and
+    /// its grabs carry the request (see [`RequestTarget`]).
+    pub(super) async fn search_request(
+        &self,
+        scope: &RequestScope,
+        progress: &(dyn Fn(&JobResult) + Send + Sync),
+    ) -> Result<JobResult, Error> {
+        let mut title = self.title(scope.kind, &scope.title_id).await?;
+        let (profile_id, profile) = self
+            .profile(&title.library_id, Some(&scope.profile_id))
+            .await?;
+        title.profile_id = profile_id;
+        title.profile = profile;
+        if let Some(anime) = scope.anime {
+            title.anime = anime;
+        }
+        for tag in &scope.target.tags {
+            if !title.tags.contains(tag) {
+                title.tags.push(tag.clone());
+            }
+        }
+        title.request = Some(scope.target.clone());
+        let items: Vec<Item> = match scope.kind {
+            TitleKind::Movie => vec![self.movie_item(&title).await?],
+            TitleKind::Series => self
+                .episode_items(&title, None)
+                .await?
+                .into_iter()
+                .filter(|i| scope.season.is_none() || i.season == scope.season)
+                .filter(|i| {
+                    scope.episodes.is_empty()
+                        || i.number.is_some_and(|n| scope.episodes.contains(&n))
+                })
+                .collect(),
+        };
+        let covered = self.covered(&title, &items).await?;
+        let movie = scope.kind == TitleKind::Movie;
+        let wanted: Vec<Item> = items
+            .into_iter()
+            .filter(|i| !covered.contains(&i.id))
+            .filter(|i| {
+                Item {
+                    monitored: true,
+                    aired: i.aired || movie,
+                    ..i.clone()
+                }
+                .wanted(&title.profile)
+            })
+            .collect();
+        let mut result = JobResult {
+            wanted: wanted.len(),
+            ..JobResult::default()
+        };
+        progress(&result);
+        self.search_items(&title, &wanted, &mut result, progress)
+            .await?;
+        Ok(result)
+    }
+
+    /// The ids of `items` (of `title`) an open grab covers: a grab for the
+    /// film, for a listed episode, or for a whole season.
+    async fn covered(
+        &self,
+        title: &Title,
+        items: &[Item],
+    ) -> Result<std::collections::HashSet<String>, Error> {
+        let mut out = std::collections::HashSet::new();
+        for grab in super::grab::GrabStore::new(self.db.clone()).open().await? {
+            let Some(target) = &grab.target else {
+                continue;
+            };
+            let refs = crate::catalog::history::targets(&self.db, target).await?;
+            for r in refs.iter().filter(|r| r.id == title.id) {
+                match (&r.episode_id, title.kind) {
+                    (Some(episode), _) => {
+                        out.insert(episode.clone());
+                    }
+                    (None, TitleKind::Movie) => {
+                        out.insert(title.id.clone());
+                    }
+                    (None, TitleKind::Series) => {
+                        let listed = target
+                            .get("episodes")
+                            .and_then(serde_json::Value::as_array)
+                            .is_some_and(|a| !a.is_empty());
+                        if listed {
+                            continue;
+                        }
+                        let season = target
+                            .get("season")
+                            .and_then(serde_json::Value::as_u64)
+                            .and_then(|s| u32::try_from(s).ok());
+                        out.extend(
+                            items
+                                .iter()
+                                .filter(|i| i.season == season)
+                                .map(|i| i.id.clone()),
+                        );
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Searches `wanted` (items of `title` the caller chose) and grabs: for
     /// a series, a season with [`SEASON_PACK_MIN`] or more of them is
     /// searched as a pack first (it must beat the worst file when every
@@ -1017,9 +1250,11 @@ impl TitleSearch {
         let kind = title.kind;
         let mut covered: Vec<String> = Vec::new();
         if kind == TitleKind::Series {
+            // Packs go by the season releases name: the aired season in
+            // absolute order.
             let mut seasons: BTreeMap<u32, Vec<&Item>> = BTreeMap::new();
             for item in wanted {
-                if let Some(s) = item.season.filter(|s| *s > 0) {
+                if let Some(s) = item.named(title).0.filter(|s| *s > 0) {
                     seasons.entry(s).or_default().push(item);
                 }
             }
@@ -1035,11 +1270,10 @@ impl TitleSearch {
                     .collect::<Option<Vec<Held>>>()
                     .and_then(|all| all.into_iter().reduce(|a, b| worse(&title.profile, a, b)));
                 let input = Self::input(title, episodes[0], false, held, true);
-                let numbers: Vec<(u32, Option<u32>)> = episodes
-                    .iter()
-                    .filter_map(|e| e.number.map(|n| (n, e.absolute)))
-                    .collect();
-                let target = Self::target(title, Some(season), &numbers);
+                let numbers: Vec<TargetItem> =
+                    episodes.iter().filter_map(|e| e.target_episode()).collect();
+                // The target names the episodes' own season.
+                let target = Self::target(title, episodes[0].season, &numbers);
                 let outcome = self.run(&input, Fit::Pack(season), &target).await?;
                 let ids: Vec<String> = episodes.iter().map(|e| e.id.clone()).collect();
                 let grabbed = outcome.kind == OutcomeKind::Grabbed;
@@ -1175,12 +1409,14 @@ impl Starter {
         &self.sched
     }
 
-    /// Starts a search of title `id` at the requested level. One already
-    /// active for the title is raised and returned with `promoted` true.
+    /// Starts a search of title `id` at the requested level; `subject` is
+    /// the title in words ([`TitleSearch::check`]). One already active for
+    /// the title is raised and returned with `promoted` true.
     pub async fn start(
         &self,
         kind: TitleKind,
         id: &str,
+        subject: &str,
         created_by: &str,
     ) -> tasks::Result<(Job, bool)> {
         let key = format!("{}:{id}", kind.key());
@@ -1194,6 +1430,7 @@ impl Starter {
                 &JobSpec {
                     kind: JOB_KIND.to_string(),
                     key: key.clone(),
+                    subject: Some(subject.to_string()),
                     priority: Priority::Requested,
                     created_by: created_by.to_string(),
                     params: Some(payload.clone()),

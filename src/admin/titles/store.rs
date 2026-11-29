@@ -110,6 +110,8 @@ fn file_row(row: &db::Row) -> Result<FileRow> {
 pub const SERIES_TYPES: &[&str] = &["standard", "daily", "anime"];
 /// The values of `series.monitor_new_seasons`.
 pub const MONITOR_NEW_SEASONS: &[&str] = &["all", "none"];
+/// The values of `series.episode_order`.
+pub const EPISODE_ORDERS: &[&str] = &["seasons", "absolute"];
 /// The values of `movies.minimum_availability`.
 pub const MINIMUM_AVAILABILITY: &[&str] = &["announced", "in_cinemas", "released"];
 
@@ -133,6 +135,8 @@ pub struct Settings {
     pub series_type: Option<String>,
     /// Series only.
     pub monitor_new_seasons: Option<String>,
+    /// Series only: one of [`EPISODE_ORDERS`].
+    pub episode_order: Option<String>,
     /// Films only.
     pub minimum_availability: Option<String>,
 }
@@ -148,6 +152,9 @@ pub struct Change {
     pub series_type: Option<String>,
     /// Series only.
     pub monitor_new_seasons: Option<String>,
+    /// Series only: one of [`EPISODE_ORDERS`]. The caller regroups the
+    /// episodes after a change.
+    pub episode_order: Option<String>,
     /// Films only.
     pub minimum_availability: Option<String>,
     /// The new tag list, checked and normalized; it replaces the old one.
@@ -386,12 +393,43 @@ impl Store {
         }
     }
 
+    /// Title `id` in words, as its jobs name it: a film with its year
+    /// ("Dune (2021)"), a series by name. The guide's title and year stand
+    /// in when the row has none.
+    pub async fn subject(&self, kind: Kind, id: &str) -> Result<String> {
+        let row = self
+            .db
+            .query(&format!(
+                "SELECT t.title, t.year, m.title AS guide_title, m.year AS guide_year \
+                 FROM {} t LEFT JOIN titles_metadata m ON m.id = t.metadata_id WHERE t.id = ?",
+                kind.table()
+            ))
+            .bind(id)
+            .fetch_optional(&self.db)
+            .await?
+            .ok_or(Error::NotFound)?;
+        let title: Option<String> = row.get("title")?;
+        let year: Option<i64> = row.get("year")?;
+        let guide_title: Option<String> = row.get("guide_title")?;
+        let guide_year: Option<i64> = row.get("guide_year")?;
+        let title = title
+            .filter(|t| !t.trim().is_empty())
+            .or(guide_title)
+            .unwrap_or_default();
+        let year = year.filter(|y| *y > 0).or(guide_year);
+        Ok(crate::acquisition::titles::title_subject(
+            &title,
+            year,
+            kind == Kind::Movie,
+        ))
+    }
+
     // --- settings ------------------------------------------------------
 
     /// The settings of title `id`.
     pub async fn settings(&self, kind: Kind, id: &str) -> Result<Settings> {
         let extra = match kind {
-            Kind::Series => "series_type, monitor_new_seasons",
+            Kind::Series => "series_type, monitor_new_seasons, episode_order",
             Kind::Movie => "minimum_availability",
         };
         let row = self
@@ -413,6 +451,7 @@ impl Store {
             path: None,
             series_type: None,
             monitor_new_seasons: None,
+            episode_order: None,
             minimum_availability: None,
             library_id: library_id.clone(),
         };
@@ -420,6 +459,7 @@ impl Store {
             Kind::Series => {
                 settings.series_type = Some(row.get("series_type")?);
                 settings.monitor_new_seasons = Some(row.get("monitor_new_seasons")?);
+                settings.episode_order = Some(row.get("episode_order")?);
             }
             Kind::Movie => {
                 settings.minimum_availability = Some(row.get("minimum_availability")?);
@@ -494,6 +534,7 @@ impl Store {
             Kind::Series => &[
                 ("series_type = ?", &change.series_type),
                 ("monitor_new_seasons = ?", &change.monitor_new_seasons),
+                ("episode_order = ?", &change.episode_order),
             ],
             Kind::Movie => &[("minimum_availability = ?", &change.minimum_availability)],
         };

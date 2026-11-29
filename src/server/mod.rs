@@ -627,6 +627,9 @@ impl Server {
             .with_busy(deps.libraries_busy.clone())
             // The `title-move` job kind is registered in `app` (step 20).
             .with_moves(deps.scheduler.clone());
+            if let Some(metadata) = deps.metadata.clone() {
+                titles = titles.with_regroup(metadata);
+            }
             if let Some(catalog) = deps.catalog.clone() {
                 // The `usenet-health` job kind is registered in `app`; this
                 // serves the check-now route over the same tables.

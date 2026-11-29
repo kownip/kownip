@@ -229,8 +229,9 @@ fn open_marker(
 ///
 /// vod keeps one open file per asset and every request reads through it, so
 /// the reader keeps a small pool of engine streams (one per place being read)
-/// and stops a read when the calling thread's
-/// [`read_cancel`](super::stream::read_cancel) fires.
+/// and stops a read when vod's read context for the calling thread is
+/// cancelled (or, outside vod, the thread's
+/// [`read_cancel`](super::stream::read_cancel)).
 pub struct StreamedFile {
     reader: super::stream::BlockingReader,
     mod_time: Time,
@@ -243,6 +244,17 @@ impl vod::source::File for StreamedFile {
     /// As [`File::read_at`]: a short read reports EOF; a stalled download
     /// reports an error after the read timeout.
     fn read_at(&self, buf: &mut [u8], off: i64) -> (usize, Option<Error>) {
+        self.read_at_access(buf, off, vod::source::Access::Sequential)
+    }
+
+    /// A small read is bounded to its bytes, so the download reads nothing
+    /// ahead of it ([`BlockingReader::read_small`](super::stream::BlockingReader::read_small)).
+    fn read_at_access(
+        &self,
+        buf: &mut [u8],
+        off: i64,
+        access: vod::source::Access,
+    ) -> (usize, Option<Error>) {
         if self.closed.load(Ordering::SeqCst) {
             return (
                 0,
@@ -261,7 +273,19 @@ impl vod::source::File for StreamedFile {
                 ))),
             );
         }
-        match self.reader.read_at(buf, off as u64) {
+        let mut read = || match access {
+            vod::source::Access::Small => self.reader.read_small(buf, off as u64),
+            vod::source::Access::Sequential => self.reader.read_at(buf, off as u64),
+        };
+        // vod names the work this read serves: a request, a probe, or a load
+        // shared by several requests, which ends only when none still waits.
+        // Outside vod (the original-file download) the caller's
+        // `with_read_cancel` stays in force.
+        let read = match vod::source::read_context() {
+            Some(ctx) => super::stream::with_read_cancel(ctx.cancel_token(), read),
+            None => read(),
+        };
+        match read {
             Ok(n) if n == buf.len() => (n, None),
             Ok(n) => (
                 n,

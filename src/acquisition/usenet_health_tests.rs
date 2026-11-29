@@ -283,6 +283,7 @@ async fn env(setup: Setup<'_>) -> Env {
             message: None,
             created_at: now,
             updated_at: now,
+            request_id: None,
         })
         .await
         .unwrap();

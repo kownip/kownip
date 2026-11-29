@@ -17,7 +17,427 @@ pub struct GuideEpisodeRow {
     pub created: bool,
 }
 
+/// Where a series' numbered episodes (season above 0) go when its episode
+/// order or its guide changes. Every list holds the same episodes in the
+/// same order: entry `i` is the episode with absolute number `i + 1`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Regroup {
+    /// The place (season, number) of each episode in the new guide.
+    pub target: Vec<(i64, i64)>,
+    /// The guides the stored rows may follow, the new one included, most
+    /// likely first (a tie in matched rows goes to the earlier one).
+    pub sources: Vec<Vec<(i64, i64)>>,
+    /// The place of each episode in the other episode order.
+    pub alternate: Vec<(i64, i64)>,
+}
+
+/// One episode row a regroup placed, or left where it was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EpisodeMove {
+    /// The episode id.
+    pub id: String,
+    /// Its season and number before.
+    pub from: (i64, i64),
+    /// Its season and number after.
+    pub to: (i64, i64),
+}
+
+/// Work that names episodes by season and number (open requests, grab
+/// targets) and follows the rows when a regroup moves them, in the
+/// regroup's own transaction.
+#[async_trait]
+pub trait RegroupHook: Send + Sync {
+    /// The rows of library series `series_id` moved (`moves` lists every
+    /// numbered row, moved or not). The rows are in their new places in `tx`.
+    async fn regrouped(
+        &self,
+        tx: &mut db::Tx,
+        series_id: &str,
+        moves: &[EpisodeMove],
+    ) -> std::result::Result<(), db::Error>;
+}
+
+/// What [`Store::regroup_episodes`] did.
+#[derive(Debug, Clone, Default)]
+pub struct Regrouped {
+    /// Every numbered, non-manual row, moved or not.
+    pub moves: Vec<EpisodeMove>,
+    /// The image files of the seasons the regroup emptied and deleted.
+    pub removed_paths: Vec<String>,
+}
+
+impl Regrouped {
+    /// Whether a row changed season or number.
+    pub fn moved(&self) -> bool {
+        self.moves.iter().any(|m| m.from != m.to)
+    }
+}
+
+/// The item a file's episode marker (`at`, season and number) names: the
+/// one at that place, else the one whose place in the series' other
+/// episode order it is (a file named in the order the series does not
+/// use). Import (a grab's wanted episodes) and the scanner (a series'
+/// rows) both resolve a marker this way.
+pub fn at_place<T>(
+    items: &[T],
+    at: (i64, i64),
+    place: impl Fn(&T) -> (i64, i64),
+    alternate: impl Fn(&T) -> Option<(i64, i64)>,
+) -> Option<&T> {
+    items
+        .iter()
+        .find(|i| place(i) == at)
+        .or_else(|| items.iter().find(|i| alternate(i) == Some(at)))
+}
+
+/// One episode row's places, for [`at_place`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EpisodePlace {
+    /// The episode id.
+    pub id: String,
+    /// Its season and number.
+    pub place: (i64, i64),
+    /// Its season and number in the other episode order.
+    pub alternate: Option<(i64, i64)>,
+}
+
+/// One stored row as the regroup sees it.
+struct RegroupRow {
+    id: String,
+    season_id: String,
+    season: i64,
+    number: i64,
+    season_monitored: bool,
+    filed: bool,
+    absolute: Option<i64>,
+    alternate: (Option<i64>, Option<i64>),
+}
+
 impl Store {
+    /// Moves the series' numbered episode rows to their place in
+    /// `plan.target`, in one transaction. A row is found by its season and
+    /// number in the source guide that places the most rows (else in the
+    /// other sources), which gives its absolute number and so its new place.
+    /// The row keeps its id, so its files, watch state, flags and links
+    /// stay. Every placed row gets its absolute number and its place in the
+    /// other order. Specials, manual rows and rows no source places stay as
+    /// they are (the guide cleanup handles the last). When two rows claim
+    /// one episode, the one with a file wins (then the one the main source
+    /// places); the other takes the first free episode another source gives
+    /// it. With none it is a copy: it becomes unmatched with no absolute
+    /// number, and moves past the end of its season when its place is taken
+    /// or is the new guide's place of another episode. A season the moves
+    /// need is created (monitored when a moved row's season was); a season
+    /// they empty is deleted with its refs. When a row moved, `hook` follows
+    /// the moves in the same transaction.
+    pub async fn regroup_episodes(
+        &self,
+        series_id: &str,
+        plan: &Regroup,
+        hook: Option<&dyn RegroupHook>,
+    ) -> Result<Regrouped> {
+        use std::collections::{BTreeMap, HashMap};
+        let mut tx = self.db.begin().await?;
+        let found = tx
+            .query(&self.q(
+                "SELECT e.id, e.season_id, e.number, e.match_status, e.absolute_number, \
+                 e.alt_season, e.alt_number, se.number AS season_number, \
+                 se.monitored AS season_monitored, \
+                 EXISTS (SELECT 1 FROM video_files f WHERE f.owner_kind = ? AND f.owner_id = e.id) \
+                 AS filed \
+                 FROM episodes e JOIN seasons se ON se.id = e.season_id WHERE e.series_id = ? \
+                 ORDER BY se.number, e.number",
+            ))
+            .bind(OWNER_EPISODE)
+            .bind(series_id.to_string())
+            .fetch_all_tx(&mut tx)
+            .await?;
+        let mut seasons: BTreeMap<i64, String> = BTreeMap::new();
+        let mut rows: Vec<RegroupRow> = Vec::new();
+        // Every row's place, specials and manual rows too: a move must not
+        // land on one.
+        let mut held: HashMap<(i64, i64), usize> = HashMap::new();
+        for row in &found {
+            let season: i64 = row.get("season_number")?;
+            let season_id: String = row.get("season_id")?;
+            seasons.insert(season, season_id.clone());
+            let number: i64 = row.get("number")?;
+            let status: String = row.get("match_status")?;
+            if season <= 0 || status == MATCH_MANUAL {
+                held.insert((season, number), usize::MAX);
+                continue;
+            }
+            rows.push(RegroupRow {
+                id: row.get("id")?,
+                season_id,
+                season,
+                number,
+                season_monitored: row.get("season_monitored")?,
+                filed: row.get("filed")?,
+                absolute: row.get("absolute_number")?,
+                alternate: (row.get("alt_season")?, row.get("alt_number")?),
+            });
+        }
+        let index: Vec<HashMap<(i64, i64), usize>> = plan
+            .sources
+            .iter()
+            .map(|s| s.iter().enumerate().map(|(i, p)| (*p, i)).collect())
+            .collect();
+        let main = (0..index.len())
+            .max_by_key(|i| {
+                let hits = rows
+                    .iter()
+                    .filter(|r| index[*i].contains_key(&(r.season, r.number)))
+                    .count();
+                (hits, std::cmp::Reverse(*i))
+            })
+            .unwrap_or(0);
+        // Each row's episodes (its index in the lists) by source, the main
+        // source first, each once, with whether the main source gave it.
+        let candidates = |r: &RegroupRow| -> Vec<(usize, bool)> {
+            let key = (r.season, r.number);
+            let mut out: Vec<(usize, bool)> = Vec::new();
+            let order = std::iter::once(main).chain((0..index.len()).filter(|i| *i != main));
+            for s in order {
+                if let Some(i) = index.get(s).and_then(|m| m.get(&key)) {
+                    if *i < plan.target.len() && !out.iter().any(|(j, _)| j == i) {
+                        out.push((*i, s == main));
+                    }
+                }
+            }
+            out
+        };
+        let wanted: Vec<Vec<(usize, bool)>> = rows.iter().map(candidates).collect();
+        // Claims: a row with a file first, then one the main source places,
+        // then one already in its place.
+        let mut order: Vec<usize> = (0..rows.len()).filter(|k| !wanted[*k].is_empty()).collect();
+        order.sort_by_key(|k| {
+            let r = &rows[*k];
+            let (i, by_main) = wanted[*k][0];
+            (
+                !r.filed,
+                !by_main,
+                plan.target[i] != (r.season, r.number),
+                *k,
+            )
+        });
+        let mut episode_of: Vec<Option<usize>> = vec![None; rows.len()];
+        let mut claimed: std::collections::HashSet<usize> = Default::default();
+        // Each row's first episode first; then a row that lost it takes the
+        // first free one another source gives it.
+        for k in &order {
+            let i = wanted[*k][0].0;
+            if claimed.insert(i) {
+                episode_of[*k] = Some(i);
+            }
+        }
+        for k in &order {
+            if episode_of[*k].is_some() {
+                continue;
+            }
+            if let Some((i, _)) = wanted[*k]
+                .iter()
+                .skip(1)
+                .find(|(i, _)| !claimed.contains(i))
+            {
+                claimed.insert(*i);
+                episode_of[*k] = Some(*i);
+            }
+        }
+        let mut to: Vec<(i64, i64)> = rows.iter().map(|r| (r.season, r.number)).collect();
+        for (k, i) in episode_of.iter().enumerate() {
+            if let Some(i) = i {
+                to[k] = plan.target[*i];
+            }
+        }
+        // A row that lost its every episode to another row is a copy: it
+        // becomes unmatched and moves past the end of its season when its
+        // place is taken or is the new guide's place of another episode
+        // (it is not that episode). A row no source places keeps its place
+        // unless a placed row took it.
+        let mut taken: HashMap<(i64, i64), usize> = held.clone();
+        for (k, i) in episode_of.iter().enumerate() {
+            if i.is_some() {
+                taken.insert(to[k], k);
+            }
+        }
+        let planned: std::collections::HashSet<(i64, i64)> = plan.target.iter().copied().collect();
+        let mut unmatched: Vec<usize> = Vec::new();
+        for k in 0..rows.len() {
+            if episode_of[k].is_some() {
+                continue;
+            }
+            let lost = !wanted[k].is_empty();
+            if taken.contains_key(&to[k]) || (lost && planned.contains(&to[k])) {
+                let season = to[k].0;
+                let last = taken
+                    .keys()
+                    .chain(planned.iter())
+                    .filter(|(s, _)| *s == season)
+                    .map(|(_, n)| *n)
+                    .max()
+                    .unwrap_or(0);
+                to[k] = (season, last + 1);
+                unmatched.push(k);
+            } else if lost {
+                unmatched.push(k);
+            }
+            taken.insert(to[k], k);
+        }
+        // The seasons the moves need.
+        let now = self.now();
+        let mut emptied: BTreeSet<String> = BTreeSet::new();
+        for k in 0..rows.len() {
+            let season = to[k].0;
+            if seasons.contains_key(&season) {
+                continue;
+            }
+            let monitored = (0..rows.len()).any(|j| to[j].0 == season && rows[j].season_monitored);
+            let id = new_id();
+            tx.query(&self.q(
+                "INSERT INTO seasons (id, series_id, number, added_at, updated_at, monitored) \
+                 VALUES (?, ?, ?, ?, ?, ?)",
+            ))
+            .bind(id.clone())
+            .bind(series_id.to_string())
+            .bind(season)
+            .bind(now)
+            .bind(now)
+            .bind(monitored)
+            .execute_tx(&mut tx)
+            .await?;
+            seasons.insert(season, id);
+        }
+        // Two passes, as (season_id, number) is unique: first out of the
+        // way (negative numbers), then into place.
+        let moving: Vec<usize> = (0..rows.len())
+            .filter(|k| to[*k] != (rows[*k].season, rows[*k].number))
+            .collect();
+        for (n, k) in moving.iter().enumerate() {
+            tx.query(&self.q("UPDATE episodes SET number = ? WHERE id = ?"))
+                .bind(-(n as i64) - 1)
+                .bind(rows[*k].id.clone())
+                .execute_tx(&mut tx)
+                .await?;
+        }
+        for k in &moving {
+            let r = &rows[*k];
+            let season_id = seasons[&to[*k].0].clone();
+            if season_id != r.season_id {
+                emptied.insert(r.season_id.clone());
+            }
+            tx.query(
+                &self.q(
+                    "UPDATE episodes SET season_id = ?, number = ?, updated_at = ? WHERE id = ?",
+                ),
+            )
+            .bind(season_id)
+            .bind(to[*k].1)
+            .bind(now)
+            .bind(r.id.clone())
+            .execute_tx(&mut tx)
+            .await?;
+        }
+        for (k, r) in rows.iter().enumerate() {
+            let (absolute, alternate) = match episode_of[k] {
+                Some(i) => (
+                    Some(i as i64 + 1),
+                    plan.alternate
+                        .get(i)
+                        .map_or((None, None), |(s, n)| (Some(*s), Some(*n))),
+                ),
+                None => (None, (None, None)),
+            };
+            // A row no guide places keeps the absolute number it had; a copy
+            // loses the number of the episode another row holds.
+            let absolute = if episode_of[k].is_some() || unmatched.contains(&k) {
+                absolute
+            } else {
+                r.absolute
+            };
+            if absolute == r.absolute && alternate == r.alternate && !unmatched.contains(&k) {
+                continue;
+            }
+            let status = if unmatched.contains(&k) {
+                MATCH_UNMATCHED
+            } else {
+                "keep"
+            };
+            tx.query(&self.q(
+                "UPDATE episodes SET absolute_number = ?, alt_season = ?, alt_number = ?, \
+                 match_status = CASE WHEN ? = 'keep' THEN match_status ELSE ? END, \
+                 updated_at = ? WHERE id = ?",
+            ))
+            .bind(absolute)
+            .bind(alternate.0)
+            .bind(alternate.1)
+            .bind(status)
+            .bind(status)
+            .bind(now)
+            .bind(r.id.clone())
+            .execute_tx(&mut tx)
+            .await?;
+        }
+        let removed_paths = self
+            .delete_episode_rows(&mut tx, series_id, &[], &emptied)
+            .await?;
+        let mut done = Regrouped {
+            moves: rows
+                .iter()
+                .enumerate()
+                .map(|(k, r)| EpisodeMove {
+                    id: r.id.clone(),
+                    from: (r.season, r.number),
+                    to: to[k],
+                })
+                .collect(),
+            removed_paths: Vec::new(),
+        };
+        if let (Some(hook), true) = (hook, done.moved()) {
+            hook.regrouped(&mut tx, series_id, &done.moves).await?;
+        }
+        tx.commit().await?;
+        done.removed_paths = removed_paths;
+        Ok(done)
+    }
+
+    /// The places of every episode row of the series.
+    pub async fn episode_places(&self, series_id: &str) -> Result<Vec<EpisodePlace>> {
+        let rows = self
+            .db
+            .query(&self.q(
+                "SELECT e.id, e.number, e.alt_season, e.alt_number, se.number AS season_number \
+                 FROM episodes e JOIN seasons se ON se.id = e.season_id WHERE e.series_id = ? \
+                 ORDER BY se.number, e.number",
+            ))
+            .bind(series_id.to_string())
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter()
+            .map(|row| {
+                let alt_season: Option<i64> = row.get("alt_season")?;
+                let alt_number: Option<i64> = row.get("alt_number")?;
+                Ok(EpisodePlace {
+                    id: row.get("id")?,
+                    place: (row.get("season_number")?, row.get("number")?),
+                    alternate: alt_season.zip(alt_number),
+                })
+            })
+            .collect()
+    }
+
+    /// The series' episode order (`seasons` or `absolute`).
+    pub async fn episode_order(&self, series_id: &str) -> Result<String> {
+        let row = self
+            .db
+            .query(&self.q("SELECT episode_order FROM series WHERE id = ?"))
+            .bind(series_id.to_string())
+            .fetch_optional(&self.db)
+            .await?
+            .ok_or(Error::NotFound)?;
+        Ok(row.get("episode_order")?)
+    }
+
     /// Finds the season and episode rows for every episode in `seasons`. When
     /// `create` is set, a missing season or episode row is created as matched,
     /// with the guide's details and no file. A guide season with no episodes

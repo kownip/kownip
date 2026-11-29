@@ -21,6 +21,7 @@
 pub mod activity;
 pub mod blocklist;
 pub mod grab;
+mod grab_regroup;
 pub mod health;
 pub mod http;
 pub mod import;

@@ -324,9 +324,9 @@ impl super::SeasonGroupsProvider for Client {
     async fn season_groups(
         &self,
         series_id: &str,
-        seasons: i64,
+        listed: i64,
     ) -> crate::metadata::Result<Option<Vec<crate::catalog::GuideSeason>>> {
-        Client::season_groups(self, series_id, seasons).await
+        Client::season_groups(self, series_id, listed).await
     }
 }
 

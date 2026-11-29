@@ -192,30 +192,37 @@ pub async fn targets(db: &Db, target: &Json) -> Result<Vec<TitleRef>, db::Error>
             .collect());
     }
     let season = target.get("season").and_then(Json::as_i64);
-    let numbers: Vec<i64> = target
-        .get("episodes")
-        .and_then(Json::as_array)
-        .map(|eps| {
-            eps.iter()
-                .filter_map(|e| e.get("number").and_then(Json::as_i64))
-                .collect()
-        })
-        .unwrap_or_default();
+    // (season, number) of each listed episode; one a regroup moved to
+    // another season names it.
+    let places: Vec<(i64, i64)> = match season {
+        Some(season) => target
+            .get("episodes")
+            .and_then(Json::as_array)
+            .map(|eps| {
+                eps.iter()
+                    .filter_map(|e| {
+                        let number = e.get("number").and_then(Json::as_i64)?;
+                        let s = e.get("season").and_then(Json::as_i64).unwrap_or(season);
+                        Some((s, number))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
     let mut out = Vec::new();
     for series_id in ids {
         let mut found = Vec::new();
-        if let (Some(season), false) = (season, numbers.is_empty()) {
-            let marks = vec!["?"; numbers.len()].join(", ");
+        if !places.is_empty() {
+            let marks = vec!["(s.number = ? AND e.number = ?)"; places.len()].join(" OR ");
             let mut query = db
                 .query(&format!(
                     "SELECT e.id FROM episodes e JOIN seasons s ON s.id = e.season_id \
-                     WHERE e.series_id = ? AND s.number = ? AND e.number IN ({marks}) \
-                     ORDER BY e.number, e.id"
+                     WHERE e.series_id = ? AND ({marks}) ORDER BY s.number, e.number, e.id"
                 ))
-                .bind(series_id.clone())
-                .bind(season);
-            for n in &numbers {
-                query = query.bind(*n);
+                .bind(series_id.clone());
+            for (s, n) in &places {
+                query = query.bind(*s).bind(*n);
             }
             for row in query.fetch_all(db).await? {
                 found.push(row.get::<String>("id")?);

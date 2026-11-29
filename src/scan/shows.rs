@@ -15,6 +15,9 @@ pub(crate) struct ShowIndex {
     series: HashMap<String, String>,
     seasons: HashMap<String, String>,
     episodes: HashMap<String, String>,
+    /// Each series' episode rows as the scan found them, to resolve a file
+    /// named in the other episode order.
+    places: HashMap<String, Vec<catalog::EpisodePlace>>,
     /// The series this index created, for the metadata hand-off.
     pub(crate) created: Vec<String>,
 }
@@ -28,6 +31,7 @@ impl ShowIndex {
             series: HashMap::new(),
             seasons: HashMap::new(),
             episodes: HashMap::new(),
+            places: HashMap::new(),
             created: Vec::new(),
         }
     }
@@ -43,10 +47,17 @@ impl ShowIndex {
         let series_id = self.series_for(&parsed).await?;
         let mut first = Owner::default();
         for (i, reference) in parsed.episodes.iter().enumerate() {
-            let season_id = self.season_for(&series_id, reference.season).await?;
-            let episode_id = self
-                .episode_for(&series_id, &season_id, reference.number)
-                .await?;
+            let episode_id = match self
+                .stored_episode(&series_id, reference.season, reference.number)
+                .await?
+            {
+                Some(id) => id,
+                None => {
+                    let season_id = self.season_for(&series_id, reference.season).await?;
+                    self.episode_for(&series_id, &season_id, reference.number)
+                        .await?
+                }
+            };
             if i == 0 {
                 first = Owner {
                     kind: crate::catalog::OWNER_EPISODE.to_string(),
@@ -56,6 +67,28 @@ impl ShowIndex {
             }
         }
         Ok(Some(first))
+    }
+
+    /// The stored row a file's marker names, by its place or its place in
+    /// the other episode order ([`catalog::at_place`]); `None` when no row
+    /// the scan started with is either.
+    async fn stored_episode(
+        &mut self,
+        series_id: &str,
+        season: i64,
+        number: i64,
+    ) -> catalog::Result<Option<String>> {
+        if !self.places.contains_key(series_id) {
+            let places = self.store.episode_places(series_id).await?;
+            self.places.insert(series_id.to_string(), places);
+        }
+        Ok(catalog::at_place(
+            &self.places[series_id],
+            (season, number),
+            |p| p.place,
+            |p| p.alternate,
+        )
+        .map(|p| p.id.clone()))
     }
 
     async fn series_for(&mut self, parsed: &ParsedShow) -> catalog::Result<String> {

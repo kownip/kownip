@@ -164,6 +164,7 @@ codes! {
     PauseUnsupported = "pause_unsupported", CONFLICT, "The download client cannot pause or resume the download, or it was deleted.";
     PathMappingTaken = "path_mapping_taken", CONFLICT, "Another mapping has that host and remote folder.";
     ProfileNameTaken = "profile_name_taken", CONFLICT, "Another profile has that name.";
+    RequestExists = "request_exists", CONFLICT, "The film already has an open request in that library; `details.request_id` names it.";
     RequestState = "request_state", CONFLICT, "The request is not in a state that allows this.";
     RoleNameTaken = "role_name_taken", CONFLICT, "Another role has that name.";
     RoleRestrictsClient = "role_restricts_client", CONFLICT, "The role is the last one an app lets sign in; remove it from the app first.";

@@ -27,6 +27,7 @@ use tokio_util::sync::CancellationToken;
 // `vodengine.MediaInfo` and an alias cannot drift from vod. The same holds
 // here: these are `pub use`s, not copies.
 
+pub use vod::api::{subtitle_location, SubtitleLocation, SUBTITLE_SEGMENT_INDEX};
 pub use vod::api::{
     AudioInfo, AudioTranscodeSpec, Authorizer, Capabilities, CapabilityEntry, Extra,
     HWBackendStatus, HWSettings, Hooks, IndexDialect, LoadEvent, MediaInfo, RequestEvent, Target,
@@ -93,6 +94,11 @@ pub const REASON_HDR_UNSUPPORTED: &str = vod::api::REASON_HDR_UNSUPPORTED;
 pub const REASON_BURN_IN_UNSUPPORTED: &str = vod::api::REASON_BURN_IN_UNSUPPORTED;
 /// The track was not selected.
 pub const REASON_NOT_SELECTED: &str = vod::api::REASON_NOT_SELECTED;
+
+/// How far before a seek target a client fetches the segmented subtitles
+/// (`seg-K-tN.ass`, `seg-K-tN.vtt`): a segment holds the cues that start in
+/// it, so a cue still on screen at the target started up to this much earlier.
+pub const SUBTITLE_LOOKBACK_MS: u64 = vod::api::SUBTITLE_LOOKBACK_MS;
 
 // The error values are vod's own, so `Error::is` matches across the boundary
 // exactly as Go's `errors.Is` does.

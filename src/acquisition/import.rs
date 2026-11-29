@@ -95,12 +95,20 @@ pub enum Target {
 pub struct TargetEpisode {
     /// The number in the season.
     pub number: u32,
+    /// Its season when that is not the target's: a regroup that spread the
+    /// grab's episodes over seasons sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub season: Option<u32>,
     /// Its title, for the file name.
     #[serde(default)]
     pub title: String,
     /// The absolute number (anime), when the grab knew it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub absolute: Option<u32>,
+    /// Its season and number in the series' other episode order, when the
+    /// grab knew them: a file may name the episode that way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alt: Option<[u32; 2]>,
 }
 
 impl Target {
@@ -163,6 +171,19 @@ pub trait Libraries: Send + Sync {
     ) -> Result<Option<String>, String> {
         let _ = (library_id, kind, tmdb, tvdb, imdb);
         Ok(None)
+    }
+    /// The specials (season 0 episodes: number and title) of the show with
+    /// these ids in `library_id`. Empty when the show or its specials are
+    /// not in the library.
+    async fn specials(
+        &self,
+        library_id: &str,
+        tmdb: Option<u32>,
+        tvdb: Option<u32>,
+        imdb: Option<&str>,
+    ) -> Result<Vec<(u32, String)>, String> {
+        let _ = (library_id, tmdb, tvdb, imdb);
+        Ok(Vec::new())
     }
 }
 
@@ -244,6 +265,47 @@ impl Libraries for crate::catalog::Store {
                     .then(b.0.cmp(&a.0))
             })
             .map(|(folder, _)| folder))
+    }
+
+    async fn specials(
+        &self,
+        library_id: &str,
+        tmdb: Option<u32>,
+        tvdb: Option<u32>,
+        imdb: Option<&str>,
+    ) -> Result<Vec<(u32, String)>, String> {
+        let target = serde_json::json!({
+            "kind": "episode",
+            "library_id": library_id,
+            "tmdb_id": tmdb,
+            "tvdb_id": tvdb,
+            "imdb_id": imdb,
+        });
+        let db = self.db();
+        let titles = crate::catalog::history::targets(db, &target)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for title in titles.iter().filter(|t| seen.insert(t.id.clone())) {
+            let rows = db
+                .query(
+                    "SELECT e.number, e.title FROM episodes e JOIN seasons s ON s.id = e.season_id \
+                     WHERE e.series_id = ? AND s.number = 0 ORDER BY e.number",
+                )
+                .bind(title.id.as_str())
+                .fetch_all(db)
+                .await
+                .map_err(|e| e.to_string())?;
+            for row in &rows {
+                let number: i64 = row.get("number").map_err(|e| e.to_string())?;
+                let name: String = row.get("title").map_err(|e| e.to_string())?;
+                if let Ok(number) = u32::try_from(number) {
+                    out.push((number, name));
+                }
+            }
+        }
+        Ok(out)
     }
 
     async fn libraries(&self) -> Result<Vec<LibraryInfo>, String> {
@@ -328,33 +390,47 @@ pub enum ImportError {
     Store(String),
 }
 
-/// The wanted episodes (number, title) one video file stands for. Order:
-/// season and episode numbers first (the season must be the target's; a
-/// target that lists episodes keeps only those), then absolute numbers
-/// against the target's absolute numbers, then, for a lone file with no
-/// episode number that the target's single episode does not contradict, that
-/// one episode (grabs stored before `absolute` existed, renamed files).
+/// The wanted episodes (season, number, title) one video file stands for.
+/// Order: season and episode numbers first (with none listed, every episode
+/// of the target's season; else each by [`crate::catalog::at_place`]: the
+/// wanted episode at that place, in the target's season or the one it
+/// names, else the one whose place in the other episode order it is), then
+/// absolute numbers against the target's absolute numbers, then, for a lone
+/// file with no episode number that the target's single episode does not
+/// contradict, that one episode (grabs stored before `absolute` existed,
+/// renamed files).
 fn match_episodes(
     numbers: &Episodes,
     season: u32,
     wanted: &[TargetEpisode],
     single: bool,
-) -> Vec<(u32, String)> {
-    let mut out: Vec<(u32, String)> = Vec::new();
+) -> Vec<(u32, u32, String)> {
+    let found = |e: &TargetEpisode| (e.season.unwrap_or(season), e.number, e.title.clone());
+    let mut out: Vec<(u32, u32, String)> = Vec::new();
     if !numbers.episodes.is_empty() {
         let file_season = numbers.seasons.first().copied().unwrap_or(season);
-        if file_season == season {
+        if wanted.is_empty() {
+            if file_season == season {
+                out = numbers
+                    .episodes
+                    .iter()
+                    .map(|n| (season, *n, String::new()))
+                    .collect();
+            }
+        } else {
+            // A wanted episode at the file's place, else the one whose
+            // place in the series' other episode order it is.
             out = numbers
                 .episodes
                 .iter()
-                .filter(|n| wanted.is_empty() || wanted.iter().any(|e| e.number == **n))
-                .map(|n| {
-                    let title = wanted
-                        .iter()
-                        .find(|e| e.number == *n)
-                        .map(|e| e.title.clone())
-                        .unwrap_or_default();
-                    (*n, title)
+                .filter_map(|n| {
+                    crate::catalog::at_place(
+                        wanted,
+                        (i64::from(file_season), i64::from(*n)),
+                        |e| (i64::from(e.season.unwrap_or(season)), i64::from(e.number)),
+                        |e| e.alt.map(|[s, n]| (i64::from(s), i64::from(n))),
+                    )
+                    .map(found)
                 })
                 .collect();
         }
@@ -362,7 +438,7 @@ fn match_episodes(
         out = wanted
             .iter()
             .filter(|e| e.absolute.is_some_and(|a| numbers.absolute.contains(&a)))
-            .map(|e| (e.number, e.title.clone()))
+            .map(found)
             .collect();
     }
     if out.is_empty() && single && numbers.episodes.is_empty() && wanted.len() == 1 {
@@ -371,10 +447,144 @@ fn match_episodes(
             .absolute
             .is_some_and(|x| !numbers.absolute.is_empty() && !numbers.absolute.contains(&x));
         if !contradicts {
-            out.push((e.number, e.title.clone()));
+            out.push(found(e));
         }
     }
     out
+}
+
+/// Whether `video` (found under the download at `root`) is an extra of a
+/// pack, left out before episodes are matched: a creditless opening or
+/// ending (`NCOP`, `NCED`, `NC OP`, `Creditless`), an opening or ending
+/// with a number but no episode (`OP2`, `ED 1`), a promo, commercial,
+/// menu, trailer or preview (`PV`, `CM`, `Menu`, `Trailer`, `Preview`)
+/// unless the name has a season and episode number, or a file under an
+/// `Extras` or `SPs` folder with no episode number.
+fn is_extra(video: &Video, root: &Path) -> bool {
+    let stem = video
+        .path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let words: Vec<&str> = stem
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let numbers = parse(
+        video
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(""),
+    )
+    .episodes;
+    let no_episode = numbers.episodes.is_empty() && numbers.absolute.is_empty();
+    let creditless = |w: &str| {
+        w == "creditless"
+            || w.strip_prefix("nc").is_some_and(|rest| {
+                let digits = rest.strip_prefix("op").or_else(|| rest.strip_prefix("ed"));
+                digits.is_some_and(numbered)
+            })
+    };
+    let op_ed = |w: &str| {
+        w.strip_prefix("op")
+            .or_else(|| w.strip_prefix("ed"))
+            .is_some_and(|rest| !rest.is_empty() && numbered(rest))
+    };
+    let promo = |w: &str| {
+        matches!(
+            w,
+            "menu" | "menus" | "trailer" | "trailers" | "preview" | "previews"
+        ) || w.strip_prefix("pv").is_some_and(numbered)
+            || w.strip_prefix("cm").is_some_and(numbered)
+    };
+    for (i, w) in words.iter().enumerate() {
+        let next = words.get(i + 1).copied().unwrap_or("");
+        if creditless(w) || (*w == "nc" && (op_ed(next) || next == "op" || next == "ed")) {
+            return true;
+        }
+        // `OP2`, `ED 1`: the parser may read the opening's number as an
+        // absolute episode, so only another number counts as an episode.
+        let op_number = if op_ed(w) {
+            Some(w[2..].trim_end_matches(|c: char| c.is_ascii_lowercase()))
+        } else if (*w == "op" || *w == "ed")
+            && !next.is_empty()
+            && next.chars().all(|c| c.is_ascii_digit())
+        {
+            Some(next)
+        } else {
+            None
+        };
+        if let Some(n) = op_number {
+            let n: Option<u32> = n.parse().ok();
+            if numbers.episodes.is_empty() && numbers.absolute.iter().all(|a| Some(*a) == n) {
+                return true;
+            }
+        }
+        if numbers.episodes.is_empty() && promo(w) {
+            return true;
+        }
+    }
+    if no_episode {
+        let rel = video.path.strip_prefix(root).unwrap_or(&video.path);
+        let in_extras = rel.parent().is_some_and(|dir| {
+            dir.components().any(|c| {
+                let name = c.as_os_str().to_string_lossy().to_ascii_lowercase();
+                name == "extras" || name == "sps"
+            })
+        });
+        if in_extras {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `rest` is empty or a number with an optional letter (`1`, `2a`):
+/// what follows `NCOP`, `OP`, `PV` and the like.
+fn numbered(rest: &str) -> bool {
+    let digits = rest.trim_end_matches(|c: char| c.is_ascii_lowercase());
+    rest.is_empty()
+        || (!digits.is_empty()
+            && rest.len() - digits.len() <= 1
+            && digits.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// The episode number of a `.5` episode (`Show - 12.5`, `S01E12.5`): a
+/// recap or special between two episodes, which the guide keeps in season
+/// 0. `None` for any other name.
+fn half_episode(name: &str) -> Option<u32> {
+    static HALF: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)(?:^|[\s_.\-\[(#e])(\d{1,4})\.5(?:\D|$)").expect("a valid pattern")
+    });
+    let stem = Path::new(name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(name);
+    HALF.captures(stem)?.get(1)?.as_str().parse().ok()
+}
+
+/// Lower-case words of `text`, letters and digits only.
+fn words_of(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// The special (number, title) whose title the file name holds, as whole
+/// words in order; the longest such title wins.
+fn special_for(name: &str, specials: &[(u32, String)]) -> Option<(u32, String)> {
+    let file = words_of(name);
+    specials
+        .iter()
+        .filter(|(_, title)| {
+            let t = words_of(title);
+            !t.is_empty() && file.windows(t.len()).any(|w| w == t.as_slice())
+        })
+        .max_by_key(|(_, title)| words_of(title).len())
+        .cloned()
 }
 
 /// What an import did.
@@ -382,6 +592,9 @@ fn match_episodes(
 pub struct Imported {
     /// The files written, as full paths.
     pub files: Vec<PathBuf>,
+    /// Target paths left alone because the file already there ranks better
+    /// than the release under the title's quality profile.
+    pub kept: Vec<PathBuf>,
     /// The library scanned.
     pub library_id: String,
 }
@@ -465,18 +678,36 @@ fn videos(path: &Path) -> Result<Vec<Video>, ImportError> {
 
 /// Puts `from` at `to`: a hardlink when possible, else a copy (torrents) or
 /// a move (Usenet). A file of the same size already at `to` counts as done.
-fn transfer(from: &Path, to: &Path, protocol: Protocol) -> Result<(), ImportError> {
+/// With `replace`, a different file at `to` is replaced: the new one is
+/// written under a temporary name and then renamed over it, so the target
+/// path always holds a whole file.
+fn transfer(from: &Path, to: &Path, protocol: Protocol, replace: bool) -> Result<(), ImportError> {
     let io = |e: std::io::Error| ImportError::Io(format!("{}: {e}", to.display()));
     if let Ok(existing) = std::fs::metadata(to) {
         let size = std::fs::metadata(from).map(|m| m.len()).unwrap_or(u64::MAX);
         if existing.len() == size {
             return Ok(());
         }
-        return Err(ImportError::Exists(to.display().to_string()));
+        if !replace {
+            return Err(ImportError::Exists(to.display().to_string()));
+        }
+        let tmp = to.with_extension("kownip-replace");
+        let _ = std::fs::remove_file(&tmp);
+        place(from, &tmp, protocol).map_err(io)?;
+        return std::fs::rename(&tmp, to).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            io(e)
+        });
     }
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent).map_err(io)?;
     }
+    place(from, to, protocol).map_err(io)
+}
+
+/// Puts `from` at `to`, a free path: a hardlink when possible, else a copy
+/// (torrents) or a move (Usenet).
+fn place(from: &Path, to: &Path, protocol: Protocol) -> std::io::Result<()> {
     if std::fs::hard_link(from, to).is_ok() {
         if protocol == Protocol::Usenet {
             // The library keeps the bytes; the download folder can go.
@@ -485,12 +716,10 @@ fn transfer(from: &Path, to: &Path, protocol: Protocol) -> Result<(), ImportErro
         return Ok(());
     }
     match protocol {
-        Protocol::Torrent => {
-            copy_whole(from, to).map_err(io)?;
-        }
+        Protocol::Torrent => copy_whole(from, to)?,
         Protocol::Usenet => {
             if std::fs::rename(from, to).is_err() {
-                copy_whole(from, to).map_err(io)?;
+                copy_whole(from, to)?;
                 let _ = std::fs::remove_file(from);
             }
         }
@@ -498,15 +727,37 @@ fn transfer(from: &Path, to: &Path, protocol: Protocol) -> Result<(), ImportErro
     Ok(())
 }
 
-/// Writes `marker` at `to`. The same marker already there counts as done.
-fn write_marker(marker: &crate::storage::stream::Marker, to: &Path) -> Result<(), ImportError> {
+/// Whether `to` holds something other than what `video` would put there: a
+/// file of another size, or another marker.
+fn holds_other(video: &Video, to: &Path) -> bool {
+    match &video.marker {
+        Some(marker) => {
+            let text = serde_json::to_string(marker).expect("a marker is JSON");
+            to.exists() && !std::fs::read_to_string(to).is_ok_and(|existing| existing == text)
+        }
+        None => match std::fs::metadata(to) {
+            Ok(existing) => existing.len() != video.size,
+            Err(_) => false,
+        },
+    }
+}
+
+/// Writes `marker` at `to`. The same marker already there counts as done;
+/// another one is replaced only with `replace`.
+fn write_marker(
+    marker: &crate::storage::stream::Marker,
+    to: &Path,
+    replace: bool,
+) -> Result<(), ImportError> {
     let io = |e: std::io::Error| ImportError::Io(format!("{}: {e}", to.display()));
     let text = serde_json::to_string(marker).expect("a marker is JSON");
-    if let Ok(existing) = std::fs::read_to_string(to) {
-        if existing == text {
+    if to.exists() {
+        if std::fs::read_to_string(to).is_ok_and(|existing| existing == text) {
             return Ok(());
         }
-        return Err(ImportError::Exists(to.display().to_string()));
+        if !replace {
+            return Err(ImportError::Exists(to.display().to_string()));
+        }
     }
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent).map_err(io)?;
@@ -645,6 +896,152 @@ impl Importer {
                 None
             }
         }
+    }
+
+    /// Whether the release `release_title` may replace the other file at
+    /// `rel` (a path under the library root): when the grab `grab_id` was an
+    /// administrator's pick, or when the release ranks equal or better than
+    /// that file under the title's quality profile (quality rank, then
+    /// revision, then custom format score). The file's stored quality and
+    /// release name count when the library knows it, else the release name
+    /// of an import not scanned yet, else the file's name.
+    /// With no profile at all, the release replaces the file.
+    async fn may_replace(
+        &self,
+        library_id: &str,
+        rel: &str,
+        release_title: &str,
+        grab_id: Option<&str>,
+    ) -> Result<bool, ImportError> {
+        use crate::platform::db::Row;
+        let store = |e: crate::platform::db::Error| ImportError::Store(e.to_string());
+        let mut known: Option<Row> = None;
+        let mut profile_id: Option<String> = None;
+        let mut mark_title: Option<String> = None;
+        if let Some(db) = &self.marks {
+            if let Some(grab) = grab_id {
+                let rows = db
+                    .query("SELECT data FROM title_history WHERE grab_id = ? AND event = ?")
+                    .bind(grab)
+                    .bind(crate::catalog::history::event::GRABBED)
+                    .fetch_all(db)
+                    .await
+                    .map_err(store)?;
+                for row in rows {
+                    let data: Option<String> = row.get("data").map_err(store)?;
+                    let manual = data
+                        .and_then(|d| serde_json::from_str::<serde_json::Value>(&d).ok())
+                        .and_then(|d| d.get("manual").and_then(serde_json::Value::as_bool))
+                        .unwrap_or(false);
+                    if manual {
+                        return Ok(true);
+                    }
+                }
+            }
+            known = db
+                .query(
+                    "SELECT release_title, quality, owner_kind, owner_id FROM video_files \
+                     WHERE library_id = ? AND rel_path = ? AND removed_at IS NULL",
+                )
+                .bind(library_id)
+                .bind(rel)
+                .fetch_optional(db)
+                .await
+                .map_err(store)?;
+            if known.is_none() {
+                // Not scanned yet: an earlier import's mark names the file.
+                mark_title = db
+                    .query("SELECT release_title FROM import_marks WHERE library_id = ? AND rel_path = ?")
+                    .bind(library_id)
+                    .bind(rel)
+                    .fetch_optional(db)
+                    .await
+                    .map_err(store)?
+                    .map(|r| r.get::<String>("release_title"))
+                    .transpose()
+                    .map_err(store)?;
+            }
+            if let Some(row) = &known {
+                let kind: String = row.get("owner_kind").map_err(store)?;
+                let owner: String = row.get("owner_id").map_err(store)?;
+                let sql = if kind == "movie" {
+                    "SELECT profile_id FROM movies WHERE id = ?"
+                } else {
+                    "SELECT s.profile_id FROM episodes e JOIN series s ON s.id = e.series_id \
+                     WHERE e.id = ?"
+                };
+                if let Some(r) = db
+                    .query(sql)
+                    .bind(owner)
+                    .fetch_optional(db)
+                    .await
+                    .map_err(store)?
+                {
+                    profile_id = r.get("profile_id").map_err(store)?;
+                }
+            }
+        }
+        let mut profile = None;
+        if let Some(id) = &profile_id {
+            match self.quality.get_profile(id).await {
+                Ok(p) => profile = Some(p.profile),
+                Err(crate::admin::quality::store::Error::NotFound) => {}
+                Err(e) => return Err(ImportError::Store(e.to_string())),
+            }
+        }
+        if profile.is_none() {
+            let defaults = self
+                .marks
+                .clone()
+                .map(crate::admin::acquisition::store::Store::new);
+            let id =
+                super::requests::default_profile_id(&self.quality, defaults.as_ref(), library_id)
+                    .await
+                    .map_err(ImportError::Store)?;
+            if let Some(id) = id {
+                profile = Some(
+                    self.quality
+                        .get_profile(&id)
+                        .await
+                        .map_err(|e| ImportError::Store(e.to_string()))?
+                        .profile,
+                );
+            }
+        }
+        let Some(profile) = profile else {
+            return Ok(true);
+        };
+        let formats = self
+            .quality
+            .list_formats()
+            .await
+            .map_err(|e| ImportError::Store(e.to_string()))?;
+        let formats =
+            crate::release::FormatSet::new(formats.iter().map(|f| (f.id.as_str(), &f.format)));
+        let (old_title, old_quality) = match &known {
+            Some(row) => (
+                row.get::<Option<String>>("release_title").map_err(store)?,
+                row.get::<Option<String>>("quality").map_err(store)?,
+            ),
+            None => (mark_title, None),
+        };
+        let old = super::titles::held_of(
+            &profile,
+            &formats,
+            rel,
+            old_title.as_deref(),
+            old_quality.as_deref(),
+        );
+        let new = super::titles::held_of(&profile, &formats, rel, Some(release_title), None);
+        let key = |h: &crate::release::Held| {
+            (
+                profile.rank(h.quality),
+                h.revision.real,
+                h.revision.version,
+                h.format_score,
+            )
+        };
+        Ok(key(&new) >= key(&old))
     }
 
     /// Imports the download at `local_path` (a file or folder as moss sees
@@ -804,31 +1201,93 @@ impl Importer {
                         imdb_id.as_deref(),
                     )
                     .await;
+                // Extras of a pack (creditless openings, promos, ...) are
+                // left out before matching; the rest of the pack imports.
+                let source_root = PathBuf::from(local_path);
+                let found: Vec<&Video> = found
+                    .iter()
+                    .filter(|v| {
+                        let extra = is_extra(v, &source_root);
+                        if extra {
+                            tracing::debug!(file = %v.path.display(), "import: an extra of the pack; left out");
+                        }
+                        !extra
+                    })
+                    .collect();
+                // `.5` episodes go to the season 0 special the name holds
+                // the title of; without one they are left out.
+                let mut specials: Option<Vec<(u32, String)>> = None;
                 let single = found.len() == 1;
-                for video in &found {
-                    // A lone file may be renamed by the poster: the release
-                    // name numbers it then.
+                for video in found.iter().copied() {
                     let file_name = video
                         .path
                         .file_name()
                         .and_then(|n| n.to_str())
                         .unwrap_or("");
+                    if let Some(half) = half_episode(file_name) {
+                        if specials.is_none() {
+                            specials = Some(
+                                self.libraries
+                                    .specials(&library_id, *tmdb_id, *tvdb_id, imdb_id.as_deref())
+                                    .await
+                                    .unwrap_or_else(|e| {
+                                        tracing::warn!(error = %e, "import: cannot list the show's specials");
+                                        Vec::new()
+                                    }),
+                            );
+                        }
+                        let Some((number, special)) =
+                            special_for(file_name, specials.as_deref().unwrap_or_default())
+                        else {
+                            tracing::warn!(file = %file_name, episode = %format!("{half}.5"), "import: no special matches this .5 episode; it is left out");
+                            continue;
+                        };
+                        let eps = [EpisodeInfo {
+                            season: 0,
+                            number,
+                            title: special,
+                            ..EpisodeInfo::default()
+                        }];
+                        let file = self.file_info(video, release_title).await?;
+                        let name = config
+                            .episode_file_name(&series, &eps, &file, 0, &Limits::default())
+                            .map_err(|_| ImportError::NoName)?;
+                        if name.is_empty() {
+                            return Err(ImportError::NoName);
+                        }
+                        let rel = format!(
+                            "{}/{}/{name}{}",
+                            existing
+                                .clone()
+                                .unwrap_or_else(|| config.series_folder_name(&series)),
+                            config.season_folder_name(&series, 0, None),
+                            ext_of(video, &file)
+                        );
+                        plan.push((video.clone(), join(&library.root_path, &rel)));
+                        continue;
+                    }
+                    // A lone file may be renamed by the poster: the release
+                    // name numbers it then.
                     let mut numbers = parse(file_name).episodes;
                     if numbers.episodes.is_empty() && numbers.absolute.is_empty() && single {
                         numbers = parse(release_title).episodes;
                     }
-                    let eps: Vec<EpisodeInfo> = match_episodes(&numbers, *season, episodes, single)
-                        .into_iter()
-                        .map(|(number, title)| EpisodeInfo {
-                            season: *season,
-                            number,
-                            title,
-                            ..EpisodeInfo::default()
-                        })
-                        .collect();
-                    if eps.is_empty() {
+                    let mut eps: Vec<EpisodeInfo> =
+                        match_episodes(&numbers, *season, episodes, single)
+                            .into_iter()
+                            .map(|(season, number, title)| EpisodeInfo {
+                                season,
+                                number,
+                                title,
+                                ..EpisodeInfo::default()
+                            })
+                            .collect();
+                    // One file is one season's episodes: those of the
+                    // first it holds.
+                    let Some(file_season) = eps.first().map(|e| e.season) else {
                         continue;
-                    }
+                    };
+                    eps.retain(|e| e.season == file_season);
                     let file = self.file_info(video, release_title).await?;
                     let name = config
                         .episode_file_name(&series, &eps, &file, 0, &Limits::default())
@@ -841,7 +1300,7 @@ impl Importer {
                         existing
                             .clone()
                             .unwrap_or_else(|| config.series_folder_name(&series)),
-                        config.season_folder_name(&series, *season, None),
+                        config.season_folder_name(&series, file_season, None),
                         ext_of(video, &file)
                     );
                     plan.push((video.clone(), join(&library.root_path, &rel)));
@@ -864,18 +1323,55 @@ impl Importer {
             }
         }
 
-        let moves = plan.clone();
+        // A target path that holds another file or marker is replaced only
+        // when the release ranks equal or better than it (or an
+        // administrator picked the release); else that file stays.
+        let checks = plan.clone();
+        let differs: Vec<bool> = tokio::task::spawn_blocking(move || {
+            checks.iter().map(|(v, to)| holds_other(v, to)).collect()
+        })
+        .await
+        .map_err(|e| ImportError::Io(e.to_string()))?;
+        let mut moves: Vec<(Video, PathBuf, bool)> = Vec::new();
+        let mut kept: Vec<PathBuf> = Vec::new();
+        for ((video, to), other) in plan.into_iter().zip(differs) {
+            if !other {
+                moves.push((video, to, false));
+                continue;
+            }
+            let rel = rel_of(&library.root_path, &to).unwrap_or_default();
+            if self
+                .may_replace(&library_id, &rel, release_title, grab_id)
+                .await?
+            {
+                moves.push((video, to, true));
+            } else {
+                tracing::info!(file = %rel, release = %release_title, "import: a better file is already there; it stays");
+                kept.push(to);
+            }
+        }
+        let plan: Vec<(Video, PathBuf)> = moves
+            .iter()
+            .map(|(v, to, _)| (v.clone(), to.clone()))
+            .collect();
         tokio::task::spawn_blocking(move || {
-            for (video, to) in &moves {
+            for (video, to, replace) in &moves {
                 match &video.marker {
-                    Some(marker) => write_marker(marker, to)?,
-                    None => transfer(&video.path, to, protocol)?,
+                    Some(marker) => write_marker(marker, to, *replace)?,
+                    None => transfer(&video.path, to, protocol, *replace)?,
                 }
             }
             Ok::<(), ImportError>(())
         })
         .await
         .map_err(|e| ImportError::Io(e.to_string()))??;
+        if plan.is_empty() {
+            return Ok(Imported {
+                files: Vec::new(),
+                kept,
+                library_id,
+            });
+        }
 
         if let Some(db) = &self.marks {
             for (_, to) in &plan {
@@ -900,6 +1396,7 @@ impl Importer {
         }
         Ok(Imported {
             files: plan.into_iter().map(|(_, to)| to).collect(),
+            kept,
             library_id,
         })
     }

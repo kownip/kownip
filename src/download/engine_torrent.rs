@@ -304,6 +304,10 @@ impl TorrentEngine {
                     output_path,
                     message,
                     seeding,
+                    step: None,
+                    step_percent: None,
+                    finished_at: None,
+                    retryable: false,
                 });
             }
         });
@@ -358,7 +362,7 @@ impl TorrentEngine {
             .handle(hash)
             .ok_or_else(|| err(format!("no torrent {hash}")))?;
         let stream = handle.stream(index).await.map_err(err)?;
-        Ok(Box::pin(stream))
+        Ok(Box::pin(crate::storage::stream::Unbounded(stream)))
     }
 
     /// The engine's folder.

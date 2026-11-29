@@ -115,6 +115,10 @@ fn queue_item(g: &Value) -> Option<DownloadItem> {
         output_path: None,
         message: None,
         seeding: false,
+        step: None,
+        step_percent: None,
+        finished_at: None,
+        retryable: false,
     })
 }
 
@@ -143,6 +147,10 @@ fn history_item(h: &Value) -> Option<DownloadItem> {
         output_path,
         message,
         seeding: false,
+        step: None,
+        step_percent: None,
+        finished_at: None,
+        retryable: false,
     })
 }
 

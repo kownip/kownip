@@ -119,6 +119,7 @@ impl Starter {
                 &NewJob {
                     kind: JOB_KIND.to_string(),
                     key: library_id.to_string(),
+                    subject: None,
                     priority,
                     created_by: created_by.to_string(),
                     params: None,
@@ -161,6 +162,7 @@ pub async fn start_job(
             &NewJob {
                 kind: JOB_KIND.to_string(),
                 key: library_id.to_string(),
+                subject: None,
                 priority,
                 created_by: created_by.to_string(),
                 params: None,

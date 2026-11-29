@@ -180,6 +180,10 @@ fn item(hash: &str, t: &Value) -> DownloadItem {
             .then(|| format!("{}/{name}", save.trim_end_matches(['/', '\\']))),
         message,
         seeding,
+        step: None,
+        step_percent: None,
+        finished_at: None,
+        retryable: false,
     }
 }
 

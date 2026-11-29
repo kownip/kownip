@@ -8,6 +8,7 @@
 pub mod tmdb;
 pub mod tvdb;
 
+pub mod episode_order;
 mod images;
 mod matcher;
 mod merge;
@@ -284,11 +285,12 @@ pub trait SeriesProvider: Send + Sync {
 /// list does not match how they aired.
 #[async_trait]
 pub trait SeasonGroupsProvider: Send + Sync {
-    /// The seasons of a grouping with exactly `seasons` seasons, or `None`.
+    /// The numbered seasons of a grouping that splits the provider's own
+    /// `listed` numbered seasons into more, or `None`.
     async fn season_groups(
         &self,
         series_id: &str,
-        seasons: i64,
+        listed: i64,
     ) -> Result<Option<Vec<catalog::GuideSeason>>>;
 }
 

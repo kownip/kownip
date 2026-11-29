@@ -5,6 +5,7 @@
 //!   says about it now (one call per client).
 //! - `GET /api/v1/admin/grabs?state=..&limit=..&cursor=..`: grabs, newest
 //!   first, a page at a time (the history is the finished states).
+//! - `GET /api/v1/admin/grabs/{id}`: one grab, in any state.
 //! - `DELETE /api/v1/admin/grabs/{id}?blocklist=..&delete_data=..`: remove
 //!   an open grab from its client.
 //! - `POST /api/v1/admin/grabs/{id}/pause`, `.../resume`: pause or resume
@@ -116,10 +117,15 @@ impl Handler {
             Some(raw) => Some(parse_cursor(raw)?),
             None => None,
         };
+        let request_id = query
+            .get("request")
+            .map(str::trim)
+            .filter(|r| !r.is_empty());
         let mut page = self
             .grab_store
             .page(
                 &states,
+                request_id,
                 after.as_ref().map(|(at, id)| (*at, id.as_str())),
                 limit + 1,
             )
@@ -269,6 +275,18 @@ impl Handler {
             }
         })?;
         Ok(no_content())
+    }
+
+    /// One grab, in any state (a link to a download names it by its id).
+    pub(super) async fn get_grab(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        let grab = self
+            .grab_store
+            .get(&id)
+            .await
+            .map_err(Failure::internal)?
+            .ok_or_else(|| Failure::from(api::not_found("grab", &id, "grab not found")))?;
+        Ok(api::write_json(StatusCode::OK, &grab_view(&grab)))
     }
 
     pub(super) async fn delete_grab(&self, request: Request) -> Result<Response, Failure> {

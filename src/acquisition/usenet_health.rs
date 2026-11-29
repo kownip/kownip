@@ -1241,6 +1241,7 @@ pub async fn start(scheduler: &Arc<Scheduler>) -> tasks::Result<bool> {
             &JobSpec {
                 kind: JOB.to_string(),
                 key: JOB.to_string(),
+                subject: None,
                 priority: Priority::Background,
                 created_by: String::new(),
                 params: None,
