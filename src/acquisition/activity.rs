@@ -20,6 +20,10 @@ pub struct Live<'a> {
     eta_seconds: Option<u64>,
     message: Option<&'a str>,
     seeding: bool,
+    /// While `checking`: the step the engine is on, as a label.
+    step: Option<&'a str>,
+    /// While `checking`: how far the check got, 0 to 100.
+    step_percent: Option<u8>,
 }
 
 impl<'a> Live<'a> {
@@ -31,6 +35,8 @@ impl<'a> Live<'a> {
             eta_seconds: i.eta.map(|d| d.as_secs()),
             message: i.message.as_deref(),
             seeding: i.seeding,
+            step: i.step.as_deref(),
+            step_percent: i.step_percent,
         }
     }
 }

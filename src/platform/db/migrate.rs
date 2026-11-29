@@ -228,6 +228,22 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0054_usenet_repair",
         include_str!("../../../migrations/0054_usenet_repair.sql"),
     ),
+    (
+        "0055_request_dedupe",
+        include_str!("../../../migrations/0055_request_dedupe.sql"),
+    ),
+    (
+        "0056_request_jobs",
+        include_str!("../../../migrations/0056_request_jobs.sql"),
+    ),
+    (
+        "0057_job_subject",
+        include_str!("../../../migrations/0057_job_subject.sql"),
+    ),
+    (
+        "0058_episode_order",
+        include_str!("../../../migrations/0058_episode_order.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";

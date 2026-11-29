@@ -6,6 +6,8 @@
 //! clear reason instead of inside the client. A link that redirects to a
 //! magnet link is sent as that magnet link.
 
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value as Json;
@@ -33,6 +35,9 @@ pub mod state {
     pub const DOWNLOADING: &str = "downloading";
     /// The client finished; not imported yet.
     pub const COMPLETED: &str = "completed";
+    /// The poller is importing the finished download. A grab left here by a
+    /// stop goes back to `completed` when the poller starts.
+    pub const IMPORTING: &str = "importing";
     /// The client finished but the import failed; waits for an
     /// administrator to retry the import or remove the download.
     pub const IMPORT_FAILED: &str = "import_failed";
@@ -45,10 +50,11 @@ pub mod state {
     /// An administrator removed it from the client.
     pub const REMOVED: &str = "removed";
     /// Every state, in the order a download moves through them.
-    pub const ALL: [&str; 8] = [
+    pub const ALL: [&str; 9] = [
         GRABBED,
         DOWNLOADING,
         COMPLETED,
+        IMPORTING,
         IMPORT_FAILED,
         IMPORTED,
         FAILED,
@@ -56,10 +62,10 @@ pub mod state {
         REMOVED,
     ];
     /// The states of a download that is not over.
-    pub const OPEN: [&str; 3] = [GRABBED, DOWNLOADING, COMPLETED];
+    pub const OPEN: [&str; 4] = [GRABBED, DOWNLOADING, COMPLETED, IMPORTING];
     /// The states of a download that still shows: open, or waiting for an
     /// administrator.
-    pub const ACTIVE: [&str; 4] = [GRABBED, DOWNLOADING, COMPLETED, IMPORT_FAILED];
+    pub const ACTIVE: [&str; 5] = [GRABBED, DOWNLOADING, COMPLETED, IMPORTING, IMPORT_FAILED];
 }
 
 /// The protocol's stored name.
@@ -77,6 +83,10 @@ fn protocol_of(key: &str) -> Protocol {
         Protocol::Usenet
     }
 }
+
+/// The key in a [`GrabRequest`] target that names the request the grab is
+/// for; [`Grabber::grab_as`] moves it to `grabs.request_id`.
+pub const REQUEST_KEY: &str = "request_id";
 
 /// A release to grab, as a search listed it.
 #[derive(Debug, Clone, PartialEq)]
@@ -138,6 +148,8 @@ pub struct GrabRecord {
     pub created_at: Timestamp,
     /// When it last changed.
     pub updated_at: Timestamp,
+    /// The request whose search made it, if one did.
+    pub request_id: Option<String>,
 }
 
 /// A grab that did not happen.
@@ -225,7 +237,8 @@ pub struct GrabStore {
 }
 
 const COLUMNS: &str = "id, client_id, client_name, client_item_id, protocol, indexer_id, \
-     release_title, guid, info_hash, size, quality, target, state, message, created_at, updated_at";
+     release_title, guid, info_hash, size, quality, target, state, message, created_at, updated_at, \
+     request_id";
 
 fn scan(row: &Row) -> Result<GrabRecord, db::Error> {
     let protocol: String = row.get("protocol")?;
@@ -248,6 +261,7 @@ fn scan(row: &Row) -> Result<GrabRecord, db::Error> {
         message: row.get("message")?,
         created_at: Timestamp(row.get("created_at")?),
         updated_at: Timestamp(row.get("updated_at")?),
+        request_id: row.get("request_id")?,
     })
 }
 
@@ -262,10 +276,12 @@ impl GrabStore {
         &self.db
     }
 
-    /// Records a grab.
+    /// Records a grab (with the request that made it, so the request can
+    /// find every grab it holds).
     pub async fn insert(&self, g: &GrabRecord) -> Result<(), db::Error> {
         let sql = format!(
-            "INSERT INTO grabs ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO grabs ({COLUMNS}) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         self.db
             .query(&sql)
@@ -285,9 +301,39 @@ impl GrabStore {
             .bind(g.message.clone())
             .bind(g.created_at.0)
             .bind(g.updated_at.0)
+            .bind(g.request_id.clone())
             .execute(&self.db)
             .await?;
         Ok(())
+    }
+
+    /// The request that made grab `id`, if one did.
+    pub async fn request_of(&self, id: &str) -> Result<Option<String>, db::Error> {
+        let row = self
+            .db
+            .query("SELECT request_id FROM grabs WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.db)
+            .await?;
+        Ok(match row {
+            Some(row) => row.get("request_id")?,
+            None => None,
+        })
+    }
+
+    /// The grabs request `request_id` made, newest first.
+    pub async fn of_request(&self, request_id: &str) -> Result<Vec<GrabRecord>, db::Error> {
+        let sql = format!(
+            "SELECT {COLUMNS} FROM grabs WHERE request_id = ? ORDER BY created_at DESC, id"
+        );
+        self.db
+            .query(&sql)
+            .bind(request_id)
+            .fetch_all(&self.db)
+            .await?
+            .iter()
+            .map(scan)
+            .collect()
     }
 
     /// One grab.
@@ -309,16 +355,21 @@ impl GrabStore {
         rows.iter().map(scan).collect()
     }
 
-    /// One page of grabs, newest first: those in `states` (every grab when
-    /// empty), after the grab `after` (its `created_at` and id) when given.
+    /// One page of grabs, newest first: those in `states` (every state when
+    /// empty) and, with `request_id`, only that request's, after the grab
+    /// `after` (its `created_at` and id) when given.
     /// Up to `limit` grabs.
     pub async fn page(
         &self,
         states: &[&str],
+        request_id: Option<&str>,
         after: Option<(Timestamp, &str)>,
         limit: i64,
     ) -> Result<Vec<GrabRecord>, db::Error> {
         let mut sql = format!("SELECT {COLUMNS} FROM grabs WHERE 1 = 1");
+        if request_id.is_some() {
+            sql.push_str(" AND request_id = ?");
+        }
         if !states.is_empty() {
             let marks = vec!["?"; states.len()].join(", ");
             sql.push_str(&format!(" AND state IN ({marks})"));
@@ -328,6 +379,9 @@ impl GrabStore {
         }
         sql.push_str(" ORDER BY created_at DESC, id LIMIT ?");
         let mut query = self.db.query(&sql);
+        if let Some(request_id) = request_id {
+            query = query.bind(request_id);
+        }
         for s in states {
             query = query.bind(*s);
         }
@@ -338,17 +392,55 @@ impl GrabStore {
         rows.iter().map(scan).collect()
     }
 
-    /// Grabs whose download is not over yet (grabbed, downloading,
-    /// completed), oldest first.
+    /// Grabs whose download is not over yet ([`state::OPEN`]), oldest
+    /// first.
     pub async fn open(&self) -> Result<Vec<GrabRecord>, db::Error> {
-        let sql =
-            format!("SELECT {COLUMNS} FROM grabs WHERE state IN (?, ?, ?) ORDER BY created_at, id");
+        self.in_states(&state::OPEN).await
+    }
+
+    /// Grabs in one of `states`, oldest first.
+    async fn in_states(&self, states: &[&str]) -> Result<Vec<GrabRecord>, db::Error> {
+        let sql = format!(
+            "SELECT {COLUMNS} FROM grabs WHERE state IN ({}) ORDER BY created_at, id",
+            placeholders(states.len())
+        );
+        let mut query = self.db.query(&sql);
+        for s in states {
+            query = query.bind(*s);
+        }
+        let rows = query.fetch_all(&self.db).await?;
+        rows.iter().map(scan).collect()
+    }
+
+    /// Puts grabs left `importing` (the app stopped during their import)
+    /// back to `completed`, so the next pass imports them again; how many.
+    pub async fn reset_importing(&self, now: Timestamp) -> Result<u64, db::Error> {
+        self.db
+            .query("UPDATE grabs SET state = ?, updated_at = ? WHERE state = ?")
+            .bind(state::COMPLETED)
+            .bind(now.0)
+            .bind(state::IMPORTING)
+            .execute(&self.db)
+            .await
+    }
+
+    /// Grabs imported at `since` or later whose files are not all in the
+    /// catalog yet: an import mark (see `import_marks`) without a live
+    /// catalog file. The mark goes when the scan saves the file. Oldest
+    /// first.
+    pub async fn lingering_imports(&self, since: Timestamp) -> Result<Vec<GrabRecord>, db::Error> {
+        let sql = format!(
+            "SELECT {COLUMNS} FROM grabs WHERE state = ? AND updated_at >= ? AND EXISTS (\
+             SELECT 1 FROM import_marks m WHERE m.grab_id = grabs.id AND NOT EXISTS (\
+             SELECT 1 FROM video_files f WHERE f.library_id = m.library_id \
+             AND f.rel_path = m.rel_path AND f.removed_at IS NULL)) \
+             ORDER BY created_at, id"
+        );
         let rows = self
             .db
             .query(&sql)
-            .bind(state::GRABBED)
-            .bind(state::DOWNLOADING)
-            .bind(state::COMPLETED)
+            .bind(state::IMPORTED)
+            .bind(since.0)
             .fetch_all(&self.db)
             .await?;
         rows.iter().map(scan).collect()
@@ -368,18 +460,17 @@ impl GrabStore {
             return Ok(None);
         }
         let sql = format!(
-            "SELECT {COLUMNS} FROM grabs WHERE state IN (?, ?, ?, ?) AND (\
+            "SELECT {COLUMNS} FROM grabs WHERE state IN ({}) AND (\
              (? IS NOT NULL AND guid = ? AND COALESCE(indexer_id, '') = ?) \
              OR (? IS NOT NULL AND LOWER(info_hash) = LOWER(?))) \
-             ORDER BY created_at, id LIMIT 1"
+             ORDER BY created_at, id LIMIT 1",
+            placeholders(state::ACTIVE.len())
         );
-        let row = self
-            .db
-            .query(&sql)
-            .bind(state::GRABBED)
-            .bind(state::DOWNLOADING)
-            .bind(state::COMPLETED)
-            .bind(state::IMPORT_FAILED)
+        let mut query = self.db.query(&sql);
+        for s in state::ACTIVE {
+            query = query.bind(s);
+        }
+        let row = query
             .bind(guid.map(str::to_string))
             .bind(guid.unwrap_or("").to_string())
             .bind(indexer_id.unwrap_or("").to_string())
@@ -393,19 +484,7 @@ impl GrabStore {
     /// Grabs that still show (open, or waiting for an administrator after a
     /// failed import), oldest first.
     pub async fn active(&self) -> Result<Vec<GrabRecord>, db::Error> {
-        let sql = format!(
-            "SELECT {COLUMNS} FROM grabs WHERE state IN (?, ?, ?, ?) ORDER BY created_at, id"
-        );
-        let rows = self
-            .db
-            .query(&sql)
-            .bind(state::GRABBED)
-            .bind(state::DOWNLOADING)
-            .bind(state::COMPLETED)
-            .bind(state::IMPORT_FAILED)
-            .fetch_all(&self.db)
-            .await?;
-        rows.iter().map(scan).collect()
+        self.in_states(&state::ACTIVE).await
     }
 
     /// Counts one more poll that did not find the grab in its client, and
@@ -762,6 +841,16 @@ impl Grabber {
     /// As [`Self::grab`]; `manual` when an administrator picked the release
     /// (kept in the `grabbed` history row).
     pub async fn grab_as(&self, req: &GrabRequest, manual: bool) -> Result<GrabRecord, GrabError> {
+        // At most one open grab per release (the same guid from the same
+        // indexer, or the same info hash). The check and the insert below
+        // run under a lock on the release's keys, so two grabs of one
+        // release at once make one grab and the other finds it
+        // (`AlreadyGrabbed`). An in-process lock and not a unique index:
+        // the client add comes before the insert (a failed insert would
+        // leave an item in the client that no grab knows), and live data
+        // can already hold two active grabs of one release, which an index
+        // would refuse to build on. moss is one process per database.
+        let _held = GRAB_LOCKS.lock(release_keys(req)).await;
         let now = Timestamp::now();
         if let Some(active) = self
             .grabs
@@ -806,6 +895,20 @@ impl Grabber {
                 }
             }
         }
+        // A request's grab names the request in its target (`request_id`);
+        // it goes to its own column and not into the stored target.
+        let request_id = req
+            .target
+            .as_ref()
+            .and_then(|t| t.get(REQUEST_KEY))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        let stored_target = req.target.clone().map(|mut t| {
+            if let Some(map) = t.as_object_mut() {
+                map.remove(REQUEST_KEY);
+            }
+            t
+        });
         let tags = match &req.target {
             Some(target) => Some(
                 super::tags::of_target(&self.clients.db(), target)
@@ -895,11 +998,12 @@ impl Grabber {
             info_hash,
             size: req.size,
             quality: req.quality.clone(),
-            target: req.target.clone(),
+            target: stored_target,
             state: state::GRABBED.into(),
             message: None,
             created_at: now,
             updated_at: now,
+            request_id,
         };
         self.grabs
             .insert(&record)
@@ -907,6 +1011,62 @@ impl Grabber {
             .map_err(|e| GrabError::Store(e.to_string()))?;
         let indexer_name = indexer.as_ref().map(|i| i.row.settings.name.as_str());
         crate::catalog::history::grabbed(self.grabs.db(), &record, indexer_name, manual).await;
+        // Follow the new grab now rather than at the poller's next tick.
+        super::poll::wake();
         Ok(record)
     }
+}
+
+/// The keys of the release `req` names, for [`GRAB_LOCKS`]: its guid from
+/// its indexer and its info hash, when set.
+fn release_keys(req: &GrabRequest) -> Vec<String> {
+    let mut keys = Vec::new();
+    if !req.guid.is_empty() {
+        keys.push(format!(
+            "guid|{}|{}",
+            req.indexer_id.as_deref().unwrap_or(""),
+            req.guid
+        ));
+    }
+    if let Some(hash) = req.info_hash.as_deref().filter(|h| !h.is_empty()) {
+        keys.push(format!("hash|{}", hash.to_ascii_lowercase()));
+    }
+    keys.sort();
+    keys
+}
+
+/// The releases being grabbed now (see [`Grabber::grab_as`]).
+static GRAB_LOCKS: KeyLocks = KeyLocks::new();
+
+/// Async locks by key, made on demand and dropped when no one holds or
+/// waits for them.
+struct KeyLocks(std::sync::Mutex<Option<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>);
+
+impl KeyLocks {
+    const fn new() -> KeyLocks {
+        KeyLocks(std::sync::Mutex::new(None))
+    }
+
+    /// Locks every key in `keys` (sorted, so two callers never wait on
+    /// each other in a cycle) and holds them until the guards drop.
+    async fn lock(&self, keys: Vec<String>) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
+        let locks: Vec<Arc<tokio::sync::Mutex<()>>> = {
+            let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let map = map.get_or_insert_with(HashMap::new);
+            map.retain(|_, l| Arc::strong_count(l) > 1);
+            keys.into_iter()
+                .map(|k| Arc::clone(map.entry(k).or_default()))
+                .collect()
+        };
+        let mut guards = Vec::with_capacity(locks.len());
+        for l in locks {
+            guards.push(l.lock_owned().await);
+        }
+        guards
+    }
+}
+
+/// `n` SQL placeholders, comma-separated: "?, ?, ?".
+fn placeholders(n: usize) -> String {
+    vec!["?"; n].join(", ")
 }

@@ -576,7 +576,7 @@ impl Handler {
             .map_err(Failure::internal)?;
         history::download_failed(self.store.db(), &grab, MARKED_FAILED, true).await;
         if let Some(events) = &self.events {
-            events.failed(&grab.id, MARKED_FAILED, true).await;
+            events.failed(&grab.id, MARKED_FAILED, true, false).await;
         }
         let mut response = Response::new(axum::body::Body::empty());
         *response.status_mut() = StatusCode::NO_CONTENT;

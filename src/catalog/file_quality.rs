@@ -227,6 +227,23 @@ impl Store {
                 }
             }
         }
+        // The file's earlier release, when the row held a known file: an
+        // import over that path replaced it (the scan keeps the row).
+        let prior = self
+            .db
+            .query("SELECT release_title, quality_source FROM video_files WHERE id = ?")
+            .bind(file_id)
+            .fetch_optional(&self.db)
+            .await?;
+        let replaced = match &prior {
+            Some(row) => {
+                let old_title: Option<String> = row.get("release_title")?;
+                let old_source: Option<String> = row.get("quality_source")?;
+                (old_title.is_some() || old_source.is_some())
+                    && old_title.as_deref() != Some(release_title.as_str())
+            }
+            None => false,
+        };
         let q = FileQuality::of_release(&release_title);
         self.db
             .query(
@@ -256,6 +273,13 @@ impl Store {
             .await?;
         if let Some(file) = history::file_facts(&self.db, file_id).await? {
             history::imported(&self.db, &file, &release_title, grab_id.as_deref()).await;
+            if replaced {
+                if let Some(old) = &before {
+                    // The same path: the old file is already gone, and the
+                    // file just written must stay.
+                    history::upgraded(&self.db, &file, old, grab_id.as_deref(), false).await;
+                }
+            }
             for (old, old_library) in &others {
                 // The new file replaces the old one: delete it, unless it is
                 // the same path (an import over the old file).

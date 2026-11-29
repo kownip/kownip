@@ -331,6 +331,8 @@ pub struct JobJson {
     pub kind: String,
     /// Its dedup key.
     pub key: String,
+    /// What it runs on, in words; null when the kind and key name it.
+    pub subject: Option<String>,
     /// Its state.
     pub state: String,
     /// Its priority.
@@ -383,6 +385,7 @@ impl Handler {
             id: job.id.clone(),
             kind: job.kind.clone(),
             key: job.key.clone(),
+            subject: job.subject.clone(),
             state: job.state.as_str().to_string(),
             priority: job.priority.as_str().to_string(),
             created_by: job.created_by.clone(),

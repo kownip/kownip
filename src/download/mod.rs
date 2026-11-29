@@ -420,6 +420,10 @@ pub enum ItemStatus {
     Paused,
     /// Downloading, or being checked, repaired or unpacked.
     Downloading,
+    /// The built-in Usenet engine checks the post (reads its headers, maps
+    /// its files, checks that its articles exist) before it downloads or
+    /// streams it. `step` and `step_percent` say how far it got.
+    Checking,
     /// Done; the files are at the output path.
     Completed,
     /// Failed for good.
@@ -451,6 +455,21 @@ pub struct DownloadItem {
     pub message: Option<String>,
     /// A completed torrent that is still seeding.
     pub seeding: bool,
+    /// What a [`ItemStatus::Checking`] item does now ("Checking articles").
+    /// `None` for every other status and every other client.
+    pub step: Option<String>,
+    /// How far that step got, 0 to 100.
+    pub step_percent: Option<u8>,
+    /// When the client finished the item (completed or failed), when it
+    /// knows. Only the built-in Usenet engine does, and only in memory:
+    /// the poller uses it to log how long a finished item waited.
+    pub finished_at: Option<std::time::Instant>,
+    /// A [`ItemStatus::Failed`] item that failed for a reason that may pass
+    /// (the built-in Usenet engine: the providers stayed unavailable through
+    /// every retry), not for a fault of the release. The poller then fails
+    /// the grab without blocklisting the release. False for every other
+    /// client.
+    pub retryable: bool,
 }
 
 /// A failed client call.

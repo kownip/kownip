@@ -338,6 +338,7 @@ async fn a_movie_moves_within_its_library_with_everything_in_its_folder() {
         .move_title(&uri, json!({"path": "Films/Film", "monitored": true}))
         .await;
     assert_eq!(job.state, JobState::Completed, "{}", job.error);
+    assert_eq!(job.subject.as_deref(), Some("Film (2020)"));
     assert_eq!(result["moved"], 1, "{result}");
     assert_eq!(result["failed"], 0);
     assert_eq!(result["sidecars_moved"], 4, "{result}");
@@ -391,6 +392,7 @@ async fn a_series_moves_to_another_library_of_its_kind() {
     // The folder stays when only the library changes.
     let (job, result) = env.move_title(&uri, json!({"library_id": two.id})).await;
     assert_eq!(job.state, JobState::Completed, "{}", job.error);
+    assert_eq!(job.subject.as_deref(), Some("Show"));
     assert_eq!(result["moved"], 3, "{result}");
     assert_eq!(result["from_library_id"], one.id.as_str());
     assert_eq!(result["to_library_id"], two.id.as_str());

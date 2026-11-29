@@ -28,8 +28,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -37,7 +37,7 @@ use infinidysk_core::FileMeta;
 use infinidysk_nntp::{
     Client, Credentials, Downloads, Endpoint, Pool, PoolConfig, Provider, TlsMode,
 };
-use infinidysk_queue::import::{self as planner, Imported, Progress, Rules};
+use infinidysk_queue::import::{self as planner, Imported, Progress, Rules, Step};
 use tokio::io::AsyncWriteExt;
 
 use super::{
@@ -275,6 +275,23 @@ struct Job {
     dir: PathBuf,
     /// The NZB, kept so an unfinished job can start again after a restart.
     nzb: Vec<u8>,
+    /// How far the running check got, while the job is `Importing`. In
+    /// memory only: a job that starts again after a restart gets a new one.
+    progress: Option<Arc<Progress>>,
+    /// The encoded size of the post (the NZB's article sizes), known once
+    /// the check starts; shown as the size while the job is checked.
+    nzb_bytes: Option<u64>,
+    /// When the job completed or failed in this process; the poller logs
+    /// how long it waited from here to its import.
+    finished_at: Option<Instant>,
+    /// How many times the check found the providers unavailable in a row.
+    retry_attempt: u32,
+    /// When the check runs again after the providers were unavailable
+    /// (Unix ms, so a restart keeps the wait); `None` when no retry waits.
+    retry_at: Option<i64>,
+    /// A failed job that failed because the providers stayed unavailable
+    /// through every retry, not for a fault of the post.
+    retryable: bool,
 }
 
 /// A job as saved in `<folder>/.jobs/<id>.json`.
@@ -297,6 +314,37 @@ struct Saved {
     dir: PathBuf,
     /// The NZB, base64.
     nzb: String,
+    /// See [`Job::retry_attempt`].
+    #[serde(default)]
+    retry_attempt: u32,
+    /// See [`Job::retry_at`].
+    #[serde(default)]
+    retry_at: Option<i64>,
+    /// See [`Job::retryable`].
+    #[serde(default)]
+    retryable: bool,
+}
+
+/// How long the check waits before each new try when the providers are
+/// unavailable (InfiniDysk's `Error::Retry`): 30 s, 1, 2, 5, 10, 20 min.
+/// After the last wait the job fails as [`DownloadItem::retryable`].
+pub const PROVIDER_RETRY_DELAYS: [Duration; 6] = [
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+    Duration::from_secs(300),
+    Duration::from_secs(600),
+    Duration::from_secs(1200),
+];
+
+/// The step a job shows while it waits to try the providers again.
+pub const WAITING_STEP: &str = "Waiting for the Usenet provider";
+
+/// Now, in Unix ms (the clock of [`Job::retry_at`]).
+fn unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// The running engine for one provider.
@@ -308,6 +356,9 @@ pub struct UsenetEngine {
     jobs: Mutex<BTreeMap<String, Job>>,
     /// The provider settings in use (same key; password, TLS and connections may change).
     applied: Mutex<Server>,
+    /// The waits between tries when the providers are unavailable
+    /// ([`PROVIDER_RETRY_DELAYS`]; tests shorten them).
+    retry_delays: Mutex<Vec<Duration>>,
 }
 
 /// Usenet readers open for playback, plus downloads running. The health
@@ -522,9 +573,89 @@ impl tokio::io::AsyncSeek for Counted {
     }
 }
 
+impl Stream for Counted {
+    fn set_end(mut self: Pin<&mut Self>, end: u64) {
+        self.inner.as_mut().set_end(end);
+    }
+}
+
+/// InfiniDysk's reader stops its read-ahead at `end`.
+impl Stream for infinidysk_vfs::Reader {
+    fn set_end(self: Pin<&mut Self>, end: u64) {
+        self.get_mut().set_end(end);
+    }
+}
+
 static ENGINES: tokio::sync::Mutex<Option<HashMap<String, Arc<UsenetEngine>>>> =
     tokio::sync::Mutex::const_new(None);
 static FOLDER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Called when a job completes or fails (see [`on_settled`]).
+type Settled = Arc<dyn Fn() + Send + Sync>;
+
+static ON_SETTLED: RwLock<Option<Settled>> = RwLock::new(None);
+
+/// Calls `f` each time a job completes or fails. The app wakes the download
+/// poller with it, so a finished job is imported at once instead of on the
+/// poller's next tick. A later call replaces the earlier `f`.
+pub fn on_settled(f: impl Fn() + Send + Sync + 'static) {
+    *ON_SETTLED.write().expect("settled hook") = Some(Arc::new(f));
+}
+
+fn settled() {
+    let hook = ON_SETTLED.read().expect("settled hook").clone();
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
+/// Watches a check's step every [`STEP_SAMPLE`] and keeps when each step
+/// was first seen, for the log line at its end. InfiniDysk's progress only
+/// says which step runs now, so the times are as close as the sampling.
+struct StepClock {
+    seen: Arc<Mutex<Vec<(Step, Instant)>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+/// How often [`StepClock`] looks at the step.
+const STEP_SAMPLE: Duration = Duration::from_millis(100);
+
+impl StepClock {
+    fn start(progress: Arc<Progress>) -> StepClock {
+        let seen: Arc<Mutex<Vec<(Step, Instant)>>> = Arc::new(Mutex::new(Vec::new()));
+        let into = Arc::clone(&seen);
+        let task = tokio::spawn(async move {
+            loop {
+                let step = progress.snapshot().step;
+                {
+                    let mut seen = into.lock().expect("steps");
+                    if seen.last().map(|(s, _)| *s) != Some(step) {
+                        seen.push((step, Instant::now()));
+                    }
+                }
+                tokio::time::sleep(STEP_SAMPLE).await;
+            }
+        });
+        StepClock { seen, task }
+    }
+
+    /// Stops the sampling and returns each step with its time in ms, as
+    /// "Reading file headers 120ms, Checking articles 4031ms".
+    fn finish(self, end: Instant) -> String {
+        self.task.abort();
+        let seen = self.seen.lock().expect("steps").clone();
+        let mut parts = Vec::with_capacity(seen.len());
+        for (i, (step, at)) in seen.iter().enumerate() {
+            let until = seen.get(i + 1).map_or(end, |(_, next)| *next);
+            parts.push(format!(
+                "{} {}ms",
+                step.label(),
+                until.saturating_duration_since(*at).as_millis()
+            ));
+        }
+        parts.join(", ")
+    }
+}
 
 /// Sets where the engines write; the app calls it at start.
 pub fn configure(folder: PathBuf) {
@@ -661,6 +792,7 @@ impl UsenetEngine {
             folder,
             jobs: Mutex::new(BTreeMap::new()),
             applied: Mutex::new(server.clone()),
+            retry_delays: Mutex::new(PROVIDER_RETRY_DELAYS.to_vec()),
         });
         engine.resume();
         Ok(engine)
@@ -677,6 +809,42 @@ impl UsenetEngine {
         self.client.replace([provider(server)?]);
         *applied = server.clone();
         Ok(())
+    }
+
+    /// Sets the waits between tries when the providers are unavailable
+    /// (tests; the default is [`PROVIDER_RETRY_DELAYS`]).
+    pub fn set_retry_delays(&self, delays: Vec<Duration>) {
+        *self.retry_delays.lock().expect("retry delays") = delays;
+    }
+
+    /// How long job `id` still waits before its next try (zero when no
+    /// retry waits); `None` when the job is gone.
+    fn retry_wait(&self, id: &str) -> Option<Duration> {
+        let jobs = self.jobs.lock().expect("jobs");
+        let job = jobs.get(id)?;
+        let left = job.retry_at.map_or(0, |at| at - unix_ms()).max(0);
+        Some(Duration::from_millis(left.unsigned_abs()))
+    }
+
+    /// Schedules the next try of job `id` after the providers were
+    /// unavailable. False when every try is used up (or the job is gone).
+    fn schedule_retry(&self, id: &str) -> bool {
+        let delays = self.retry_delays.lock().expect("retry delays").clone();
+        {
+            let mut jobs = self.jobs.lock().expect("jobs");
+            let Some(job) = jobs.get_mut(id) else {
+                return false;
+            };
+            let Some(delay) = delays.get(job.retry_attempt as usize) else {
+                return false;
+            };
+            job.retry_attempt += 1;
+            job.retry_at =
+                Some(unix_ms() + i64::try_from(delay.as_millis()).unwrap_or(i64::MAX / 2));
+            job.progress = None;
+        }
+        self.save(id);
+        true
     }
 
     /// The provider settings in use.
@@ -711,6 +879,12 @@ impl UsenetEngine {
                 total: 0,
                 dir,
                 nzb: nzb.to_vec(),
+                progress: None,
+                nzb_bytes: None,
+                finished_at: None,
+                retry_attempt: 0,
+                retry_at: None,
+                retryable: false,
             },
         );
         self.save(&id);
@@ -738,25 +912,91 @@ impl UsenetEngine {
                         return;
                     }
                 };
-                let result = planner::import(
-                    &engine.client,
-                    &parsed,
-                    &job.name,
-                    &job.category,
-                    &rules(job.verify),
-                    None,
-                    Arc::new(Progress::default()),
-                    None,
-                    None,
-                    false,
-                )
-                .await;
+                let nzb_bytes: u64 = parsed
+                    .files
+                    .iter()
+                    .flat_map(|f| f.segments.iter())
+                    .map(|s| u64::from(s.bytes))
+                    .sum();
+                if let Some(j) = engine.jobs.lock().expect("jobs").get_mut(&job_id) {
+                    j.nzb_bytes = (nzb_bytes > 0).then_some(nzb_bytes);
+                }
+                // Providers that are unavailable are not the post's fault:
+                // the check waits and tries again (PROVIDER_RETRY_DELAYS),
+                // also across a restart (the wait is saved on the job).
+                let (result, steps, started, checked) = loop {
+                    let Some(wait) = engine.retry_wait(&job_id) else {
+                        return;
+                    };
+                    if !wait.is_zero() {
+                        tokio::time::sleep(wait).await;
+                    }
+                    if !engine.jobs.lock().expect("jobs").contains_key(&job_id) {
+                        return;
+                    }
+                    // The check's progress stays on the job while it runs, so
+                    // the client items can show the step.
+                    let progress = Arc::new(Progress::default());
+                    if let Some(j) = engine.jobs.lock().expect("jobs").get_mut(&job_id) {
+                        j.progress = Some(Arc::clone(&progress));
+                        j.retry_at = None;
+                    }
+                    let started = Instant::now();
+                    let clock = StepClock::start(Arc::clone(&progress));
+                    let result = planner::import(
+                        &engine.client,
+                        &parsed,
+                        &job.name,
+                        &job.category,
+                        &rules(job.verify),
+                        None,
+                        progress,
+                        None,
+                        None,
+                        false,
+                    )
+                    .await;
+                    let checked = Instant::now();
+                    let steps = clock.finish(checked);
+                    if let Err(planner::Error::Retry(e)) = &result {
+                        let attempt = engine
+                            .jobs
+                            .lock()
+                            .expect("jobs")
+                            .get(&job_id)
+                            .map_or(0, |j| j.retry_attempt);
+                        if engine.schedule_retry(&job_id) {
+                            tracing::info!(job = %job.name, attempt = attempt + 1, reason = %e,
+                            "usenet engine: the providers are unavailable; the check waits");
+                            continue;
+                        }
+                        tracing::info!(job = %job.name, steps = %steps, tries = attempt + 1,
+                        outcome = "providers unavailable", reason = %e,
+                        "usenet engine: check finished");
+                        if let Some(j) = engine.jobs.lock().expect("jobs").get_mut(&job_id) {
+                            j.retryable = true;
+                            j.retry_at = None;
+                        }
+                        engine.set(
+                            &job_id,
+                            State::Failed(format!(
+                                "the Usenet providers stayed unavailable after {} tries: {e}",
+                                attempt + 1
+                            )),
+                        );
+                        return;
+                    }
+                    break (result, steps, started, checked);
+                };
+                let check_ms = checked.duration_since(started).as_millis() as u64;
                 let files = match result {
                     Ok(Imported::Files { outputs, .. }) => outputs
                         .into_iter()
                         .map(|o| (o.path.join("/"), o.meta))
                         .collect::<Vec<_>>(),
                     Ok(Imported::Nzb(_)) => {
+                        tracing::info!(job = %job.name, steps = %steps, total_ms = check_ms,
+                            outcome = "nested NZB", "usenet engine: check finished");
                         engine.set(
                             &job_id,
                             State::Failed("the post holds only another NZB".into()),
@@ -764,16 +1004,31 @@ impl UsenetEngine {
                         return;
                     }
                     Err(e) => {
+                        tracing::info!(job = %job.name, steps = %steps, total_ms = check_ms,
+                            outcome = "failed", reason = %e, "usenet engine: check finished");
                         engine.set(&job_id, State::Failed(e.to_string()));
                         return;
                     }
                 };
                 let total = files.iter().map(|(_, m)| m.size()).sum();
                 let release = release_of(&engine.client, &parsed).await;
+                let release_ms = checked.elapsed().as_millis() as u64;
+                tracing::info!(
+                    job = %job.name,
+                    steps = %steps,
+                    check_ms,
+                    release_ms,
+                    total_ms = check_ms + release_ms,
+                    files = files.len(),
+                    outcome = "ok",
+                    "usenet engine: check finished"
+                );
                 if let Some(j) = engine.jobs.lock().expect("jobs").get_mut(&job_id) {
                     j.files = files.clone();
                     j.total = total;
                     j.release = Some(release);
+                    j.retry_attempt = 0;
+                    j.retry_at = None;
                 }
                 engine.save(&job_id);
                 files
@@ -830,6 +1085,9 @@ impl UsenetEngine {
                 total: j.total,
                 dir: j.dir.clone(),
                 nzb: base64::engine::general_purpose::STANDARD.encode(&j.nzb),
+                retry_attempt: j.retry_attempt,
+                retry_at: j.retry_at,
+                retryable: j.retryable,
             }
         };
         let dir = self.jobs_dir();
@@ -899,6 +1157,12 @@ impl UsenetEngine {
                     total: saved.total,
                     dir: saved.dir,
                     nzb: b64.decode(&saved.nzb).unwrap_or_default(),
+                    progress: None,
+                    nzb_bytes: None,
+                    finished_at: None,
+                    retry_attempt: saved.retry_attempt,
+                    retry_at: saved.retry_at,
+                    retryable: saved.retryable,
                 },
             );
         }
@@ -908,16 +1172,26 @@ impl UsenetEngine {
     }
 
     fn set(&self, id: &str, state: State) {
-        let changed = {
+        let (changed, settled_now) = {
             let mut jobs = self.jobs.lock().expect("jobs");
             let Some(job) = jobs.get_mut(id) else { return };
             let changed = std::mem::discriminant(&job.state) != std::mem::discriminant(&state);
+            let settled_now = changed && matches!(state, State::Completed | State::Failed(_));
+            if changed && !matches!(state, State::Importing) {
+                job.progress = None;
+            }
+            if settled_now {
+                job.finished_at = Some(Instant::now());
+            }
             job.state = state;
-            changed
+            (changed, settled_now)
         };
         // Progress ticks are not saved; a new state is.
         if changed {
             self.save(id);
+        }
+        if settled_now {
+            settled();
         }
     }
 
@@ -970,8 +1244,12 @@ impl UsenetEngine {
         jobs.iter()
             .filter(|(_, j)| j.category == category)
             .map(|(id, j)| {
+                let snapshot = match &j.state {
+                    State::Importing => j.progress.as_ref().map(|p| p.snapshot()),
+                    _ => None,
+                };
                 let (status, remaining, message) = match &j.state {
-                    State::Importing => (ItemStatus::Queued, None, None),
+                    State::Importing => (ItemStatus::Checking, None, None),
                     State::Downloading { done } => (
                         ItemStatus::Downloading,
                         Some(j.total.saturating_sub(*done)),
@@ -987,17 +1265,44 @@ impl UsenetEngine {
                         j.dir.display().to_string()
                     }
                 });
+                // While checked, the post's size stands in for the files'
+                // (not known yet).
+                let total_bytes = match &j.state {
+                    State::Importing => j.nzb_bytes,
+                    _ => (j.total > 0).then_some(j.total),
+                };
+                let checking = status == ItemStatus::Checking;
+                // Waiting to try the providers again: the wait is the eta.
+                let waiting = match (&j.state, j.retry_at) {
+                    (State::Importing, Some(at)) => Some(Duration::from_millis(
+                        (at - unix_ms()).max(0).unsigned_abs(),
+                    )),
+                    _ => None,
+                };
                 DownloadItem {
                     id: id.clone(),
                     title: j.name.clone(),
                     category: j.category.clone(),
                     status,
-                    total_bytes: (j.total > 0).then_some(j.total),
+                    total_bytes,
                     remaining_bytes: remaining,
-                    eta: None,
+                    eta: waiting.or_else(|| snapshot.and_then(|s| s.eta)),
                     output_path,
                     message,
                     seeding: false,
+                    step: checking.then(|| match waiting {
+                        Some(_) => WAITING_STEP.to_string(),
+                        None => snapshot
+                            .map_or(Step::Starting.label(), |s| s.step.label())
+                            .to_string(),
+                    }),
+                    step_percent: checking.then(|| {
+                        snapshot
+                            .filter(|_| waiting.is_none())
+                            .map_or(0, |s| s.percent)
+                    }),
+                    finished_at: j.finished_at,
+                    retryable: matches!(j.state, State::Failed(_)) && j.retryable,
                 }
             })
             .collect()

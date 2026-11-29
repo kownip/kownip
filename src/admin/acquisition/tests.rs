@@ -1505,6 +1505,7 @@ async fn a_failed_import_can_be_retried_or_removed() {
                 message: Some("import: no video file".into()),
                 created_at: now,
                 updated_at: now,
+                request_id: None,
             })
             .await
             .unwrap();
@@ -1578,7 +1579,7 @@ struct Removals(std::sync::Mutex<Vec<(String, bool)>>);
 #[async_trait::async_trait]
 impl crate::acquisition::poll::GrabEvents for Removals {
     async fn imported(&self, _grab_id: &str) {}
-    async fn failed(&self, _grab_id: &str, _reason: &str, _research: bool) {}
+    async fn failed(&self, _grab_id: &str, _reason: &str, _research: bool, _transient: bool) {}
     async fn removed(&self, grab_id: &str, blocked: bool) {
         self.0.lock().unwrap().push((grab_id.to_string(), blocked));
     }
@@ -1617,6 +1618,7 @@ async fn deleting_a_grab_tells_the_listeners_whether_it_was_blocked() {
                 message: None,
                 created_at: now,
                 updated_at: now,
+                request_id: None,
             })
             .await
             .unwrap();
@@ -1711,6 +1713,8 @@ async fn the_grab_history_pages_and_filters() {
                 message: None,
                 created_at: at,
                 updated_at: at,
+                // g0, g2 and g3 are request r1's.
+                request_id: [0, 2, 3].contains(&n).then(|| "r1".to_string()),
             })
             .await
             .unwrap();
@@ -1741,6 +1745,47 @@ async fn the_grab_history_pages_and_filters() {
 
     let (_, all) = call(&app, Method::GET, "/api/v1/admin/grabs", None, ADMIN).await;
     assert_eq!(all["items"].as_array().unwrap().len(), 5);
+    assert_eq!(all["items"][0]["request_id"], Value::Null);
+    assert_eq!(all["items"][1]["request_id"], "r1");
+
+    // One request's grabs: every state without `state`, else those states.
+    let (status, of_request) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/grabs?request=r1",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{of_request}");
+    assert_eq!(ids(&of_request), ["g3", "g2", "g0"]);
+    let (_, imported) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/grabs?request=r1&state=imported",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(ids(&imported), ["g3", "g0"]);
+    let (_, none) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/grabs?request=other",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(ids(&none), Vec::<String>::new());
+
+    // One grab by its id, in any state.
+    let (status, one) = call(&app, Method::GET, "/api/v1/admin/grabs/g0", None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{one}");
+    assert_eq!(one["id"], "g0");
+    assert_eq!(one["state"], "imported");
+    assert_eq!(one["request_id"], "r1");
+    let (status, _) = call(&app, Method::GET, "/api/v1/admin/grabs/nope", None, ADMIN).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
     for (query, want) in [
         ("state=done", "invalid_state"),

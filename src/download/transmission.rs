@@ -172,6 +172,10 @@ fn item(t: &Value) -> Option<DownloadItem> {
             .then(|| format!("{}/{name}", dir.trim_end_matches(['/', '\\']))),
         message,
         seeding,
+        step: None,
+        step_percent: None,
+        finished_at: None,
+        retryable: false,
     })
 }
 

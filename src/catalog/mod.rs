@@ -28,7 +28,9 @@ use thiserror::Error;
 use crate::platform::db;
 use crate::timestamp::Timestamp;
 
-pub use guide_rows::GuideEpisodeRow;
+pub use guide_rows::{
+    at_place, EpisodeMove, EpisodePlace, GuideEpisodeRow, Regroup, RegroupHook, Regrouped,
+};
 pub use store::*;
 pub use title_delete::{DeletedTitle, TitleFile, TitleFiles};
 

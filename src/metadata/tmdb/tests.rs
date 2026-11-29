@@ -1438,22 +1438,22 @@ const GROUP_DETAILS: &str = r#"{"groups":[
   {"order":0,"episodes":[{"name":"Special","order":0}]}]}"#;
 
 #[tokio::test]
-async fn season_groups_picks_the_fullest_group_with_the_library_season_count() {
+async fn season_groups_picks_the_fullest_group_that_splits_the_list() {
     let fake = Fake::new().await;
     fake.set_body(
         "/tv/1399/episode_groups",
         group_list(&[
-            ("small", 6, 2, 10),
-            ("full", 7, 2, 40),
-            ("wrong-type", 3, 2, 99),
-            ("wrong-count", 6, 3, 99),
+            ("small", 6, 3, 10),
+            ("full", 7, 3, 40),
+            ("wrong-type", 3, 3, 99),
+            ("no-split", 6, 1, 99),
         ]),
     );
     fake.set_body("/tv/episode_group/full", GROUP_DETAILS);
     let client = fake.client(keyed());
 
     let seasons = client
-        .season_groups("1399", 2)
+        .season_groups("1399", 1)
         .await
         .expect("groups")
         .expect("a group fits");
@@ -1482,9 +1482,15 @@ async fn season_groups_picks_the_fullest_group_with_the_library_season_count() {
 #[tokio::test]
 async fn season_groups_none_when_no_group_fits() {
     let fake = Fake::new().await;
+    // "a" has too few groups; "b" has the wrong type; "c" counts its
+    // specials group, so it holds as many numbered seasons as the list.
     fake.set_body(
         "/tv/1399/episode_groups",
-        group_list(&[("a", 6, 3, 30), ("b", 1, 2, 30)]),
+        group_list(&[("a", 6, 2, 30), ("b", 1, 4, 30), ("c", 6, 3, 30)]),
+    );
+    fake.set_body(
+        "/tv/episode_group/c",
+        r#"{"groups":[{"order":0,"episodes":[]},{"order":1,"episodes":[]},{"order":2,"episodes":[]}]}"#,
     );
     let client = fake.client(keyed());
     assert!(client
@@ -1492,8 +1498,10 @@ async fn season_groups_none_when_no_group_fits() {
         .await
         .expect("groups")
         .is_none());
-    assert_eq!(fake.count("/tv/episode_group/a"), 0, "no group fetched");
-    // Nothing is asked for a library without a numbered season or a bad id.
+    assert_eq!(fake.count("/tv/episode_group/a"), 0, "too few groups");
+    assert_eq!(fake.count("/tv/episode_group/b"), 0, "wrong type");
+    assert_eq!(fake.count("/tv/episode_group/c"), 1);
+    // Nothing is asked for a list without a numbered season or a bad id.
     assert!(client
         .season_groups("1399", 0)
         .await

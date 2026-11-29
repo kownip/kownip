@@ -144,9 +144,64 @@ async fn a_post_with_missing_articles_fails() {
     let item = wait_done(&engine, &id).await;
     assert_eq!(item.status, ItemStatus::Failed);
     assert!(item.message.is_some());
+    assert!(!item.retryable, "missing articles are the post's fault");
     assert!(engine
         .add(b"not an nzb", "x", "kownip", false, Verify::Full)
         .is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unavailable_providers_are_retried_then_fail_as_retryable() {
+    let data = mkv(100_000);
+    let articles = post("u", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    // A port nothing listens on: every connection is refused.
+    let port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let engine = UsenetEngine::start(&server(port), folder.path().to_path_buf())
+        .await
+        .unwrap();
+    engine.set_retry_delays(vec![Duration::from_millis(400), Duration::from_millis(400)]);
+    let id = engine
+        .add(&xml, "Down", "kownip", false, Verify::Full)
+        .unwrap();
+
+    // While it waits, the item says so and the wait is the eta.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let waiting = loop {
+        let item = engine
+            .items("kownip")
+            .into_iter()
+            .find(|i| i.id == id)
+            .unwrap();
+        if item.step.as_deref() == Some(super::engine_usenet::WAITING_STEP) {
+            break item;
+        }
+        assert_ne!(item.status, ItemStatus::Failed, "{:?}", item.message);
+        assert!(tokio::time::Instant::now() < deadline, "no wait was shown");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert_eq!(waiting.status, ItemStatus::Checking);
+    assert!(waiting.eta.is_some_and(|e| e <= Duration::from_millis(400)));
+    // The wait is saved with the job, so a restart keeps it.
+    let saved =
+        std::fs::read_to_string(folder.path().join(".jobs").join(format!("{id}.json"))).unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert!(saved["retry_at"].is_i64(), "{saved}");
+    assert!(saved["retry_attempt"].as_u64().unwrap() >= 1);
+
+    // Three tries in all, then it fails as retryable.
+    let item = wait_done(&engine, &id).await;
+    assert_eq!(item.status, ItemStatus::Failed);
+    assert!(item.retryable, "{:?}", item.message);
+    assert!(
+        item.message.as_deref().unwrap().contains("after 3 tries"),
+        "{:?}",
+        item.message
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -426,4 +481,54 @@ async fn the_import_keeps_the_par2_set_and_posted_date() {
         .await
         .unwrap();
     assert_eq!(again.release(&id), Some(got));
+}
+
+/// While the engine checks a post, its item is `checking` with the step,
+/// the step's percent and the post's size; once done, it says when.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_checked_job_reports_its_step() {
+    let data = mkv(100_000);
+    let articles = post("c", "movie.mkv", &data, ARTICLE);
+    let xml = nzb("movie.mkv", &articles, data.len());
+    let first = articles[0].message_id.clone();
+    let nntp = LoopbackServer::start(articles).await.unwrap();
+    // The check reads the first article for the file's headers: hold it.
+    let (arrived, release) = nntp.hold_article(&first);
+    let folder = tempfile::tempdir().unwrap();
+    let engine = UsenetEngine::start(&server(nntp.addr().port()), folder.path().to_path_buf())
+        .await
+        .unwrap();
+    let id = engine
+        .add(
+            &xml,
+            "The.Movie.2021.Checked",
+            "kownip",
+            false,
+            Verify::Full,
+        )
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(20), arrived)
+        .await
+        .expect("the check asks for the first article")
+        .unwrap();
+    let item = engine
+        .items("kownip")
+        .into_iter()
+        .find(|i| i.id == id)
+        .unwrap();
+    assert_eq!(item.status, ItemStatus::Checking);
+    assert!(
+        item.step.as_deref().is_some_and(|s| !s.is_empty()),
+        "{item:?}"
+    );
+    assert!(item.step_percent.is_some_and(|p| p <= 100), "{item:?}");
+    assert!(item.total_bytes.is_some_and(|b| b > 100_000), "{item:?}");
+    assert!(item.finished_at.is_none());
+    release.send(()).unwrap();
+
+    let item = wait_done(&engine, &id).await;
+    assert_eq!(item.status, ItemStatus::Completed, "{:?}", item.message);
+    assert_eq!(item.step, None);
+    assert_eq!(item.step_percent, None);
+    assert!(item.finished_at.is_some());
 }

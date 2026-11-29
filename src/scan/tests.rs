@@ -2243,6 +2243,70 @@ async fn scan_show_multi_episode_and_skipped_files() {
     f.stop().await;
 }
 
+/// A file named in the episode order the series does not use links to the
+/// row whose other-order place it names, in both directions, and makes no
+/// stray season.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_show_links_a_file_named_in_the_other_order() {
+    let f = Fixture::shows().await;
+    // Two shows: "Aired" in seasons order (2 + 1), "Flat" in absolute order
+    // (one season of 3). Both air 2 + 1 elsewhere.
+    let aired = catalog::tests::series(&f.store, &f.lib, "Aired", 2020).await;
+    let flat = catalog::tests::series(&f.store, &f.lib, "Flat", 2020).await;
+    let set_alt = |id: String, s: i64, n: i64| {
+        let db = f.db.db().clone();
+        async move {
+            db.query("UPDATE episodes SET alt_season = ?, alt_number = ? WHERE id = ?")
+                .bind(s)
+                .bind(n)
+                .bind(id)
+                .execute(&db)
+                .await
+                .expect("alt");
+        }
+    };
+    let a1 = catalog::tests::season(&f.store, &aired, 1).await;
+    let a2 = catalog::tests::season(&f.store, &aired, 2).await;
+    for n in 1..=2 {
+        let e = catalog::tests::episode(&f.store, &a1, n, "").await;
+        set_alt(e.id, 1, n).await;
+    }
+    let aired_third = catalog::tests::episode(&f.store, &a2, 1, "").await;
+    set_alt(aired_third.id.clone(), 1, 3).await;
+    let f1 = catalog::tests::season(&f.store, &flat, 1).await;
+    let mut flat_third = String::new();
+    for n in 1..=3 {
+        let e = catalog::tests::episode(&f.store, &f1, n, "").await;
+        let (s, m) = if n <= 2 { (1, n) } else { (2, 1) };
+        set_alt(e.id.clone(), s, m).await;
+        flat_third = e.id;
+    }
+    const AIRED: &str = "Aired (2020)/Season 1/Aired - S01E03.mkv";
+    const FLAT: &str = "Flat (2020)/Season 2/Flat - S02E01.mkv";
+    f.write(AIRED, "aa");
+    f.write(FLAT, "bb");
+    f.scan().await;
+    assert_eq!(f.file(AIRED).await.owner_id, aired_third.id);
+    assert_eq!(f.file(FLAT).await.owner_id, flat_third);
+    let numbers =
+        |seasons: Vec<catalog::Season>| seasons.iter().map(|s| s.number).collect::<Vec<_>>();
+    assert_eq!(
+        numbers(f.store.list_seasons(&aired.id).await.unwrap()),
+        vec![1, 2]
+    );
+    assert_eq!(
+        numbers(f.store.list_seasons(&flat.id).await.unwrap()),
+        vec![1],
+        "no stray season 2"
+    );
+    assert_eq!(
+        f.store.list_episodes(&a1.id).await.unwrap().len(),
+        2,
+        "no stray S01E03"
+    );
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn scan_show_purges_after_grace_period() {
     let f = Fixture::with_grace(catalog::KIND_SHOWS, "Shows", Some(Duration(24 * HOUR.0))).await;
@@ -3160,6 +3224,8 @@ impl tokio::io::AsyncSeek for SlowStream {
         std::task::Poll::Ready(Ok(self.pos))
     }
 }
+
+impl crate::storage::stream::Stream for SlowStream {}
 
 struct SlowOpener {
     read: Arc<AtomicUsize>,

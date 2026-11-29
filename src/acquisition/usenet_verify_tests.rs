@@ -146,6 +146,7 @@ async fn grab_and_poll(prefix: &str, verify: Option<Verify>) -> Run {
             message: None,
             created_at: now,
             updated_at: now,
+            request_id: None,
         })
         .await
         .unwrap();

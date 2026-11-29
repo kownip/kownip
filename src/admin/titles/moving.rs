@@ -892,7 +892,16 @@ impl Handler {
             )
             .into());
         };
-        let (job, promoted) = start(sched, plan, created_by)
+        let kind = match plan.kind {
+            MoveKind::Series => Kind::Series,
+            MoveKind::Movie => Kind::Movie,
+        };
+        let subject = self
+            .store
+            .subject(kind, &plan.id)
+            .await
+            .map_err(Failure::internal)?;
+        let (job, promoted) = start(sched, plan, &subject, created_by)
             .await
             .map_err(Failure::internal)?;
         let job = crate::admin::jobsapi::Handler::new(Arc::clone(sched))
@@ -924,10 +933,12 @@ impl Handler {
 #[error("title move check: {0}")]
 struct MoveCheck(String);
 
-/// Starts the move job for `plan`.
+/// Starts the move job for `plan`; `subject` is the title in words
+/// ([`super::store::Store::subject`]).
 pub async fn start(
     sched: &Arc<Scheduler>,
     plan: &MovePlan,
+    subject: &str,
     created_by: &str,
 ) -> tasks::Result<(Job, bool)> {
     let key = format!("{}:{}", plan.kind.key(), plan.id);
@@ -937,6 +948,7 @@ pub async fn start(
             &JobSpec {
                 kind: JOB_KIND.to_string(),
                 key: key.clone(),
+                subject: Some(subject.to_string()),
                 priority: Priority::Requested,
                 created_by: created_by.to_string(),
                 params: Some(payload.clone()),

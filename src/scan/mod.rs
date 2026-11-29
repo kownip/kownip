@@ -9,7 +9,7 @@
 
 pub mod parse;
 mod probe;
-mod shows;
+pub(crate) mod shows;
 mod tasks;
 mod timer;
 mod walk;

@@ -261,6 +261,10 @@ fn item(t: &Value) -> Option<DownloadItem> {
         output_path,
         message,
         seeding,
+        step: None,
+        step_percent: None,
+        finished_at: None,
+        retryable: false,
     })
 }
 

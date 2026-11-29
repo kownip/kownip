@@ -31,7 +31,7 @@ struct Events(Mutex<Vec<(String, String)>>);
 #[async_trait::async_trait]
 impl crate::acquisition::poll::GrabEvents for Events {
     async fn imported(&self, _grab_id: &str) {}
-    async fn failed(&self, grab_id: &str, reason: &str, _research: bool) {
+    async fn failed(&self, grab_id: &str, reason: &str, _research: bool, _transient: bool) {
         self.0
             .lock()
             .unwrap()
@@ -272,6 +272,7 @@ impl Env {
             message: None,
             created_at: now,
             updated_at: now,
+            request_id: None,
         };
         GrabStore::new(self.db.db().clone())
             .insert(&grab)

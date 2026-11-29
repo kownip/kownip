@@ -610,7 +610,12 @@ impl App {
                     .with_routing(Arc::clone(&routing))
                     .with_guide_provider(
                         Arc::clone(&tvdb_client) as Arc<dyn metadata::GuideProvider>
-                    ),
+                    )
+                    // Open season requests follow the episode rows a
+                    // refresh moves (an episode order change).
+                    .with_regroup_hook(Arc::new(crate::acquisition::requests::RequestStore::new(
+                        database.clone(),
+                    ))),
             ),
             Err(e) => {
                 return Err(
@@ -669,6 +674,16 @@ impl App {
                 fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
             );
         }
+        // Request searches run as `request-search` jobs; the handler finds
+        // the request service in the slot once it is built (23b).
+        let request_jobs = match crate::acquisition::requests::register(&scheduler) {
+            Ok(slot) => slot,
+            Err(e) => {
+                return Err(
+                    fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+                );
+            }
+        };
         if let Err(e) = crate::acquisition::wanted::register(
             &scheduler,
             &Arc::new(crate::acquisition::wanted::Wanted::new(Arc::clone(
@@ -827,8 +842,10 @@ impl App {
                 )
                 .with_access(
                     Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>
-                ),
+                )
+                .with_jobs(Arc::clone(&scheduler), Arc::clone(&request_jobs)),
         );
+        let _ = request_jobs.set(Arc::downgrade(&requests));
         requests.set_approval(!cfg.acquisition_approval_off);
         // The built-in torrent engine starts on first use; on-demand files
         // read through it.
@@ -863,7 +880,7 @@ impl App {
             )
             .with_streams(Arc::new(crate::acquisition::streams::EngineStreams))
             .with_marks(database.clone());
-            Arc::new(
+            let poller = Arc::new(
                 poll::Poller::new(
                     grab::GrabStore::new(database.clone()),
                     clients,
@@ -874,8 +891,13 @@ impl App {
                     Arc::clone(&requests),
                     Arc::clone(&title_search),
                 )),
-            )
-            .start(poll_token.clone())
+            );
+            // New grabs and finished built-in Usenet jobs wake the poller,
+            // so their state and import follow at once.
+            let waker = poller.waker();
+            poll::install_waker(waker.clone());
+            crate::download::engine_usenet::on_settled(move || waker.wake());
+            poller.start(poll_token.clone())
         };
         let sweep_handle = Arc::clone(&requests).start_sweep(poll_token.clone());
         // The wanted engine's timers (missing, cutoff, RSS sync).

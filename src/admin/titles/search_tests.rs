@@ -960,6 +960,7 @@ async fn a_movie_search_job_runs_and_records_the_result() {
     .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     assert_eq!(body["kind"], "title-search");
+    assert_eq!(body["subject"], "The Movie (2021)");
     assert_eq!(body["promoted"], false);
     let job_id = body["id"].as_str().unwrap().to_string();
     let token = tokio_util::sync::CancellationToken::new();
@@ -979,6 +980,7 @@ async fn a_movie_search_job_runs_and_records_the_result() {
     token.cancel();
     let _ = run.await;
     assert_eq!(job.state, JobState::Completed, "{}", job.error);
+    assert_eq!(job.subject.as_deref(), Some("The Movie (2021)"));
     let result: Value = serde_json::from_str(job.result.as_ref().unwrap().get()).unwrap();
     assert_eq!(result["wanted"], 1);
     assert_eq!(result["grabbed"], 1);
@@ -993,6 +995,29 @@ async fn a_movie_search_job_runs_and_records_the_result() {
         .collect();
     assert_eq!(grabbed.len(), 1, "{rows:?}");
     assert_eq!(grabbed[0].data.get("manual"), None);
+}
+
+#[tokio::test]
+async fn a_series_search_job_is_named_by_the_series_alone() {
+    let mut env = env().await;
+    let shows = env.library(KIND_SHOWS).await;
+    env.acq.set_library_profile(&shows.id, "hd").await.unwrap();
+    let (series, _) = env.series(&shows, &[(1, 1)]).await;
+    let (status, body) = call(
+        &env.app,
+        Method::POST,
+        &format!("/api/v1/admin/series/{}/search", series.id),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["subject"], series.title.as_str());
+    let job = env
+        .tasks
+        .get_job(body["id"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(job.subject.as_deref(), Some(series.title.as_str()));
 }
 
 #[tokio::test]

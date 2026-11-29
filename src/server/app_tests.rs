@@ -499,6 +499,7 @@ async fn routes() {
         "POST /api/v1/admin/release-searches",
         "GET /api/v1/admin/grabs",
         "POST /api/v1/admin/grabs",
+        "GET /api/v1/admin/grabs/{id}",
         "DELETE /api/v1/admin/grabs/{id}",
         "POST /api/v1/admin/grabs/{id}/import",
         "POST /api/v1/admin/grabs/{id}/pause",
@@ -1775,6 +1776,27 @@ async fn request_options_and_advanced_fields_follow_the_role() {
     assert_eq!(status, 201, "{body}");
     assert_eq!(str_at(&body, &["library_id"]), kids);
     assert_eq!(body["options"]["search"], json!(true));
+    let first = str_at(&body, &["id"]).to_string();
+    // Waiting for approval: nothing is added and nothing searched.
+    assert_eq!(body["state"], json!("pending"));
+    assert_eq!(body["title_id"], Value::Null, "{body}");
+    assert_eq!(body["searching"], json!(false));
+
+    // One open request per film and library.
+    let (status, body, _) = env
+        .call_with(
+            Some(&bob),
+            Method::POST,
+            "/api/v1/requests",
+            Some(json!({ "metadata_id": meta })),
+        )
+        .await;
+    assert_eq!(
+        (status, error_code(&body)),
+        (409, "request_exists"),
+        "{body}"
+    );
+    assert_eq!(str_at(&body, &["error", "details", "request_id"]), first);
 
     // Every advanced field needs the permission.
     for (field, value) in [
@@ -1851,6 +1873,15 @@ async fn request_options_and_advanced_fields_follow_the_role() {
     let (status, body, _) = env
         .call_with(
             Some(&bob),
+            Method::DELETE,
+            &format!("/api/v1/requests/{first}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body, _) = env
+        .call_with(
+            Some(&bob),
             Method::POST,
             "/api/v1/requests",
             Some(json!({
@@ -1895,6 +1926,29 @@ async fn request_options_and_advanced_fields_follow_the_role() {
         (200, json!([])),
         "{body}"
     );
+}
+
+#[tokio::test]
+async fn an_administrators_request_adds_the_film_at_once() {
+    let env = new_env().await;
+    let films = env.create_library("Films", "movies").await;
+    let meta = film_title(&env, "79").await;
+    let (status, body, _) = env
+        .call(
+            Method::POST,
+            "/api/v1/requests",
+            Some(json!({ "metadata_id": meta, "library_id": films, "search": false })),
+        )
+        .await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(body["state"], json!("wanted"));
+    assert_eq!(body["searching"], json!(true));
+    let title_id = str_at(&body, &["title_id"]).to_string();
+    let (status, movie, _) = env
+        .call(Method::GET, &format!("/api/v1/movies/{title_id}"), None)
+        .await;
+    assert_eq!(status, 200, "{movie}");
+    assert_eq!(movie["title"], json!("Asked Film"), "{movie}");
 }
 
 /// One test per refused folder shape, then a taken one.

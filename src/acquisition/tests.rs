@@ -540,6 +540,28 @@ mod grabs {
     }
 
     #[tokio::test]
+    async fn two_grabs_of_one_release_at_once_make_one_grab() {
+        let g = setup(&[client("SAB", "sabnzbd", 0, 1, true)]).await;
+        let mut req = request(&g, Protocol::Usenet, Some("/get/nzb"));
+        req.guid = "guid-concurrent".into();
+        let (a, b) = tokio::join!(g.grabber.grab(&req), g.grabber.grab(&req));
+        let (made, refused) = if a.is_ok() { (a, b) } else { (b, a) };
+        let made = made.unwrap();
+        match refused.unwrap_err() {
+            GrabError::AlreadyGrabbed { grab_id } => assert_eq!(grab_id, made.id),
+            e => panic!("{e:?}"),
+        }
+        let adds = g
+            .fake
+            .seen()
+            .iter()
+            .filter(|s| s.path == "/api" && s.q("mode") == "addfile")
+            .count();
+        assert_eq!(adds, 1, "one item in the client");
+        assert_eq!(g.grabs.active().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
     async fn no_enabled_client_for_the_protocol_is_refused() {
         let g = setup(&[
             client("SAB", "sabnzbd", 0, 1, true),
@@ -780,9 +802,10 @@ mod imports {
             .unwrap();
         assert!(job.join("abc123.mkv").exists(), "a torrent keeps its file");
 
-        // Another file in the way is refused.
+        // Another file in the way, from a release that ranks the same: it is
+        // replaced (no profile here, so nothing ranks it better).
         write(&job.join("abc123.mkv"), 5000);
-        let err = i
+        let imported = i
             .importer
             .import(
                 Some(&movie_target()),
@@ -791,8 +814,125 @@ mod imports {
                 Protocol::Torrent,
             )
             .await
-            .unwrap_err();
-        assert!(matches!(err, ImportError::Exists(_)), "{err:?}");
+            .unwrap();
+        assert_eq!(imported.files.len(), 1);
+        assert_eq!(std::fs::metadata(&imported.files[0]).unwrap().len(), 5000);
+        assert_eq!(
+            files_under(i.movies.path()).len(),
+            1,
+            "no temporary file is left"
+        );
+    }
+
+    #[test]
+    fn a_grab_whose_files_were_all_kept_says_a_better_file_is_there() {
+        use crate::acquisition::import::Imported;
+        use crate::acquisition::poll::import_message;
+        let of = |files: usize, kept: usize| Imported {
+            files: vec![std::path::PathBuf::from("a"); files],
+            kept: vec![std::path::PathBuf::from("b"); kept],
+            library_id: "lm".into(),
+        };
+        assert_eq!(import_message(&of(0, 1)), "a better file is already there");
+        assert_eq!(import_message(&of(2, 0)), "imported 2 file(s)");
+        assert_eq!(
+            import_message(&of(2, 1)),
+            "imported 2 file(s); 1 left out: a better file is already there"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_in_the_way_is_replaced_only_by_an_equal_or_better_release() {
+        let i = setup().await;
+        QualityStore::new(i.db.db().clone())
+            .create_profile("p1", &profile(), Timestamp::now())
+            .await
+            .unwrap();
+        i.db.db()
+            .query(
+                "INSERT INTO libraries (id, name, kind, root_path, created_at) \
+                 VALUES ('lm', 'Films', 'movies', ?, 1)",
+            )
+            .bind(i.movies.path().to_str().unwrap())
+            .execute(i.db.db())
+            .await
+            .unwrap();
+        // A name without the quality, so every release lands on one path.
+        let naming = NamingStore::new(i.db.db().clone());
+        let mut config = naming.get().await.unwrap();
+        config.movie_file = "{Movie Title} ({Release Year})".into();
+        naming.put(&config, Timestamp::now()).await.unwrap();
+        let importer = i.importer.clone().with_marks(i.db.db().clone());
+        let import =
+            |dir: &str, release: &'static str, bytes: usize, grab: Option<&'static str>| {
+                let job = i.downloads.path().join(dir);
+                write(&job.join("abc123.mkv"), bytes);
+                let importer = importer.clone();
+                async move {
+                    importer
+                        .import_grab(
+                            Some(&movie_target()),
+                            job.to_str().unwrap(),
+                            release,
+                            Protocol::Torrent,
+                            grab,
+                        )
+                        .await
+                        .unwrap()
+                }
+            };
+        let path = i
+            .movies
+            .path()
+            .join("The Movie (2021)/The Movie (2021).mkv");
+        let size = || std::fs::metadata(&path).unwrap().len();
+
+        let first = import("a", MOVIE_RELEASE, 4000, None).await;
+        assert_eq!(first.files, std::slice::from_ref(&path));
+
+        // A worse release (720p under a profile that ranks 1080p higher)
+        // leaves the better file alone.
+        let worse = import("b", "The.Movie.2021.720p.WEB-DL.H.264-GRP", 3000, None).await;
+        assert!(worse.files.is_empty());
+        assert_eq!(worse.kept, std::slice::from_ref(&path));
+        assert_eq!(size(), 4000);
+
+        // A proper of the same quality ranks better: it replaces the file
+        // through a temporary name.
+        let better = import(
+            "c",
+            "The.Movie.2021.1080p.WEB-DL.PROPER.H.264-GRP",
+            5000,
+            None,
+        )
+        .await;
+        assert_eq!(better.files, std::slice::from_ref(&path));
+        assert!(better.kept.is_empty());
+        assert_eq!(size(), 5000);
+        assert_eq!(
+            files_under(i.movies.path()).len(),
+            1,
+            "no temporary file is left"
+        );
+
+        // An administrator's pick always replaces, even a worse release.
+        i.db.db()
+            .query(
+                "INSERT INTO title_history (id, title_kind, title_id, event, grab_id, data, created_at) \
+                 VALUES ('h1', 'movie', 'm1', 'grabbed', 'g_manual', '{\"manual\":true}', 1)",
+            )
+            .execute(i.db.db())
+            .await
+            .unwrap();
+        let picked = import(
+            "d",
+            "The.Movie.2021.720p.WEB-DL.H.264-GRP",
+            3000,
+            Some("g_manual"),
+        )
+        .await;
+        assert_eq!(picked.files, std::slice::from_ref(&path));
+        assert_eq!(size(), 3000);
     }
 
     #[tokio::test]
@@ -812,8 +952,10 @@ mod imports {
             season: 1,
             episodes: vec![TargetEpisode {
                 number: 2,
+                season: None,
                 title: "Second".into(),
                 absolute: None,
+                alt: None,
             }],
             folder: None,
             tags: Vec::new(),
@@ -874,8 +1016,114 @@ mod imports {
     fn tep(number: u32, title: &str, absolute: Option<u32>) -> TargetEpisode {
         TargetEpisode {
             number,
+            season: None,
             title: title.into(),
             absolute,
+            alt: None,
+        }
+    }
+
+    /// Libraries whose show has specials (season 0).
+    struct WithSpecials(HashMap<String, LibraryRoot>, Vec<(u32, String)>);
+
+    #[async_trait]
+    impl Libraries for WithSpecials {
+        async fn library_root(&self, id: &str) -> Result<Option<LibraryRoot>, String> {
+            Ok(self.0.get(id).cloned())
+        }
+        async fn specials(
+            &self,
+            _library_id: &str,
+            _tmdb: Option<u32>,
+            _tvdb: Option<u32>,
+            _imdb: Option<&str>,
+        ) -> Result<Vec<(u32, String)>, String> {
+            Ok(self.1.clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pack_leaves_out_extras_and_maps_half_episodes_to_specials() {
+        let i = setup().await;
+        let importer = Importer::new(
+            Arc::new(WithSpecials(
+                HashMap::from([(
+                    "ls".to_string(),
+                    LibraryRoot {
+                        root_path: i.shows.path().to_str().unwrap().into(),
+                        kind: "shows".into(),
+                    },
+                )]),
+                vec![(1, "Recap Special".into()), (2, "Beach Episode".into())],
+            )),
+            NamingStore::new(i.db.db().clone()),
+            QualityStore::new(i.db.db().clone()),
+            None,
+        );
+        let job = i.downloads.path().join("[Grp] Show S01 [1080p]");
+        for name in [
+            "[Grp] Show - 01 [1080p].mkv",
+            "[Grp] Show - 02 [1080p].mkv",
+            "[Grp] Show - S01E03 - The Trailer [1080p].mkv",
+            "[Grp] Show - 02.5 - Recap Special [1080p].mkv",
+            "[Grp] Show - 03.5 - Something Else [1080p].mkv",
+            "[Grp] Show - NCOP1 [1080p].mkv",
+            "[Grp] Show - NCED [1080p].mkv",
+            "[Grp] Show - NC ED2 [1080p].mkv",
+            "[Grp] Show - Creditless Opening [1080p].mkv",
+            "[Grp] Show - OP2 [1080p].mkv",
+            "[Grp] Show - ED 1 [1080p].mkv",
+            "[Grp] Show - PV01 [1080p].mkv",
+            "[Grp] Show - CM2 [1080p].mkv",
+            "[Grp] Show - Menu [1080p].mkv",
+            "[Grp] Show - Trailer [1080p].mkv",
+            "[Grp] Show - 03 Preview [1080p].mkv",
+            "Extras/[Grp] Show - Interview [1080p].mkv",
+            "SPs/[Grp] Show - Making Of [1080p].mkv",
+        ] {
+            write(&job.join(name), 1000);
+        }
+        let target = Target::Episode {
+            library_id: "ls".into(),
+            title: "Show".into(),
+            year: Some(2020),
+            imdb_id: None,
+            tmdb_id: None,
+            tvdb_id: Some(1),
+            season: 1,
+            episodes: vec![
+                tep(1, "First", Some(1)),
+                tep(2, "Second", Some(2)),
+                tep(3, "Third", Some(3)),
+            ],
+            folder: None,
+            tags: Vec::new(),
+            client_id: None,
+        };
+        let imported = importer
+            .import(
+                Some(&target),
+                job.to_str().unwrap(),
+                "[Grp] Show S01 [1080p]",
+                Protocol::Torrent,
+            )
+            .await
+            .unwrap();
+        let files = files_under(i.shows.path());
+        assert_eq!(imported.files.len(), 4, "{files:?}");
+        assert_eq!(files.len(), 4, "{files:?}");
+        for (folder, episode, title) in [
+            ("Season 1", "S01E01", "First"),
+            ("Season 1", "S01E02", "Second"),
+            ("Season 1", "S01E03", "Third"),
+            ("Specials", "S00E01", "Recap Special"),
+        ] {
+            assert!(
+                files
+                    .iter()
+                    .any(|f| f.starts_with(&format!("Show/{folder}/Show - {episode} - {title}"))),
+                "{episode}: {files:?}"
+            );
         }
     }
 
@@ -919,6 +1167,71 @@ mod imports {
         let files = files_under(i.shows.path());
         assert_eq!(files.len(), 1, "{files:?}");
         assert!(files[0].contains("S01E03"), "{files:?}");
+    }
+
+    fn alt_tep(number: u32, alt: [u32; 2]) -> TargetEpisode {
+        TargetEpisode {
+            alt: Some(alt),
+            ..tep(number, "", None)
+        }
+    }
+
+    async fn import_one(i: &I, release: &str, target: &Target) -> Vec<String> {
+        let job = i.downloads.path().join(release);
+        write(&job.join(format!("{release}.mkv")), 1000);
+        i.importer
+            .import(
+                Some(target),
+                job.to_str().unwrap(),
+                release,
+                Protocol::Torrent,
+            )
+            .await
+            .unwrap();
+        files_under(i.shows.path())
+    }
+
+    #[tokio::test]
+    async fn a_file_named_in_aired_seasons_imports_into_absolute_order() {
+        // Absolute order: the release's S02E01 is the series' S01E25.
+        let i = setup().await;
+        let target = anime_target(1, vec![alt_tep(25, [2, 1])]);
+        let files = import_one(&i, "Jujutsu.Kaisen.S02E01.1080p.WEB.H264-GRP", &target).await;
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(files[0].contains("S01E25"), "{files:?}");
+    }
+
+    #[tokio::test]
+    async fn a_file_named_in_absolute_order_imports_into_aired_seasons() {
+        // Seasons order: a release's S01E25 is the series' S02E01.
+        let i = setup().await;
+        let target = anime_target(2, vec![alt_tep(1, [1, 25])]);
+        let files = import_one(&i, "Jujutsu.Kaisen.S01E25.1080p.WEB.H264-GRP", &target).await;
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(files[0].contains("S02E01"), "{files:?}");
+    }
+
+    #[tokio::test]
+    async fn a_file_of_another_season_without_an_alt_place_is_not_imported() {
+        let i = setup().await;
+        let target = anime_target(2, vec![alt_tep(1, [1, 25])]);
+        let release = "Jujutsu.Kaisen.S01E24.1080p.WEB.H264-GRP";
+        let job = i.downloads.path().join(release);
+        write(&job.join(format!("{release}.mkv")), 1000);
+        let result = i
+            .importer
+            .import(
+                Some(&target),
+                job.to_str().unwrap(),
+                release,
+                Protocol::Torrent,
+            )
+            .await;
+        assert!(
+            matches!(result, Err(ImportError::NoEpisodeMatch(_))),
+            "{result:?}"
+        );
+        assert!(files_under(i.shows.path()).is_empty());
     }
 
     #[tokio::test]
@@ -1192,6 +1505,7 @@ mod imports {
             message: None,
             created_at: now,
             updated_at: now,
+            request_id: None,
         }
     }
 
@@ -1481,6 +1795,165 @@ mod imports {
         SearchSetup(super::setup().await)
     }
 
+    /// A wake runs a pass soon, without waiting for the timer.
+    #[tokio::test]
+    async fn a_wake_runs_a_pass_promptly() {
+        let i = setup().await;
+        let grabs = GrabStore::new(i.db.db().clone());
+        let poller = Arc::new(Poller::new(
+            grabs.clone(),
+            IndexerStore::new(i.db.db().clone()),
+            Blocklist::new(i.db.db().clone()),
+            i.importer.clone(),
+        ));
+        let waker = poller.waker();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let task = Arc::clone(&poller).start(cancel.clone());
+        // Let the first (immediate) pass run on an empty store.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        // A grab with no client: the next pass loses it.
+        grabs
+            .insert(&grab("g1", None, "n1", "Orphan"))
+            .await
+            .unwrap();
+        waker.wake();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let g = grabs.get("g1").await.unwrap().unwrap();
+            if g.state == state::LOST {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no pass after the wake"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        cancel.cancel();
+        task.await.unwrap();
+    }
+
+    /// A grab left `importing` (the app stopped mid-import) goes back to
+    /// `completed` when the poller starts.
+    #[tokio::test]
+    async fn the_poller_start_resets_unfinished_imports() {
+        let i = setup().await;
+        let grabs = GrabStore::new(i.db.db().clone());
+        let mut g = grab("g1", None, "n1", MOVIE_RELEASE);
+        g.state = state::IMPORTING.into();
+        grabs.insert(&g).await.unwrap();
+        let mut done = grab("g2", None, "n2", MOVIE_RELEASE);
+        done.state = state::IMPORTED.into();
+        grabs.insert(&done).await.unwrap();
+        assert_eq!(grabs.reset_importing(Timestamp::now()).await.unwrap(), 1);
+        assert_eq!(
+            grabs.get("g1").await.unwrap().unwrap().state,
+            state::COMPLETED
+        );
+        assert_eq!(
+            grabs.get("g2").await.unwrap().unwrap().state,
+            state::IMPORTED
+        );
+        assert_eq!(grabs.reset_importing(Timestamp::now()).await.unwrap(), 0);
+    }
+
+    /// Reads a grab's state when the import asks for a scan, that is while
+    /// the import runs.
+    struct StateSpy {
+        grabs: GrabStore,
+        seen: Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl ScanTrigger for StateSpy {
+        async fn scan(&self, _library_id: &str) {
+            let g = self.grabs.get("g1").await.unwrap().unwrap();
+            self.seen.lock().unwrap().push(g.state);
+        }
+    }
+
+    /// The poller sets a completed grab `importing` while it imports it,
+    /// then `imported`.
+    #[tokio::test]
+    async fn a_completed_grab_is_importing_during_its_import() {
+        let fake = FakeHttp::start(|seen: &Seen| match (seen.q("mode"), seen.q("name")) {
+            (_, "delete") => ok(r#"{"status": true}"#),
+            ("history", _) => ok(r#"{"history": {"slots": [
+                {"nzo_id": "n_done", "name": "Done", "category": "kownip", "status": "Completed",
+                 "bytes": 4000, "storage": "/downloads/complete/The.Movie.2021.1080p.WEB-DL.H.264-GRP"}]}}"#),
+            _ => ok(r#"{"queue": {"paused": false, "slots": []}}"#),
+        })
+        .await;
+        let i = setup().await;
+        write(
+            &i.downloads
+                .path()
+                .join("complete")
+                .join(MOVIE_RELEASE)
+                .join("movie.mkv"),
+            4000,
+        );
+        let clients = IndexerStore::new(i.db.db().clone());
+        clients
+            .create_client(
+                "c0",
+                &sab_client(fake.port),
+                &Secret::new("k"),
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        clients
+            .create_mapping(
+                "m0",
+                &MappingSettings {
+                    host: "127.0.0.1".into(),
+                    remote_path: "/downloads".into(),
+                    local_path: i.downloads.path().to_str().unwrap().into(),
+                },
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        let grabs = GrabStore::new(i.db.db().clone());
+        grabs
+            .insert(&grab("g1", Some("c0"), "n_done", MOVIE_RELEASE))
+            .await
+            .unwrap();
+        let spy = Arc::new(StateSpy {
+            grabs: grabs.clone(),
+            seen: Mutex::new(Vec::new()),
+        });
+        let importer = Importer::new(
+            Arc::new(FakeLibraries(HashMap::from([(
+                "lm".to_string(),
+                LibraryRoot {
+                    root_path: i.movies.path().to_str().unwrap().into(),
+                    kind: "movies".into(),
+                },
+            )]))),
+            NamingStore::new(i.db.db().clone()),
+            QualityStore::new(i.db.db().clone()),
+            Some(Arc::clone(&spy) as Arc<dyn ScanTrigger>),
+        );
+        let poller = Poller::new(
+            grabs.clone(),
+            clients,
+            Blocklist::new(i.db.db().clone()),
+            importer,
+        );
+        let report = poller.poll_once().await;
+        assert_eq!(report.imported, 1, "{report:?}");
+        assert_eq!(
+            *spy.seen.lock().unwrap(),
+            vec![state::IMPORTING.to_string()]
+        );
+        assert_eq!(
+            grabs.get("g1").await.unwrap().unwrap().state,
+            state::IMPORTED
+        );
+    }
+
     /// An import leaves a mark for each file it writes; when the scan saves
     /// the file, its quality fields come from the release name and the
     /// `imported` history row is written.
@@ -1589,6 +2062,52 @@ mod imports {
         assert_eq!(history[0].source_title.as_deref(), Some(release));
         assert_eq!(history[0].grab_id.as_deref(), Some("g1"));
         assert_eq!(history[0].quality.as_deref(), Some("webdl-1080p"));
+
+        // Another release over the same path: the import replaces the file,
+        // the scan keeps the row, and the history says `upgraded` without
+        // deleting the file just written.
+        let other = "The.Movie.2021.1080p.WEB-DL.H.264-OTHER";
+        let job = i.downloads.path().join(other);
+        write(&job.join("abc123.mkv"), 5000);
+        let imported = importer
+            .import_grab(
+                Some(&target),
+                job.to_str().unwrap(),
+                other,
+                Protocol::Usenet,
+                Some("g2"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(imported.files.len(), 1);
+        assert_eq!(files_under(i.movies.path()), files);
+        file.size = 5000;
+        file.version = "v2".into();
+        catalog.save_video_file(&mut file, &mut []).await.unwrap();
+        let history = crate::catalog::history::page(
+            i.db.db(),
+            crate::catalog::TITLE_MOVIE,
+            &movie.id,
+            None,
+            None,
+            10,
+        )
+        .await
+        .unwrap();
+        let upgraded = history
+            .iter()
+            .find(|h| h.event == "upgraded")
+            .unwrap_or_else(|| panic!("{history:?}"));
+        assert_eq!(upgraded.grab_id.as_deref(), Some("g2"));
+        assert_eq!(upgraded.data["old_deleted"], false);
+        assert_eq!(upgraded.data["old_file_id"], file.id.as_str());
+        assert_eq!(
+            std::fs::metadata(i.movies.path().join(&files[0]))
+                .unwrap()
+                .len(),
+            5000,
+            "the new file stays"
+        );
     }
 }
 
@@ -1610,16 +2129,82 @@ mod request_flow {
     use crate::admin::acquisition::model::ClientSettings;
     use async_trait::async_trait;
 
+    /// A library row of `FakeTitles`: (metadata id, library id) and series type.
+    type LibraryRow = ((String, String), Option<String>);
+
     #[derive(Default)]
     struct FakeTitles {
         wanted: Mutex<HashMap<String, bool>>,
         /// The search hits whose details were fetched; the bool is whether
         /// the provider gave the ids.
         fetched: Mutex<HashMap<String, bool>>,
+        /// The library: (metadata id, library id) to the series type
+        /// (`None` for a film), in the order added.
+        library: Mutex<Vec<LibraryRow>>,
+    }
+
+    impl FakeTitles {
+        fn in_library(&self, metadata_id: &str, library_id: &str) -> Option<Option<String>> {
+            self.library
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|((m, l), _)| m == metadata_id && l == library_id)
+                .map(|(_, t)| t.clone())
+        }
     }
 
     #[async_trait]
     impl Titles for FakeTitles {
+        async fn library_title(
+            &self,
+            metadata_id: &str,
+            library_id: &str,
+        ) -> Result<Option<crate::acquisition::requests::LibraryTitle>, String> {
+            Ok(self.in_library(metadata_id, library_id).map(|series_type| {
+                crate::acquisition::requests::LibraryTitle {
+                    id: format!("row_{metadata_id}_{library_id}"),
+                    series_type,
+                }
+            }))
+        }
+
+        async fn add_to_library(
+            &self,
+            metadata_id: &str,
+            library_id: &str,
+        ) -> Result<Option<(crate::acquisition::requests::LibraryTitle, bool)>, String> {
+            if let Some(t) = self.library_title(metadata_id, library_id).await? {
+                return Ok(Some((t, false)));
+            }
+            let Some(facts) = self.title(metadata_id).await? else {
+                return Ok(None);
+            };
+            let series_type = (facts.kind == "series").then(|| "standard".to_string());
+            self.library
+                .lock()
+                .unwrap()
+                .push(((metadata_id.into(), library_id.into()), series_type));
+            Ok(self
+                .library_title(metadata_id, library_id)
+                .await?
+                .map(|t| (t, true)))
+        }
+
+        async fn set_series_type(
+            &self,
+            metadata_id: &str,
+            library_id: &str,
+            series_type: &str,
+        ) -> Result<(), String> {
+            for ((m, l), t) in self.library.lock().unwrap().iter_mut() {
+                if m == metadata_id && l == library_id {
+                    *t = Some(series_type.to_string());
+                }
+            }
+            Ok(())
+        }
+
         async fn title(&self, id: &str) -> Result<Option<TitleFacts>, String> {
             let fetched = self.fetched.lock().unwrap().get(id).copied();
             let with_ids = fetched == Some(true);
@@ -1680,6 +2265,19 @@ mod request_flow {
                     detailed: true,
                     anime: true,
                 }),
+                // A show only the details make known: its seasons, and that
+                // it is anime.
+                "t_new_show" => Some(TitleFacts {
+                    kind: "series".into(),
+                    title: "The New Show".into(),
+                    year: Some(2024),
+                    tmdb_id: Some(1500),
+                    runtime_minutes: None,
+                    imdb_id: None,
+                    tvdb_id: with_ids.then_some(90001),
+                    detailed: fetched.is_some(),
+                    anime: fetched.is_some(),
+                }),
                 "t_episode" => Some(TitleFacts {
                     kind: "episode".into(),
                     title: "Pilot".into(),
@@ -1700,7 +2298,11 @@ mod request_flow {
             Ok(())
         }
 
-        async fn seasons(&self, id: &str) -> Result<Vec<SeasonFacts>, String> {
+        async fn seasons(
+            &self,
+            id: &str,
+            _library_id: Option<&str>,
+        ) -> Result<Vec<SeasonFacts>, String> {
             let season = |number: u32, episode_count: u32| SeasonFacts {
                 number,
                 name: if number == 0 {
@@ -1714,6 +2316,9 @@ mod request_flow {
             Ok(match id {
                 "t_show" => vec![season(0, 2), season(1, 7), season(2, 13)],
                 "t_anime" => vec![season(1, 12), season(2, 12)],
+                "t_new_show" if self.fetched.lock().unwrap().contains_key(id) => {
+                    vec![season(0, 1), season(1, 10), season(2, 10)]
+                }
                 _ => Vec::new(),
             })
         }
@@ -1734,6 +2339,8 @@ mod request_flow {
         titles: Arc<FakeTitles>,
         provider: Provider,
         asked: Mutex<Vec<String>>,
+        /// The library rows refreshed (a title just added).
+        refreshed: Mutex<Vec<String>>,
     }
 
     impl FakeDetails {
@@ -1754,6 +2361,11 @@ mod request_flow {
                 .lock()
                 .unwrap()
                 .insert(id.to_string(), self.provider == Provider::Ids);
+            Ok(())
+        }
+
+        async fn refresh_library_title(&self, _movie: bool, id: &str) -> Result<(), String> {
+            self.refreshed.lock().unwrap().push(id.to_string());
             Ok(())
         }
     }
@@ -1906,6 +2518,7 @@ mod request_flow {
                 titles: Arc::clone(&titles),
                 provider,
                 asked: Mutex::new(Vec::new()),
+                refreshed: Mutex::new(Vec::new()),
             })
         });
         let r = setup_with(
@@ -2083,7 +2696,7 @@ mod request_flow {
             )
             .await
             .unwrap();
-        r.requests.failed(&first, "CRC failed", true).await;
+        r.requests.failed(&first, "CRC failed", true, false).await;
         let got = r.requests.get_for(&ADMIN, &req.id).await.unwrap();
         assert_eq!(got.state, state::GRABBED);
         let second = got.grab_id.clone().unwrap();
@@ -2189,18 +2802,10 @@ mod request_flow {
             Err(RequestError::WrongState(_))
         ));
 
-        let second = r.requests.create(&alice, film()).await.unwrap();
-        let declined = r
-            .requests
-            .decline(&second.id, Some("we have it".into()))
-            .await
-            .unwrap();
-        assert_eq!(declined.state, state::DECLINED);
-        assert_eq!(declined.reason.as_deref(), Some("we have it"));
         assert_eq!(
-            r.titles.wanted.lock().unwrap().get("t_movie"),
-            Some(&true),
-            "the first request still wants it"
+            r.requests.create(&alice, film()).await.unwrap_err(),
+            RequestError::Exists(req.id.clone()),
+            "one open request per film and library"
         );
 
         let cancelled = r.requests.cancel(&alice, &req.id).await.unwrap();
@@ -2210,6 +2815,22 @@ mod request_flow {
             r.requests.cancel(&alice, &req.id).await,
             Err(RequestError::WrongState(_))
         ));
+
+        let second = r.requests.create(&alice, film()).await.unwrap();
+        assert_eq!(
+            second.state,
+            state::PENDING,
+            "a closed request lets a new one in"
+        );
+        assert_eq!(r.titles.wanted.lock().unwrap().get("t_movie"), Some(&true));
+        let declined = r
+            .requests
+            .decline(&second.id, Some("we have it".into()))
+            .await
+            .unwrap();
+        assert_eq!(declined.state, state::DECLINED);
+        assert_eq!(declined.reason.as_deref(), Some("we have it"));
+        assert_eq!(r.titles.wanted.lock().unwrap().get("t_movie"), Some(&false));
     }
 
     #[tokio::test]
@@ -2228,6 +2849,60 @@ mod request_flow {
         let again = r.requests.search_now(&req.id).await.unwrap();
         assert_eq!(again.state, state::WANTED);
         assert_eq!(r.requests.sweep_once().await, 0, "searched just now");
+    }
+
+    /// The requests being searched each time the indexer was asked.
+    static SEEN_SEARCHING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    fn spying(seen: &Seen) -> crate::mock::http::Reply {
+        if matches!(seen.q("t"), "movie" | "search" | "tvsearch") {
+            SEEN_SEARCHING
+                .lock()
+                .unwrap()
+                .extend(crate::acquisition::requests::searching_ids());
+        }
+        responder(seen)
+    }
+
+    /// A request shows as searched while its search runs, and not after,
+    /// also when the search found nothing to grab.
+    #[tokio::test]
+    async fn a_request_is_searching_only_while_searched() {
+        use crate::acquisition::requests::is_searching;
+        let r = setup_with(
+            serde_json::json!({
+                "name": "UHD",
+                "items": [{"qualities": ["webdl-2160p"], "allowed": true}],
+                "cutoff": 0,
+                "upgrade_allowed": false,
+                "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
+            }),
+            spying,
+            None,
+        )
+        .await;
+        let req = r.requests.create(&ADMIN, film()).await.unwrap();
+        assert_eq!(req.reason.as_deref(), Some("no release was accepted"));
+        assert!(
+            SEEN_SEARCHING.lock().unwrap().contains(&req.id),
+            "searching during create"
+        );
+        assert!(!is_searching(&req.id), "not after a failed search");
+
+        SEEN_SEARCHING.lock().unwrap().retain(|id| id != &req.id);
+        r.requests.search_now(&req.id).await.unwrap();
+        assert!(
+            SEEN_SEARCHING.lock().unwrap().contains(&req.id),
+            "searching during search_now"
+        );
+        assert!(!is_searching(&req.id));
+
+        // The guard counts: an overlapping search keeps the flag.
+        let outer = crate::acquisition::requests::Searching::mark([req.id.clone()]);
+        r.requests.search_now(&req.id).await.unwrap();
+        assert!(is_searching(&req.id), "still held by the outer search");
+        drop(outer);
+        assert!(!is_searching(&req.id));
     }
 
     fn search_hit() -> NewRequest {
@@ -2378,13 +3053,21 @@ mod request_flow {
             episodes: vec![],
             ..Default::default()
         };
-        // A show with no season and no known seasons cannot pick them.
+        // A show with no season and no known seasons is kept as one record
+        // with no season that says why; the sweep tries the split again.
         let mut unknown_seasons = show.clone();
         unknown_seasons.metadata_id = "t_hit_show".into();
-        assert!(matches!(
-            r.requests.create(&ADMIN, unknown_seasons).await,
-            Err(RequestError::Invalid("seasons", _))
-        ));
+        let unsplit = r.requests.create(&ADMIN, unknown_seasons).await.unwrap();
+        assert_eq!(unsplit.season, None);
+        assert_eq!(unsplit.state, state::WANTED);
+        assert_eq!(
+            unsplit.reason.as_deref(),
+            Some("no seasons are known for this show yet; the periodic search tries again")
+        );
+        assert!(
+            r.searches().is_empty(),
+            "nothing to search before the split"
+        );
         let mut episode = show.clone();
         episode.metadata_id = "t_episode".into();
         episode.season = Some(1);
@@ -2829,6 +3512,7 @@ mod request_flow {
         assert!(r.searches().is_empty(), "no search on the next sweep");
 
         // A user's request with search off is not searched at approval.
+        r.requests.cancel(&ADMIN, &req.id).await.unwrap();
         r.requests.set_approval(true);
         let pending = r
             .requests
@@ -2974,6 +3658,7 @@ mod request_flow {
                 .await
                 .unwrap();
             assert_eq!(req.options.folder.as_deref(), Some(free));
+            r.requests.cancel(&ADMIN, &req.id).await.unwrap();
         }
     }
 
@@ -3001,6 +3686,318 @@ mod request_flow {
             .unwrap()
             .unwrap();
         assert_eq!(grab.target.as_ref().unwrap()["folder"], "My Film");
+    }
+    // --- One open request per season; the POST saves and adds ------------
+
+    /// A setup whose provider does `provider` when asked for details.
+    async fn setup_details(provider: Provider) -> (R, Arc<FakeDetails>) {
+        let titles = Arc::new(FakeTitles::default());
+        let details = Arc::new(FakeDetails {
+            titles: Arc::clone(&titles),
+            provider,
+            asked: Mutex::new(Vec::new()),
+            refreshed: Mutex::new(Vec::new()),
+        });
+        let r = setup_with(
+            profile_json(),
+            responder,
+            Some((titles, Arc::clone(&details) as Arc<dyn TitleDetails>)),
+        )
+        .await;
+        (r, details)
+    }
+
+    /// The open requests of `metadata_id`, by season.
+    async fn open_of(r: &R, metadata_id: &str) -> Vec<crate::acquisition::requests::RequestRecord> {
+        let mut open = RequestStore::new(r._db.db().clone())
+            .open_for_title(metadata_id)
+            .await
+            .unwrap();
+        open.sort_by_key(|r| r.season);
+        open
+    }
+
+    fn season_of(metadata_id: &str, season: u32, episodes: &[u32]) -> NewRequest {
+        NewRequest {
+            metadata_id: metadata_id.into(),
+            season: Some(season),
+            episodes: episodes.to_vec(),
+            options: TitleOptions {
+                search: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_migration_cancels_newer_duplicates_and_the_index_stops_them() {
+        let r = setup(profile_json()).await;
+        let db = r._db.db().clone();
+        let store = RequestStore::new(db.clone());
+        let base = r
+            .requests
+            .create(&ADMIN, season_of("t_show", 1, &[]))
+            .await
+            .unwrap();
+        // A second open record for the same season is refused.
+        let mut dup = base.clone();
+        dup.id = "dup".into();
+        assert!(store.insert(&dup).await.is_err(), "the index stops it");
+        let mut closed = dup.clone();
+        closed.state = state::CANCELLED.into();
+        store.insert(&closed).await.unwrap();
+
+        // Data from before the index: duplicates, cancelled newest first.
+        db.query("DROP INDEX requests_open_unique")
+            .execute(&db)
+            .await
+            .unwrap();
+        for (id, at, season) in [
+            ("d2", 2, Some(1)),
+            ("d3", 3, Some(1)),
+            ("n1", 1, None),
+            ("n2", 2, None),
+        ] {
+            let mut d = base.clone();
+            d.id = id.into();
+            d.season = season;
+            d.created_at = Timestamp(base.created_at.0 + at);
+            store.insert(&d).await.unwrap();
+        }
+        let sql: String = include_str!("../../migrations/0055_request_dedupe.sql")
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("--"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for statement in sql.split(';').filter(|s| !s.trim().is_empty()) {
+            db.query(statement).execute(&db).await.unwrap();
+        }
+        let open: Vec<(String, Option<u32>)> = open_of(&r, "t_show")
+            .await
+            .into_iter()
+            .map(|o| (o.id, o.season))
+            .collect();
+        assert_eq!(open, [("n1".to_string(), None), (base.id.clone(), Some(1))]);
+        for id in ["d2", "d3", "n2"] {
+            let got = store.get(id).await.unwrap().unwrap();
+            assert_eq!(
+                (got.state.as_str(), got.reason.as_deref()),
+                (state::CANCELLED, Some("duplicate")),
+                "{id}"
+            );
+        }
+        assert!(store.insert(&dup).await.is_err(), "the index is back");
+    }
+
+    #[tokio::test]
+    async fn a_second_request_for_a_season_widens_the_open_one() {
+        let r = setup(profile_json()).await;
+        let first = r
+            .requests
+            .create(&ADMIN, season_of("t_show", 1, &[3]))
+            .await
+            .unwrap();
+        assert_eq!(first.episodes, [3]);
+        let more = r
+            .requests
+            .create(&ADMIN, season_of("t_show", 1, &[1, 3]))
+            .await
+            .unwrap();
+        assert_eq!(more.id, first.id, "the open request is widened");
+        assert_eq!(more.episodes, [1, 3]);
+        let whole = r
+            .requests
+            .create(&ADMIN, season_of("t_show", 1, &[]))
+            .await
+            .unwrap();
+        assert_eq!(whole.id, first.id);
+        assert!(whole.episodes.is_empty(), "the whole season wins");
+        let covered = r
+            .requests
+            .create(&ADMIN, season_of("t_show", 1, &[2]))
+            .await
+            .unwrap();
+        assert_eq!(covered.id, first.id);
+        assert!(covered.episodes.is_empty());
+        // Another season is its own request.
+        let other = r
+            .requests
+            .create(&ADMIN, season_of("t_show", 2, &[]))
+            .await
+            .unwrap();
+        assert_ne!(other.id, first.id);
+        assert_eq!(open_of(&r, "t_show").await.len(), 2);
+        assert!(r.searches().is_empty());
+    }
+
+    #[tokio::test]
+    async fn concurrent_requests_for_one_season_make_one_record() {
+        let r = setup(profile_json()).await;
+        let admin = ADMIN;
+        let (a, b) = tokio::join!(
+            r.requests.create(&admin, season_of("t_show", 1, &[1])),
+            r.requests.create(&admin, season_of("t_show", 1, &[2])),
+        );
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert_eq!(a.id, b.id);
+        let open = open_of(&r, "t_show").await;
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].episodes, [1, 2]);
+
+        let (a, b) = tokio::join!(
+            r.requests.create(&admin, film()),
+            r.requests.create(&admin, film()),
+        );
+        let (made, refused) = if a.is_ok() { (a, b) } else { (b, a) };
+        assert_eq!(refused.unwrap_err(), RequestError::Exists(made.unwrap().id));
+    }
+
+    #[tokio::test]
+    async fn a_series_in_the_library_keeps_its_type() {
+        let (r, details) = setup_details(Provider::Ids).await;
+        r.titles
+            .library
+            .lock()
+            .unwrap()
+            .push((("t_show".into(), "ls".into()), Some("anime".into())));
+        let mut new = season_of("t_show", 1, &[]);
+        new.library_id = "ls".into();
+        let got = r.requests.create(&ADMIN, new).await.unwrap();
+        assert_eq!(got.options.series_type.as_deref(), Some("anime"));
+        assert_eq!(
+            r.titles.in_library("t_show", "ls"),
+            Some(Some("anime".into()))
+        );
+        assert!(
+            details.refreshed.lock().unwrap().is_empty(),
+            "not added: no refresh"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_post_adds_the_title_and_the_later_step_splits_and_searches() {
+        let (r, details) = setup_details(Provider::Ids).await;
+        let new = NewRequest {
+            metadata_id: "t_new_show".into(),
+            library_id: "ls".into(),
+            ..Default::default()
+        };
+        let (made, task) = r.requests.create_now(&ADMIN, new).await.unwrap();
+        // The answer: one record with no season, the title in the library,
+        // and no provider call or search yet.
+        assert!(details.asked().is_empty(), "no provider call in the POST");
+        assert!(r.searches().is_empty(), "no search in the POST");
+        assert_eq!(made.records.len(), 1);
+        let quick = &made.records[0];
+        assert_eq!((quick.season, quick.state.as_str()), (None, state::WANTED));
+        assert_eq!(made.title_id.as_deref(), Some("row_t_new_show_ls"));
+        assert!(made.title_added && made.searching);
+        assert_eq!(
+            r.titles.in_library("t_new_show", "ls"),
+            Some(Some("standard".into())),
+            "added at once, with the default type"
+        );
+
+        task.expect("a later step").await.unwrap();
+        assert_eq!(details.asked(), ["t_new_show"]);
+        assert_eq!(*details.refreshed.lock().unwrap(), ["row_t_new_show_ls"]);
+        assert_eq!(
+            r.titles.in_library("t_new_show", "ls"),
+            Some(Some("anime".into())),
+            "the later step sets the type from the details"
+        );
+        let open = open_of(&r, "t_new_show").await;
+        let seasons: Vec<Option<u32>> = open.iter().map(|o| o.season).collect();
+        assert_eq!(seasons, [Some(1), Some(2)], "every season but the specials");
+        assert_eq!(open[0].id, quick.id, "the record becomes the first season");
+        assert!(open
+            .iter()
+            .all(|o| o.options.series_type.as_deref() == Some("anime")));
+        let searched: Vec<String> = r
+            .searches()
+            .iter()
+            .map(|s| s.q("season").to_string())
+            .collect();
+        assert!(
+            searched.contains(&"1".to_string()) && searched.contains(&"2".to_string()),
+            "{searched:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_season_request_while_the_quick_one_is_open_is_covered() {
+        // The provider is down: the record with no season stays open.
+        let (r, _details) = setup_details(Provider::Down).await;
+        let new = |season: Option<u32>| NewRequest {
+            metadata_id: "t_new_show".into(),
+            library_id: "ls".into(),
+            season,
+            ..Default::default()
+        };
+        let (made, task) = r.requests.create_now(&ADMIN, new(None)).await.unwrap();
+        task.unwrap().await.unwrap();
+        let quick = r
+            .requests
+            .get_for(&ADMIN, &made.records[0].id)
+            .await
+            .unwrap();
+        assert_eq!((quick.season, quick.state.as_str()), (None, state::WANTED));
+        assert_eq!(
+            quick.reason.as_deref(),
+            Some("no seasons are known for this show yet; the periodic search tries again")
+        );
+        assert_eq!(
+            r.titles.in_library("t_new_show", "ls"),
+            Some(Some("standard".into())),
+            "the series stays in the library"
+        );
+
+        for again in [new(Some(2)), new(None)] {
+            let (got, task) = r.requests.create_now(&ADMIN, again).await.unwrap();
+            assert_eq!(got.records[0].id, quick.id, "covered by the open record");
+            assert!(got.changed.is_empty() && task.is_none() && !got.searching);
+        }
+        // The specials are not in it.
+        let (specials, _) = r.requests.create_now(&ADMIN, new(Some(0))).await.unwrap();
+        assert_ne!(specials.records[0].id, quick.id);
+        assert_eq!(open_of(&r, "t_new_show").await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_pending_request_adds_nothing_until_approved() {
+        let (r, details) = setup_details(Provider::Ids).await;
+        r.requests.set_approval(true);
+        let new = NewRequest {
+            metadata_id: "t_new_show".into(),
+            library_id: "ls".into(),
+            ..Default::default()
+        };
+        let (made, task) = r.requests.create_now(&user("u1"), new).await.unwrap();
+        assert_eq!(made.records[0].state, state::PENDING);
+        assert!(task.is_none() && !made.searching && made.title_id.is_none());
+        assert_eq!(r.titles.in_library("t_new_show", "ls"), None);
+
+        let (approved, title_id, task) = r
+            .requests
+            .approve_now(&ADMIN, &made.records[0].id)
+            .await
+            .unwrap();
+        assert_eq!(approved.state, state::WANTED);
+        assert_eq!(title_id.as_deref(), Some("row_t_new_show_ls"));
+        assert!(r.titles.in_library("t_new_show", "ls").is_some());
+        assert!(details.asked().is_empty() && r.searches().is_empty());
+        task.unwrap().await.unwrap();
+        let seasons: Vec<Option<u32>> = open_of(&r, "t_new_show")
+            .await
+            .iter()
+            .map(|o| o.season)
+            .collect();
+        assert_eq!(seasons, [Some(1), Some(2)]);
+        assert_eq!(
+            r.titles.in_library("t_new_show", "ls"),
+            Some(Some("anime".into()))
+        );
     }
 }
 
@@ -3218,6 +4215,7 @@ mod request_settings {
         let first = requests.create(&user, new()).await.unwrap();
         assert_eq!(first.state, state::PENDING);
         assert_eq!(first.profile_id, "pa", "no default: the first by name");
+        requests.decline(&first.id, None).await.unwrap();
 
         clients.set_library_profile("lm", "pz").await.unwrap();
         requests.set_approval(false);
@@ -3232,5 +4230,72 @@ mod request_settings {
             second.reason.as_deref(),
             Some("no indexer is enabled for automatic search and allowed by the title's tags")
         );
+    }
+}
+
+#[test]
+fn a_request_subject_names_the_title_and_what_is_asked() {
+    use super::requests::{request_subject, RequestRecord};
+    let record = |kind: &str, season: Option<u32>, episodes: &[u32]| RequestRecord {
+        id: "r".into(),
+        user_id: "u".into(),
+        metadata_id: "m".into(),
+        kind: kind.into(),
+        library_id: "l".into(),
+        profile_id: "p".into(),
+        season,
+        episodes: episodes.to_vec(),
+        state: "wanted".into(),
+        reason: None,
+        grab_id: None,
+        approved_by: None,
+        searched_at: None,
+        created_at: Timestamp(0),
+        updated_at: Timestamp(0),
+        options: Default::default(),
+        job_id: None,
+        retry_at: None,
+        retry_count: 0,
+    };
+    for (title, year, r, want) in [
+        (
+            "Dune",
+            Some(2021),
+            record("movie", None, &[]),
+            "Dune (2021)",
+        ),
+        ("Dune", None, record("movie", None, &[]), "Dune"),
+        (
+            "Severance",
+            Some(2022),
+            record("episode", Some(2), &[]),
+            "Severance · Season 2",
+        ),
+        (
+            "Severance",
+            None,
+            record("episode", Some(2), &[4]),
+            "Severance · S02E04",
+        ),
+        (
+            "Severance",
+            None,
+            record("episode", Some(2), &[4, 5, 6]),
+            "Severance · Season 2 · 3 episodes",
+        ),
+        (
+            "Severance",
+            None,
+            record("episode", Some(0), &[]),
+            "Severance · Specials",
+        ),
+        (
+            "Severance",
+            None,
+            record("episode", None, &[]),
+            "Severance · All seasons",
+        ),
+    ] {
+        assert_eq!(request_subject(title, year, &r), want);
     }
 }

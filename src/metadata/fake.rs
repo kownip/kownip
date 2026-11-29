@@ -357,6 +357,19 @@ impl Store for FakeStore {
         Ok(Vec::new())
     }
 
+    async fn regroup_episodes(
+        &self,
+        _series_id: &str,
+        _plan: &catalog::Regroup,
+        _hook: Option<&dyn catalog::RegroupHook>,
+    ) -> catalog::Result<catalog::Regrouped> {
+        Ok(catalog::Regrouped::default())
+    }
+
+    async fn episode_order(&self, _series_id: &str) -> catalog::Result<String> {
+        Ok("seasons".to_string())
+    }
+
     async fn delete_guide_images(&self, _series_id: &str) -> catalog::Result<Vec<String>> {
         Ok(Vec::new())
     }

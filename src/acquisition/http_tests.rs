@@ -186,6 +186,9 @@ fn request(id: &str, user: &str, metadata_id: &str, season: Option<u32>) -> Requ
         created_at: Timestamp(1_700_000_000_000),
         updated_at: Timestamp(1_700_000_000_000),
         options: TitleOptions::default(),
+        job_id: None,
+        retry_at: None,
+        retry_count: 0,
     }
 }
 
@@ -207,6 +210,7 @@ fn grab(id: &str, client: &str, item: &str, target: Value) -> GrabRecord {
         message: None,
         created_at: Timestamp(1_700_000_100_000),
         updated_at: Timestamp(1_700_000_100_000),
+        request_id: None,
     }
 }
 
@@ -234,6 +238,80 @@ fn shape(body: &Value) -> Vec<(Value, Value, Value, Value)> {
 }
 
 #[tokio::test]
+async fn a_download_lists_the_episodes_its_release_holds() {
+    let s = setup().await;
+    let grabs = GrabStore::new(s.db.db().clone());
+    // The stored guide: season 2 has three episodes.
+    for e in 1..=3 {
+        s.db.db()
+            .query(
+                "INSERT INTO titles_metadata (id, kind, provider, provider_id, title, parent_id, \
+                 season_number, episode_number, fetched_at) \
+                 VALUES (?, 'episode', 'tmdb:guide', ?, ?, 'tm-show', 2, ?, 0)",
+            )
+            .bind(format!("tm-e{e}"))
+            .bind(format!("1399/s2e{e}"))
+            .bind(format!("Episode {e}"))
+            .bind(i64::from(e))
+            .execute(s.db.db())
+            .await
+            .unwrap();
+    }
+    let with_release = |id: &str, item: &str, target: Value, release: &str| {
+        let mut g = grab(id, "c1", item, target);
+        g.release_title = release.into();
+        g
+    };
+    for g in [
+        // A season pack: every episode of the season.
+        with_release(
+            "g1",
+            "nzo_1",
+            episode_target(121361, 2, &[]),
+            "The.Show.S02.1080p.WEB-DL-GRP",
+        ),
+        // No episodes in the target: the ones the name holds.
+        with_release(
+            "g2",
+            "nzo_2",
+            episode_target(121361, 1, &[]),
+            "The.Show.S01E05E04.1080p.WEB-DL-GRP",
+        ),
+        // The target's episodes.
+        with_release(
+            "g3",
+            "nzo_3",
+            episode_target(121361, 1, &[7]),
+            "The.Show.S01E07.1080p.WEB-DL-GRP",
+        ),
+        // A season the guide does not know.
+        with_release(
+            "g4",
+            "nzo_4",
+            episode_target(121361, 3, &[]),
+            "The.Show.S03.1080p.WEB-DL-GRP",
+        ),
+    ] {
+        grabs.insert(&g).await.unwrap();
+    }
+    let (status, body) = get(&s.app, "/api/v1/titles/sr1/acquisition", "u-admin", true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let episodes = |id: &str| {
+        body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["grab"]["id"] == id)
+            .unwrap_or_else(|| panic!("{id}: {body}"))["grab"]["episodes"]
+            .clone()
+    };
+    assert_eq!(episodes("g1"), json!([1, 2, 3]));
+    assert_eq!(episodes("g2"), json!([4, 5]));
+    assert_eq!(episodes("g3"), json!([7]));
+    assert_eq!(episodes("g4"), json!([]));
+}
+
+#[tokio::test]
 async fn a_show_lists_requests_and_downloads_in_order() {
     let s = setup().await;
     let requests = RequestStore::new(s.db.db().clone());
@@ -249,11 +327,12 @@ async fn a_show_lists_requests_and_downloads_in_order() {
     r.grab_id = Some("g1".into());
     r.searched_at = Some(Timestamp(1_700_000_050_000));
     requests.insert(&r).await.unwrap();
-    // Season 1: Eve asks for episodes 3 and 1, Bob for the whole season.
+    // Season 1: Eve asks for episodes 3 and 1. Season 3: Bob, still pending
+    // (one open request per season).
     let mut r = request("r2", "u-eve", "tm-show", Some(1));
     r.episodes = vec![3, 1];
     requests.insert(&r).await.unwrap();
-    let mut r = request("r3", "u-bob", "tm-show", Some(1));
+    let mut r = request("r3", "u-bob", "tm-show", Some(3));
     r.state = "pending".into();
     requests.insert(&r).await.unwrap();
     // A closed request is not listed.
@@ -293,22 +372,25 @@ async fn a_show_lists_requests_and_downloads_in_order() {
     assert_eq!(
         shape(&body),
         vec![
-            (json!(1), json!([]), json!("r3"), Value::Null),
             (json!(1), json!([1, 3]), json!("r2"), Value::Null),
             (json!(1), json!([5, 6]), Value::Null, json!("g2")),
             (json!(2), json!([]), json!("r1"), json!("g1")),
+            (json!(3), json!([]), json!("r3"), Value::Null),
         ],
         "{body}"
     );
-    let season_2 = &body["items"][3];
+    let season_2 = &body["items"][2];
     assert_eq!(
         season_2["request"],
         json!({"id": "r1", "state": "grabbed", "user_id": "u-bob", "requested_by": "Bob",
                "mine": false, "created_at": Timestamp(1_700_000_000_000),
-               "searched_at": Timestamp(1_700_000_050_000)})
+               "searched_at": Timestamp(1_700_000_050_000), "searching": false,
+               "reason": null, "next_search_at": null, "job_id": null,
+               "episodes_total": null, "episodes_covered": null})
     );
     let g1 = &season_2["grab"];
     assert_eq!(g1["state"], "downloading");
+    assert_eq!(g1["imported_at"], Value::Null);
     assert_eq!(g1["release_title"], "Release.g1");
     assert_eq!(g1["indexer_name"], "Feed");
     assert_eq!(g1["client_name"], "SAB");
@@ -321,14 +403,14 @@ async fn a_show_lists_requests_and_downloads_in_order() {
         g1["live"],
         json!({"status": "downloading", "total_bytes": 2048u64 * 1024 * 1024,
                "remaining_bytes": 512u64 * 1024 * 1024, "eta_seconds": 120,
-               "message": null, "seeding": false}),
+               "message": null, "seeding": false, "step": null, "step_percent": null}),
         "the client's id matches in any case"
     );
     // The client does not list g2.
-    let g2 = &body["items"][2]["grab"];
+    let g2 = &body["items"][1]["grab"];
     assert_eq!(g2["live"], Value::Null);
     assert_eq!(g2["client_error"], Value::Null);
-    assert_eq!(body["items"][2]["request"], Value::Null);
+    assert_eq!(body["items"][1]["request"], Value::Null);
 
     // The guide id gives the same items.
     let (_, by_metadata) = get(
@@ -346,12 +428,12 @@ async fn a_show_lists_requests_and_downloads_in_order() {
     assert_eq!(
         shape(&body),
         vec![
-            (json!(1), json!([]), json!("r3"), Value::Null),
             (json!(2), json!([]), json!("r1"), json!("g1")),
+            (json!(3), json!([]), json!("r3"), Value::Null),
         ]
     );
-    assert_eq!(body["items"][0]["request"]["mine"], true);
-    assert_eq!(body["items"][0]["request"]["requested_by"], "Bob");
+    assert_eq!(body["items"][1]["request"]["mine"], true);
+    assert_eq!(body["items"][1]["request"]["requested_by"], "Bob");
     assert!(!body.to_string().contains("Eve"), "{body}");
 
     // A user with no request sees nothing.
@@ -403,4 +485,99 @@ async fn an_unknown_title_is_not_found() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["error"]["code"], "not_found");
     assert_eq!(body["error"]["details"]["resource"], "title");
+}
+
+/// A just-imported download stays on its title, with its now `available`
+/// request, until the catalog has its file; then both go.
+#[tokio::test]
+async fn an_imported_download_stays_until_the_catalog_has_its_file() {
+    let s = setup().await;
+    let d = s.db.db().clone();
+    let requests = RequestStore::new(d.clone());
+    let grabs = GrabStore::new(d.clone());
+    let now = Timestamp::now();
+    let mut r = request("rf", "u-eve", "tm-film", None);
+    r.state = "available".into();
+    r.grab_id = Some("gl".into());
+    requests.insert(&r).await.unwrap();
+    let mut g = grab(
+        "gl",
+        "c1",
+        "nzo_8",
+        json!({"kind": "movie", "library_id": "lm", "title": "The Matrix", "tmdb_id": 603}),
+    );
+    g.state = "imported".into();
+    g.updated_at = now;
+    grabs.insert(&g).await.unwrap();
+    // An imported grab long ago, its file never scanned: gone already.
+    let mut old = grab(
+        "gold",
+        "c1",
+        "nzo_7",
+        json!({"kind": "movie", "library_id": "lm", "title": "The Matrix", "tmdb_id": 603}),
+    );
+    old.state = "imported".into();
+    grabs.insert(&old).await.unwrap();
+    for (path, grab_id) in [("The Matrix/a.mkv", "gl"), ("The Matrix/old.mkv", "gold")] {
+        d.query(
+            "INSERT INTO import_marks (library_id, rel_path, release_title, grab_id, created_at) \
+             VALUES ('lm', ?, 'Release', ?, 0)",
+        )
+        .bind(path)
+        .bind(grab_id)
+        .execute(&d)
+        .await
+        .unwrap();
+    }
+
+    let (status, body) = get(&s.app, "/api/v1/titles/mv1/acquisition", "u-eve", false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        shape(&body),
+        vec![(Value::Null, json!([]), json!("rf"), json!("gl"))]
+    );
+    let item = &body["items"][0];
+    assert_eq!(item["request"]["state"], "available");
+    assert_eq!(item["request"]["searching"], false);
+    assert_eq!(item["request"]["next_search_at"], Value::Null);
+    assert_eq!(item["grab"]["state"], "imported");
+    assert_eq!(
+        item["grab"]["imported_at"],
+        serde_json::to_value(now).unwrap()
+    );
+    assert_eq!(item["grab"]["live"], Value::Null);
+    assert_eq!(item["grab"]["client_error"], Value::Null);
+    // Another user does not see Eve's request, nor the download.
+    let (_, body) = get(&s.app, "/api/v1/titles/mv1/acquisition", "u-bob", false).await;
+    assert_eq!(body, json!({"items": []}));
+
+    // The scan saves the file: the download and its request go.
+    exec(
+        &d,
+        "INSERT INTO video_files (id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, version, added_at) \
+         VALUES ('vf', 'movie', 'mv1', 'lm', 'The Matrix/a.mkv', 1, 1, 'v1', 1)",
+    )
+    .await;
+    let (_, body) = get(&s.app, "/api/v1/titles/mv1/acquisition", "u-admin", true).await;
+    assert_eq!(body, json!({"items": []}));
+}
+
+/// A wanted request shows its last search's outcome and when the sweep
+/// searches it again.
+#[tokio::test]
+async fn a_wanted_request_shows_its_reason_and_next_search() {
+    let s = setup().await;
+    let requests = RequestStore::new(s.db.db().clone());
+    let mut r = request("rf", "u-eve", "tm-film", None);
+    r.reason = Some("no releases were found".into());
+    r.searched_at = Some(Timestamp(1_700_000_000_000));
+    requests.insert(&r).await.unwrap();
+    let (_, body) = get(&s.app, "/api/v1/titles/mv1/acquisition", "u-eve", false).await;
+    let req = &body["items"][0]["request"];
+    assert_eq!(req["reason"], "no releases were found");
+    assert_eq!(req["searching"], false);
+    assert_eq!(
+        req["next_search_at"],
+        serde_json::to_value(Timestamp(1_700_000_000_000 + 6 * 3600 * 1000)).unwrap()
+    );
 }

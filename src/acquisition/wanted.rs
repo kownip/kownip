@@ -37,8 +37,8 @@ use tokio_util::sync::CancellationToken;
 use super::grab::{GrabRecord, GrabStore};
 use super::search::{Recent, Searcher};
 use super::titles::{
-    apply_fit, grab_best, worse, Error, Fit, Item, JobResult, OutcomeKind, Title, TitleKind,
-    TitleSearch,
+    apply_fit, grab_best, worse, Error, Fit, Item, JobResult, OutcomeKind, TargetItem, Title,
+    TitleKind, TitleSearch,
 };
 use crate::admin::acquisition::store::{Store as AcquisitionStore, StoredIndexer};
 use crate::catalog::{TITLE_MOVIE, TITLE_SERIES};
@@ -731,18 +731,12 @@ impl Wanted {
             let fit = match (title.kind, pack) {
                 (TitleKind::Movie, _) => Fit::Movie,
                 (TitleKind::Series, Some(season)) => Fit::Pack(season),
-                (TitleKind::Series, None) => Fit::Episode {
-                    season: chosen[0].season.unwrap_or_default(),
-                    number: chosen[0].number.unwrap_or_default(),
-                    absolute: chosen[0].absolute,
-                },
+                (TitleKind::Series, None) => chosen[0].fit(),
             };
             apply_fit(&mut outcome, fit);
             let season = chosen[0].season;
-            let numbers: Vec<(u32, Option<u32>)> = chosen
-                .iter()
-                .filter_map(|i| i.number.map(|n| (n, i.absolute)))
-                .collect();
+            let numbers: Vec<TargetItem> =
+                chosen.iter().filter_map(|i| i.target_episode()).collect();
             let target = match title.kind {
                 TitleKind::Movie => TitleSearch::target(title, None, &[]),
                 TitleKind::Series => TitleSearch::target(title, season, &numbers),
@@ -812,7 +806,8 @@ struct Wanted1 {
 }
 
 /// The wanted item of `title` that `release` is for, if any: the film; one
-/// or more episodes by season and number (or by absolute number for anime);
+/// or more episodes by season and number (or their place in the other
+/// episode order, or by absolute number for anime and absolute order);
 /// or a season pack when every aired, monitored episode of the season is
 /// wanted.
 fn wanted_of(title: &Title, items: &[Item], release: &Release) -> Option<Wanted1> {
@@ -831,9 +826,11 @@ fn wanted_of(title: &Title, items: &[Item], release: &Release) -> Option<Wanted1
                 let [season] = e.seasons[..] else {
                     return None;
                 };
+                // A pack names the aired season (in absolute order, not the
+                // episodes' own).
                 let in_season: Vec<&Item> = items
                     .iter()
-                    .filter(|i| i.season == Some(season) && i.monitored && i.aired)
+                    .filter(|i| i.named(title).0 == Some(season) && i.monitored && i.aired)
                     .collect();
                 if in_season.is_empty() || !in_season.iter().all(|i| i.wanted_by(profile)) {
                     return None;
@@ -849,15 +846,18 @@ fn wanted_of(title: &Title, items: &[Item], release: &Release) -> Option<Wanted1
                     [] => 1,
                     _ => return None,
                 };
+                // By the episode's own place, else by its place in the
+                // other episode order.
                 e.episodes
                     .iter()
                     .map(|n| {
                         items
                             .iter()
                             .find(|i| i.season == Some(season) && i.number == Some(*n))
+                            .or_else(|| items.iter().find(|i| i.alt == Some((season, *n))))
                     })
                     .collect::<Option<Vec<_>>>()?
-            } else if title.anime && !e.absolute.is_empty() {
+            } else if (title.anime || title.absolute_order) && !e.absolute.is_empty() {
                 e.absolute
                     .iter()
                     .map(|a| items.iter().find(|i| i.absolute == Some(*a)))
@@ -1149,6 +1149,7 @@ pub async fn start(scheduler: &Arc<Scheduler>, job: &str) -> tasks::Result<Optio
             &JobSpec {
                 kind: job.to_string(),
                 key: job.to_string(),
+                subject: None,
                 priority: Priority::Background,
                 created_by: String::new(),
                 params: None,

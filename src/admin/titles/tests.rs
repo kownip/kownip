@@ -339,6 +339,7 @@ async fn series_settings_read_and_change() {
             "path": "Show",
             "series_type": "standard",
             "monitor_new_seasons": "all",
+            "episode_order": "seasons",
         })
     );
 
@@ -382,6 +383,71 @@ async fn series_settings_read_and_change() {
     assert_eq!(body["monitored"], true);
 }
 
+/// Records the series a settings change regrouped.
+#[derive(Default)]
+struct RegroupSpy(std::sync::Mutex<Vec<String>>);
+
+impl Regroup for RegroupSpy {
+    fn regroup<'a>(
+        &'a self,
+        series_id: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        self.0.lock().unwrap().push(series_id.to_string());
+        Box::pin(async { Err("the provider is down".to_string()) })
+    }
+}
+
+#[tokio::test]
+async fn changing_the_episode_order_regroups_the_episodes() {
+    let db = dbtest::open_test_db().await;
+    let spy = Arc::new(RegroupSpy::default());
+    let mut mux = api::Mux::new();
+    Handler::new(Store::new(db.db().clone()))
+        .with_regroup(Arc::clone(&spy) as Arc<dyn Regroup>)
+        .routes(&mut mux);
+    let env = Env {
+        app: mux.router(),
+        catalog: Arc::new(crate::catalog::Store::new(db.db().clone())),
+        db,
+    };
+    let show = show(&env.catalog).await;
+    let uri = format!("/api/v1/admin/series/{}/settings", show.series.id);
+    let patch = |order: &str| Some(json!({ "episode_order": order }));
+
+    let (status, body) = call(&env.app, Method::PATCH, &uri, patch("absolute"), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["episode_order"], "absolute",
+        "a failed regroup keeps the setting"
+    );
+    assert_eq!(*spy.0.lock().unwrap(), vec![show.series.id.clone()]);
+
+    // The same order again moves nothing.
+    let (status, _) = call(&env.app, Method::PATCH, &uri, patch("absolute"), ADMIN).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(spy.0.lock().unwrap().len(), 1);
+    // Other settings do not regroup.
+    let (status, _) = call(
+        &env.app,
+        Method::PATCH,
+        &uri,
+        Some(json!({"monitored": true})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(spy.0.lock().unwrap().len(), 1);
+
+    let (status, body) = call(&env.app, Method::PATCH, &uri, patch("seasons"), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["episode_order"], "seasons");
+    assert_eq!(spy.0.lock().unwrap().len(), 2);
+
+    let (status, body) = call(&env.app, Method::PATCH, &uri, patch("dvd"), ADMIN).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(spy.0.lock().unwrap().len(), 2);
+}
+
 #[tokio::test]
 async fn movie_settings_read_and_change() {
     let env = env().await;
@@ -400,6 +466,7 @@ async fn movie_settings_read_and_change() {
     assert_eq!(body["path"], Value::Null, "no file, no path");
     assert_eq!(body["minimum_availability"], "released");
     assert!(body.get("series_type").is_none());
+    assert!(body.get("episode_order").is_none());
 
     file(
         &env.catalog,
@@ -434,6 +501,16 @@ async fn movie_settings_read_and_change() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(field(&body), "series_type");
+    let (status, body) = call(
+        &env.app,
+        Method::PATCH,
+        &uri,
+        Some(json!({"episode_order": "absolute"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(field(&body), "episode_order");
 }
 
 #[tokio::test]

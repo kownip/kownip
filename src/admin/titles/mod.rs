@@ -44,8 +44,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 
 use self::store::{
-    Change, Dates, Error, Kind, Preset, Settings, Store, MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS,
-    PRESETS, SERIES_TYPES,
+    Change, Dates, Error, Kind, Preset, Settings, Store, EPISODE_ORDERS, MINIMUM_AVAILABILITY,
+    MONITOR_NEW_SEASONS, PRESETS, SERIES_TYPES,
 };
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
 use crate::server::{add, Level};
@@ -71,6 +71,8 @@ struct SettingsBody<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     monitor_new_seasons: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    episode_order: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     minimum_availability: Option<&'a str>,
 }
 
@@ -84,6 +86,7 @@ fn settings_body(s: &Settings) -> SettingsBody<'_> {
         path: s.path.as_deref(),
         series_type: s.series_type.as_deref(),
         monitor_new_seasons: s.monitor_new_seasons.as_deref(),
+        episode_order: s.episode_order.as_deref(),
         minimum_availability: s.minimum_availability.as_deref(),
     }
 }
@@ -116,7 +119,33 @@ struct PatchBody {
     #[serde(default)]
     monitor_new_seasons: Option<String>,
     #[serde(default)]
+    episode_order: Option<String>,
+    #[serde(default)]
     minimum_availability: Option<String>,
+}
+
+/// Rebuilds a series' seasons and episode rows in its episode order (a
+/// metadata refresh of the series). The settings route runs it when the
+/// order changes.
+pub trait Regroup: Send + Sync {
+    /// Refreshes series `series_id` now; the error says why it failed.
+    fn regroup<'a>(
+        &'a self,
+        series_id: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>>;
+}
+
+impl Regroup for crate::metadata::Tasks {
+    fn regroup<'a>(
+        &'a self,
+        series_id: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(async move {
+            self.refresh_series_now(series_id)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
 }
 
 /// Refuses a value of `field` that is not in `allowed`.
@@ -190,6 +219,7 @@ pub struct Handler {
     busy: Option<Arc<dyn crate::catalog::libraries::Busy>>,
     mover: Option<Arc<crate::platform::tasks::Scheduler>>,
     health: Option<Arc<crate::acquisition::usenet_health::UsenetHealth>>,
+    regroup: Option<Arc<dyn Regroup>>,
 }
 
 impl Handler {
@@ -210,7 +240,15 @@ impl Handler {
             busy: None,
             mover: None,
             health: None,
+            regroup: None,
         }
+    }
+
+    /// Regroups a series' episodes with `regroup` when its episode order
+    /// changes. Without it the next metadata refresh does it.
+    pub fn with_regroup(mut self, regroup: Arc<dyn Regroup>) -> Handler {
+        self.regroup = Some(regroup);
+        self
     }
 
     /// Serves `POST /api/v1/admin/files/{id}/health-check` with `health`.
@@ -376,6 +414,8 @@ impl Handler {
                     Some("series_type")
                 } else if common.monitor_new_seasons.is_some() {
                     Some("monitor_new_seasons")
+                } else if common.episode_order.is_some() {
+                    Some("episode_order")
                 } else {
                     None
                 }
@@ -395,9 +435,11 @@ impl Handler {
             &common.minimum_availability,
             MINIMUM_AVAILABILITY,
         )?;
+        check_enum("episode_order", &common.episode_order, EPISODE_ORDERS)?;
         let mut change = Change {
             series_type: common.series_type.clone(),
             monitor_new_seasons: common.monitor_new_seasons.clone(),
+            episode_order: common.episode_order.clone(),
             minimum_availability: common.minimum_availability.clone(),
             ..Change::default()
         };
@@ -441,10 +483,24 @@ impl Handler {
         }
         change.monitored = common.monitored;
         let plan = self.check_move(kind, &common, &current).await?;
+        let reorder = change
+            .episode_order
+            .as_ref()
+            .is_some_and(|o| current.episode_order.as_ref() != Some(o));
         self.store
             .update(kind, &id, &change)
             .await
             .map_err(store_error(kind.resource(), &id))?;
+        if reorder {
+            // The rows move now, so the answer and the next page load show
+            // the new seasons. A failed refresh keeps the setting: the next
+            // metadata refresh moves them.
+            if let Some(regroup) = &self.regroup {
+                if let Err(error) = regroup.regroup(&id).await {
+                    tracing::warn!(series = %id, %error, "titles: cannot regroup the episodes now");
+                }
+            }
+        }
         if let Some(plan) = plan {
             return self.start_move(&plan, &created_by).await;
         }

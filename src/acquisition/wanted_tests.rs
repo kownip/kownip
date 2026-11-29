@@ -873,7 +873,9 @@ async fn a_failed_grab_without_a_request_is_searched_again() {
     use super::poll::GrabEvents;
     let mut env = env().await;
     let id = failed_grab(&mut env).await;
-    redownload(&env).failed(&id, "CRC failed", true).await;
+    redownload(&env)
+        .failed(&id, "CRC failed", true, false)
+        .await;
     let mut waited = 0;
     while env.grabs_sent() < 2 && waited < 100 {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -894,7 +896,9 @@ async fn a_failed_grab_is_not_searched_when_the_client_says_no() {
     use super::poll::GrabEvents;
     let mut env = env().await;
     let id = failed_grab(&mut env).await;
-    redownload(&env).failed(&id, "CRC failed", false).await;
+    redownload(&env)
+        .failed(&id, "CRC failed", false, false)
+        .await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(env.grabs_sent(), 1);
 }
@@ -922,6 +926,9 @@ async fn a_grab_a_request_holds_is_left_to_the_request() {
             created_at: Timestamp(1_700_000_000_000),
             updated_at: Timestamp(1_700_000_000_000),
             options: Default::default(),
+            job_id: None,
+            retry_at: None,
+            retry_count: 0,
         })
         .await
         .unwrap();
@@ -1413,4 +1420,979 @@ async fn a_held_file_below_the_cutoff_is_searched_only_by_the_cutoff_job() {
     assert_eq!(result.wanted, 1);
     assert_eq!(result.grabbed, 1);
     assert_eq!(env.grabs_sent(), 1);
+}
+
+// --- requests ------------------------------------------------------------------
+
+use super::grab::{GrabRecord, GrabStore};
+use super::poll::GrabEvents;
+use super::requests::{RequestRecord, RequestStore, Requests};
+
+/// A unique request id (the job state of requests is process-wide).
+fn request_id() -> String {
+    format!("rq-{}", crate::platform::api::requestid::new_id())
+}
+
+/// Season 1 of "Show" (three aired episodes) in a shows library, linked to
+/// the guide row `tm-show`, and the request service.
+async fn request_env(
+    env: &mut Env,
+) -> (
+    Library,
+    std::collections::BTreeMap<String, Episode>,
+    Requests,
+) {
+    let shows = env.library(KIND_SHOWS, "pa").await;
+    let (series, eps) = env.series(&shows, &[(1, 1), (1, 2), (1, 3)]).await;
+    env.exec(
+        "INSERT INTO titles_metadata (id, kind, provider, provider_id, title, fetched_at) VALUES ('tm-show', 'series', 'tvdb', '81189', 'Show', 0)",
+        &[],
+    )
+    .await;
+    env.exec(
+        "UPDATE series SET metadata_id = 'tm-show' WHERE id = ?",
+        &[&series.id],
+    )
+    .await;
+    let requests = Requests::from_db(env.db.db().clone(), Arc::clone(&env.catalog));
+    (shows, eps, requests)
+}
+
+/// An approved, wanted request for season 1 of `tm-show`.
+async fn season_request(env: &Env, library: &Library) -> RequestRecord {
+    let r = RequestRecord {
+        id: request_id(),
+        user_id: "u1".into(),
+        metadata_id: "tm-show".into(),
+        kind: "series".into(),
+        library_id: library.id.clone(),
+        profile_id: "pa".into(),
+        season: Some(1),
+        episodes: Vec::new(),
+        state: "wanted".into(),
+        reason: None,
+        grab_id: None,
+        approved_by: Some("admin".into()),
+        searched_at: None,
+        created_at: Timestamp::now(),
+        updated_at: Timestamp::now(),
+        options: super::requests::TitleOptions {
+            series_type: Some("standard".into()),
+            ..Default::default()
+        },
+        job_id: None,
+        retry_at: None,
+        retry_count: 0,
+    };
+    RequestStore::new(env.db.db().clone())
+        .insert(&r)
+        .await
+        .unwrap();
+    r
+}
+
+const SINGLES: [&str; 3] = [
+    "Show.S01E01.720p.WEB-DL.H.264-ONE",
+    "Show.S01E02.720p.WEB-DL.H.264-TWO",
+    "Show.S01E03.720p.WEB-DL.H.264-THREE",
+];
+
+/// The request's grabs, by release title.
+async fn grabs_by_title(
+    env: &Env,
+    request: &str,
+) -> std::collections::BTreeMap<String, GrabRecord> {
+    GrabStore::new(env.db.db().clone())
+        .of_request(request)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|g| (g.release_title.clone(), g))
+        .collect()
+}
+
+async fn settle(env: &Env, grab: &GrabRecord, grab_state: &str) {
+    GrabStore::new(env.db.db().clone())
+        .set_state(&grab.id, grab_state, None, Timestamp::now())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_season_request_grabs_the_pack_when_there_is_one() {
+    let mut env = env().await;
+    let (shows, _, requests) = request_env(&mut env).await;
+    env.list(&[
+        "Show.S01.720p.WEB-DL.H.264-PACK",
+        SINGLES[0],
+        SINGLES[1],
+        SINGLES[2],
+    ]);
+    let r = season_request(&env, &shows).await;
+    let r = requests.run_search(r).await;
+    assert_eq!(r.state, "grabbed", "{:?}", r.reason);
+    assert_eq!(env.grabs_sent(), 1);
+    let searches = env.searches();
+    assert_eq!(searches.len(), 1, "one pack search: {searches:?}");
+    assert_eq!(searches[0].q("season"), "1");
+    assert_eq!(searches[0].q("ep"), "");
+    let grabs = grabs_by_title(&env, &r.id).await;
+    assert_eq!(
+        grabs.keys().collect::<Vec<_>>(),
+        ["Show.S01.720p.WEB-DL.H.264-PACK"]
+    );
+    assert_eq!(
+        r.grab_id.as_deref(),
+        Some(grabs.values().next().unwrap().id.as_str())
+    );
+}
+
+#[tokio::test]
+async fn a_season_request_without_a_pack_grabs_one_release_per_episode() {
+    let mut env = env().await;
+    let (shows, _, requests) = request_env(&mut env).await;
+    env.list(&SINGLES);
+    let r = season_request(&env, &shows).await;
+    let r = requests.run_search(r).await;
+    assert_eq!(r.state, "grabbed", "{:?}", r.reason);
+    assert_eq!(env.grabs_sent(), 3);
+    let grabs = grabs_by_title(&env, &r.id).await;
+    assert_eq!(
+        grabs.keys().collect::<Vec<_>>(),
+        SINGLES.iter().collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn a_request_follows_its_grabs_and_searches_only_what_is_missing() {
+    let mut env = env().await;
+    let (shows, eps, requests) = request_env(&mut env).await;
+    env.list(&SINGLES);
+    let r = season_request(&env, &shows).await;
+    let r = requests.run_search(r).await;
+    assert_eq!(env.grabs_sent(), 3);
+    let grabs = grabs_by_title(&env, &r.id).await;
+    let (one, two, three) = (&grabs[SINGLES[0]], &grabs[SINGLES[1]], &grabs[SINGLES[2]]);
+
+    // A search while all three download grabs nothing more.
+    let searched = env.searches().len();
+    let r = requests.run_search(r).await;
+    assert_eq!(r.state, "grabbed");
+    assert_eq!(
+        env.grabs_sent(),
+        3,
+        "in-flight episodes are not grabbed again"
+    );
+    assert_eq!(env.searches().len(), searched, "nothing is left to search");
+
+    let store = RequestStore::new(env.db.db().clone());
+    let state_of = |id: String| {
+        let store = store.clone();
+        async move { store.get(&id).await.unwrap().unwrap() }
+    };
+    // It stays grabbed while one of its grabs is open.
+    settle(&env, one, "imported").await;
+    env.file(&shows, OWNER_EPISODE, &eps["1.1"].id, "Show/S01E01.mkv")
+        .await;
+    requests.imported(&one.id).await;
+    assert_eq!(state_of(r.id.clone()).await.state, "grabbed");
+    settle(&env, three, "imported").await;
+    env.file(&shows, OWNER_EPISODE, &eps["1.3"].id, "Show/S01E03.mkv")
+        .await;
+    requests.imported(&three.id).await;
+    assert_eq!(state_of(r.id.clone()).await.state, "grabbed");
+
+    // One imported, one failed: wanted, with what is missing.
+    settle(&env, two, "failed").await;
+    requests.failed(&two.id, "CRC failed", false, false).await;
+    let now = state_of(r.id.clone()).await;
+    assert_eq!(now.state, "wanted");
+    let reason = now.reason.clone().unwrap();
+    assert!(
+        reason.starts_with("No release found yet for 1 of 3 episodes (E2)"),
+        "{reason}"
+    );
+    assert!(reason.contains("CRC failed"), "{reason}");
+
+    // The next search asks for episode 2 only.
+    let searched = env.searches().len();
+    let now = requests.run_search(now).await;
+    assert_eq!(now.state, "grabbed", "{:?}", now.reason);
+    let searches = env.searches();
+    assert_eq!(searches.len(), searched + 1, "{searches:?}");
+    assert_eq!(searches[searched].q("season"), "1");
+    assert_eq!(searches[searched].q("ep"), "2");
+    assert_eq!(env.grabs_sent(), 4);
+
+    // All imported: available.
+    let again = GrabStore::new(env.db.db().clone())
+        .of_request(&r.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|g| g.state == "grabbed")
+        .unwrap();
+    settle(&env, &again, "imported").await;
+    env.file(&shows, OWNER_EPISODE, &eps["1.2"].id, "Show/S01E02.mkv")
+        .await;
+    requests.imported(&again.id).await;
+    let done = state_of(r.id.clone()).await;
+    assert_eq!(done.state, "available", "{:?}", done.reason);
+    let coverage = requests.coverage(&done).await.unwrap();
+    assert_eq!((coverage.total, coverage.covered), (3, 3));
+}
+
+#[tokio::test]
+async fn a_failed_grab_searches_the_request_again() {
+    let mut env = env().await;
+    let (shows, _, requests) = request_env(&mut env).await;
+    env.list(&SINGLES[..1]);
+    let r = season_request(&env, &shows).await;
+    let r = requests.run_search(r).await;
+    assert_eq!(env.grabs_sent(), 1);
+    let grab = grabs_by_title(&env, &r.id)
+        .await
+        .remove(SINGLES[0])
+        .unwrap();
+    settle(&env, &grab, "failed").await;
+    // No jobs: the re-run searches inline.
+    let searched = env.searches().len();
+    requests.failed(&grab.id, "CRC failed", true, false).await;
+    assert!(env.searches().len() > searched, "it searched again");
+    assert_eq!(env.grabs_sent(), 2);
+}
+
+#[tokio::test]
+async fn a_transient_failure_retries_the_request_later() {
+    let mut env = env().await;
+    let (shows, _, requests) = request_env(&mut env).await;
+    env.list(&SINGLES[..1]);
+    let r = season_request(&env, &shows).await;
+    let r = requests.run_search(r).await;
+    let grab = grabs_by_title(&env, &r.id)
+        .await
+        .remove(SINGLES[0])
+        .unwrap();
+    settle(&env, &grab, "failed").await;
+    let searched = env.searches().len();
+    let before = Timestamp::now();
+    requests
+        .failed(&grab.id, "the Usenet provider is unavailable", true, true)
+        .await;
+    assert_eq!(env.searches().len(), searched, "no search now");
+    assert_eq!(env.grabs_sent(), 1);
+    let now = requests.store().get(&r.id).await.unwrap().unwrap();
+    assert_eq!(now.state, "wanted");
+    assert_eq!(now.retry_count, 1);
+    let at = now.retry_at.expect("a retry is set");
+    let wait = at.0 - before.0;
+    assert!((9 * 60_000..=11 * 60_000).contains(&wait), "{wait}");
+    // The sweep picks it up once it is due.
+    let due: Vec<String> = requests
+        .store()
+        .due_at(Timestamp(0), Timestamp(at.0 + 1))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    assert!(due.contains(&r.id), "{due:?}");
+    // A second outage waits longer.
+    requests
+        .failed(&grab.id, "the Usenet provider is unavailable", true, true)
+        .await;
+    let now = requests.store().get(&r.id).await.unwrap().unwrap();
+    assert_eq!(now.retry_count, 2);
+    assert!(now.retry_at.unwrap().0 - before.0 >= 29 * 60_000);
+}
+
+#[tokio::test]
+async fn a_request_search_runs_as_a_request_search_job() {
+    let mut env = env().await;
+    let (shows, _, requests) = request_env(&mut env).await;
+    env.list(&SINGLES);
+    let slot = super::requests::register(&env.scheduler).unwrap();
+    let requests = Arc::new(requests.with_jobs(Arc::clone(&env.scheduler), Arc::clone(&slot)));
+    let _ = slot.set(Arc::downgrade(&requests));
+    let token = tokio_util::sync::CancellationToken::new();
+    let run = {
+        let scheduler = Arc::clone(&env.scheduler);
+        let token = token.clone();
+        tokio::spawn(async move { scheduler.run(token).await })
+    };
+    let r = season_request(&env, &shows).await;
+    let done = requests.run_search(r.clone()).await;
+    token.cancel();
+    let _ = run.await;
+    assert_eq!(done.state, "grabbed", "{:?}", done.reason);
+    assert_eq!(env.grabs_sent(), 3);
+    let job_id = done.job_id.clone().expect("the job is on the request");
+    let job = env.tasks.get_job(&job_id).await.unwrap();
+    assert_eq!(job.kind, "request-search");
+    assert_eq!(job.key, r.id);
+    assert_eq!(job.created_by, "u1");
+    assert_eq!(job.subject.as_deref(), Some("Show · Season 1"));
+    let result: Value = serde_json::from_str(job.result.as_ref().unwrap().get()).unwrap();
+    assert_eq!(result["grabbed"], 3, "{result}");
+    assert!(!super::requests::is_searching(&r.id));
+}
+
+#[tokio::test]
+async fn a_film_request_job_is_named_by_the_film_and_its_year() {
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES, "hd").await;
+    env.exec(
+        "INSERT INTO titles_metadata (id, kind, provider, provider_id, title, year, fetched_at) VALUES ('tm-dune', 'movie', 'tmdb', '438631', 'Dune', 2021, 0)",
+        &[],
+    )
+    .await;
+    let requests = Requests::from_db(env.db.db().clone(), Arc::clone(&env.catalog));
+    let slot = super::requests::register(&env.scheduler).unwrap();
+    let requests = Arc::new(requests.with_jobs(Arc::clone(&env.scheduler), Arc::clone(&slot)));
+    let _ = slot.set(Arc::downgrade(&requests));
+    let r = RequestRecord {
+        id: request_id(),
+        user_id: "u1".into(),
+        metadata_id: "tm-dune".into(),
+        kind: "movie".into(),
+        library_id: films.id.clone(),
+        profile_id: "hd".into(),
+        season: None,
+        episodes: Vec::new(),
+        state: "wanted".into(),
+        reason: None,
+        grab_id: None,
+        approved_by: Some("admin".into()),
+        searched_at: None,
+        created_at: Timestamp::now(),
+        updated_at: Timestamp::now(),
+        options: Default::default(),
+        job_id: None,
+        retry_at: None,
+        retry_count: 0,
+    };
+    RequestStore::new(env.db.db().clone())
+        .insert(&r)
+        .await
+        .unwrap();
+    let token = tokio_util::sync::CancellationToken::new();
+    let run = {
+        let scheduler = Arc::clone(&env.scheduler);
+        let token = token.clone();
+        tokio::spawn(async move { scheduler.run(token).await })
+    };
+    let done = requests.run_search(r.clone()).await;
+    token.cancel();
+    let _ = run.await;
+    let job = env
+        .tasks
+        .get_job(&done.job_id.expect("the job is on the request"))
+        .await
+        .unwrap();
+    assert_eq!(job.kind, "request-search");
+    assert_eq!(job.subject.as_deref(), Some("Dune (2021)"));
+}
+
+#[tokio::test]
+async fn the_migration_gives_old_grabs_their_request() {
+    let mut env = env().await;
+    let id = failed_grab(&mut env).await;
+    let store = RequestStore::new(env.db.db().clone());
+    let mut r = RequestRecord {
+        id: "r-old".into(),
+        user_id: "u1".into(),
+        metadata_id: "t1".into(),
+        kind: "movie".into(),
+        library_id: "lm".into(),
+        profile_id: "hd".into(),
+        season: None,
+        episodes: Vec::new(),
+        state: "grabbed".into(),
+        reason: None,
+        grab_id: Some(id.clone()),
+        approved_by: None,
+        searched_at: None,
+        created_at: Timestamp(1_700_000_000_000),
+        updated_at: Timestamp(1_700_000_000_000),
+        options: Default::default(),
+        job_id: None,
+        retry_at: None,
+        retry_count: 0,
+    };
+    store.insert(&r).await.unwrap();
+    // A newer request pointing at the same grab does not take it.
+    r.id = "r-new".into();
+    r.state = "cancelled".into();
+    r.created_at = Timestamp(1_700_000_000_001);
+    store.insert(&r).await.unwrap();
+    let grabs = GrabStore::new(env.db.db().clone());
+    assert_eq!(grabs.request_of(&id).await.unwrap(), None);
+    let sql: String = include_str!("../../migrations/0056_request_jobs.sql")
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("--"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for statement in sql.split(';').filter(|s| s.trim().starts_with("UPDATE")) {
+        env.db
+            .db()
+            .query(statement)
+            .execute(env.db.db())
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        grabs.request_of(&id).await.unwrap().as_deref(),
+        Some("r-old")
+    );
+    assert_eq!(store.by_grab(&id).await.unwrap().unwrap().id, "r-old");
+}
+
+#[tokio::test]
+async fn searches_asked_for_at_once_share_one_job() {
+    let mut env = env().await;
+    let (shows, _, requests) = request_env(&mut env).await;
+    env.list(&SINGLES);
+    let slot = super::requests::register(&env.scheduler).unwrap();
+    let requests = Arc::new(requests.with_jobs(Arc::clone(&env.scheduler), Arc::clone(&slot)));
+    let _ = slot.set(Arc::downgrade(&requests));
+    let token = tokio_util::sync::CancellationToken::new();
+    let run = {
+        let scheduler = Arc::clone(&env.scheduler);
+        let token = token.clone();
+        tokio::spawn(async move { scheduler.run(token).await })
+    };
+    let r = season_request(&env, &shows).await;
+    let (a, b, c) = tokio::join!(
+        requests.run_search(r.clone()),
+        requests.run_search(r.clone()),
+        requests.run_search(r.clone()),
+    );
+    token.cancel();
+    let _ = run.await;
+    for done in [a, b, c] {
+        assert_eq!(done.state, "grabbed", "{:?}", done.reason);
+    }
+    // A search that came while the job ran searched again, but only for
+    // what was not in flight: nothing was grabbed twice.
+    assert_eq!(env.grabs_sent(), 3);
+    let grabs = grabs_by_title(&env, &r.id).await;
+    assert_eq!(grabs.len(), 3);
+    for grab in grabs.values() {
+        assert_eq!(grab.request_id.as_deref(), Some(r.id.as_str()));
+    }
+}
+
+impl Env {
+    /// Puts series `series_id` in absolute order (`absolute`) or seasons
+    /// order, and gives each episode its place in the other order.
+    async fn order(&self, series_id: &str, absolute: bool, alt: &[(&Episode, (i64, i64))]) {
+        let order = if absolute { "absolute" } else { "seasons" };
+        self.exec(
+            "UPDATE series SET episode_order = ? WHERE id = ?",
+            &[order, series_id],
+        )
+        .await;
+        for (episode, (season, number)) in alt {
+            self.db
+                .db()
+                .query("UPDATE episodes SET alt_season = ?, alt_number = ? WHERE id = ?")
+                .bind(*season)
+                .bind(*number)
+                .bind(episode.id.as_str())
+                .execute(self.db.db())
+                .await
+                .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn absolute_order_searches_packs_by_the_aired_season() {
+    let mut env = env().await;
+    let shows = env.library(KIND_SHOWS, "hd").await;
+    let rows: Vec<(i64, i64)> = (1..=6).map(|n| (1, n)).collect();
+    let (series, eps) = env.series(&shows, &rows).await;
+    let alt: Vec<(&Episode, (i64, i64))> = (1..=6)
+        .map(|n| (&eps[&format!("1.{n}")], (1 + (n - 1) / 3, 1 + (n - 1) % 3)))
+        .collect();
+    env.order(&series.id, true, &alt).await;
+    env.list(&["Show.S02.1080p.WEB-DL.H.264-PACK"]);
+    let result = env.missing().await;
+    assert_eq!(result.wanted, 6);
+    // One pack search per aired season, not one for season 1.
+    let searches = env.searches();
+    let seasons: Vec<&str> = searches.iter().map(|s| s.q("season")).collect();
+    assert!(
+        seasons.contains(&"1") && seasons.contains(&"2"),
+        "{seasons:?}"
+    );
+    let pack = result
+        .grabs
+        .iter()
+        .find(|g| g.kind == "season")
+        .expect("the season 2 pack is grabbed");
+    let mut ids = pack.episode_ids.clone();
+    ids.sort();
+    let mut want: Vec<String> = ["1.4", "1.5", "1.6"]
+        .iter()
+        .map(|k| eps[*k].id.clone())
+        .collect();
+    want.sort();
+    assert_eq!(ids, want, "the aired S02 is the series' S01E04-E06");
+}
+
+#[tokio::test]
+async fn absolute_order_searches_an_episode_by_its_aired_place() {
+    let mut env = env().await;
+    let shows = env.library(KIND_SHOWS, "hd").await;
+    let (series, eps) = env.series(&shows, &[(1, 13)]).await;
+    env.order(&series.id, true, &[(&eps["1.13"], (2, 1))]).await;
+    env.list(&["Show.S02E01.1080p.WEB-DL.H.264-ONE"]);
+    let result = env.missing().await;
+    let searches = env.searches();
+    assert_eq!(searches.len(), 1, "{searches:?}");
+    assert_eq!(searches[0].q("season"), "2");
+    assert_eq!(searches[0].q("ep"), "1");
+    assert_eq!(result.grabbed, 1, "{result:?}");
+    assert_eq!(result.grabs[0].episode_ids, vec![eps["1.13"].id.clone()]);
+}
+
+#[tokio::test]
+async fn seasons_order_takes_a_release_named_in_absolute_order() {
+    let mut env = env().await;
+    let shows = env.library(KIND_SHOWS, "hd").await;
+    let (series, eps) = env.series(&shows, &[(2, 1)]).await;
+    env.order(&series.id, false, &[(&eps["2.1"], (1, 25))])
+        .await;
+    // A search asks for S02E01; the indexer answers with the S01E25 name.
+    env.list(&["Show.S01E25.1080p.WEB-DL.H.264-ONE"]);
+    let result = env.missing().await;
+    let searches = env.searches();
+    assert_eq!(searches[0].q("season"), "2");
+    assert_eq!(searches[0].q("ep"), "1");
+    assert_eq!(result.grabbed, 1, "{result:?}");
+    assert_eq!(result.grabs[0].episode_ids, vec![eps["2.1"].id.clone()]);
+}
+
+#[tokio::test]
+async fn the_rss_job_matches_releases_by_the_other_order() {
+    let mut env = env().await;
+    let shows = env.library(KIND_SHOWS, "hd").await;
+    let rows: Vec<(i64, i64)> = (1..=4).map(|n| (1, n)).collect();
+    let (series, eps) = env.series(&shows, &rows).await;
+    let alt: Vec<(&Episode, (i64, i64))> = (1..=4)
+        .map(|n| (&eps[&format!("1.{n}")], (1 + (n - 1) / 2, 1 + (n - 1) % 2)))
+        .collect();
+    env.order(&series.id, true, &alt).await;
+    env.list_dated(&[
+        (
+            "Show.S02.1080p.WEB-DL.H.264-PACK",
+            "Tue, 14 Nov 2023 22:13:20 +0000",
+        ),
+        (
+            "Show.S02E09.1080p.WEB-DL.H.264-NONE",
+            "Tue, 14 Nov 2023 22:12:00 +0000",
+        ),
+    ]);
+    let result = env.rss().await;
+    assert_eq!(result.matched, 1, "{result:?}");
+    assert_eq!(result.grabbed, 1);
+    assert_eq!(result.grabs[0].kind, "season");
+    let mut ids = result.grabs[0].episode_ids.clone();
+    ids.sort();
+    let mut want = vec![eps["1.3"].id.clone(), eps["1.4"].id.clone()];
+    want.sort();
+    assert_eq!(ids, want);
+}
+
+/// A (season, number) place.
+type At = (i64, i64);
+
+fn moves(list: &[(At, At)], ids: &[String]) -> Vec<crate::catalog::EpisodeMove> {
+    list.iter()
+        .zip(ids)
+        .map(|((from, to), id)| crate::catalog::EpisodeMove {
+            id: id.clone(),
+            from: *from,
+            to: *to,
+        })
+        .collect()
+}
+
+/// The open requests of `tm-show`: (season, episodes), by season.
+async fn open_requests(env: &Env) -> Vec<(Option<u32>, Vec<u32>, String)> {
+    let mut out: Vec<(Option<u32>, Vec<u32>, String)> = env
+        .db
+        .db()
+        .query(
+            "SELECT id, season, episodes FROM requests WHERE metadata_id = 'tm-show' \
+             AND state IN ('pending', 'wanted', 'grabbed')",
+        )
+        .fetch_all(env.db.db())
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| {
+            let season: Option<i64> = r.get("season").unwrap();
+            let episodes: String = r.get("episodes").unwrap();
+            (
+                season.map(|s| s as u32),
+                serde_json::from_str(&episodes).unwrap_or_default(),
+                r.get("id").unwrap(),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+#[tokio::test]
+async fn a_season_request_follows_its_episodes_when_the_seasons_split_and_join() {
+    let mut env = env().await;
+    let (shows, eps, _) = request_env(&mut env).await;
+    let series_id = eps["1.1"].series_id.clone();
+    let request = season_request(&env, &shows).await;
+    let ids: Vec<String> = ["1.1", "1.2", "1.3"]
+        .iter()
+        .map(|k| eps[*k].id.clone())
+        .collect();
+    let store = RequestStore::new(env.db.db().clone());
+
+    // Split: E2 and E3 become S02E01 and S02E02.
+    let split = moves(
+        &[((1, 1), (1, 1)), ((1, 2), (2, 1)), ((1, 3), (2, 2))],
+        &ids,
+    );
+    store
+        .remap_series(&series_id, &split, Timestamp::now())
+        .await
+        .unwrap();
+    let open = open_requests(&env).await;
+    assert_eq!(open.len(), 2, "{open:?}");
+    assert_eq!((open[0].0, open[0].1.clone()), (Some(1), vec![]));
+    assert_eq!(open[0].2, request.id, "the request keeps season 1");
+    assert_eq!(
+        (open[1].0, open[1].1.clone()),
+        (Some(2), vec![]),
+        "a whole season 2 request"
+    );
+
+    // Join: both seasons fold into season 1 again; one request stays.
+    let join = moves(
+        &[((1, 1), (1, 1)), ((2, 1), (1, 2)), ((2, 2), (1, 3))],
+        &ids,
+    );
+    store
+        .remap_series(&series_id, &join, Timestamp::now())
+        .await
+        .unwrap();
+    let open = open_requests(&env).await;
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert_eq!((open[0].0, open[0].1.clone()), (Some(1), vec![]));
+    assert_eq!(open[0].2, request.id);
+    let cancelled = env
+        .db
+        .db()
+        .query(
+            "SELECT COUNT(*) AS n FROM requests WHERE state = 'cancelled' AND reason = 'duplicate'",
+        )
+        .fetch_one(env.db.db())
+        .await
+        .unwrap()
+        .get::<i64>("n")
+        .unwrap();
+    assert_eq!(cancelled, 1);
+}
+
+#[tokio::test]
+async fn an_episode_request_moves_with_its_episodes() {
+    let mut env = env().await;
+    let (shows, eps, _) = request_env(&mut env).await;
+    let series_id = eps["1.1"].series_id.clone();
+    let request = season_request(&env, &shows).await;
+    env.exec(
+        "UPDATE requests SET episodes = '[3]' WHERE id = ?",
+        &[&request.id],
+    )
+    .await;
+    let ids: Vec<String> = ["1.1", "1.2", "1.3"]
+        .iter()
+        .map(|k| eps[*k].id.clone())
+        .collect();
+    let split = moves(
+        &[((1, 1), (1, 1)), ((1, 2), (2, 1)), ((1, 3), (2, 2))],
+        &ids,
+    );
+    RequestStore::new(env.db.db().clone())
+        .remap_series(&series_id, &split, Timestamp::now())
+        .await
+        .unwrap();
+    let open = open_requests(&env).await;
+    assert_eq!(open, vec![(Some(2), vec![2], request.id.clone())]);
+}
+
+/// The single grab of the test env.
+async fn only_grab(env: &Env) -> GrabRecord {
+    let mut grabs = GrabStore::new(env.db.db().clone()).active().await.unwrap();
+    assert_eq!(grabs.len(), 1, "{grabs:?}");
+    grabs.remove(0)
+}
+
+#[tokio::test]
+async fn a_grab_follows_its_episode_when_the_order_switches_and_imports_onto_the_row() {
+    let mut env = env().await;
+    let shows = env.library(KIND_SHOWS, "hd").await;
+    // Absolute order: the series' S01E03 airs as S02E01.
+    let (series, eps) = env.series(&shows, &[(1, 1), (1, 2), (1, 3)]).await;
+    env.order(
+        &series.id,
+        true,
+        &[
+            (&eps["1.1"], (1, 1)),
+            (&eps["1.2"], (1, 2)),
+            (&eps["1.3"], (2, 1)),
+        ],
+    )
+    .await;
+    for k in ["1.1", "1.2"] {
+        crate::catalog::tests::episode_file(
+            &env.catalog,
+            &shows,
+            &eps[k],
+            &format!("Show/Season 01/Show - S01E0{}.mkv", &k[2..]),
+        )
+        .await;
+    }
+    const RELEASE: &str = "Show.S02E01.1080p.WEB-DL.H.264-ONE";
+    env.list(&[RELEASE]);
+    assert_eq!(env.missing().await.grabbed, 1);
+    let before = only_grab(&env).await;
+    let target = before.target.clone().unwrap();
+    assert_eq!(target["season"], 1);
+    assert_eq!(target["episodes"][0]["number"], 3);
+
+    // Switch to seasons order: the row moves to S02E01 and the grab with it.
+    env.exec(
+        "UPDATE series SET episode_order = 'seasons' WHERE id = ?",
+        &[&series.id],
+    )
+    .await;
+    let plan = crate::catalog::Regroup {
+        target: vec![(1, 1), (1, 2), (2, 1)],
+        sources: vec![vec![(1, 1), (1, 2), (1, 3)], vec![(1, 1), (1, 2), (2, 1)]],
+        alternate: vec![(1, 1), (1, 2), (1, 3)],
+    };
+    let hook = RequestStore::new(env.db.db().clone());
+    let done = env
+        .catalog
+        .regroup_episodes(&series.id, &plan, Some(&hook))
+        .await
+        .unwrap();
+    assert!(done.moved());
+    let grab = only_grab(&env).await;
+    let target = grab.target.clone().unwrap();
+    assert_eq!(target["season"], 2, "{target}");
+    assert_eq!(target["episodes"][0]["number"], 1, "{target}");
+    assert_eq!(target["episodes"][0]["alt"], json!([1, 3]), "{target}");
+    // The moved row is still in flight, not wanted again.
+    env.exec("UPDATE episodes SET searched_at = NULL", &[])
+        .await;
+    let result = env.missing().await;
+    assert_eq!(result.skipped_in_flight, 1, "{result:?}");
+    assert_eq!(result.wanted, 0, "{result:?}");
+
+    // The import names the file by the row's new place, and the scanner
+    // links it to that row.
+    let downloads = tempfile::tempdir().unwrap();
+    let job = downloads.path().join(RELEASE);
+    std::fs::create_dir_all(&job).unwrap();
+    std::fs::write(job.join(format!("{RELEASE}.mkv")), vec![7u8; 1000]).unwrap();
+    let importer = super::import::Importer::new(
+        Arc::clone(&env.catalog) as Arc<dyn super::import::Libraries>,
+        crate::admin::naming::store::Store::new(env.db.db().clone()),
+        QualityStore::new(env.db.db().clone()),
+        None,
+    );
+    let target: super::import::Target = serde_json::from_value(target).unwrap();
+    let imported = importer
+        .import(
+            Some(&target),
+            job.to_str().unwrap(),
+            RELEASE,
+            crate::release::Protocol::Usenet,
+        )
+        .await
+        .unwrap();
+    assert_eq!(imported.files.len(), 1);
+    let rel = imported.files[0]
+        .strip_prefix(&shows.root_path)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(rel.contains("S02E01"), "{rel}");
+    let owner = crate::scan::shows::ShowIndex::new(Arc::clone(&env.catalog), &shows.id)
+        .owner_for(&rel)
+        .await
+        .unwrap()
+        .expect("an episode");
+    assert_eq!(owner.id, eps["1.3"].id, "the file lands on the moved row");
+    let row = Episode {
+        id: owner.id.clone(),
+        ..Episode::default()
+    };
+    crate::catalog::tests::episode_file(&env.catalog, &shows, &row, &rel).await;
+    settle(&env, &grab, "imported").await;
+    env.exec("UPDATE episodes SET searched_at = NULL", &[])
+        .await;
+    let result = env.missing().await;
+    assert_eq!(result.wanted, 0, "Wanted no longer lists it: {result:?}");
+    assert_eq!(result.skipped_in_flight, 0, "{result:?}");
+}
+
+#[tokio::test]
+async fn a_merged_request_hands_its_grabs_to_the_request_that_stays() {
+    let mut env = env().await;
+    let (shows, eps, _) = request_env(&mut env).await;
+    let series_id = eps["1.1"].series_id.clone();
+    let request = season_request(&env, &shows).await;
+    let ids: Vec<String> = ["1.1", "1.2", "1.3"]
+        .iter()
+        .map(|k| eps[*k].id.clone())
+        .collect();
+    let store = RequestStore::new(env.db.db().clone());
+    let split = moves(
+        &[((1, 1), (1, 1)), ((1, 2), (2, 1)), ((1, 3), (2, 2))],
+        &ids,
+    );
+    store
+        .remap_series(&series_id, &split, Timestamp::now())
+        .await
+        .unwrap();
+    let open = open_requests(&env).await;
+    let copy = open[1].2.clone();
+    assert_ne!(copy, request.id);
+    // The season 2 copy grabs a pack, and an issue names it.
+    env.exec(
+        "INSERT INTO grabs (id, client_name, client_item_id, protocol, release_title, guid, \
+         state, created_at, updated_at, request_id) \
+         VALUES ('g2', 'SAB', 'x', 'usenet', 'Show.S02.1080p', 'guid', 'downloading', 0, 0, ?)",
+        &[&copy],
+    )
+    .await;
+    env.exec(
+        "UPDATE requests SET grab_id = 'g2', state = 'grabbed' WHERE id = ?",
+        &[&copy],
+    )
+    .await;
+    env.exec(
+        "INSERT INTO issues (id, created_at, updated_at, reporter_name, request_id, code, \
+         status, title, note, report) \
+         VALUES ('is1', 0, 0, 'viewer', ?, 'other', 'open', 'Stuck', '', '{}')",
+        &[&copy],
+    )
+    .await;
+    // Join: the copy merges into the request and is cancelled.
+    let join = moves(
+        &[((1, 1), (1, 1)), ((2, 1), (1, 2)), ((2, 2), (1, 3))],
+        &ids,
+    );
+    store
+        .remap_series(&series_id, &join, Timestamp::now())
+        .await
+        .unwrap();
+    let open = open_requests(&env).await;
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert_eq!(open[0].2, request.id);
+    let grab = GrabStore::new(env.db.db().clone())
+        .get("g2")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(grab.request_id.as_deref(), Some(request.id.as_str()));
+    let kept = store.get(&request.id).await.unwrap().unwrap();
+    assert_eq!(kept.grab_id.as_deref(), Some("g2"), "it holds the grab now");
+    let issue: String = env
+        .db
+        .db()
+        .query("SELECT request_id FROM issues WHERE id = 'is1'")
+        .fetch_one(env.db.db())
+        .await
+        .unwrap()
+        .get("request_id")
+        .unwrap();
+    assert_eq!(issue, request.id);
+}
+
+#[tokio::test]
+async fn request_seasons_follow_the_library_series_episode_order() {
+    use super::requests::Titles;
+    let mut env = env().await;
+    let (shows, eps, _) = request_env(&mut env).await;
+    let series_id = eps["1.1"].series_id.clone();
+    // The guide (seasons order) lists two seasons of 2 and 1 episodes.
+    for (id, kind, season, episode) in [
+        ("g-s1", "season", 1, None),
+        ("g-e1", "episode", 1, Some(1)),
+        ("g-e2", "episode", 1, Some(2)),
+        ("g-s2", "season", 2, None),
+        ("g-e3", "episode", 2, Some(1)),
+    ] {
+        env.db
+            .db()
+            .query(
+                "INSERT INTO titles_metadata (id, kind, provider, provider_id, title, fetched_at, \
+                 parent_id, season_number, episode_number) \
+                 VALUES (?, ?, 'tvdb:guide', ?, ?, 0, 'tm-show', ?, ?)",
+            )
+            .bind(id)
+            .bind(kind)
+            .bind(id)
+            .bind(id)
+            .bind(season)
+            .bind(episode)
+            .execute(env.db.db())
+            .await
+            .unwrap();
+    }
+    let counts = |seasons: Vec<super::requests::SeasonFacts>| -> Vec<(u32, u32)> {
+        seasons
+            .into_iter()
+            .map(|s| (s.number, s.episode_count))
+            .collect()
+    };
+    // The library series is in absolute order: one season of 3.
+    env.order(&series_id, true, &[]).await;
+    let library = env
+        .catalog
+        .seasons("tm-show", Some(&shows.id))
+        .await
+        .unwrap();
+    assert_eq!(counts(library), vec![(1, 3)]);
+    // A library that does not hold the title, or none, reads the guide.
+    let elsewhere = env.catalog.seasons("tm-show", Some("other")).await.unwrap();
+    assert_eq!(counts(elsewhere), vec![(1, 2), (2, 1)]);
+    let guide = env.catalog.seasons("tm-show", None).await.unwrap();
+    assert_eq!(counts(guide), vec![(1, 2), (2, 1)]);
+    // Switched to seasons order, the library's seasons follow the rows.
+    env.exec(
+        "UPDATE series SET episode_order = 'seasons' WHERE id = ?",
+        &[&series_id],
+    )
+    .await;
+    let plan = crate::catalog::Regroup {
+        target: vec![(1, 1), (1, 2), (2, 1)],
+        sources: vec![vec![(1, 1), (1, 2), (1, 3)]],
+        alternate: vec![(1, 1), (1, 2), (1, 3)],
+    };
+    env.catalog
+        .regroup_episodes(&series_id, &plan, None)
+        .await
+        .unwrap();
+    let library = env
+        .catalog
+        .seasons("tm-show", Some(&shows.id))
+        .await
+        .unwrap();
+    assert_eq!(counts(library), vec![(1, 2), (2, 1)]);
 }

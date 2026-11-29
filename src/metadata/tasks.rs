@@ -261,6 +261,7 @@ pub async fn hand_off(
         JobSpec {
             kind: JOB_KIND.to_string(),
             key: lib.id.clone(),
+            subject: None,
             priority,
             created_by: String::new(),
             params: None,
@@ -325,6 +326,7 @@ impl Tasks {
                 &JobSpec {
                     kind: JOB_KIND.to_string(),
                     key: library_id.to_string(),
+                    subject: None,
                     priority,
                     created_by: created_by.to_string(),
                     params: None,
@@ -400,6 +402,7 @@ impl Tasks {
                     &JobSpec {
                         kind: JOB_KIND.to_string(),
                         key: format!("credits-backfill:{id}"),
+                        subject: None,
                         priority: Priority::Background,
                         created_by: String::new(),
                         params: None,
@@ -430,6 +433,16 @@ impl Tasks {
             .map_err(tasks_error)
     }
 
+    /// Refreshes series `id` in this task, as an administrator's change
+    /// needs it done before the answer (a new episode order moves the
+    /// rows). A refresh that did not match the series is not an error.
+    pub async fn refresh_series_now(&self, id: &str) -> Result<()> {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let (_, error) =
+            super::with_cancel(cancel.clone(), self.svc.refresh_series(id, &cancel)).await;
+        error.map_or(Ok(()), Err)
+    }
+
     /// Starts the timed refresh for one provider's feed.
     pub async fn start_changes(
         &self,
@@ -441,6 +454,7 @@ impl Tasks {
                 &JobSpec {
                     kind: JOB_KIND.to_string(),
                     key: format!("{CHANGES_KEY}{provider}"),
+                    subject: None,
                     priority,
                     created_by: String::new(),
                     params: None,

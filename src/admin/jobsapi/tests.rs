@@ -137,6 +137,7 @@ impl Env {
                 &NewJob {
                     kind: kind.to_string(),
                     key: key.to_string(),
+                    subject: None,
                     priority,
                     created_by: "u1".to_string(),
                     params: None,
@@ -1249,6 +1250,7 @@ impl ScanStarter for FakeScans {
                     &NewJob {
                         kind: "scan".to_string(),
                         key: library_id.to_string(),
+                        subject: None,
                         priority: Priority::Requested,
                         created_by: created_by.to_string(),
                         params: None,
@@ -1296,6 +1298,7 @@ impl MetadataStarter for FakeMetadata {
                     &NewJob {
                         kind: "metadata".to_string(),
                         key: library_id.to_string(),
+                        subject: None,
                         priority,
                         created_by: created_by.to_string(),
                         params: None,
@@ -1848,6 +1851,7 @@ async fn metadata_result_lists_failed_task_errors() {
             &NewJob {
                 kind: "metadata".to_string(),
                 key: "lib".to_string(),
+                subject: None,
                 priority: Priority::Normal,
                 created_by: String::new(),
                 params: None,

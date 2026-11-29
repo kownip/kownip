@@ -493,17 +493,17 @@ impl Client {
         String::new()
     }
 
-    /// The seasons of the episode group that numbers `series_id` in
-    /// `seasons` seasons, when TMDB has one: a production or TV group with
-    /// exactly that many groups, the fullest if several. TMDB's own season list
-    /// folds a multi-cour show into one long season; these groups keep the
-    /// aired seasons. `None` when no group fits.
+    /// The numbered seasons of the episode group that splits `series_id`'s
+    /// own season list (`listed` numbered seasons) into more seasons, when
+    /// TMDB has one: a production or TV group, the fullest first. TMDB's own
+    /// season list folds a multi-cour show into one long season; these
+    /// groups keep the aired seasons. `None` when no group splits the list.
     pub async fn season_groups(
         &self,
         series_id: &str,
-        seasons: i64,
+        listed: i64,
     ) -> Result<Option<Vec<crate::catalog::GuideSeason>>> {
-        if seasons <= 0
+        if listed <= 0
             || series_id
                 .parse::<u64>()
                 .ok()
@@ -519,19 +519,34 @@ impl Client {
             .await?;
         let list: GroupList = serde_json::from_slice(&body)
             .map_err(|e| Error::Message(format!("tmdb: decode episode groups: {e}")))?;
-        let Some(pick) = list
+        // `group_count` counts a specials group too, so a candidate is only
+        // known to split the list once its groups are read.
+        let mut candidates: Vec<&GroupSummary> = list
             .results
             .iter()
-            .filter(|g| SEASON_GROUP_TYPES.contains(&g.kind) && g.group_count == seasons)
-            .max_by_key(|g| g.episode_count)
-        else {
-            return Ok(None);
-        };
-        let body = self
-            .get(&format!("/tv/episode_group/{}", pick.id), values)
-            .await?;
-        let details: GroupDetails = serde_json::from_slice(&body)
-            .map_err(|e| Error::Message(format!("tmdb: decode episode group: {e}")))?;
+            .filter(|g| SEASON_GROUP_TYPES.contains(&g.kind) && g.group_count > listed)
+            .collect();
+        candidates.sort_by_key(|g| std::cmp::Reverse(g.episode_count));
+        for pick in candidates {
+            let body = self
+                .get(&format!("/tv/episode_group/{}", pick.id), values.clone())
+                .await?;
+            let details: GroupDetails = serde_json::from_slice(&body)
+                .map_err(|e| Error::Message(format!("tmdb: decode episode group: {e}")))?;
+            let numbered = details.groups.iter().filter(|g| g.order > 0).count() as i64;
+            if numbered > listed {
+                return self.group_seasons(details).await.map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    /// The numbered seasons of an episode group, episodes numbered by their
+    /// order in the group.
+    async fn group_seasons(
+        &self,
+        details: GroupDetails,
+    ) -> Result<Vec<crate::catalog::GuideSeason>> {
         let config = self.images().await?;
         let base = config.base_url.trim_end_matches('/').to_string();
         let size = pick_size(&config.still_sizes, STILL_SIZE);
@@ -574,7 +589,7 @@ impl Client {
             .filter(|s| s.number > 0)
             .collect();
         out.sort_by_key(|s| s.number);
-        Ok(Some(out))
+        Ok(out)
     }
 
     /// Fetches one season of a series, including its episodes and images.

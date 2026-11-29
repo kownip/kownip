@@ -15,6 +15,7 @@ mod collections;
 mod import;
 mod libraries;
 mod metadata_store;
+mod regroup;
 mod step5_store;
 mod store;
 mod titles_equality;
