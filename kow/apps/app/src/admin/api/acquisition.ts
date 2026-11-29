@@ -65,7 +65,11 @@ export const deleteMapping = (mapping: string) => request<undefined>(`${MAPPINGS
 
 export const searchReleases = (input: ReleaseSearchInput) =>
   request<ReleaseSearchResult>('/api/v1/admin/release-searches', { method: 'POST', body: input })
-export const listGrabs = () => request<{ items: Grab[] }>('/api/v1/admin/grabs')
+/** Every grab one request made, in any state, newest first. A request makes a few grabs, so one page holds them. */
+export const listRequestGrabs = (requestId: string) =>
+  request<{ items: Grab[]; next_cursor: string | null }>(`/api/v1/admin/grabs?request=${encodeURIComponent(requestId)}&limit=500`)
+/** One grab, in any state. */
+export const getGrab = (grab: string) => request<Grab>(`/api/v1/admin/grabs/${id(grab)}`)
 export const createGrab = (grab: GrabInput) => request<Grab>('/api/v1/admin/grabs', { method: 'POST', body: grab })
 export const listBlocklist = () => request<{ items: BlocklistEntry[] }>('/api/v1/admin/blocklist')
 export const deleteBlocked = (entry: string) =>
@@ -118,7 +122,12 @@ export const useMappings = () => useQuery({ queryKey: keys.mappings, queryFn: li
 export const useClientItems = (client: string | undefined) =>
   useQuery({ queryKey: ['client-items', client], queryFn: () => listClientItems(client!), enabled: !!client, refetchInterval: 10_000 })
 /** The newest grabs; moss polls the clients every minute, so this follows at the same pace. */
-export const useGrabs = () => useQuery({ queryKey: keys.grabs, queryFn: listGrabs, refetchInterval: 30_000 })
+/** One request's grabs; moss polls the clients every minute, so this follows at the same pace. */
+export const useRequestGrabs = (requestId: string | undefined) =>
+  useQuery({ queryKey: [...keys.grabs, 'request', requestId], queryFn: () => listRequestGrabs(requestId!), enabled: !!requestId, refetchInterval: 30_000 })
+/** One grab, read again at the same pace. */
+export const useGrabById = (grab: string | undefined) =>
+  useQuery({ queryKey: [...keys.grabs, 'one', grab], queryFn: () => getGrab(grab!), enabled: !!grab, refetchInterval: 30_000 })
 export const useBlocklist = () => useQuery({ queryKey: keys.blocklist, queryFn: listBlocklist })
 /** The queue, read live from the clients; polled while shown. */
 export const useQueue = () => useQuery({ queryKey: keys.queue, queryFn: listQueue, refetchInterval: 10_000 })
@@ -159,8 +168,8 @@ export const useDeleteBlocked = () => useSaving(deleteBlocked, [keys.blocklist])
 export const useActOnRequest = () =>
   useSaving(({ requestId, action }: { requestId: string; action: RequestAction }) => actOnRequest(requestId, action), [keys.requests, keys.grabs])
 export const useRemoveGrab = () =>
-  useSaving(({ grab, blocklist }: { grab: string; blocklist: boolean }) => removeGrab(grab, blocklist), [keys.queue, keys.history, keys.blocklist, keys.requests])
-export const useRetryGrabImport = () => useSaving(retryGrabImport, [keys.queue, keys.history])
+  useSaving(({ grab, blocklist }: { grab: string; blocklist: boolean }) => removeGrab(grab, blocklist), [keys.queue, keys.history, keys.grabs, keys.blocklist, keys.requests])
+export const useRetryGrabImport = () => useSaving(retryGrabImport, [keys.queue, keys.history, keys.grabs])
 export const useSetLibraryProfile = () =>
   useSaving(({ library, profile }: { library: string; profile: string | null }) => setLibraryProfile(library, profile), [keys.libraryProfiles])
 export const useCancelRequest = () => useSaving(cancelRequest, [keys.requests])

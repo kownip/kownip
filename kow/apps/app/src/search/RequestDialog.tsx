@@ -3,15 +3,15 @@
 // Search now, and the series options (monitor, monitor new seasons, series type) or the film's minimum availability.
 // The choices and defaults come from GET /requests/options. Request sends only what differs from the defaults.
 import { useId, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Checkbox, Select, Switch, TextInput, useToast } from '@kow/shared'
+import { useQuery } from '@tanstack/react-query'
+import { Checkbox, Select, Switch, TextInput } from '@kow/shared'
 import { TitleDialog } from '../title/TitleDialog'
 import { TagField } from '../title/TagField'
 import { AVAILABILITY, NEW_SEASONS, Row, SERIES_TYPES } from '../title/EditTitleDialog'
 import { normalizeTag, refusedField, tagProblem } from '../title/titleAdmin'
 import {
-  MONITORS, STATE_TEXT, createRequest, draftFrom, folderProblem, knownServers, libraryProfile, loadRequestOptions,
-  optionsKey, recordCreated, requestBody, requestRefusal, type RequestDraft, type RequestOptions, type TitleRequestCreated,
+  MONITORS, draftFrom, folderProblem, isRequestExists, knownServers, libraryProfile, librarySeasons, loadRequestOptions, optionsKey,
+  requestBody, requestRefusal, seasonsForLibrary, useCreateRequest, useRequestInFlight, type RequestDraft, type RequestOptions, type TitleRequestCreated,
 } from './requests'
 import './RequestDialog.css'
 
@@ -34,12 +34,12 @@ export function RequestDialog({ metadataId, title, onClose, onDone }: {
   onDone?: (created: TitleRequestCreated) => void
 }) {
   const options = useQuery({ queryKey: optionsKey(metadataId), queryFn: () => loadRequestOptions(metadataId), retry: false })
-  const [sending, setSending] = useState(false)
+  const create = useCreateRequest(metadataId)
+  // A request for this title from any component (the card, the Discover row) blocks this one too.
+  const sending = useRequestInFlight(metadataId)
   const [refusal, setRefusal] = useState<{ field?: string; text: string } | null>(null)
   const [draft, setDraft] = useState<RequestDraft | null>(null)
   const [tagText, setTagText] = useState('')
-  const client = useQueryClient()
-  const toast = useToast()
   const o = options.data
   const form = draft ?? (o ? draftFrom(o) : null)
   const set = (change: Partial<RequestDraft>) => {
@@ -53,23 +53,21 @@ export function RequestDialog({ metadataId, title, onClose, onDone }: {
   const tagError = pendingTag ? tagProblem(pendingTag) : null
   const folderError = form ? folderProblem(form.folder) : null
   const series = o?.kind === 'series'
-  const noSeasons = !!(o && series && o.seasons.length > 0 && form && form.seasons.length === 0)
+  const noSeasons = !!(o && series && form && librarySeasons(o, form.library_id).length > 0 && form.seasons.length === 0)
 
   const send = async () => {
     if (!o || !form) return
     if (tagError) { setRefusal({ field: 'tags', text: tagError }); return }
     if (folderError) return
     const final = pendingTag && !form.tags.includes(pendingTag) ? { ...form, tags: [...form.tags, pendingTag].toSorted() } : form
-    setSending(true)
     setRefusal(null)
     try {
-      const created = await createRequest(requestBody(o, final))
-      recordCreated(client, created)
-      toast(STATE_TEXT[created.state])
+      const { created } = await create.mutateAsync(requestBody(o, final))
       onDone?.(created)
       onClose()
     } catch (err) {
-      setSending(false)
+      // The hook said "Already requested." and reloads the list: the card shows the open request.
+      if (isRequestExists(err)) { onClose(); return }
       const field = refusedField(err)
       setRefusal({ field: field && FIELDS.has(field) ? field : undefined, text: requestRefusal(err) })
     }
@@ -80,7 +78,7 @@ export function RequestDialog({ metadataId, title, onClose, onDone }: {
       {refusal && !refusal.field && <p className="tdf-error drawer-foot-start" role="alert">{refusal.text}</p>}
       <button type="button" className="btn" onClick={onClose}>Cancel</button>
       <button type="button" className="btn primary" disabled={!o || sending || noSeasons || !!folderError} onClick={() => void send()}>
-        {sending ? 'Requesting…' : 'Request'}
+        {create.isPending ? 'Requesting…' : 'Request'}
       </button>
     </>
   )
@@ -118,7 +116,8 @@ function RequestForm({ o, form, set, tagText, setTagText, refusal, folderError, 
     return c ? `${c.name} (${PROTOCOL[c.protocol] ?? c.protocol})` : 'Automatic'
   }
   const fieldError = (field: string) => (refusal?.field === field ? refusal.text : undefined)
-  const allSeasons = o.seasons.map((s) => s.number)
+  const seasons = librarySeasons(o, form.library_id)
+  const allSeasons = seasons.map((s) => s.number)
   const picked = new Set(form.seasons)
   const toggleSeason = (n: number, on: boolean) => set({ seasons: on ? [...form.seasons, n] : form.seasons.filter((s) => s !== n) })
   const folderShown = folderError ?? fieldError('folder')
@@ -131,13 +130,13 @@ function RequestForm({ o, form, set, tagText, setTagText, refusal, folderError, 
       </Row>
       <Row label="Library" hint={o.libraries.length === 0 ? 'No library can hold this title.' : undefined}>
         <Select field name="Library" value={library?.name ?? 'None'}
-          items={o.libraries.map((l) => ({ label: l.name, checked: l.id === form.library_id, onSelect: () => set({ library_id: l.id, profile_id: null }) }))} />
+          items={o.libraries.map((l) => ({ label: l.name, checked: l.id === form.library_id, onSelect: () => set({ library_id: l.id, profile_id: null, seasons: seasonsForLibrary(o, form, l.id) }) }))} />
       </Row>
 
       {series && (
         <fieldset className="tdf-field rqd-seasons">
           <legend className="tdf-label">Seasons</legend>
-          {o.seasons.length === 0 ? (
+          {seasons.length === 0 ? (
             <p className="tdf-hint">The guide has no seasons for this series. kownip requests every season it finds later.</p>
           ) : (
             <>
@@ -145,7 +144,7 @@ function RequestForm({ o, form, set, tagText, setTagText, refusal, folderError, 
                 indeterminate={form.seasons.length > 0 && !allSeasons.every((n) => picked.has(n))}
                 onChange={(e) => set({ seasons: e.currentTarget.checked ? allSeasons : [] })} />
               <ul className="rqd-season-list">
-                {o.seasons.map((s) => (
+                {seasons.map((s) => (
                   <li key={s.number} className="rqd-season" data-material="well">
                     <label className="rqd-season-row">
                       <Checkbox aria-label={seasonName(s.number)} checked={picked.has(s.number)} onChange={(e) => toggleSeason(s.number, e.currentTarget.checked)} />

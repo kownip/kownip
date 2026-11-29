@@ -1,5 +1,5 @@
 import { Dash } from '../pages/LibraryStatus'
-import { progressView } from '../pages/jobsModel'
+import { KIND_WORD, progressView } from '../pages/jobsModel'
 import type { Job } from '../api/client'
 import { ProgressBar } from './ProgressBar'
 
@@ -15,7 +15,7 @@ export function Progress({ job, library, showPhase }: { job: Job | undefined; li
         done={v.bar.done}
         total={v.bar.total}
         text={showPhase ? <span>{v.text}</span> : undefined}
-        label={`${library} ${job.kind === 'scan' ? 'scan' : 'metadata'} progress`}
+        label={`${library} ${KIND_WORD[job.kind].toLowerCase()} progress`}
       />
     )
   }

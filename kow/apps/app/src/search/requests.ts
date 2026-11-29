@@ -1,7 +1,9 @@
 // The reads and writes of a title request (the quick info card and the Request dialog), the body the dialog sends,
 // and the text for moss's refusals.
-import type { QueryClient } from '@tanstack/react-query'
-import { ApiError, getConfig, request, type components } from '@kow/shared'
+import { useIsMutating, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useNavigate } from 'react-router'
+import { ApiError, getConfig, request, requestWithStatus, useToast, type components } from '@kow/shared'
+import { episodesLine, until } from '../title/acquisition'
 import { refusalText } from '../title/titleAdmin'
 
 export type RequestOptions = components['schemas']['RequestOptions']
@@ -17,15 +19,65 @@ export const MY_REQUESTS_KEY = ['my-requests'] as const
 export const loadRequestOptions = (metadataId: string) =>
   request<RequestOptions>(`/api/v1/requests/options?metadata_id=${encodeURIComponent(metadataId)}`)
 export const loadMyRequests = () => request<{ items: TitleRequest[] }>('/api/v1/requests')
-export const createRequest = (body: RequestBody) => request<TitleRequestCreated>('/api/v1/requests', { method: 'POST', body })
+/** moss's answer to `POST /requests`. `existing` is true for a 200: an open request already covered everything asked,
+    so nothing new was stored. */
+export type CreateAnswer = { created: TitleRequestCreated; existing: boolean }
+export async function createRequest(body: RequestBody): Promise<CreateAnswer> {
+  const { status, data } = await requestWithStatus<TitleRequestCreated>('/api/v1/requests', { method: 'POST', body })
+  return { created: data, existing: status === 200 }
+}
 
-/** Puts the new request records in the caller's request list (so the card shows them at once), then reloads it. */
+/** The key of the request mutation for one title. Every request button for the title is disabled while one runs. */
+export const createRequestKey = (metadataId: string) => ['create-request', metadataId] as const
+
+/** True while any request for the title is in flight, from any component. */
+export const useRequestInFlight = (metadataId: string) => useIsMutating({ mutationKey: createRequestKey(metadataId) }) > 0
+
+/** Puts the request records in the caller's request list (so the card shows them at once), then reloads it. A record
+    that is in the list already (moss gave back an open request) is replaced, not added twice. */
 export function recordCreated(client: QueryClient, created: TitleRequestCreated) {
   const { also_created: more = [], ...first } = created
-  client.setQueryData<{ items: TitleRequest[] }>(MY_REQUESTS_KEY, (old) => ({ items: [first, ...more, ...(old?.items ?? [])] }))
+  const records: TitleRequest[] = [first, ...more]
+  const ids = new Set(records.map((r) => r.id))
+  client.setQueryData<{ items: TitleRequest[] }>(MY_REQUESTS_KEY, (old) => ({ items: [...records, ...(old?.items ?? []).filter((r) => !ids.has(r.id))] }))
   void client.invalidateQueries({ queryKey: MY_REQUESTS_KEY })
+  // The card shows "In your library" when moss added the title.
+  void client.invalidateQueries({ queryKey: ['title-metadata', first.metadata_id] })
   // The title page shows the request in its episode rows.
   void client.invalidateQueries({ queryKey: ['title-acquisition'] })
+}
+
+/** The toast text for moss's answer. */
+export function createdText({ created, existing }: CreateAnswer): string {
+  if (existing) return 'Already requested.'
+  if (created.state === 'pending' || !created.title_id) return STATE_TEXT[created.state]
+  return created.searching ? 'Added to your library. Searching for releases.' : 'Added to your library.'
+}
+
+/** moss refused a film that has an open request in the library (409 `request_exists`). */
+export const isRequestExists = (err: unknown) => err instanceof ApiError && err.code === 'request_exists'
+
+/** The request mutation for one title, shared by the card, the Discover row and the Request dialog. On success it
+    updates the caches and shows a toast (with Open when the title is in the library). On `request_exists` it reloads
+    the request list, so the open request shows, and says "Already requested." */
+export function useCreateRequest(metadataId: string) {
+  const client = useQueryClient()
+  const toast = useToast()
+  const navigate = useNavigate()
+  return useMutation({
+    mutationKey: createRequestKey(metadataId),
+    mutationFn: createRequest,
+    onSuccess: (answer) => {
+      recordCreated(client, answer.created)
+      const titleId = answer.created.title_id
+      toast(createdText(answer), titleId ? { action: { label: 'Open', onClick: () => void navigate(`/title/${titleId}`) } } : undefined)
+    },
+    onError: (err) => {
+      if (!isRequestExists(err)) return
+      void client.invalidateQueries({ queryKey: MY_REQUESTS_KEY })
+      toast('Already requested.')
+    },
+  })
 }
 
 /** The moss servers kow knows. kow talks to one server: the one in `config.json` (`apiBase`), else the page's own. */
@@ -36,18 +88,32 @@ export function knownServers(): Array<{ id: string; name: string }> {
   return [{ id: base, name: name || 'This server' }]
 }
 
-/** The request of the caller that is still open for the title, if any: the newest pending, wanted or grabbed one. */
+/** The request of the caller that is still open for the title, if any: the newest pending, wanted or grabbed one. Its
+    `season` can be null for a series (every season, until moss splits it). */
 export function openRequest(requests: TitleRequest[] | undefined, metadataId: string): TitleRequest | undefined {
   return requests?.find((r) => r.metadata_id === metadataId && (r.state === 'pending' || r.state === 'wanted' || r.state === 'grabbed'))
 }
 
+/** A request's state for the person who made it, in the stage names of the title page. */
 export const STATE_TEXT: Record<TitleRequest['state'], string> = {
-  pending: 'Requested. An administrator must approve it.',
-  wanted: 'Requested. kownip is looking for a release.',
-  grabbed: 'Requested. The download has started.',
-  available: 'It is in the library now.',
+  pending: 'Requested. Waiting for approval.',
+  wanted: 'Requested. kownip searches until it finds a release.',
+  grabbed: 'Found a release; downloading.',
+  available: 'Added to the library.',
   declined: 'The request was declined.',
   cancelled: 'The request was cancelled.',
+}
+
+/** A request's state for the person who made it, with the episode count of a series ("6 of 12 episodes."). A `wanted`
+    request that has some episodes reads as Not found yet, with what is still missing and the next search. */
+export function requestStateText(r: TitleRequest, now = Date.now()): string {
+  const count = episodesLine(r)
+  if (r.state === 'wanted' && (r.episodes_covered ?? 0) > 0) {
+    const reason = r.reason ? `${r.reason.charAt(0).toUpperCase()}${r.reason.slice(1).replace(/\.$/, '')}.` : ''
+    const next = r.next_search_at ? `Tries again ${until(r.next_search_at, now)}.` : ''
+    return ['Not found yet.', reason, next, count ? `${count}.` : ''].filter(Boolean).join(' ')
+  }
+  return [STATE_TEXT[r.state], count && r.state !== 'available' ? `${count}.` : ''].filter(Boolean).join(' ')
 }
 
 export const MONITORS: Array<{ value: Monitor; label: string }> = [
@@ -92,6 +158,19 @@ export function draftFrom(o: RequestOptions): RequestDraft {
   }
 }
 
+/** The seasons a request into the library names: a library that holds the series lists its own seasons, in the
+    series' episode order. */
+export const librarySeasons = (o: RequestOptions, libraryId: string | null) =>
+  o.libraries.find((l) => l.id === libraryId)?.seasons ?? o.seasons
+
+/** The draft's seasons after the library changes to `libraryId`: the picks stay when both libraries list the same
+    seasons; otherwise the numbers mean other episodes, so every season of the new library but the specials is picked. */
+export function seasonsForLibrary(o: RequestOptions, draft: RequestDraft, libraryId: string): number[] {
+  const numbers = (id: string | null) => librarySeasons(o, id).map((s) => `${s.number}:${s.episode_count}`).join()
+  if (numbers(draft.library_id) === numbers(libraryId)) return draft.seasons
+  return librarySeasons(o, libraryId).map((s) => s.number).filter((n) => n > 0)
+}
+
 /** The profile a request into the library takes when none is picked. */
 export const libraryProfile = (o: RequestOptions, libraryId: string | null) =>
   o.libraries.find((l) => l.id === libraryId)?.profile_id ?? o.defaults.profile_id
@@ -103,7 +182,7 @@ export function requestBody(o: RequestOptions, draft: RequestDraft): RequestBody
   const body: RequestBody = { metadata_id: o.metadata_id }
   if (draft.library_id) body.library_id = draft.library_id
   const series = o.kind === 'series'
-  if (series && o.seasons.length > 0) body.seasons = draft.seasons.toSorted((a, b) => a - b)
+  if (series && librarySeasons(o, draft.library_id).length > 0) body.seasons = draft.seasons.toSorted((a, b) => a - b)
   if (!o.advanced) return body
   if (draft.profile_id && draft.profile_id !== libraryProfile(o, draft.library_id)) body.profile_id = draft.profile_id
   if (draft.client_id) body.client_id = draft.client_id
@@ -141,6 +220,7 @@ const FIELD_NAMES: Record<string, string> = {
 
 /** The text for a refused request. */
 export function requestRefusal(err: unknown): string {
+  if (isRequestExists(err)) return 'Already requested.'
   if (err instanceof ApiError && err.code === 'missing_permission') {
     const field = (err.details as { field?: unknown } | undefined)?.field
     const what = typeof field === 'string' ? FIELD_NAMES[field] ?? field : undefined

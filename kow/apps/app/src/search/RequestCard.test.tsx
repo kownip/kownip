@@ -5,9 +5,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthProvider, ToastProvider, type SearchHit } from '@kow/shared'
-import { RequestCard } from './RequestCard'
+import { RequestActions, RequestCard } from './RequestCard'
 import { RequestDialog } from './RequestDialog'
-import { draftFrom, folderProblem, requestBody, type RequestOptions } from './requests'
+import { draftFrom, folderProblem, requestBody, requestStateText, type RequestOptions, type TitleRequest } from './requests'
 
 beforeEach(() => { vi.stubGlobal('scrollTo', vi.fn()) })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -22,22 +22,26 @@ const meta = (id: string, kind: 'movie' | 'series', libraryItems: unknown[] = []
 })
 
 const DEFAULTS = { library_id: 'tv', profile_id: 'p1', client_id: null, tags: [], folder: null, search: true }
-const SERIES_OPTIONS = (advanced: boolean): RequestOptions => ({
+const GUIDE_SEASONS = [
+  { number: 0, name: 'Specials', episode_count: 2, air_date: null },
+  { number: 1, name: 'Season 1', episode_count: 10, air_date: '2019-04-01' },
+  { number: 2, name: 'Season 2', episode_count: 8, air_date: '2021-04-01' },
+]
+const SERIES_OPTIONS = (advanced: boolean, animeSeasons = GUIDE_SEASONS): RequestOptions => ({
   metadata_id: 's1', kind: 'series', advanced,
-  libraries: [{ id: 'tv', name: 'TV', profile_id: 'p1', default: true }, { id: 'anime', name: 'Anime', profile_id: 'p2', default: false }],
+  libraries: [
+    { id: 'tv', name: 'TV', profile_id: 'p1', default: true, seasons: GUIDE_SEASONS },
+    { id: 'anime', name: 'Anime', profile_id: 'p2', default: false, seasons: animeSeasons },
+  ],
   profiles: advanced ? [{ id: 'p1', name: 'HD-1080p', default: true }, { id: 'p2', name: 'Ultra-HD', default: false }] : [],
   clients: advanced ? [{ id: 'c1', name: 'SABnzbd', protocol: 'usenet', default: true }] : [],
   tags: advanced ? ['anime', 'kids'] : [],
-  seasons: [
-    { number: 0, name: 'Specials', episode_count: 2, air_date: null },
-    { number: 1, name: 'Season 1', episode_count: 10, air_date: '2019-04-01' },
-    { number: 2, name: 'Season 2', episode_count: 8, air_date: '2021-04-01' },
-  ],
+  seasons: GUIDE_SEASONS,
   defaults: { ...DEFAULTS, monitor: 'all', monitor_new_seasons: 'all', series_type: 'standard', minimum_availability: null, seasons: [1, 2] },
 })
 const FILM_OPTIONS = (advanced: boolean): RequestOptions => ({
   metadata_id: 'm1', kind: 'movie', advanced,
-  libraries: [{ id: 'films', name: 'Films', profile_id: 'p1', default: true }],
+  libraries: [{ id: 'films', name: 'Films', profile_id: 'p1', default: true, seasons: [] }],
   profiles: advanced ? [{ id: 'p1', name: 'HD-1080p', default: true }, { id: 'p2', name: 'Ultra-HD', default: false }] : [],
   clients: advanced ? [{ id: 'c1', name: 'SABnzbd', protocol: 'usenet', default: true }] : [],
   tags: [],
@@ -48,14 +52,17 @@ const FILM_OPTIONS = (advanced: boolean): RequestOptions => ({
 const created = (state: string) => ({
   id: 'r1', user_id: 'u1', requested_by: 'Ada', metadata_id: 'm1', title: 'Night Train', year: 2020, kind: 'movie', library_id: 'films',
   profile_id: 'p1', season: null, episodes: [], state, reason: null, grab_id: null, approved_by: null, searched_at: null,
-  created_at: '2026-11-26T10:00:00Z', updated_at: '2026-11-26T10:00:00Z', options: {},
+  created_at: '2026-11-26T10:00:00Z', updated_at: '2026-11-26T10:00:00Z', options: {}, title_id: null, searching: false,
+  next_search_at: null, job_id: null, episodes_total: null, episodes_covered: null,
 })
 
 type Call = { method: string; path: string; query: string; body?: unknown }
 type Answer = [number, unknown?]
-function server(answers: Record<string, Answer> = {}) {
+/** A fixed answer, or a function that gives one (for an answer that changes or waits). */
+type Reply = Answer | (() => Answer | Promise<Answer>)
+function server(answers: Record<string, Reply> = {}) {
   const calls: Call[] = []
-  const fixed: Record<string, Answer> = {
+  const fixed: Record<string, Reply> = {
     'GET /api/v1/auth/me': [200, { id: 'u1', username: 'ada', display_name: 'Ada', is_admin: true }],
     'GET /api/v1/metadata/m1': [200, meta('m1', 'movie')],
     'GET /api/v1/metadata/s1': [200, meta('s1', 'series')],
@@ -66,10 +73,14 @@ function server(answers: Record<string, Answer> = {}) {
     const [path = '', query = ''] = String(url).split('?')
     const method = init?.method ?? 'GET'
     calls.push({ method, path, query, body: init?.body ? JSON.parse(String(init.body)) : undefined })
-    const answer = answers[`${method} ${path}`] ?? fixed[`${method} ${path}`] ?? [404, { error: { code: 'not_found', message: 'no' } }]
+    const reply = answers[`${method} ${path}`] ?? fixed[`${method} ${path}`] ?? [404, { error: { code: 'not_found', message: 'no' } }]
+    const answer = typeof reply === 'function' ? await reply() : reply
     return new Response(JSON.stringify(answer[1] ?? {}), { status: answer[0] })
   }))
-  return { posts: () => calls.filter((c) => c.method === 'POST').map((c) => c.body) }
+  return {
+    posts: () => calls.filter((c) => c.method === 'POST').map((c) => c.body),
+    gets: (path: string) => calls.filter((c) => c.method === 'GET' && c.path === path).length,
+  }
 }
 const refuse = (status: number, code: string, message: string, details?: unknown): Answer => [status, { error: { code, message, details } }]
 
@@ -108,7 +119,7 @@ test('card, available: links to the title and has no request actions', async () 
 test('card, requested: shows the status and has no request actions', async () => {
   server({ 'GET /api/v1/requests': [200, { items: [created('wanted')] }] })
   mount(<RequestCard hit={FILM_HIT} onClose={vi.fn()} />)
-  expect(await screen.findByText('Requested. kownip is looking for a release.')).toBeInTheDocument()
+  expect(await screen.findByText('Requested. kownip searches until it finds a release.')).toBeInTheDocument()
   expect(within(foot()).queryByRole('button', { name: 'Quick request' })).toBeNull()
   expect(within(foot()).queryByRole('button', { name: 'Request…' })).toBeNull()
 })
@@ -125,7 +136,7 @@ test('quick request sends only the metadata id, then shows the request state', a
   await waitFor(() => expect(footButton('Quick request')).toBeEnabled())
   fireEvent.click(footButton('Quick request'))
   await waitFor(() => expect(moss.posts()).toEqual([{ metadata_id: 's1' }]))
-  expect(await screen.findAllByText('Requested. An administrator must approve it.')).not.toHaveLength(0)
+  expect(await screen.findAllByText('Requested. Waiting for approval.')).not.toHaveLength(0)
 })
 
 test('quick request: a refusal shows in the footer', async () => {
@@ -143,6 +154,87 @@ test('Request… opens the Request dialog in place of the card', async () => {
   fireEvent.click(footButton('Request…'))
   expect(await screen.findByRole('dialog', { name: 'Request' })).toBeInTheDocument()
   expect(await screen.findByRole('group', { name: 'Library: Films' })).toBeInTheDocument()
+})
+
+/* ---- one request in flight per title, and moss's answers ---- */
+
+/** A POST answer that waits until `release` is called. */
+function held(answer: Answer) {
+  let release = () => {}
+  const wait = new Promise<void>((resolve) => { release = resolve })
+  return { reply: async (): Promise<Answer> => { await wait; return answer }, release: () => release() }
+}
+
+test('a request in flight in one component disables the request buttons of the others for that title', async () => {
+  const post = held([201, created('pending')])
+  const moss = server({ 'POST /api/v1/requests': post.reply, 'GET /api/v1/requests/options': [200, FILM_OPTIONS(false)] })
+  mount(<>
+    <RequestCard hit={FILM_HIT} onClose={vi.fn()} />
+    <section aria-label="Discover"><RequestActions metadataId="m1" title="Night Train" /></section>
+  </>)
+  const discover = () => within(screen.getByRole('region', { name: 'Discover' }))
+  await waitFor(() => expect(discover().getByRole('button', { name: 'Quick request' })).toBeEnabled())
+  await waitFor(() => expect(footButton('Quick request')).toBeEnabled())
+  fireEvent.click(discover().getByRole('button', { name: 'Quick request' }))
+  await waitFor(() => expect(footButton('Quick request')).toBeDisabled())
+  expect(footButton('Request…')).toBeDisabled()
+  expect(discover().getByRole('button', { name: 'Request…' })).toBeDisabled()
+  post.release()
+  await waitFor(() => expect(moss.posts()).toHaveLength(1))
+})
+
+test('a request in flight elsewhere disables the Request button of the dialog', async () => {
+  const post = held([201, created('pending')])
+  server({ 'POST /api/v1/requests': post.reply, 'GET /api/v1/requests/options': [200, FILM_OPTIONS(false)] })
+  mount(<>
+    <RequestDialog metadataId="m1" title="Night Train" onClose={vi.fn()} />
+    <section aria-label="Discover"><RequestActions metadataId="m1" title="Night Train" /></section>
+  </>)
+  await waitFor(() => expect(footButton('Request')).toBeEnabled())
+  const discover = within(screen.getByRole('region', { name: 'Discover' }))
+  fireEvent.click(await discover.findByRole('button', { name: 'Quick request' }))
+  await waitFor(() => expect(footButton('Request')).toBeDisabled())
+  post.release()
+})
+
+test('a request moss added to the library: the toast says so, Open goes to the title, and the details are read again', async () => {
+  const moss = server({ 'POST /api/v1/requests': [201, { ...created('wanted'), title_id: 't5', searching: true }] })
+  mount(<RequestCard hit={FILM_HIT} onClose={vi.fn()} />)
+  await waitFor(() => expect(footButton('Quick request')).toBeEnabled())
+  const before = moss.gets('/api/v1/metadata/m1')
+  fireEvent.click(footButton('Quick request'))
+  expect(await screen.findByText('Added to your library. Searching for releases.')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Open' })).toBeInTheDocument()
+  await waitFor(() => expect(moss.gets('/api/v1/metadata/m1')).toBeGreaterThan(before))
+})
+
+test('a 200 answer (an open request already covers it) says "Already requested."', async () => {
+  // The open record is a Quick request that moss has not split per season yet.
+  const record = { ...created('wanted'), metadata_id: 's1', kind: 'episode', season: null }
+  let open = false
+  server({
+    'GET /api/v1/requests': () => [200, { items: open ? [record] : [] }],
+    'POST /api/v1/requests': () => { open = true; return [200, record] },
+  })
+  mount(<RequestCard hit={SERIES_HIT} onClose={vi.fn()} />)
+  await waitFor(() => expect(footButton('Quick request')).toBeEnabled())
+  fireEvent.click(footButton('Quick request'))
+  expect(await screen.findByText('Already requested.')).toBeInTheDocument()
+  expect(await screen.findByText('Requested. kownip searches until it finds a release.')).toBeInTheDocument()
+})
+
+test('request_exists: "Already requested.", and the reloaded list shows the open request', async () => {
+  let open = false
+  server({
+    'GET /api/v1/requests': () => [200, { items: open ? [created('wanted')] : [] }],
+    'POST /api/v1/requests': () => { open = true; return refuse(409, 'request_exists', 'exists', { request_id: 'r1' }) },
+  })
+  mount(<RequestCard hit={FILM_HIT} onClose={vi.fn()} />)
+  await waitFor(() => expect(footButton('Quick request')).toBeEnabled())
+  fireEvent.click(footButton('Quick request'))
+  expect(await screen.findByText('Already requested.')).toBeInTheDocument()
+  expect(await screen.findByText('Requested. kownip searches until it finds a release.')).toBeInTheDocument()
+  expect(within(foot()).queryByRole('button', { name: 'Quick request' })).toBeNull()
 })
 
 /* ---- the dialog ---- */
@@ -170,6 +262,20 @@ test('dialog without request_advanced: only the library and the seasons, and the
   fireEvent.click(screen.getByRole('checkbox', { name: 'Season 2' }))
   fireEvent.click(screen.getByRole('button', { name: 'Library: TV' }))
   fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Anime' }))
+  fireEvent.click(footButton('Request'))
+  await waitFor(() => expect(moss.posts()).toEqual([{ metadata_id: 's1', library_id: 'anime', seasons: [1] }]))
+})
+
+test('dialog: the seasons follow the library, so a library holding the series in absolute order lists its own', async () => {
+  const absolute = [{ number: 1, name: 'Season 1', episode_count: 18, air_date: '2019-04-01' }]
+  const moss = server({ 'GET /api/v1/requests/options': [200, SERIES_OPTIONS(false, absolute)] })
+  mount(<RequestDialog metadataId="s1" title="Ashfall" onClose={vi.fn()} />)
+  expect(await screen.findByText('10 episodes · 2019')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Library: TV' }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Anime' }))
+  expect(await screen.findByText('18 episodes · 2019')).toBeInTheDocument()
+  expect(screen.queryByRole('checkbox', { name: 'Season 2' })).toBeNull()
+  expect(screen.getByRole('checkbox', { name: 'Season 1' })).toBeChecked()
   fireEvent.click(footButton('Request'))
   await waitFor(() => expect(moss.posts()).toEqual([{ metadata_id: 's1', library_id: 'anime', seasons: [1] }]))
 })
@@ -297,4 +403,16 @@ test('folderProblem: one path segment', () => {
   expect(folderProblem('a\\b')).toMatch(/cannot contain/)
   expect(folderProblem('a\u0001b')).toMatch(/control/)
   expect(folderProblem('é'.repeat(128))).toMatch(/too long/)
+})
+
+test('requestStateText: a series request adds its episode count; a partly found one reads Not found yet with the reason and the next try', () => {
+  const now = Date.parse('2026-11-27T12:00:00Z')
+  const r = (over: object) => ({ ...created('wanted'), kind: 'episode', ...over }) as unknown as TitleRequest
+  expect(requestStateText(r({ state: 'grabbed', episodes_total: 12, episodes_covered: 6 }), now)).toBe('Found a release; downloading. 6 of 12 episodes.')
+  expect(requestStateText(r({ episodes_total: 12, episodes_covered: 8, reason: 'No release found yet for 4 of 12 episodes (E2–E5)', next_search_at: '2026-11-27T12:10:00Z' }), now))
+    .toBe('Not found yet. No release found yet for 4 of 12 episodes (E2–E5). Tries again in 10 min. 8 of 12 episodes.')
+  expect(requestStateText(r({ episodes_total: 12, episodes_covered: 0 }), now)).toBe('Requested. kownip searches until it finds a release. 0 of 12 episodes.')
+  // A film and a single episode: no count.
+  expect(requestStateText(created('grabbed') as unknown as TitleRequest, now)).toBe('Found a release; downloading.')
+  expect(requestStateText(r({ state: 'grabbed', episodes_total: 1, episodes_covered: 0 }), now)).toBe('Found a release; downloading.')
 })

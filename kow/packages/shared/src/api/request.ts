@@ -153,17 +153,21 @@ export function setUnauthenticatedHandler(handler: (() => void) | undefined) {
   onUnauthenticated = handler
 }
 
+export interface MossRequestInit {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  body?: unknown
+  priority?: RequestPriority
+  timeoutMs?: number
+}
+
 /** Sends one JSON request to moss. It gives up after `timeoutMs` (default `REQUEST_TIMEOUT_MS`; 0 waits forever)
     with a `NetworkError` whose `timedOut` is true. */
-export async function request<T>(
-  path: string,
-  init?: {
-    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
-    body?: unknown
-    priority?: RequestPriority
-    timeoutMs?: number
-  },
-): Promise<T> {
+export async function request<T>(path: string, init?: MossRequestInit): Promise<T> {
+  return (await requestWithStatus<T>(path, init)).data
+}
+
+/** As `request`, and also gives the HTTP status of a successful answer (for an endpoint where 200 and 201 differ). */
+export async function requestWithStatus<T>(path: string, init?: MossRequestInit): Promise<{ status: number; data: T }> {
   const body = init?.body
   const info = requestInfo(init?.method, path)
   const timeoutMs = init?.timeoutMs ?? REQUEST_TIMEOUT_MS
@@ -195,5 +199,5 @@ export async function request<T>(
     if (failure instanceof ApiError && res.status === 401 && failure.code === 'unauthenticated') onUnauthenticated?.()
     throw failure
   }
-  return payload as T
+  return { status: res.status, data: payload as T }
 }

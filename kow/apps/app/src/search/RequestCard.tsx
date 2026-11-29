@@ -4,23 +4,20 @@
 // opens the Request dialog. The Discover page has the same two actions (RequestActions).
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getConfig, getTitleMetadata, posterSrc, useToast, type SearchHit } from '@kow/shared'
+import { useQuery } from '@tanstack/react-query'
+import { getConfig, getTitleMetadata, posterSrc, type SearchHit } from '@kow/shared'
 import { TitleDialog } from '../title/TitleDialog'
 import { RequestDialog } from './RequestDialog'
-import { MY_REQUESTS_KEY, STATE_TEXT, createRequest, loadMyRequests, openRequest, recordCreated, requestRefusal } from './requests'
+import { MY_REQUESTS_KEY, loadMyRequests, openRequest, requestRefusal, requestStateText, useCreateRequest, useRequestInFlight } from './requests'
 import './RequestDialog.css'
 
-/** The caller's open request for the title, and the quick request (only `metadata_id`). */
+/** The caller's open request for the title, the quick request (only `metadata_id`), and whether any request for the
+    title is in flight (from this component or another one). */
 function useRequestFlow(metadataId: string) {
-  const client = useQueryClient()
-  const toast = useToast()
   const mine = useQuery({ queryKey: MY_REQUESTS_KEY, queryFn: loadMyRequests, retry: false, staleTime: 30_000 })
-  const quick = useMutation({
-    mutationFn: () => createRequest({ metadata_id: metadataId }),
-    onSuccess: (created) => { recordCreated(client, created); toast(STATE_TEXT[created.state]) },
-  })
-  return { open: openRequest(mine.data?.items, metadataId), loading: mine.isPending, quick }
+  const quick = useCreateRequest(metadataId)
+  const inFlight = useRequestInFlight(metadataId)
+  return { open: openRequest(mine.data?.items, metadataId), loading: mine.isPending, quick, inFlight }
 }
 
 /** "2h 15m", or "48m". */
@@ -44,8 +41,8 @@ export function RequestCard({ hit, onClose }: { hit: SearchHit; onClose: () => v
   if (granular) return <RequestDialog metadataId={hit.id} title={name} onClose={() => setGranular(false)} />
 
   const facts = [t?.year ?? hit.year, kind === 'series' ? 'Series' : 'Movie', t?.content_rating, formatRuntime(t?.runtime_s)].filter(Boolean)
-  const stateText = state === 'available' ? 'In your library.' : flow.open ? STATE_TEXT[flow.open.state] : 'Not in your library. Not requested.'
-  const busy = meta.isPending || flow.loading || flow.quick.isPending
+  const stateText = state === 'available' ? 'In your library.' : flow.open ? requestStateText(flow.open) : 'Not in your library. Not requested.'
+  const busy = meta.isPending || flow.loading || flow.inFlight
 
   const footer = state === 'available' ? (
     <>
@@ -58,7 +55,7 @@ export function RequestCard({ hit, onClose }: { hit: SearchHit; onClose: () => v
     <>
       {flow.quick.isError && <p className="tdf-error drawer-foot-start" role="alert">{requestRefusal(flow.quick.error)}</p>}
       <button type="button" className="btn" disabled={busy} onClick={() => setGranular(true)}>Request…</button>
-      <button type="button" className="btn primary" disabled={busy} onClick={() => flow.quick.mutate()}>
+      <button type="button" className="btn primary" disabled={busy} onClick={() => flow.quick.mutate({ metadata_id: hit.id })}>
         {flow.quick.isPending ? 'Requesting…' : 'Quick request'}
       </button>
     </>
@@ -85,13 +82,13 @@ export function RequestActions({ metadataId, title }: { metadataId: string; titl
   const flow = useRequestFlow(metadataId)
   const [granular, setGranular] = useState(false)
   if (flow.loading) return null
-  if (flow.open) return <p className="sr-hint" role="status">{STATE_TEXT[flow.open.state]}</p>
+  if (flow.open) return <p className="sr-hint" role="status">{requestStateText(flow.open)}</p>
   return (
     <div className="rqa">
-      <button type="button" className="btn primary" disabled={flow.quick.isPending} onClick={() => flow.quick.mutate()}>
+      <button type="button" className="btn primary" disabled={flow.inFlight} onClick={() => flow.quick.mutate({ metadata_id: metadataId })}>
         {flow.quick.isPending ? 'Requesting…' : 'Quick request'}
       </button>
-      <button type="button" className="btn" disabled={flow.quick.isPending} onClick={() => setGranular(true)}>Request…</button>
+      <button type="button" className="btn" disabled={flow.inFlight} onClick={() => setGranular(true)}>Request…</button>
       {flow.quick.isError && <p className="sr-error" role="alert">{requestRefusal(flow.quick.error)}</p>}
       {granular && <RequestDialog metadataId={metadataId} title={title} onClose={() => setGranular(false)} />}
     </div>

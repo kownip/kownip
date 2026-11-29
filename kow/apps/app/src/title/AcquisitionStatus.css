@@ -9,12 +9,12 @@
 @keyframes acq-turn { to { rotate: 360deg; } }
 .acq-icon { flex: none; width: 18px; height: 18px; }
 
-/* A 4px bar (3px on the phone): white to the progress, warning while paused or stuck, hatched while moss imports. */
+/* A 4px bar (3px on the phone): white to the progress, warning while paused or stuck, hatched while moss works with no end to show (searching, importing, adding). */
 .acq-bar, .acq-pbar { display: block; height: 4px; border-radius: var(--radius-control); background: color-mix(in srgb, var(--text) 14%, transparent); overflow: hidden; }
 .acq-pbar { height: 3px; }
 .acq-bar > i, .acq-pbar > i { display: block; height: 100%; border-radius: inherit; background: var(--text); transition: width var(--dur-slow) var(--ease-out); }
 .acq-bar:is([data-kind="paused"], [data-kind="stalled"]) > i, .acq-pbar:is([data-kind="paused"], [data-kind="stalled"]) > i { background: var(--warning); }
-.acq-bar[data-kind="importing"] > i, .acq-pbar[data-kind="importing"] > i { background: repeating-linear-gradient(-45deg, var(--text) 0 4px, color-mix(in srgb, var(--text) 35%, transparent) 4px 8px); }
+.acq-bar[data-bar="indeterminate"] > i, .acq-pbar[data-bar="indeterminate"] > i { background: repeating-linear-gradient(-45deg, var(--text) 0 4px, color-mix(in srgb, var(--text) 35%, transparent) 4px 8px); }
 
 /* ---- the row's lane (the fourth column of an unselected row) ---- */
 .td-m.acq-m { align-self: center; white-space: normal; text-align: left; }
@@ -32,7 +32,7 @@
 button.acq-pbtn { cursor: pointer; }
 .acq-pbtn.is-wide { width: 100%; height: var(--phone-action); justify-content: center; }
 .acq-pfill { position: absolute; inset: 0 auto 0 0; z-index: -1; width: var(--acq-fill, 0%); background: color-mix(in srgb, var(--text) 22%, transparent); transition: width var(--dur-slow) var(--ease-out), background-color var(--dur-fast) var(--ease-soft); }
-.acq-pbtn[data-kind="importing"] .acq-pfill { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 22%, transparent) 0 6px, color-mix(in srgb, var(--text) 10%, transparent) 6px 12px); }
+.acq-pbtn[data-bar="indeterminate"] .acq-pfill { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 22%, transparent) 0 6px, color-mix(in srgb, var(--text) 10%, transparent) 6px 12px); }
 .acq-pbtn:is([data-kind="paused"], [data-kind="stalled"]) .acq-pfill { background: color-mix(in srgb, var(--warning) 38%, transparent); }
 .acq-pbtn:is([data-kind="paused"], [data-kind="stalled"]) { color: var(--warning); }
 .acq-picon { position: relative; display: grid; flex: none; width: 18px; height: 18px; }
@@ -64,6 +64,7 @@ button.acq-pbtn:focus-visible { outline: 2px solid var(--text); outline-offset: 
 .acq-src { flex: none; color: var(--faint); font-size: var(--fs-xs); }
 .acq-card-note { color: var(--warning); font-size: var(--fs-xs); }
 .acq-card-note:is([data-kind="failed"], [data-kind="import_failed"]) { color: var(--negative); }
+.acq-card-note:is([data-kind="not_found"], [data-kind="verifying"], [data-kind="importing"], [data-kind="adding"]) { color: var(--muted); }
 .acq-cells { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 16px; margin: 0; }
 .acq-card.is-compact .acq-cells { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .acq-cell { min-width: 0; }
@@ -114,6 +115,9 @@ button.acq-pbtn:focus-visible { outline: 2px solid var(--text); outline-offset: 
 .acq-pstatus:is([data-kind="failed"], [data-kind="import_failed"]) .acq-pstatus-t { color: var(--negative); }
 .acq-still { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; color: var(--text); }
 .acq-still > svg { width: 28px; height: 28px; padding: 4px; border-radius: 50%; background: var(--scrim); }
+/* A film's card under the hero, in line with the Details list. */
+.acq-film .acq-card { max-width: 640px; margin-inline: var(--td-inset); }
+
 .acq-sheet-main { display: flex; margin-top: var(--space-md); }
 .td-sheet .acq-card { margin-bottom: var(--space-lg); }
 .acq-added { color: var(--accent); }
@@ -123,14 +127,6 @@ button.acq-pbtn:focus-visible { outline: 2px solid var(--text); outline-offset: 
 @media (min-width: 821px) {
   .td-ep.has-acq:not(.is-sel) { grid-template-columns: 28px 168px minmax(0, 1fr) 280px 40px; }
 }
-/* A missing episode on its way is less dimmed than one nobody fetches. */
-.td-ep.is-missing.has-acq { opacity: 0.8; }
-.td-ep.is-missing.has-acq.is-sel { opacity: 1; }
-.td-ep.is-missing.has-acq .td-th { filter: grayscale(0.5); }
 @media (max-width: 820px) {
   .td-ep .acq-pbtn, .td-ep .acq-primary { flex: 1 1 0; min-width: 0; height: 44px; }
-}
-@media (max-width: 760px) {
-  .td-pep.is-missing.is-coming { opacity: 0.85; }
-  .td-pep.is-missing.is-coming .td-pep-th { filter: grayscale(0.4); }
 }

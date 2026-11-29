@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useTitleSnap } from './useTitleSnap'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -30,7 +30,7 @@ import { DeleteTitleDialog } from './DeleteTitleDialog'
 import { episodeTarget, movieTarget, searchEpisodeReleases, searchMovieReleases, useEpisodeSearch, useTitleSearch, useWantedCount } from './searches'
 import { ReleaseSearch } from './ReleaseSearch'
 import { activityLabel, episodeActivity, useAcquisitionActions, useImportRefresh, useOverviewSetting, useTitleAcquisition, type AcquisitionActions, type EpisodeActivity } from './acquisition'
-import { ChipCount, OverviewStrip, PhoneStatus, RowAcquisition, SheetAcquisition, StatusLane, StillRing, AcquisitionCard, segmentLabel, segmentState, type SeasonCount } from './AcquisitionStatus'
+import { ChipCount, FilmAcquisition, FilmAcquisitionCard, OverviewStrip, PhoneStatus, RowAcquisition, SheetAcquisition, StatusLane, StillRing, AcquisitionCard, segmentLabel, segmentState, showsStillRing, type SeasonCount } from './AcquisitionStatus'
 import { EpisodeFacts, fileRows } from './EpisodeFacts'
 import { usePhoneLayout } from '../phone/PhoneChrome'
 import { useBackdropScroll } from '../phone/backdropScroll'
@@ -293,8 +293,10 @@ function DetailsBtn({ label, onClick }: { label: string; onClick: () => void }) 
 const withSeparator = (entries: MenuEntry[]): MenuEntry[] => (entries.length ? ['separator', ...entries] : [])
 
 /** The two searches as menu entries. Manual Search opens a dialog, so it ends in an ellipsis. */
-const searchEntries = (automatic: () => void, manual: () => void): MenuEntry[] => [
-  { label: 'Automatic Search', icon: <SearchIcon />, onSelect: automatic },
+const searchEntries = (automatic: () => void, manual: () => void, searching = false): MenuEntry[] => [
+  searching
+    ? { key: 'Automatic Search', label: 'Searching…', icon: <SearchIcon />, onSelect: automatic, disabled: true }
+    : { key: 'Automatic Search', label: 'Automatic Search', icon: <SearchIcon />, onSelect: automatic },
   { label: 'Manual Search…', icon: <UserIcon />, onSelect: manual },
 ]
 
@@ -303,12 +305,19 @@ const searchEntries = (automatic: () => void, manual: () => void): MenuEntry[] =
 function useEpisodeSearches(series: Series, monitoring: Monitoring) {
   const search = useEpisodeSearch()
   const [manual, setManual] = useState<{ ep: EpisodeListItem; id: string }>()
+  /** The episodes whose Automatic Search is running: their entry reads "Searching…" and cannot be chosen again. */
+  const [running, setRunning] = useState<ReadonlySet<string>>(new Set())
+  const automatic = (id: string, label: string) => {
+    if (running.has(id)) return
+    setRunning((now) => new Set(now).add(id))
+    void search(id, label).finally(() => setRunning((now) => { const next = new Set(now); next.delete(id); return next }))
+  }
   const place = (ep: EpisodeListItem) => (ep.season_number === 0 ? `Special ${ep.number}` : `S${ep.season_number} E${ep.number}`)
   const entries = (ep: EpisodeListItem): MenuEntry[] => {
     if (!monitoring.on) return []
     const id = ep.id ?? monitoring.episode(ep.season_number, ep.number)?.id
     if (!id) return []
-    return searchEntries(() => void search(id, place(ep)), () => setManual({ ep, id }))
+    return searchEntries(() => automatic(id, place(ep)), () => setManual({ ep, id }), running.has(id))
   }
   /** Opens Manual Search for the episode, or undefined when it cannot (see `entries`). */
   const choose = (ep: EpisodeListItem) => {
@@ -494,14 +503,15 @@ export function PhoneEpisodeRow({ ep, progress, onOpen, monitor, swipes = {}, ac
   const aired = airDate(ep.air_date)
   const status = ep.availability === 'unaired' ? (aired ? `Airs ${aired}` : 'Not aired yet') : 'Not downloaded'
   const key = owned ? ep.id : `${ep.season_number}-${ep.number}`
+  const still = art(key, posterSrc(ep.thumb_url, getConfig().apiBase))
   return (
-    <SwipeRow className={`td-pep${owned ? '' : ' is-missing'}${watched ? ' is-watched' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}${acq ? ' is-coming' : ''}`} data-ep={key} choices={swipes}>
+    <SwipeRow className={`td-pep${owned ? '' : ' is-missing'}${watched ? ' is-watched' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}`} data-ep={key} choices={swipes}>
       <button type="button" className="td-pep-btn" aria-haspopup="dialog" onClick={onOpen}>
-        <span className="td-pep-th" data-material="tile" style={{ background: art(key, posterSrc(ep.thumb_url, getConfig().apiBase)) }}>
+        <span className="td-pep-th" data-material="tile" style={{ background: still, '--pep-still': still } as CSSProperties}>
           <span className="td-pep-badge">E{ep.number}</span>
           {watched && <span className="td-pep-done" role="img" aria-label="Watched"><CheckIcon /></span>}
           {partial && <i className="td-prog"><i style={{ width: `${(progress.position_ms / progress.duration_ms) * 100}%` }} /></i>}
-          {acq && !owned && (acq.kind === 'downloading' || acq.kind === 'importing') && <StillRing a={acq} />}
+          {acq && !owned && showsStillRing(acq) && <StillRing a={acq} />}
         </span>
         <span className="td-pep-txt">
           <b>{ep.title || `Episode ${ep.number}`}</b>
@@ -556,7 +566,7 @@ export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClo
             {searches.length > 0 && (
               <ActionRow label="Episode actions">
                 {searches.flatMap((entry) => (typeof entry === 'object' && 'onSelect' in entry
-                  ? [<LabelledAction key={entry.label} label={entry.label.replace(/ Search…?$/, '')} name={entry.label.replace('…', '')} icon={entry.icon} onClick={entry.onSelect} />]
+                  ? [<LabelledAction key={entry.key ?? entry.label} label={entry.disabled ? entry.label : entry.label.replace(/ Search…?$/, '')} name={entry.label.replace('…', '')} icon={entry.icon} busy={entry.disabled} onClick={entry.onSelect} />]
                   : []))}
               </ActionRow>
             )}
@@ -1269,6 +1279,12 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const downloadMovie = download(info.id, title.kind === 'movie' ? title.movie.files.find((f) => f.id === fileId) ?? movieFile : undefined)
   // An un-probed file plays too: moss probes it when the stream starts.
   const playable = title.kind === 'movie' ? !!movieFile : !!hero
+  // A film's download or request (a series shows one per episode, in SeasonList). When the grab goes, the film is
+  // read again and Play comes back.
+  const filmAcquisition = useTitleAcquisition(title.kind === 'movie' ? info.id : undefined)
+  useImportRefresh(info.id, filmAcquisition.data)
+  const acqActions = useAcquisitionActions(info.id)
+  const filmAcq = title.kind === 'movie' ? episodeActivity(filmAcquisition.data?.items ?? [], null, null, playable) : null
   const code = hero ? `S${hero.season.number}·E${hero.ep.number}` : ''
   const label = title.kind === 'movie' ? 'Play' : `${isPartial(progress) ? 'Resume' : 'Play'} ${code}`
   const watched = !!progress?.watched
@@ -1308,6 +1324,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
     else play(itemId, at, info.title, info.year ? String(info.year) : undefined)
   }
   const actions = <>
+    {filmAcq && !playable && <FilmAcquisition a={filmAcq} admin={admin} actions={acqActions} />}
     {playable && itemId && (
       <HeroButton primary aria-label={title.kind === 'series' ? label : undefined} title={title.kind === 'series' ? label : undefined}
         onClick={() => playFrom(resumeAt(progress ?? null))}>
@@ -1320,6 +1337,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const moreAction = <HeroMenu label="More actions" items={more}><DotsIcon /></HeroMenu>
   // The phone's header: the Play row, then the labelled icon row (Watchlist, Watched, a movie's Subtitles and Audio, More).
   const phoneActions = <>
+    {filmAcq && !playable && <SheetAcquisition a={filmAcq} admin={admin} actions={acqActions} />}
     {playable && itemId && (
       <PlayRow>
         <button type="button" className="btn primary td-ph-play" onClick={() => playFrom(resumeAt(progress ?? null))}>
@@ -1334,6 +1352,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
       {title.kind === 'movie' && <MovieMenus movie={title.movie} fileId={fileId} onFile={setFileId} audio={audio} onAudio={setAudio} subtitle={burn} onSubtitle={setBurn} more={phoneMore} />}
       {title.kind === 'series' && <LabelledMenu label="More" menuLabel="More actions" items={phoneMore} icon={<DotsIcon />} />}
     </ActionRow>
+    {filmAcq && playable && <AcquisitionCard a={filmAcq} header={activityLabel(filmAcq)} compact />}
     {adminMenu.dialogs}
   </>
 
@@ -1369,6 +1388,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
           </TitleHero>}
           {title.kind === 'movie' && (
             <>
+              {filmAcq && !phone && <FilmAcquisitionCard a={filmAcq} />}
               <MovieDetails movie={title.movie} />
               <MoreTitles libraryId={info.library_id} selfId={info.id} library={lib.data?.name} />
               {showInfo && <FileInfoDialog file={movieFile} pending={false} label={title.movie.title} what="movie" onClose={() => setShowInfo(false)} />}

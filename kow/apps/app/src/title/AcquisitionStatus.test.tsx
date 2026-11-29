@@ -43,7 +43,8 @@ const grab = (over: object = {}) => ({
   id: 'g1', state: 'downloading', release_title: 'Ashfall.S01E02.1080p.WEB', indexer_name: 'NZBgeek', client_name: 'SABnzbd', protocol: 'usenet',
   size: 1_400_000_000, quality: 'WEBDL-1080p', created_at: '2026-11-27T11:50:00Z', message: null, live, client_error: null, can_pause: true, ...over,
 })
-const request = (over: object = {}) => ({ id: 'r1', state: 'grabbed', user_id: 'u1', requested_by: 'Ada', mine: true, created_at: '2026-11-27T11:00:00Z', searched_at: null, ...over })
+const request = (over: object = {}) => ({ id: 'r1', state: 'grabbed', user_id: 'u1', requested_by: 'Ada', mine: true, created_at: '2026-11-27T11:00:00Z', searched_at: null,
+  searching: false, reason: null, next_search_at: null, job_id: null, episodes_total: null, episodes_covered: null, ...over })
 const downloading: TitleAcquisition[] = [{ season: 1, episodes: [2], request: null, grab: grab() as never }]
 
 type Call = { method: string; url: string }
@@ -58,14 +59,14 @@ function server(is_admin: boolean, list: TitleAcquisition[]) {
     const path = String(url).split('?')[0]!
     calls.push({ method, url: String(url) })
     if (path.endsWith('/auth/me')) return json(200, { id: 'u1', username: 'ada', display_name: 'Ada', is_admin })
-    if (path === '/api/v1/titles/s1/acquisition') return json(200, { items })
+    if (path === '/api/v1/titles/s1/acquisition' || path === '/api/v1/titles/m1/acquisition') return json(200, { items })
     if (method !== 'GET') return json(204)
     return json(404, { error: { code: 'not_found', message: 'no' } })
   }))
   return { calls, actions: () => calls.filter((c) => c.method !== 'GET'), set: (next: TitleAcquisition[]) => { items = next } }
 }
 
-function mount() {
+function mount(title: LoadedTitle = series) {
   const session: LoungeSession = { entered: null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -74,7 +75,7 @@ function mount() {
           <ToastProvider>
             <SessionContext.Provider value={session}>
               <PlayContext.Provider value={vi.fn()}>
-                <LoungeContext.Provider value={null}><TitleDetail title={series} startCollapsed={false} /></LoungeContext.Provider>
+                <LoungeContext.Provider value={null}><TitleDetail title={title} startCollapsed={false} /></LoungeContext.Provider>
               </PlayContext.Provider>
             </SessionContext.Provider>
           </ToastProvider>
@@ -109,6 +110,8 @@ test('a missing episode that downloads shows the status lane; the other rows do 
   server(true, downloading)
   mount()
   await waitFor(() => expect(row('1-2')).toHaveClass('has-acq'))
+  // A download does not make the row look ready: it stays missing (dimmed).
+  expect(row('1-2')).toHaveClass('is-missing')
   const lane = row('1-2').querySelector('.acq-lane')!
   expect(lane).toHaveTextContent('Downloading 42%')
   expect(lane).toHaveTextContent('4 min left')
@@ -129,7 +132,7 @@ test('an administrator pauses from the selected row; the card shows the release 
   expect(card).toHaveTextContent('NZBgeek · SABnzbd')
   expect(card).toHaveTextContent('590 MB of 1.4 GB')
   expect(card).toHaveTextContent('Automatic search')
-  expect(within(sel).getByRole('link', { name: 'Open in Downloads' })).toHaveAttribute('href', '/admin/download')
+  expect(within(sel).getByRole('link', { name: 'Open in Downloads' })).toHaveAttribute('href', '/admin/download?grab=g1')
   fireEvent.click(within(sel).getByRole('button', { name: 'Pause download' }))
   await waitFor(() => expect(moss.actions()).toEqual([{ method: 'POST', url: '/api/v1/admin/grabs/g1/pause' }]))
 })
@@ -276,6 +279,8 @@ test('phone: the row says how far the download is, and the sheet shows the progr
     return el!
   })
   expect(item.querySelector('.acq-pstatus')).toHaveTextContent('Downloading · 42% · 4 min')
+  expect(item).toHaveClass('is-missing')
+  expect(item).not.toHaveClass('is-coming')
   expect(item.querySelector('.acq-pbar')).toBeInTheDocument()
   expect(item.querySelector('.acq-still')).toBeInTheDocument()
   fireEvent.click(within(item).getByRole('button', { name: /Second/ }))
@@ -285,4 +290,131 @@ test('phone: the row says how far the download is, and the sheet shows the progr
   expect(sheet.querySelector('.acq-card.is-compact')).toBeInTheDocument()
   fireEvent.click(within(sheet).getByRole('button', { name: 'Pause download' }))
   await waitFor(() => expect(moss.actions()).toEqual([{ method: 'POST', url: '/api/v1/admin/grabs/g1/pause' }]))
+})
+
+/** One item for episode 2 of season 1 with this grab or request. */
+const at = (over: Partial<TitleAcquisition>): TitleAcquisition[] => [{ season: 1, episodes: [2], request: null, grab: null, ...over } as TitleAcquisition]
+const lane = async () => {
+  await waitFor(() => expect(row('1-2').querySelector('.acq-lane')).toBeInTheDocument())
+  return row('1-2').querySelector<HTMLElement>('.acq-lane')!
+}
+
+test('a checking release shows Verifying, the step, the percent and a filled bar', async () => {
+  server(true, at({ grab: grab({ live: { ...live, status: 'checking', step: 'Reading PAR2', step_percent: 40, eta_seconds: 120 } }) as never }))
+  mount()
+  const l = await lane()
+  expect(l).toHaveTextContent('Verifying')
+  expect(l).toHaveTextContent('Reading PAR2 · 40% · 2 min left')
+  const bar = l.querySelector<HTMLElement>('.acq-bar')!
+  expect(bar).toHaveAttribute('data-bar', 'progress')
+  expect(bar.firstElementChild).toHaveStyle({ width: '40%' })
+})
+
+test('an importing grab shows Importing with a hatched bar', async () => {
+  server(true, at({ grab: grab({ state: 'importing', live: null }) as never }))
+  mount()
+  const l = await lane()
+  expect(l).toHaveTextContent('Importing')
+  expect(l).toHaveTextContent('Adding the file to your library')
+  expect(l.querySelector('.acq-bar')).toHaveAttribute('data-bar', 'indeterminate')
+})
+
+test('an imported grab shows Adding to library until the item goes', async () => {
+  server(true, at({ request: request({ state: 'available' }) as never, grab: grab({ state: 'imported', live: null, imported_at: '2026-11-27T11:59:00Z' }) as never }))
+  mount()
+  const l = await lane()
+  expect(l).toHaveTextContent('Adding to library')
+  expect(l).toHaveTextContent('Reading the file…')
+  expect(l.querySelector('.acq-bar')).toHaveAttribute('data-bar', 'indeterminate')
+})
+
+test('a wanted request between searches shows Not found yet, the reason and the next try; an administrator gets Search now', async () => {
+  const next = new Date(Date.now() + 5 * 3600_000).toISOString()
+  const moss = server(true, at({ request: request({ state: 'wanted', searching: false, reason: 'no releases were found', next_search_at: next }) as never }))
+  mount()
+  const l = await lane()
+  expect(l).toHaveTextContent('Not found yet')
+  expect(l).toHaveTextContent('No releases were found · Tries again in 5 h')
+  expect(l.querySelector('.acq-bar')).toHaveAttribute('data-bar', 'none')
+  const r = await selectRow('1-2')
+  expect(r.querySelector('.acq-card')).toHaveTextContent('No releases were found')
+  fireEvent.click(within(r).getByRole('button', { name: 'Search now' }))
+  await waitFor(() => expect(moss.actions()).toEqual([{ method: 'POST', url: '/api/v1/admin/requests/r1/search' }]))
+})
+
+test('a season request that is partly here: the lane counts the episodes; an administrator gets View job, a viewer does not', async () => {
+  const next = new Date(Date.now() + 10 * 60_000 + 20_000).toISOString()
+  const partial = request({
+    state: 'wanted', reason: 'No release found yet for 4 of 12 episodes (E2–E5)', next_search_at: next, job_id: 'j7', episodes_total: 12, episodes_covered: 8,
+  })
+  server(true, at({ episodes: [], request: partial as never }))
+  mount()
+  const l = await lane()
+  expect(l).toHaveTextContent('Not found yet')
+  expect(l).toHaveTextContent('8 of 12 episodes · No release found yet for 4 of 12 episodes (E2–E5) · Tries again in 10 min')
+  const r = await selectRow('1-2')
+  expect(r.querySelector('.acq-card')).toHaveTextContent('8 of 12 episodes')
+  expect(within(r).getByRole('link', { name: 'View job' })).toHaveAttribute('href', '/admin/jobs/j7')
+  cleanup()
+  server(false, at({ episodes: [], request: partial as never }))
+  mount()
+  const viewer = await selectRow('1-2')
+  expect(within(viewer).queryByRole('link', { name: 'View job' })).not.toBeInTheDocument()
+})
+
+test('a wait for the Usenet provider: Verifying, the step and the next try, with a hatched bar', async () => {
+  const waiting = grab({ live: { status: 'checking', total_bytes: 1_400_000_000, remaining_bytes: 0, eta_seconds: 120, message: null, seeding: false, step: 'Waiting for the Usenet provider', step_percent: 0 } })
+  server(false, at({ grab: waiting as never }))
+  mount()
+  const l = await lane()
+  expect(l).toHaveTextContent('Verifying')
+  expect(l).toHaveTextContent('Waiting for the Usenet provider · retrying in 2 min')
+  expect(l).not.toHaveTextContent('%')
+  expect(l.querySelector('.acq-bar')).toHaveAttribute('data-bar', 'indeterminate')
+})
+
+test('a search that runs now shows Searching, not Search now', async () => {
+  server(true, at({ request: request({ state: 'wanted', searching: true }) as never }))
+  mount()
+  const l = await lane()
+  expect(l).toHaveTextContent('Searching')
+  expect(l).toHaveTextContent('Searching indexers…')
+  const r = await selectRow('1-2')
+  expect(within(r).queryByRole('button', { name: 'Search now' })).not.toBeInTheDocument()
+})
+
+const film = { kind: 'movie', movie: { id: 'm1', library_id: 'l1', title: 'Dune', year: 2021, genres: [], runtime_s: 7000, files: [], spoken_languages: [], production_companies: [], production_countries: [], keywords: [], ratings: [] } } as unknown as LoadedTitle
+const filmItem = (over: Partial<TitleAcquisition>): TitleAcquisition[] => [{ season: null, episodes: [], request: null, grab: null, ...over } as TitleAcquisition]
+
+test('film: the download shows in the place of Play, with its card under the hero', async () => {
+  server(false, filmItem({ request: request() as never, grab: grab({ release_title: 'Dune.2021.1080p' }) as never }))
+  mount(film)
+  const bar = await screen.findByRole('progressbar', { name: 'Downloading 42%' })
+  expect(bar).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /^Play/ })).not.toBeInTheDocument()
+  const card = screen.getByRole('region', { name: 'Download status' })
+  expect(card).toHaveTextContent('Dune.2021.1080p')
+  expect(card).toHaveTextContent('Downloading 42%')
+})
+
+test('film: a request waiting for approval says so, and its requester can cancel it', async () => {
+  const moss = server(false, filmItem({ request: request({ state: 'pending' }) as never }))
+  mount(film)
+  await screen.findByRole('region', { name: 'Download status' })
+  expect(screen.getAllByText('Waiting for approval').length).toBeGreaterThan(0)
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel request' }))
+  await waitFor(() => expect(moss.actions()).toEqual([{ method: 'DELETE', url: '/api/v1/requests/r1' }]))
+})
+
+test('phone film: the status replaces the Play row', async () => {
+  phoneWidth()
+  server(false, filmItem({ grab: grab({ state: 'importing', live: null }) as never }))
+  mount(film)
+  const main = await waitFor(() => {
+    const el = document.querySelector<HTMLElement>('.acq-sheet-main')
+    expect(el).toBeInTheDocument()
+    return el!
+  })
+  expect(main).toHaveTextContent('Importing')
+  expect(document.querySelector('.acq-card.is-compact')).toHaveTextContent('Adding the file to your library')
 })

@@ -5,13 +5,17 @@ import { ApiError, BackIcon, ErrorPanel, Surface, useNow, useServerInfo } from '
 import { JobReportActions } from '../components/JobReportActions'
 import { isActiveState, useCancelJob, useJob, useJobLogs, useJobTasks, useLibraries, usePromoteJob, useQueue, useRetryTask } from '../api/hooks'
 import { PageSection } from '../components/PageSection'
+import { grabDownloadsPath } from '../components/navItems'
 import { LiveLogPanel } from '../components/LiveLog'
 import { RunningTaskList, type RunningTask } from '../components/RunningTasks'
 import type { LogTarget } from '../api/logStream'
 import { Dash, JobPill } from './LibraryStatus'
 import { Progress } from '../components/JobProgress'
 import { duration, hms, isMetadataResult, isScanResult, when } from './librariesModel'
-import { KIND_WORD, PRIORITY_LABEL, elapsedSeconds, jobStart, formatElapsed, jobTarget, jobTitle, type JobRow } from './jobsModel'
+import {
+  KIND_WORD, PRIORITY_LABEL, elapsedSeconds, jobStart, formatElapsed, isSearchCounts, isSearchResult, jobTarget, jobTitle,
+  searchLabel, searchOutcome, type JobRow, type SearchResult,
+} from './jobsModel'
 import './pages.css'
 import '../components/ListPage.css'
 import './Libraries.css'
@@ -187,7 +191,35 @@ function JobResult({ result }: { result: JobRow['job']['result'] }) {
       </div>
     )
   }
+  if (isSearchCounts(result)) {
+    return (
+      <div className="stats">
+        <Stat label="Wanted" value={result.wanted} />
+        <Stat label="Searched" value={result.searched} />
+        <Stat label="Grabbed" value={result.grabbed} />
+        <Stat label="Not found" value={result.nothing_found} />
+        <Stat label="Failed" value={result.failed} />
+      </div>
+    )
+  }
   return <Dash />
+}
+
+/** Every search in order, season packs first: what it was for and how it ended. A grab links to its download. */
+function SearchList({ result }: { result: SearchResult }) {
+  if (result.searches.length === 0) return <p className="drawer-note">Nothing was searched.</p>
+  return (
+    <ul className="failed-list search-list">
+      {result.searches.map((s, index) => (
+        <li key={`${index}-${s.kind}-${s.id ?? s.season ?? ''}`} data-outcome={s.outcome}>
+          <span className="search-what">{searchLabel(s)}</span>
+          <span className="m search-outcome">
+            {s.outcome === 'grabbed' && s.grab_id ? <Link to={grabDownloadsPath(s.grab_id)}>{searchOutcome(s)}</Link> : searchOutcome(s)}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 export function JobPage() {
@@ -274,7 +306,7 @@ export function JobPage() {
               <h2>{active ? 'Progress' : 'Result'}</h2>
               {active ? (
                 job.progress ? (
-                  <Progress job={job} library={library?.name ?? 'Library'} showPhase />
+                  <Progress job={job} library={jobTarget(job, library)} showPhase />
                 ) : (
                   <p className="drawer-note">
                     {job.state === 'paused' ? 'This job is paused.' : running ? 'No progress reported yet.' : 'Waiting to start.'}
@@ -340,6 +372,12 @@ export function JobPage() {
                   </li>
                 ))}
               </ul>
+            </PageSection>
+          )}
+
+          {isSearchResult(job.result) && (
+            <PageSection title="Searches">
+              <SearchList result={job.result} />
             </PageSection>
           )}
 
