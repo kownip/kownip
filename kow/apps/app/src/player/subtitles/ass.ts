@@ -91,13 +91,23 @@ function words(raw: string): { text: string; top?: boolean } | null {
   return text.replace(/<\/?[ibu]>|\s/g, '') ? { text, top } : null
 }
 
-export function parseAss(doc: string): AssTrack {
-  const styles = new Map<string, number>() // style name -> numpad alignment
-  const cues: AssCue[] = []
+/** What a script's header says about its events: the column order of a `Dialogue:` line and each style's alignment. */
+export interface AssHeader {
+  /** Style name to numpad alignment (1 to 9). */
+  styles: Map<string, number>
+  /** The columns of the `[Events]` `Format:` line, lower-cased. Empty when the header has none. */
+  eventCols: string[]
+}
+
+const lines = (doc: string) => doc.split(/\r\n|\r|\n/)
+
+/** Reads the styles and the events `Format:` line of a script. Any `Dialogue:` lines in it are ignored. */
+export function parseAssHeader(doc: string): AssHeader {
+  const styles = new Map<string, number>()
   let section = ''
   let styleCols: string[] = []
   let eventCols: string[] = []
-  for (const line of doc.split(/\r\n|\r|\n/)) {
+  for (const line of lines(doc)) {
     const head = /^\s*\[([^\]]+)\]\s*$/.exec(line)
     if (head) { section = head[1]!.toLowerCase(); continue }
     if (section === 'v4+ styles' || section === 'v4 styles') {
@@ -108,23 +118,56 @@ export function parseAss(doc: string): AssTrack {
         const align = Number(f[styleCols.indexOf('alignment')])
         if (name && Number.isFinite(align)) styles.set(name, numpad(align, section === 'v4 styles'))
       }
-    } else if (section === 'events') {
-      if (/^format:/i.test(line)) eventCols = columns(line)
-      else if (/^dialogue:/i.test(line) && eventCols.length) {
-        const f = fields(line.slice(line.indexOf(':') + 1), eventCols.length)
-        const start = seconds(f[eventCols.indexOf('start')] ?? '')
-        const end = seconds(f[eventCols.indexOf('end')] ?? '')
-        if (start === undefined || end === undefined || end <= start) continue
-        if (/^(scroll|banner)/i.test(f[eventCols.indexOf('effect')] ?? '')) continue
-        const w = words(f[eventCols.indexOf('text')] ?? '')
-        if (!w) continue
-        const align = styles.get(f[eventCols.indexOf('style')] ?? '') ?? 2
-        cues.push({ start, end, text: w.text, top: w.top ?? align >= 7 })
-      }
-    }
+    } else if (section === 'events' && /^format:/i.test(line)) eventCols = columns(line)
   }
-  cues.sort((a, b) => a.start - b.start)
-  return { cues, longest: cues.reduce((m, c) => Math.max(m, c.end - c.start), 0) }
+  return { styles, eventCols }
+}
+
+/** The `Dialogue:` lines of a text, as they are (a subtitle segment is only these lines). */
+export function dialogueLines(text: string): string[] {
+  return lines(text).filter((line) => /^dialogue:/i.test(line))
+}
+
+/** The cues of `Dialogue:` lines, read with the header's columns and styles, sorted by start. Lines that show no words are
+    left out. */
+export function parseDialogue(header: AssHeader, dialogue: string[]): AssCue[] {
+  const { styles, eventCols } = header
+  const cues: AssCue[] = []
+  if (!eventCols.length) return cues
+  for (const line of dialogue) {
+    const f = fields(line.slice(line.indexOf(':') + 1), eventCols.length)
+    const start = seconds(f[eventCols.indexOf('start')] ?? '')
+    const end = seconds(f[eventCols.indexOf('end')] ?? '')
+    if (start === undefined || end === undefined || end <= start) continue
+    if (/^(scroll|banner)/i.test(f[eventCols.indexOf('effect')] ?? '')) continue
+    const w = words(f[eventCols.indexOf('text')] ?? '')
+    if (!w) continue
+    const align = styles.get(f[eventCols.indexOf('style')] ?? '') ?? 2
+    cues.push({ start, end, text: w.text, top: w.top ?? align >= 7 })
+  }
+  return cues.sort((a, b) => a.start - b.start)
+}
+
+/** A track with no cues. */
+export const NO_CUES: AssTrack = { cues: [], longest: 0 }
+
+/** A new track with `cues` added: the list stays sorted by start and `longest` stays true. `track` is not changed. */
+export function addCues(track: AssTrack, cues: AssCue[]): AssTrack {
+  if (!cues.length) return track
+  const all = track.cues.concat(cues).sort((a, b) => a.start - b.start)
+  return { cues: all, longest: cues.reduce((m, c) => Math.max(m, c.end - c.start), track.longest) }
+}
+
+/** A whole script: its header and the `Dialogue:` lines of its `[Events]` section. */
+export function parseAss(doc: string): AssTrack {
+  let section = ''
+  const dialogue: string[] = []
+  for (const line of lines(doc)) {
+    const head = /^\s*\[([^\]]+)\]\s*$/.exec(line)
+    if (head) section = head[1]!.toLowerCase()
+    else if (section === 'events' && /^dialogue:/i.test(line)) dialogue.push(line)
+  }
+  return addCues(NO_CUES, parseDialogue(parseAssHeader(doc), dialogue))
 }
 
 /** What is on screen at `time`: the words of every cue showing, joined by line breaks, once each (typeset files repeat a

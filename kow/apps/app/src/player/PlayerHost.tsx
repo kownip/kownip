@@ -19,6 +19,7 @@ import { PREPARING_TEXT, PrepareAborted, PrepareTimeout, startWhenPrepared } fro
 import { mediaFailure, type PlaybackFailure } from './mediaError'
 import { Subtitles } from './subtitles/Subtitles'
 import { ManifestSubtitles } from './subtitles/ManifestSubtitles'
+import { absoluteSegments, type SubtitleSegments } from './subtitles/feed'
 import { fraction, nextSpeed, stamp } from './time'
 import { TransportContext, createLocalTransport } from './transport'
 import { useLounge } from '../lounge/useLounge'
@@ -53,6 +54,22 @@ const TALLY_FADE_MS = 220 // the total's fade-out (`--dur-base`)
 const LATE_MS = 700 // how long a shortcut's animations wait for the controls to come up (`--dur-base`), plus their own time
 
 /** What is playing. The id is moss's item id; the rest is what the page says about it. */
+/** The subtitle moss chose: a text track (ass, vtt) in segments, or a pgs track as one raw document. */
+interface ShownSubtitle { format: 'ass' | 'pgs' | 'vtt'; segments?: SubtitleSegments; url?: string }
+
+/** The demo's ASS track, served as segments from the app's own files: a playlist with one segment as long as the demo video,
+    the script header, and that segment's `Dialogue:` lines. */
+const DEMO_SUBTITLE: ShownSubtitle = {
+  format: 'ass',
+  segments: {
+    playlist_url: './demo/subtitles/playlist.m3u8',
+    segment_url: './demo/subtitles/{index}.ass',
+    first_index: 0,
+    lookback_ms: 30000,
+    header_url: './demo/subtitles/header.ass',
+  },
+}
+
 interface Session { id: string; title: string; sub: string; start: number; subtitle?: SubtitlePick }
 
 /** A round glass button: its own pane floating over the picture, never inside another glass. */
@@ -379,9 +396,10 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const want = useRef<number | undefined>(undefined) // the track number the viewer picked, to tell when moss chose another one
   const wantAudio = useRef<number | undefined>(undefined)
   // The subtitle moss chose for this stream (null when it chose none), and the number of the track that shows (0 for none).
-  const [subtitle, setSubtitle] = useState<{ format: string; url: string } | null>(null)
+  // A text track (ass, vtt) comes in segments; a pgs track is one raw document at `url`, which kow does not draw.
+  const [subtitle, setSubtitle] = useState<ShownSubtitle | null>(null)
   const [activeSub, setActiveSub] = useState(() => (demo ? demoFile.tracks.find((t) => t.type === 'subtitle')?.number ?? 0 : 0))
-  const sub = demo ? (activeSub ? { format: 'ass', url: './demo/sample.ass' } : null) : subtitle
+  const sub = demo ? (activeSub ? DEMO_SUBTITLE : null) : subtitle
   const files = useQuery({ queryKey: ['files', session.id], queryFn: () => loadFiles(session.id), retry: false, staleTime: Infinity })
   const choices = subtitleChoices(files.data?.find((f) => f.playable) ?? files.data?.[0])
   const savedSubtitle = useQuery({ queryKey: ['item-subtitle', session.id], queryFn: () => loadSubtitle(session.id), enabled: !demo, retry: false })
@@ -477,7 +495,9 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         setStream({ mode: res.mode, reason: res.transcode_reason, processing: res.processing })
         if (wantAudio.current && wantAudio.current !== res.tracks.audio) setToast('The server chose another track in that language')
         wantAudio.current = undefined
-        setSubtitle(res.subtitle ? { format: res.subtitle.format, url: `${getConfig().apiBase}${res.subtitle.url}` } : null)
+        const base = getConfig().apiBase
+        const s = res.subtitle
+        setSubtitle(!s ? null : s.segments ? { format: s.format, segments: absoluteSegments(s.segments, base) } : { format: s.format, url: s.url === undefined ? undefined : `${base}${s.url}` })
         const shown = res.tracks.subtitle ?? burnOf(sent) ?? 0
         setActiveSub(shown)
         if (want.current && want.current !== shown && burnOf(sent) === undefined) setToast(shown ? 'The server chose another subtitle track' : 'The server has no subtitles it can show for that track')
@@ -780,9 +800,10 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         onVolumeChange={(e) => setVolume(e.currentTarget.volume)} onWaiting={() => setWaiting(true)} onSeeking={() => setSeeking(true)} onSeeked={() => setSeeking(false)} onPlaying={() => { setWaiting(false); setSeeking(false); setStarted(true); setRolling(true) }} onCanPlay={() => setWaiting(false)}
         onError={(e) => setFailed(mediaFailure(e.currentTarget.error))} />
 
-      <ManifestSubtitles video={video} url={sub?.format === 'vtt' ? sub.url : undefined} wireless={cast.wireless || nativeFull} />
-      {sub?.format === 'ass' && !cast.wireless && !nativeFull && (
-        <Subtitles key={full ? 'full' : 'mini'} video={video} url={sub.url}
+      <ManifestSubtitles video={video} segments={sub?.format === 'vtt' ? sub.segments : undefined} wireless={cast.wireless || nativeFull}
+        onFail={() => setToast("Couldn't load the subtitles")} />
+      {sub?.format === 'ass' && sub.segments && !cast.wireless && !nativeFull && (
+        <Subtitles key={full ? 'full' : 'mini'} video={video} segments={sub.segments}
           onFallback={() => setToast("Couldn't draw the subtitles in the file's own look")}
           onFail={() => setToast("Couldn't load the subtitles")} />
       )}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activeAt, parseAss } from './ass'
+import { activeAt, addCues, dialogueLines, NO_CUES, parseAss, parseAssHeader, parseDialogue } from './ass'
 
 const doc = (events: string[], align = 2) => `[Script Info]
 Title: test
@@ -99,5 +99,29 @@ describe('activeAt', () => {
   it('ends a cue at its end time', () => {
     expect(activeAt(t, 4).bottom).toBe('long\nshort')
     expect(activeAt(t, 5).bottom).toBe('long')
+  })
+})
+
+describe('segments: a header, then Dialogue lines', () => {
+  const header = doc([])
+  it('reads a segment\'s lines with the header\'s columns and styles', () => {
+    const h = parseAssHeader(header)
+    const lines = dialogueLines(`${line('0:00:04.00', '0:00:05.00', 'b', 'Top')}\n${line('0:00:01.00', '0:00:02.00', 'a, too')}\n`)
+    expect(parseDialogue(h, lines)).toEqual([
+      { start: 1, end: 2, text: 'a, too', top: false },
+      { start: 4, end: 5, text: 'b', top: true },
+    ])
+  })
+  it('reads no cues without an events format line', () => {
+    expect(parseDialogue(parseAssHeader('[Script Info]\n'), [line('0:00:01.00', '0:00:02.00', 'a')])).toEqual([])
+  })
+  it('adds cues in start order and keeps the longest', () => {
+    const h = parseAssHeader(header)
+    const one = addCues(NO_CUES, parseDialogue(h, [line('0:00:10.00', '0:00:11.00', 'late')]))
+    const two = addCues(one, parseDialogue(h, [line('0:00:01.00', '0:00:09.00', 'early, long')]))
+    expect(two.cues.map((c) => c.text)).toEqual(['early, long', 'late'])
+    expect(two.longest).toBe(8)
+    expect(one.cues).toHaveLength(1)
+    expect(activeAt(two, 5).bottom).toBe('early, long')
   })
 })
