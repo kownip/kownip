@@ -133,12 +133,12 @@ impl Engine {
         if mask_any(&masks[MediaType::Audio.0 as usize]) && audio.is_none() {
             return Err(super::not_found("the selected audio stream does not exist"));
         }
-        if mask_any(&masks[MediaType::Subtitle.0 as usize])
-            && !mask_matches(
-                asset,
-                &masks[MediaType::Subtitle.0 as usize],
-                MediaType::Subtitle,
-            )
+        // A bare t asks for every subtitle track, which may be none; only a
+        // numbered t must name a track that exists.
+        let subtitle_mask = &masks[MediaType::Subtitle.0 as usize];
+        if mask_any(subtitle_mask)
+            && media::track_mask_get_set_bits(subtitle_mask) != media::MAX_TRACK_COUNT as u32
+            && !mask_matches(asset, subtitle_mask, MediaType::Subtitle)
         {
             return Err(super::not_found(
                 "the selected subtitle stream does not exist",
@@ -416,6 +416,19 @@ impl Engine {
             at.transcode_token = plan.token.clone();
             tracks.push(Some(at));
         }
+        // dt<N> marks a listed subtitle rendition the default, as on the
+        // remux master.
+        let default_subtitle = route.tokens.as_ref().unwrap().tracks.default_subtitle;
+        if default_subtitle > 0
+            && !plan
+                .subs
+                .iter()
+                .any(|t| u64::from(t.index) + 1 == u64::from(default_subtitle))
+        {
+            return Err(super::bad_request(format!(
+                "default subtitle track {default_subtitle} does not exist"
+            )));
+        }
         for sub in &plan.subs {
             let mut st = hls::track_from_media_info(
                 &sub.media_info,
@@ -443,7 +456,7 @@ impl Engine {
             audio_filtering_needed: false,
             has_multi_sequences: false,
             default_audio: 0,
-            default_subtitle: 0,
+            default_subtitle: default_subtitle as i32,
         })
         .map_err(Error::new)
     }

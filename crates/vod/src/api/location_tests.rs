@@ -1034,3 +1034,125 @@ fn subtitle_location_paths() {
     assert!(subtitle_location("x", &hls_fmp4(), 0).is_err());
     assert!(subtitle_location("x", &Target::new(PROTOCOL_HLS, "flv"), 1).is_err());
 }
+
+/// AllSubtitles lists every subtitle track with a bare t and makes the
+/// selected one the default with dt<N>. The handler parses each URL back to
+/// that selection, whatever the protocol and conversion.
+#[test]
+fn location_all_subtitles() {
+    let h720 = TranscodeSpec {
+        video_codec: "h264".into(),
+        max_height: 720,
+        max_bitrate_bps: 3_000_000,
+        ..Default::default()
+    };
+    let aac = AudioTranscodeSpec {
+        codec: "aac".into(),
+        channels: 2,
+        bitrate_bps: 128_000,
+    };
+    let all = |subtitle, base: Target| Target {
+        video: 1,
+        audio: 2,
+        subtitle,
+        only_selected: true,
+        all_subtitles: true,
+        ..base
+    };
+    for (name, target, want) in [
+        (
+            "hls fmp4, none selected",
+            all(0, hls_fmp4()),
+            "hlsfmp4/9f3a/master-v1-a2-t.m3u8",
+        ),
+        (
+            "hls fmp4, one selected",
+            all(3, hls_fmp4()),
+            "hlsfmp4/9f3a/master-v1-a2-t-dt3.m3u8",
+        ),
+        (
+            "hls ts, one selected",
+            all(3, hls_ts()),
+            "hls/9f3a/master-v1-a2-t-dt3.m3u8",
+        ),
+        (
+            "dash fmp4, one selected",
+            all(3, dash_fmp4()),
+            "dash/9f3a/manifest-v1-a2-t-dt3.mpd",
+        ),
+        (
+            "dash webm, none selected",
+            all(0, dash_webm()),
+            "dash/9f3a/manifest-v1-a2-t.mpd",
+        ),
+        (
+            "video transcode",
+            Target {
+                transcode: Some(h720.clone()),
+                ..all(3, hls_ts())
+            },
+            "hls/9f3a/master-v1-a2-t-dt3-qh720r3000.m3u8",
+        ),
+        (
+            "video transcode with burn-in, none selected",
+            Target {
+                transcode: Some(TranscodeSpec {
+                    burn_subtitle: 4,
+                    ..h720.clone()
+                }),
+                ..all(0, hls_fmp4())
+            },
+            "hlsfmp4/9f3a/master-v1-a2-t-qh720r3000b4.m3u8",
+        ),
+        (
+            "audio transcode",
+            Target {
+                audio_transcode: Some(aac.clone()),
+                ..all(3, hls_fmp4())
+            },
+            "hlsfmp4/9f3a/master-v1-a2-t-dt3-qaac2r128.m3u8",
+        ),
+        (
+            "default audio, no explicit token: every track is listed already",
+            Target {
+                video: 0,
+                only_selected: false,
+                ..all(3, hls_fmp4())
+            },
+            "hlsfmp4/9f3a/master-da2-dt3.m3u8",
+        ),
+        (
+            "default video and audio, nothing selected",
+            Target {
+                all_subtitles: true,
+                ..hls_fmp4()
+            },
+            "hlsfmp4/9f3a/master.m3u8",
+        ),
+    ] {
+        let got = location("9f3a", &target).unwrap();
+        assert_eq!(got, want, "{name}");
+
+        let route = crate::httpx::parse_route(&format!("/{got}"))
+            .unwrap_or_else(|e| panic!("{name}: {got}: {e}"));
+        let tracks = &route.tokens.as_ref().unwrap().tracks;
+        let subs = &tracks.masks[crate::media::MediaType::Subtitle.0 as usize];
+        assert_eq!(
+            crate::media::track_mask_get_set_bits(subs),
+            crate::media::MAX_TRACK_COUNT as u32,
+            "{name}: every subtitle track is listed"
+        );
+        assert_eq!(
+            i64::from(tracks.default_subtitle),
+            target.subtitle,
+            "{name}: default subtitle"
+        );
+        if target.video > 0 {
+            let video = &tracks.masks[crate::media::MediaType::Video.0 as usize];
+            assert!(
+                crate::media::track_mask_is_bit_set(video, (target.video - 1) as u32),
+                "{name}: video kept"
+            );
+        }
+    }
+}
