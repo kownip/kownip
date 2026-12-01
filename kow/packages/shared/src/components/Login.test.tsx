@@ -214,3 +214,26 @@ test('a password refused because passwords are off says so and asks the server a
   expect(await screen.findByRole('alert')).toHaveTextContent('Password sign-in is off. Sign in with a passkey.')
   await waitFor(() => expect(calls.filter((c) => c === 'GET /api/v1/server').length).toBeGreaterThan(1))
 })
+
+test('a signed-out load keeps the page: the late "who am I" 401 does not clear the login queries', async () => {
+  // The 401 for `me` arrives after the form has drawn. It used to clear the whole query cache, so the page went blank,
+  // asked for the server info and setup again, and drew the form a second time.
+  mock(['password'])
+  let answerMe: () => void = () => {}
+  const me = new Promise<void>((resolve) => { answerMe = resolve })
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const key = `${init?.method ?? 'GET'} ${url}`
+    calls.push(key)
+    if (key === 'GET /api/v1/auth/me') await me
+    return routes[key]?.() ?? err(404, 'not_found')
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  view()
+  const field = await screen.findByLabelText('Username')
+  answerMe()
+  await waitFor(() => expect(calls).toContain('GET /api/v1/auth/me'))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(screen.getByLabelText('Username')).toBe(field)
+  expect(calls.filter((c) => c === 'GET /api/v1/server')).toHaveLength(1)
+  expect(calls.filter((c) => c === 'GET /api/v1/auth/setup')).toHaveLength(1)
+})

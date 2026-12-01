@@ -47,6 +47,8 @@ export function PhoneHero({ row, index, sectionRef, onIndex, onPlay }: {
   const live = useRef({ row, index, onIndex })
   useEffect(() => { live.current = { row, index, onIndex } })
   const [held, setHeld] = useState(false)
+  // A page whose overview is open holds the auto-advance, so the text does not slide away while it is read.
+  const [reading, setReading] = useState(false)
   const swipeable = row.length > 1
 
   const step = useCallback((direction: number) => {
@@ -66,19 +68,19 @@ export function PhoneHero({ row, index, sectionRef, onIndex, onPlay }: {
 
   // The auto-advance: the same track and the same slide as a swipe. Off while a finger is down and under reduced motion.
   useEffect(() => {
-    if (!swipeable || held || reducedMotion()) return
+    if (!swipeable || held || reading || reducedMotion()) return
     const timer = window.setTimeout(() => {
       const direction = autoDirection(row.length, index)
       if (direction === 1 && index === row.length - 1) sectionRef.current?.setAttribute('data-wrapping', '')
       turn(direction)
     }, HERO_AUTO_MS)
     return () => window.clearTimeout(timer)
-  }, [swipeable, held, index, row.length, turn, sectionRef])
+  }, [swipeable, held, reading, index, row.length, turn, sectionRef])
 
   return (
     <section ref={sectionRef} className="hero ph-hero" tabIndex={-1} aria-roledescription="carousel" aria-label={`${current.resume ? 'Resume' : 'Featured'} ${current.title}`}>
       <div className="ph-track" style={{ '--ph-slot': slot } as CSSProperties}>
-        {pages.map((p, i) => <Page key={`${p.t.kind}:${p.t.id}`} t={p.t} current={i === slot} wrap={p.wrap} onPlay={onPlay} />)}
+        {pages.map((p, i) => <Page key={`${p.t.kind}:${p.t.id}`} t={p.t} current={i === slot} wrap={p.wrap} onPlay={onPlay} onReading={setReading} />)}
       </div>
       {row.length > 1 && (
         <div className="hm-pages ph-pages" aria-hidden="true">
@@ -89,7 +91,7 @@ export function PhoneHero({ row, index, sectionRef, onIndex, onPlay }: {
   )
 }
 
-function Page({ t, current, wrap, onPlay }: { t: Title; current: boolean; wrap?: boolean; onPlay: (t: Title) => void }) {
+function Page({ t, current, wrap, onPlay, onReading }: { t: Title; current: boolean; wrap?: boolean; onPlay: (t: Title) => void; onReading: (open: boolean) => void }) {
   const client = useQueryClient()
   const navigate = useNavigate()
   const toast = useToast()
@@ -101,26 +103,43 @@ function Page({ t, current, wrap, onPlay }: { t: Title; current: boolean; wrap?:
   const [logoFailed, setLogoFailed] = useState(false)
   const logo = ready?.logo && !logoFailed ? ready.logo : undefined
   const backdrop = ready?.backdrop ? `url("${ready.backdrop}")` : art()
-  const Heading = current ? 'h1' : 'p'
+  // A neighbour is hidden from screen readers and out of the tab order, but not inert: some browsers draw inert content
+  // dimmed, and the page coming in must look and work as it will once it is current. The heading stays one element, so
+  // the clear art is not mounted again when the page becomes current.
+  const skip = current ? undefined : -1
+  // The overview shows two lines; a tap opens the whole text and a second tap closes it. A page that slides away closes.
+  const [open, setOpen] = useState(false)
+  const [wasCurrent, setWasCurrent] = useState(current)
+  if (current !== wasCurrent) {
+    setWasCurrent(current)
+    if (!current) setOpen(false)
+  }
+  useEffect(() => { if (current) onReading(open) }, [current, open, onReading])
   return (
-    <div className="ph-page" data-current={current || undefined} data-wrap={wrap || undefined} aria-hidden={!current || undefined} inert={!current}>
-      <div className="ph-art" style={{ backgroundImage: backdrop }} aria-hidden="true"><div className="ph-scrim" /></div>
+    <div className="ph-page" data-current={current || undefined} data-wrap={wrap || undefined} aria-hidden={!current || undefined}>
+      {/* The frame stays put and carries the fade into the ground; only the picture inside it moves with the scroll, so
+          the bottom never shows an edge (as on the title sheet). */}
+      <div className="ph-art" aria-hidden="true"><div className="ph-pic" style={{ backgroundImage: backdrop }} /><div className="ph-scrim" /></div>
       <div className="ph-copy">
-        <Link className="ph-name" to={`/title/${t.id}`} tabIndex={current ? undefined : -1}>
-          <Heading className="ph-name-box">
+        <Link className="ph-name" to={`/title/${t.id}`} tabIndex={skip}>
+          <h1 className="ph-name-box">
             {logo ? <img className="ph-logo" src={logo} alt={t.title} draggable={false} onError={() => setLogoFailed(true)} /> : <span className="ph-name-text">{t.title}</span>}
-          </Heading>
+          </h1>
         </Link>
         {facts && <p className="ph-facts">{facts}</p>}
-        {overview && <p className="ph-lede">{overview}</p>}
+        {overview && (
+          <button type="button" className="ph-lede" data-open={open || undefined} aria-expanded={open} tabIndex={skip} onClick={() => setOpen(!open)}>
+            <span>{overview}</span>
+          </button>
+        )}
         <div className="ph-actions">
           {t.playable !== false && (
-            <HeroButton primary data-hero-play onClick={() => onPlay(t)}>
-              <PlayIcon />{r ? `Resume${r.label ? ` ${r.label}` : ''}` : 'Play'}
+            <HeroButton primary data-hero-play tabIndex={skip} onClick={() => onPlay(t)}>
+              <PlayIcon />{r ? `Resume${r.label ? ` · ${r.label}` : ''}` : 'Play'}
             </HeroButton>
           )}
-          <HeroIconButton label="Details" data-hero-details onClick={() => void navigate(`/title/${t.id}`)}><InfoIcon /></HeroIconButton>
-          <HeroIconButton label="More actions" onClick={() => toast(mockMessage('More actions'))}><MoreIcon /></HeroIconButton>
+          <HeroIconButton label="Details" data-hero-details tabIndex={skip} onClick={() => void navigate(`/title/${t.id}`)}><InfoIcon /></HeroIconButton>
+          <HeroIconButton label="More actions" tabIndex={skip} onClick={() => toast(mockMessage('More actions'))}><MoreIcon /></HeroIconButton>
         </div>
       </div>
     </div>

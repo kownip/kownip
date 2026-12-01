@@ -1,7 +1,7 @@
 /* Sign-in (`login`, `logout`, `getMe` in moss 0.25). The web UI uses the `moss_session` cookie moss sets, so the
    token in the login response is ignored and nothing is kept in JS storage. AUTH.md has the contract for nip. */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { request, setUnauthenticatedHandler } from './request'
 import type { components } from './schema'
 
@@ -61,13 +61,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState({ status: 'signedOut' })
   }, [queries])
 
+  // Whether a session was live. Only then does an `unauthenticated` answer mean one ended. On a fresh load the
+  // `getMe` probe itself answers `unauthenticated`; clearing the cache then threw away the login page's public
+  // queries (server info, setup), so the form went blank, refetched and drew again, and the art started late.
+  const wasSignedIn = useRef(false)
+  useEffect(() => { wasSignedIn.current = state.status === 'signedIn' }, [state.status])
+
   useEffect(() => {
     let live = true
     getMe().then(
       (user) => { if (live) setState({ status: 'signedIn', user }) },
       () => { if (live) setState({ status: 'signedOut' }) },
     )
-    setUnauthenticatedHandler(drop)
+    setUnauthenticatedHandler(() => {
+      if (wasSignedIn.current) drop()
+      else setState({ status: 'signedOut' })
+    })
     return () => {
       live = false
       setUnauthenticatedHandler(undefined)
