@@ -194,6 +194,10 @@ Built (spec 0.34.0; `src/platform/tasks/`). Open, from `task-scheduler.md`:
   without a library.
   Deferred by the user (2026-11-19): request flow comes soon, not now.
 
+- **Requests outlive their deleted series** (found 2026-11-30 on Magic Repo Man): after a series is deleted, its
+  requests stay in state `available`. A series delete should move them to a state that says the title is gone (or
+  remove them). Gate: a delete test that checks the request state; spec if a new state shows.
+
 ## Download sources and subtitle fetching
 
 Parked 2026-11-19: the first work is release choice and automation (`../TODO.md`), which touches nothing outside moss.
@@ -201,8 +205,8 @@ These items reach external services. Each is a study with no moss code; if a stu
 implementation items. The first four need the release choice work first, because they take the releases it picks.
 
 - Usenet and torrent download sources: decided 2026-11-22, see `docs/downloaders.md` and the "Indexers and
-  download clients" items in `TODO.md`. Later: WebDAV export of on-demand files, SABnzbd API emulation, Prowlarr
-  application sync.
+  download clients" items in `TODO.md`. Later: Prowlarr application sync. (WebDAV export
+  and SABnzbd emulation are in `TODO.md`: X3, U7, U8.)
 - **Bazarr subtitle request flow.** Read the Bazarr source and docs. Cover, in request order: wanted subtitles
   (language profiles and order, cutoff, forced, hearing impaired, "only if missing"; compare with the tracks moss
   already reads); providers (search by hash, IDs or release name; accounts, limits, failures, disabling after errors);
@@ -343,3 +347,9 @@ category, the on-demand switch, a link to each service's token page). Add it to 
   until the cache fills. Gate: a test that an upgrade delete drops the old path from the vod cache.
 
 - **A scan can start during a title move.** `App::busy` makes renames and library deletes wait for a move, but starting a scan does not check it. Gate: a test that a scan request during a move answers 409 `library_busy` (or waits).
+
+- **Windows local mount (WinFsp).** kownip is open source, so the unmodified WinFsp installer may ship (show its
+  notice). Not now: WebDAV and `.strm` cover Windows. Revisit when users ask. Gate if built: a standard-user install
+  shows one UAC prompt; the drive appears for the non-elevated user; killing moss removes it. Research:
+  `docs/other-apps-x4-research.md`.
+
