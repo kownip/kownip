@@ -2921,6 +2921,7 @@ async fn scan_refreshes_name_quality_but_keeps_release_and_manual() {
         imported,
         "Arrival.2016.2160p.WEB-DL.DDP5.1-REL",
         None,
+        None,
     )
     .await
     .expect("mark");
@@ -3018,9 +3019,16 @@ async fn a_reimport_of_an_unchanged_file_writes_the_imported_row() {
         let db = f.db.db().clone();
         let lib = f.lib.id.clone();
         async move {
-            crate::catalog::file_quality::put_import_mark(&db, &lib, rel, release, Some(grab))
-                .await
-                .expect("mark");
+            crate::catalog::file_quality::put_import_mark(
+                &db,
+                &lib,
+                rel,
+                release,
+                Some(grab),
+                None,
+            )
+            .await
+            .expect("mark");
         }
     };
     mark("g1").await;
@@ -3941,5 +3949,204 @@ async fn a_scan_fixes_a_marker_row_with_its_disk_size() {
     let fixed = f.file(rel).await;
     assert_eq!(fixed.size, size as i64);
     assert_eq!(fixed.probed_at, file.probed_at);
+    f.stop().await;
+}
+
+// --- title identity ------------------------------------------------------
+
+/// A series row `title` in the fixture's library with TMDB id `tmdb`.
+async fn series_with_tmdb(f: &Fixture, title: &str, original: Option<&str>, tmdb: &str) -> String {
+    let mut series = catalog::Series {
+        library_id: f.lib.id.clone(),
+        title: title.to_string(),
+        sort_title: title.to_string(),
+        original_title: original.unwrap_or_default().to_string(),
+        ..catalog::Series::default()
+    };
+    f.store.create_series(&mut series).await.expect("series");
+    f.db.db()
+        .query(
+            "INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) VALUES (?, ?, 'tmdb', ?)",
+        )
+        .bind(catalog::OWNER_SERIES)
+        .bind(series.id.as_str())
+        .bind(tmdb)
+        .execute(f.db.db())
+        .await
+        .expect("external id");
+    series.id
+}
+
+/// The series the episode file at `rel` belongs to, and whether that
+/// episode has a file (what keeps the wanted search off it).
+async fn series_of(f: &Fixture, rel: &str) -> (String, bool) {
+    let file = f.file(rel).await;
+    assert_eq!(file.owner_kind, catalog::OWNER_EPISODE);
+    let row =
+        f.db.db()
+            .query("SELECT series_id, has_file FROM episodes WHERE id = ?")
+            .bind(file.owner_id.as_str())
+            .fetch_one(f.db.db())
+            .await
+            .expect("episode");
+    (
+        row.get::<String>("series_id").expect("series_id"),
+        row.get::<i64>("has_file").expect("has_file") != 0,
+    )
+}
+
+const REPO_TITLE: &str = "Magic Repo Man: Dumped by My Party";
+const REPO_E1: &str = "Magic Repo Man - Dumped by My Party/Season 1/Magic Repo Man - Dumped by My Party - S01E01 - WEBDL-1080p.mkv";
+const REPO_E2: &str = "Magic Repo Man - Dumped by My Party/Season 1/Magic Repo Man - Dumped by My Party - S01E02 - WEBDL-1080p.mkv";
+
+/// The naming engine writes `Title: Part` as `Title - Part`: the scan finds
+/// the series by its title with the punctuation ignored, scan after scan,
+/// and makes no second series (the loop that re-grabbed the episode).
+#[tokio::test]
+async fn scan_show_finds_a_series_whose_title_the_folder_name_changed() {
+    let f = Fixture::shows().await;
+    let id = series_with_tmdb(&f, REPO_TITLE, None, "250001").await;
+    f.write(REPO_E1, "aa");
+    f.scan().await;
+    f.write(REPO_E2, "bb");
+    let (result, _) = f.scan().await;
+    assert_eq!(result.added, 1, "second scan");
+    let series = f.store.list_series(&f.lib.id).await.expect("series");
+    assert_eq!(series.len(), 1, "{series:?}");
+    assert_eq!(series_of(&f, REPO_E1).await, (id.clone(), true));
+    assert_eq!(series_of(&f, REPO_E2).await, (id, true));
+    f.stop().await;
+}
+
+/// A folder named after the series' original title finds it too.
+#[tokio::test]
+async fn scan_show_finds_a_series_by_its_original_title() {
+    let f = Fixture::shows().await;
+    let id = series_with_tmdb(&f, "Spirited Show", Some("Sen: to Chihiro"), "250002").await;
+    let rel = "Sen to Chihiro/Season 1/Sen to Chihiro - S01E01.mkv";
+    f.write(rel, "aa");
+    f.scan().await;
+    assert_eq!(
+        f.store.list_series(&f.lib.id).await.expect("series").len(),
+        1
+    );
+    assert_eq!(series_of(&f, rel).await, (id, true));
+    f.stop().await;
+}
+
+/// A file an import wrote goes to the series its target named, even in a
+/// folder whose name matches no title (a folder a request picked); the rest
+/// of that folder follows it.
+#[tokio::test]
+async fn scan_show_puts_an_imported_file_on_the_series_it_was_imported_for() {
+    let f = Fixture::shows().await;
+    let id = series_with_tmdb(&f, REPO_TITLE, None, "250001").await;
+    // An older series of another title: the mark must not fall back to it.
+    series_with_tmdb(&f, "Something Else", None, "999").await;
+    let e1 = "Picked Folder/Season 1/Picked Folder - S01E01.mkv";
+    let e2 = "Picked Folder/Season 1/Picked Folder - S01E02.mkv";
+    let target = serde_json::json!({
+        "kind": "episode",
+        "library_id": f.lib.id,
+        "title": REPO_TITLE,
+        "tmdb_id": 250001,
+        "season": 1,
+        "episodes": [{"number": 1}, {"number": 2}],
+    })
+    .to_string();
+    for rel in [e1, e2] {
+        crate::catalog::file_quality::put_import_mark(
+            f.db.db(),
+            &f.lib.id,
+            rel,
+            "Magic.Repo.Man.S01E01.1080p.WEB-DL-GRP",
+            Some("g1"),
+            Some(&target),
+        )
+        .await
+        .expect("mark");
+        f.write(rel, "aa");
+    }
+    f.scan().await;
+    let series = f.store.list_series(&f.lib.id).await.expect("series");
+    assert_eq!(series.len(), 2, "no series made for the folder: {series:?}");
+    assert_eq!(series_of(&f, e1).await, (id.clone(), true));
+    assert_eq!(series_of(&f, e2).await, (id, true));
+    f.stop().await;
+}
+
+/// A film whose title the folder name changed (`Title: Part`) is found, not
+/// made again.
+#[tokio::test]
+async fn scan_movie_finds_a_film_whose_title_the_folder_name_changed() {
+    let f = Fixture::movies().await;
+    let mut movie = catalog::Movie {
+        library_id: f.lib.id.clone(),
+        title: "Star Wars: Episode IV".to_string(),
+        sort_title: "Star Wars: Episode IV".to_string(),
+        year: 1977,
+        ..catalog::Movie::default()
+    };
+    f.store.create_movie(&mut movie).await.expect("movie");
+    let rel = "Star Wars - Episode IV (1977)/Star Wars - Episode IV (1977).mkv";
+    f.write(rel, "aa");
+    f.scan().await;
+    assert_eq!(
+        f.store.list_movies(&f.lib.id).await.expect("movies").len(),
+        1
+    );
+    let file = f.file(rel).await;
+    assert_eq!(file.owner_kind, catalog::OWNER_MOVIE);
+    assert_eq!(file.owner_id, movie.id);
+    f.stop().await;
+}
+
+/// An imported film goes to the movie its target named, whatever its
+/// folder is called.
+#[tokio::test]
+async fn scan_movie_puts_an_imported_file_on_the_film_it_was_imported_for() {
+    let f = Fixture::movies().await;
+    let mut movie = catalog::Movie {
+        library_id: f.lib.id.clone(),
+        title: "The Movie".to_string(),
+        sort_title: "The Movie".to_string(),
+        year: 2021,
+        ..catalog::Movie::default()
+    };
+    f.store.create_movie(&mut movie).await.expect("movie");
+    f.db.db()
+        .query(
+            "INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) VALUES (?, ?, 'tmdb', '603')",
+        )
+        .bind(catalog::OWNER_MOVIE)
+        .bind(movie.id.as_str())
+        .execute(f.db.db())
+        .await
+        .expect("external id");
+    let rel = "My Pick (2021)/My Pick (2021).mkv";
+    let target = serde_json::json!({
+        "kind": "movie",
+        "library_id": f.lib.id,
+        "title": "The Movie",
+        "tmdb_id": 603,
+    })
+    .to_string();
+    crate::catalog::file_quality::put_import_mark(
+        f.db.db(),
+        &f.lib.id,
+        rel,
+        "The.Movie.2021.1080p.WEB-DL-GRP",
+        None,
+        Some(&target),
+    )
+    .await
+    .expect("mark");
+    f.write(rel, "aa");
+    f.scan().await;
+    assert_eq!(
+        f.store.list_movies(&f.lib.id).await.expect("movies").len(),
+        1
+    );
+    assert_eq!(f.file(rel).await.owner_id, movie.id);
     f.stop().await;
 }

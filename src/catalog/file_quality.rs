@@ -2,7 +2,7 @@
 //! came from (`video_files.quality_source`):
 //!
 //! - `release`: the grabbed release name. An import leaves an import mark
-//!   (library, path, release name, grab) for each file it writes; when the
+//!   (library, path, release name, grab, target) for each file it writes; when the
 //!   scan adds the file it takes the values from the mark, deletes it and
 //!   writes the `imported` history row (and `upgraded` when the item already
 //!   had a live file). The release name stays on the file
@@ -88,13 +88,15 @@ impl FileQuality {
 }
 
 /// Leaves an import mark for the file an import wrote at `rel_path` in
-/// `library_id`, replacing an older one.
+/// `library_id`, replacing an older one. `target` is the import's target as
+/// JSON (see [`Store::marked_title`]).
 pub async fn put_import_mark(
     db: &Db,
     library_id: &str,
     rel_path: &str,
     release_title: &str,
     grab_id: Option<&str>,
+    target: Option<&str>,
 ) -> std::result::Result<(), db::Error> {
     let mut tx = db.begin().await?;
     tx.execute(
@@ -105,13 +107,14 @@ pub async fn put_import_mark(
     .await?;
     tx.execute(
         tx.query(
-            "INSERT INTO import_marks (library_id, rel_path, release_title, grab_id, created_at) \
-             VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO import_marks (library_id, rel_path, release_title, grab_id, target, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?)",
         )
         .bind(library_id)
         .bind(rel_path)
         .bind(release_title)
         .bind(grab_id)
+        .bind(target)
         .bind(Timestamp::now().0),
     )
     .await?;
@@ -119,6 +122,55 @@ pub async fn put_import_mark(
 }
 
 impl Store {
+    /// The title the import mark of the file at `rel_path` in `library_id`
+    /// names: of the movies or series in this library that its target names
+    /// (by [`crate::catalog::history::targets`]), the oldest. `None` with no
+    /// mark, a mark without a target, or a target naming no title here.
+    pub async fn marked_title(&self, library_id: &str, rel_path: &str) -> Result<Option<String>> {
+        let row = self
+            .db
+            .query("SELECT target FROM import_marks WHERE library_id = ? AND rel_path = ?")
+            .bind(library_id)
+            .bind(rel_path)
+            .fetch_optional(&self.db)
+            .await?;
+        let Some(text) = row
+            .map(|r| r.get::<Option<String>>("target"))
+            .transpose()?
+            .flatten()
+        else {
+            return Ok(None);
+        };
+        let Ok(target) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return Ok(None);
+        };
+        let table = match target.get("kind").and_then(serde_json::Value::as_str) {
+            Some("movie") => "movies",
+            Some("episode") => "series",
+            _ => return Ok(None),
+        };
+        let mut ids: Vec<String> = crate::catalog::history::targets(&self.db, &target)
+            .await?
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        ids.sort();
+        ids.dedup();
+        if ids.is_empty() {
+            return Ok(None);
+        }
+        let sql = format!(
+            "SELECT id FROM {table} WHERE library_id = ? AND id IN ({}) ORDER BY added_at, id LIMIT 1",
+            vec!["?"; ids.len()].join(", ")
+        );
+        let mut q = self.db.query(&sql).bind(library_id);
+        for id in ids {
+            q = q.bind(id);
+        }
+        let row = q.fetch_optional(&self.db).await?;
+        Ok(row.map(|r| r.get::<String>("id")).transpose()?)
+    }
+
     /// Sets the quality fields of file `id` and marks them `manual`. Only
     /// the fields given change. `NotFound` when there is no live file `id`.
     pub async fn set_file_quality(

@@ -1954,6 +1954,48 @@ mod imports {
         );
     }
 
+    /// The import mark keeps the import's target, so the scan can put the
+    /// file on the title it was imported for.
+    #[tokio::test]
+    async fn the_import_mark_keeps_the_target() {
+        let i = setup().await;
+        let mut library = crate::catalog::Library {
+            id: "lm".into(),
+            name: "Films".into(),
+            kind: crate::catalog::KIND_MOVIES.into(),
+            root_path: i.movies.path().to_str().unwrap().into(),
+            ..crate::catalog::Library::default()
+        };
+        crate::catalog::Store::new(i.db.db().clone())
+            .create_library(&mut library)
+            .await
+            .unwrap();
+        let importer = i.importer.clone().with_marks(i.db.db().clone());
+        let job = i.downloads.path().join(MOVIE_RELEASE);
+        write(&job.join("abc123.mkv"), 4000);
+        let target = movie_target();
+        importer
+            .import_grab(
+                Some(&target),
+                job.to_str().unwrap(),
+                MOVIE_RELEASE,
+                Protocol::Usenet,
+                Some("g1"),
+            )
+            .await
+            .unwrap();
+        let files = files_under(i.movies.path());
+        assert_eq!(files.len(), 1, "{files:?}");
+        let row =
+            i.db.query("SELECT rel_path, target FROM import_marks WHERE library_id = 'lm'")
+                .fetch_one(i.db.db())
+                .await
+                .unwrap();
+        assert_eq!(row.get::<String>("rel_path").unwrap(), files[0]);
+        let stored: Target = serde_json::from_str(&row.get::<String>("target").unwrap()).unwrap();
+        assert_eq!(stored, target);
+    }
+
     /// An import leaves a mark for each file it writes; when the scan saves
     /// the file, its quality fields come from the release name and the
     /// `imported` history row is written.

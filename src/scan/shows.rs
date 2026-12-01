@@ -44,7 +44,7 @@ impl ShowIndex {
         if parsed.episodes.is_empty() || parsed.title.is_empty() {
             return Ok(None);
         }
-        let series_id = self.series_for(&parsed).await?;
+        let series_id = self.series_for(&parsed, rel).await?;
         let mut first = Owner::default();
         for (i, reference) in parsed.episodes.iter().enumerate() {
             let episode_id = match self
@@ -91,10 +91,18 @@ impl ShowIndex {
         .map(|p| p.id.clone()))
     }
 
-    async fn series_for(&mut self, parsed: &ParsedShow) -> catalog::Result<String> {
+    /// The series of the file at `rel`: the one its folder resolved to
+    /// earlier in this scan, else the one its import mark names (the title
+    /// the import was for, whatever the folder is called), else the one its
+    /// folder title names ([`Store::find_series`]), else a new one.
+    async fn series_for(&mut self, parsed: &ParsedShow, rel: &str) -> catalog::Result<String> {
         let key = parsed.key();
         if let Some(id) = self.series.get(&key) {
             return Ok(id.clone());
+        }
+        if let Some(id) = self.store.marked_title(&self.library_id, rel).await? {
+            self.series.insert(key, id.clone());
+            return Ok(id);
         }
         let series = match self
             .store

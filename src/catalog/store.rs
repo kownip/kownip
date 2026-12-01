@@ -47,6 +47,27 @@ const COLLECTION_COLS: &str = "c.id, c.library_id, c.provider, c.provider_id, c.
 
 const SHORTCUT_COLS: &str = "id, user_id, name, filter, pinned, position, created_at, updated_at";
 
+/// A title for comparison: lowercase, letters and digits only. The naming
+/// engine changes punctuation a file system rejects (`Title: Part` becomes
+/// `Title - Part`), so a folder and its title differ only there.
+pub fn title_key(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Whether a folder title names `title`: the same ignoring case, or the same
+/// [`title_key`] (a title of punctuation only has an empty key, which names
+/// nothing).
+pub fn title_matches(folder: &str, title: &str) -> bool {
+    if folder.to_lowercase() == title.to_lowercase() {
+        return true;
+    }
+    let key = title_key(folder);
+    !key.is_empty() && key == title_key(title)
+}
+
 /// Reads and writes the catalog tables.
 #[derive(Clone)]
 pub struct Store {
@@ -504,33 +525,50 @@ impl Store {
         }
     }
 
-    /// The oldest movie in the library with the same title and year; year 0
-    /// matches movies without a year.
+    /// The oldest movie in the library a folder title names, by
+    /// [`title_matches`] against its title or original title. A folder year
+    /// of 0 finds the title of any year: a title with no year first, then the
+    /// oldest. A folder year finds titles of that year, oldest first.
     pub async fn find_movie(&self, library_id: &str, title: &str, year: i64) -> Result<Movie> {
-        let mut query = format!(
-            "SELECT {MOVIE_SELECT_COLS} FROM movies WHERE library_id = ? AND LOWER(title) = LOWER(?)"
-        );
-        // A folder with no year finds the title of any year (once metadata
-        // sets the year, a year-less folder still belongs to it): a title
-        // with no year first, then the oldest.
-        if year == 0 {
-            query.push_str(" ORDER BY (year IS NULL) DESC, added_at, id LIMIT 1");
-        } else {
-            query.push_str(" AND year = ? ORDER BY added_at, id LIMIT 1");
+        match self.find_title("movies", library_id, title, year).await? {
+            Some(id) => self.get_movie(&id).await,
+            None => Err(Error::NotFound),
         }
-        let mut q = self
-            .db
-            .query(&query)
-            .bind(library_id.to_string())
-            .bind(title.to_string());
+    }
+
+    /// The id of the first row of `table` (movies or series) in the library
+    /// that [`Self::find_movie`] and [`Self::find_series`] pick.
+    async fn find_title(
+        &self,
+        table: &str,
+        library_id: &str,
+        title: &str,
+        year: i64,
+    ) -> Result<Option<String>> {
+        let mut query =
+            format!("SELECT id, title, original_title FROM {table} WHERE library_id = ?");
+        // A folder with no year finds the title of any year (once metadata
+        // sets the year, a year-less folder still belongs to it).
+        if year == 0 {
+            query.push_str(" ORDER BY (year IS NULL) DESC, added_at, id");
+        } else {
+            query.push_str(" AND year = ? ORDER BY added_at, id");
+        }
+        let mut q = self.db.query(&query).bind(library_id.to_string());
         if year != 0 {
             q = q.bind(year);
         }
-        let row = q.fetch_optional(&self.db).await?;
-        match row {
-            Some(row) => scan_movie(&row),
-            None => Err(Error::NotFound),
+        // The key cannot be computed in SQL: compare the candidates here.
+        for row in q.fetch_all(&self.db).await? {
+            let candidate: String = row.get("title")?;
+            let original: Option<String> = row.get("original_title")?;
+            if title_matches(title, &candidate)
+                || original.is_some_and(|o| title_matches(title, &o))
+            {
+                return Ok(Some(row.get("id")?));
+            }
         }
+        Ok(None)
     }
 
     /// The library that holds the movie, series, season or episode `owner_id`.
@@ -772,30 +810,11 @@ impl Store {
         }
     }
 
-    /// The oldest series in the library with the same title and year.
+    /// The oldest series in the library a folder title names; the same
+    /// rules as [`Self::find_movie`].
     pub async fn find_series(&self, library_id: &str, title: &str, year: i64) -> Result<Series> {
-        let mut query = format!(
-            "SELECT {SERIES_SELECT_COLS} FROM series WHERE library_id = ? AND LOWER(title) = LOWER(?)"
-        );
-        // A folder with no year finds the title of any year (once metadata
-        // sets the year, a year-less folder still belongs to it): a title
-        // with no year first, then the oldest.
-        if year == 0 {
-            query.push_str(" ORDER BY (year IS NULL) DESC, added_at, id LIMIT 1");
-        } else {
-            query.push_str(" AND year = ? ORDER BY added_at, id LIMIT 1");
-        }
-        let mut q = self
-            .db
-            .query(&query)
-            .bind(library_id.to_string())
-            .bind(title.to_string());
-        if year != 0 {
-            q = q.bind(year);
-        }
-        let row = q.fetch_optional(&self.db).await?;
-        match row {
-            Some(row) => scan_series(&row),
+        match self.find_title("series", library_id, title, year).await? {
+            Some(id) => self.get_series(&id).await,
             None => Err(Error::NotFound),
         }
     }

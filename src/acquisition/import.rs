@@ -1374,6 +1374,7 @@ impl Importer {
         }
 
         if let Some(db) = &self.marks {
+            let target_json = serde_json::to_string(target).ok();
             for (_, to) in &plan {
                 let Some(rel) = rel_of(&library.root_path, to) else {
                     continue;
@@ -1384,6 +1385,7 @@ impl Importer {
                     &rel,
                     release_title,
                     grab_id,
+                    target_json.as_deref(),
                 )
                 .await
                 {

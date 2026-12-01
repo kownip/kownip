@@ -264,6 +264,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0063_segment_scope",
         include_str!("../../../migrations/0063_segment_scope.sql"),
     ),
+    (
+        "0064_import_mark_target",
+        include_str!("../../../migrations/0064_import_mark_target.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";
