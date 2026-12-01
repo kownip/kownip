@@ -37,7 +37,7 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
     if (path.includes('/api/v1/movies/t2')) { await laterCardGate; return json({ id: 't2', library_id: 'l1', title: 'Saltmarsh', year: 2023, genres: ['Thriller'], overview: 'A long synopsis.', poster_url: '/api/v1/images/t2', ...(backdrop ? { backdrop_url: '/api/v1/images/backdrop' } : {}), ...(withLogo ? { logo_url: '/api/v1/images/logo' } : {}) }) }
     if (path.includes('/api/v1/episodes/e1')) return json({ id: 'e1', series_id: 't1', season_id: 's2', number: 4 })
     if (path.includes('/api/v1/series/t1/progress')) return json({ items: [], next_episode_id: 'e1' })
-    if (path.includes('/api/v1/series/t1')) return json({ id: 't1', library_id: 'l1', title: 'Ashfall Tapes', year: 2024, genres: ['Drama'], poster_url: '/api/v1/images/t1', ...(initialBackdrop ? { backdrop_url: '/api/v1/images/initial' } : {}), seasons: [{ id: 's2', number: 2 }] })
+    if (path.includes('/api/v1/series/t1')) return json({ id: 't1', library_id: 'l1', title: 'Ashfall Tapes', year: 2024, genres: ['Drama'], overview: 'A box of tapes turns up in the ash.', poster_url: '/api/v1/images/t1', ...(initialBackdrop ? { backdrop_url: '/api/v1/images/initial' } : {}), seasons: [{ id: 's2', number: 2 }] })
     if (path.includes('/api/v1/libraries/l1/titles')) return json({ items: [added], has_more: false })
     if (path.includes('/api/v1/libraries')) return json({ items: [{ id: 'l1', name: 'Films' }] })
     if (path.includes('/api/v1/collections')) return json({ items: [{ id: 'c1', library_id: 'l1', name: 'Slow-burn mysteries', item_count: 2 }] })
@@ -1291,6 +1291,20 @@ test('at phone width the hero has no arrows and shows a page indicator; the phon
   expect(document.querySelector('.hm-bar')).toBeNull()
   expect(screen.getByRole('navigation', { name: 'Main' })).toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'kownip home' })).toBeInTheDocument()
+})
+
+test('at phone width the hero Resume button has a dot before the episode, and a tap opens the whole overview', async () => {
+  phoneWidth()
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume/ })
+  const page = await waitFor(() => { const el = hero.querySelector<HTMLElement>('.ph-page[data-current]'); expect(el).not.toBeNull(); return el! })
+  expect(within(page).getByRole('button', { name: /^Resume · \S/ })).toBeInTheDocument()
+  const lede = await waitFor(() => { const el = page.querySelector<HTMLButtonElement>('.ph-lede'); expect(el).not.toBeNull(); return el! })
+  expect(lede).toHaveAttribute('aria-expanded', 'false')
+  fireEvent.click(lede)
+  expect(lede).toHaveAttribute('aria-expanded', 'true')
+  fireEvent.click(lede)
+  expect(lede).toHaveAttribute('aria-expanded', 'false')
 })
 
 test('at phone width the title page has no hero: a header, then the season chips and the episodes in one list', async () => {
