@@ -350,6 +350,17 @@ pub struct Config {
     /// KOWNIP_EXPORT_WEBDAV_ENABLED, writable: `/dav/` serves the export
     /// tree over WebDAV.
     pub export_webdav_enabled: bool,
+    /// KOWNIP_EXPORT_NFS_ENABLED, writable: the NFSv3 export listens on
+    /// `127.0.0.1`.
+    pub export_nfs_enabled: bool,
+    /// KOWNIP_EXPORT_NFS_PORT, writable: the NFS export's port.
+    pub export_nfs_port: u16,
+    /// KOWNIP_EXPORT_MOUNT_KEY, writable: the id of the access key whose
+    /// user's libraries the NFS export and the library mount show. Empty for none.
+    pub export_mount_key: String,
+    /// KOWNIP_EXPORT_MOUNT_PATH, writable: the folder moss mounts the NFS
+    /// export at (canonical). Empty for no mount.
+    pub export_mount_path: String,
 }
 
 impl Default for Config {
@@ -438,6 +449,10 @@ impl Default for Config {
             export_strm_base_url: String::new(),
             export_strm_files: String::new(),
             export_webdav_enabled: false,
+            export_nfs_enabled: false,
+            export_nfs_port: crate::export::nfs::DEFAULT_PORT,
+            export_mount_key: String::new(),
+            export_mount_path: String::new(),
         }
     }
 }
@@ -517,6 +532,10 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         "KOWNIP_EXPORT_STRM_BASE_URL",
         "KOWNIP_EXPORT_STRM_FILES",
         "KOWNIP_EXPORT_WEBDAV_ENABLED",
+        "KOWNIP_EXPORT_NFS_ENABLED",
+        "KOWNIP_EXPORT_NFS_PORT",
+        "KOWNIP_EXPORT_MOUNT_KEY",
+        "KOWNIP_EXPORT_MOUNT_PATH",
     ] {
         if let Some(raw) = non_empty(env, key) {
             let value = lookup_setting(key)
@@ -1380,6 +1399,10 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
         "KOWNIP_EXPORT_STRM_BASE_URL" => SettingValue::Text(cfg.export_strm_base_url.clone()),
         "KOWNIP_EXPORT_STRM_FILES" => SettingValue::Text(cfg.export_strm_files.clone()),
         "KOWNIP_EXPORT_WEBDAV_ENABLED" => SettingValue::Text(cfg.export_webdav_enabled.to_string()),
+        "KOWNIP_EXPORT_NFS_ENABLED" => SettingValue::Text(cfg.export_nfs_enabled.to_string()),
+        "KOWNIP_EXPORT_NFS_PORT" => SettingValue::Integer(i64::from(cfg.export_nfs_port)),
+        "KOWNIP_EXPORT_MOUNT_KEY" => SettingValue::Text(cfg.export_mount_key.clone()),
+        "KOWNIP_EXPORT_MOUNT_PATH" => SettingValue::Text(cfg.export_mount_path.clone()),
         "KOWNIP_METADATA_LANGUAGE" => SettingValue::Text(cfg.metadata_language.clone()),
         "KOWNIP_METADATA_COUNTRY" => SettingValue::Text(cfg.metadata_country.clone()),
         "KOWNIP_METADATA_PROVIDER" => SettingValue::Text(cfg.metadata_provider.clone()),

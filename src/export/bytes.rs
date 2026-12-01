@@ -226,57 +226,14 @@ pub async fn serve(
         return response;
     }
 
-    let root_owned = root.to_string();
-    let rel = file.rel_path.clone();
-    let described = tokio::task::spawn_blocking(move || describe(&root_owned, &rel)).await;
-    let described = match described {
-        Ok(Ok(described)) => described,
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-            return text_page(StatusCode::NOT_FOUND, &method)
+    let (described, opened) = match open(&file.id, root, &file.rel_path, opener).await {
+        Ok(opened) => opened,
+        Err(OpenFailure::NotFound) => return text_page(StatusCode::NOT_FOUND, &method),
+        Err(OpenFailure::Unavailable(unavailable)) => {
+            return unavailable_page(unavailable, &method)
         }
-        Ok(Err(e)) => {
-            tracing::error!(error = %e, file_id = %file.id, "bytes: stat the file");
-            return text_page(StatusCode::INTERNAL_SERVER_ERROR, &method);
-        }
-        Err(e) => {
-            tracing::error!(error = %e, file_id = %file.id, "bytes: stat task");
-            return text_page(StatusCode::INTERNAL_SERVER_ERROR, &method);
-        }
-    };
-
-    // An on-demand file whose source is gone answers at once, before an
-    // open that would wait on the network.
-    if let Some(marker) = &described.marker {
-        let checked = match &opener {
-            Some(opener) => opener.check(marker).await,
-            None => stream::check(marker).await,
-        };
-        if let Err(unavailable) = checked {
-            return unavailable_page(unavailable, &method);
-        }
-    }
-
-    let id = file.id.clone();
-    let root_owned = root.to_string();
-    let rel = file.rel_path.clone();
-    let opened = tokio::task::spawn_blocking(move || {
-        crate::storage::local::open_file(&id, &root_owned, &rel, opener)
-    })
-    .await;
-    let opened = match opened {
-        Ok(Ok(opened)) => Arc::new(Opened(opened)),
-        Ok(Err(e)) => {
-            if let Some(unavailable) = e.downcast_ref::<Unavailable>() {
-                return unavailable_page(*unavailable, &method);
-            }
-            if e.is(&crate::vodengine::ERR_NOT_FOUND) {
-                return text_page(StatusCode::NOT_FOUND, &method);
-            }
-            tracing::error!(error = %e.message(), file_id = %file.id, "bytes: open the file");
-            return text_page(StatusCode::INTERNAL_SERVER_ERROR, &method);
-        }
-        Err(e) => {
-            tracing::error!(error = %e, file_id = %file.id, "bytes: open task");
+        Err(OpenFailure::Failed(message)) => {
+            tracing::error!(error = %message, file_id = %file.id, "bytes: open the file");
             return text_page(StatusCode::INTERNAL_SERVER_ERROR, &method);
         }
     };
@@ -287,12 +244,120 @@ pub async fn serve(
         (Some(_), Some(if_range)) if !validators.range_matches(if_range) => None,
         (range, _) => range.as_deref(),
     };
-    let size = opened.0.size().max(0) as u64;
+    let size = opened.size();
     let mut response = respond(opened, size, &described.name, disposition, range, &method);
     if response.status().is_success() {
         validators.apply(response.headers_mut());
     }
     response
+}
+
+/// Why [`open`] gave no file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OpenFailure {
+    /// The file is not on disk (or is not a regular file).
+    NotFound,
+    /// An on-demand file whose source is not available.
+    Unavailable(Unavailable),
+    /// Anything else, as text for the log.
+    Failed(String),
+}
+
+/// Opens the file `rel` under `root` (catalog file `file_id`) for reading:
+/// the byte server's one reader path, which every way in (HTTP, WebDAV,
+/// NFS) reads through. It describes the file from disk, checks an on-demand
+/// file's source first so a gone source answers at once instead of after an
+/// open that waits on the network, then opens it through the storage layer
+/// (an on-demand file as its stream). `opener` `None` uses the process's
+/// opener.
+pub(crate) async fn open(
+    file_id: &str,
+    root: &str,
+    rel: &str,
+    opener: Option<Arc<dyn Opener>>,
+) -> Result<(Described, Arc<Opened>), OpenFailure> {
+    let root_owned = root.to_string();
+    let rel_owned = rel.to_string();
+    let described =
+        match tokio::task::spawn_blocking(move || describe(&root_owned, &rel_owned)).await {
+            Ok(Ok(described)) => described,
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(OpenFailure::NotFound)
+            }
+            Ok(Err(e)) => return Err(OpenFailure::Failed(format!("stat the file: {e}"))),
+            Err(e) => return Err(OpenFailure::Failed(format!("stat task: {e}"))),
+        };
+
+    if let Some(marker) = &described.marker {
+        check_source(marker, opener.as_ref())
+            .await
+            .map_err(OpenFailure::Unavailable)?;
+    }
+
+    let id = file_id.to_string();
+    let root_owned = root.to_string();
+    let rel_owned = rel.to_string();
+    let opened = tokio::task::spawn_blocking(move || {
+        crate::storage::local::open_file(&id, &root_owned, &rel_owned, opener)
+    })
+    .await;
+    match opened {
+        Ok(Ok(opened)) => Ok((described, Arc::new(Opened(opened)))),
+        Ok(Err(e)) => {
+            if let Some(unavailable) = e.downcast_ref::<Unavailable>() {
+                return Err(OpenFailure::Unavailable(*unavailable));
+            }
+            if e.is(&crate::vodengine::ERR_NOT_FOUND) {
+                return Err(OpenFailure::NotFound);
+            }
+            Err(OpenFailure::Failed(format!(
+                "open the file: {}",
+                e.message()
+            )))
+        }
+        Err(e) => Err(OpenFailure::Failed(format!("open task: {e}"))),
+    }
+}
+
+/// Whether the source of an on-demand file is set up, without network
+/// ([`Opener::check`] on `opener`, else on the process's opener).
+pub(crate) async fn check_source(
+    marker: &Marker,
+    opener: Option<&Arc<dyn Opener>>,
+) -> Result<(), Unavailable> {
+    match opener {
+        Some(opener) => opener.check(marker).await,
+        None => stream::check(marker).await,
+    }
+}
+
+/// Reads `want` bytes of `file` at `at` on a blocking thread, with
+/// `cancel` as the read cancellation (it stops an on-demand read that waits
+/// on a download engine). Anything short of `want` bytes is an error: the
+/// file ended early or the read failed. The caller keeps `at + want` inside
+/// the file.
+pub(crate) async fn read_at(
+    file: Arc<Opened>,
+    at: u64,
+    want: usize,
+    cancel: CancellationToken,
+) -> Result<Vec<u8>, String> {
+    let read = tokio::task::spawn_blocking(move || {
+        stream::with_read_cancel(cancel, || {
+            let mut buf = vec![0u8; want];
+            let (n, error) = file.0.read_at(&mut buf, at as i64);
+            buf.truncate(n);
+            (buf, error)
+        })
+    })
+    .await;
+    match read {
+        Ok((buf, None)) if buf.len() == want => Ok(buf),
+        Ok((_, error)) => Err(error
+            .map(|e| e.message().to_string())
+            .unwrap_or_else(|| "short read".to_string())),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// Builds the answer for an opened file of `size` bytes and the request's
@@ -354,7 +419,14 @@ fn respond(
 }
 
 /// An opened file, closed when the last reader lets go of it.
-struct Opened(Box<dyn File>);
+pub(crate) struct Opened(Box<dyn File>);
+
+impl Opened {
+    /// The size in bytes, as the storage layer reports it.
+    pub(crate) fn size(&self) -> u64 {
+        self.0.size().max(0) as u64
+    }
+}
 
 impl Drop for Opened {
     fn drop(&mut self) {
@@ -390,34 +462,23 @@ fn body(file: Arc<Opened>, start: u64, end: u64) -> Body {
             return None;
         }
         let want = (reader.end - reader.at).min(CHUNK as u64) as usize;
-        let file = Arc::clone(&reader.file);
-        let cancel = reader.cancel.clone();
-        let at = reader.at;
-        let read = tokio::task::spawn_blocking(move || {
-            stream::with_read_cancel(cancel, || {
-                let mut buf = vec![0u8; want];
-                let (n, error) = file.0.read_at(&mut buf, at as i64);
-                buf.truncate(n);
-                (buf, error)
-            })
-        })
+        let read = read_at(
+            Arc::clone(&reader.file),
+            reader.at,
+            want,
+            reader.cancel.clone(),
+        )
         .await;
         match read {
             // A whole chunk, or the last bytes of the range.
-            Ok((buf, None)) if buf.len() == want => {
+            Ok(buf) => {
                 reader.at += want as u64;
                 Some((Ok(Bytes::from(buf)), Some(reader)))
             }
             // A short read inside the range: the file ended early or the
             // download failed. The body ends with an error, so the client
             // sees a truncated transfer rather than a whole one.
-            Ok((_, error)) => {
-                let message = error
-                    .map(|e| e.message().to_string())
-                    .unwrap_or_else(|| "short read".to_string());
-                Some((Err(std::io::Error::other(message)), None))
-            }
-            Err(e) => Some((Err(std::io::Error::other(e.to_string())), None)),
+            Err(message) => Some((Err(std::io::Error::other(message)), None)),
         }
     });
     Body::from_stream(stream)

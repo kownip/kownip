@@ -12,3 +12,6 @@
 !TODO.md
 !docs/backlog.md
 !docs/design-rules.md
+# the vendored crate's license notes and patch description ship with it
+!vendor/nfsserve/README.md
+!vendor/nfsserve/KOWNIP-PATCH.md

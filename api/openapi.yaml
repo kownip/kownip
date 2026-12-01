@@ -9770,8 +9770,8 @@ components:
             secret:
               type: string
               description: |
-                `ksk_` and 43 base64url characters. Shown only here; per-file
-                URL macs are made with it.
+                `ksk_` and 43 base64url characters. Shown only here; the server
+                keeps only its SHA-256, and per-file URL macs are keyed by that.
     AccessKeyList:
       type: object
       required: [items]
@@ -11799,6 +11799,56 @@ components:
             Live. Its address is `KOWNIP_SERVER_PUBLIC_URL` plus
             `/dav/library/`; a client signs in with an access key's secret,
             sent readable unless that URL is HTTPS.
+        KOWNIP_EXPORT_NFS_ENABLED:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: |
+            Turns the NFS export on (`true`) or off (`false`, the default).
+            Live: on starts listening at once on `127.0.0.1` (never another
+            address), off stops the listener and every connection. The export
+            is NFSv3, read-only, with the mount protocol on the same port; it
+            shows the libraries the user of `KOWNIP_EXPORT_MOUNT_KEY` may see.
+            Turning it on without a mount key is `400 invalid_value`. The
+            listener's state is the `export.nfs` entry of
+            `GET /api/v1/admin/schedules` (`listener`).
+        KOWNIP_EXPORT_NFS_PORT:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 65535
+          description: The port on `127.0.0.1` the NFS export listens on, for both NFS and the mount protocol. Default 11111. Live; a port that is taken shows in the `export.nfs` listener `error`.
+        KOWNIP_EXPORT_MOUNT_KEY:
+          type: [string, "null"]
+          description: |
+            The id of the access key (`/api/v1/admin/access-keys`) whose user's
+            libraries the NFS export and the library mount
+            (`KOWNIP_EXPORT_MOUNT_PATH`) show. An unknown or revoked key is
+            `400 invalid_value`. Live. When the key is revoked later, or its
+            user is disabled, both show no libraries until a new key is set.
+        KOWNIP_EXPORT_MOUNT_PATH:
+          type: [string, "null"]
+          description: |
+            The folder moss mounts the library at, read-only, so apps on
+            this computer (Plex, Sonarr) see it as files: the libraries the
+            user of `KOWNIP_EXPORT_MOUNT_KEY` may see. Empty (the default)
+            mounts nothing. Live: a new folder unmounts the old one and
+            mounts the new one. Stored canonical (absolute, no symlinks, no
+            `.` or `..`). The folder must not be inside or hold a library
+            folder or the data folder, and must be empty or already a kownip
+            mount.
+
+            On macOS moss mounts its own NFS export, so the folder needs
+            `KOWNIP_EXPORT_NFS_ENABLED` on as well as a key, and turning the
+            export off unmounts it; the folder must be owned by the user moss
+            runs as (or be creatable in a folder that user owns), so a folder
+            in `/Volumes`, which root owns, is refused. On Linux moss serves
+            the folder itself over FUSE (a build with the `fuse` feature), so
+            it needs a key but not the NFS export; when moss does not run as
+            root the folder must be owned by its user, as on macOS. Setting a
+            folder while something it needs is missing is `400
+            invalid_value` naming what is missing. A Linux build without FUSE,
+            and every other platform, shows the state `unsupported`. The
+            mount's state is the `export.mount` entry of
+            `GET /api/v1/admin/schedules` (`mount`).
     ScanResult:
       type: object
       description: |
@@ -13036,6 +13086,45 @@ components:
         status:
           $ref: "#/components/schemas/RunStatus"
           description: How the last pass went. Only on timers that report it (the `.strm` export, `export.strm`); absent before the first pass.
+        listener:
+          $ref: "#/components/schemas/ListenerStatus"
+          description: The state of a server that listens rather than runs passes. Only on the NFS export (`export.nfs`).
+        mount:
+          $ref: "#/components/schemas/MountStatus"
+          description: The state of the library mount. Only on `export.mount`.
+    MountStatus:
+      type: object
+      description: |
+        The library mount (`KOWNIP_EXPORT_MOUNT_PATH`). On macOS it is the NFS
+        export mounted with `mount_nfs`; on Linux the library is served by
+        moss over FUSE. moss checks a mounted folder about every 10 s; a
+        folder that does not answer is force-unmounted and mounted again,
+        waiting 1, 2, 4 s and so on up to 60 s between tries.
+      required: [state, path, since, error, note, last_error, last_error_at]
+      properties:
+        state:
+          type: string
+          enum: ["off", mounting, mounted, error, unsupported]
+          description: |
+            `off`: nothing is wanted (no folder, or the export is off).
+            `mounting`: a mount is being tried. `mounted`: the folder is
+            mounted and answered its last check. `error`: the last try or
+            check failed; it is tried again (see `error`). `unsupported`:
+            this platform, or this build (a Linux build without FUSE), cannot
+            mount; `error` says which.
+        path: { type: [string, "null"], description: "The folder it is mounted at, or would be; null when off." }
+        since: { type: string, format: date-time, description: "When it entered this state." }
+        error: { type: [string, "null"], description: "Why it is in `error` or `unsupported`; null in the other states." }
+        note: { type: [string, "null"], description: "Something to know about the working mount, such as that only the user moss runs as can read it (a Linux FUSE mount without `allow_other`); null when there is nothing, and in the states other than `mounted`." }
+        last_error: { type: [string, "null"], description: "The last error since moss started, kept after a recovery; null when there was none." }
+        last_error_at: { type: [string, "null"], format: date-time, description: "When `last_error` happened." }
+    ListenerStatus:
+      type: object
+      required: [listening, port, error]
+      properties:
+        listening: { type: boolean, description: "Whether it accepts connections now." }
+        port: { type: integer, minimum: 1, maximum: 65535, description: "The port it listens on, or would when turned on." }
+        error: { type: [string, "null"], description: "Why it is not listening although it is turned on (the port is taken, the listener failed); null otherwise." }
     RunStatus:
       type: object
       required: [state, message, files_written, files_removed, errors]

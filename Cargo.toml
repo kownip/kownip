@@ -8,6 +8,10 @@ license = "UNLICENSED"
 # Test and offline-development stand-ins (src/mock/). Not part of the product:
 # the release server is built without them.
 mock = []
+# The Linux library mount over FUSE (src/export/localmount/linux): the
+# `fuser` crate with its pure-Rust mount (fusermount3 at run time, no libfuse
+# to link). Off by default; it does nothing on other platforms.
+fuse = ["dep:fuser"]
 
 [[bin]]
 name = "moss"
@@ -38,6 +42,7 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["server", "server-graceful", "tokio"] }
 itoa = "1"
+nfsserve = { version = "0.11", default-features = false }
 percent-encoding = "2"
 postgres = "0.19"
 regex = "1"
@@ -53,7 +58,7 @@ sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio",
 subtle = "2"
 sysinfo = { version = "0.40.3", default-features = false, features = ["system"] }
 thiserror = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "fs", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "fs", "signal", "process"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
@@ -86,6 +91,10 @@ infinidysk-queue = { git = "https://github.com/infinidysk/infinidysk", rev = "f9
 infinidysk-stream = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 infinidysk-vfs = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+fuser = { version = "0.19", optional = true }
+rustix = { version = "1", features = ["mount"] }
+
 [dev-dependencies]
 infinidysk-testkit = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 tokio = { version = "1", features = ["test-util"] }
@@ -111,6 +120,12 @@ infinidysk-stream = { path = "../infinidysk/crates/stream" }
 infinidysk-testkit = { path = "../infinidysk/crates/testkit" }
 infinidysk-vfs = { path = "../infinidysk/crates/vfs" }
 infinidysk-yenc = { path = "../infinidysk/crates/yenc" }
+
+# nfsserve 0.11.0 with kownip's fixes (vendor/nfsserve/KOWNIP-PATCH.md): an
+# exact retransmission tracker, READDIR that honours its cookie, and a
+# listener that stops. Drop this once upstream ships them.
+[patch.crates-io]
+nfsserve = { path = "vendor/nfsserve" }
 
 [profile.release]
 lto = "thin"

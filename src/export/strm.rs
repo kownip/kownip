@@ -755,6 +755,11 @@ impl Export {
 }
 
 impl crate::admin::settings::service::ExportCheck for Export {
+    fn covers(&self, key: &str) -> bool {
+        key.starts_with(crate::admin::settings::service::EXPORT_PREFIX)
+            || key == crate::admin::settings::service::PUBLIC_URL_KEY
+    }
+
     fn check<'a>(
         &'a self,
         resolved: &'a [Resolved],

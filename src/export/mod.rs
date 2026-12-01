@@ -12,12 +12,22 @@
 //!   /api/v1/admin/exports/strm/rebuild` runs it now.
 //! - `/dav/library/` ([`dav`]) is the tree as a read-only WebDAV share,
 //!   signed in with HTTP Basic (the password is a key's secret).
+//! - [`fstree`] is the tree as a read-only file system, shown as the mount
+//!   key's user sees it; the NFS export and the FUSE mount serve it.
+//! - The NFS export ([`nfs`]) is that file system as a read-only NFSv3
+//!   export on `127.0.0.1`, for a local mount.
+//! - The library mount ([`localmount`]) mounts the tree at a folder of this
+//!   computer and keeps it healthy: the NFS export on macOS, served
+//!   in-process over FUSE on Linux.
 
 pub mod bytes;
 pub mod dav;
+pub mod fstree;
 pub mod http;
 pub mod keys;
+pub mod localmount;
 pub mod mount;
+pub mod nfs;
 pub mod strm;
 pub mod tree;
 

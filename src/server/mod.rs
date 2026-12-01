@@ -1103,6 +1103,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     );
     // A revoked key's .strm files must stop pointing at it.
     exports.keys().on_revoke(app.export_strm.waker());
+    exports.keys().on_revoke(app.nfs.change_hook());
 
     // The streams section: the session registry and the saved positions.
     let names = {
@@ -2060,6 +2061,8 @@ mod app_tests_lounge;
 mod app_tests_lounge_api;
 #[cfg(test)]
 mod app_tests_lounge_socket;
+#[cfg(test)]
+mod app_tests_nfs;
 #[cfg(test)]
 mod app_tests_oidc;
 #[cfg(test)]

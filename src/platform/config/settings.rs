@@ -1010,6 +1010,43 @@ fn registry() -> Vec<Setting> {
         .default_value("false")
         .options(&["true", "false"])
         .writable(),
+        setting(
+            "admin.settings.export.nfs.enabled",
+            "NFS export",
+            "export",
+            SettingType::Enum,
+            "Whether moss serves the libraries as a read-only NFSv3 export on 127.0.0.1, for a mount on this machine. It shows what the mount key's user may see. Turning it on needs a mount key; turning it off stops the listener and every connection at once.",
+        )
+        .default_value("false")
+        .options(&["true", "false"])
+        .writable(),
+        setting(
+            "admin.settings.export.nfs.port",
+            "NFS port",
+            "export",
+            SettingType::Integer,
+            "The port on 127.0.0.1 the NFS export listens on; the mount protocol uses the same port. A change moves the listener at once.",
+        )
+        .default_value("11111")
+        .min(1)
+        .max(65535)
+        .writable(),
+        setting(
+            "admin.settings.export.mount.key",
+            "Mount key",
+            "export",
+            SettingType::Str,
+            "The id of the access key whose user's libraries the NFS export and the library mount show. Revoking the key empties both.",
+        )
+        .writable(),
+        setting(
+            "admin.settings.export.mount.path",
+            "Mount the library at",
+            "export",
+            SettingType::Path,
+            "An absolute folder on this machine where kownip mounts the libraries read-only, such as a kownip folder in your home folder (/Users/<you>/kownip), so other apps (Plex, Jellyfin, a file manager) read them as files. It needs a mount key; on macOS it also needs the NFS export on, and on Linux a build with FUSE support. The folder must belong to the user kownip runs as, or be creatable in a folder that user owns (so not under /Volumes); it must be empty, and not inside a library folder or the data folder. kownip keeps the mount healthy and unmounts it when it stops. Empty mounts nothing.",
+        )
+        .writable(),
     ]
 }
 
@@ -1111,15 +1148,19 @@ impl Setting {
                     .map(|u| SettingValue::Text(u.as_str()))
                     .map_err(|e| Error::msg(format!("KOWNIP_EXPORT_STRM_BASE_URL {e}")))
             }
-            SettingType::Str if self.key == "KOWNIP_EXPORT_STRM_KEY" => {
+            SettingType::Str
+                if self.key == "KOWNIP_EXPORT_STRM_KEY"
+                    || self.key == "KOWNIP_EXPORT_MOUNT_KEY" =>
+            {
                 Ok(SettingValue::Text(raw.trim().to_string()))
             }
-            SettingType::Path if self.key == "KOWNIP_EXPORT_STRM_DIR" => {
+            SettingType::Path
+                if self.key == "KOWNIP_EXPORT_STRM_DIR"
+                    || self.key == "KOWNIP_EXPORT_MOUNT_PATH" =>
+            {
                 let dir = raw.trim();
                 if !dir.is_empty() && !std::path::Path::new(dir).is_absolute() {
-                    return Err(Error::msg(
-                        "KOWNIP_EXPORT_STRM_DIR must be an absolute path".to_string(),
-                    ));
+                    return Err(Error::msg(format!("{} must be an absolute path", self.key)));
                 }
                 Ok(SettingValue::Text(dir.to_string()))
             }
@@ -1378,6 +1419,12 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
         "KOWNIP_EXPORT_STRM_BASE_URL" => cfg.export_strm_base_url = text.to_string(),
         "KOWNIP_EXPORT_STRM_FILES" => cfg.export_strm_files = text.to_string(),
         "KOWNIP_EXPORT_WEBDAV_ENABLED" => cfg.export_webdav_enabled = text == "true",
+        "KOWNIP_EXPORT_NFS_ENABLED" => cfg.export_nfs_enabled = text == "true",
+        "KOWNIP_EXPORT_NFS_PORT" => {
+            cfg.export_nfs_port = u16::try_from(int).unwrap_or(crate::export::nfs::DEFAULT_PORT)
+        }
+        "KOWNIP_EXPORT_MOUNT_KEY" => cfg.export_mount_key = text.to_string(),
+        "KOWNIP_EXPORT_MOUNT_PATH" => cfg.export_mount_path = text.to_string(),
         "KOWNIP_METADATA_CHANGES_SCHEDULE" => cfg.metadata_changes_schedule = text.to_string(),
         "KOWNIP_METADATA_SWEEP_SCHEDULE" => cfg.metadata_sweep_schedule = text.to_string(),
         "KOWNIP_METADATA_STILLS" => cfg.metadata_stills = text.to_string(),
@@ -1466,6 +1513,8 @@ mod tests {
             "KOWNIP_BUNDLED_TMDB_KEY",
             // The prefix the .strm export settings share.
             "KOWNIP_EXPORT_STRM",
+            // The prefix the NFS export settings share.
+            "KOWNIP_EXPORT_NFS",
             "KOWNIP_METADATA_TMDB_BASE_URL",
             "KOWNIP_METADATA_TVDB_BASE_URL",
             "KOWNIP_SEARCH",
@@ -1474,6 +1523,9 @@ mod tests {
             "KOWNIP_TEST_CORPUS",
             "KOWNIP_TEST_GO_MIGRATED_DB",
             "KOWNIP_TEST_GO_OPENAPI_JSON",
+            "KOWNIP_TEST_MOUNT_CHILD",
+            "KOWNIP_TEST_NFS_BIG",
+            "KOWNIP_TEST_NFS_PROBE",
             "KOWNIP_TEST_POSTGRES_DSN",
             "KOWNIP_TEST_TMDB_KEY",
         ];
@@ -1598,6 +1650,10 @@ mod tests {
             "KOWNIP_EXPORT_STRM_BASE_URL",
             "KOWNIP_EXPORT_STRM_FILES",
             "KOWNIP_EXPORT_WEBDAV_ENABLED",
+            "KOWNIP_EXPORT_NFS_ENABLED",
+            "KOWNIP_EXPORT_NFS_PORT",
+            "KOWNIP_EXPORT_MOUNT_KEY",
+            "KOWNIP_EXPORT_MOUNT_PATH",
         ];
         let got = settings();
         assert_eq!(got.len(), want.len());
@@ -1640,6 +1696,10 @@ mod tests {
             "KOWNIP_EXPORT_STRM_BASE_URL",
             "KOWNIP_EXPORT_STRM_FILES",
             "KOWNIP_EXPORT_WEBDAV_ENABLED",
+            "KOWNIP_EXPORT_NFS_ENABLED",
+            "KOWNIP_EXPORT_NFS_PORT",
+            "KOWNIP_EXPORT_MOUNT_KEY",
+            "KOWNIP_EXPORT_MOUNT_PATH",
         ] {
             assert!(writable.contains(key), "{key} should be writable");
         }

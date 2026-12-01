@@ -410,6 +410,32 @@ fn prefix_end(prefix: &str) -> Option<String> {
     None
 }
 
+/// Every folder of library `library_id` that has a file under it: the
+/// `rel_path` folders of its files that are not removed, and their parents
+/// (`""`, the library folder, is not included). A read of the library's
+/// rows only; the NFS export uses it to find the folder a handle names
+/// after a restart.
+pub async fn dirs(db: &Db, library_id: &str) -> Result<HashSet<String>, db::Error> {
+    let rows = db
+        .query("SELECT rel_path FROM video_files WHERE removed_at IS NULL AND library_id = ?")
+        .bind(library_id)
+        .fetch_all(db)
+        .await?;
+    let mut out = HashSet::new();
+    for row in &rows {
+        let rel: String = row.get("rel_path")?;
+        let mut at = rel.as_str();
+        // A parent already in the set has its own parents in it too.
+        while let Some((parent, _)) = at.rsplit_once('/') {
+            if !out.insert(parent.to_string()) {
+                break;
+            }
+            at = parent;
+        }
+    }
+    Ok(out)
+}
+
 /// The newest catalog time of each library's files that are not removed,
 /// by library id. A library with no files is absent.
 pub async fn newest(db: &Db) -> Result<HashMap<String, Timestamp>, db::Error> {

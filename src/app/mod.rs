@@ -162,6 +162,8 @@ pub struct App {
     pub export_strm: Arc<crate::export::strm::Export>,
     /// Whether `/dav/` is on (`KOWNIP_EXPORT_WEBDAV_ENABLED`, live).
     pub webdav: Arc<crate::export::dav::Switch>,
+    /// The NFS export (`KOWNIP_EXPORT_NFS_*`, live).
+    pub nfs: Arc<crate::export::nfs::Nfs>,
     /// Accounts.
     pub users: Arc<users::Service>,
     /// The live sign-in settings: public URL, passkeys, OpenID Connect provider.
@@ -735,6 +737,26 @@ impl App {
         access_service.store().on_change(export_strm.waker());
         user_service.on_access_change(export_strm.waker());
         scanner.add_after_scan(export_strm.waker());
+        // The NFS export; a tree or access change makes it read the catalog
+        // again. It starts listening once the timers' registry exists.
+        let nfs = Arc::new(
+            crate::export::nfs::Nfs::new(
+                Arc::clone(&store),
+                Some(Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>),
+                Arc::clone(&media_bytes),
+                None,
+                crate::export::nfs::Settings::of_config(&cfg),
+            )
+            .with_folders(
+                Arc::new(LibraryRootsSource {
+                    store: Arc::clone(&store),
+                }),
+                &cfg.data_dir,
+            ),
+        );
+        store.on_tree_change(nfs.change_hook());
+        access_service.store().on_change(nfs.change_hook());
+        user_service.on_access_change(nfs.change_hook());
         if let Err(e) = crate::export::strm::register(&scheduler, &export_strm) {
             return Err(
                 fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
@@ -965,6 +987,8 @@ impl App {
             Arc::clone(&schedules),
             poll_token.clone(),
         );
+        nfs.set_schedules(Arc::clone(&schedules));
+        nfs.apply().await;
 
         // 24. the signer.
         let signer = match signedlink::Signer::new(&generate_signing_key()) {
@@ -1091,6 +1115,7 @@ impl App {
             requests: Arc::clone(&requests),
             export_strm: Arc::clone(&export_strm),
             webdav: Arc::clone(&webdav),
+            nfs: Arc::clone(&nfs),
         });
         let settings_service = Arc::new(Settings::new(
             env_cfg,
@@ -1110,7 +1135,7 @@ impl App {
                 libraries: Some(Arc::new(LibraryRootsSource {
                     store: Arc::clone(&store),
                 })),
-                export: Some(Arc::clone(&export_strm) as _),
+                export: vec![Arc::clone(&export_strm) as _, Arc::clone(&nfs) as _],
             },
         ));
 
@@ -1230,6 +1255,7 @@ impl App {
             requests,
             export_strm,
             webdav,
+            nfs,
             downloads: Mutex::new(Some((
                 poll_token,
                 vec![
@@ -1350,6 +1376,7 @@ impl App {
             let _ = handle.await;
         }
         self.lounges.shutdown().await;
+        self.nfs.close().await;
         // The scheduler stops before the engine, so no worker is mid-probe.
         if let Some((token, handle)) = scheduler_run {
             token.cancel();
@@ -1541,9 +1568,14 @@ struct SettingsApplier {
     requests: Arc<crate::acquisition::requests::Requests>,
     export_strm: Arc<crate::export::strm::Export>,
     webdav: Arc<crate::export::dav::Switch>,
+    nfs: Arc<crate::export::nfs::Nfs>,
 }
 
 impl Applier for SettingsApplier {
+    fn set_nfs_setting(&self, key: &str, value: &SettingValue) {
+        self.nfs.set_setting(key, value);
+    }
+
     fn set_export_setting(&self, key: &str, value: &SettingValue) {
         self.export_strm.set_setting(key, value.text());
     }
