@@ -1269,7 +1269,7 @@ async fn subtitle_ass() {
     file.media_info = subtitle_media_info("matroska", subtitle_track("ass", "eng"));
     let engine = FakeEngine {
         locate: Some(Box::new(|id, _| {
-            Ok(format!("hlsfmp4/{id}/master-v1-a1-t1.m3u8"))
+            Ok(format!("hlsfmp4/{id}/master-v1-a1-t-dt1.m3u8"))
         })),
         ..FakeEngine::default()
     };
@@ -1288,7 +1288,7 @@ async fn subtitle_ass() {
     let got = decode_response(&raw);
     assert_eq!(
         got.url,
-        format!("/video/{TEST_TOKEN}/hlsfmp4/f1/master-v1-a1-t1.m3u8")
+        format!("/video/{TEST_TOKEN}/hlsfmp4/f1/master-v1-a1-t-dt1.m3u8")
     );
     assert_eq!(got.tracks.subtitle, 1);
     assert_eq!(
@@ -1360,7 +1360,7 @@ async fn subtitle_pgs() {
     let engine = FakeEngine {
         locate: Some(Box::new(move |id, target| {
             *seen.lock().expect("served") = target.clone();
-            Ok(format!("hlsfmp4/{id}/master-v1-a1-t1.m3u8"))
+            Ok(format!("hlsfmp4/{id}/master-v1-a1-t-dt1.m3u8"))
         })),
         ..FakeEngine::default()
     };
@@ -1399,7 +1399,7 @@ async fn subtitle_pgs_without_raw_route_is_null() {
     file.media_info = subtitle_media_info("mp4", pgs_track(""));
     let engine = FakeEngine {
         locate: Some(Box::new(|id, _| {
-            Ok(format!("hlsfmp4/{id}/master-v1-a1-t1.m3u8"))
+            Ok(format!("hlsfmp4/{id}/master-v1-a1-t-dt1.m3u8"))
         })),
         ..FakeEngine::default()
     };
@@ -1430,7 +1430,7 @@ async fn subtitle_url_follows_protocol() {
             "hls",
             "fmp4",
             None,
-            "hlsfmp4/f1/master-v1-a1-t1.m3u8",
+            "hlsfmp4/f1/master-v1-a1-t-dt1.m3u8",
         ),
         (
             "hls mpegts",
@@ -1447,7 +1447,7 @@ async fn subtitle_url_follows_protocol() {
                 }],
                 ..crate::vodengine::Capabilities::default()
             }),
-            "hls/f1/master-v1-a1-t1.m3u8",
+            "hls/f1/master-v1-a1-t-dt1.m3u8",
         ),
         (
             "dash fmp4",
@@ -1464,7 +1464,7 @@ async fn subtitle_url_follows_protocol() {
                 }],
                 ..crate::vodengine::Capabilities::default()
             }),
-            "dash/f1/manifest-v1-a1-t1.mpd",
+            "dash/f1/manifest-v1-a1-t-dt1.mpd",
         ),
     ];
     // The segments are on vod's fMP4 HLS route whatever the stream's
@@ -1516,7 +1516,7 @@ async fn subtitle_url_passes_signed_link() {
     file.media_info = subtitle_media_info("matroska", subtitle_track("ass", "eng"));
     let engine = FakeEngine {
         locate: Some(Box::new(|id, _| {
-            Ok(format!("hlsfmp4/{id}/master-v1-a1-t1.m3u8"))
+            Ok(format!("hlsfmp4/{id}/master-v1-a1-t-dt1.m3u8"))
         })),
         ..FakeEngine::default()
     };
@@ -1619,7 +1619,7 @@ async fn subtitle_formats() {
         };
         let engine = FakeEngine {
             locate: Some(Box::new(|id, _| {
-                Ok(format!("hlsfmp4/{id}/master-v1-a1-t1.m3u8"))
+                Ok(format!("hlsfmp4/{id}/master-v1-a1-t-dt1.m3u8"))
             })),
             ..FakeEngine::default()
         };
@@ -1676,7 +1676,7 @@ async fn subtitle_language_omitted() {
     file.media_info = subtitle_media_info("matroska", subtitle_track("ass", ""));
     let engine = FakeEngine {
         locate: Some(Box::new(|id, _| {
-            Ok(format!("hlsfmp4/{id}/master-v1-a1-t1.m3u8"))
+            Ok(format!("hlsfmp4/{id}/master-v1-a1-t-dt1.m3u8"))
         })),
         ..FakeEngine::default()
     };
@@ -1942,7 +1942,7 @@ async fn burn_subtitle_transcodes() {
         }
     }));
     engine.locate = Some(Box::new(|id, _| {
-        Ok(format!("hlsfmp4/{id}/master-v1-a1-qh720r4000b1.m3u8"))
+        Ok(format!("hlsfmp4/{id}/master-v1-a1-t-qh720r4000b1.m3u8"))
     }));
     let harness = server(
         FakeItems {
@@ -1966,7 +1966,7 @@ async fn burn_subtitle_transcodes() {
     assert_eq!(spec.max_bitrate_bps, 4_000_000);
     assert_eq!(
         got.url,
-        format!("/video/{TEST_TOKEN}/hlsfmp4/f1/master-v1-a1-qh720r4000b1.m3u8")
+        format!("/video/{TEST_TOKEN}/hlsfmp4/f1/master-v1-a1-t-qh720r4000b1.m3u8")
     );
 }
 
@@ -2090,7 +2090,7 @@ async fn subtitle_url_on_transcode() {
     file.media_info = subtitle_media_info("matroska", subtitle_track("ass", "eng"));
     let mut engine = engine_with_transcode(mode_aware());
     engine.locate = Some(Box::new(|id, _| {
-        Ok(format!("hlsfmp4/{id}/master-v1-a1-t1-qh720r4000.m3u8"))
+        Ok(format!("hlsfmp4/{id}/master-v1-a1-t-dt1-qh720r4000.m3u8"))
     }));
     let harness = server(
         FakeItems {
@@ -2668,7 +2668,7 @@ fn audio_only_engine(
         if let Some(located) = &located {
             *located.lock().expect("located") = Some(target.clone());
         }
-        Ok(format!("hlsfmp4/{id}/master-v1-a1-qaac6r384.m3u8"))
+        Ok(format!("hlsfmp4/{id}/master-v1-a1-t-qaac6r384.m3u8"))
     }));
     engine
 }
@@ -2960,4 +2960,84 @@ async fn episodes_without_a_file_are_skipped_and_never_played() {
     assert!(body["next_episode"].is_null());
     assert_eq!(body["next_missing"]["id"], ids[3]);
     assert_eq!(body["next_missing"]["number"], 4);
+}
+
+/// An engine that answers with the manifest path vod itself builds for the
+/// target, so a test sees the subtitle tokens moss asks for.
+fn engine_with_real_location(mut engine: FakeEngine) -> FakeEngine {
+    engine.locate = Some(Box::new(|id, target| {
+        crate::vodengine::location(id, target)
+    }));
+    engine
+}
+
+/// The stream lists every text subtitle track, the selected one as the
+/// default: off lists them all with no default, a text pick adds dt<N>, and a
+/// PGS pick (fetched raw beside the stream) lists them with no default.
+#[tokio::test]
+async fn stream_lists_every_text_subtitle() {
+    let off_body = r#"{"profile":{"protocols":["hls"],"packagers":["fmp4"],"video_codecs":["h264"],"audio_codecs":["aac"]},"preferences":{"subtitle_mode":"off"}}"#;
+    for (name, track, body, url, subtitle_url) in [
+        (
+            "off",
+            subtitle_track("ass", "eng"),
+            off_body,
+            "hlsfmp4/f1/master-v1-a1-t.m3u8",
+            None,
+        ),
+        (
+            "text pick",
+            subtitle_track("ass", "eng"),
+            SUBTITLE_BODY,
+            "hlsfmp4/f1/master-v1-a1-t-dt1.m3u8",
+            None,
+        ),
+        (
+            "pgs pick",
+            pgs_track("sub-t1.sup"),
+            SUBTITLE_BODY,
+            "hlsfmp4/f1/master-v1-a1-t.m3u8",
+            Some(format!("/video/{TEST_TOKEN}/hlsfmp4/f1/sub-t1.sup")),
+        ),
+    ] {
+        let mut file = probed_file("f1", "", "a.mkv");
+        file.media_info = subtitle_media_info("matroska", track);
+        let harness = server(
+            FakeItems {
+                files: BTreeMap::from([("m1".to_string(), vec![file])]),
+                ..FakeItems::default()
+            },
+            engine_with_real_location(FakeEngine::default()),
+        );
+        let (status, _, raw) = harness.post("m1", body).await;
+        assert_eq!(status, 200, "{name}: {}", String::from_utf8_lossy(&raw));
+        let got = decode_response(&raw);
+        assert_eq!(got.url, format!("/video/{TEST_TOKEN}/{url}"), "{name}");
+        if let Some(want) = subtitle_url {
+            let subtitle = got.subtitle.expect("the PGS track is offered");
+            assert_eq!(subtitle.url, want, "{name}");
+        }
+    }
+}
+
+/// A burned subtitle rides in the transcode token; the converted stream still
+/// lists every text track, none of them the default.
+#[tokio::test]
+async fn burn_stream_lists_every_text_subtitle() {
+    let mut file = probed_file("f1", "", "a.mkv");
+    file.media_info = subtitle_media_info("matroska", subtitle_track("pgs", "eng"));
+    let harness = server(
+        FakeItems {
+            files: BTreeMap::from([("m1".to_string(), vec![file])]),
+            ..FakeItems::default()
+        },
+        engine_with_real_location(engine_with_transcode(mode_aware())),
+    );
+    let (status, _, raw) = harness.post("m1", &burn_body(1, Some("720p"))).await;
+    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+    let got = decode_response(&raw);
+    assert_eq!(
+        got.url,
+        format!("/video/{TEST_TOKEN}/hlsfmp4/f1/master-v1-a1-t-qh720r4000b1.m3u8")
+    );
 }

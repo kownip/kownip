@@ -27,6 +27,10 @@ use tokio_util::sync::CancellationToken;
 // `vodengine.MediaInfo` and an alias cannot drift from vod. The same holds
 // here: these are `pub use`s, not copies.
 
+/// The real manifest path for a target, for tests whose fake engine answers
+/// with the URL vod would build.
+#[cfg(test)]
+pub use vod::api::location;
 pub use vod::api::{subtitle_location, SubtitleLocation, SUBTITLE_SEGMENT_INDEX};
 pub use vod::api::{
     AudioInfo, AudioTranscodeSpec, Authorizer, Capabilities, CapabilityEntry, Extra,

@@ -12164,7 +12164,13 @@ components:
             wins over `quality` when both are requested.
         url:
           type: string
-          description: Signed, relative to the server origin. Open it as it is.
+          description: |
+            Signed, relative to the server origin. Open it as it is. The
+            stream lists every text subtitle track the engine serves, and the
+            selected one (`tracks.subtitle`) is its default. A client that
+            draws subtitles itself keeps the stream's subtitle tracks off; a
+            native player (fullscreen, AirPlay) can show any of them without
+            a new stream. Picture tracks (PGS) are never in the stream.
         expires_at: { type: string, format: date-time }
         file_id: { type: string }
         protocol: { type: string, enum: [hls, dash] }
