@@ -78,12 +78,24 @@ pub fn validate_name(s: &str) -> Result<()> {
 #[derive(Clone)]
 pub struct Store {
     db: Db,
+    /// Run after a change of which libraries a user may see.
+    changed: std::sync::Arc<crate::platform::hooks::Hooks>,
 }
 
 impl Store {
     /// A store over `db`.
     pub fn new(db: Db) -> Store {
-        Store { db }
+        Store {
+            db,
+            changed: std::sync::Arc::default(),
+        }
+    }
+
+    /// Runs `hook` after each committed change of which libraries a user may
+    /// see: a role deleted, a user's roles replaced, a library's grants
+    /// replaced. The `.strm` export wakes on it.
+    pub fn on_change(&self, hook: crate::platform::hooks::Hook) {
+        self.changed.add(hook);
     }
 
     /// Inserts `role`. A taken name reports [`Error::NameTaken`].
@@ -197,6 +209,7 @@ impl Store {
         }
         oidc_refresh::revoke_unqualified(&mut tx, Timestamp::now().0, None, None).await?;
         tx.commit().await?;
+        self.changed.fire();
         Ok(())
     }
 
@@ -246,6 +259,7 @@ impl Store {
         }
         oidc_refresh::revoke_unqualified(&mut tx, Timestamp::now().0, Some(user_id), None).await?;
         tx.commit().await?;
+        self.changed.fire();
         Ok(())
     }
 
@@ -313,6 +327,7 @@ impl Store {
         )
         .await?;
         tx.commit().await?;
+        self.changed.fire();
         Ok(())
     }
 

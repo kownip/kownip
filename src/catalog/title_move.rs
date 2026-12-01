@@ -48,6 +48,9 @@ impl Store {
             }
         }
         tx.commit().await?;
+        if done > 0 {
+            self.tree_changed();
+        }
         Ok(done > 0)
     }
 

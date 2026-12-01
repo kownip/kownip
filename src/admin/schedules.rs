@@ -47,6 +47,26 @@ pub struct Schedule {
     pub next_run_reason: String,
     /// Whether a pass starts a job or task (it then shows on the Jobs page).
     pub runs_as_task: bool,
+    /// How the last pass went, for a runner that reports it (the `.strm`
+    /// export); absent for the others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<RunStatus>,
+}
+
+/// How a runner's last pass went.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct RunStatus {
+    /// `ok`, `error` (the pass could not run, or some files failed) or `off`
+    /// (the runner is turned off; the pass did nothing).
+    pub state: &'static str,
+    /// What happened, in words.
+    pub message: String,
+    /// The files the pass wrote.
+    pub files_written: u64,
+    /// The files the pass removed.
+    pub files_removed: u64,
+    /// The files the pass could not write or remove.
+    pub errors: u64,
 }
 
 /// The server timers' records.
@@ -101,6 +121,7 @@ impl Registry {
             next_run: None,
             next_run_reason: "Has not run yet".to_string(),
             runs_as_task,
+            status: None,
         };
         self.entries
             .lock()
@@ -131,6 +152,13 @@ impl Registry {
             e.cadence_s = cadence_of(schedule);
             e.next_run = None;
             e.next_run_reason = "Not planned yet".to_string();
+        }
+    }
+
+    /// Records how the last pass of `id` went.
+    pub fn set_status(&self, id: &str, status: RunStatus) {
+        if let Some(e) = self.entries.lock().expect("schedules").get_mut(id) {
+            e.status = Some(status);
         }
     }
 
@@ -183,6 +211,7 @@ pub fn scan_schedule(lib: &Library, now: Timestamp, tz: chrono_tz::Tz) -> Schedu
         next_run: None,
         next_run_reason: String::new(),
         runs_as_task: true,
+        status: None,
     };
     s.next_run = crate::schedule::library_next_run(&schedule, &lib.id, lib.last_scan_at, now, tz);
     if s.next_run.is_none() {

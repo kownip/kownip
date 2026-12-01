@@ -1,11 +1,15 @@
 //! Which engine source each on-demand file reads from (`stream_sources`),
 //! and the files a download client's removal would leave without one.
 //!
+//! - The scan records a file's row ([`record`]) when it adds the file or
+//!   sees it change, from the marker it reads anyway for the file's size.
 //! - [`seed`] gives each live marker file without a row one, read from its
-//!   marker, and drops the rows of files that left the catalog. It runs
-//!   with the Usenet health seeding (at start, after a scan, every 5
-//!   minutes) and before the dependents of a client are counted. Nothing
-//!   else reads markers for this.
+//!   marker, and drops the rows of files that left the catalog: rows that
+//!   predate the table, or a marker the scan could not read. It runs with
+//!   the Usenet health seeding (at start, after a scan, every 5 minutes)
+//!   and before the dependents of a client are counted.
+//! - Readers of the rows (the export tree) never read a marker and never
+//!   write.
 //! - A client's *gone source* is what its removal or key change takes away:
 //!   a built-in Usenet client's provider key when no other client has it,
 //!   or the torrent engine when the client is the only built-in torrent
@@ -176,6 +180,32 @@ fn bind_source(query: db::Query, gone: &Source) -> db::Query {
     }
 }
 
+/// Sets the row of file `id` from its `marker`.
+pub async fn record(db: &Db, id: &str, marker: &Marker, now: i64) -> Result<(), db::Error> {
+    let (kind, key) = source_key(marker);
+    db.query(
+        "INSERT INTO stream_sources (file_id, kind, source_key, name, updated_at) \
+         VALUES (?, ?, ?, ?, ?) ON CONFLICT (file_id) DO UPDATE SET kind = excluded.kind, \
+         source_key = excluded.source_key, name = excluded.name, updated_at = excluded.updated_at",
+    )
+    .bind(id)
+    .bind(kind)
+    .bind(key)
+    .bind(marker.name())
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The `stream_sources.kind` and `source_key` of `marker`.
+fn source_key(marker: &Marker) -> (&'static str, &str) {
+    match marker {
+        Marker::Usenet { server, .. } => (kind::USENET, server),
+        Marker::Torrent { hash, .. } => (kind::TORRENT, hash),
+    }
+}
+
 /// Gives each live marker file without a row one, and drops the rows of
 /// files that left the catalog. A marker that cannot be read gets no row
 /// and is tried again next time. Returns how many rows it added.
@@ -208,22 +238,20 @@ pub async fn seed(db: &Db, now: i64) -> Result<usize, db::Error> {
             Ok(text) => serde_json::from_str::<Marker>(&text).ok(),
             Err(_) => None,
         };
-        let (kind, key) = match marker {
-            Some(Marker::Usenet { server, .. }) => (kind::USENET, server),
-            Some(Marker::Torrent { hash, .. }) => (kind::TORRENT, hash),
-            None => {
-                tracing::debug!(file = %id, "stream sources: cannot read the stream marker");
-                continue;
-            }
+        let Some(marker) = marker else {
+            tracing::debug!(file = %id, "stream sources: cannot read the stream marker");
+            continue;
         };
+        let (kind, key) = source_key(&marker);
         added += db
             .query(
-                "INSERT INTO stream_sources (file_id, kind, source_key, updated_at) \
-                 VALUES (?, ?, ?, ?) ON CONFLICT (file_id) DO NOTHING",
+                "INSERT INTO stream_sources (file_id, kind, source_key, name, updated_at) \
+                 VALUES (?, ?, ?, ?, ?) ON CONFLICT (file_id) DO NOTHING",
             )
             .bind(id.as_str())
             .bind(kind)
             .bind(key)
+            .bind(marker.name())
             .bind(now)
             .execute(db)
             .await? as usize;

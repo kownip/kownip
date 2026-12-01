@@ -16,7 +16,7 @@ use crate::platform::secrets::Secret;
 use crate::timestamp::Duration;
 
 use super::mediadir::{check_media_dir, MEDIA_DIR_KEY};
-use super::workdir::{prepare_work_dir, same_path, LibraryRoots, WORK_DIR_KEY};
+use super::workdir::{canonical_dir, prepare_work_dir, same_path, LibraryRoots, WORK_DIR_KEY};
 use super::Error;
 
 /// The applier's async return type, spelled once.
@@ -117,6 +117,14 @@ pub trait Applier: Send + Sync {
     fn set_hardware(&self, settings: HardwareSettings) {
         let _ = settings;
     }
+    /// A `KOWNIP_EXPORT_STRM_*` setting, as text.
+    fn set_export_setting(&self, key: &str, value: &SettingValue) {
+        let _ = (key, value);
+    }
+    /// `KOWNIP_EXPORT_WEBDAV_ENABLED`.
+    fn set_webdav_enabled(&self, on: bool) {
+        let _ = on;
+    }
 }
 
 /// The five hardware acceleration settings in effect.
@@ -132,6 +140,15 @@ pub struct HardwareSettings {
     pub max_sessions: i64,
     /// `KOWNIP_TRANSCODE_HWACCEL_PREFER`.
     pub prefer: String,
+}
+
+/// Checks the `.strm` export settings a patch would put in effect, before
+/// anything is stored. [`crate::export::strm::Export`] implements it.
+pub trait ExportCheck: Send + Sync {
+    /// `Ok` when the settings among `resolved` may be stored; else the key
+    /// to blame and why.
+    fn check<'a>(&'a self, resolved: &'a [Resolved])
+        -> BoxFuture<'a, Result<(), (String, String)>>;
 }
 
 /// The process facts the service needs beyond the configuration.
@@ -151,6 +168,9 @@ pub struct Options {
     /// environment name and in canonical text form. A setting with a different
     /// value in effect needs a restart. Empty means nothing to compare.
     pub running: HashMap<String, String>,
+    /// Checks a patch that changes the `.strm` export or the public URL.
+    /// `None` checks nothing.
+    pub export: Option<std::sync::Arc<dyn ExportCheck>>,
 }
 
 /// Merges stored values, the environment and defaults, and applies changes
@@ -164,6 +184,7 @@ pub struct Service {
     ignored_work_dir: String,
     libraries: Option<std::sync::Arc<dyn LibraryRoots>>,
     running: HashMap<String, String>,
+    export: Option<std::sync::Arc<dyn ExportCheck>>,
     /// Serialises patches so a later one sees the earlier one.
     mu: tokio::sync::Mutex<()>,
 }
@@ -186,6 +207,7 @@ impl Service {
             ignored_work_dir: opts.ignored_work_dir,
             libraries: opts.libraries,
             running: opts.running,
+            export: opts.export,
             mu: tokio::sync::Mutex::new(()),
         }
     }
@@ -283,6 +305,20 @@ impl Service {
                     .map_err(|reason| Failure::Api(invalid_value(MEDIA_DIR_KEY, &reason)))?;
                 change.value = Some(SettingValue::Text(resolved));
             }
+            if setting.key == EXPORT_DIR_KEY && !change.remove {
+                // Stored canonical, so the folder the checks see is the one
+                // the export writes to. The other checks run below.
+                let raw_value = change
+                    .value
+                    .as_ref()
+                    .map(|value| value.text().to_string())
+                    .unwrap_or_default();
+                if !raw_value.is_empty() {
+                    let canonical = canonical_dir(&raw_value)
+                        .map_err(|reason| Failure::Api(invalid_value(EXPORT_DIR_KEY, &reason)))?;
+                    change.value = Some(SettingValue::Text(canonical));
+                }
+            }
             changes.push(change);
         }
 
@@ -297,6 +333,13 @@ impl Service {
                 set.insert(change.key.clone(), change.setting.format(value));
             }
         }
+        if changes
+            .iter()
+            .any(|c| c.key.starts_with(EXPORT_PREFIX) || c.key == PUBLIC_URL_KEY)
+        {
+            self.check_export(&set, &remove).await?;
+        }
+
         self.store
             .apply(set, remove)
             .await
@@ -361,6 +404,31 @@ impl Service {
             Ok((resolved, _created)) => Ok(resolved),
             Err(reason) => Err(Failure::Api(invalid_value(WORK_DIR_KEY, &reason))),
         }
+    }
+
+    /// Checks the export settings the patch (`set` and `remove`) would put
+    /// in effect. Nothing is stored when it returns an error.
+    async fn check_export(
+        &self,
+        set: &BTreeMap<String, String>,
+        remove: &[String],
+    ) -> Result<(), Failure> {
+        let Some(export) = &self.export else {
+            return Ok(());
+        };
+        let mut stored = self.store.all().await.map_err(Failure::internal)?;
+        for key in remove {
+            stored.remove(key);
+        }
+        stored.extend(set.iter().map(|(k, v)| (k.clone(), v.clone())));
+        let stored: HashMap<String, String> = stored.into_iter().collect();
+        let lookup = &self.lookup_env;
+        let resolved = resolve(&self.cfg, &stored, |key| lookup(key))
+            .map_err(|e| Failure::internal(Error::new(format!("settings: resolve: {e}"))))?;
+        export
+            .check(&resolved)
+            .await
+            .map_err(|(key, reason)| Failure::Api(invalid_value(&key, &reason)))
     }
 
     async fn library_roots(&self) -> Result<Vec<String>, Failure> {
@@ -435,10 +503,19 @@ impl Service {
             key if key.starts_with("KOWNIP_SEARCH_") => {
                 applier.set_search_setting(r.key(), &r.value)
             }
+            "KOWNIP_EXPORT_WEBDAV_ENABLED" => applier.set_webdav_enabled(r.value.text() == "true"),
+            key if key.starts_with(EXPORT_PREFIX) => applier.set_export_setting(key, &r.value),
             _ => {}
         }
     }
 }
+
+/// The prefix of the `.strm` export settings.
+const EXPORT_PREFIX: &str = "KOWNIP_EXPORT_STRM_";
+/// The export folder; [`crate::export::strm::DIR_KEY`].
+pub(crate) const EXPORT_DIR_KEY: &str = "KOWNIP_EXPORT_STRM_DIR";
+/// The public URL, the export's default base URL.
+const PUBLIC_URL_KEY: &str = "KOWNIP_SERVER_PUBLIC_URL";
 
 fn not_writable(key: &str) -> Failure {
     Failure::Api(

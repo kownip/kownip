@@ -140,6 +140,7 @@ codes! {
     ClientIsPublic = "client_is_public", CONFLICT, "A public client has no secrets.";
     DownloadClientNameTaken = "download_client_name_taken", CONFLICT, "Another download client has that name.";
     EmailTaken = "email_taken", CONFLICT, "Another user has this email address.";
+    ExportOff = "export_off", CONFLICT, "The .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first.";
     FormatNameTaken = "format_name_taken", CONFLICT, "Another custom format has that name.";
     GrabClosed = "grab_closed", CONFLICT, "The download is over; only an open download can be removed, paused or resumed.";
     GrabExists = "grab_exists", CONFLICT, "The release is already being downloaded; `details.grab_id` names the grab.";

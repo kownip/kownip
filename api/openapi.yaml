@@ -18,14 +18,15 @@ info:
     **Auth.** Every operation needs a signed-in user (`bearerAuth` or
     `cookieAuth`) and answers 401 `unauthenticated` without one, except those
     marked `security: []`: the health check, the server information
-    (`/api/v1/server`), `login`, `logout`, the setup operations and the signed
-    `/video/` link. `/metrics` keeps its own
+    (`/api/v1/server`), `login`, `logout`, the setup operations, the signed
+    `/video/` link, the `/x/` per-file URLs (an access key and a mac) and the
+    `/dav/` WebDAV share (HTTP Basic with an access key). `/metrics` keeps its own
     `adminToken`, which is not enforced yet. Operations tagged only `admin`
     also need an administrator and answer 403 `forbidden` otherwise.
 
     **Conventions.** Everything under `/api/v1/` is JSON. Errors use the
     `Error` body; clients branch on `error.code`, never on `message`. The
-    codes are the `ErrorCode` enum. Every response except `/video/` media
+    codes are the `ErrorCode` enum. Every response except `/video/` and `/x/` media
     carries an `X-Request-Id` header (`components.headers.XRequestId`), and
     an error body repeats it as `error.request_id`. A wrong method under
     `/api/` is a JSON 404 `not_found`, not a 405. Lists
@@ -4319,6 +4320,96 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/admin/access-keys:
+    get:
+      operationId: listAccessKeys
+      summary: List access keys
+      description: |
+        Every access key, newest first, revoked ones too. The secret is never
+        listed.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The keys.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessKeyList" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createAccessKey
+      summary: Make an access key for another app
+      description: |
+        Makes a key other apps read file bytes with (`/x/...` per-file URLs).
+        The key acts as `user_id`: it reads only the libraries that user may
+        see, checked on every request, and stops working when the user is
+        disabled or deleted. The answer carries the secret, once; it is never
+        shown again.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, user_id]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  description: What the key is for. Trimmed.
+                user_id:
+                  type: string
+                  description: The user the key acts as.
+      responses:
+        "201":
+          description: The key, with its secret.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessKeyCreated" }
+        "400":
+          description: |
+            `invalid_name` (empty or longer than 200 characters),
+            `invalid_user` (no user has `user_id`) or `invalid_json`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/access-keys/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      operationId: revokeAccessKey
+      summary: Revoke an access key
+      description: |
+        Its URLs answer 401 from then on. The key stays in the list with
+        `revoked_at`; revoking it again keeps the first time.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Revoked.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/libraries:
     get:
       operationId: listLibraries
@@ -6013,6 +6104,61 @@ paths:
               schema: { $ref: "#/components/schemas/JobStarted" }
         "503":
           $ref: "#/components/responses/ShuttingDown"
+  /api/v1/admin/exports/strm/rebuild:
+    post:
+      operationId: rebuildStrmExport
+      summary: Write the .strm export now
+      description: |
+        Starts a job (kind `export_strm`) at priority `requested` that brings
+        the `.strm` export folder (`KOWNIP_EXPORT_STRM_DIR`) up to date with
+        the catalog, and returns at once. One pass compares the whole folder
+        with the catalog: it writes a `.strm` file for each exported file
+        that is missing or out of date, and removes the `.strm` files of
+        files that are gone, together with folders the removal left empty.
+        It never deletes any other file. A pass that is already queued or
+        running is joined: the server runs one pass at a time, and requests
+        that arrive during a pass share one more pass after it.
+
+        Each file holds one line: the file's `/x/` URL
+        (`GET /x/{key}/{mac}/{file}/{name}`) for the access key
+        `KOWNIP_EXPORT_STRM_KEY`, under `KOWNIP_EXPORT_STRM_BASE_URL` (else
+        `KOWNIP_SERVER_PUBLIC_URL`). The file has the export name of the video
+        file with its extension replaced by `.strm`.
+
+        The server also runs a pass every hour, and about 5 seconds after
+        each change that can change the folder (a scan, a deleted, renamed
+        or moved file or title, a revoked key, a changed export setting).
+        `GET /api/v1/admin/schedules` lists it as `export.strm`, with the
+        outcome of the last pass in `status`. The job's `result` is the same
+        outcome: `{"state", "message", "written", "removed", "errors"}`,
+        where `errors` lists the files that failed. A pass that cannot run
+        (the key is revoked, or the folder is not an export folder) fails the
+        job and writes nothing.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "202":
+          description: A pass started, or the pass already queued joined.
+          headers:
+            Location:
+              description: URL of the job.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobStarted" }
+        "409":
+          description: The export is off (`export_off`). Set `KOWNIP_EXPORT_STRM_ENABLED` to `true` first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          $ref: "#/components/responses/ShuttingDown"
   /api/v1/search/online:
     get:
       operationId: searchOnline
@@ -6876,9 +7022,12 @@ paths:
         GET on the link answers the file's bytes, unchanged, with
         `Content-Disposition: attachment` naming `file_name`, `Accept-Ranges:
         bytes` and `Content-Length`. One `Range` is honoured (206, or 416
-        past the end); several ranges get the whole file. An on-demand file
-        is read from its download source as the client reads, and `size` is
-        the stream's size.
+        past the end); several ranges get the whole file. `ETag` and
+        `Last-Modified` come from the catalog, and `If-None-Match` (304) and
+        `If-Range` are honoured. An on-demand file is read from its download
+        source as the client reads, and `size` is the stream's size; when its
+        source is not available the link answers a plain-text 503 with the
+        reason in `X-Kownip-Unavailable`.
       tags: [user, admin]
       security:
         - bearerAuth: []
@@ -9062,10 +9211,211 @@ paths:
           description: Missing, invalid or expired token.
         "403":
           description: The token is valid for another file.
+        "304":
+          description: "`If-None-Match` matched an original file's `ETag`."
         "416":
           description: The `Range` starts past the end of the original file.
         "404":
           description: Not found.
+        "503":
+          description: |
+            An original on-demand file whose source is not available: a
+            plain-text message, and the reason in `X-Kownip-Unavailable`.
+          headers:
+            X-Kownip-Unavailable:
+              $ref: "#/components/headers/XKownipUnavailable"
+          content:
+            text/plain:
+              schema: { type: string }
+  /x/{key}/{mac}/{file}/{name}:
+    get:
+      operationId: getExportFile
+      summary: A file's bytes, for another app
+      description: |
+        Not a JSON endpoint. Registered as the prefix `/x/`. The per-file URL
+        other apps (a media server playing `.strm` files, a player) read a
+        catalog file with. `key` is an access key id, `mac` the first 16
+        bytes of HMAC-SHA256(key secret, `file:<file id>`) in unpadded
+        base64url, and `file` the video file id. `name` is the file's export
+        name, for the reading app; it is ignored, and may be left out. The
+        key and mac are the only credential, so the operation sets no
+        security scheme. The URL lives as long as the key and the file.
+
+        The answer is the file's bytes as they are (an on-demand file's
+        stream bytes), with `Content-Type` from the export name,
+        `Content-Disposition: inline`, `Accept-Ranges: bytes`, and the
+        validators `ETag` (the catalog's file version) and `Last-Modified`
+        (the catalog's file time). One `Range` is honoured; `If-None-Match`
+        and `If-Range` are honoured. HEAD answers the headers.
+      tags: [user, admin]
+      security: []
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema: { type: string }
+        - name: mac
+          in: path
+          required: true
+          schema: { type: string }
+        - name: file
+          in: path
+          required: true
+          schema: { type: string }
+        - name: name
+          in: path
+          required: true
+          description: Ignored.
+          allowReserved: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The whole file.
+          content:
+            "*/*":
+              schema: { type: string, format: binary }
+        "206":
+          description: Part of the file, for a `Range` request (whose `If-Range` matched, if sent).
+          content:
+            "*/*":
+              schema: { type: string, format: binary }
+        "304":
+          description: "`If-None-Match` matched the `ETag`."
+        "401":
+          description: Unknown or revoked key, a key of a disabled user, or a wrong mac.
+        "404":
+          description: |
+            Unknown or removed file, a file no longer on disk, or a file in a
+            library the key's user may not see.
+        "416":
+          description: The `Range` starts past the end of the file.
+        "503":
+          description: |
+            An on-demand file whose source is not available. The body is a
+            plain-text message for people; the `X-Kownip-Unavailable` header
+            carries the stable reason.
+          headers:
+            X-Kownip-Unavailable:
+              $ref: "#/components/headers/XKownipUnavailable"
+          content:
+            text/plain:
+              schema: { type: string }
+  /dav/library/{path}:
+    get:
+      operationId: getDavLibraryFile
+      summary: The libraries as a read-only WebDAV share
+      description: |
+        Not a JSON endpoint. Registered as the prefix `/dav/`; this operation
+        stands for every method on it. A read-only WebDAV (class 1) share
+        for players and file managers (Infuse, VLC, Kodi, Finder, `rclone`).
+        It exists only while `KOWNIP_EXPORT_WEBDAV_ENABLED` is `true`; off,
+        every `/dav/` request is a plain 404, as for an unknown path. The
+        share's address is the server's public URL
+        (`KOWNIP_SERVER_PUBLIC_URL`) plus `/dav/library/`.
+
+        **Sign-in.** HTTP Basic: the user name is anything (it is logged),
+        the password is an access key's secret
+        (`POST /api/v1/admin/access-keys`). No credential, a wrong secret, a
+        revoked key or a key of a disabled user is 401 with
+        `WWW-Authenticate: Basic realm="kownip"`. Use HTTPS: Basic sends the
+        secret readable. The share holds the libraries the key's user may
+        see, checked on every request.
+
+        **Tree.** `/dav/` lists the roots (`library/`). `/dav/library/` lists
+        a folder per library (its name made safe as a file name; a name
+        taken twice gets ` (2)`); under it are the folders of each file's
+        library path, then the files, named as in the `.strm` export (an
+        on-demand file by its release name). A folder exists while a file is
+        under it; a removed file is absent. `path` is percent-encoded per
+        segment; a segment that decodes to `.` or `..`, or holds `/` or NUL,
+        is 400.
+
+        **Methods.**
+
+        - `OPTIONS` answers `DAV: 1` and `Allow`.
+        - `PROPFIND` with `Depth: 0` or `1` answers 207 Multi-Status
+          (`application/xml`). A missing `Depth` or `Depth: infinity` is 403
+          with a `DAV:propfind-finite-depth` error body; another value is
+          400. A body may ask for `allprop`, `propname` or named properties;
+          the answer is always the same set: `displayname`, `resourcetype`,
+          `getlastmodified` (RFC 1123), `creationdate` (RFC 3339), and for a
+          file `getcontentlength` and `getcontenttype` (from the catalog)
+          and `getetag` (the `ETag` GET sends). A body that is not
+          well-formed XML or not a `DAV:propfind` is 400; one over 64 KiB is
+          413. Folder hrefs end in `/`; a folder may be asked for without
+          it. Listing reads the catalog only, never a file.
+        - `GET` and `HEAD` of a file answer as
+          `GET /x/{key}/{mac}/{file}/{name}`: the bytes with
+          `Content-Disposition: inline`, one `Range`, `If-Range`,
+          `If-None-Match`, and 503 with `X-Kownip-Unavailable` for an
+          on-demand file whose source is not available. Of a folder they
+          are 405 (there is no HTML listing).
+        - Every other method (`PUT`, `DELETE`, `MKCOL`, `COPY`, `MOVE`,
+          `PROPPATCH`, `LOCK`, `UNLOCK`, `POST`, ...) is 405 with `Allow`.
+      tags: [user, admin]
+      security: []
+      parameters:
+        - name: path
+          in: path
+          required: true
+          description: "`<library folder>/<folders>/<file>`, each segment percent-encoded."
+          allowReserved: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The whole file.
+          content:
+            "*/*":
+              schema: { type: string, format: binary }
+        "206":
+          description: Part of the file, for a `Range` request (whose `If-Range` matched, if sent).
+          content:
+            "*/*":
+              schema: { type: string, format: binary }
+        "207":
+          description: A `PROPFIND` answer.
+          content:
+            application/xml:
+              schema: { type: string }
+        "304":
+          description: "`If-None-Match` matched the `ETag`."
+        "400":
+          description: A bad path segment, `Depth` value or `PROPFIND` body.
+        "401":
+          description: No credential, a wrong secret, a revoked key or a key of a disabled user.
+          headers:
+            WWW-Authenticate:
+              description: "`Basic realm=\"kownip\"`"
+              schema: { type: string }
+        "403":
+          description: A `PROPFIND` of depth infinity (or with no `Depth`).
+          content:
+            application/xml:
+              schema: { type: string }
+        "404":
+          description: |
+            The share is off, or nothing the key's user may see is at the
+            path.
+        "405":
+          description: A write method, or `GET`/`HEAD` of a folder. `Allow` lists what is served.
+          headers:
+            Allow:
+              schema: { type: string }
+        "413":
+          description: A `PROPFIND` body over 64 KiB.
+        "416":
+          description: The `Range` starts past the end of the file.
+        "503":
+          description: |
+            An on-demand file whose source is not available. The body is a
+            plain-text message for people; the `X-Kownip-Unavailable` header
+            carries the stable reason.
+          headers:
+            X-Kownip-Unavailable:
+              $ref: "#/components/headers/XKownipUnavailable"
+          content:
+            text/plain:
+              schema: { type: string }
 components:
   securitySchemes:
     adminToken:
@@ -9181,10 +9531,19 @@ components:
     XRequestId:
       description: |
         The id the server gave this request. Every response carries it except
-        `/video/` media. The server makes its own id: an `X-Request-Id` the
+        `/video/` and `/x/` media. The server makes its own id: an `X-Request-Id` the
         client sends is never used as the id (it is only logged as
         `client_request_id`).
       schema: { type: string, pattern: "^[0-9a-f]{32}$" }
+    XKownipUnavailable:
+      description: |
+        Why an on-demand file's source is not available, on a plain-text 503
+        from a byte route: `engine_stopped`, `provider_removed`,
+        `torrent_removed` or `provider_unreachable` (the same values as
+        `details.reason` of the `source_unavailable` API error).
+      schema:
+        type: string
+        enum: [engine_stopped, provider_removed, torrent_removed, provider_unreachable]
   responses:
     TitleSearchUnavailable:
       description: Title searches are not configured on this server (`not_implemented`).
@@ -9387,6 +9746,39 @@ components:
         updated:
           type: boolean
           description: True when the open issue for the same request was updated.
+    AccessKey:
+      type: object
+      required: [id, name, user_id, username, created_at, last_used_at, revoked_at]
+      properties:
+        id: { type: string, description: The key id (in its URLs). }
+        name: { type: string }
+        user_id: { type: string, description: The user the key acts as. }
+        username: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it last opened a file; it lags by up to a minute.
+        revoked_at: { type: string, format: date-time, nullable: true }
+    AccessKeyCreated:
+      allOf:
+        - $ref: "#/components/schemas/AccessKey"
+        - type: object
+          required: [secret]
+          properties:
+            secret:
+              type: string
+              description: |
+                `ksk_` and 43 base64url characters. Shown only here; per-file
+                URL macs are made with it.
+    AccessKeyList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AccessKey" }
     Issue:
       type: object
       required: [id, created_at, updated_at, reporter_id, reporter_name, request_id, job_id, code, status, title, note, resolved_at, resolved_by]
@@ -10160,6 +10552,7 @@ components:
         - `client_is_public` (409): A public client has no secrets.
         - `download_client_name_taken` (409): Another download client has that name.
         - `email_taken` (409): Another user has this email address.
+        - `export_off` (409): The .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first.
         - `format_name_taken` (409): Another custom format has that name.
         - `grab_closed` (409): The download is over; only an open download can be removed, paused or resumed.
         - `grab_exists` (409): The release is already being downloaded; `details.grab_id` names the grab.
@@ -10305,6 +10698,7 @@ components:
         - client_is_public
         - download_client_name_taken
         - email_taken
+        - export_off
         - format_name_taken
         - grab_closed
         - grab_exists
@@ -11359,6 +11753,52 @@ components:
           type: [string, "null"]
           maxLength: 512
           description: Your TVDB v4 project API key. `null` removes it. Never returned.
+        KOWNIP_EXPORT_STRM_ENABLED:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: |
+            Turns the `.strm` export on (`true`) or off (`false`, the default).
+            It can be turned on only when `KOWNIP_EXPORT_STRM_DIR`,
+            `KOWNIP_EXPORT_STRM_KEY` and a base URL
+            (`KOWNIP_EXPORT_STRM_BASE_URL` or `KOWNIP_SERVER_PUBLIC_URL`) are
+            set; else it is `400 invalid_value` naming the missing setting.
+            See `POST /api/v1/admin/exports/strm/rebuild`.
+        KOWNIP_EXPORT_STRM_DIR:
+          type: [string, "null"]
+          description: |
+            The folder the `.strm` files go in, as an absolute path. It must not
+            be inside or contain a library folder or the data folder. kownip
+            marks the folder with a `.kownip-export` file on the first pass.
+            An empty folder can be taken; a folder with other files and no
+            marker is refused, so kownip never cleans a folder it did not
+            make. A bad folder is `400 invalid_value`.
+        KOWNIP_EXPORT_STRM_KEY:
+          type: [string, "null"]
+          description: |
+            The id of the access key (`/api/v1/admin/access-keys`) the URLs are
+            made for. The export holds the libraries that key's user may see.
+            An unknown or revoked key is `400 invalid_value`. When the key is
+            revoked later, passes fail and write nothing until a new key is
+            set.
+        KOWNIP_EXPORT_STRM_BASE_URL:
+          type: [string, "null"]
+          description: The URL the `.strm` files point at, such as `http://kownip:8080` for an app on the same network. Empty (the default) uses `KOWNIP_SERVER_PUBLIC_URL`.
+        KOWNIP_EXPORT_STRM_FILES:
+          type: [string, "null"]
+          enum: [on_demand, all, null]
+          description: |
+            Which files get a `.strm` file. `on_demand` (the default) writes
+            only files kownip streams on demand (Usenet, torrents), which other
+            apps cannot read from disk. `all` writes every file.
+        KOWNIP_EXPORT_WEBDAV_ENABLED:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: |
+            Turns the WebDAV share (`/dav/library/`, see
+            `getDavLibraryFile`) on (`true`) or off (`false`, the default).
+            Live. Its address is `KOWNIP_SERVER_PUBLIC_URL` plus
+            `/dav/library/`; a client signs in with an access key's secret,
+            sent readable unless that URL is HTTPS.
     ScanResult:
       type: object
       description: |
@@ -12593,6 +13033,21 @@ components:
         next_run: { type: [string, "null"], format: date-time }
         next_run_reason: { type: string, description: "Why next_run has this value. May be absent." }
         runs_as_task: { type: boolean }
+        status:
+          $ref: "#/components/schemas/RunStatus"
+          description: How the last pass went. Only on timers that report it (the `.strm` export, `export.strm`); absent before the first pass.
+    RunStatus:
+      type: object
+      required: [state, message, files_written, files_removed, errors]
+      properties:
+        state:
+          type: string
+          enum: [ok, error, "off"]
+          description: "`ok`: the pass ran and every file was written. `error`: the pass could not run, or some files failed. `off`: the runner is turned off and the pass did nothing."
+        message: { type: string, description: "What happened, in words." }
+        files_written: { type: integer, minimum: 0 }
+        files_removed: { type: integer, minimum: 0 }
+        errors: { type: integer, minimum: 0, description: "The files the pass could not write or remove." }
     SizeLimits:
       description: Size limits in MB per minute of runtime.
       type: object

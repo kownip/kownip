@@ -5,7 +5,7 @@
 //! one moss can create, write and never scan as media.
 
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The one path setting the API may change.
 pub const WORK_DIR_KEY: &str = "KOWNIP_TRANSCODE_WORK_DIR";
@@ -173,6 +173,42 @@ fn resolve_path(raw: &str, hops: usize) -> Result<String, String> {
     Ok(cur.to_string_lossy().into_owned())
 }
 
+/// Returns the absolute `raw` in the form a folder setting is stored and
+/// checked in: the deepest part that exists, resolved by the kernel
+/// (symlinks and `..`), then the missing names added back. `.` and empty
+/// names go. A `..` among the missing names is refused: what it means
+/// depends on what is created there later. So is a broken symlink where the
+/// first missing name is, since creating the folder would follow it.
+pub fn canonical_dir(raw: &str) -> Result<String, String> {
+    let path = Path::new(raw);
+    if !path.is_absolute() {
+        return Err("must be an absolute path".to_string());
+    }
+    let parts: Vec<Component<'_>> = path.components().collect();
+    for exists in (1..=parts.len()).rev() {
+        let prefix: PathBuf = parts[..exists].iter().collect();
+        let mut real = match std::fs::canonicalize(&prefix) {
+            Ok(real) => real,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("cannot resolve {}: {e}", prefix.display())),
+        };
+        for (i, part) in parts[exists..].iter().enumerate() {
+            match part {
+                Component::Normal(name) => real.push(name),
+                Component::CurDir => {}
+                _ => {
+                    return Err("must not use .. below a folder that does not exist yet".to_string())
+                }
+            }
+            if i == 0 && std::fs::symlink_metadata(&real).is_ok() {
+                return Err(format!("{} is a broken symbolic link", real.display()));
+            }
+        }
+        return Ok(real.to_string_lossy().into_owned());
+    }
+    Err("cannot resolve the path".to_string())
+}
+
 /// Go's `filepath.Clean` for an absolute path.
 fn path_clean(raw: &str) -> String {
     let mut out: Vec<String> = Vec::new();
@@ -201,7 +237,7 @@ pub fn same_path(a: &str, b: &str) -> bool {
 }
 
 /// Whether `path` is `root` or lies below it. Both are resolved.
-fn contains(root: &str, path: &str) -> bool {
+pub(crate) fn contains(root: &str, path: &str) -> bool {
     let root = path_clean(root);
     let path = path_clean(path);
     if root == "/" {

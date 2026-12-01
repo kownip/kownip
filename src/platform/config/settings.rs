@@ -956,6 +956,60 @@ fn registry() -> Vec<Setting> {
         .default_value("true")
         .options(&["true", "false"])
         .writable(),
+        setting(
+            "admin.settings.export.strm.enabled",
+            "Write .strm files",
+            "export",
+            SettingType::Enum,
+            "Whether moss writes a .strm file for each library file into the export folder, so a media server such as Jellyfin, Emby or Kodi can play it through moss. Turning it off leaves the folder as it is.",
+        )
+        .default_value("false")
+        .options(&["true", "false"])
+        .writable(),
+        setting(
+            "admin.settings.export.strm.dir",
+            "Export folder",
+            "export",
+            SettingType::Path,
+            "The absolute folder the .strm files go in. It must not be inside a library folder or the data folder, and no library folder may be inside it. moss only writes into an empty folder or one it made; changing it leaves the old folder as it is.",
+        )
+        .writable(),
+        setting(
+            "admin.settings.export.strm.key",
+            "Access key",
+            "export",
+            SettingType::Str,
+            "The id of the access key whose URLs the .strm files hold. The files show what the key's user may see; revoking the key stops every file.",
+        )
+        .writable(),
+        setting(
+            "admin.settings.export.strm.base_url",
+            "Export base URL",
+            "export",
+            SettingType::Str,
+            "The URL the .strm files start with, as the media server reaches moss. Empty uses the public URL.",
+        )
+        .writable(),
+        setting(
+            "admin.settings.export.strm.files",
+            "Files to export",
+            "export",
+            SettingType::Enum,
+            "on_demand writes a .strm only for files moss streams on demand (Usenet, torrents); add the library folder and the export folder to one media server library. all writes one for every file, for a media server that cannot reach moss's disks.",
+        )
+        .default_value("on_demand")
+        .options(&["on_demand", "all"])
+        .writable(),
+        setting(
+            "admin.settings.export.webdav.enabled",
+            "WebDAV share",
+            "export",
+            SettingType::Enum,
+            "Whether moss serves the libraries as a read-only WebDAV share at <public URL>/dav/library/, for video players and file managers. Sign in with any user name and an access key's secret as the password; the share shows what the key's user may see. Use it over HTTPS only: over plain HTTP the secret crosses the network readable. Off, /dav/ does not exist.",
+        )
+        .default_value("false")
+        .options(&["true", "false"])
+        .writable(),
     ]
 }
 
@@ -1048,6 +1102,26 @@ impl Setting {
                 super::publicurl::PublicUrl::parse(raw)
                     .map(|u| SettingValue::Text(u.as_str()))
                     .map_err(|e| Error::msg(format!("KOWNIP_SERVER_PUBLIC_URL {e}")))
+            }
+            SettingType::Str if self.key == "KOWNIP_EXPORT_STRM_BASE_URL" => {
+                if raw.trim().is_empty() {
+                    return Ok(SettingValue::Text(String::new()));
+                }
+                super::publicurl::PublicUrl::parse(raw)
+                    .map(|u| SettingValue::Text(u.as_str()))
+                    .map_err(|e| Error::msg(format!("KOWNIP_EXPORT_STRM_BASE_URL {e}")))
+            }
+            SettingType::Str if self.key == "KOWNIP_EXPORT_STRM_KEY" => {
+                Ok(SettingValue::Text(raw.trim().to_string()))
+            }
+            SettingType::Path if self.key == "KOWNIP_EXPORT_STRM_DIR" => {
+                let dir = raw.trim();
+                if !dir.is_empty() && !std::path::Path::new(dir).is_absolute() {
+                    return Err(Error::msg(
+                        "KOWNIP_EXPORT_STRM_DIR must be an absolute path".to_string(),
+                    ));
+                }
+                Ok(SettingValue::Text(dir.to_string()))
             }
             SettingType::Str | SettingType::Path => Ok(SettingValue::Text(raw.to_string())),
             SettingType::Secret if self.writable => parse_secret(&self.key, raw),
@@ -1298,6 +1372,12 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
         "KOWNIP_SERVER_PUBLIC_URL" => cfg.public_url = text.to_string(),
         "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => cfg.library_scan_schedule = text.to_string(),
         "KOWNIP_MEDIA_DIR" => cfg.media_dir = text.to_string(),
+        "KOWNIP_EXPORT_STRM_ENABLED" => cfg.export_strm_enabled = text == "true",
+        "KOWNIP_EXPORT_STRM_DIR" => cfg.export_strm_dir = text.to_string(),
+        "KOWNIP_EXPORT_STRM_KEY" => cfg.export_strm_key = text.to_string(),
+        "KOWNIP_EXPORT_STRM_BASE_URL" => cfg.export_strm_base_url = text.to_string(),
+        "KOWNIP_EXPORT_STRM_FILES" => cfg.export_strm_files = text.to_string(),
+        "KOWNIP_EXPORT_WEBDAV_ENABLED" => cfg.export_webdav_enabled = text == "true",
         "KOWNIP_METADATA_CHANGES_SCHEDULE" => cfg.metadata_changes_schedule = text.to_string(),
         "KOWNIP_METADATA_SWEEP_SCHEDULE" => cfg.metadata_sweep_schedule = text.to_string(),
         "KOWNIP_METADATA_STILLS" => cfg.metadata_stills = text.to_string(),
@@ -1384,6 +1464,8 @@ mod tests {
             "KOWNIP_BOGUS",
             "KOWNIP_BUILD_VERSION",
             "KOWNIP_BUNDLED_TMDB_KEY",
+            // The prefix the .strm export settings share.
+            "KOWNIP_EXPORT_STRM",
             "KOWNIP_METADATA_TMDB_BASE_URL",
             "KOWNIP_METADATA_TVDB_BASE_URL",
             "KOWNIP_SEARCH",
@@ -1510,6 +1592,12 @@ mod tests {
             "KOWNIP_SEARCH_ALIAS_LANGUAGES",
             "KOWNIP_SEARCH_ALIAS_COUNTRIES",
             "KOWNIP_ACQUISITION_REQUIRE_APPROVAL",
+            "KOWNIP_EXPORT_STRM_ENABLED",
+            "KOWNIP_EXPORT_STRM_DIR",
+            "KOWNIP_EXPORT_STRM_KEY",
+            "KOWNIP_EXPORT_STRM_BASE_URL",
+            "KOWNIP_EXPORT_STRM_FILES",
+            "KOWNIP_EXPORT_WEBDAV_ENABLED",
         ];
         let got = settings();
         assert_eq!(got.len(), want.len());
@@ -1546,6 +1634,12 @@ mod tests {
             "KOWNIP_METADATA_TMDB_TASK_SHARE",
             "KOWNIP_METADATA_TMDB_API_KEY",
             "KOWNIP_METADATA_TVDB_API_KEY",
+            "KOWNIP_EXPORT_STRM_ENABLED",
+            "KOWNIP_EXPORT_STRM_DIR",
+            "KOWNIP_EXPORT_STRM_KEY",
+            "KOWNIP_EXPORT_STRM_BASE_URL",
+            "KOWNIP_EXPORT_STRM_FILES",
+            "KOWNIP_EXPORT_WEBDAV_ENABLED",
         ] {
             assert!(writable.contains(key), "{key} should be writable");
         }

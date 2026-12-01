@@ -78,6 +78,8 @@ pub struct Deps {
     pub admin_search: Option<Arc<crate::admin::adminsearch::Handler>>,
     /// The index rebuild starter; when set, the reindex route is served.
     pub reindex: Option<Arc<dyn crate::admin::jobsapi::ReindexStarter>>,
+    /// The `.strm` export; when set, its rebuild route is served.
+    pub strm: Option<Arc<dyn crate::admin::jobsapi::StrmStarter>>,
     /// The playback start handler; when set, `POST /api/v1/items/{id}/playback`
     /// is served.
     pub playback: Option<Arc<crate::playback::start::Handler>>,
@@ -92,6 +94,9 @@ pub struct Deps {
     /// The original-file downloads; when set, `POST /api/v1/files/{id}/download`
     /// is served (the link it issues is served by `video`).
     pub downloads: Option<Arc<crate::playback::download::Downloads>>,
+    /// Other apps' access: when set, the `/x/` per-file URLs and the
+    /// access-key admin routes are served.
+    pub exports: Option<Arc<crate::export::Exports>>,
     /// The access service, used to scope what a user may see.
     pub access: Option<Arc<crate::accounts::access::Service>>,
     /// `KOWNIP_SERVER_DATA_DIR`.
@@ -558,6 +563,9 @@ impl Server {
             if let Some(reindex) = deps.reindex.clone() {
                 handler = handler.with_reindex(reindex);
             }
+            if let Some(strm) = deps.strm.clone() {
+                handler = handler.with_strm(strm);
+            }
             let handler = Arc::new(handler);
             Arc::clone(&handler).register(&mut mux);
             jobs = Some(handler);
@@ -729,6 +737,11 @@ impl Server {
         }
         if let Some(downloads) = deps.downloads.clone() {
             downloads.routes(&mut mux);
+        }
+        // /x/ carries its own credential (an access key and a per-file mac),
+        // like /video/, so it sits outside the session gate.
+        if let Some(exports) = deps.exports.clone() {
+            exports.routes(&mut mux);
         }
 
         // The built web app at /app/, with the redirects into it. Nothing is
@@ -1083,6 +1096,13 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         )
         .with_downloads(Arc::clone(&downloads)),
     );
+    let exports = Arc::new(
+        crate::export::Exports::new(Arc::clone(&app.store), Arc::clone(&app.media_bytes))
+            .with_access(Arc::clone(&access))
+            .with_webdav(Arc::clone(&app.webdav)),
+    );
+    // A revoked key's .strm files must stop pointing at it.
+    exports.keys().on_revoke(app.export_strm.waker());
 
     // The streams section: the session registry and the saved positions.
     let names = {
@@ -1171,11 +1191,16 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         search: Some(search),
         admin_search: Some(admin_search),
         reindex: Some(Arc::clone(&app.reindex) as Arc<dyn crate::admin::jobsapi::ReindexStarter>),
+        strm: Some(Arc::new(crate::export::strm::Starter::new(
+            Arc::clone(&app.export_strm),
+            Arc::clone(&app.tasks),
+        ))),
         playback: Some(playback),
         progress: Some(progress),
         activity: Some(Arc::clone(&app.activity)),
         video: Some(video),
         downloads: Some(downloads),
+        exports: Some(exports),
         access: Some(Arc::clone(&app.access)),
         data_dir: app.config.data_dir.clone(),
         web_dir: app.config.web_dir.clone(),
@@ -2026,6 +2051,8 @@ mod app_tests_download;
 #[cfg(test)]
 mod app_tests_enforce;
 #[cfg(test)]
+mod app_tests_exports;
+#[cfg(test)]
 mod app_tests_logs;
 #[cfg(test)]
 mod app_tests_lounge;
@@ -2037,6 +2064,8 @@ mod app_tests_lounge_socket;
 mod app_tests_oidc;
 #[cfg(test)]
 mod app_tests_online;
+#[cfg(test)]
+mod app_tests_strm;
 #[cfg(test)]
 mod login_codes_tests;
 #[cfg(test)]

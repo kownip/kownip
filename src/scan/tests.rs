@@ -3806,6 +3806,66 @@ async fn a_marker_records_its_stream_size() {
     f.stop().await;
 }
 
+/// The scan records a marker's source and release name in
+/// `stream_sources` when it adds the file and again when the marker
+/// changes, so listings of the export tree never read the marker.
+#[tokio::test]
+async fn the_scan_records_a_markers_source_and_name() {
+    use crate::storage::stream::Marker;
+
+    let f = Fixture::movies().await;
+    let rel = "Night (1968).kownip-stream";
+    let row = |f: &Fixture, id: String| {
+        let db = f.db.db().clone();
+        async move {
+            let row = db
+                .query("SELECT kind, source_key, name FROM stream_sources WHERE file_id = ?")
+                .bind(id)
+                .fetch_one(&db)
+                .await
+                .expect("row");
+            (
+                row.get::<String>("kind").expect("kind"),
+                row.get::<String>("source_key").expect("key"),
+                row.get::<Option<String>>("name").expect("name"),
+            )
+        }
+    };
+    let (json, _) = big_marker();
+    f.write(rel, &json);
+    f.scan().await;
+    let file = f.file(rel).await;
+    assert_eq!(
+        row(&f, file.id.clone()).await,
+        (
+            "torrent".into(),
+            "abc".into(),
+            Some("Night (1968).mkv".into())
+        )
+    );
+
+    // A rewritten marker (another release) updates the row.
+    let marker = Marker::Usenet {
+        server: "news.example:563:me".into(),
+        layout: String::new(),
+        size: 123_456_789,
+        name: "night.1968.remux.mp4".into(),
+        job: None,
+    };
+    f.write(rel, &serde_json::to_string(&marker).expect("marker"));
+    f.scan().await;
+    assert_eq!(f.file(rel).await.id, file.id);
+    assert_eq!(
+        row(&f, file.id).await,
+        (
+            "usenet".into(),
+            "news.example:563:me".into(),
+            Some("night.1968.remux.mp4".into())
+        )
+    );
+    f.stop().await;
+}
+
 /// A marker row recorded with its size on disk (before markers recorded
 /// their stream size) gets the stream size on the next scan, without a
 /// re-probe.

@@ -192,7 +192,7 @@ impl Gate {
     }
 }
 
-/// Captures what the scoped tracing subscriber writes, for the process log.
+/// Captures what the test's tracing subscriber writes, for the process log.
 #[derive(Clone, Default)]
 struct LogCapture(Arc<Mutex<Vec<u8>>>);
 
@@ -256,7 +256,7 @@ impl Harness {
             .with_ansi(false)
             .with_max_level(tracing::Level::DEBUG)
             .finish();
-        let log_guard = tracing::subscriber::set_default(subscriber);
+        let log_guard = crate::platform::testlog::capture(subscriber);
 
         let sizes_source = Arc::clone(&sizes);
         let age_source = Arc::clone(&age_after);

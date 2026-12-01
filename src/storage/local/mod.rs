@@ -167,26 +167,6 @@ fn open_located(
     }))
 }
 
-/// What a download of the file `rel` under `root` is: the name to save it
-/// under and its size in bytes. A marker reports its stream's name and size
-/// (see [`super::stream::original_name`]). An unsafe path, a missing file and
-/// anything that is not a regular file are `NotFound`.
-pub fn describe_file(root: &str, rel: &str) -> std::io::Result<(String, u64)> {
-    let not_found = || std::io::Error::from(std::io::ErrorKind::NotFound);
-    if !is_local(rel) {
-        return Err(not_found());
-    }
-    let path = std::path::Path::new(root).join(rel);
-    let meta = std::fs::metadata(&path)?;
-    if !meta.is_file() {
-        return Err(not_found());
-    }
-    Ok((
-        super::stream::original_name(&path),
-        super::stream::recorded_size(&path, &meta),
-    ))
-}
-
 /// The path of the file `rel` under `root`, or `None` when `rel` is not a
 /// safe path below the root (the same rule [`Source`] opens by).
 pub fn file_path(root: &str, rel: &str) -> Option<std::path::PathBuf> {
