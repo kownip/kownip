@@ -6,6 +6,7 @@ import { findNext } from './upNext'
 import { PlayerProvider } from './PlayerHost'
 import { attachPlayback } from './engine'
 import { requestPlayback } from '../title/playback'
+import { loadFiles } from '../title/api'
 import { ApiError } from '@kow/shared'
 import { TransportContext, createLocalTransport, type TransportFactory } from './transport'
 import { LoungeContext, type Lounge } from '../lounge/useLounge'
@@ -327,19 +328,68 @@ describe('PlayerHost', () => {
     expect(pauseMock).toHaveBeenCalledTimes(1)
   })
 
-  it("Safari's own full-screen player (iPhone): the stream's text track shows while in it, goes back on leaving, and the stream is not reloaded", async () => {
+  /** A file with an English and a Spanish text subtitle, moss answering each pick with that track, and a video whose
+      stream lists both as text tracks. Returns the two tracks. */
+  async function withTwoSubtitles() {
+    vi.mocked(loadFiles).mockImplementation(async () => [{
+      id: 'f1', container: 'mkv', duration_ms: 600_000, size: 1, playable: true,
+      tracks: [
+        { type: 'video', number: 0, codec: 'h264', default: true, forced: false },
+        { type: 'audio', number: 1, codec: 'aac', language: 'eng', default: true, forced: false },
+        { type: 'subtitle', number: 2, codec: 'subrip', language: 'eng', default: true, forced: false },
+        { type: 'subtitle', number: 3, codec: 'subrip', language: 'spa', default: false, forced: false },
+      ],
+    }])
+    vi.mocked(requestPlayback).mockImplementation(async (_id, choice) => {
+      const pick = choice?.subtitle
+      if (pick && 'off' in pick) return { url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
+      const n = pick && 'track' in pick ? pick.track : 2
+      return { url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1, subtitle: n }, subtitle: { format: 'vtt', segments: { playlist_url: `/s${n}.m3u8`, segment_url: `/s${n}-{index}.vtt`, first_index: 0, lookback_ms: 30000 } } } as Awaited<ReturnType<typeof requestPlayback>>
+    })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {})) // the page's WebVTT layer never gets its segments
     await opened()
-    const el = video()
-    const track = { kind: 'subtitles', mode: 'disabled' as TextTrackMode }
-    const list = Object.assign(new EventTarget(), { length: 1, 0: track, [Symbol.iterator]: function* () { yield track } })
-    Object.defineProperty(el, 'textTracks', { configurable: true, get: () => list })
+    const eng = { kind: 'subtitles', language: 'eng', mode: 'disabled' as TextTrackMode }
+    const spa = { kind: 'subtitles', language: 'spa', mode: 'disabled' as TextTrackMode }
+    const tracks = [eng, spa]
+    const list = Object.assign(new EventTarget(), { length: 2, 0: eng, 1: spa, [Symbol.iterator]: () => tracks[Symbol.iterator]() })
+    Object.defineProperty(video(), 'textTracks', { configurable: true, get: () => list })
+    return { eng, spa }
+  }
+  afterEach(() => { vi.mocked(loadFiles).mockImplementation(async () => []); vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } }) as Awaited<ReturnType<typeof requestPlayback>>) })
+
+  it("Safari's own full-screen player (iPhone): only the picked track shows while in it, all go back on leaving, and the stream is not reloaded", async () => {
+    const { eng, spa } = await withTwoSubtitles()
     const loads = vi.mocked(requestPlayback).mock.calls.length
-    await fire(el, 'webkitbeginfullscreen')
-    // No subtitle is on in this player, so the track stays off; the hook still runs without a reload.
-    expect(track.mode).toBe('disabled')
-    await fire(el, 'webkitendfullscreen')
-    expect(track.mode).toBe('disabled')
+    const streams = vi.mocked(attachPlayback).mock.calls.length
+    await fire(video(), 'webkitbeginfullscreen')
+    expect([eng.mode, spa.mode]).toEqual(['showing', 'disabled'])
+    await fire(video(), 'webkitendfullscreen')
+    expect([eng.mode, spa.mode]).toEqual(['disabled', 'disabled'])
     expect(vi.mocked(requestPlayback).mock.calls.length).toBe(loads)
+    expect(vi.mocked(attachPlayback).mock.calls.length).toBe(streams)
+  })
+
+  it('on an AirPlay screen a new subtitle pick shows the other stream track and does not reload the stream; Off shows none', async () => {
+    let wireless = false
+    patch('webkitShowPlaybackTargetPicker', { value: vi.fn(), writable: true })
+    patch('webkitCurrentPlaybackTargetIsWireless', { get: () => wireless })
+    const { eng, spa } = await withTwoSubtitles()
+    const streams = vi.mocked(attachPlayback).mock.calls.length
+    wireless = true
+    await fire(video(), 'webkitcurrentplaybacktargetiswirelesschanged')
+    expect([eng.mode, spa.mode]).toEqual(['showing', 'disabled'])
+    const loads = vi.mocked(requestPlayback).mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Spanish/ }))
+    await advance(0)
+    expect(vi.mocked(requestPlayback).mock.calls.length).toBe(loads + 1)
+    expect(vi.mocked(requestPlayback).mock.calls.at(-1)?.[1]?.subtitle).toEqual({ track: 3 })
+    expect([eng.mode, spa.mode]).toEqual(['disabled', 'showing'])
+    fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Off' }))
+    await advance(0)
+    expect([eng.mode, spa.mode]).toEqual(['disabled', 'disabled'])
+    expect(vi.mocked(attachPlayback).mock.calls.length).toBe(streams)
   })
 
   it('at phone width the cast button is in the top row, not in the bottom row; with no screen found there is none', async () => {

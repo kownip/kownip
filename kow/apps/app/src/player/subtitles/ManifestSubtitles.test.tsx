@@ -41,10 +41,10 @@ test('draws a WebVTT segment\'s cue in the viewer style and keeps the stream\'s 
   expect(onFail).not.toHaveBeenCalled()
 })
 
-test('leaves the stream\'s own track alone on a wireless screen', () => {
+test('leaves the stream\'s own track alone while away', () => {
   vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {}))
   const { video, own } = mount()
-  render(<ManifestSubtitles video={video} segments={track()} wireless onFail={vi.fn()} />)
+  render(<ManifestSubtitles video={video} segments={track()} away onFail={vi.fn()} />)
   expect(own.mode).toBe('showing')
   expect(fetch).not.toHaveBeenCalled()
 })

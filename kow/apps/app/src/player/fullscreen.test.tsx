@@ -23,27 +23,63 @@ test('full screen uses the element Fullscreen API where it exists, else the vide
   expect(video.webkitEnterFullscreen).toHaveBeenCalledTimes(1)
 })
 
-function Probe({ video, on, report }: { video: HTMLVideoElement; on: boolean; report: (full: boolean) => void }) {
+const TEXT = [{ number: 2, language: 'eng' }, { number: 3, language: 'spa' }]
+
+function Probe({ video, active, report }: { video: HTMLVideoElement; active: number; report: (full: boolean) => void }) {
   const ref = useRef<HTMLVideoElement | null>(video)
   const full = useNativeFullscreen(ref)
-  useStreamSubtitles(ref, full, on)
+  useStreamSubtitles(ref, full, TEXT, active)
   useEffect(() => report(full))
   // The page's own subtitle overlay is drawn only while the page's layers are on the screen.
   return full ? null : <div className="overlay" />
 }
 
-test("begin shows the stream's text track and hides the page's overlay; end restores both", () => {
+/** A video whose stream lists an English and a Spanish subtitle track. */
+function twoTracks() {
   const video = document.createElement('video')
-  const track = { kind: 'subtitles', mode: 'disabled' as TextTrackMode }
-  const list = Object.assign(new EventTarget(), { length: 1, 0: track, [Symbol.iterator]: function* () { yield track } })
+  const eng = { kind: 'subtitles', language: 'eng', mode: 'disabled' as TextTrackMode }
+  const spa = { kind: 'subtitles', language: 'spa', mode: 'disabled' as TextTrackMode }
+  const all = [eng, spa]
+  const list = Object.assign(new EventTarget(), { length: 2, 0: eng, 1: spa, [Symbol.iterator]: () => all[Symbol.iterator]() })
   Object.defineProperty(video, 'textTracks', { configurable: true, get: () => list })
-  const report = vi.fn()
-  const { container } = render(<Probe video={video} on report={report} />)
+  return { video, eng, spa }
+}
+
+test("begin shows the picked stream track alone and hides the page's overlay; end restores both", () => {
+  const { video, eng, spa } = twoTracks()
+  const { container } = render(<Probe video={video} active={3} report={vi.fn()} />)
   expect(container.querySelector('.overlay')).not.toBeNull()
   act(() => { video.dispatchEvent(new Event('webkitbeginfullscreen')) })
-  expect(track.mode).toBe('showing')
+  expect([eng.mode, spa.mode]).toEqual(['disabled', 'showing'])
   expect(container.querySelector('.overlay')).toBeNull()
   act(() => { video.dispatchEvent(new Event('webkitendfullscreen')) })
-  expect(track.mode).toBe('disabled')
+  expect([eng.mode, spa.mode]).toEqual(['disabled', 'disabled'])
   expect(container.querySelector('.overlay')).not.toBeNull()
+})
+
+test('a new pick in full screen moves the track that shows; none or a picture track shows none', () => {
+  const { video, eng, spa } = twoTracks()
+  const view = render(<Probe video={video} active={2} report={vi.fn()} />)
+  act(() => { video.dispatchEvent(new Event('webkitbeginfullscreen')) })
+  expect([eng.mode, spa.mode]).toEqual(['showing', 'disabled'])
+  view.rerender(<Probe video={video} active={3} report={vi.fn()} />)
+  expect([eng.mode, spa.mode]).toEqual(['disabled', 'showing'])
+  view.rerender(<Probe video={video} active={0} report={vi.fn()} />)
+  expect([eng.mode, spa.mode]).toEqual(['disabled', 'disabled'])
+  view.rerender(<Probe video={video} active={5} report={vi.fn()} />) // a burned-in picture track: not among the text tracks
+  expect([eng.mode, spa.mode]).toEqual(['disabled', 'disabled'])
+})
+
+test('a stream track that arrives in full screen is matched too', () => {
+  const video = document.createElement('video')
+  const all: { kind: string; language: string; mode: TextTrackMode }[] = []
+  const list = Object.assign(new EventTarget(), { get length() { return all.length }, [Symbol.iterator]: () => all[Symbol.iterator]() })
+  Object.defineProperty(video, 'textTracks', { configurable: true, get: () => list })
+  render(<Probe video={video} active={3} report={vi.fn()} />)
+  act(() => { video.dispatchEvent(new Event('webkitbeginfullscreen')) })
+  const eng = { kind: 'subtitles', language: 'eng', mode: 'disabled' as TextTrackMode }
+  const spa = { kind: 'subtitles', language: 'spa', mode: 'disabled' as TextTrackMode }
+  all.push(eng, spa)
+  act(() => { list.dispatchEvent(new Event('addtrack')) })
+  expect([eng.mode, spa.mode]).toEqual(['disabled', 'showing'])
 })
