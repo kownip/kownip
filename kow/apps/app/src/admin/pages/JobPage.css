@@ -27,6 +27,12 @@
 .job-page .job-cancel { margin-top: 14px; }
 .job-page .job-report-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 
+/* A search's list: what each search was for, then how it ended. A long release title wraps. */
+.job-page .search-list li { grid-template-columns: minmax(6rem, auto) minmax(0, 1fr); align-items: baseline; gap: 2px 16px; }
+.job-page .search-list .search-what { font-weight: 600; font-variant-numeric: tabular-nums; }
+.job-page .search-list .search-outcome { min-width: 0; overflow-wrap: anywhere; }
+.job-page .search-list [data-outcome="grab_failed"] .search-outcome { color: var(--pill-negative-ink); }
+
 /* Scan results read as one dense strip of figures on wide screens. */
 .job-page .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
@@ -102,6 +108,7 @@
   .job-detail .job-overview { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
+  .job-page .search-list li { grid-template-columns: minmax(0, 1fr); }
   .job-detail .running-list li { grid-template-columns: minmax(0, 1fr); }
   .job-detail .live-log-scope { flex-basis: 100%; }
   .job-detail .job-log-switch { position: static; margin-block-end: 10px; }

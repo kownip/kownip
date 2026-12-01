@@ -102,7 +102,7 @@ function Page({ t, current, wrap, onPlay, onReading }: { t: Title; current: bool
   const overview = ready?.detail?.overview
   const [logoFailed, setLogoFailed] = useState(false)
   const logo = ready?.logo && !logoFailed ? ready.logo : undefined
-  const backdrop = ready?.backdrop ? `url("${ready.backdrop}")` : art(t, true)
+  const backdrop = ready?.backdrop ? `url("${ready.backdrop}")` : art()
   // A neighbour is hidden from screen readers and out of the tab order, but not inert: some browsers draw inert content
   // dimmed, and the page coming in must look and work as it will once it is current. The heading stays one element, so
   // the clear art is not mounted again when the page becomes current.

@@ -1,6 +1,6 @@
 // The phone's top bar (760px and below), shared by the client and the admin portal: flush with the top edge, the kownip
 // mark (or Back) on the left, a search field in the middle that opens the app's Search, and the app's buttons on the
-// right (the Lounge button, given by the app through PhoneBarActions).
+// right (the Lounge button and the account menu, given by the app through PhoneBarActions).
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { rememberSearch } from '../api/search'

@@ -1,4 +1,4 @@
-// The shell of a title's editing dialogs (Monitoring, and later Manage files, History, Edit and Delete). It is the shared
+// The shell of a title's editing dialogs (Manage files, History, Monitoring, Edit and Delete). It is the shared
 // Drawer: a modal in the middle of the window on a wide screen, and a bottom sheet at phone width (grab bar, drag down
 // or a tap on the backdrop closes it, safe-area padding). Escape closes both.
 import type { ReactNode } from 'react'

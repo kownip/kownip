@@ -1,10 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ComponentType, type KeyboardEvent } from 'react'
 import { usePhoneLayout } from '../hooks/usePhoneLayout'
-import { ChevronIcon } from '../icons/ChevronIcon'
 import type { IconProps } from '../icons/Icon'
-import { CheckIcon } from '../icons/CheckIcon'
-import { Drawer } from './Drawer'
-import { Menu } from './Menu'
+import { Chips } from './Chips'
 import { flushSync } from 'react-dom'
 import { useMagnifier } from '../hooks/useMagnifier'
 import './Tabs.css'
@@ -24,8 +21,7 @@ export const tabPanelId = (id: string) => `tabpanel-${id}`
 /** `onPreview`: while the capsule is dragged across the bar (press and hold, then move), the id of the tab it is over, and
     `undefined` when the gesture ends, just before `onChange` for the tab it was released on.
     `bare`: no capsule of its own (fill, border, margin), for a bar that sits inside a tab strip someone else draws.
-    `phoneMenu`: at 760px and below the strip becomes one selector (the current tab and a chevron) that opens a menu, or
-    a bottom sheet for more than six tabs. */
+    `phoneMenu`: at 760px and below the strip becomes a row of chips that scrolls sideways (see Chips). */
 export function Tabs({ label, tabs, value, onChange, onPreview, bare, manual = false, phoneMenu = false }: { label: string; tabs: TabItem[]; value: string; onChange: (id: string) => void; onPreview?: (id: string | undefined) => void; bare?: boolean; manual?: boolean; phoneMenu?: boolean }) {
   const phone = usePhoneLayout()
   const place = useRef<() => void>(() => undefined)
@@ -143,7 +139,7 @@ export function Tabs({ label, tabs, value, onChange, onPreview, bare, manual = f
     list.current?.querySelector<HTMLElement>(`[data-tab="${next.id}"]`)?.focus()
   }
 
-  if (phoneMenu && phone) return <TabSelect label={label} tabs={tabs} value={value} onChange={onChange} />
+  if (phoneMenu && phone) return <Chips sticky label={label} tabs={tabs} value={value} onChange={onChange} />
   return (
     <div className="kow-tabs" role="tablist" aria-label={label} ref={list} data-material={bare ? undefined : 'control'} data-bare={bare || undefined}
       {...magnifier}
@@ -169,41 +165,5 @@ export function Tabs({ label, tabs, value, onChange, onPreview, bare, manual = f
         <span key={ghost.id} className="kow-ghost" aria-hidden="true" style={{ left: ghost.left, width: ghost.width }}>{ghost.label}</span>
       ))}
     </div>
-  )
-}
-
-/** More than this many tabs open in a bottom sheet instead of a menu. */
-const MENU_MAX = 6
-
-/** The phone form of `Tabs`: one selector with the current tab's name and a chevron; it lists the tabs, the current one
-    checked. */
-function TabSelect({ label, tabs, value, onChange }: { label: string; tabs: TabItem[]; value: string; onChange: (id: string) => void }) {
-  const [sheet, setSheet] = useState(false)
-  const current = tabs.find((t) => t.id === value) ?? tabs[0]
-  const icon = (t: TabItem) => (t.icon ? <t.icon /> : undefined)
-  const face = <>{current && icon(current)}<span>{current?.label}</span><ChevronIcon className="tab-select-chevron" /></>
-  if (tabs.length > MENU_MAX) {
-    return (
-      <>
-        <button type="button" className="tab-select" aria-label={`${label}: ${current?.label ?? ''}`} aria-haspopup="dialog" onClick={() => setSheet(true)}>{face}</button>
-        {sheet && (
-          <Drawer variant="bottom" title={label} onClose={() => setSheet(false)}>
-            <ul className="tab-select-list">
-              {tabs.map((t) => (
-                <li key={t.id}><button type="button" className="tab-select-row" aria-pressed={t.id === value} onClick={() => { setSheet(false); if (t.id !== value) onChange(t.id) }}>
-                  {icon(t)}<span>{t.label}</span>{t.id === value && <CheckIcon />}
-                </button></li>
-              ))}
-            </ul>
-          </Drawer>
-        )}
-      </>
-    )
-  }
-  return (
-    <Menu label={label} selection="single" alignStart triggerClassName="tab-select" triggerLabel={`${label}: ${current?.label ?? ''}`}
-      items={tabs.map((t) => ({ label: t.label, icon: icon(t), checked: t.id === value, onSelect: () => { if (t.id !== value) onChange(t.id) } }))}>
-      {face}
-    </Menu>
   )
 }

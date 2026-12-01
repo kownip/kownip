@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '../api/auth'
 import { ChevronIcon } from '../icons'
-import { ACCOUNT_ITEMS } from './accountItems'
+import { ACCOUNT_ITEMS, useSignOut } from './accountItems'
 import { Avatar } from './Avatar'
 import { Menu, type MenuEntry } from './Menu'
 
@@ -10,7 +10,8 @@ import { Menu, type MenuEntry } from './Menu'
     says where System goes (its own routing), and leaving `onSettings` out hides System from someone who cannot
     manage the server. */
 export function AccountMenu({ navigate, onSettings, keyboardNavigation }: { navigate: (to: string) => void; onSettings?: () => void; keyboardNavigation?: boolean }) {
-  const { state, signOut } = useAuth()
+  const { state } = useAuth()
+  const leave = useSignOut()
   const [navigationHint, setNavigationHint] = useState<boolean | undefined>(undefined)
   useEffect(() => {
     const onHint = (event: Event) => setNavigationHint((event as CustomEvent<boolean>).detail)
@@ -27,7 +28,8 @@ export function AccountMenu({ navigate, onSettings, keyboardNavigation }: { navi
     { label: ACCOUNT_ITEMS.preferences.label, icon: ACCOUNT_ITEMS.preferences.icon, shortcut: ',', onSelect: () => navigate(ACCOUNT_ITEMS.preferences.to) },
     ...(onSettings ? ['separator' as const, { ...ACCOUNT_ITEMS.settings, shortcut: '.', onSelect: onSettings }] : []),
     'separator',
-    { ...ACCOUNT_ITEMS.signOut, onSelect: () => void signOut() },
+    // Stays open while it signs out, so the entry can say so.
+    { ...ACCOUNT_ITEMS.signOut, key: 'sign-out', label: leave.label, disabled: leave.busy, keepOpen: true, onSelect: leave.signOut },
   ]
   return (
     <Menu

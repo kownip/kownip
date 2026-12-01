@@ -1,4 +1,4 @@
-import { mockMessage, request, type components } from '@kow/shared'
+import { getConfig, mockMessage, request, type components } from '@kow/shared'
 import { codecsFor, playbackProbe } from './capabilities'
 import { DemoError, demoProgress, isDemo } from './demo'
 
@@ -89,6 +89,20 @@ export function requestPlayback(itemId: string, choice: PlayChoice = {}) {
   })
 }
 
+/** Saves the original file of a movie or an episode to the device. moss gives a signed link (relative to the server);
+    the link answers with `Content-Disposition: attachment`, so a click on an anchor saves the file and the page stays. */
+export async function downloadFile(itemId: string, fileId: string): Promise<void> {
+  if (isDemo(itemId)) throw new DemoError(mockMessage('Download'))
+  const res = await request<components['schemas']['FileDownload']>(`/api/v1/files/${encodeURIComponent(fileId)}/download`, { method: 'POST' })
+  const link = document.createElement('a')
+  link.href = `${getConfig().apiBase}${res.url}`
+  link.download = res.file_name
+  link.rel = 'noopener'
+  document.body.append(link)
+  link.click()
+  link.remove()
+}
+
 export async function loadProgress(itemId: string): Promise<Progress | null> {
   if (isDemo(itemId)) return demoProgress(itemId)
   try {
@@ -129,18 +143,20 @@ async function readItemChoices(itemId: string): Promise<ItemChoices | undefined>
     return res.value?.version === 1 ? res.value : undefined
   } catch { return undefined }
 }
-export async function loadSubtitle(itemId: string): Promise<SavedSubtitle | undefined> {
+/** The saved subtitle choice, or `null` when there is none: react-query does not accept `undefined` as data. */
+export async function loadSubtitle(itemId: string): Promise<SavedSubtitle | null> {
   const doc = await readItemChoices(itemId)
   const { pick, fileId } = doc ?? {}
-  if (!pick || typeof pick !== 'object') return undefined
+  if (!pick || typeof pick !== 'object') return null
   if ('off' in pick && pick.off === true) return { pick }
   if ('track' in pick && Number.isInteger(pick.track) && pick.track > 0 && typeof fileId === 'string') return { pick, fileId }
   if ('burn' in pick && Number.isInteger(pick.burn) && pick.burn > 0 && typeof fileId === 'string') return { pick, fileId }
-  return undefined
+  return null
 }
-export async function loadItemAudio(itemId: string): Promise<string | undefined> {
+/** The saved audio language, or `null` when there is none. */
+export async function loadItemAudio(itemId: string): Promise<string | null> {
   const doc = await readItemChoices(itemId)
-  return typeof doc?.audioLanguage === 'string' && doc.audioLanguage.trim() ? doc.audioLanguage : undefined
+  return typeof doc?.audioLanguage === 'string' && doc.audioLanguage.trim() ? doc.audioLanguage : null
 }
 function updateItemChoices(itemId: string, change: Partial<ItemChoices>): Promise<unknown> {
   if (isDemo(itemId)) return Promise.resolve()

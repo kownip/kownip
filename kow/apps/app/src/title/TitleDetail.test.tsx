@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
@@ -139,7 +139,7 @@ const twoSeasons = { kind: 'series', series: { id: 's1', library_id: 'l1', title
 const guide = {
   seasons: [{ number: 1, title: 'Season 1' }, { number: 2, title: 'Season 2' }],
   items: [
-    { id: 'e1', series_id: 's1', season_number: 1, number: 1, title: 'Pilot', overview: 'It starts.', air_date: '2024-01-02', runtime_s: 2700, availability: 'available', playable: true, files: [] },
+    { id: 'e1', series_id: 's1', season_number: 1, number: 1, title: 'Pilot', overview: 'It starts.', air_date: '2024-01-02', runtime_s: 2700, availability: 'available', playable: true, files: [{ id: 'fe1', playable: true, tracks: [] }] },
     { id: 'e2', series_id: 's1', season_number: 1, number: 2, title: 'Second', availability: 'available', playable: true, files: [] },
     { id: 'e3', series_id: 's1', season_number: 2, number: 1, title: 'Return', availability: 'available', playable: true, files: [] },
   ],
@@ -162,7 +162,7 @@ test('phone: a season chip swaps the episodes in place', async () => {
   vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
   mount(twoSeasons, null)
   await screen.findByRole('button', { name: /Pilot/ })
-  fireEvent.click(screen.getByRole('button', { name: 'Season 2' }))
+  fireEvent.click(screen.getByRole('button', { name: /^Season 2\b/ }))
   await screen.findByRole('button', { name: /Return/ })
   expect(screen.queryByRole('button', { name: /Pilot/ })).toBeNull()
 })
@@ -175,8 +175,9 @@ test('phone: a row opens the episode sheet; Play plays that episode and closes i
   fireEvent.click(await screen.findByRole('button', { name: /Pilot/ }))
   const sheet = await screen.findByRole('dialog', { name: 'S1 · E1' })
   expect(sheet).toHaveTextContent('Pilot')
-  const head = sheet.querySelector('.drawer-head')!
-  expect(head.querySelector('button')).toHaveAccessibleName('Close') // the X is the first control in the header
+  // No header row: the round X floats over the still, which runs to the top edge.
+  expect(sheet.querySelector('.drawer-head--float button')).toHaveAccessibleName('Close')
+  expect(sheet.querySelector('.td-sheet-hero .td-sheet-still')).not.toBeNull()
   expect(sheet).toHaveTextContent('It starts.')
   fireEvent.click(within(sheet).getByRole('button', { name: 'Play' }))
   expect(play).toHaveBeenCalledWith(expect.objectContaining({ id: 'e1', startMs: 0 }))
@@ -240,16 +241,18 @@ test('phone: the title header has the Play row, then labelled round actions in o
   expect(within(row).getByRole('button', { name: 'More' })).toBeInTheDocument()
 })
 
-test('phone: a part watched episode shows its time left once (in Resume) and one progress bar', async () => {
+test('phone: a part watched episode shows its progress and time left once, inside Resume', async () => {
   phoneWidth()
   vi.mocked(loadSeriesEpisodes).mockResolvedValue({ ...guide, items: guide.items.map((e) => e.id === 'e1' ? { ...e, files: [{ id: 'f1', playable: true, tracks: [{ type: 'video', codec: 'h264', width: 3840, height: 2160 }, { type: 'audio', codec: 'aac', channels: 2, default: true }] }] } : e) } as never)
   vi.mocked(loadSeriesProgress).mockResolvedValueOnce({ items: [{ episode_id: 'e1', position_ms: 1_200_000, duration_ms: 2_700_000, watched: false }], next_episode_id: 'e1' } as never)
   mount(twoSeasons, null)
   fireEvent.click(await screen.findByRole('button', { name: /Pilot/ }))
   const sheet = await screen.findByRole('dialog', { name: 'S1 · E1' })
-  await waitFor(() => expect(within(sheet).getByRole('button', { name: /^Resume · / })).toBeInTheDocument())
+  await waitFor(() => expect(within(sheet).getByRole('button', { name: 'Resume 25 min left' })).toBeInTheDocument())
   expect(sheet.textContent!.match(/left/g)).toHaveLength(1)
-  expect(sheet.querySelectorAll('.td-prog')).toHaveLength(1)
+  expect(sheet.querySelectorAll('.td-prog')).toHaveLength(0) // no bar of its own: the one in Resume
+  const bar = within(sheet).getByRole('button', { name: /^Resume/ }).querySelector<HTMLElement>('.la-bar > i')
+  expect(bar?.style.width).toBe(`${(1_200_000 / 2_700_000) * 100}%`)
   expect(within(sheet).getByRole('button', { name: 'Play from beginning' })).toHaveClass('la-side') // beside Resume
   // The file's facts are in the sheet's File section, not behind More.
   expect(within(sheet).getByRole('region', { name: 'File' })).toHaveTextContent('h264')
@@ -437,10 +440,10 @@ test('phone: an administrator finds the title actions at the end of More, in the
   expect(menu.querySelectorAll('[role="separator"]').length).toBeGreaterThanOrEqual(3)
   // A click opens the same dialog as on the desktop nine-dot row.
   fireEvent.click(within(menu).getByRole('menuitem', { name: 'History' }))
-  const stub = await screen.findByRole('alertdialog', { name: 'History' })
-  expect(stub).toHaveTextContent('Coming soon.')
-  fireEvent.click(within(stub).getByRole('button', { name: 'Close' }))
-  await waitFor(() => expect(screen.queryByRole('alertdialog', { name: 'History' })).toBeNull())
+  const history = await screen.findByRole('dialog', { name: 'History' })
+  expect(history.querySelector('.drawer')).toHaveClass('drawer-bottom')
+  fireEvent.click(within(history.querySelector<HTMLElement>('.drawer-foot')!).getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'History' })).toBeNull())
   menu = await openMore()
   fireEvent.click(within(menu).getByRole('menuitem', { name: 'Search Monitored' }))
   expect(await screen.findByRole('alertdialog', { name: 'Search Monitored' })).toHaveTextContent('Search for all the episodes that are monitored?')
@@ -452,7 +455,7 @@ test('phone: a film gets the film actions in More', async () => {
   mount(movie, null)
   await waitFor(() => expect(fetch).toHaveBeenCalled())
   const menu = await openMore()
-  await waitFor(() => expect(menuLabels(menu).slice(-6)).toEqual(['Search Movie', 'Manage Files', 'History', 'Monitoring', 'Edit', 'Delete']))
+  await waitFor(() => expect(menuLabels(menu).slice(-7)).toEqual(['Search Movie', 'Manual Search…', 'Manage Files', 'History', 'Monitoring', 'Edit', 'Delete']))
   fireEvent.click(within(menu).getByRole('menuitem', { name: 'Search Movie' }))
   expect(await screen.findByRole('alertdialog', { name: 'Search Movie' })).toHaveTextContent('Search for this movie?')
 })
@@ -465,4 +468,64 @@ test('phone: a viewer gets no title actions in More', async () => {
   await waitFor(() => expect(fetch).toHaveBeenCalled())
   const menu = await openMore()
   expect(menuLabels(menu)).toEqual(['Mark all watched', 'Refresh metadata'])
+})
+
+/* ---- Download: moss signs a link to the file, and an anchor click saves it ---- */
+
+/** moss for the download tests: POST /files/{id}/download answers a link, or 404 with `fail`. Returns the paths posted. */
+function downloadServer({ fail = false } = {}) {
+  const posts: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const path = String(url).split('?')[0]!
+    if (init?.method === 'POST' && path.startsWith('/api/v1/files/')) {
+      posts.push(path)
+      return fail
+        ? new Response(JSON.stringify({ error: { code: 'not_found', message: 'The file is gone.' } }), { status: 404 })
+        : new Response(JSON.stringify({ url: '/video/tok/original/Dune.mkv', file_name: 'Dune (2021).mkv', size: 42 }), { status: 200 })
+    }
+    return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no' } }), { status: 404 })
+  }))
+  const clicks: { href: string | null; download: string }[] = []
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { clicks.push({ href: this.getAttribute('href'), download: this.download }) })
+  onTestFinished(() => click.mockRestore())
+  return { posts, clicks }
+}
+
+test('download: a film asks moss for the link of its file and saves it through an anchor', async () => {
+  phoneWidth()
+  const { posts, clicks } = downloadServer()
+  mount(movie, null)
+  fireEvent.click(within(await openMore()).getByRole('menuitem', { name: 'Download' }))
+  await waitFor(() => expect(clicks).toHaveLength(1))
+  expect(posts).toEqual(['/api/v1/files/f1/download'])
+  expect(clicks[0]).toEqual({ href: '/video/tok/original/Dune.mkv', download: 'Dune (2021).mkv' })
+  expect(document.querySelector('a[download]')).toBeNull()
+})
+
+test("download: an episode row's menu saves that episode's file", async () => {
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  const { posts, clicks } = downloadServer()
+  mount(twoSeasons, null)
+  fireEvent.click(await screen.findByRole('button', { name: 'Actions for Pilot' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Download' }))
+  await waitFor(() => expect(clicks).toHaveLength(1))
+  expect(posts).toEqual(['/api/v1/files/fe1/download'])
+})
+
+test('download: an episode with no file has no Download action', async () => {
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(twoSeasons, null)
+  fireEvent.click(await screen.findByRole('button', { name: 'Actions for Second' }))
+  await screen.findByRole('menuitem', { name: /^Details/ })
+  expect(screen.queryByRole('menuitem', { name: 'Download' })).toBeNull()
+})
+
+test('download: a refusal shows an error toast and saves nothing', async () => {
+  phoneWidth()
+  const { posts, clicks } = downloadServer({ fail: true })
+  mount(movie, null)
+  fireEvent.click(within(await openMore()).getByRole('menuitem', { name: 'Download' }))
+  expect(await screen.findByText(/The file is gone/)).toBeInTheDocument()
+  expect(posts).toEqual(['/api/v1/files/f1/download'])
+  expect(clicks).toHaveLength(0)
 })

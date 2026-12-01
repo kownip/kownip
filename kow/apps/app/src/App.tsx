@@ -16,6 +16,7 @@ import { AdminRoutes, loadAdmin } from './adminChunk'
 import { LoungeRoot } from './lounge/session'
 import { LoungeBridge } from './lounge/LoungeBridge'
 import { LoungeWidget } from './lounge/LoungeWidget'
+import { PhoneAccount } from './phone/PhoneAccount'
 import { JoinPage } from './lounge/JoinPage'
 import { LoginCodePage } from './login/LoginCodePage'
 import { AuthorizePage } from './oidc/AuthorizePage'
@@ -23,7 +24,7 @@ import { AuthorizeErrorPage } from './oidc/AuthorizeErrorPage'
 import { LogoutPage } from './oidc/LogoutPage'
 import { SignedOutPage } from './oidc/SignedOutPage'
 import { KeyboardTip } from './help/KeyboardTip'
-import { MorePage } from './phone/MorePage'
+import { MorePage, MorePreferencesPage, MoreSystemPage } from './phone/MorePage'
 import { LoungePage } from './lounge/LoungePage'
 import { TitleSheet } from './title/TitleSheet'
 import { closeTitle } from './title/transition'
@@ -153,6 +154,8 @@ export function AppRoutes() {
       <Route path="title/:id" element={<RequireAuth><ToastProvider><TitlePage /></ToastProvider></RequireAuth>} />
       <Route path="lounge" element={<RequireAuth><ToastProvider><LoungePage /></ToastProvider></RequireAuth>} />
       <Route path="more" element={<RequireAuth><ToastProvider><MorePage /></ToastProvider></RequireAuth>} />
+      <Route path="more/preferences" element={<RequireAuth><MorePreferencesPage /></RequireAuth>} />
+      <Route path="more/system" element={<RequireAuth><MoreSystemPage /></RequireAuth>} />
       <Route path="lounge/:code" element={<RequireAuth><ToastProvider><JoinPage /></ToastProvider></RequireAuth>} />
       <Route path="watch/:id" element={<RequireAuth><div /></RequireAuth>} />
       <Route path="*" element={<RequireAuth><ToastProvider><HomePage chrome={tokensChrome} /></ToastProvider></RequireAuth>} />
@@ -171,8 +174,8 @@ export function App() {
         <HashRouter useTransitions={false}>
           <LoungeRoot>
             <PlayerProvider>
-              {/* The phone top bar's right slot and the header's middle and actions, for the app and the admin portal alike. */}
-              <PhoneBarActions.Provider value={<LoungeWidget />}><ShellBar.Provider value={SYSTEM_BAR}><LoungeBridge><AppRoutes /></LoungeBridge></ShellBar.Provider></PhoneBarActions.Provider>
+              {/* The phone top bar's right slot (the Lounge button and the account menu) and the header's middle and actions, for the app and the admin portal alike. */}
+              <PhoneBarActions.Provider value={<><LoungeWidget /><PhoneAccount /></>}><ShellBar.Provider value={SYSTEM_BAR}><LoungeBridge><AppRoutes /></LoungeBridge></ShellBar.Provider></PhoneBarActions.Provider>
               <KeyboardTip />
             </PlayerProvider>
           </LoungeRoot>

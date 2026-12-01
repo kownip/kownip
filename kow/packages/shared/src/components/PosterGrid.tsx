@@ -17,6 +17,8 @@ export interface PosterItem {
   href?: string
   /** Router state handed to the page the card opens. */
   state?: unknown
+  /** Without `href`: the card is a button that calls this (for example to open a dialog). */
+  onOpen?: () => void
 }
 
 /** A poster, or the title's first letter when there is none or it fails to load: moss serves art only after a
@@ -40,7 +42,7 @@ function Poster({ item }: { item: PosterItem }) {
 }
 
 /** Items as a wall of posters, in the order given. The grid fills the page's width; a phone shows two across.
-    A card with an `href` is a link to it. */
+    A card with an `href` is a link to it; a card with `onOpen` is a button. */
 export function PosterGrid({ items, label, action }: { items: PosterItem[]; label: string; action?: (item: PosterItem) => ReactNode }) {
   return (
     <ul className="poster-grid" aria-label={label}>
@@ -54,7 +56,8 @@ export function PosterGrid({ items, label, action }: { items: PosterItem[]; labe
         )
         return (
           <li key={item.id} className="poster-card">
-            {item.href ? <Link to={item.href} state={item.state} className="poster-link">{body}</Link> : body}
+            {item.href ? <Link to={item.href} state={item.state} className="poster-link">{body}</Link>
+              : item.onOpen ? <button type="button" className="poster-link" onClick={item.onOpen}>{body}</button> : body}
             {action?.(item)}
           </li>
         )

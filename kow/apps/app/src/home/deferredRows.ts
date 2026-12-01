@@ -58,3 +58,29 @@ export function cacheRow(storageKey: string, rowKey: string, items: Title[]) {
     if (encoded.length * 2 <= MAX_BYTES) localStorage.setItem(storageKey, encoded)
   } catch { /* Storage is optional or may be full. */ }
 }
+
+/** The start of every Home row cache key in localStorage (one key per server and user). */
+export const ROW_STORE_PREFIX = 'kow.home.rows.v1:'
+
+/** Drops the title from every stored Home row, for every server and user. Returns a function that puts the stored rows
+    back as they were. */
+export function dropCachedTitle(titleId: string): () => void {
+  const before: Array<[string, string]> = []
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(ROW_STORE_PREFIX)) continue
+      const store = readStore(key)
+      let changed = false
+      for (const row of Object.values(store)) {
+        const items = row.items.filter((t) => t?.id !== titleId)
+        if (items.length !== row.items.length) { row.items = items; changed = true }
+      }
+      if (!changed) continue
+      before.push([key, localStorage.getItem(key)!])
+      localStorage.setItem(key, JSON.stringify(store))
+    }
+  } catch { /* Storage is optional. */ }
+  return () => {
+    try { for (const [key, value] of before) localStorage.setItem(key, value) } catch { /* Storage is optional. */ }
+  }
+}

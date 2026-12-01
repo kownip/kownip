@@ -7,7 +7,14 @@ export const TITLE_ART = 'title-art'
 /** Which card a title was opened from: its shelf and id, because one title can sit in several shelves. */
 export interface Origin { shelf: string; id: string }
 
+/** What the opening card already shows of a title: the title page's skeleton uses it, so the sheet opens on the card's
+    own poster and name instead of empty bars. `poster` only when the card's picture is on screen (in the cache). */
+export interface Peek { id: string; title: string; year?: number; poster?: string }
+
 let opened: Origin | null = null
+let peek: Peek | null = null
+/** The peek of the last opened title, when it is title `id`. */
+export const titlePeek = (id: string) => (peek?.id === id ? peek : undefined)
 let focusOrigin: Origin | null = null
 /** Phone only: the card a title was opened from, while Back shrinks the title's header into it. */
 let shrinkTo: Origin | null = null
@@ -56,10 +63,12 @@ export function toggleTitleHero(go: () => void, animate: boolean) {
   void transition?.finished.then(finish, finish)
 }
 
-/** Open a title from a card using either a picture morph or a page fade. `ready` holds navigation back (up to
-    READY_MS) until the page's data and picture are in hand, so the transition arrives on the finished page. */
-export function openTitle(navigate: NavigateFunction, card: HTMLElement, to: string, origin: Origin, ready?: Promise<unknown>, mode: 'morph' | 'fade' = 'morph') {
+/** Open a title from a card using either a picture morph or a page fade. On a wide screen `ready` holds navigation back
+    (up to READY_MS) until the page's data and picture are in hand, so the transition arrives on the finished page. On a
+    phone the title sheet opens at once on its skeleton and fills in when the data arrives: a tap must answer at once. */
+export function openTitle(navigate: NavigateFunction, card: HTMLElement, to: string, origin: Origin, ready?: Promise<unknown>, mode: 'morph' | 'fade' = 'morph', seen?: Peek) {
   rememberCardFocus(origin)
+  peek = seen ?? null
   opened = mode === 'morph' && canMorph() ? origin : null
   lastOpened = opened
   const art = card.querySelector<HTMLElement>('.hm-art')
@@ -68,7 +77,8 @@ export function openTitle(navigate: NavigateFunction, card: HTMLElement, to: str
   if (art && canMorph()) art.style.viewTransitionName = mode === 'morph' ? TITLE_ART : ''
   // At phone width the page stays under the title sheet: the card gives the name up in the same update, so only the
   // sheet's picture holds it in the new state (two holders would cancel the transition).
-  const t = inTransition(() => { navigate(to); if (art && phoneWidth()) art.style.viewTransitionName = '' }, ready)
+  const phone = phoneWidth()
+  const t = inTransition(() => { navigate(to); if (art && phone) art.style.viewTransitionName = '' }, phone ? undefined : ready)
   // Opening and going back style the pictures differently (see styles.css).
   if (t && mode === 'morph') {
     document.documentElement.setAttribute('data-opening', '')

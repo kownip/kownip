@@ -1,47 +1,13 @@
 import type { ComponentType } from 'react'
 import {
-  JobsIcon,
-  BlocklistIcon, CardsIcon, DownloadIcon, HistoryIcon, LibrariesIcon, RequestsIcon, SettingsIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, SearchIcon, ServerIcon, type IconProps, type NavIconName,
+  AppsIcon, DriveIcon, FolderIcon, JobsIcon, KeyIcon, LinkIcon,
+  BlocklistIcon, CardsIcon, DownloadIcon, HistoryIcon, LibrariesIcon, RequestsIcon, SettingsIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, SearchIcon, ServerIcon, type IconProps,
 } from '@kow/shared'
 
-export const JOBS_PATH = '/jobs'
+export { JOBS_PATH, NAV_GROUPS, NAV_GROUP_LABELS, type NavItem } from '../../systemNav'
+import { JOBS_PATH, NAV_GROUPS } from '../../systemNav'
+
 export const JOBS_SETTINGS = '/jobs/settings'
-
-export interface NavItem {
-  icon: NavIconName
-  label: string
-  to: string
-  /** A count shown on the icon. `issues` is the number of open issues; `requests` the requests that wait for
-      approval. */
-  badge?: 'issues' | 'requests'
-}
-
-/** Every destination, in the groups the desktop side rail separates with a divider. A new page is added
-    here once: it appears in the side rail and on the phone's More screen without touching the tab bar. */
-export const NAV_GROUPS: NavItem[][] = [
-  [
-    { icon: 'dashboard', label: 'Dashboard', to: '/dashboard' },
-    { icon: 'libraries', label: 'Library', to: '/library' },
-    { icon: 'requests', label: 'Requests', to: '/requests', badge: 'requests' },
-    { icon: 'releases', label: 'Releases', to: '/releases' },
-    { icon: 'download', label: 'Download', to: '/download' },
-  ],
-  [
-    { icon: 'users', label: 'Users', to: '/users' },
-    { icon: 'apps', label: 'Apps', to: '/apps' },
-    { icon: 'playback', label: 'Playback', to: '/playback' },
-    { icon: 'settings', label: 'Settings', to: '/settings' },
-  ],
-  [
-    { icon: 'jobs', label: 'Jobs', to: JOBS_PATH },
-    { icon: 'issues', label: 'Issues', to: '/issues', badge: 'issues' },
-    { icon: 'logs', label: 'Logs', to: '/logs' },
-    { icon: 'apidocs', label: 'Developer', to: '/developer' },
-  ],
-]
-
-/** The names of NAV_GROUPS, in order: the headings of the phone's More screen. A group without a name here is "More pages". */
-export const NAV_GROUP_LABELS: string[] = ['Media', 'Server', 'Diagnostics']
 
 /** The four destinations in the tab bar above 760px (the 761 to 860px rail); everything else is reached from the More
     screen. */
@@ -70,6 +36,10 @@ export const REQUESTS_PATH = '/requests'
 export const REQUESTS_SETTINGS = '/requests/settings'
 export const RELEASES_PATH = '/releases'
 export const DOWNLOAD_PATH = '/download'
+/** The Download page with one grab highlighted, among the other downloads of its request when a request made it. */
+export const grabDownloadsPath = (grabId: string) => `${DOWNLOAD_PATH}?grab=${encodeURIComponent(grabId)}`
+/** The Download page with every download of one request. */
+export const requestDownloadsPath = (requestId: string) => `${DOWNLOAD_PATH}?request=${encodeURIComponent(requestId)}`
 
 /** A tab of a page's settings view, or one of a page's other pages: a route under the page, with its icon in the side
     rail. */
@@ -96,6 +66,17 @@ export const DOWNLOAD_VIEWS: SettingsTab[] = [
   { id: 'clients', label: 'Download Clients', icon: ServerIcon },
 ]
 
+/** The Apps page: the apps that sign in with kownip. Its other pages (`/apps/<id>`), under one tab strip, let other
+    apps read the library: the access keys they use, the .strm export, the WebDAV share and the local mount. */
+export const APPS_PATH = '/apps'
+export const APPS_VIEWS: SettingsTab[] = [
+  { id: 'keys', label: 'Access keys', icon: KeyIcon },
+  { id: 'strm', label: '.strm export', icon: LinkIcon },
+  { id: 'webdav', label: 'WebDAV', icon: FolderIcon },
+  { id: 'mount', label: 'Local mount', icon: DriveIcon },
+]
+export const ACCESS_KEYS_PATH = `${APPS_PATH}/keys`
+
 /** A page of a section, for the phone: its name, icon and route. `settings` marks the section's settings view, which a
     phone opens from a gear on the title row instead of listing it with the others. */
 export interface SubPage { label: string; icon: ComponentType<IconProps>; to: string; settings?: boolean }
@@ -117,5 +98,9 @@ export const SECTION_PAGES: Record<string, SubPage[]> = {
   [DOWNLOAD_PATH]: [
     { label: 'Queue', icon: DownloadIcon, to: DOWNLOAD_PATH },
     ...DOWNLOAD_VIEWS.map((v) => ({ label: v.label, icon: v.icon ?? HistoryIcon, to: `${DOWNLOAD_PATH}/${v.id}` })),
+  ],
+  [APPS_PATH]: [
+    { label: 'Sign-in apps', icon: AppsIcon, to: APPS_PATH },
+    ...APPS_VIEWS.map((v) => ({ label: v.label, icon: v.icon ?? KeyIcon, to: `${APPS_PATH}/${v.id}` })),
   ],
 }

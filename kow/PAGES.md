@@ -220,6 +220,40 @@ add and edit.
   `prefix` only.
 - `components/CopyButton` copies a value (icon form for tables, labelled form for panels). Pure logic is in `appsModel.ts`.
 
+### Apps that read the library
+
+`pages/OtherApps.tsx` holds four more Apps views, one route each under one tab strip (`APPS_VIEWS` in
+`components/navItems.ts`; the phone uses the section selector): `/apps/keys` (Access keys), `/apps/strm` (.strm export),
+`/apps/webdav` (WebDAV) and `/apps/mount` (Local mount). `/apps` stays the sign-in apps page ("Sign-in apps" in the phone selector). Each panel renders its
+own tab panel element from the `panel` prop, so the Access keys toolbar is a direct child of the page: `page-head` needs
+that to put the tools on the title's row on a phone. Pure logic is in `otherAppsModel.ts`.
+
+- Access keys (`AccessKeys.tsx`): a list page on `/api/v1/admin/access-keys`. Columns name, user ("Acts as" on a card),
+  created, last used ("never") and a revoked pill. Create is a drawer form (name and a user picker from `useUserList`,
+  one request); `invalid_name` shows under the name. The secret shows once, in a dialog with a copy button. Revoke goes
+  through `ConfirmDialog`; a revoked key stays listed, greyed, with no menu. Revoking also refreshes the export status.
+- .strm export (`StrmExport.tsx`), WebDAV (`WebDav.tsx`) and Local mount (`LocalMount.tsx`) are setting rows on the
+  Settings layout. The shared rows are in `settingRows.tsx`: `OptionRow`, `TextSetting` (saves on blur or Enter; empty
+  resets the setting) and `AccessKeyRow`. Their keys are listed
+  once, in `OTHER_PAGE_AREAS` (`settingsModel.ts`), so Settings does not show them twice. `useSettingSaver` PATCHes one
+  key at a time; a 400 `invalid_value` with `{key, reason}` shows the reason under the field moss names (`refusedField`,
+  with setting names turned into words by `plainReason`).
+- The key picker (`AccessKeyRow`) shows keys by name and stores the id. It lists keys that are not revoked and always
+  has "No key"; with no usable key it says "No access keys yet". A revoked key that is still set stays in the
+  list, marked revoked, with a note to choose another. A link goes to Access keys. The base URL's placeholder is the
+  public URL.
+- The last run shows the state, when, the message and the counts (written, removed, errors; hidden when the export is
+  off), and Rebuild now (202; a 409 shows its reason). Rebuild is off while the export is off.
+- WebDAV: the address is the public URL, or this page's origin, plus `/dav/library/`, with a copy button and a break
+  chance after each slash. A note warns when the address is not https.
+- Local mount: the access key, "Mount the library at" (an absolute path; empty means not mounted), a plain-text setup
+  note (no URL yet), and the NFS export (switch with the listener pill, and the port). The API does not say which
+  platform the server runs on, so the NFS block shows everywhere and says that only macOS needs it. A refusal for a key
+  with no field on the page shows under the folder. The State block shows the mount state (Off, Mounting, Mounted,
+  Error, Not supported), since when, the folder, the error or note, and the last error after a recovery.
+- Status comes from the schedule list (`useSchedule(id)` in `api/otherApps.ts`: `export.strm`, `export.nfs`,
+  `export.mount`). It polls every 10 s, every 2 s while a mount is in progress; a saved mount setting refetches it.
+
 ## A library's own page
 
 The Library page uses accordion cards. Each card shows a chevron, a library icon, the name,
@@ -625,7 +659,7 @@ change. The admin portal keeps its own frame.
   turn by themselves every 8 seconds on the same track (paused while a finger is down, off under reduced motion, where
   a turn is instant). A bar per page shows where you are. No arrows. A poster tap opens its title at once.
 - **Title page as a sheet** (`title/TitleSheet.tsx`): `#/title/:id` is a near full-height bottom sheet (`Drawer
-  variant="bottom" size="tall" head="float"`) over the page it was opened from. That page keeps rendering underneath
+  variant="bottom" head="float"`) over the page it was opened from. That page keeps rendering underneath
   (App.tsx renders the routes at the background location: the last page that was not a title in this visit), so
   closing finds it at its scroll position. A direct load or a reload has Home underneath. The sheet covers the top bar
   and the tab strip; its only chrome is a round X at the top left over the picture. It closes by the X, a swipe down
@@ -641,9 +675,43 @@ change. The admin portal keeps its own frame.
   Resume across the width; for Resume a round Play from beginning beside it, as tall), then round 44px actions in equal
   columns, each with a short muted label under it (Watchlist, Watched, Subtitles, Audio, More). 16px above the Play
   row and above the icon row, 6px between an icon and its label, 24px under the icon row.
+- **Title editing dialogs** (administrators; More… on a title): Manage files (`ManageFilesDialog`), History
+  (`HistoryDialog`), Monitoring (`MonitoringDialog`), Edit (`EditTitleDialog`) and Delete (`DeleteTitleDialog`), each
+  in `TitleDialog`: a centred modal on a wide screen, a bottom sheet at phone width. The title page has no monitor
+  toggles; series monitoring is edited only in Monitoring (preset plus the season and episode tree, saved together).
+  Edit sends only the changed fields; tags are chips with suggestions from `GET /admin/tags` and moss's rule
+  (`titleAdmin.ts`, `tagProblem`); a new path asks to move the files first. Delete stays off until the name is typed.
+  Mark failed, file delete and the path move ask first (`ConfirmDialog`). In Manage files a Usenet stream file has a
+  health line: a `Pill` with its state in words (`HEALTH_LABEL`), the last check time and Check now. Check now stays
+  busy until moss answers (it can take minutes).
+- **Request card and Request dialog** (`search/RequestCard.tsx`, `search/RequestDialog.tsx`, in `TitleDialog`): on the
+  Search page a film or series that no library holds opens a quick info card (poster, facts, genres, overview, and
+  its state: in your library with Open, requested with the status, or not requested with Quick request and
+  Request…). Quick request sends only `metadata_id`. Request… replaces the card with the Request dialog: Server
+  (disabled, kow knows one server), Library and, for a series, the seasons with their episode counts; with
+  `request_advanced` also profile, client, the series options or minimum availability, tags (`TagField` with the
+  tags from `GET /requests/options`), folder name and Search now. The body has only what differs from the defaults.
+  The Discover page has the same two actions (`RequestActions`).
+- **Download status on the title page** (`title/acquisition.ts`, `title/AcquisitionStatus.tsx`): kow reads
+  `GET /titles/{id}/acquisition` (every 5 s while anything is on the way, else on focus and after any action) and maps
+  each episode to one state: requested, searching, queued, downloading, paused, stalled, failed or importing
+  (`episodeActivity`; a grab wins over a request; an item with no episodes covers its season). Wide screen: a row that
+  is not selected shows a status lane in the length column (mark, label, time left, bar, size and speed). The selected
+  row shows the progress button in the place of Play (an administrator pauses or resumes it when the client can;
+  anyone else sees a `progressbar`), the actions (administrator: Try another release, Cancel download with a
+  confirmation, or Choose a release and Stop searching, or Decline; a requester: Cancel request for their own request),
+  Open in Downloads for administrators, and the card with the release, the source, the size and who asked. While
+  searching or requested, the button is Search now or Approve for an administrator and a disabled pill for others.
+  An owned episode with a grab is an upgrade: the lane and card, with "Upgrading 42%". When a grab goes away, kow reads
+  the episodes again, and the new row says "Added just now" for this session. Season chips show "held of aired" with a
+  small bar, and a check when the season is complete. More actions has a Download overview toggle (series, signed in;
+  kept per user in `localStorage` as `kownip.title.overview.<userId>`) that shows a strip of one segment per episode
+  above the episodes, with an × to hide it. Phone: the row has a status line and a bar, and a ring on the still while it
+  downloads or imports; the episode sheet has the progress button across the width, then the labelled actions (Other
+  release, Cancel, Downloads, More) and a compact card.
 - **Library tab**: the libraries as a grouped list (the servers first when there are several). A library page has a
   three-column poster grid and one Sort and filter chip that opens a bottom sheet.
-- **Bottom sheets**: `Drawer variant="bottom"` (`size="tall"` opens under the top safe area). A grab bar, then a header
+- **Bottom sheets**: `Drawer variant="bottom"`, which always opens to just under the top safe area (every bottom sheet is as tall as the title sheet). A grab bar, then a header
   with the X (or `back`) on the left, the title in the middle and `actions` on the right (`head="float"`: no grab bar
   and no header row, only a round X over the content). Drag down by the grab bar, the header or the body at its top:
   past 30% of the height or a fast flick closes it, otherwise it springs back. Only a tap that starts and ends on the

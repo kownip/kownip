@@ -3,6 +3,12 @@
 .la-play { display: flex; align-items: center; gap: 8px; width: 100%; margin-top: var(--space-md); }
 .la-play > .btn.primary { flex: 1; justify-content: center; height: var(--phone-action); padding: 0 16px; }
 .la-play > .btn.primary svg { width: 18px; height: 18px; fill: currentColor; stroke: none; }
+.la-play > .btn.primary { min-width: 0; white-space: nowrap; }
+.la-play > .btn.primary .td-play-label { overflow: hidden; text-overflow: ellipsis; }
+/* Resume's progress, in the button's own ink: a dim track, the watched part full, the time left in regular weight. */
+.la-left { display: inline-flex; flex: none; align-items: center; gap: 8px; margin-left: 6px; font-weight: 400; color: color-mix(in srgb, currentColor 70%, transparent); }
+.la-bar { display: block; width: 40px; height: 4px; border-radius: 2px; background: color-mix(in srgb, currentColor 18%, transparent); overflow: hidden; }
+.la-bar > i { display: block; height: 100%; border-radius: inherit; background: currentColor; }
 .la-side { display: grid; place-items: center; flex: none; width: var(--phone-action); height: var(--phone-action); padding: 0; border: 0; border-radius: var(--radius-control); color: var(--text); cursor: pointer; transition: scale var(--dur-fast) var(--ease-out); }
 .la-side:active { scale: 0.94; }
 .la-side svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
@@ -18,3 +24,8 @@
 .la-act[aria-pressed="true"] .la-disc, .la-act[aria-expanded="true"] .la-disc { color: var(--accent); }
 .la-disc svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 @media (prefers-reduced-motion: reduce) { .la-disc, .la-side { transition: none; } }
+/* A busy action (an Automatic Search that is running): dimmed, its icon pulses, and it cannot be pressed again. */
+.la-act[aria-busy="true"] { cursor: progress; color: var(--text); }
+.la-act[aria-busy="true"] .la-disc { opacity: 0.7; animation: la-busy 1.2s ease-in-out infinite; }
+@keyframes la-busy { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .la-act[aria-busy="true"] .la-disc { animation: none; } }

@@ -70,7 +70,7 @@ export function TitlePage() {
   const startCollapsed = arrival?.collapseHero === true
   const res = useQuery({ queryKey: ['title', id], queryFn: () => loadTitle(id), initialData: demoTitle(id), retry: false })
   if (res.data) return <TitleDetail key={id} title={res.data} startCollapsed={startCollapsed && res.data.kind === 'series'} />
-  if (!res.isError) return <TitleLoading collapsed={startCollapsed} />
+  if (!res.isError) return <TitleLoading id={id} collapsed={startCollapsed} />
   return (
     <Frame title="Title">
       <p className="tp-error" role="alert">This title could not be found.</p>

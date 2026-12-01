@@ -9,7 +9,12 @@ export type IndexerInput = S['IndexerInput']
 export type IndexerTestResult = S['IndexerTestResult']
 export type IndexerStatus = S['IndexerStatus']
 export type DownloadClient = S['DownloadClient']
-export type DownloadClientInput = S['DownloadClientInput']
+/** The generator makes a field with a default required. moss refuses `verify`, `on_unhealthy` and `repair` on every kind
+    except `usenet`, so they are optional here. `on_import_failure` and `redownload_failed` have a default on every
+    kind, so they are optional too. */
+type UsenetOnly = 'verify' | 'on_unhealthy' | 'repair'
+type Defaulted = UsenetOnly | 'on_import_failure' | 'redownload_failed'
+export type DownloadClientInput = Omit<S['DownloadClientInput'], Defaulted> & Partial<Pick<S['DownloadClientInput'], Defaulted>>
 export type DownloadClientTestResult = S['DownloadClientTestResult']
 export type DownloadItem = S['DownloadItem']
 export type RemotePathMapping = S['RemotePathMapping']
@@ -23,6 +28,10 @@ export type BlocklistEntry = S['BlocklistEntry']
 export type TitleRequest = S['TitleRequest']
 export type QueueEntry = S['QueueEntry']
 export type ClientKind = DownloadClient['kind']
+export type ClientDependents = S['ClientDependents']
+/** What happens to library files that lose their source when a client is deleted or its provider changes: `keep`
+    leaves them (they cannot play until a client has the source again); `redownload` removes them and searches again. */
+export type DependentsChoice = components['parameters']['ClientDependents']
 export type IndexerKind = Indexer['kind']
 
 const INDEXERS = '/api/v1/admin/indexers'
@@ -42,11 +51,15 @@ export const testIndexer = (indexer: IndexerInput) =>
   request<IndexerTestResult>('/api/v1/admin/indexer-tests', { method: 'POST', body: indexer })
 
 export const listClients = () => request<{ items: DownloadClient[] }>(CLIENTS)
-export const saveClient = (client: DownloadClientInput, existing?: string) =>
+const dependentsQuery = (choice?: DependentsChoice) => (choice ? `?dependents=${choice}` : '')
+export const saveClient = (client: DownloadClientInput, existing?: string, dependents?: DependentsChoice) =>
   existing
-    ? request<DownloadClient>(`${CLIENTS}/${id(existing)}`, { method: 'PUT', body: client })
+    ? request<DownloadClient>(`${CLIENTS}/${id(existing)}${dependentsQuery(dependents)}`, { method: 'PUT', body: client })
     : request<DownloadClient>(CLIENTS, { method: 'POST', body: client })
-export const deleteClient = (client: string) => request<undefined>(`${CLIENTS}/${id(client)}`, { method: 'DELETE' })
+export const deleteClient = ({ client, dependents }: { client: string; dependents?: DependentsChoice }) =>
+  request<undefined>(`${CLIENTS}/${id(client)}${dependentsQuery(dependents)}`, { method: 'DELETE' })
+/** The library files, films, episodes and open downloads that lose their source if the client goes or its provider changes. */
+export const getClientDependents = (client: string) => request<ClientDependents>(`${CLIENTS}/${id(client)}/dependents`)
 export const testClient = (client: DownloadClientInput) =>
   request<DownloadClientTestResult>('/api/v1/admin/download-client-tests', { method: 'POST', body: client })
 export const listClientItems = (client: string) => request<{ items: DownloadItem[] }>(`${CLIENTS}/${id(client)}/items`)
@@ -60,7 +73,11 @@ export const deleteMapping = (mapping: string) => request<undefined>(`${MAPPINGS
 
 export const searchReleases = (input: ReleaseSearchInput) =>
   request<ReleaseSearchResult>('/api/v1/admin/release-searches', { method: 'POST', body: input })
-export const listGrabs = () => request<{ items: Grab[] }>('/api/v1/admin/grabs')
+/** Every grab one request made, in any state, newest first. A request makes a few grabs, so one page holds them. */
+export const listRequestGrabs = (requestId: string) =>
+  request<{ items: Grab[]; next_cursor: string | null }>(`/api/v1/admin/grabs?request=${encodeURIComponent(requestId)}&limit=500`)
+/** One grab, in any state. */
+export const getGrab = (grab: string) => request<Grab>(`/api/v1/admin/grabs/${id(grab)}`)
 export const createGrab = (grab: GrabInput) => request<Grab>('/api/v1/admin/grabs', { method: 'POST', body: grab })
 export const listBlocklist = () => request<{ items: BlocklistEntry[] }>('/api/v1/admin/blocklist')
 export const deleteBlocked = (entry: string) =>
@@ -76,6 +93,8 @@ export const listHistory = (cursor?: string) =>
   )
 export const removeGrab = (grab: string, blocklist: boolean) =>
   request<undefined>(`/api/v1/admin/grabs/${id(grab)}?blocklist=${blocklist}`, { method: 'DELETE' })
+/** Try again to import a download that finished but could not be imported. */
+export const retryGrabImport = (grab: string) => request<undefined>(`/api/v1/admin/grabs/${id(grab)}/import`, { method: 'POST' })
 
 /** Every library's default quality profile (libraries with none are left out). */
 export const listLibraryProfiles = () =>
@@ -111,7 +130,12 @@ export const useMappings = () => useQuery({ queryKey: keys.mappings, queryFn: li
 export const useClientItems = (client: string | undefined) =>
   useQuery({ queryKey: ['client-items', client], queryFn: () => listClientItems(client!), enabled: !!client, refetchInterval: 10_000 })
 /** The newest grabs; moss polls the clients every minute, so this follows at the same pace. */
-export const useGrabs = () => useQuery({ queryKey: keys.grabs, queryFn: listGrabs, refetchInterval: 30_000 })
+/** One request's grabs; moss polls the clients every minute, so this follows at the same pace. */
+export const useRequestGrabs = (requestId: string | undefined) =>
+  useQuery({ queryKey: [...keys.grabs, 'request', requestId], queryFn: () => listRequestGrabs(requestId!), enabled: !!requestId, refetchInterval: 30_000 })
+/** One grab, read again at the same pace. */
+export const useGrabById = (grab: string | undefined) =>
+  useQuery({ queryKey: [...keys.grabs, 'one', grab], queryFn: () => getGrab(grab!), enabled: !!grab, refetchInterval: 30_000 })
 export const useBlocklist = () => useQuery({ queryKey: keys.blocklist, queryFn: listBlocklist })
 /** The queue, read live from the clients; polled while shown. */
 export const useQueue = () => useQuery({ queryKey: keys.queue, queryFn: listQueue, refetchInterval: 10_000 })
@@ -140,8 +164,10 @@ export const useDeleteIndexer = () => useSaving(deleteIndexer, [keys.indexers])
 export const useTestIndexer = () => useSaving(testIndexer, [keys.indexers])
 export const useResumeIndexer = () => useSaving(resumeIndexer, [keys.indexers])
 export const useSaveClient = () =>
-  useSaving(({ client, existing }: { client: DownloadClientInput; existing?: string }) => saveClient(client, existing), [keys.clients])
+  useSaving(({ client, existing, dependents }: { client: DownloadClientInput; existing?: string; dependents?: DependentsChoice }) => saveClient(client, existing, dependents), [keys.clients])
 export const useDeleteClient = () => useSaving(deleteClient, [keys.clients])
+/** `getClientDependents` on demand: the client modal asks just before a delete or a save that can take a source away. */
+export const useCheckClientDependents = () => useMutation({ mutationFn: getClientDependents })
 export const useTestClient = () => useMutation({ mutationFn: testClient })
 export const useSaveMapping = () =>
   useSaving(({ mapping, existing }: { mapping: RemotePathMappingInput; existing?: string }) => saveMapping(mapping, existing), [keys.mappings])
@@ -152,7 +178,8 @@ export const useDeleteBlocked = () => useSaving(deleteBlocked, [keys.blocklist])
 export const useActOnRequest = () =>
   useSaving(({ requestId, action }: { requestId: string; action: RequestAction }) => actOnRequest(requestId, action), [keys.requests, keys.grabs])
 export const useRemoveGrab = () =>
-  useSaving(({ grab, blocklist }: { grab: string; blocklist: boolean }) => removeGrab(grab, blocklist), [keys.queue, keys.history, keys.blocklist, keys.requests])
+  useSaving(({ grab, blocklist }: { grab: string; blocklist: boolean }) => removeGrab(grab, blocklist), [keys.queue, keys.history, keys.grabs, keys.blocklist, keys.requests])
+export const useRetryGrabImport = () => useSaving(retryGrabImport, [keys.queue, keys.history, keys.grabs])
 export const useSetLibraryProfile = () =>
   useSaving(({ library, profile }: { library: string; profile: string | null }) => setLibraryProfile(library, profile), [keys.libraryProfiles])
 export const useCancelRequest = () => useSaving(cancelRequest, [keys.requests])

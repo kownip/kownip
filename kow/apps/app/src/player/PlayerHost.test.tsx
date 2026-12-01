@@ -6,6 +6,8 @@ import { findNext } from './upNext'
 import { PlayerProvider } from './PlayerHost'
 import { attachPlayback } from './engine'
 import { requestPlayback } from '../title/playback'
+import { loadFiles } from '../title/api'
+import { ApiError } from '@kow/shared'
 import { TransportContext, createLocalTransport, type TransportFactory } from './transport'
 import { LoungeContext, type Lounge } from '../lounge/useLounge'
 import { makeLounge, makeMember, makeRoom } from '../lounge/testing'
@@ -16,13 +18,13 @@ vi.mock('../lounge/session', async (importOriginal) => {
   return { ...real, useLoungeSession: () => ({ ...real.useLoungeSession(), farewell: farewellState.text }) }
 })
 vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof import('./engine')>()), attachPlayback: vi.fn(() => () => {}) }))
-vi.mock('../title/api', () => ({ loadFiles: vi.fn(async () => []) }))
+vi.mock('../title/api', () => ({ loadFiles: vi.fn(async () => ({ files: [] })) }))
 vi.mock('./upNext', () => ({ findNext: vi.fn(async () => null) }))
 vi.mock('../title/playback', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../title/playback')>()),
   requestPlayback: vi.fn(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } })),
-  loadSubtitle: vi.fn(async () => null as never), // react-query rejects `undefined`
-  loadItemAudio: vi.fn(async () => null as never),
+  loadSubtitle: vi.fn(async () => null),
+  loadItemAudio: vi.fn(async () => null),
   saveProgress: vi.fn(async () => ({})),
 }))
 
@@ -326,19 +328,68 @@ describe('PlayerHost', () => {
     expect(pauseMock).toHaveBeenCalledTimes(1)
   })
 
-  it("Safari's own full-screen player (iPhone): the stream's text track shows while in it, goes back on leaving, and the stream is not reloaded", async () => {
+  /** A file with an English and a Spanish text subtitle, moss answering each pick with that track, and a video whose
+      stream lists both as text tracks. Returns the two tracks. */
+  async function withTwoSubtitles() {
+    vi.mocked(loadFiles).mockImplementation(async () => ({ kind: 'episode', files: [{
+      id: 'f1', container: 'mkv', duration_ms: 600_000, size: 1, playable: true,
+      tracks: [
+        { type: 'video', number: 0, codec: 'h264', default: true, forced: false },
+        { type: 'audio', number: 1, codec: 'aac', language: 'eng', default: true, forced: false },
+        { type: 'subtitle', number: 2, codec: 'subrip', language: 'eng', default: true, forced: false },
+        { type: 'subtitle', number: 3, codec: 'subrip', language: 'spa', default: false, forced: false },
+      ],
+    }] }))
+    vi.mocked(requestPlayback).mockImplementation(async (_id, choice) => {
+      const pick = choice?.subtitle
+      if (pick && 'off' in pick) return { url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
+      const n = pick && 'track' in pick ? pick.track : 2
+      return { url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1, subtitle: n }, subtitle: { format: 'vtt', segments: { playlist_url: `/s${n}.m3u8`, segment_url: `/s${n}-{index}.vtt`, first_index: 0, lookback_ms: 30000 } } } as Awaited<ReturnType<typeof requestPlayback>>
+    })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {})) // the page's WebVTT layer never gets its segments
     await opened()
-    const el = video()
-    const track = { kind: 'subtitles', mode: 'disabled' as TextTrackMode }
-    const list = Object.assign(new EventTarget(), { length: 1, 0: track, [Symbol.iterator]: function* () { yield track } })
-    Object.defineProperty(el, 'textTracks', { configurable: true, get: () => list })
+    const eng = { kind: 'subtitles', language: 'eng', mode: 'disabled' as TextTrackMode }
+    const spa = { kind: 'subtitles', language: 'spa', mode: 'disabled' as TextTrackMode }
+    const tracks = [eng, spa]
+    const list = Object.assign(new EventTarget(), { length: 2, 0: eng, 1: spa, [Symbol.iterator]: () => tracks[Symbol.iterator]() })
+    Object.defineProperty(video(), 'textTracks', { configurable: true, get: () => list })
+    return { eng, spa }
+  }
+  afterEach(() => { vi.mocked(loadFiles).mockImplementation(async () => ({ files: [] })); vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } }) as Awaited<ReturnType<typeof requestPlayback>>) })
+
+  it("Safari's own full-screen player (iPhone): only the picked track shows while in it, all go back on leaving, and the stream is not reloaded", async () => {
+    const { eng, spa } = await withTwoSubtitles()
     const loads = vi.mocked(requestPlayback).mock.calls.length
-    await fire(el, 'webkitbeginfullscreen')
-    // No subtitle is on in this player, so the track stays off; the hook still runs without a reload.
-    expect(track.mode).toBe('disabled')
-    await fire(el, 'webkitendfullscreen')
-    expect(track.mode).toBe('disabled')
+    const streams = vi.mocked(attachPlayback).mock.calls.length
+    await fire(video(), 'webkitbeginfullscreen')
+    expect([eng.mode, spa.mode]).toEqual(['showing', 'disabled'])
+    await fire(video(), 'webkitendfullscreen')
+    expect([eng.mode, spa.mode]).toEqual(['disabled', 'disabled'])
     expect(vi.mocked(requestPlayback).mock.calls.length).toBe(loads)
+    expect(vi.mocked(attachPlayback).mock.calls.length).toBe(streams)
+  })
+
+  it('on an AirPlay screen a new subtitle pick shows the other stream track and does not reload the stream; Off shows none', async () => {
+    let wireless = false
+    patch('webkitShowPlaybackTargetPicker', { value: vi.fn(), writable: true })
+    patch('webkitCurrentPlaybackTargetIsWireless', { get: () => wireless })
+    const { eng, spa } = await withTwoSubtitles()
+    const streams = vi.mocked(attachPlayback).mock.calls.length
+    wireless = true
+    await fire(video(), 'webkitcurrentplaybacktargetiswirelesschanged')
+    expect([eng.mode, spa.mode]).toEqual(['showing', 'disabled'])
+    const loads = vi.mocked(requestPlayback).mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Spanish/ }))
+    await advance(0)
+    expect(vi.mocked(requestPlayback).mock.calls.length).toBe(loads + 1)
+    expect(vi.mocked(requestPlayback).mock.calls.at(-1)?.[1]?.subtitle).toEqual({ track: 3 })
+    expect([eng.mode, spa.mode]).toEqual(['disabled', 'showing'])
+    fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Off' }))
+    await advance(0)
+    expect([eng.mode, spa.mode]).toEqual(['disabled', 'disabled'])
+    expect(vi.mocked(attachPlayback).mock.calls.length).toBe(streams)
   })
 
   it('at phone width the cast button is in the top row, not in the bottom row; with no screen found there is none', async () => {
@@ -387,6 +438,93 @@ describe('PlayerHost', () => {
       expect(playMock).toHaveBeenCalledTimes(2)
       expect(video().paused).toBe(true)
     })
+  })
+})
+
+describe('a file that moss is still preparing', () => {
+  const preparing = () => new ApiError(503, 'preparing', 'Preparing', undefined, 5)
+  const ok = { url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
+  const run = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+  afterEach(() => { vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ok) })
+
+  it('shows that it prepares, sends the same request after Retry-After, then plays', async () => {
+    vi.mocked(requestPlayback).mockRejectedValueOnce(preparing()).mockResolvedValueOnce(ok)
+    await open()
+    expect(screen.getByText('Preparing this file for its first play…')).toBeInTheDocument()
+    expect(requestPlayback).toHaveBeenCalledTimes(1)
+    await run(5000)
+    expect(requestPlayback).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(requestPlayback).mock.calls[1]).toEqual(vi.mocked(requestPlayback).mock.calls[0])
+    expect(attachPlayback).toHaveBeenCalledWith(video(), '/stream/a.m3u8', true, expect.any(Function))
+    expect(screen.queryByText('Preparing this file for its first play…')).toBeNull()
+  })
+
+  it('sends no more requests after the player closes', async () => {
+    vi.mocked(requestPlayback).mockRejectedValue(preparing())
+    await open()
+    expect(requestPlayback).toHaveBeenCalledTimes(1)
+    cleanup()
+    await run(60_000)
+    expect(requestPlayback).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails after 5 minutes of preparing', async () => {
+    vi.mocked(requestPlayback).mockRejectedValue(preparing())
+    await open()
+    for (let i = 0; i < 60; i++) await run(5000)
+    expect(screen.getByText('This file is taking too long to prepare. Try again later.')).toBeInTheDocument()
+    const calls = vi.mocked(requestPlayback).mock.calls.length
+    await run(60_000)
+    expect(requestPlayback).toHaveBeenCalledTimes(calls)
+  })
+})
+
+describe('a file whose source is not available', () => {
+  const unavailable = (reason: string, message = 'The source is gone') => new ApiError(503, 'source_unavailable', message, { reason })
+  const ok = { url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
+  afterEach(() => {
+    vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ok)
+    vi.mocked(loadFiles).mockReset().mockImplementation(async () => ({ files: [] }))
+  })
+
+  it.each([
+    ['provider_removed', 'episode', "This episode streams from a Usenet provider that's no longer set up. An admin can add it back under Download clients, or download it again."],
+    ['provider_removed', 'movie', "This film streams from a Usenet provider that's no longer set up. An admin can add it back under Download clients, or download it again."],
+    ['torrent_removed', 'movie', "This film streamed from a torrent that's no longer in kownip's torrent client. Download it again to play it."],
+    ['engine_stopped', 'episode', "The download engine that streams this episode isn't running. Try again after kownip restarts."],
+    ['provider_unreachable', 'episode', "The provider for this episode can't be reached right now. Try again in a few minutes."],
+  ] as const)('says why for %s (%s)', async (reason, kind, text) => {
+    vi.mocked(loadFiles).mockResolvedValue({ kind, files: [] })
+    vi.mocked(requestPlayback).mockRejectedValue(unavailable(reason))
+    await open()
+    expect(screen.getByText(text)).toBeInTheDocument()
+    expect(screen.queryByText(/Failed to probe/)).toBeNull()
+  })
+
+  it('says "file" when the kind is not known', async () => {
+    vi.mocked(loadFiles).mockRejectedValue(new ApiError(500, 'internal', 'boom'))
+    vi.mocked(requestPlayback).mockRejectedValue(unavailable('engine_stopped'))
+    await open()
+    expect(screen.getByText("The download engine that streams this file isn't running. Try again after kownip restarts.")).toBeInTheDocument()
+  })
+
+  it("shows moss's message for a reason it does not know", async () => {
+    vi.mocked(requestPlayback).mockRejectedValue(unavailable('disk_on_fire', 'The source disk is on fire.'))
+    await open()
+    expect(screen.getByText('The source disk is on fire.')).toBeInTheDocument()
+  })
+
+  it('does not retry by itself; Retry asks again', async () => {
+    vi.mocked(requestPlayback).mockRejectedValue(unavailable('provider_unreachable'))
+    await open()
+    expect(requestPlayback).toHaveBeenCalledTimes(1)
+    await act(() => vi.advanceTimersByTimeAsync(10 * 60_000))
+    expect(requestPlayback).toHaveBeenCalledTimes(1)
+    vi.mocked(requestPlayback).mockResolvedValue(ok)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await advance(0)
+    expect(requestPlayback).toHaveBeenCalledTimes(2)
+    expect(attachPlayback).toHaveBeenCalledWith(video(), '/stream/a.m3u8', true, expect.any(Function))
   })
 })
 

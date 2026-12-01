@@ -13,12 +13,12 @@ import { SessionContext, type LoungeSession } from '../lounge/session'
 import { requestPlayback, saveProgress } from '../title/playback'
 
 vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof import('./engine')>()), attachPlayback: vi.fn(() => () => {}) }))
-vi.mock('../title/api', () => ({ loadFiles: vi.fn(async () => []) }))
+vi.mock('../title/api', () => ({ loadFiles: vi.fn(async () => ({ files: [] })) }))
 vi.mock('../title/playback', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../title/playback')>()),
   requestPlayback: vi.fn(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } })),
-  loadSubtitle: vi.fn(async () => null as never),
-  loadItemAudio: vi.fn(async () => null as never),
+  loadSubtitle: vi.fn(async () => null),
+  loadItemAudio: vi.fn(async () => null),
   saveProgress: vi.fn(async () => ({})),
 }))
 const sockets: { connect: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }[] = []

@@ -4,8 +4,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { AuthProvider, PhoneBarActions } from '@kow/shared'
 import { LoungeWidget } from '../lounge/LoungeWidget'
+import { PhoneAccount } from './PhoneAccount'
 import { PhoneChrome, currentTab } from './PhoneChrome'
-import { MorePage, moreGroups } from './MorePage'
+import { MorePage, MorePreferencesPage, MoreSystemPage, moreGroups, preferenceGroups, systemGroups } from './MorePage'
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
 let admin = false
@@ -31,12 +32,12 @@ function Where() {
 }
 const where = () => screen.getByTestId('where').textContent
 
-function mount(at: string, page = <PhoneChrome hidden={false} />) {
+function mount(at: string, page = <PhoneChrome hidden={false} />, actions = <LoungeWidget />) {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthProvider>
         <MemoryRouter initialEntries={[at]}>
-          <PhoneBarActions.Provider value={<LoungeWidget />}><Routes><Route path="*" element={page} /></Routes></PhoneBarActions.Provider>
+          <PhoneBarActions.Provider value={actions}><Routes><Route path="*" element={page} /></Routes></PhoneBarActions.Provider>
           <Where />
         </MemoryRouter>
       </AuthProvider>
@@ -45,8 +46,8 @@ function mount(at: string, page = <PhoneChrome hidden={false} />) {
 }
 
 test.each([
-  ['/', 'home'], ['/library', 'library'], ['/library/l1', 'library'], ['/more', 'more'], ['/preferences', 'more'],
-  ['/preferences/player', 'more'], ['/title/t1', null], ['/search', null], ['/libraryx', null],
+  ['/', 'home'], ['/library', 'library'], ['/library/l1', 'library'], ['/more', null], ['/more/preferences', null], ['/preferences', null],
+  ['/preferences/player', null], ['/admin/users', null], ['/admin', null], ['/adminx', null], ['/title/t1', null], ['/search', null], ['/libraryx', null],
 ])('the tab for %s is %s', (path, tab) => {
   expect(currentTab(path)).toBe(tab)
 })
@@ -54,14 +55,15 @@ test.each([
 test('the strip has Home, Library and More, and marks the current one', () => {
   mount('/library/l1')
   const tabs = within(screen.getByRole('navigation', { name: 'Main' })).getAllByRole('link')
-  expect(tabs.map((t) => t.textContent)).toEqual(['Home', 'Library', 'More'])
+  expect(tabs.map((t) => t.textContent)).toEqual(['Home', 'Library'])
   expect(screen.getByRole('link', { name: 'Library' })).toHaveAttribute('aria-current', 'page')
   expect(screen.getByRole('link', { name: 'Home' })).not.toHaveAttribute('aria-current')
 })
 
-test('on a preferences page More is marked', () => {
+test('there is no More tab, and a preferences page marks no tab', () => {
   mount('/preferences/general')
-  expect(screen.getByRole('link', { name: 'More' })).toHaveAttribute('aria-current', 'page')
+  expect(screen.queryByRole('link', { name: 'More' })).toBeNull()
+  for (const name of ['Home', 'Library']) expect(screen.getByRole('link', { name })).not.toHaveAttribute('aria-current')
 })
 
 test('the top bar has the mark, a search field and the Lounge button, and no avatar', () => {
@@ -93,20 +95,41 @@ test('nothing is drawn above phone width', () => {
 
 /* ---- More ---- */
 
-const labels = (isAdmin: boolean) => moreGroups({ admin: isAdmin, go: vi.fn(), openSystem: vi.fn(), openLounge: vi.fn(), signOut: vi.fn() })
+const labels = (isAdmin: boolean) => moreGroups({ admin: isAdmin, openPreferences: vi.fn(), openSystem: vi.fn(), signOut: vi.fn() })
   .map((g) => [g.label, g.items.map((i) => i.label)])
 
-test('More for a plain user: the preference pages, Lounge Rooms and Sign out; no System and no keyboard items', () => {
+test('More for a plain user: Settings with Preferences alone, then Sign out', () => {
   expect(labels(false)).toEqual([
-    ['Preferences', ['General', 'Appearance', 'Player', 'Shortcuts and Pins', 'Sign-in & security']],
-    ['Watch together', ['Lounge Rooms']],
+    ['Settings', ['Preferences']],
     ['Account', ['Sign out']],
   ])
 })
 
-test('More for an admin adds System, before Lounge Rooms', () => {
-  expect(labels(true).map(([group]) => group)).toEqual(['Preferences', 'Server', 'Watch together', 'Account'])
-  expect(labels(true)[1]).toEqual(['Server', ['System']])
+test('More for an admin adds System under Preferences', () => {
+  expect(labels(true)).toEqual([
+    ['Settings', ['Preferences', 'System']],
+    ['Account', ['Sign out']],
+  ])
+})
+
+test('the Preferences screen lists every preference page', () => {
+  expect(preferenceGroups(vi.fn()).flatMap((g) => g.items.map((i) => i.label))).toEqual(['General', 'Appearance', 'Player', 'Shortcuts and Pins', 'Sign-in & security'])
+})
+
+test('More shows the Lounge Rooms card under the person, and Preferences opens its own screen with Back', async () => {
+  mount('/more', <MorePage />)
+  const card = await screen.findByRole('region', { name: 'Lounge Rooms' })
+  expect(await within(card).findByText('No rooms open. Start one, or join with a code.')).toBeInTheDocument()
+  expect(within(card).getByRole('button')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Preferences' }))
+  await waitFor(() => expect(where()).toBe('/more/preferences'))
+})
+
+test('the Preferences screen goes back to More', async () => {
+  mount('/more/preferences', <MorePreferencesPage />)
+  expect(await screen.findByRole('heading', { name: 'Preferences' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+  await waitFor(() => expect(where()).toBe('/more'))
 })
 
 test('the More screen shows the person and signs out from its last row', async () => {
@@ -118,6 +141,28 @@ test('the More screen shows the person and signs out from its last row', async (
   expect(signOut).toHaveAttribute('data-tone', 'danger')
   fireEvent.click(signOut)
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url, init]) => String(url).includes('/auth/logout') && init?.method === 'POST')).toBe(true))
+})
+
+test('the System screen lists every system page in the side rail groups, each opening it in the portal', () => {
+  const go = vi.fn()
+  const groups = systemGroups(go)
+  expect(groups.map((g) => g.label)).toEqual(['Media', 'Server', 'Diagnostics'])
+  expect(groups.flatMap((g) => g.items.map((i) => i.label))).toEqual(['Dashboard', 'Library', 'Requests', 'Releases', 'Download', 'Users', 'Apps', 'Playback', 'Settings', 'Jobs', 'Issues', 'Logs', 'Developer'])
+  groups[2]?.items[0]?.onSelect()
+  expect(go).toHaveBeenCalledWith('/admin/jobs')
+})
+
+test('for an admin, System on More opens its own screen, which goes back to More', async () => {
+  admin = true
+  mount('/more', <MorePage />)
+  fireEvent.click(await screen.findByRole('button', { name: 'System' }))
+  await waitFor(() => expect(where()).toBe('/more/system'))
+  cleanup()
+  mount('/more/system', <MoreSystemPage />)
+  expect(await screen.findByRole('heading', { name: 'System' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Jobs' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+  await waitFor(() => expect(where()).toBe('/more'))
 })
 
 test('#/more on a wide screen goes to Home', () => {
@@ -201,4 +246,21 @@ test('leaving the field with text keeps the text and the open field', () => {
   expect(where()).toBe('/search')
   expect(field).toHaveValue('dune')
   expect(screen.getByRole('banner')).toHaveAttribute('data-searching')
+})
+
+test('the avatar in the top bar opens More, where the mark is Back and the avatar stays', async () => {
+  mount('/', <PhoneChrome hidden={false} />, <PhoneAccount />)
+  const bar = screen.getByRole('banner')
+  expect(within(bar).queryByRole('button', { name: 'Account menu' })).toBeNull()
+  fireEvent.click(within(bar).getByRole('button', { name: 'Account' }))
+  await waitFor(() => expect(where()).toBe('/more'))
+  cleanup()
+  mount('/more', <MorePage />, <PhoneAccount />)
+  const moreBar = await screen.findByRole('banner')
+  expect(within(moreBar).getByRole('button', { name: 'Back' })).toBeInTheDocument()
+  expect(within(moreBar).queryByRole('link', { name: 'kownip home' })).toBeNull()
+  expect(within(moreBar).getByRole('button', { name: 'Account' })).toHaveAttribute('aria-current', 'page')
+  // Without view transitions the avatar closes More by plain navigation (no in-app history, so to Home).
+  fireEvent.click(within(moreBar).getByRole('button', { name: 'Account' }))
+  await waitFor(() => expect(where()).not.toBe('/more'))
 })

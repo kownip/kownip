@@ -12,9 +12,24 @@ export interface ToastOptions {
   action?: ToastAction
   /** Stays until the next toast replaces it, for work that is still running (a search job). */
   sticky?: boolean
+  /** The toast stays when its provider unmounts (a page or sheet closes): the newest provider still open, or the next
+      one to open, shows it. Use it for a result that comes after its page closed. */
+  lasting?: boolean
 }
 
 type ShowToast = (message: ReactNode, options?: ToastOptions) => void
+
+/** The open providers' `show`, oldest first. A lasting toast goes to the newest one. */
+const live: ShowToast[] = []
+/** A lasting toast that came when no provider was open. The next provider to open shows it, if it is not too old. */
+let waiting: { message: ReactNode; options?: ToastOptions; at: number } | undefined
+const WAIT_MS = 10_000
+
+function passOn(message: ReactNode, options?: ToastOptions) {
+  const newest = live[live.length - 1]
+  if (newest) newest(message, options)
+  else waiting = { message, options, at: Date.now() }
+}
 
 interface ToastApi {
   show: ShowToast
@@ -31,14 +46,20 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const wait = useRef(HIDE_AFTER_MS)
   const held = useRef(false)
   const sticky = useRef(false)
+  const alive = useRef(false)
+  /** The lasting toast on show now, to pass on if this provider unmounts. */
+  const lasting = useRef<{ message: ReactNode; options?: ToastOptions } | undefined>(undefined)
 
   const arm = useCallback(() => {
     clearTimeout(timer.current)
     if (held.current || sticky.current) return
-    timer.current = setTimeout(() => setToast({ message: null }), wait.current)
+    timer.current = setTimeout(() => { lasting.current = undefined; setToast({ message: null }) }, wait.current)
   }, [])
 
   const show = useCallback<ShowToast>((message, options) => {
+    // A closed provider cannot show it: a lasting toast goes to another one, any other toast is dropped.
+    if (!alive.current) { if (options?.lasting) passOn(message, options); return }
+    lasting.current = options?.lasting ? { message, options } : undefined
     wait.current = options?.action ? HIDE_WITH_ACTION_MS : HIDE_AFTER_MS
     held.current = false
     sticky.current = !!options?.sticky
@@ -52,12 +73,27 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     else arm()
   }, [arm])
 
-  useEffect(() => () => clearTimeout(timer.current), [])
+  useEffect(() => {
+    alive.current = true
+    live.push(show)
+    const late = waiting
+    waiting = undefined
+    if (late && Date.now() - late.at < WAIT_MS) show(late.message, late.options)
+    return () => {
+      alive.current = false
+      live.splice(live.lastIndexOf(show), 1)
+      clearTimeout(timer.current)
+      const keep = lasting.current
+      lasting.current = undefined
+      if (keep) passOn(keep.message, keep.options)
+    }
+  }, [show])
 
   const value = useMemo<ToastApi>(() => ({ show, details: setError }), [show])
   const action = toast.action && {
     ...toast.action,
     onClick: () => {
+      lasting.current = undefined
       setToast({ message: null })
       toast.action?.onClick()
     },

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router'
 import { AuthProvider } from '@kow/shared'
 import { AppRoutes } from '../App'
+import { deleteTitleNow } from '../title/dropTitle'
 import { PlayerProvider } from '../player/PlayerHost'
 
 beforeEach(() => localStorage.setItem('kow.tip.slash', '1')) // the first-search tip has its own test
@@ -11,11 +12,18 @@ beforeEach(() => localStorage.setItem('kow.tip.slash', '1')) // the first-search
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  gone.clear()
   for (const key of Object.keys(localStorage)) if (key.startsWith('kow.home.rows.v1:')) localStorage.removeItem(key)
 })
 
 /** Whether `home()` signs in an admin (who also gets admin hits in Search). */
 let asAdmin = false
+/** The answer to a DELETE, and the query client and fetched paths of the last `home()`. */
+let deleteAnswer: Promise<Response> = Promise.resolve(new Response(null, { status: 204 }))
+let lastClient: QueryClient
+const fetched: string[] = []
+/** Titles moss has deleted: its lists leave them out (e1 is an episode of t1). */
+const gone = new Set<string>()
 
 function Where() {
   const { pathname, search } = useLocation()
@@ -26,22 +34,25 @@ function Where() {
 async function home(withPlayer = false, continueGate?: Promise<void>, backdrop = false, initialBackdrop = false, withCanvas = false, laterCardGate?: Promise<void>, withLogo = false, withSeries = false) {
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
   const added = { kind: 'movie', id: 't1', library_id: 'l1', title: 'Ashfall Tapes', year: 2021, genres: ['Drama'], poster_url: '/api/v1/images/t1', playable: true, added_at: '2026-11-01T00:00:00Z' }
-  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
+  fetched.length = 0
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
     const path = String(url)
+    fetched.push(`${init?.method ?? 'GET'} ${path}`)
+    if (init?.method === 'DELETE') return deleteAnswer
     // Continue watching: an episode of Ashfall Tapes (S2 E4) and the movie Saltmarsh.
     if (path.includes('/api/v1/continue-watching')) { await continueGate; return json({ items: [
       { item_id: 'e1', title: 'Ep four', year: 2024, position_ms: 600_000, duration_ms: 2_400_000, updated_at: '2026-11-04T00:00:00Z', next_episode: null },
       { item_id: 't2', title: 'Saltmarsh', year: 2023, position_ms: 1_000_000, duration_ms: 6_800_000, updated_at: '2026-11-03T00:00:00Z', next_episode: null },
-    ] }) }
+    ].filter((entry) => !gone.has(entry.item_id === 'e1' ? 't1' : entry.item_id)) }) }
     if (path.includes('/api/v1/movies/e1')) return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no such movie' } }), { status: 404 })
     if (path.includes('/api/v1/movies/t2')) { await laterCardGate; return json({ id: 't2', library_id: 'l1', title: 'Saltmarsh', year: 2023, genres: ['Thriller'], overview: 'A long synopsis.', poster_url: '/api/v1/images/t2', ...(backdrop ? { backdrop_url: '/api/v1/images/backdrop' } : {}), ...(withLogo ? { logo_url: '/api/v1/images/logo' } : {}) }) }
-    if (path.includes('/api/v1/episodes/e1')) return json({ id: 'e1', series_id: 't1', season_id: 's2', number: 4 })
+    if (path.includes('/api/v1/episodes/e1')) return json({ id: 'e1', series_id: 't1', season_id: 's2', number: 4, files: [] })
     if (path.includes('/api/v1/series/t1/progress')) return json({ items: [], next_episode_id: 'e1' })
     if (path.includes('/api/v1/series/t1')) return json({ id: 't1', library_id: 'l1', title: 'Ashfall Tapes', year: 2024, genres: ['Drama'], overview: 'A box of tapes turns up in the ash.', poster_url: '/api/v1/images/t1', ...(initialBackdrop ? { backdrop_url: '/api/v1/images/initial' } : {}), seasons: [{ id: 's2', number: 2 }] })
-    if (path.includes('/api/v1/libraries/l1/titles')) return json({ items: [added], has_more: false })
+    if (path.includes('/api/v1/libraries/l1/titles')) return json({ items: gone.has('t1') ? [] : [added], has_more: false })
     if (path.includes('/api/v1/libraries')) return json({ items: [{ id: 'l1', name: 'Films' }] })
     if (path.includes('/api/v1/collections')) return json({ items: [{ id: 'c1', library_id: 'l1', name: 'Slow-burn mysteries', item_count: 2 }] })
-    if (path.includes('/api/v1/rows/just_added')) return json({ items: [added, ...(withSeries ? [{ ...added, kind: 'series', id: 'series1', title: 'A series with a poster' }] : [])], has_more: false })
+    if (path.includes('/api/v1/rows/just_added')) return json({ items: [...(gone.has('t1') ? [] : [added]), ...(withSeries ? [{ ...added, kind: 'series', id: 'series1', title: 'A series with a poster' }] : [])], has_more: false })
     if (path.includes('/api/v1/rows/')) return json({ items: [], has_more: false })
     if (path.includes('/api/v1/search/areas')) return json({ items: [{ area: 'playback', keys: [{ id: 'user.settings.playback.audio_language', key: 'audio_language', label: 'Default audio language', scope: 'user' }] }] })
     if (path.includes('/api/v1/search?')) return json({ items: [], next_cursor: null })
@@ -50,6 +61,7 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
     return json({ id: 'u2', username: 'bo', display_name: 'Bo', is_admin: asAdmin })
   }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  lastClient = client
   const container = withCanvas ? document.body.appendChild(Object.assign(document.createElement('main'), { className: 'canvas' })) : undefined
   render(
     <QueryClientProvider client={client}>
@@ -103,7 +115,11 @@ test('reveals Home artwork when it loads and falls back if it fails', async () =
   expect(image).not.toHaveAttribute('data-ready')
   expect(card.querySelector('.hm-image-loading')).toBeInTheDocument()
   fireEvent.load(image)
-  expect(image).toHaveAttribute('data-ready')
+  expect(image).toHaveAttribute('data-ready', 'loaded')
+  expect(card.querySelector('.hm-image-loading')).toBeInTheDocument() // fades out under the picture
+  // jsdom has no AnimationEvent, so React listens for the prefixed name there.
+  fireEvent(image, new Event('webkitAnimationEnd', { bubbles: true }))
+  expect(image).toHaveAttribute('data-ready', 'shown')
   expect(card.querySelector('.hm-image-loading')).not.toBeInTheDocument()
   fireEvent.error(image)
   expect(card.querySelector('.hm-image')).not.toBeInTheDocument()
@@ -1318,4 +1334,43 @@ test('at phone width the title page has no hero: a header, then the season chips
   const sheet = screen.getByRole('dialog', { name: 'Ashfall Tapes' })
   expect(within(sheet).getByRole('button', { name: 'Close' })).toBeInTheDocument()
   expect(shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/, hidden: true })).toBeInTheDocument()
+})
+
+test('a deleted title leaves Home rows, Continue watching and the stored rows before moss answers', async () => {
+  let answer!: (response: Response) => void
+  deleteAnswer = new Promise((resolve) => { answer = resolve })
+  const shelf = await home()
+  await waitFor(() => expect(shelf('Continue watching').getAllByText('Ashfall Tapes').length).toBeGreaterThan(0))
+  expect(shelf('Just added').getByText('Ashfall Tapes')).toBeInTheDocument()
+  const stored = () => Object.keys(localStorage).filter((key) => key.startsWith('kow.home.rows.v1:')).map((key) => localStorage.getItem(key)).join('')
+  await waitFor(() => expect(stored()).toContain('"t1"'))
+  const toast = vi.fn()
+  const done = deleteTitleNow(lastClient, { kind: 'series', id: 't1', title: 'Ashfall Tapes' }, { deleteFiles: false, exclude: true }, toast)
+  // Moss has not answered: the title is gone already, from the shelves and from the stored rows.
+  await waitFor(() => expect(screen.queryByRole('heading', { name: 'Just added' })).toBeNull())
+  expect(shelf('Continue watching').queryByText('Ashfall Tapes')).toBeNull()
+  expect(shelf('Continue watching').getAllByText('Saltmarsh').length).toBeGreaterThan(0)
+  expect(stored()).not.toContain('"t1"')
+  const from = fetched.length
+  gone.add('t1')
+  await act(async () => { answer(new Response(null, { status: 204 })); await done })
+  // The lists load again, but the deleted title's own queries are not asked again.
+  await waitFor(() => expect(fetched.slice(from).some((call) => call.includes('/api/v1/continue-watching'))).toBe(true))
+  expect(fetched.slice(from).filter((call) => /\/(series|movies)\/t1\b/.test(call))).toEqual([])
+  expect(toast).not.toHaveBeenCalled()
+  deleteAnswer = Promise.resolve(new Response(null, { status: 204 }))
+})
+
+test('a title moss refuses to delete comes back, with a toast', async () => {
+  let answer!: (response: Response) => void
+  deleteAnswer = new Promise((resolve) => { answer = resolve })
+  const shelf = await home()
+  await waitFor(() => expect(shelf('Continue watching').getAllByText('Saltmarsh').length).toBeGreaterThan(0))
+  const toast = vi.fn()
+  const done = deleteTitleNow(lastClient, { kind: 'movie', id: 't2', title: 'Saltmarsh' }, { deleteFiles: false, exclude: true }, toast)
+  await waitFor(() => expect(shelf('Continue watching').queryByText('Saltmarsh')).toBeNull())
+  await act(async () => { answer(new Response(JSON.stringify({ error: { code: 'library_busy', message: 'busy' } }), { status: 409 })); await done })
+  await waitFor(() => expect(shelf('Continue watching').getAllByText('Saltmarsh').length).toBeGreaterThan(0))
+  expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Couldn't delete "Saltmarsh"\./), { lasting: true })
+  deleteAnswer = Promise.resolve(new Response(null, { status: 204 }))
 })

@@ -1,5 +1,5 @@
 /* Manual Search (ReleaseSearch.tsx): a sortable table of releases in the modal panel. Tokens and material roles only.
-   On a narrow screen the panel is full screen (Drawer) and the table scrolls sideways, with the Grab column held at
+   At phone width the panel is a bottom sheet (Drawer) and the table scrolls sideways, with the Grab column held at
    the end so it is always in reach. */
 
 .rs-state { display: grid; justify-items: start; gap: 12px; margin: 0; padding: 24px 0; color: var(--muted); font-size: var(--fs-sm); }
@@ -66,7 +66,7 @@
 tr[data-grabbed] .rs-grab { color: var(--positive); opacity: 1; }
 
 /* Narrow: the Grab column stays at the end of the scrolling table, on an opaque cell so the columns pass under it. */
-@media (max-width: 720px) {
+@media (max-width: 760px) { /* PHONE_QUERY */
   .rs-table .rs-grab-col { position: sticky; inset-inline-end: 0; background: var(--surface); box-shadow: -1px 0 0 var(--surface-line); }
   .rs-title { min-width: 220px; }
 }
@@ -80,4 +80,11 @@ tr[data-grabbed] .rs-grab { color: var(--positive); opacity: 1; }
 .rs-cached { color: var(--faint); font-size: var(--fs-2xs); text-align: end; }
 @keyframes rs-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .rs-again-btn[aria-busy] svg { animation: none; } }
-@media (max-width: 520px) { .rs-again { flex-direction: column-reverse; align-items: flex-end; gap: 2px; } }
+@media (max-width: 520px) { .drawer-modal .rs-again { flex-direction: column-reverse; align-items: flex-end; gap: 2px; } }
+
+/* Bottom sheet: the name of the episode or film on its own line (two lines at most), Search again under it. */
+.rs-head { display: grid; gap: 10px; margin-bottom: 14px; }
+.rs-what { display: -webkit-box; margin: 0; overflow: hidden; color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.rs-head .rs-again { justify-content: space-between; }
+.rs-head .rs-again-btn { order: -1; }
+.rs-head .rs-cached { text-align: start; }

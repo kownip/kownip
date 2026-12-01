@@ -12,7 +12,8 @@ import { useCatalogSearch } from './useCatalogSearch'
 import { adminHitPath, useAdminSearch } from './adminHits'
 import { SlashTip } from './SlashTip'
 import { fetchDeferredRow, useContinueWatching, useDeferredRows, useHomeRows, useLibraries, usePinnedShortcuts, type DeferredRow, type HomeRow } from './useHomeRows'
-import { cacheRow, prioritizeRow, readCachedRow, scheduleRow } from './deferredRows'
+import { isDropped } from '../title/dropTitle'
+import { cacheRow, prioritizeRow, readCachedRow, ROW_STORE_PREFIX, scheduleRow } from './deferredRows'
 import { Popover } from './Popover'
 import { FINDER_SCALE, LARGE_LIST, fitSpot, getSpot, keptResults, resetSpot, setSpot, getLarge, toggleLarge, useLarge, useSpot, type Spot } from './finderSpot'
 import { MAX_PINNED_SHORTCUTS, MAX_ROW, art, type Title } from './mock'
@@ -68,7 +69,7 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
   const button = useRef<HTMLButtonElement>(null)
   const pointerPreview = useRef(false)
   const imageRef = useRef<HTMLImageElement>(null)
-  const [imageState, setImageState] = useState<{ url: string; status: 'loaded' | 'cached' | 'error' }>()
+  const [imageState, setImageState] = useState<{ url: string; status: 'loaded' | 'shown' | 'error' }>()
   useEffect(() => {
     const reset = () => { if (isKeyboardInput()) pointerPreview.current = false }
     document.addEventListener('kow:input-mode', reset)
@@ -76,10 +77,11 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
   }, [])
   const poster = posterSrc(t.poster, getConfig().apiBase)
   const status = imageState && imageState.url === poster ? imageState.status : undefined
-  const style = { background: poster && status !== 'error' ? undefined : art(t, wide) }
+  const style = { background: poster && status !== 'error' ? undefined : art() }
   useLayoutEffect(() => {
     const image = imageRef.current
-    if (poster && image?.complete && image.naturalWidth > 0) setImageState({ url: poster, status: 'cached' })
+    // Already in the cache: show it at once, with no entrance.
+    if (poster && image?.complete && image.naturalWidth > 0) setImageState({ url: poster, status: 'shown' })
   }, [poster])
   // Restore the source card when returning from the title or player. On a phone, Back from a title shrinks the title's
   // header into this card: it takes the shared name, and it is scrolled into place at once, before the browser's
@@ -98,12 +100,14 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
   }, [shelf, t.id]) // eslint-disable-line react-hooks/exhaustive-deps -- once per card: `phone` only picks the scroll
   return (
     <div data-card={`${shelf}:${t.id}`} data-hero-current={heroCurrent || undefined} className={`hm-card${wide ? ' hm-card--wide' : ''}${t.offline ? ' is-offline' : ''}`} onPointerEnter={preview && ((e) => { if (!isKeyboardInput()) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerMove={preview && ((e) => { if (!isKeyboardInput() && !pointerPreview.current) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerLeave={() => { pointerPreview.current = false; if (!isKeyboardInput()) preview?.leave() }} onFocus={preview && (() => preview.now(t))} onBlur={preview && ((e) => { if (!e.currentTarget.contains(e.relatedTarget)) preview.blur() })}>
-      <button ref={button} type="button" className="hm-open" onKeyDown={(e) => { if (e.key === 'Enter' && !t.offline && t.playable !== false) { e.preventDefault(); void playTitle(t, { shelf, id: t.id }) } }} onClick={(e) => openTitle(navigate, e.currentTarget, to, { shelf, id: t.id }, prefetchTitle(client, t.id), fade ? 'fade' : 'morph')}>
+      <button ref={button} type="button" className="hm-open" onKeyDown={(e) => { if (e.key === 'Enter' && !t.offline && t.playable !== false) { e.preventDefault(); void playTitle(t, { shelf, id: t.id }) } }} onClick={(e) => openTitle(navigate, e.currentTarget, to, { shelf, id: t.id }, prefetchTitle(client, t.id), fade ? 'fade' : 'morph', { id: t.id, title: t.title, year: t.year || undefined, poster: status === 'loaded' || status === 'shown' ? poster : undefined })}>
         <PosterArt className="hm-art" style={style}>
           {poster && status !== 'error' && <>
-            {!status && <span className="hm-image-loading sk" aria-hidden="true" />}
-            <img key={poster} ref={imageRef} className="hm-image" src={poster} alt="" loading={wide || heroCurrent ? 'eager' : 'lazy'} data-ready={status === 'loaded' || status === 'cached' || undefined}
-              onLoad={() => setImageState((previous) => previous?.url === poster && previous.status === 'cached' ? previous : { url: poster, status: 'loaded' })}
+            {/* A loaded picture fades in over the skeleton, which fades out under it; then the skeleton goes. */}
+            {status !== 'shown' && <span className="hm-image-loading sk" aria-hidden="true" />}
+            <img key={poster} ref={imageRef} className="hm-image" src={poster} alt="" loading={wide || heroCurrent ? 'eager' : 'lazy'} data-ready={status === 'loaded' || status === 'shown' ? status : undefined}
+              onLoad={() => setImageState((previous) => previous?.url === poster && previous.status === 'shown' ? previous : { url: poster, status: 'loaded' })}
+              onAnimationEnd={() => setImageState((previous) => previous?.url === poster && previous.status === 'loaded' ? { url: poster, status: 'shown' } : previous)}
               onError={() => setImageState({ url: poster, status: 'error' })} />
           </>}
           {t.offline && <span className="hm-badge">Offline</span>}
@@ -294,7 +298,7 @@ function CarouselPreview({ t }: { t: Title }) {
   })
   const backdrop = posterSrc(data?.backdrop_url, getConfig().apiBase)
   const logo = posterSrc(data?.logo_url, getConfig().apiBase)
-  return <><div className="hero-fill" style={{ '--hh': t.hue } as CSSProperties}><div className="hero-art hero-blur" style={{ background: backdrop ? `url("${backdrop}") center / cover` : art(t, true) }} /><div className="hero-art hero-wide-blur" style={{ background: backdrop ? `url("${backdrop}")` : art(t, true), backgroundSize: '115% 100%', backgroundPosition: '35% center', backgroundRepeat: 'no-repeat' }} /><div className="hero-art hero-picture" style={{ background: backdrop ? `url("${backdrop}") right center / auto 100% no-repeat` : art(t, true) }} /><div className="hero-scrim" /></div><div className="hero-copy">{!t.resume && <p className="hero-eyebrow">Just added</p>}<HeroTitle title={t.title} src={logo} /><p className="hero-meta">{[t.resume?.label, t.year || undefined, t.genres.join(', ') || undefined].filter(Boolean).join(' · ')}</p></div></>
+  return <><div className="hero-fill" style={{ '--hh': t.hue } as CSSProperties}><div className="hero-art hero-blur" style={{ background: backdrop ? `url("${backdrop}") center / cover` : art() }} /><div className="hero-art hero-wide-blur" style={{ background: backdrop ? `url("${backdrop}")` : art(), backgroundSize: '115% 100%', backgroundPosition: '35% center', backgroundRepeat: 'no-repeat' }} /><div className="hero-art hero-picture" style={{ background: backdrop ? `url("${backdrop}") right center / auto 100% no-repeat` : art() }} /><div className="hero-scrim" /></div><div className="hero-copy">{!t.resume && <p className="hero-eyebrow">Just added</p>}<HeroTitle title={t.title} src={logo} /><p className="hero-meta">{[t.resume?.label, t.year || undefined, t.genres.join(', ') || undefined].filter(Boolean).join(' · ')}</p></div></>
 }
 
 /** Whether a key press is going into a text field, where `/` is just a character. */
@@ -867,7 +871,8 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
   }, [])
   useHomeScopes(page, skipHeroKeyboard)
   const { resuming, resumeReady, resumeSlots, resumeListReady = resumeReady, rows, rowsReady, collections = [], libraryRows = [], deferredRows = [], rowStorageKey = '' } = data
-  const featured = !showHero ? undefined : hovered ?? (resumeReady ? resuming[0] ?? (rowsReady ? rows[0]?.items[0] : undefined) : undefined)
+  // A title deleted just now leaves the hero at once, even when the person last pointed at it.
+  const featured = !showHero ? undefined : (hovered && !isDropped(hovered.id) ? hovered : undefined) ?? (resumeReady ? resuming[0] ?? (rowsReady ? rows[0]?.items[0] : undefined) : undefined)
   const { data: readyHero } = useQuery({
     queryKey: ['home-hero-ready', featured?.kind, featured?.id],
     queryFn: () => prepareHero(client, featured!),
@@ -1048,7 +1053,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
 /** The post-sign-in front page: everything on it comes from moss. `chrome` decides how the glass pieces are drawn. */
 export function HomePage({ chrome }: { chrome: Chrome }) {
   const { state } = useAuth()
-  const rowStorageKey = `kow.home.rows.v1:${getConfig().apiBase || location.origin}:${state.status === 'signedIn' ? state.user.id : ''}`
+  const rowStorageKey = `${ROW_STORE_PREFIX}${getConfig().apiBase || location.origin}:${state.status === 'signedIn' ? state.user.id : ''}`
   const { items: resuming, slots: resumeSlots, ready: resumeReady, listReady: resumeListReady } = useContinueWatching()
   const { rows, ready: rowsReady } = useHomeRows(rowStorageKey)
   const deferredRows = useDeferredRows()

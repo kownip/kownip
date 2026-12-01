@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
@@ -11,12 +11,18 @@ const T = '2026-01-01T00:00:00Z'
 const clientBase = {
   id: 'c1', name: 'SAB', kind: 'sabnzbd', protocol: 'usenet', host: 'sab.lan', port: 8080, use_tls: false, url_base: '', username: '',
   secret_set: true, category: 'kownip', priority: 1, enabled: true, remove_completed: true, remove_failed: true,
-  watch_folder: '', completed_folder: '', on_demand: false, seed_ratio: null, seed_minutes: null, connections: null as number | null, created_at: T, updated_at: T,
+  watch_folder: '', completed_folder: '', on_demand: false, seed_ratio: null, seed_minutes: null, connections: null as number | null, verify: null as 'full' | 'sample' | null,
+  on_unhealthy: null as 'research' | 'remove' | 'nothing' | null, repair: null as 'on' | 'off' | null, created_at: T, updated_at: T,
 }
 
 /** moss's indexer, client, mapping, search, grab, blocklist and request routes, in memory. */
-function fakeServer(extraClients: Record<string, unknown>[] = []) {
-  const calls: { method: string; path: string; body: Record<string, unknown> }[] = []
+type Dependents = { files: number; episodes: number; movies: number; open_grabs: number }
+const NO_DEPENDENTS: Dependents = { files: 0, episodes: 0, movies: 0, open_grabs: 0 }
+
+/** `dependents`: what `GET .../dependents` answers. `conflict`: the counts of a 409 `client_has_dependents` that a
+    DELETE or PUT without `?dependents=` gets. */
+function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = [], opts: { dependents?: Dependents; conflict?: Dependents } = {}) {
+  const calls: { method: string; path: string; url: string; body: Record<string, unknown> }[] = []
   let indexers = [{
     id: 'i1', name: 'Feed', kind: 'newznab', protocol: 'usenet', base_url: 'https://feed.example', api_path: '/api', api_key_set: true,
     categories: [2000], extra_query: '', priority: 25, enable_automatic_search: true, enable_interactive_search: true,
@@ -32,7 +38,9 @@ function fakeServer(extraClients: Record<string, unknown>[] = []) {
   let requests = [{
     id: 'r1', user_id: 'u2', requested_by: 'Alice', metadata_id: 'm1', title: 'The Movie', year: 2021, kind: 'movie', library_id: 'l1', profile_id: 'p1', season: null, episodes: [],
     state: 'pending', reason: null, grab_id: null as string | null, approved_by: null, searched_at: null, created_at: T, updated_at: T,
+    job_id: null as string | null, episodes_total: null as number | null, episodes_covered: null as number | null,
   }]
+  if (extraRequests.length) requests = [...requests, ...extraRequests.map((extra) => ({ ...requests[0]!, ...extra }))]
   let blocked = [{ id: 'b1', release_title: 'Bad.Release', info_hash: null, protocol: 'usenet', indexer_id: 'i1', grab_id: 'g0', reason: 'CRC failed', created_at: T }]
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
   const grab = (id: string, title: string, state: string, message: string | null) => ({
@@ -44,6 +52,7 @@ function fakeServer(extraClients: Record<string, unknown>[] = []) {
     live: { status: 'downloading', total_bytes: 2_000_000_000, remaining_bytes: 500_000_000, eta_seconds: 3900, message: null, seeding: false },
     client_error: null,
   }]
+  if (extraQueue.length) queue = [...queue, ...(extraQueue as typeof queue)]
   let defaults: { library_id: string; profile_id: string }[] = []
   let config = [{
     key: 'KOWNIP_ACQUISITION_REQUIRE_APPROVAL', type: 'enum', value: 'true', source: 'default', default: 'true', writable: true,
@@ -60,7 +69,7 @@ function fakeServer(extraClients: Record<string, unknown>[] = []) {
     const path = url.split('?')[0]!
     const method = init?.method ?? 'GET'
     const body = init?.body ? JSON.parse(String(init.body)) : {}
-    calls.push({ method, path, body })
+    calls.push({ method, path, url, body })
     if (path === '/api/v1/admin/qualities') return json(200, { items: [] })
     if (path === '/api/v1/admin/quality-profiles') return json(200, { items: [{ id: 'p1', name: 'HD', items: [], cutoff: 0, upgrade_allowed: false, formats: { min: 0, cutoff: 0, min_upgrade: 1 }, scores: [], created_at: T, updated_at: T }] })
     if (path === '/api/v1/admin/custom-formats') return json(200, { items: [] })
@@ -77,6 +86,11 @@ function fakeServer(extraClients: Record<string, unknown>[] = []) {
     if (path === '/api/v1/admin/indexer-tests') return json(200, { ok: true, caps: { server_title: 'Example', limit_max: 100, limit_default: 50, search: { available: true, params: ['q'] }, tv_search: { available: false, params: [] }, movie_search: { available: false, params: [] }, categories: [] } })
     if (path === '/api/v1/admin/download-clients' && method === 'POST') return json(201, { ...clients[0]!, ...body, id: 'c2' })
     if (path === '/api/v1/admin/download-clients') return json(200, { items: clients })
+    if (path.startsWith('/api/v1/admin/download-clients/') && path.endsWith('/dependents')) return json(200, opts.dependents ?? NO_DEPENDENTS)
+    if (path.startsWith('/api/v1/admin/download-clients/') && (method === 'PUT' || method === 'DELETE') && opts.conflict && !url.includes('dependents=')) {
+      return json(409, { error: { code: 'client_has_dependents', message: 'Library files stream from the download client.', details: opts.conflict } })
+    }
+    if (path.startsWith('/api/v1/admin/download-clients/') && method === 'DELETE') return new Response(null, { status: 204 })
     if (path.startsWith('/api/v1/admin/download-clients/') && method === 'PUT') {
       return json(200, { ...clients.find((c) => path.endsWith(`/${String(c.id)}`)), ...body })
     }
@@ -95,6 +109,11 @@ function fakeServer(extraClients: Record<string, unknown>[] = []) {
       })
     }
     if (path === '/api/v1/admin/grabs' && method === 'POST') return json(201, { id: 'g1', client_id: 'c1', client_name: 'SAB', client_item_id: 'n2', protocol: 'usenet', indexer_id: 'i1', release_title: body.title, guid: body.guid, info_hash: null, size: body.size, quality: body.quality, target: null, state: 'grabbed', message: null, created_at: T, updated_at: T })
+    if (path === '/api/v1/admin/grabs' && url.includes('request=r1')) {
+      return json(200, { items: [{ ...grab('g4', 'First.Try', 'failed', 'CRC failed'), request_id: 'r1' }, { ...grab('q1', 'Busy.Release', 'downloading', null), request_id: 'r1', created_at: '2026-01-02T00:00:00Z' }], next_cursor: null })
+    }
+    if (path === '/api/v1/admin/grabs/g4' && method === 'GET') return json(200, { ...grab('g4', 'First.Try', 'failed', 'CRC failed'), request_id: 'r1' })
+    if (path === '/api/v1/admin/grabs/g8' && method === 'GET') return json(200, { ...grab('g8', 'Lone.Release', 'imported', null), request_id: null })
     if (path === '/api/v1/admin/grabs') {
       const page = url.includes('cursor=c2')
         ? { items: [grab('g2', 'Older.Release', 'failed', 'CRC failed')], next_cursor: null }
@@ -102,6 +121,7 @@ function fakeServer(extraClients: Record<string, unknown>[] = []) {
       return json(200, page)
     }
     if (path === '/api/v1/admin/download-queue') return json(200, { items: queue })
+    if (path === '/api/v1/admin/grabs/q2/import' && method === 'POST') return new Response(null, { status: 202 })
     if (path === '/api/v1/admin/grabs/q1' && method === 'DELETE') { queue = []; return new Response(null, { status: 204 }) }
     if (path === '/api/v1/libraries') return json(200, { items: [{ id: 'l1', name: 'Films' }] })
     if (path === '/api/v1/admin/library-profiles') return json(200, { items: defaults })
@@ -380,6 +400,127 @@ test('editing a Usenet client loads its saved connections', async () => {
   expect(sent('PUT', '/api/v1/admin/download-clients/c3')[0]!.body).toMatchObject({ kind: 'usenet', connections: 40 })
 })
 
+test('Article check: a new Usenet client defaults to every article and sends sample when chosen; other kinds send none', async () => {
+  renderPage('/download/clients')
+  const list = await screen.findByRole('list', { name: 'Download Clients' })
+  const add = async (protocol: string, name?: string) => {
+    fireEvent.click(within(list).getByRole('button', { name: /Add download client/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add Download Client' })
+    const form = within(within(dialog).getByRole('form', { name: 'Add Download Client' }))
+    fireEvent.click(form.getByRole('radio', { name: protocol }))
+    if (name) fireEvent.click(form.getByRole('radio', { name }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next' }))
+    return { panel: within(dialog), form }
+  }
+  const posted = () => sent('POST', '/api/v1/admin/download-clients')
+
+  let { panel, form } = await add('Usenet')
+  const field = form.getByLabelText('Article check')
+  expect(field).toHaveProperty('value', 'full')
+  expect(within(field).getAllByRole('option').map((o) => o.textContent)).toEqual(['Every article', 'A sample (5 %)'])
+  expect(form.getByText(/check that its articles exist on the server/)).toBeTruthy()
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(1))
+  expect(posted()[0]!.body).toMatchObject({ kind: 'usenet', verify: 'full' })
+
+  ;({ panel, form } = await add('Usenet'))
+  fireEvent.change(form.getByLabelText('Article check'), { target: { value: 'sample' } })
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(2))
+  expect(posted()[1]!.body).toMatchObject({ kind: 'usenet', verify: 'sample' })
+
+  ;({ panel, form } = await add('Torrent', 'Torrent Engine'))
+  expect(form.queryByLabelText('Article check')).toBeNull()
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(3))
+  expect(posted()[2]!.body).not.toHaveProperty('verify')
+})
+
+test('Article check: editing shows the saved value; a client saved before the setting shows every article', async () => {
+  server = fakeServer([
+    { id: 'c3', name: 'News', kind: 'usenet', host: 'news.example', port: 563, use_tls: true, verify: 'sample' },
+    { id: 'c4', name: 'Old', kind: 'usenet', host: 'old.example', port: 563, use_tls: true, verify: null },
+  ])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download/clients')
+  const list = await screen.findByRole('list', { name: 'Download Clients' })
+  fireEvent.click(within(list).getByRole('button', { name: 'Edit News' }))
+  let dialog = within(await screen.findByRole('dialog', { name: 'Edit News' }))
+  expect(dialog.getByLabelText('Article check')).toHaveProperty('value', 'sample')
+  fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(sent('PUT', '/api/v1/admin/download-clients/c3')).toHaveLength(1))
+  expect(sent('PUT', '/api/v1/admin/download-clients/c3')[0]!.body).toMatchObject({ verify: 'sample' })
+
+  fireEvent.click(within(list).getByRole('button', { name: 'Edit Old' }))
+  dialog = within(await screen.findByRole('dialog', { name: 'Edit Old' }))
+  expect(dialog.getByLabelText('Article check')).toHaveProperty('value', 'full')
+})
+
+test('health settings: a new Usenet client sends the defaults, then the chosen values; other kinds send none', async () => {
+  renderPage('/download/clients')
+  const list = await screen.findByRole('list', { name: 'Download Clients' })
+  const add = async (protocol: string, name?: string) => {
+    fireEvent.click(within(list).getByRole('button', { name: /Add download client/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add Download Client' })
+    const form = within(within(dialog).getByRole('form', { name: 'Add Download Client' }))
+    fireEvent.click(form.getByRole('radio', { name: protocol }))
+    if (name) fireEvent.click(form.getByRole('radio', { name }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next' }))
+    return { panel: within(dialog), form }
+  }
+  const posted = () => sent('POST', '/api/v1/admin/download-clients')
+
+  let { panel, form } = await add('Usenet')
+  const broken = form.getByLabelText('When a file is broken')
+  expect(broken).toHaveProperty('value', 'research')
+  expect(within(broken).getAllByRole('option').map((o) => o.textContent)).toEqual(['Search for another release', 'Remove the file', 'Do nothing'])
+  const par2 = form.getByLabelText('PAR2 repair')
+  expect(par2).toHaveProperty('value', 'on')
+  expect(within(par2).getAllByRole('option').map((o) => o.textContent)).toEqual(['On', 'Off'])
+  expect(form.getByText(/This happens when a missing article is found twice/)).toBeTruthy()
+  expect(form.getByText(/This reads the whole release once/)).toBeTruthy()
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(1))
+  expect(posted()[0]!.body).toMatchObject({ kind: 'usenet', on_unhealthy: 'research', repair: 'on' })
+
+  ;({ panel, form } = await add('Usenet'))
+  fireEvent.change(form.getByLabelText('When a file is broken'), { target: { value: 'nothing' } })
+  fireEvent.change(form.getByLabelText('PAR2 repair'), { target: { value: 'off' } })
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(2))
+  expect(posted()[1]!.body).toMatchObject({ kind: 'usenet', on_unhealthy: 'nothing', repair: 'off' })
+
+  ;({ panel, form } = await add('Torrent', 'Torrent Engine'))
+  expect(form.queryByLabelText('When a file is broken')).toBeNull()
+  expect(form.queryByLabelText('PAR2 repair')).toBeNull()
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(3))
+  expect(posted()[2]!.body).not.toHaveProperty('on_unhealthy')
+  expect(posted()[2]!.body).not.toHaveProperty('repair')
+})
+
+test('health settings: editing shows the saved values; a client saved before the settings shows the defaults', async () => {
+  server = fakeServer([
+    { id: 'c3', name: 'News', kind: 'usenet', host: 'news.example', port: 563, use_tls: true, on_unhealthy: 'remove', repair: 'off' },
+    { id: 'c4', name: 'Old', kind: 'usenet', host: 'old.example', port: 563, use_tls: true },
+  ])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download/clients')
+  const list = await screen.findByRole('list', { name: 'Download Clients' })
+  fireEvent.click(within(list).getByRole('button', { name: 'Edit News' }))
+  let dialog = within(await screen.findByRole('dialog', { name: 'Edit News' }))
+  expect(dialog.getByLabelText('When a file is broken')).toHaveProperty('value', 'remove')
+  expect(dialog.getByLabelText('PAR2 repair')).toHaveProperty('value', 'off')
+  fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(sent('PUT', '/api/v1/admin/download-clients/c3')).toHaveLength(1))
+  expect(sent('PUT', '/api/v1/admin/download-clients/c3')[0]!.body).toMatchObject({ on_unhealthy: 'remove', repair: 'off' })
+
+  fireEvent.click(within(list).getByRole('button', { name: 'Edit Old' }))
+  dialog = within(await screen.findByRole('dialog', { name: 'Edit Old' }))
+  expect(dialog.getByLabelText('When a file is broken')).toHaveProperty('value', 'research')
+  expect(dialog.getByLabelText('PAR2 repair')).toHaveProperty('value', 'on')
+})
+
 test('searches, shows each verdict and grabs a release', async () => {
   renderPage('/releases')
   const form = await screen.findByRole('form', { name: 'Search for releases' })
@@ -445,6 +586,61 @@ test('the queue shows live progress, and a download can be removed and blocked',
   expect(server.fetcher.mock.calls.some(([u]) => String(u).includes('/grabs/q1?blocklist=true'))).toBe(true)
 })
 
+test('the queue shows a failed import with its reason, and Retry import calls moss', async () => {
+  server = fakeServer([], [{
+    ...{ id: 'q2', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q2', protocol: 'usenet', indexer_id: 'i1', release_title: 'Stuck.Release', guid: 'q2', info_hash: null, size: 1, quality: 'webdl-1080p', target: null, created_at: T, updated_at: T },
+    state: 'import_failed', message: 'No episode matches', live: null, client_error: null,
+  }])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download')
+  const table = await screen.findByRole('table', { name: 'Queue' })
+  const status = await within(table).findByText('Import failed')
+  expect(status).toHaveAttribute('title', 'No episode matches')
+  expect(within(table).queryByRole('button', { name: 'Retry import of Busy.Release' })).toBeNull()
+  fireEvent.click(within(table).getByRole('button', { name: 'Retry import of Stuck.Release' }))
+  await waitFor(() => expect(sent('POST', '/api/v1/admin/grabs/q2/import')).toHaveLength(1))
+  expect(await screen.findByText('Trying the import again…')).toBeTruthy()
+})
+
+test('client settings: the import and redownload options default, and are sent for a torrent and a usenet client', async () => {
+  renderPage('/download/clients')
+  const list = await screen.findByRole('list', { name: 'Download Clients' })
+  const posted = () => sent('POST', '/api/v1/admin/download-clients')
+  const add = async (protocol: string, name?: string) => {
+    fireEvent.click(within(list).getByRole('button', { name: /Add download client/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add Download Client' })
+    const form = within(within(dialog).getByRole('form', { name: 'Add Download Client' }))
+    fireEvent.click(form.getByRole('radio', { name: protocol }))
+    if (name) fireEvent.click(form.getByRole('radio', { name }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next' }))
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Cleanup' }))
+    return { panel: within(dialog), form }
+  }
+
+  let { panel, form } = await add('Torrent', 'Torrent Engine')
+  const when = form.getByLabelText('When an import fails')
+  expect(when).toHaveProperty('value', 'wait')
+  expect(within(when).getAllByRole('option').map((o) => o.textContent)).toEqual(['Wait for me', 'Search for another release'])
+  expect(form.getByRole('switch', { name: 'Search again after a failed download' })).toHaveAttribute('aria-checked', 'true')
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(1))
+  expect(posted()[0]!.body).toMatchObject({ kind: 'torrent', on_import_failure: 'wait', redownload_failed: true })
+
+  ;({ panel, form } = await add('Torrent', 'Torrent Engine'))
+  fireEvent.change(form.getByLabelText('When an import fails'), { target: { value: 'research' } })
+  fireEvent.click(form.getByRole('switch', { name: 'Search again after a failed download' }))
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(2))
+  expect(posted()[1]!.body).toMatchObject({ kind: 'torrent', on_import_failure: 'research', redownload_failed: false })
+
+  ;({ panel, form } = await add('Usenet'))
+  fireEvent.change(form.getByLabelText('When an import fails'), { target: { value: 'research' } })
+  fireEvent.click(form.getByRole('switch', { name: 'Search again after a failed download' }))
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(posted()).toHaveLength(3))
+  expect(posted()[2]!.body).toMatchObject({ kind: 'usenet', on_import_failure: 'research', redownload_failed: false })
+})
+
 test('the history loads older downloads on request', async () => {
   renderPage('/download/history')
   expect(await screen.findByText('Done.Release')).toBeTruthy()
@@ -486,4 +682,260 @@ test('the request settings change approval and a library default profile', async
   fireEvent.change(select, { target: { value: 'p1' } })
   await waitFor(() => expect(sent('PUT', '/api/v1/admin/libraries/l1/quality-profile')).toHaveLength(1))
   expect(sent('PUT', '/api/v1/admin/libraries/l1/quality-profile')[0]!.body).toEqual({ profile_id: 'p1' })
+})
+
+test('requestTitle: the season, "all seasons" for a series request with no season, nothing for a film', async () => {
+  const { requestTitle } = await import('./AcquisitionDownloads')
+  const r = { title: 'Ashfall', year: 2019, metadata_id: 's1', kind: 'episode', season: 2, episodes: [1, 2] } as Parameters<typeof requestTitle>[0]
+  expect(requestTitle(r)).toBe('Ashfall (2019) · season 2 · episodes 1, 2')
+  expect(requestTitle({ ...r, season: null, episodes: [] })).toBe('Ashfall (2019) · all seasons')
+  expect(requestTitle({ ...r, kind: 'movie', season: null, episodes: [] })).toBe('Ashfall (2019)')
+})
+
+test('queueStatus: the stage names of the title page, moss\'s import state first', async () => {
+  const { queueStatus, progress } = await import('./AcquisitionDownloads')
+  type Entry = Parameters<typeof queueStatus>[0]
+  const live = { status: 'downloading', total_bytes: 2_000_000_000, remaining_bytes: 500_000_000, eta_seconds: 60, message: null, seeding: false }
+  const e = (over: Record<string, unknown>) => ({ state: 'downloading', client_name: 'SAB', client_error: null, live, ...over }) as unknown as Entry
+  expect(queueStatus(e({}))).toBe('Downloading')
+  expect(queueStatus(e({ live: { ...live, status: 'queued' } }))).toBe('Sent to SAB')
+  const checking = e({ live: { ...live, status: 'checking', step: 'Reading PAR2', step_percent: 40 } })
+  expect(queueStatus(checking)).toBe('Verifying · Reading PAR2 · 40%')
+  expect(progress(checking)).toBe('')
+  expect(queueStatus(e({ live: { ...live, status: 'checking', step: null, step_percent: null } }))).toBe('Verifying')
+  expect(queueStatus(e({ live: { ...live, status: 'paused' } }))).toBe('Paused')
+  expect(queueStatus(e({ live: { ...live, status: 'warning' } }))).toBe('Stalled')
+  expect(queueStatus(e({ live: { ...live, status: 'failed' } }))).toBe('Download failed')
+  expect(queueStatus(e({ live: { ...live, status: 'completed' } }))).toBe('Importing')
+  expect(queueStatus(e({ state: 'completed', live: null }))).toBe('Importing')
+  expect(queueStatus(e({ state: 'importing', live: { ...live, status: 'completed' } }))).toBe('Importing')
+  expect(queueStatus(e({ state: 'imported', live: { ...live, status: 'completed', seeding: true } }))).toBe('Adding to library')
+  expect(queueStatus(e({ state: 'import_failed' }))).toBe('Import failed')
+  expect(queueStatus(e({ live: { ...live, seeding: true } }))).toBe('Seeding')
+  expect(queueStatus(e({ live: null, client_error: 'refused' }))).toBe('Client not reached')
+})
+
+test('the queue shows a checking release as Verifying', async () => {
+  cleanup()
+  server = fakeServer([], [{
+    id: 'q2', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q2', protocol: 'usenet', indexer_id: 'i1', release_title: 'Check.Release', guid: 'q2',
+    info_hash: null, size: 1_000_000_000, quality: 'webdl-1080p', target: null, state: 'downloading', message: null, created_at: T, updated_at: T,
+    live: { status: 'checking', total_bytes: 1_000_000_000, remaining_bytes: 0, eta_seconds: null, message: null, seeding: false, step: 'Checking articles', step_percent: 72 },
+    client_error: null,
+  }])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download')
+  const table = await screen.findByRole('table', { name: 'Queue' })
+  expect(await within(table).findByText('Verifying · Checking articles · 72%')).toBeTruthy()
+})
+
+test('request states use the stage names; a wanted request reads Searching only while a search runs', async () => {
+  const { requestLabel } = await import('./AcquisitionDownloads')
+  type R = Parameters<typeof requestLabel>[0]
+  const r = (state: string, searching?: boolean) => ({ state, searching }) as unknown as R
+  expect(requestLabel(r('pending'))).toBe('Waiting for approval')
+  expect(requestLabel(r('wanted', true))).toBe('Searching')
+  expect(requestLabel(r('wanted', false))).toBe('Not found yet')
+  expect(requestLabel(r('wanted'))).toBe('Not found yet')
+  expect(requestLabel(r('grabbed'))).toBe('Downloading')
+  expect(requestLabel(r('available'))).toBe('Added')
+})
+
+test('queueStatus: a wait for the Usenet provider says when the engine tries again, with no percent and no time left', async () => {
+  const { progress, queueEta, queueStatus } = await import('./AcquisitionDownloads')
+  type Entry = Parameters<typeof queueStatus>[0]
+  const e = {
+    state: 'downloading', client_name: 'kownip', client_error: null,
+    live: { status: 'checking', total_bytes: 1_000_000_000, remaining_bytes: 0, eta_seconds: 120, message: null, seeding: false, step: 'Waiting for the Usenet provider', step_percent: 0 },
+  } as unknown as Entry
+  expect(queueStatus(e)).toBe('Verifying · Waiting for the Usenet provider · retrying in 2 min')
+  expect(progress(e)).toBe('')
+  expect(queueEta(e)).toBe('')
+})
+
+test('the All requests table shows a series request\'s episode count and links to its search job; a film shows no count', async () => {
+  cleanup()
+  server = fakeServer([], [], [
+    { id: 'r3', state: 'wanted', job_id: 'j1' },
+    {
+      id: 'r2', title: 'Ashfall', year: 2019, kind: 'episode', season: 1, state: 'wanted', job_id: 'j7', episodes_total: 12, episodes_covered: 6,
+      reason: 'No release found yet for 6 of 12 episodes (E7–E12)',
+    },
+  ])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/requests/all')
+  const table = await screen.findByRole('table', { name: 'Requests' })
+  expect(await within(table).findByText('6 of 12 episodes')).toBeTruthy()
+  expect(within(table).getAllByText(/episodes$/)).toHaveLength(1)
+  const link = within(table).getByRole('link', { name: 'View job for Ashfall (2019) · season 1' })
+  expect(link).toHaveAttribute('href', adminPath('/jobs/j7'))
+  expect(within(table).getByRole('link', { name: 'View job for The Movie (2021)' })).toHaveAttribute('href', adminPath('/jobs/j1'))
+  // The pending request r1 has no job yet: no link.
+  expect(within(table).getAllByRole('link', { name: /^View job/ })).toHaveLength(2)
+})
+
+test('the queue shows the episode count of the request a download is for', async () => {
+  cleanup()
+  server = fakeServer([], [], [{ id: 'r2', title: 'Ashfall', kind: 'episode', season: 1, state: 'grabbed', grab_id: 'q1', episodes_total: 12, episodes_covered: 4 }])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download')
+  const table = await screen.findByRole('table', { name: 'Queue' })
+  expect(await within(table).findByText('4 of 12 episodes')).toBeTruthy()
+})
+
+test('?request= lists the downloads of one request, with a chip that clears the view', async () => {
+  renderPage('/download?request=r1')
+  const table = await screen.findByRole('table', { name: 'Downloads for The Movie (2021)' })
+  await waitFor(() => expect(within(table).getByText('First.Try')).toBeTruthy())
+  expect(within(table).getAllByRole('row').slice(1).map((r) => r.textContent)).toEqual([
+    expect.stringContaining('Busy.Release'), expect.stringContaining('First.Try'),
+  ])
+  expect(within(table).getByRole('button', { name: 'Remove Busy.Release' })).toBeTruthy()
+  expect(within(table).queryByRole('button', { name: 'Remove First.Try' })).toBeNull()
+  expect(server.fetcher.mock.calls.some(([u]) => String(u).startsWith('/api/v1/admin/grabs?') && String(u).includes('request=r1'))).toBe(true)
+  const clear = screen.getByRole('link', { name: 'Show the whole queue' })
+  expect(clear).toHaveTextContent('×')
+  fireEvent.click(clear)
+  expect(await screen.findByRole('table', { name: 'Queue' })).toBeTruthy()
+})
+
+test('?grab= shows the request the grab is for and highlights the grab', async () => {
+  renderPage('/download?grab=g4')
+  const table = await screen.findByRole('table', { name: 'Downloads for The Movie (2021)' })
+  const row = await within(table).findByText('First.Try')
+  expect(row.closest('tr')).toHaveAttribute('data-selected')
+  expect(within(table).getByText('Busy.Release').closest('tr')).not.toHaveAttribute('data-selected')
+})
+
+test('?grab= for a grab with no request shows that grab alone', async () => {
+  renderPage('/download?grab=g8')
+  const table = await screen.findByRole('table', { name: 'Download: Lone.Release' })
+  expect(within(table).getByText('Lone.Release').closest('tr')).toHaveAttribute('data-selected')
+})
+
+test('the requests table links a request that has a grab to its downloads', async () => {
+  cleanup()
+  server = fakeServer([], [], [{ id: 'r2', title: 'Ashfall', year: 2019, kind: 'episode', season: 1, state: 'grabbed', grab_id: 'q1' }])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/requests/all')
+  const table = await screen.findByRole('table', { name: 'Requests' })
+  const link = await within(table).findByRole('link', { name: 'View downloads for Ashfall (2019) · season 1' })
+  expect(link).toHaveAttribute('href', adminPath('/download?request=r2'))
+  expect(within(table).getAllByRole('link', { name: /^View downloads/ })).toHaveLength(1)
+})
+
+describe('a client that library files stream from', () => {
+  const news = { id: 'c3', name: 'News', kind: 'usenet', host: 'news.example', port: 563, username: 'me', use_tls: true }
+  const some: Dependents = { files: 5, episodes: 4, movies: 1, open_grabs: 2 }
+  const DEPS = '/api/v1/admin/download-clients/c3/dependents'
+  const CLIENT = '/api/v1/admin/download-clients/c3'
+  const serve = (opts: { dependents?: Dependents; conflict?: Dependents }) => {
+    server = fakeServer([news], [], [], opts)
+    vi.stubGlobal('fetch', server.fetcher)
+  }
+  const edit = async () => {
+    renderPage('/download/clients')
+    const list = await screen.findByRole('list', { name: 'Download Clients' })
+    fireEvent.click(within(list).getByRole('button', { name: 'Edit News' }))
+    return within(await screen.findByRole('dialog', { name: 'Edit News' }))
+  }
+  const ask = async (title: string) => within(await screen.findByRole('alertdialog', { name: title }))
+  const urls = (method: string) => server.calls.filter((c) => c.method === method && c.path === CLIENT).map((c) => c.url.replace(CLIENT, ''))
+
+  test.each([['Keep', 'keep'], ['Re-download', 'redownload']] as const)('delete: shows the counts; %s sends dependents=%s', async (button, choice) => {
+    serve({ dependents: some })
+    const panel = await edit()
+    fireEvent.click(panel.getByRole('button', { name: 'Delete' }))
+    const dialog = await ask('Delete News?')
+    expect(sent('GET', DEPS)).toHaveLength(1)
+    expect(dialog.getByText('4 episodes and 1 film stream from this client.')).toBeTruthy()
+    expect(dialog.getByText(/2 downloads in this client are not finished/)).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: button }))
+    await waitFor(() => expect(urls('DELETE')).toEqual([`?dependents=${choice}`]))
+  })
+
+  test.each([['Keep', 'keep'], ['Re-download', 'redownload']] as const)('a save that changes the provider: shows the counts; %s sends dependents=%s', async (button, choice) => {
+    serve({ dependents: { ...some, open_grabs: 0 } })
+    const panel = await edit()
+    fireEvent.change(panel.getByLabelText('Host'), { target: { value: 'other.example' } })
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+    const dialog = await ask('Save News?')
+    expect(dialog.getByText('4 episodes and 1 film stream from this client.')).toBeTruthy()
+    expect(dialog.queryByText(/not finished/)).toBeNull()
+    expect(urls('PUT')).toEqual([])
+    fireEvent.click(dialog.getByRole('button', { name: button }))
+    await waitFor(() => expect(urls('PUT')).toEqual([`?dependents=${choice}`]))
+    expect(sent('PUT', CLIENT)[0]!.body).toMatchObject({ host: 'other.example' })
+  })
+
+  test('Cancel sends nothing', async () => {
+    serve({ dependents: some })
+    const panel = await edit()
+    fireEvent.click(panel.getByRole('button', { name: 'Delete' }))
+    fireEvent.click((await ask('Delete News?')).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: 'Delete News?' })).toBeNull())
+    expect(urls('DELETE')).toEqual([])
+  })
+
+  test('with no dependents a delete is the plain confirm, and sends no choice', async () => {
+    serve({})
+    const panel = await edit()
+    fireEvent.click(panel.getByRole('button', { name: 'Delete' }))
+    const dialog = await ask('Delete News?')
+    expect(dialog.queryByText(/stream from this client/)).toBeNull()
+    expect(dialog.queryByRole('button', { name: 'Re-download' })).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(urls('DELETE')).toEqual(['']))
+  })
+
+  test('with no dependents a provider change saves at once; a change that keeps the provider does not ask', async () => {
+    serve({})
+    let panel = await edit()
+    fireEvent.change(panel.getByLabelText('User name'), { target: { value: 'you' } })
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(urls('PUT')).toEqual(['']))
+    expect(sent('GET', DEPS)).toHaveLength(1)
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+
+    cleanup()
+    serve({ dependents: some })
+    panel = await edit()
+    fireEvent.change(panel.getByLabelText('Connections'), { target: { value: '20' } })
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(urls('PUT')).toEqual(['']))
+    expect(sent('GET', DEPS)).toHaveLength(0)
+  })
+
+  test('only open downloads: the delete confirm says so and sends keep', async () => {
+    serve({ dependents: { ...NO_DEPENDENTS, open_grabs: 1 } })
+    const panel = await edit()
+    fireEvent.click(panel.getByRole('button', { name: 'Delete' }))
+    const dialog = await ask('Delete News?')
+    expect(dialog.getByText('1 download in this client is not finished. It stays in the queue with no client.')).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(urls('DELETE')).toEqual(['?dependents=keep']))
+  })
+
+  test('a 409 after the check (files came in between) asks with its counts, then sends the choice', async () => {
+    serve({ conflict: { files: 2, episodes: 0, movies: 2, open_grabs: 0 } })
+    const panel = await edit()
+    fireEvent.click(panel.getByRole('button', { name: 'Delete' }))
+    fireEvent.click((await ask('Delete News?')).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(urls('DELETE')).toEqual(['']))
+    const dialog = await ask('Delete News?')
+    expect(await dialog.findByText('2 films stream from this client.')).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: 'Re-download' }))
+    await waitFor(() => expect(urls('DELETE')).toEqual(['', '?dependents=redownload']))
+  })
+
+  test('a save refused with 409 asks with its counts, then sends the choice', async () => {
+    serve({ conflict: { files: 1, episodes: 1, movies: 0, open_grabs: 0 } })
+    const panel = await edit()
+    fireEvent.change(panel.getByLabelText('Connections'), { target: { value: '20' } })
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+    const dialog = await ask('Save News?')
+    expect(await dialog.findByText('1 episode streams from this client.')).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: 'Keep' }))
+    await waitFor(() => expect(urls('PUT')).toEqual(['', '?dependents=keep']))
+  })
 })

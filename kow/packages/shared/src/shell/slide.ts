@@ -48,6 +48,33 @@ export async function slideTo(navigate: NavigateFunction, to: string | number, d
   void transition.finished.finally(() => { delete root.dataset.slide })
 }
 
+/** The phone account button opens More as a drawer that comes in from the right, and closes it back out. The whole screen is one snapshot (`data-reveal` names no parts), so this works on phone pages, which have no shell
+    `.page`. `to` is a route, or a history step such as -1. Without view transitions, or with reduced motion, it just navigates. */
+export function revealFrom(navigate: NavigateFunction, to: string | number, mode: 'open' | 'close') {
+  const go = () => (typeof to === 'number' ? navigate(to) : flushSync(() => navigate(to)))
+  if (!('startViewTransition' in document) || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { go(); return }
+  const root = document.documentElement
+  root.dataset.reveal = mode
+  const update = typeof to === 'number'
+    // History applies later, on popstate, and the router may redraw inside its own popstate handler, before a listener
+    // added here would run. Rendering is paused during this update (no animation frames). So watch the DOM from before
+    // the move and count a change once the address has moved: a mutation callback runs after React's whole commit.
+    ? () => new Promise<void>((resolve) => {
+        const from = location.href
+        const observer = new MutationObserver(() => { if (location.href !== from) finish() })
+        const finish = () => { observer.disconnect(); window.clearTimeout(timer); resolve() }
+        const timer = window.setTimeout(finish, 500)
+        observer.observe(document.body, { childList: true, subtree: true })
+        navigate(to)
+      })
+    : go
+  const transition = document.startViewTransition(update)
+  endOnInput(transition)
+  void transition.finished.finally(() => {
+    delete root.dataset.reveal
+  })
+}
+
 type Area = 'preferences' | 'admin'
 const areaOf = (hash: string): Area | undefined => (/^#\/admin(\/|$)/.test(hash) ? 'admin' : /^#\/preferences(\/|$)/.test(hash) ? 'preferences' : undefined)
 

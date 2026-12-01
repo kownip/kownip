@@ -11,6 +11,8 @@ export interface MoreItem {
   icon: ReactNode
   navigates?: boolean
   tone?: 'danger'
+  /** The row cannot be chosen (it is busy). */
+  disabled?: boolean
   onSelect: () => void
 }
 
@@ -54,7 +56,7 @@ export function MoreGroup({ group }: { group: MoreGroupData }) {
       <Surface as="ul" variant="panel" className="kow-more-list">
         {group.items.map((item) => (
           <li key={item.key}>
-            <button type="button" className="kow-more-row" data-tone={item.tone} onClick={item.onSelect}>
+            <button type="button" className="kow-more-row" data-tone={item.tone} disabled={item.disabled} onClick={item.onSelect}>
               <span className="kow-more-icon" aria-hidden="true">{item.icon}</span>
               <span className="kow-more-label">{item.label}</span>
               {item.navigates && <ChevronIcon className="kow-more-chevron" />}

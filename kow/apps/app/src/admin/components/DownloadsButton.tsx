@@ -1,9 +1,11 @@
-// The admin phone top bar's right slot: the download queue. A count shows what is downloading and a dot what needs a
-// look; a tap opens the queue in a bottom sheet, with the Download page's own Remove action and a way to the full page.
-import { useState } from 'react'
+// The admin phone top bar's Downloads chip, drawn like the Lounge chip: a glass pill. With nothing downloading it is the
+// round icon; while something downloads it widens to a progress ring round the icon and "2 · 38%"; a download that needs
+// a look gives it the amber edge. A tap opens the queue in a bottom sheet, with the Download page's own Remove action and a
+// way to the full page.
+import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { ChevronIcon, DotsIcon, DownloadIcon, Drawer, Menu, TrashIcon } from '@kow/shared'
 import { useQueue } from '../api/acquisition'
-import { duration, progress, queueStatus, useQueueRemove } from '../pages/AcquisitionDownloads'
+import { progress, providerWait, queueEta, queueStatus, useQueueRemove } from '../pages/AcquisitionDownloads'
 import { DOWNLOAD_PATH } from './navItems'
 import { useNavigate } from '../router'
 import './DownloadsButton.css'
@@ -14,10 +16,39 @@ type Entry = NonNullable<ReturnType<typeof useQueue>['data']>['items'][number]
 export const needsLook = (e: Entry) => e.live?.status === 'failed' || e.live?.status === 'warning' || !!e.client_error
 const downloading = (e: Entry) => e.live?.status === 'downloading'
 
+/** How far along the downloads are together, 0 to 1, by bytes; undefined when no download reports its size. */
+export function overall(items: Entry[]): number | undefined {
+  let total = 0
+  let left = 0
+  for (const e of items) {
+    const t = e.live?.total_bytes
+    if (!t) continue
+    total += t
+    left += e.live?.remaining_bytes ?? 0
+  }
+  return total ? Math.min(1, Math.max(0, (total - left) / total)) : undefined
+}
+
+/** The width of `inner`, followed as it changes, so the pill can ease to it (as the Lounge pill does). */
+function useWidth(inner: RefObject<HTMLElement | null>): number | null {
+  const [w, setW] = useState<number | null>(null)
+  useLayoutEffect(() => {
+    const el = inner.current
+    if (!el) return
+    const read = () => setW(el.offsetWidth || null)
+    read()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(read)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [inner])
+  return w
+}
+
 function QueueRow({ e, onRemove }: { e: Entry; onRemove: () => void }) {
   const live = e.live
-  const done = live?.total_bytes ? (live.total_bytes - (live.remaining_bytes ?? 0)) / live.total_bytes : undefined
-  const facts = [queueStatus(e), progress(e), duration(live?.eta_seconds) && `${duration(live?.eta_seconds)} left`].filter(Boolean).join(' · ')
+  const done = live?.total_bytes && !providerWait(live) ? (live.total_bytes - (live.remaining_bytes ?? 0)) / live.total_bytes : undefined
+  const facts = [queueStatus(e), progress(e), queueEta(e) && `${queueEta(e)} left`].filter(Boolean).join(' · ')
   return (
     <li className="dl-row" data-look={needsLook(e) || undefined}>
       <div className="dl-text">
@@ -40,16 +71,26 @@ export function DownloadsButton() {
   const items = queueQ.data?.items ?? []
   const active = items.filter(downloading).length
   const look = items.some(needsLook)
-  const label = `Downloads${active ? `, ${active} downloading` : ''}${look ? ', needs a look' : ''}`
+  const busy = items.filter(downloading)
+  const done = active ? overall(busy) : undefined
+  const pct = done === undefined ? undefined : Math.floor(done * 100)
+  const label = `Downloads${active ? `, ${active} downloading` : ''}${pct !== undefined ? `, ${pct}%` : ''}${look ? ', needs a look' : ''}`
+  const inner = useRef<HTMLSpanElement>(null)
+  const width = useWidth(inner)
+  const style = { width: width ?? undefined, '--dl-p': done ?? 0 } as CSSProperties
   return (
     <>
-      <button type="button" className="icon-btn dl-btn" aria-label="Downloads" title={label} aria-haspopup="dialog" onClick={() => setOpen(true)}>
-        <DownloadIcon />
-        {active > 0 && <span className="dl-badge" aria-hidden="true">{active}</span>}
-        {look && <i className="dl-dot" aria-hidden="true" />}
-      </button>
+      <span className="dl-pill" data-material="control" data-state={active ? 'active' : 'idle'} data-needs={look || undefined} style={style}>
+        <span ref={inner} className="dl-pill-in">
+          <button type="button" className="icon-btn dl-btn" aria-label="Downloads" title={label} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+            <span className="dl-ring" data-progress={done !== undefined || undefined} aria-hidden="true"><DownloadIcon /></span>
+            {active > 0 && <span key="txt" className="dl-txt dl-fade" aria-hidden="true">{active}{pct !== undefined && <> · {pct}%</>}</span>}
+            {look && <i className="dl-dot" aria-hidden="true" />}
+          </button>
+        </span>
+      </span>
       {open && (
-        <Drawer variant="bottom" size="tall" title="Downloads" onClose={() => setOpen(false)} className="dl-sheet">
+        <Drawer variant="bottom" title="Downloads" onClose={() => setOpen(false)} className="dl-sheet">
           {queueQ.isPending ? <p className="dl-note" role="status">Loading…</p>
             : items.length === 0 ? <p className="dl-note">Nothing is downloading.</p>
             : <ul className="dl-list" aria-label="Queue" data-material="panel">{items.map((e) => <QueueRow key={e.id} e={e} onRemove={() => removal.ask(e)} />)}</ul>}

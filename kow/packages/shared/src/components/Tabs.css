@@ -29,14 +29,3 @@
 }
 @media (prefers-reduced-motion: reduce) { .kow-tabs .kow-tab-pill { transition: none !important; } }
 
-/* The phone form (`phoneMenu`): one selector under the page header with the current tab and a chevron down. */
-.tab-select { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; height: var(--control-height); padding: 0 12px 0 14px; border: 1px solid var(--glass-line); border-radius: var(--radius-control); background: var(--active); color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 500; cursor: pointer; }
-.tab-select span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.tab-select svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.tab-select .tab-select-chevron { width: 16px; height: 16px; color: var(--muted); rotate: 90deg; }
-.tab-select:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-.tab-select-list { list-style: none; margin: 0; padding: 0; }
-.tab-select-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 4px; border: 0; border-bottom: 1px solid var(--surface-line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.tab-select-row span { flex: 1; }
-.tab-select-row[aria-pressed="true"] { color: var(--accent); }
-.tab-select-row svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

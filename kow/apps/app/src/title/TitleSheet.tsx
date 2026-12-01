@@ -22,7 +22,7 @@ export function TitleSheet({ onClose }: { onClose: () => void }) {
   const name = res.data ? (res.data.kind === 'movie' ? res.data.movie.title : res.data.series.title) : 'Title'
   // A card that grows into the sheet's picture is the motion: the sheet does not slide in as well.
   return (
-    <Drawer variant="bottom" size="tall" head="float" enter={!arrivedByCard()} title={name} onClose={onClose} className="td-sheet-page">
+    <Drawer variant="bottom" head="float" enter={!arrivedByCard()} title={name} onClose={onClose} className="td-sheet-page">
       <InSheet.Provider value={true}><TitlePage /></InSheet.Provider>
     </Drawer>
   )

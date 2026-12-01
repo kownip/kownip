@@ -6,6 +6,9 @@ import {
   isProviderOff, useDeleteClient, useOidcClients, useOidcRoles, useProviderOn, useRotateKey, type OIDCClient,
 } from '../api/oidc'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
+import { APPS_PATH } from '../components/navItems'
+import { PageLead } from '../components/PageLead'
+import { SectionNav } from '../components/SectionNav'
 import { Link } from '../router'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { AppDrawer } from './AppDrawer'
@@ -98,6 +101,8 @@ export function Apps() {
       <div className="title-row">
         <h1>Apps</h1>
       </div>
+      <PageLead id="apps" />
+      <SectionNav page={APPS_PATH} />
 
       <Toolbar label="App actions" lead={<span className="count">{lead}</span>}>
         <ToolGroup>

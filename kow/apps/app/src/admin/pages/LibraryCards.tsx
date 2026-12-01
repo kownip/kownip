@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import {
-  ChevronIcon, Collapse, DotsIcon, Drawer, Menu, MovieIcon, SeriesIcon, SkeletonBar, usePhoneLayout, type MenuEntry,
+  ChevronIcon, Collapse, DotsIcon, Menu, MovieIcon, SeriesIcon, SkeletonBar, usePhoneLayout, type MenuEntry,
 } from '@kow/shared'
 import type { Job, LibraryCounts } from '../api/client'
 import { Progress } from '../components/JobProgress'
-import { LibraryDetails } from './LibraryDetails'
+import { LibraryDetails, LibrarySheet } from './LibraryDetails'
 import { Dash, StatusPill } from './LibraryStatus'
 import type { LibraryRow } from './librariesModel'
 import './LibraryCards.css'
@@ -160,11 +160,9 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
       </div>
       {running && <div className="library-card-progress"><Progress job={running} library={lib.name} /></div>}
       {phone ? open && (
-        <Drawer variant="bottom" size="tall" title={lib.name} onClose={onToggle} className="library-sheet">
-          <LibraryDetails sheet row={row} counts={counts} jobs={jobs} now={now}
-            onOpen={actions.onOpen} onScan={actions.onScan} onRefreshMetadata={actions.onRefreshMetadata} onEdit={actions.onEdit}
-          />
-        </Drawer>
+        <LibrarySheet onClose={onToggle} row={row} counts={counts} jobs={jobs} now={now}
+          onOpen={actions.onOpen} onScan={actions.onScan} onRefreshMetadata={actions.onRefreshMetadata} onEdit={actions.onEdit}
+        />
       ) : (
         <div id={panelId} aria-hidden={!open || undefined}>
           <Collapse open={open}>

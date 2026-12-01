@@ -1,0 +1,26 @@
+/* The Request dialog (RequestDialog.tsx): the seasons picker, a well per season with its episode count. */
+.rqd-seasons { margin: 0; padding: 0; border: 0; }
+.rqd-seasons legend { padding: 0; margin-bottom: 8px; }
+.rqd-season-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.rqd-season { border-radius: var(--radius-nested); }
+.rqd-season-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: var(--setting-row-h); padding: 6px 14px; cursor: pointer; }
+.rqd-season-name { overflow: hidden; font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
+.rqd-season-facts { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* The quick info card (RequestCard.tsx): the poster beside the facts; on a phone the poster is smaller. */
+.rqc { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: var(--space-md); align-items: start; }
+.rqc-poster { width: 120px; aspect-ratio: 2 / 3; border-radius: var(--radius-item); object-fit: cover; background: var(--raised); }
+.rqc-text { display: grid; gap: 8px; min-width: 0; }
+.rqc-text p { margin: 0; }
+.rqc-meta { color: var(--muted); font-size: var(--fs-sm); }
+.rqc-genres { color: var(--faint); font-size: var(--fs-xs); }
+.rqc-overview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; font-size: var(--fs-sm); }
+.rqc-state { font-size: var(--fs-sm); font-weight: 500; }
+.rqc-state[data-state='none'] { color: var(--muted); font-weight: 400; }
+@media (max-width: 600px) {
+  .rqc { grid-template-columns: 88px minmax(0, 1fr); }
+  .rqc-poster { width: 88px; }
+}
+
+/* The request actions on the Discover page. */
+.rqa { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 10px; }

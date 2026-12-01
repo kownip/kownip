@@ -15,6 +15,7 @@ import {
   jobStateLabel,
   jobStateRank,
   canRerun,
+  jobTarget,
   jobTitle,
   resultSummary,
   type JobRow,
@@ -98,7 +99,7 @@ const CELLS: Record<JobColumnId, (ctx: ColumnContext) => Pick<JobColumn, 'render
   progress: () => ({
     render: (row) =>
       row.job.state === 'running'
-        ? <Progress job={row.job} library={row.library?.name ?? 'Library'} />
+        ? <Progress job={row.job} library={jobTarget(row.job, row.library)} />
         : <Dash />,
   }),
   result: () => ({

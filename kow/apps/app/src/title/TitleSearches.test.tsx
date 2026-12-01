@@ -193,6 +193,45 @@ test('a film has both searches in More actions; its Automatic Search runs the mo
   expect(moss.posts()[0]?.path).toBe('/api/v1/admin/movies/m1/search')
 })
 
+const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+
+test('phone: a film\u2019s More menu has one automatic search (Search Movie), then Manual Search', async () => {
+  phoneWidth()
+  server(true)
+  mount(movie)
+  fireEvent.click(await screen.findByRole('button', { name: 'More' }))
+  const menu = await screen.findByRole('menu', { name: 'More actions' })
+  const labels = within(menu).getAllByRole('menuitem').map((m) => m.textContent?.trim())
+  expect(labels.filter((l) => /Search/.test(l ?? ''))).toEqual(['Search Movie', 'Manual Search…'])
+  expect(labels).not.toContain('Automatic Search')
+})
+
+test('phone: the episode sheet\u2019s round Automatic shows Searching… until moss answers, then the toast says the result', async () => {
+  phoneWidth()
+  let answer!: (r: Response) => void
+  const moss = server(true)
+  const base = vi.mocked(fetch).getMockImplementation()!
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (String(url).startsWith('/api/v1/admin/episodes/e2/search')) {
+      moss.calls.push({ method: 'POST', path: '/api/v1/admin/episodes/e2/search', body: undefined })
+      return new Promise<Response>((resolve) => { answer = resolve })
+    }
+    return base(url as string, init)
+  })
+  mount(series)
+  fireEvent.click(await screen.findByRole('button', { name: /Second/ }))
+  const sheet = await screen.findByRole('dialog', { name: 'S1 · E2' })
+  fireEvent.click(within(sheet).getByRole('button', { name: 'Automatic Search' }))
+  const busy = await within(sheet).findByRole('button', { name: 'Searching' })
+  expect(busy).toBeDisabled()
+  expect(toastText()).toBe('Searching for S1 E2…')
+  fireEvent.click(busy)
+  expect(moss.posts()).toHaveLength(1)
+  answer(json([200, { outcome: 'no_results', reasons: [], releases_found: 0, indexers_asked: 2 }]))
+  await waitFor(() => expect(toastText()).toBe('No releases found'))
+  expect(within(sheet).getByRole('button', { name: 'Automatic Search' })).toBeEnabled()
+})
+
 test('a viewer sees no search anywhere: no nine-dot row, no episode searches, no film searches', async () => {
   server(false)
   mount(series)
@@ -369,4 +408,27 @@ test('Manual Search from an episode menu asks moss for that episode', async () =
   const dialog = await screen.findByRole('dialog', { name: 'Manual Search' })
   await within(dialog).findByRole('table')
   expect(moss.posts()).toEqual([{ method: 'POST', path: '/api/v1/admin/episodes/e2/release-search', body: undefined }])
+})
+
+test('Manual Search is a modal on a wide screen and a bottom sheet with a grab bar at phone width, the name and Search again in its body', async () => {
+  server(true)
+  mountModal()
+  const wide = (await screen.findByRole('dialog', { name: 'Manual Search' })).querySelector('.drawer')!
+  expect(wide).toHaveClass('drawer-modal')
+  expect(wide.querySelector('.drawer-head')).toHaveTextContent('Search again')
+  cleanup()
+
+  phoneWidth()
+  server(true)
+  mountModal()
+  const sheet = (await screen.findByRole('dialog', { name: 'Manual Search' })).querySelector('.drawer')!
+  expect(sheet).toHaveClass('drawer-bottom')
+  expect(sheet).not.toHaveClass('drawer-modal')
+  expect(sheet.querySelector('.drawer-grab')).toBeTruthy()
+  expect(sheet.querySelector('.drawer-head')).not.toHaveTextContent('Search again')
+  const head = sheet.querySelector('.drawer-body .rs-head') as HTMLElement
+  expect(head).toHaveTextContent('Ashfall · S1 E2')
+  expect(within(head).getByRole('button', { name: 'Search again' })).toBeTruthy()
+  await screen.findByRole('table')
+  expect(sheet.querySelector('.rs-scroll .rs-grab-col')).toBeTruthy()
 })

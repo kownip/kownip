@@ -7,7 +7,7 @@
 /* Scrolling down tucks the bar away; scrolling up brings it back. It stays while something in it has focus. */
 .ph-bar[data-hidden]:not(:focus-within) { transform: translateY(-100%); pointer-events: none; }
 
-.ph-brand { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: var(--radius-item); color: var(--muted); }
+.ph-brand { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: var(--radius-item); color: var(--text); }
 .ph-brand svg { width: auto; height: 26px; }
 
 /* The search field takes the free space. Off the Search page it is a button that opens Search. */

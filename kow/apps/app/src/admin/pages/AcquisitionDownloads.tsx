@@ -2,10 +2,11 @@
    and each client's queue), release search, the download queue, history and blocklist, the requests and the
    request settings. The rules that judge a release (profiles, formats, sizes) are in ReleaseSettings. */
 import { useState, type FormEvent } from 'react'
-import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, PlayIcon, SkeletonBar, Surface, Switch, useErrorToast, useToast, EmptyState } from '@kow/shared'
+import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, InfoIcon, PlayIcon, SearchIcon, Segmented, Select, SkeletonBar, Surface, Switch, TextInput, useErrorToast, useToast, EmptyState } from '@kow/shared'
+import { Link } from '../router'
 import {
-  canResume, clientEngineName, indexerPause, kindInfo, useActOnRequest, useHistory, useLibraryProfiles, useQueue, useRemoveGrab, useSetLibraryProfile, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useDeleteMapping,
-  useGrab, useIndexers, useMappings, useRequests, useResumeIndexer, useSaveMapping, useSearchReleases,
+  canResume, clientEngineName, indexerPause, kindInfo, useActOnRequest, useHistory, useLibraryProfiles, useQueue, useRemoveGrab, useRetryGrabImport, useSetLibraryProfile, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useDeleteMapping,
+  useGrab, useGrabById, useIndexers, useRequestGrabs, useMappings, useRequests, useResumeIndexer, useSaveMapping, useSearchReleases,
   type DownloadClient, type FoundRelease, type Grab, type Indexer, type QueueEntry, type ReleaseSearchInput, type RequestAction, type TitleRequest,
 } from '../api/acquisition'
 import { useLibraries, usePatchSettings, useSettings } from '../api/hooks'
@@ -15,6 +16,8 @@ import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { IndexerModal } from '../components/IndexerModal'
 import { AddCard, SettingsCard } from '../components/SettingsCard'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
+import { episodesLine, PROVIDER_WAIT_STEP } from '../../title/acquisition'
+import { DOWNLOAD_PATH, requestDownloadsPath } from '../components/navItems'
 import { byName } from './acquisitionModel'
 import { settingsKey } from './settingsModel'
 import './AcquisitionDownloads.css'
@@ -310,7 +313,7 @@ export function SearchPanel() {
         ...(release.size != null ? { size: release.size } : {}),
         quality: release.quality,
       },
-      { onSuccess: (made) => toast(`Sent ${made.release_title} to ${made.client_name}.`), onError: (e) => showError(e, "Couldn't grab the release") },
+      { onSuccess: (made) => toast(`Sent ${made.release_title} to ${made.client_name}.`), onError: (e) => (e instanceof ApiError && e.code === 'grab_exists' ? toast('This release is already being downloaded.') : showError(e, "Couldn't grab the release")) },
     )
 
   const columns: DataTableColumn<FoundRelease, SearchColumn>[] = [
@@ -343,31 +346,48 @@ export function SearchPanel() {
 
   return (
     <div className="acq-search">
-      <form className="acq-search-form" onSubmit={run} aria-label="Search for releases">
-        <select aria-label="Kind" value={kind} onChange={(e) => setKind(e.target.value as ReleaseSearchInput['kind'])}>
-          <option value="movie">Film</option>
-          <option value="episode">Episode</option>
-          <option value="text">Text</option>
-        </select>
-        <input aria-label="Title" placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
-        {kind === 'movie' && <input aria-label="Year" placeholder="Year" inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} />}
-        {kind === 'episode' && (
-          <>
-            <input aria-label="Season" placeholder="Season" inputMode="numeric" value={season} onChange={(e) => setSeason(e.target.value)} />
-            <input aria-label="Episode" placeholder="Episode" inputMode="numeric" value={episode} onChange={(e) => setEpisode(e.target.value)} />
-          </>
+      <Surface variant="panel" className="acq-search-panel">
+        <form className="acq-search-form" onSubmit={run} aria-label="Search for releases">
+          <div className="acq-search-top">
+            <Segmented
+              label="Kind"
+              options={['movie', 'episode', 'text']}
+              labels={{ movie: 'Film', episode: 'Episode', text: 'Text' }}
+              value={kind}
+              onChange={(v) => setKind(v as ReleaseSearchInput['kind'])}
+            />
+            <Select
+              name="Quality profile"
+              value={profiles.find((p) => p.id === profileId)?.name ?? 'None'}
+              items={profiles.map((p) => ({ label: p.name, checked: p.id === profileId, onSelect: () => setProfile(p.id) }))}
+            />
+          </div>
+          <div className="acq-search-row">
+            <div className="acq-search-query">
+              <SearchIcon />
+              <TextInput aria-label="Title" placeholder={kind === 'text' ? 'Search text' : 'Title'} value={title} onChange={(e) => setTitle(e.target.value)} />
+            </div>
+            {kind === 'movie' && <TextInput className="acq-search-short" aria-label="Year" placeholder="Year" inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} />}
+            {kind === 'episode' && (
+              <>
+                <TextInput className="acq-search-short" aria-label="Season" placeholder="Season" inputMode="numeric" value={season} onChange={(e) => setSeason(e.target.value)} />
+                <TextInput className="acq-search-short" aria-label="Episode" placeholder="Episode" inputMode="numeric" value={episode} onChange={(e) => setEpisode(e.target.value)} />
+              </>
+            )}
+            {kind !== 'text' && <TextInput className="acq-search-id" aria-label="IMDb id" placeholder="IMDb id" value={imdb} onChange={(e) => setImdb(e.target.value)} />}
+            <button className="btn primary acq-search-go" type="submit" disabled={search.isPending || !profileId || (!title.trim() && !imdb.trim())}>
+              {search.isPending ? 'Searching…' : 'Search'}
+            </button>
+          </div>
+        </form>
+        {profiles.length === 0 && !profilesQ.isPending && (
+          <p className="acq-search-note">
+            <InfoIcon />
+            <span>Add a quality profile first: it decides which releases are accepted.</span>
+            <Link to="/releases/profiles">Open Profiles</Link>
+          </p>
         )}
-        {kind !== 'text' && <input aria-label="IMDb id" placeholder="IMDb id" value={imdb} onChange={(e) => setImdb(e.target.value)} />}
-        <select aria-label="Quality profile" value={profileId} onChange={(e) => setProfile(e.target.value)}>
-          {/* With no profile yet the picker is not a blank box: it says what it is for. */}
-          {profiles.length === 0 && <option value="" disabled>Quality profile</option>}
-          {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-        <button className="btn primary" type="submit" disabled={search.isPending || !profileId || (!title.trim() && !imdb.trim())}>
-          {search.isPending ? 'Searching…' : 'Search'}
-        </button>
-      </form>
-      {profiles.length === 0 && !profilesQ.isPending && <p className="acq-help">Add a quality profile first: it decides which releases are accepted.</p>}
+      </Surface>
       {error && <p className="form-error" role="alert">{error}</p>}
       {result && (
         <>
@@ -421,31 +441,54 @@ export function duration(seconds?: number | null): string {
   return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`
 }
 
-const LIVE_LABEL: Record<NonNullable<QueueEntry['live']>['status'], string> = {
-  queued: 'Queued',
-  downloading: 'Downloading',
-  paused: 'Paused',
-  completed: 'Done',
-  failed: 'Failed',
-  warning: 'Warning',
+type QueueRow = QueueEntry
+type QueueLive = NonNullable<QueueEntry['live']>
+
+/** True while the built-in Usenet engine waits for its provider; `eta_seconds` is the time to the next try. */
+export const providerWait = (live: QueueLive | null | undefined): boolean => live?.status === 'checking' && live.step === PROVIDER_WAIT_STEP
+
+/** The time left, or empty while the engine waits for its provider (the status says when it tries again). */
+export const queueEta = (entry: QueueEntry): string => (providerWait(entry.live) ? '' : duration(entry.live?.eta_seconds))
+
+/** The client's word for a download, in the stage names of the title page. */
+const liveLabel = (entry: QueueRow, live: QueueLive): string => {
+  switch (live.status) {
+    case 'queued': return `Sent to ${entry.client_name}`
+    case 'checking':
+      if (providerWait(live)) return ['Verifying', live.step, live.eta_seconds ? `retrying in ${duration(live.eta_seconds)}` : ''].filter(Boolean).join(' · ')
+      return ['Verifying', live.step, typeof live.step_percent === 'number' ? `${Math.floor(live.step_percent)}%` : ''].filter(Boolean).join(' · ')
+    case 'downloading': return 'Downloading'
+    case 'paused': return 'Paused'
+    case 'completed': return 'Importing'
+    case 'failed': return 'Download failed'
+    case 'warning': return 'Stalled'
+  }
 }
 
-/** What a queue row says about its download: the client's word, else why the client could not say. */
+/** What a queue row says about its download, with the same stage names as the title page: moss's import state first,
+    then the client's word, else why the client could not say. */
 export function queueStatus(entry: QueueEntry): string {
-  if (entry.live) return entry.live.seeding ? 'Seeding' : LIVE_LABEL[entry.live.status]
-  if (entry.client_error) return 'Client not reached'
-  return entry.state === 'completed' ? 'Waiting to import' : 'Not in the client'
+  const row = entry
+  if (row.state === 'import_failed') return 'Import failed'
+  if (row.state === 'importing') return 'Importing'
+  if (row.state === 'imported') return 'Adding to library'
+  if (row.live?.seeding) return 'Seeding'
+  if (row.state === 'completed') return 'Importing'
+  if (row.live) return liveLabel(row, row.live)
+  if (row.client_error) return 'Client not reached'
+  return 'Not in the client'
 }
 
-/** `50% of 2.0 GB`; empty when the client gives no size. */
+/** `50% of 2.0 GB`; empty when the client gives no size, and while the release is checked (the status has the
+    check's percent). */
 export function progress(entry: QueueEntry): string {
   const live = entry.live
-  if (!live?.total_bytes) return ''
+  if (!live?.total_bytes || live.status === 'checking') return ''
   const done = live.total_bytes - (live.remaining_bytes ?? 0)
   return `${Math.floor((done / live.total_bytes) * 100)}% of ${bytes(live.total_bytes)}`
 }
 
-type QueueColumn = 'title' | 'client' | 'status' | 'progress' | 'eta' | 'remove'
+type QueueColumn = 'title' | 'client' | 'status' | 'progress' | 'episodes' | 'eta' | 'remove'
 
 /** The open downloads, with what each client says now. Remove takes a download out of its client. */
 /** Remove a download, with its question: whether to blocklist the release too. `ask(entry)` opens it; render `dialog`.
@@ -494,7 +537,13 @@ export function QueuePanel() {
   const queueQ = useQueue()
   const prefs = useTablePrefs(QUEUE_TABLE, [])
   const removal = useQueueRemove()
+  const retryImport = useRetryGrabImport()
+  const requestsQ = useRequests()
+  const toast = useToast()
+  const showError = useErrorToast()
   const items = queueQ.data?.items ?? []
+  /** The episode count of the request a download is for (the request's latest download). */
+  const episodes = (e: QueueEntry) => episodesLine(requestsQ.data?.items.find((r) => r.grab_id === e.id))
 
   const columns: DataTableColumn<QueueEntry, QueueColumn>[] = [
     { id: 'title', header: 'Release', render: (e) => e.release_title, sortValue: (e) => e.release_title, defaultWidth: 420 },
@@ -503,7 +552,7 @@ export function QueuePanel() {
       id: 'status',
       header: 'Status',
       render: (e) => queueStatus(e),
-      cellTitle: (e) => e.client_error ?? e.live?.message ?? e.message ?? undefined,
+      cellTitle: (e) => (e.state === 'import_failed' ? e.message : null) ?? e.client_error ?? e.live?.message ?? e.message ?? undefined,
       sortValue: (e) => queueStatus(e),
     },
     {
@@ -512,15 +561,29 @@ export function QueuePanel() {
       render: (e) => progress(e),
       sortValue: (e) => (e.live?.total_bytes ? 1 - (e.live.remaining_bytes ?? 0) / e.live.total_bytes : -1),
     },
-    { id: 'eta', header: 'Time left', numeric: true, render: (e) => duration(e.live?.eta_seconds), sortValue: (e) => e.live?.eta_seconds ?? Number.MAX_SAFE_INTEGER },
+    { id: 'episodes', header: 'Episodes', render: episodes, sortValue: episodes },
+    { id: 'eta', header: 'Time left', numeric: true, render: queueEta, sortValue: (e) => e.live?.eta_seconds ?? Number.MAX_SAFE_INTEGER },
     {
       id: 'remove',
       header: 'Remove',
       headerHidden: true,
       render: (e) => (
-        <button type="button" className="btn text" aria-label={`Remove ${e.release_title}`} onClick={() => removal.ask(e)}>
-          Remove
-        </button>
+        <>
+          {e.state === 'import_failed' && (
+            <button
+              type="button"
+              className="btn text"
+              aria-label={`Retry import of ${e.release_title}`}
+              disabled={retryImport.isPending}
+              onClick={() => retryImport.mutate(e.id, { onSuccess: () => toast('Trying the import again…'), onError: (err) => showError(err, "Couldn't retry the import") })}
+            >
+              Retry import
+            </button>
+          )}
+          <button type="button" className="btn text" aria-label={`Remove ${e.release_title}`} onClick={() => removal.ask(e)}>
+            Remove
+          </button>
+        </>
       ),
     },
   ]
@@ -539,8 +602,103 @@ export function QueuePanel() {
   )
 }
 
+/** A grab's state in the words of the queue and the history, for a grab the queue does not list now. */
+const GRAB_STATE_LABEL: Record<Grab['state'], string> = {
+  grabbed: 'Sent to client',
+  downloading: 'Downloading',
+  completed: 'Importing',
+  importing: 'Importing',
+  import_failed: 'Import failed',
+  imported: 'Imported',
+  failed: 'Failed',
+  lost: 'Lost',
+  removed: 'Removed',
+}
+
+/** What a grab row says: the queue's words while the queue lists it, else its state. */
+const grabStatus = (g: Grab, live: QueueEntry | undefined): string => (live ? queueStatus(live) : GRAB_STATE_LABEL[g.state] ?? g.state)
+
+type GrabColumn = 'title' | 'client' | 'status' | 'progress' | 'when' | 'remove'
+
+/** Some grabs in any state, with the queue's live words for those it lists: one request's grabs (`request`), or one
+    grab (`grab` with no request). `grab` is highlighted. The chip goes back to the whole queue. */
+export function GrabsPanel({ request, grab }: { request?: string; grab?: string }) {
+  const grabQ = useGrabById(request ? undefined : grab)
+  const requestId = request ?? grabQ.data?.request_id ?? undefined
+  const grabsQ = useRequestGrabs(requestId)
+  const requestsQ = useRequests()
+  const queueQ = useQueue()
+  const prefs = useTablePrefs(QUEUE_TABLE, [])
+  const removal = useQueueRemove()
+  const pending = requestId ? grabsQ.isPending : grabQ.isPending
+  const error = requestId ? grabsQ.error : grabQ.error
+  const items: Grab[] = requestId ? grabsQ.data?.items ?? [] : grabQ.data ? [grabQ.data] : []
+  const live = (g: Grab) => queueQ.data?.items.find((e) => e.id === g.id)
+  const req = requestId ? requestsQ.data?.items.find((r) => r.id === requestId) : undefined
+  const heading = requestId
+    ? `Downloads for ${req ? requestTitle(req) : 'one request'}`
+    : `Download: ${grabQ.data?.release_title ?? 'one grab'}`
+
+  const columns: DataTableColumn<Grab, GrabColumn>[] = [
+    { id: 'title', header: 'Release', render: (g) => g.release_title, sortValue: (g) => g.release_title, defaultWidth: 420 },
+    { id: 'client', header: 'Client', render: (g) => g.client_name, sortValue: (g) => g.client_name },
+    {
+      id: 'status',
+      header: 'Status',
+      render: (g) => grabStatus(g, live(g)),
+      cellTitle: (g) => g.message ?? live(g)?.client_error ?? live(g)?.live?.message ?? undefined,
+      sortValue: (g) => grabStatus(g, live(g)),
+    },
+    { id: 'progress', header: 'Progress', render: (g) => { const e = live(g); return e ? progress(e) : '' } },
+    { id: 'when', header: 'Grabbed', render: (g) => when(g.created_at), sortValue: (g) => g.created_at },
+    {
+      id: 'remove',
+      header: 'Remove',
+      headerHidden: true,
+      render: (g) => {
+        const e = live(g)
+        return e ? <button type="button" className="btn text" aria-label={`Remove ${g.release_title}`} onClick={() => removal.ask(e)}>Remove</button> : null
+      },
+    },
+  ]
+
+  return (
+    <>
+      <p className="acq-focus">
+        <span className="acq-focus-chip">
+          <span className="acq-focus-text">{heading}</span>
+          <Link className="acq-focus-clear" to={DOWNLOAD_PATH} aria-label="Show the whole queue">×</Link>
+        </span>
+      </p>
+      {error && items.length === 0 ? (
+        <ErrorPanel
+          error={error}
+          title="Couldn't load the downloads"
+          onRetry={() => void (requestId ? grabsQ.refetch() : grabQ.refetch())}
+        />
+      ) : items.length === 0 && !pending ? (
+        <EmptyState className="acq-empty">{requestId ? 'This request has no download yet.' : 'There is no download with this id.'}</EmptyState>
+      ) : (
+        <DataTable
+          rows={items}
+          columns={columns}
+          rowKey={(g) => g.id}
+          label={heading}
+          prefs={prefs}
+          pageSize={50}
+          loading={pending}
+          selectedIds={grab ? new Set([grab]) : undefined}
+          initialSort={{ id: 'when', dir: 'desc' }}
+        />
+      )}
+      {removal.dialog}
+    </>
+  )
+}
+
 const RESULT_LABEL: Record<string, string> = {
   imported: 'Imported',
+  import_failed: 'Import failed',
   failed: 'Failed',
   lost: 'Lost',
   removed: 'Removed',
@@ -618,21 +776,28 @@ export function BlocklistPanel() {
 
 // --- requests ----------------------------------------------------------------------
 
-type RequestColumn = 'what' | 'by' | 'library' | 'state' | 'reason' | 'when' | 'actions'
+type RequestColumn = 'what' | 'by' | 'library' | 'state' | 'episodes' | 'reason' | 'when' | 'actions'
 
+/** A request's state, in the stage names of the title page. `wanted` is "Not found yet" unless a search runs now
+    (see `requestLabel`). */
 export const STATE_LABEL: Record<TitleRequest['state'], string> = {
-  pending: 'Waits for approval',
-  wanted: 'Searching',
+  pending: 'Waiting for approval',
+  wanted: 'Not found yet',
   grabbed: 'Downloading',
-  available: 'Available',
+  available: 'Added',
   declined: 'Declined',
   cancelled: 'Cancelled',
 }
 
-/** `The Movie (2021) · season 2 · episodes 1, 2`; the id when the title is gone. */
+/** A request's stage: "Searching" while a search runs now, else its state's name. */
+export const requestLabel = (r: TitleRequest): string => (r.searching && r.state === 'wanted' ? 'Searching' : STATE_LABEL[r.state])
+
+/** `The Movie (2021) · season 2 · episodes 1, 2`; the id when the title is gone. A series request with no season (moss
+    splits it per season later) reads `· all seasons`. */
 export function requestTitle(r: TitleRequest): string {
   const name = r.title ? `${r.title}${r.year ? ` (${r.year})` : ''}` : r.metadata_id
-  return `${name}${r.season != null ? ` · season ${r.season}` : ''}${r.episodes.length ? ` · episodes ${r.episodes.join(', ')}` : ''}`
+  const season = r.season != null ? ` · season ${r.season}` : r.kind === 'episode' ? ' · all seasons' : ''
+  return `${name}${season}${r.episodes.length ? ` · episodes ${r.episodes.join(', ')}` : ''}`
 }
 
 /** The requests. `waiting` lists those that wait for approval, with Approve and Decline; `all` lists every request,
@@ -654,7 +819,7 @@ export function RequestsPanel({ view }: { view: 'waiting' | 'all' }) {
     act.mutate(
       { requestId: r.id, action },
       {
-        onSuccess: (done) => toast(action === 'decline' ? 'Declined the request.' : `The request is ${STATE_LABEL[done.state].toLowerCase()}.`),
+        onSuccess: () => toast({ approve: 'Approved the request.', decline: 'Declined the request.', search: 'Search started.' }[action]),
         onError: (e) => showError(e, "Couldn't change the request"),
       },
     )
@@ -665,7 +830,8 @@ export function RequestsPanel({ view }: { view: 'waiting' | 'all' }) {
     { id: 'library', header: 'Library', render: (r) => libraryName(r.library_id), sortValue: (r) => libraryName(r.library_id) },
     ...(view === 'all'
       ? [
-          { id: 'state', header: 'State', render: (r: TitleRequest) => STATE_LABEL[r.state], sortValue: (r: TitleRequest) => r.state },
+          { id: 'state', header: 'State', render: requestLabel, sortValue: requestLabel },
+          { id: 'episodes', header: 'Episodes', render: (r: TitleRequest) => episodesLine(r), sortValue: (r: TitleRequest) => r.episodes_total ?? -1 },
           { id: 'reason', header: 'Last result', render: (r: TitleRequest) => r.reason ?? '', defaultWidth: 280 },
         ] satisfies DataTableColumn<TitleRequest, RequestColumn>[]
       : []),
@@ -682,6 +848,8 @@ export function RequestsPanel({ view }: { view: 'waiting' | 'all' }) {
           {view === 'all' && (r.state === 'pending' || r.state === 'wanted' || r.state === 'grabbed') && (
             <button type="button" className="btn text" onClick={() => setCancelling(r)}>Cancel</button>
           )}
+          {r.job_id && <Link className="btn text" to={`/jobs/${encodeURIComponent(r.job_id)}`} aria-label={`View job for ${requestTitle(r)}`}>View job</Link>}
+          {r.grab_id && <Link className="btn text" to={requestDownloadsPath(r.id)} aria-label={`View downloads for ${requestTitle(r)}`}>View downloads</Link>}
         </span>
       ),
     },

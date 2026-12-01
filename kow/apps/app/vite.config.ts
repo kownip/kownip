@@ -30,6 +30,10 @@ export default defineConfig({
           '/healthz': target,
           '/images': target,
           '/video': target,
+          // Other apps read the library: /x serves the .strm export's streams, /dav the WebDAV
+          // view of the library.
+          '/x': target,
+          '/dav': target,
           // The OIDC provider: discovery, keys, authorize, token and the rest.
           '/.well-known': target,
           '/oidc': target,

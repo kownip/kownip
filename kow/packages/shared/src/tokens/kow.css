@@ -71,6 +71,7 @@
   --sheen-radius-large: 480px;
   --sheen-edge-large: 2px;
   --glass-line: rgba(255, 255, 255, 0.16);
+  --grabber: rgba(255, 255, 255, 0.5);  /* a grab pill over content (the title sheet), like the phone's home indicator */
   --glass-blur: blur(36px) saturate(1.5);
   --glass-bar: rgba(0, 0, 0, 0.55);   /* the floating header */
   --glass-menu: rgba(18, 18, 18, 0.58); /* menus and toasts: glass, not a solid panel */

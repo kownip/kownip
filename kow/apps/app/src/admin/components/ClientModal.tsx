@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { ApiError, ConfirmDialog, Drawer, ExternalIcon, FolderIcon, KownipWordmark, Segmented, SettingsIcon } from '@kow/shared'
+import { ApiError, Drawer, ExternalIcon, FolderIcon, KownipWordmark, Segmented, SettingsIcon } from '@kow/shared'
 import {
-  CLIENT_KINDS, clientEngineName, kindInfo, useDeleteClient, useSaveClient, useTestClient,
-  type ClientKind, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult,
+  CLIENT_KINDS, clientEngineName, kindInfo, useCheckClientDependents, useDeleteClient, useSaveClient, useTestClient,
+  type ClientDependents, type ClientKind, type DependentsChoice, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult,
 } from '../api/acquisition'
+import { ClientDependentsDialog, dependentsOf, hasDependents, type DependentsAction } from './ClientDependentsDialog'
 import { Field, FormGroup, FormNotice, FormSections, ToggleList, ToggleRow, type FormSection } from './ModalForm'
 import { ENGINE_DETAILS } from './downloadEngineDetails'
 import './AcquisitionForms.css'
@@ -18,6 +19,14 @@ interface ClientModalProps {
 interface Refusal { field?: string; text: string }
 
 type Protocol = 'torrent' | 'usenet'
+/** The Usenet engine's article check: every article, or about 5 %. */
+type Verify = NonNullable<DownloadClientInput['verify']>
+/** The Usenet engine's action when a health check finds missing articles twice. */
+type OnUnhealthy = NonNullable<DownloadClientInput['on_unhealthy']>
+/** Whether a broken Usenet file is first rebuilt from the release's PAR2 files. */
+type Repair = NonNullable<DownloadClientInput['repair']>
+/** What kownip does when a finished download cannot be imported: wait for an admin, or search for another release. */
+type OnImportFailure = NonNullable<DownloadClientInput['on_import_failure']>
 /** The engine choice: a client kind, or kownip's on-demand engine (the built-in kind of the protocol, `on_demand`). */
 type Engine = ClientKind | 'on_demand'
 
@@ -86,7 +95,9 @@ type SectionKey = 'connection' | 'downloads' | 'cleanup'
 /** The section of each field moss can refuse, so a refusal opens it. Name, kind and engine are always in view. */
 const SECTION_OF: Record<string, SectionKey> = {
   host: 'connection', port: 'connection', url_base: 'connection', username: 'connection', secret: 'connection',
-  watch_folder: 'connection', completed_folder: 'connection', connections: 'connection',
+  watch_folder: 'connection', completed_folder: 'connection', connections: 'connection', verify: 'connection',
+  on_unhealthy: 'connection', repair: 'connection',
+  on_import_failure: 'cleanup', redownload_failed: 'cleanup',
   category: 'downloads', priority: 'downloads', seed_ratio: 'downloads', seed_minutes: 'downloads',
 }
 
@@ -105,6 +116,7 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
   const save = useSaveClient()
   const remove = useDeleteClient()
   const test = useTestClient()
+  const check = useCheckClientDependents()
   const formId = useId()
   // Add: pick the engine, then set it up. Edit: open on the settings; the gear goes back to the engines.
   const [step, setStep] = useState<'engine' | 'settings'>(client ? 'settings' : 'engine')
@@ -127,14 +139,24 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
   const [enabled, setEnabled] = useState(client?.enabled ?? true)
   const [removeCompleted, setRemoveCompleted] = useState(client?.remove_completed ?? true)
   const [removeFailed, setRemoveFailed] = useState(client?.remove_failed ?? true)
+  const [onImportFailure, setOnImportFailure] = useState<OnImportFailure>(client?.on_import_failure ?? 'wait')
+  const [redownloadFailed, setRedownloadFailed] = useState(client?.redownload_failed ?? true)
   const [watch, setWatch] = useState(client?.watch_folder ?? '')
   const [done, setDone] = useState(client?.completed_folder ?? '')
   const [ratio, setRatio] = useState(client?.seed_ratio != null ? String(client.seed_ratio) : '')
   const [minutes, setMinutes] = useState(client?.seed_minutes != null ? String(client.seed_minutes) : '')
   const [connections, setConnections] = useState(client?.connections != null ? String(client.connections) : '')
+  // A client saved before the setting (null or missing) checks every article.
+  const [verify, setVerify] = useState<Verify>(client?.verify ?? 'full')
+  // The same for the health check settings: null or missing is moss's default.
+  const [onUnhealthy, setOnUnhealthy] = useState<OnUnhealthy>(client?.on_unhealthy ?? 'research')
+  const [repair, setRepair] = useState<Repair>(client?.repair ?? 'on')
   const [refusal, setRefusal] = useState<Refusal>()
   const [result, setResult] = useState<DownloadClientTestResult>()
-  const [deleting, setDeleting] = useState(false)
+  // The delete or save waiting for a confirm, with what would lose its source. Its counts come from the dependents
+  // check before the request, or from a 409 when they changed in between.
+  const [asking, setAsking] = useState<{ action: DependentsAction; counts: ClientDependents }>()
+  const [checking, setChecking] = useState<DependentsAction>()
   // Empty: the first section shows (Connection when the engine has one), until a tab is picked.
   const [section, setSection] = useState('')
   const info = kindInfo(kind)
@@ -157,6 +179,8 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
     enabled,
     remove_completed: removeCompleted,
     remove_failed: removeFailed,
+    on_import_failure: onImportFailure,
+    redownload_failed: redownloadFailed,
     watch_folder: info.folders ? watch.trim() : '',
     completed_folder: info.folders ? done.trim() : '',
     on_demand: onDemand,
@@ -164,6 +188,7 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
     ...(kind === 'torrent' && minutes ? { seed_minutes: Number(minutes) } : {}),
     // Usenet only; left out, moss opens 8.
     ...(kind === 'usenet' && connections ? { connections: Number(connections) } : {}),
+    ...(kind === 'usenet' ? { verify, on_unhealthy: onUnhealthy, repair } : {}),
   })
   const edit = () => { setRefusal(undefined); setResult(undefined) }
 
@@ -193,6 +218,42 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
     stepRef.current?.querySelector<HTMLElement>('[data-step-focus]')?.focus()
   }, [step, moved])
 
+  /** A refused delete or save: a 409 `client_has_dependents` asks about the files; anything else shows the refusal. */
+  const refused = (action: DependentsAction) => (e: unknown) => {
+    const counts = dependentsOf(e)
+    if (counts) return setAsking({ action, counts })
+    setAsking(undefined)
+    refuse(refusalFor(e))
+  }
+  const again = (choice?: DependentsChoice) => (choice === 'redownload' ? ' kownip removes its files and searches for them again.' : '')
+
+  const runSave = (dependents?: DependentsChoice) => save.mutate(
+    { client: input(), existing: client?.id, dependents },
+    { onSuccess: (saved) => onSaved(client ? `Saved ${saved.name}.${again(dependents)}` : `Added ${saved.name}.`), onError: refused('save') },
+  )
+  const runDelete = (dependents?: DependentsChoice) => {
+    if (!client) return
+    remove.mutate({ client: client.id, dependents }, { onSuccess: () => onSaved(`Deleted ${client.name}.${again(dependents)}`), onError: refused('delete') })
+  }
+
+  /** Asks moss what would lose its source, then confirms. A delete always confirms; a save confirms only when
+      something depends on the client, and else saves at once. */
+  const confirmAfterCheck = (action: DependentsAction) => {
+    if (!client) return
+    setRefusal(undefined)
+    setChecking(action)
+    check.mutate(client.id, {
+      onSuccess: (counts) => (action === 'save' && !hasDependents(counts) ? runSave() : setAsking({ action, counts })),
+      onError: (e) => refuse(refusalFor(e)),
+      onSettled: () => setChecking(undefined),
+    })
+  }
+
+  // A save takes a source away from library files when a built-in client changes kind, or a Usenet engine changes
+  // its provider (host, port or user name). Moss decides; this only says when to ask it first.
+  const takesSource = !!client && !!kindInfo(client.kind).builtin && (kind !== client.kind
+    || (kind === 'usenet' && (host.trim() !== (client.host ?? '') || port !== (client.port ? String(client.port) : '') || username.trim() !== (client.username ?? ''))))
+
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (step === 'engine') {
@@ -200,10 +261,8 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
       go('settings')
       return
     }
-    save.mutate(
-      { client: input(), existing: client?.id },
-      { onSuccess: (saved) => onSaved(client ? `Saved ${saved.name}.` : `Added ${saved.name}.`), onError: (e) => refuse(refusalFor(e)) },
-    )
+    if (takesSource) confirmAfterCheck('save')
+    else runSave()
   }
 
   const runTest = () => {
@@ -242,11 +301,11 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
     <>
       {notice}
       {client
-        ? <button className="btn danger drawer-foot-start" type="button" onClick={() => setDeleting(true)}>Delete</button>
+        ? <button className="btn danger drawer-foot-start" type="button" onClick={() => confirmAfterCheck('delete')} disabled={!!checking}>{checking === 'delete' ? 'Checking…' : 'Delete'}</button>
         : <button className="btn drawer-foot-start" type="button" onClick={() => go('engine')}>Back</button>}
       <button className="btn" type="button" onClick={runTest} disabled={test.isPending}>{test.isPending ? 'Testing…' : 'Test'}</button>
       <button className="btn" type="button" onClick={onClose}>Cancel</button>
-      <button className="btn primary" type="submit" form={formId} disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save'}</button>
+      <button className="btn primary" type="submit" form={formId} disabled={save.isPending || !!checking}>{save.isPending ? 'Saving…' : checking === 'save' ? 'Checking…' : 'Save'}</button>
     </>
   )
 
@@ -409,6 +468,31 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
             <input type="number" min={1} max={100} value={connections} placeholder="8" onChange={(e) => { setConnections(e.target.value); edit() }} />
           </Field>
         )}
+        {kind === 'usenet' && (
+          <Field label="Article check" wide hint="Before a release is added, check that its articles exist on the server. Every article is slower but finds more broken releases." error={errorOf('verify')}>
+            <select value={verify} onChange={(e) => { setVerify(e.target.value as Verify); edit() }}>
+              <option value="full">Every article</option>
+              <option value="sample">A sample (5 %)</option>
+            </select>
+          </Field>
+        )}
+        {kind === 'usenet' && (
+          <Field label="When a file is broken" wide hint="Health checks look for missing articles after a file is added. This happens when a missing article is found twice." error={errorOf('on_unhealthy')}>
+            <select value={onUnhealthy} onChange={(e) => { setOnUnhealthy(e.target.value as OnUnhealthy); edit() }}>
+              <option value="research">Search for another release</option>
+              <option value="remove">Remove the file</option>
+              <option value="nothing">Do nothing</option>
+            </select>
+          </Field>
+        )}
+        {kind === 'usenet' && (
+          <Field label="PAR2 repair" wide hint="Rebuild missing articles from the release's PAR2 files. This reads the whole release once." error={errorOf('repair')}>
+            <select value={repair} onChange={(e) => { setRepair(e.target.value as Repair); edit() }}>
+              <option value="on">On</option>
+              <option value="off">Off</option>
+            </select>
+          </Field>
+        )}
         {needsHost && kind !== 'usenet' && (
           <Field label="URL base" wide hint="Only behind a reverse proxy." error={errorOf('url_base')}>
             <input value={urlBase} {...plain} placeholder={`/${kind}`} onChange={(e) => { setUrlBase(e.target.value); edit() }} />
@@ -469,7 +553,15 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
         <ToggleList>
           <ToggleRow label="Remove completed downloads after import" checked={removeCompleted} onChange={(on) => { setRemoveCompleted(on); edit() }} />
           <ToggleRow label="Remove failed downloads" checked={removeFailed} onChange={(on) => { setRemoveFailed(on); edit() }} />
+          <ToggleRow label="Search again after a failed download" hint="Block the release and look for another one, also for downloads that no request asked for." checked={redownloadFailed} onChange={(on) => { setRedownloadFailed(on); edit() }} />
         </ToggleList>
+        {errorOf('redownload_failed') && <span className="mform-error" role="alert">{errorOf('redownload_failed')}</span>}
+        <Field label="When an import fails" wide hint="Wait keeps the download until you retry the import or remove it. Search blocks this release and looks for another one." error={errorOf('on_import_failure')}>
+          <select value={onImportFailure} onChange={(e) => { setOnImportFailure(e.target.value as OnImportFailure); edit() }}>
+            <option value="wait">Wait for me</option>
+            <option value="research">Search for another release</option>
+          </select>
+        </Field>
       </FormGroup>
     ),
   }
@@ -489,19 +581,16 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
             : <FormSections label="Sections" sections={sections} value={section} onChange={setSection} aside={aside} head={head} />}
         </div>
       </form>
-      {deleting && client && (
-        <ConfirmDialog
-          tone="danger"
-          layer="page"
-          title={`Delete ${client.name}?`}
-          confirmLabel="Delete"
-          pendingLabel="Deleting…"
-          pending={remove.isPending}
-          onConfirm={() => remove.mutate(client.id, { onSuccess: () => onSaved(`Deleted ${client.name}.`), onError: (e) => { setDeleting(false); refuse(refusalFor(e)) } })}
-          onCancel={() => setDeleting(false)}
-        >
-          <p>kownip stops sending releases to it. Nothing is removed from the client.</p>
-        </ConfirmDialog>
+      {asking && client && (
+        <ClientDependentsDialog
+          action={asking.action}
+          name={client.name}
+          protocol={kindInfo(client.kind).protocol}
+          counts={asking.counts}
+          pending={asking.action === 'delete' ? remove.isPending : save.isPending}
+          onChoose={asking.action === 'delete' ? runDelete : runSave}
+          onCancel={() => setAsking(undefined)}
+        />
       )}
     </Drawer>
   )

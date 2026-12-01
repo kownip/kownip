@@ -153,12 +153,12 @@ export function ConfirmDialog({
       >
         <h2 id={titleId}>{title}</h2>
         <div className="confirm-body" id={bodyId}>{children}</div>
-        <div className="confirm-actions">
+        <div className={`confirm-actions${actions ? ' has-extra' : ''}`}>
           {actions && <div className="confirm-extra">{actions}</div>}
           <button
             ref={cancel}
             type="button"
-            className="btn"
+            className="btn confirm-cancel"
             data-autofocus
             disabled={pending}
             onClick={() => cancelNow.current()}
@@ -169,7 +169,7 @@ export function ConfirmDialog({
             <button
               ref={confirm}
               type="button"
-              className={`btn${tone === 'danger' ? ' danger' : ' primary'}`}
+              className={`btn confirm-ok${tone === 'danger' ? ' danger' : ' primary'}`}
               disabled={pending || confirmDisabled}
               aria-busy={pending || undefined}
               onClick={onConfirm}
