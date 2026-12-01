@@ -221,6 +221,7 @@ async fn configuration(State(state): State<Arc<Mutex<State_>>>) -> Response {
         "backdrop_sizes": ["w300", "w780", "w1280", "original"],
         "poster_sizes": ["w92", "w154", "w185", "w342", "w500", "w780", "original"],
         "still_sizes": ["w92", "w185", "w300", "original"],
+        "profile_sizes": ["w45", "w185", "h632", "original"],
     }}))
     .into_response()
 }

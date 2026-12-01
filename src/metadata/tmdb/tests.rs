@@ -1109,7 +1109,7 @@ fn credit_roles_jobs_and_guests() {
         r#"{"cast":[{"id":1,"name":"Actor","order":0,"roles":[{"credit_id":"a","character":"First","episode_count":3},{"credit_id":"b","character":"Second","episode_count":1}]}],"guest_stars":[{"id":2,"name":"Guest","character":"Visitor"}],"crew":[{"id":3,"name":"Crew","department":"Writing","jobs":[{"credit_id":"c","job":"Writer","episode_count":2}]}]}"#,
     )
     .expect("credits json");
-    let credits = response.credits().expect("credits");
+    let credits = response.credits("").expect("credits");
     assert_eq!(credits.len(), 4);
     assert_eq!(credits[1].character, "Second");
     assert_eq!(credits[2].character, "Visitor");
@@ -1119,7 +1119,7 @@ fn credit_roles_jobs_and_guests() {
     let incomplete: super::credits::CreditResponse =
         serde_json::from_str(r#"{"cast":[]}"#).expect("incomplete");
     assert!(
-        incomplete.credits().is_none(),
+        incomplete.credits("").is_none(),
         "incomplete response must not replace credits"
     );
 }
@@ -1140,6 +1140,60 @@ async fn episode_credits_fetch_and_incomplete_response() {
         client.episode_credits("1399", 1, 1).await.is_err(),
         "an incomplete response was accepted"
     );
+    fake.close();
+}
+
+#[tokio::test]
+async fn credit_photos_are_absolute_urls() {
+    let fake = Fake::new().await;
+    fake.set_body(
+        "/configuration",
+        r#"{"images":{"secure_base_url":"https://img.example/p/","profile_sizes":["w45","w185","original"]}}"#,
+    );
+    fake.set_body(
+        "/tv/1399/season/1/episode/1/credits",
+        r#"{"cast":[{"id":1,"name":"Actor","profile_path":"/abc.jpg"},{"id":2,"name":"No Photo","profile_path":null}],"guest_stars":[],"crew":[{"id":3,"name":"Crew","job":"Director","profile_path":""}]}"#,
+    );
+    let client = fake.client(keyed());
+    let credits = client.episode_credits("1399", 1, 1).await.expect("credits");
+    let urls: Vec<&str> = credits.iter().map(|c| c.profile_url.as_str()).collect();
+    assert_eq!(urls, ["https://img.example/p/w185/abc.jpg", "", ""]);
+    fake.close();
+
+    // A size TMDB does not advertise falls back to the original.
+    let fake = Fake::new().await;
+    fake.set_body(
+        "/configuration",
+        r#"{"images":{"secure_base_url":"https://img.example/p/","profile_sizes":["w45"]}}"#,
+    );
+    fake.set_body(
+        "/tv/1399/season/1/episode/1/credits",
+        r#"{"cast":[{"id":1,"name":"Actor","profile_path":"/abc.jpg"}],"guest_stars":[],"crew":[]}"#,
+    );
+    let credits = fake
+        .client(keyed())
+        .episode_credits("1399", 1, 1)
+        .await
+        .expect("credits");
+    assert_eq!(
+        credits[0].profile_url,
+        "https://img.example/p/original/abc.jpg"
+    );
+    fake.close();
+
+    // Without any photo the configuration is not fetched.
+    let fake = Fake::new().await;
+    fake.set_body(
+        "/tv/1399/season/1/episode/1/credits",
+        r#"{"cast":[{"id":1,"name":"Actor"}],"guest_stars":[],"crew":[]}"#,
+    );
+    let credits = fake
+        .client(keyed())
+        .episode_credits("1399", 1, 1)
+        .await
+        .expect("credits");
+    assert_eq!(credits[0].profile_url, "");
+    assert_eq!(fake.count("/configuration"), 0);
     fake.close();
 }
 

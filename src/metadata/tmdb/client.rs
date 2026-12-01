@@ -23,6 +23,8 @@ pub struct ImageConfig {
     pub backdrop_sizes: Vec<String>,
     /// The advertised still sizes.
     pub still_sizes: Vec<String>,
+    /// The advertised profile (person photo) sizes.
+    pub profile_sizes: Vec<String>,
 }
 
 /// Go's `url.QueryEscape`.
@@ -189,6 +191,7 @@ impl Client {
             poster_sizes: list("poster_sizes"),
             backdrop_sizes: list("backdrop_sizes"),
             still_sizes: list("still_sizes"),
+            profile_sizes: list("profile_sizes"),
         };
         *guard = Some(config.clone());
         Ok(Arc::new(config))

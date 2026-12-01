@@ -595,14 +595,16 @@ impl Store {
 
     // --- credits --------------------------------------------------------
 
-    /// Atomically replaces one provider's credits for one owner.
+    /// Atomically replaces one provider's credits for one owner. Returns each
+    /// credited person once, with the photo URL now stored for them.
     pub async fn replace_credits(
         &self,
         kind: &str,
         id: &str,
         provider: &str,
         credits: &[Credit],
-    ) -> Result<()> {
+    ) -> Result<Vec<PersonPhoto>> {
+        let mut people: Vec<PersonPhoto> = Vec::new();
         let mut tx = self.db.begin().await?;
         tx.query(
             &self.q("DELETE FROM credits WHERE owner_kind = ? AND owner_id = ? AND provider = ?"),
@@ -619,12 +621,12 @@ impl Store {
             let person_id = new_id();
             tx.query(&self.q(
                 "INSERT INTO people (id, provider, provider_id, name, original_name, gender, \
-                 known_for_department, popularity, profile_path) \
+                 known_for_department, popularity, profile_url) \
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) \
                  ON CONFLICT (provider, provider_id) DO UPDATE SET name = excluded.name, \
                  original_name = excluded.original_name, gender = excluded.gender, \
                  known_for_department = excluded.known_for_department, \
-                 popularity = excluded.popularity, profile_path = excluded.profile_path",
+                 popularity = excluded.popularity, profile_url = excluded.profile_url",
             ))
             .bind(person_id)
             .bind(provider)
@@ -634,7 +636,7 @@ impl Store {
             .bind(c.gender)
             .bind(c.known_for_department.clone())
             .bind(c.popularity)
-            .bind(c.profile_path.clone())
+            .bind(c.profile_url.clone())
             .execute_tx(&mut tx)
             .await?;
             let person = tx
@@ -644,6 +646,14 @@ impl Store {
                 .fetch_one_tx(&mut tx)
                 .await?;
             let person_id: String = person.get("id")?;
+            // A person credited twice keeps the URL written last.
+            match people.iter_mut().find(|p| p.person_id == person_id) {
+                Some(seen) => seen.profile_url = c.profile_url.clone(),
+                None => people.push(PersonPhoto {
+                    person_id: person_id.clone(),
+                    profile_url: c.profile_url.clone(),
+                }),
+            }
             tx.query(&self.q(
                 "INSERT INTO credits (id, owner_kind, owner_id, provider, person_id, provider_credit_id, \
                  kind, character_name, department, job, billing_order, episode_count) \
@@ -665,7 +675,7 @@ impl Store {
             .await?;
         }
         tx.commit().await?;
-        Ok(())
+        Ok(people)
     }
 
     // --- series and episode metadata ------------------------------------

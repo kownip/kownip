@@ -256,7 +256,7 @@ fn credits(characters: &[Character]) -> Vec<Credit> {
             } else {
                 String::new()
             },
-            profile_path: absolute_image(&c.person_image),
+            profile_url: absolute_image(&c.person_image),
             kind: if cast { "cast" } else { "crew" }.to_string(),
             character: if cast { c.name.clone() } else { String::new() },
             department: department.to_string(),

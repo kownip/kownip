@@ -108,6 +108,86 @@ async fn logo_migration_preserves_images() {
 }
 
 #[tokio::test]
+async fn person_photos_migration_keeps_rows_and_queues_a_refresh() {
+    let db = open(&Config {
+        db_driver: "sqlite".to_string(),
+        db_dsn: ":memory:".to_string(),
+        ..Config::default()
+    })
+    .await
+    .unwrap();
+
+    create_migrations_table(&db).await.unwrap();
+    for (version, body) in MIGRATIONS {
+        if *version == "0065_person_photos" {
+            break;
+        }
+        apply_migration(&db, version, body).await.unwrap();
+    }
+    for query in [
+        "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('lib1', 'Movies', 'movies', '/m', 1)",
+        "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('lib2', 'Shows', 'shows', '/s', 1)",
+        "INSERT INTO credits_backfill_pending (library_id) VALUES ('lib2')",
+        "INSERT INTO people (id, provider, provider_id, name, original_name, gender, known_for_department, popularity, profile_path) \
+         VALUES ('p1', 'tmdb', '7', 'A', 'A', 0, 'Acting', 1.0, '/abc.jpg')",
+        "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, source_url, created_at, last_viewed_at, size_bytes) \
+         VALUES ('img', 'episode', 'e1', 'still', 'images/e1/still.jpg', 'https://x/s.jpg', 5, 6, 7)",
+    ] {
+        exec(&db, query).await.unwrap_or_else(|e| panic!("{query}: {e}"));
+    }
+
+    db.migrate().await.unwrap();
+
+    let people = db
+        .fetch_one("SELECT profile_url FROM people WHERE id = 'p1'")
+        .await
+        .unwrap();
+    assert_eq!(people.get_index::<String>(0).unwrap(), "/abc.jpg");
+    let image = db
+        .fetch_one(
+            "SELECT owner_kind, kind, file_path, source_url, created_at, last_viewed_at, size_bytes \
+             FROM images WHERE id = 'img'",
+        )
+        .await
+        .unwrap();
+    assert_eq!(image.get_index::<String>(0).unwrap(), "episode");
+    assert_eq!(image.get_index::<String>(1).unwrap(), "still");
+    assert_eq!(image.get_index::<String>(2).unwrap(), "images/e1/still.jpg");
+    assert_eq!(image.get_index::<String>(3).unwrap(), "https://x/s.jpg");
+    assert_eq!(image.get_index::<i64>(4).unwrap(), 5);
+    assert_eq!(image.get_index::<i64>(5).unwrap(), 6);
+    assert_eq!(image.get_index::<i64>(6).unwrap(), 7);
+    assert_eq!(
+        count(&db, "credits_backfill_pending").await,
+        2,
+        "every library is queued once"
+    );
+    exec(
+        &db,
+        "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, created_at) \
+         VALUES ('photo', 'person', 'p1', 'profile', 'images/p1/profile.jpg', 8)",
+    )
+    .await
+    .expect("a person's profile photo is allowed");
+    assert!(
+        exec(
+            &db,
+            "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, created_at) \
+             VALUES ('bad', 'person', 'p1', 'portrait', 'x.jpg', 8)",
+        )
+        .await
+        .is_err(),
+        "the kind check stays"
+    );
+    let indexes = scalar_i64(
+        &db,
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'images_owner'",
+    )
+    .await;
+    assert_eq!(indexes, 1, "the owner index is back");
+}
+
+#[tokio::test]
 async fn catalog_schema_sqlite() {
     let db = open(&Config {
         db_driver: "sqlite".to_string(),

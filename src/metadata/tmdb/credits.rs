@@ -8,7 +8,8 @@ use serde::Deserialize;
 use crate::catalog::Credit;
 use crate::metadata::{Error, Result};
 
-use super::Client;
+use super::client::pick_size;
+use super::{Client, PROFILE_SIZE};
 
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct CreditPerson {
@@ -86,9 +87,19 @@ pub(crate) struct CreditResponse {
 }
 
 impl CreditResponse {
+    /// Whether any credited person has a photo.
+    fn has_profiles(&self) -> bool {
+        [&self.cast, &self.guest_stars, &self.crew]
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|person| !person.profile_path.is_empty())
+    }
+
     /// The provider's credits, or `None` when the response did not carry the
-    /// block at all.
-    pub(crate) fn credits(&self) -> Option<Vec<Credit>> {
+    /// block at all. `profile_base` is the image host and size a photo path
+    /// is joined to (`https://image.tmdb.org/t/p/w185`).
+    pub(crate) fn credits(&self, profile_base: &str) -> Option<Vec<Credit>> {
         let cast = self.cast.as_ref()?;
         let crew = self.crew.as_ref()?;
         let mut out: Vec<Credit> = Vec::new();
@@ -109,7 +120,7 @@ impl CreditResponse {
                     gender: person.gender,
                     known_for_department: person.known_for_department.clone(),
                     popularity: person.popularity,
-                    profile_path: person.profile_path.clone(),
+                    profile_url: profile_url(profile_base, &person.profile_path),
                     kind: kind.to_string(),
                     character: person.character.clone(),
                     department: person.department.clone(),
@@ -144,7 +155,42 @@ impl CreditResponse {
     }
 }
 
+/// The absolute URL of a photo path; an empty path has none.
+fn profile_url(base: &str, path: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    format!(
+        "{}/{}",
+        base.trim_end_matches('/'),
+        path.trim_start_matches('/')
+    )
+}
+
 impl Client {
+    /// The credits of a details response with absolute photo URLs, or `None`
+    /// when the response carried no complete credits block. The image
+    /// configuration is fetched only when some person has a photo.
+    pub(crate) async fn resolve_credits(
+        &self,
+        response: Option<&CreditResponse>,
+    ) -> Result<Option<Vec<Credit>>> {
+        let Some(response) = response else {
+            return Ok(None);
+        };
+        let base = if response.has_profiles() {
+            let config = self.images().await?;
+            format!(
+                "{}/{}",
+                config.base_url.trim_end_matches('/'),
+                pick_size(&config.profile_sizes, PROFILE_SIZE)
+            )
+        } else {
+            String::new()
+        };
+        Ok(response.credits(&base))
+    }
+
     /// Fetches the complete credits of a single episode.
     pub async fn episode_credits(
         &self,
@@ -164,8 +210,8 @@ impl Client {
         let body = self.get(&path, values).await?;
         let response: CreditResponse = serde_json::from_slice(&body)
             .map_err(|e| Error::Message(format!("tmdb: decode episode credits: {e}")))?;
-        response
-            .credits()
+        self.resolve_credits(Some(&response))
+            .await?
             .ok_or_else(|| Error::Message("tmdb: incomplete episode credits response".to_string()))
     }
 }

@@ -476,8 +476,8 @@ async fn credits_replace_and_rollback() {
         .await
         .expect("list");
     assert_eq!(credits.len(), 1);
-    assert_eq!(credits[0].name, "Keanu Reeves");
-    assert_eq!(credits[0].character, "Neo");
+    assert_eq!(credits[0].credit.name, "Keanu Reeves");
+    assert_eq!(credits[0].credit.character, "Neo");
     // An invalid credit rejects the whole replace.
     let bad = vec![Credit {
         provider: "tmdb".to_string(),

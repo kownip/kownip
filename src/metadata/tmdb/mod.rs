@@ -94,6 +94,8 @@ pub const SEARCH_POSTER_SIZE: &str = "w185";
 pub const STILL_SIZE: &str = "w300";
 /// The size of an episode still for the episode details.
 pub const STILL_LARGE_SIZE: &str = "original";
+/// The size of a cast or crew member's photo.
+pub const PROFILE_SIZE: &str = "w185";
 
 /// Configures a [`Client`].
 #[derive(Default)]

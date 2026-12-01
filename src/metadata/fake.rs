@@ -326,8 +326,8 @@ impl Store for FakeStore {
         _owner_id: &str,
         _provider: &str,
         _credits: &[Credit],
-    ) -> catalog::Result<()> {
-        Ok(())
+    ) -> catalog::Result<Vec<catalog::PersonPhoto>> {
+        Ok(Vec::new())
     }
 
     async fn replace_series_guide(

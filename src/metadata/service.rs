@@ -228,14 +228,16 @@ impl Service {
         for info in &infos {
             if let Some(credits) = &info.credits {
                 if let Err(e) = self
-                    .store
-                    .replace_credits(catalog::OWNER_MOVIE, movie_id, &info.provider, credits)
+                    .store_credits(
+                        catalog::OWNER_MOVIE,
+                        movie_id,
+                        &info.provider,
+                        credits,
+                        cancel,
+                    )
                     .await
                 {
-                    return (
-                        Some(Outcome::Matched),
-                        Some(Error::Catalog(e).context("metadata: replace movie credits")),
-                    );
+                    return (Some(Outcome::Matched), Some(e));
                 }
             }
             if let Err(e) = self
