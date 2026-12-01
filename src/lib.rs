@@ -27,6 +27,7 @@ pub mod admin;
 pub mod app;
 pub mod catalog;
 pub mod download;
+pub mod export;
 pub mod indexer;
 pub mod metadata;
 pub mod naming;

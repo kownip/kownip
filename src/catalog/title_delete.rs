@@ -57,6 +57,7 @@ impl Store {
         self.finish_delete(&mut tx, "series", TITLE_SERIES, id, &library_id)
             .await?;
         tx.commit().await?;
+        self.tree_changed();
         self.drop_title_row(metadata_id, &mut out).await?;
         Ok(out)
     }
@@ -86,6 +87,7 @@ impl Store {
         self.finish_delete(&mut tx, "movies", TITLE_MOVIE, id, &library_id)
             .await?;
         tx.commit().await?;
+        self.tree_changed();
         self.drop_title_row(metadata_id, &mut out).await?;
         Ok(out)
     }

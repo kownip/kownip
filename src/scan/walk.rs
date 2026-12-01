@@ -14,6 +14,7 @@ use crate::catalog::{self, Library, VideoFile};
 use crate::metadata::TitleRef;
 use crate::platform::tasks::{self, NewTask, Priority, Runtime, Task, TaskFailure};
 use crate::storage::local::version_of;
+use crate::storage::stream::{self, Marker};
 use crate::timestamp::Timestamp;
 
 /// How many files the walk indexes, stamps and turns into probe tasks at a
@@ -54,6 +55,9 @@ struct OnDisk {
     size: i64,
     mtime: Timestamp,
     version: String,
+    /// For a marker: its content, when it can be read. Read once here, for
+    /// the recorded size and the file's `stream_sources` row.
+    marker: Option<Marker>,
 }
 
 /// The `scan.walk` handler.
@@ -199,9 +203,7 @@ pub(crate) async fn walk(
         .touch_scan(&lib.id, now)
         .await
         .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
-    if let Some(hook) = scanner.after_scan.get() {
-        hook();
-    }
+    scanner.after_scan.fire();
     let result = walker.state.result.clone();
     walker
         .rt
@@ -437,6 +439,7 @@ impl Walker<'_> {
                         .save_video_file(&mut file, &mut [])
                         .await
                         .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
+                    self.record_source(&file.id, disk.marker.as_ref()).await?;
                     self.state.result.added += 1;
                     stamp.push(file.id.clone());
                     probes.push(probe_task(&file));
@@ -455,6 +458,7 @@ impl Walker<'_> {
                         .save_video_file(&mut ex, &mut [])
                         .await
                         .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
+                    self.record_source(&ex.id, disk.marker.as_ref()).await?;
                     self.state.result.updated += 1;
                     stamp.push(ex.id.clone());
                     probes.push(probe_task(&ex));
@@ -503,6 +507,28 @@ impl Walker<'_> {
             dir: dir.to_string(),
         });
         Ok(())
+    }
+
+    /// Records the `stream_sources` row of file `id` from its marker, read
+    /// by this scan, so listings of the export tree have the release name
+    /// without reading the marker. A file that is not a marker, or whose
+    /// marker cannot be read, gets none here (the periodic seed retries).
+    async fn record_source(
+        &self,
+        id: &str,
+        marker: Option<&Marker>,
+    ) -> std::result::Result<(), TaskFailure> {
+        let Some(marker) = marker else {
+            return Ok(());
+        };
+        crate::acquisition::stream_sources::record(
+            self.scanner.store.db(),
+            id,
+            marker,
+            Timestamp::now().0,
+        )
+        .await
+        .map_err(|e| TaskFailure::plain(format!("scan: {e}")))
     }
 
     /// Resolves one new file to its owner, creating rows as needed.
@@ -627,14 +653,22 @@ async fn stat_files(root: &str, rels: &[String]) -> HashMap<String, StatResult> 
         for rel in rels {
             let path = std::path::Path::new(&root).join(&rel);
             let result = match std::fs::metadata(&path) {
-                Ok(meta) if meta.is_file() => Ok(OnDisk {
-                    rel: rel.clone(),
-                    // A marker records its stream size (see
-                    // `stream::recorded_size`); `version` stays on-disk.
-                    size: crate::storage::stream::recorded_size(&path, &meta) as i64,
-                    mtime: Timestamp(mtime_ms(&meta)),
-                    version: version_of(&meta),
-                }),
+                Ok(meta) if meta.is_file() => {
+                    let marker = if stream::is_marker(&rel) {
+                        stream::read_marker(&path)
+                    } else {
+                        None
+                    };
+                    Ok(OnDisk {
+                        rel: rel.clone(),
+                        // A marker records its stream size (as
+                        // `stream::recorded_size`); `version` stays on-disk.
+                        size: marker.as_ref().map_or(meta.len(), Marker::size) as i64,
+                        mtime: Timestamp(mtime_ms(&meta)),
+                        version: version_of(&meta),
+                        marker,
+                    })
+                }
                 Ok(_) => Err((true, String::new())),
                 Err(e) => Err((e.kind() == std::io::ErrorKind::NotFound, e.to_string())),
             };

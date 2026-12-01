@@ -5,6 +5,7 @@
 pub mod api;
 pub mod config;
 pub mod db;
+pub mod hooks;
 pub mod identity;
 pub mod languagecode;
 pub mod logging;
@@ -13,3 +14,5 @@ pub mod metrics;
 pub mod registry;
 pub mod secrets;
 pub mod tasks;
+#[cfg(test)]
+pub mod testlog;

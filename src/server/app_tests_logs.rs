@@ -49,7 +49,7 @@ async fn request_rows_carry_the_request_id_and_the_user() {
     let built = logs::build(options(dir.path(), Level::Debug));
     let guard = built.guard.expect("writer");
     let levels = built.levels;
-    let _default = tracing::subscriber::set_default(built.subscriber);
+    let _default = crate::platform::testlog::capture(built.subscriber);
     let mut env = new_env().await;
     env.use_tracing_request_log().await;
     // The app sets the configured level; keep the test's.
@@ -106,7 +106,7 @@ async fn only_failed_requests_at(level: Level) {
     let built = logs::build(options(dir.path(), level));
     let guard = built.guard.expect("writer");
     let levels = built.levels;
-    let _default = tracing::subscriber::set_default(built.subscriber);
+    let _default = crate::platform::testlog::capture(built.subscriber);
     let mut env = new_env().await;
     env.use_tracing_request_log().await;
     // The app sets the configured level; keep the test's.

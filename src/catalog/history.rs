@@ -38,6 +38,9 @@ pub mod event {
     pub const HEALTH_CHECK_FAILED: &str = "health_check_failed";
     /// The Usenet health check rebuilt a file's gone articles from PAR2.
     pub const HEALTH_CHECK_REPAIRED: &str = "health_check_repaired";
+    /// A file was removed because the download client it streamed from was
+    /// deleted (or moved to another provider) with `dependents=redownload`.
+    pub const SOURCE_REMOVED: &str = "source_removed";
 }
 
 /// One history row to write.
@@ -449,6 +452,24 @@ pub async fn health_check_failed(
         entry.source_title = Some(title.to_string());
     }
     entry.grab_id = grab_id.map(str::to_string);
+    write(db, &[entry]).await;
+}
+
+/// `source_removed`: the download client `file` streamed from was deleted
+/// or moved to another provider, and the file was removed so its title is
+/// downloaded again. `removed` tells whether the file was removed (a delete
+/// can fail; the file then stays).
+pub async fn source_removed(db: &Db, file: &FileFacts, removed: bool) {
+    let entry = file_entry(
+        file,
+        event::SOURCE_REMOVED,
+        json!({
+            "reason": "The download client this file streamed from was removed",
+            "removed": removed,
+            "path": file.rel_path,
+            "file_id": file.id,
+        }),
+    );
     write(db, &[entry]).await;
 }
 

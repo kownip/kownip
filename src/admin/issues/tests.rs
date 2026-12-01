@@ -35,7 +35,7 @@ fn options(dir: &Path) -> Options {
 fn log_requests(dir: &Path, requests: &[(&str, &str)]) -> Arc<dyn Handle> {
     let built = build(options(dir));
     let guard = built.guard.expect("writer");
-    tracing::subscriber::with_default(built.subscriber, || {
+    crate::platform::testlog::with(built.subscriber, || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

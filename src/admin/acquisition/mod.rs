@@ -9,6 +9,13 @@
 //!   /api/v1/admin/download-clients/{id}`.
 //! - `GET /api/v1/admin/download-clients/{id}/items`: the client's items in
 //!   moss's category.
+//! - `GET /api/v1/admin/download-clients/{id}/dependents`: the library files
+//!   that stream from the client and would lose their source if it went.
+//!   `DELETE` and a `PUT` that moves a built-in client to another provider
+//!   answer 409 `client_has_dependents` while there are any, unless
+//!   `?dependents=keep` (the files stay and fail to play) or
+//!   `?dependents=redownload` (a background job removes them and searches
+//!   their monitored titles again) is set.
 //! - `POST /api/v1/admin/download-client-tests`: version and output folders.
 //! - `GET`, `POST /api/v1/admin/grabs`: the newest grabs; send a release to
 //!   a client (see [`grabs`]).
@@ -44,6 +51,7 @@ use serde_json::json;
 
 use self::model::{ClientInput, ClientSettings, IndexerInput, IndexerSettings, MappingSettings};
 use self::store::{Error, Store, Stored, StoredIndexer, StoredMapping};
+use crate::acquisition::stream_sources;
 use crate::download::{self, map_path, DownloadItem, ItemStatus, RemotePathMapping};
 use crate::indexer::{self, Caps, FetchError};
 use crate::platform::api::{self, ErrorCode, Failure};
@@ -271,6 +279,42 @@ pub struct Handler {
     blocklist: crate::acquisition::blocklist::Blocklist,
     indexer_http: reqwest::Client,
     client_http: reqwest::Client,
+    scheduler: Option<Arc<crate::platform::tasks::Scheduler>>,
+    clients_changed: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+/// What `?dependents=` asks for the files of a client's gone source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Dependents {
+    /// The files stay.
+    Keep,
+    /// A job removes the files and searches their titles again.
+    Redownload,
+}
+
+impl Dependents {
+    const ALLOWED: [&'static str; 2] = ["keep", "redownload"];
+
+    /// The `dependents` query value of `request`, if set.
+    fn of(request: &Request) -> Result<Option<Dependents>, Failure> {
+        let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
+        match query.get("dependents") {
+            None => Ok(None),
+            Some("keep") => Ok(Some(Dependents::Keep)),
+            Some("redownload") => Ok(Some(Dependents::Redownload)),
+            Some(_) => {
+                Err(
+                    api::Invalid::new("dependents", api::Expected::OneOf, api::Got::Unknown)
+                        .allowed(Self::ALLOWED)
+                        .error(
+                            ErrorCode::InvalidDependents,
+                            "dependents must be keep or redownload",
+                        )
+                        .into(),
+                )
+            }
+        }
+    }
 }
 
 impl Handler {
@@ -293,7 +337,23 @@ impl Handler {
             store,
             indexer_http,
             client_http: download::http_client(),
+            scheduler: None,
+            clients_changed: None,
         }
+    }
+
+    /// Starts `dependents=redownload` jobs on `scheduler`; without one such
+    /// a request with files to remove fails.
+    pub fn with_scheduler(mut self, scheduler: Arc<crate::platform::tasks::Scheduler>) -> Handler {
+        self.scheduler = Some(scheduler);
+        self
+    }
+
+    /// Calls `changed` after a download client is created or updated (the
+    /// scanner then forgets its remembered probe failures).
+    pub fn with_clients_changed(mut self, changed: Arc<dyn Fn() + Send + Sync>) -> Handler {
+        self.clients_changed = Some(changed);
+        self
     }
 
     /// Tells `events` when an administrator removes a grab (requests follow
@@ -327,6 +387,10 @@ impl Handler {
         route!("GET /api/v1/admin/download-clients/{id}", get_client);
         route!("PUT /api/v1/admin/download-clients/{id}", put_client);
         route!("DELETE /api/v1/admin/download-clients/{id}", delete_client);
+        route!(
+            "GET /api/v1/admin/download-clients/{id}/dependents",
+            client_dependents
+        );
         route!(
             "GET /api/v1/admin/download-clients/{id}/items",
             client_items
@@ -639,19 +703,38 @@ impl Handler {
             )
             .await
             .map_err(map_error(CLIENT_TAKEN))?;
+        self.notify_clients_changed();
         Ok(api::write_json(StatusCode::CREATED, &client_body(&stored)))
     }
 
     async fn put_client(&self, request: Request) -> Result<Response, Failure> {
         let id = id_param(&request);
+        let choice = Dependents::of(&request)?;
+        let created_by = created_by(&request);
         let input: ClientInput = api::decode_json(request).await?;
         let (settings, secret) = input.check()?;
-        let before = self.store.get_client(&id).await.ok();
+        let clients = self
+            .store
+            .list_clients()
+            .await
+            .map_err(map_error(CLIENT_TAKEN))?;
+        let before = clients.iter().find(|c| c.id == id).cloned();
+        let gone = before.as_ref().and_then(|b| {
+            let after = Stored {
+                settings: settings.clone(),
+                secret: secret.clone().unwrap_or_else(|| b.secret.clone()),
+                ..b.clone()
+            };
+            stream_sources::gone_on_update(&clients, &id, &after)
+        });
+        let plan = self.dependents_plan(&id, gone.as_ref(), choice).await?;
         let stored = self
             .store
             .update_client(&id, &settings, secret.as_ref(), Timestamp::now())
             .await
             .map_err(lookup_error("download client", &id, CLIENT_TAKEN))?;
+        self.source_gone(&id, gone, plan, &created_by).await;
+        self.notify_clients_changed();
         // A new Usenet provider: suspect and inconclusive files start over.
         let moved = before.is_some_and(|b| {
             let (old, new) = (&b.settings, &stored.settings);
@@ -671,12 +754,127 @@ impl Handler {
 
     async fn delete_client(&self, request: Request) -> Result<Response, Failure> {
         let id = id_param(&request);
+        let choice = Dependents::of(&request)?;
+        let created_by = created_by(&request);
+        let clients = self
+            .store
+            .list_clients()
+            .await
+            .map_err(map_error(CLIENT_TAKEN))?;
+        let gone = stream_sources::gone_on_delete(&clients, &id);
+        let plan = self.dependents_plan(&id, gone.as_ref(), choice).await?;
         self.store.delete_client(&id).await.map_err(lookup_error(
             "download client",
             &id,
             CLIENT_TAKEN,
         ))?;
+        self.source_gone(&id, gone, plan, &created_by).await;
         Ok(no_content())
+    }
+
+    async fn client_dependents(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        let clients = self
+            .store
+            .list_clients()
+            .await
+            .map_err(map_error(CLIENT_TAKEN))?;
+        if !clients.iter().any(|c| c.id == id) {
+            return Err(lookup_error("download client", &id, CLIENT_TAKEN)(
+                Error::NotFound,
+            ));
+        }
+        let gone = stream_sources::gone_on_delete(&clients, &id);
+        let counts =
+            stream_sources::dependents(&self.store.db(), &id, gone.as_ref(), Timestamp::now().0)
+                .await
+                .map_err(Failure::internal)?;
+        Ok(api::write_json(StatusCode::OK, &counts))
+    }
+
+    /// Before client `id` loses source `gone`: 409 `client_has_dependents`
+    /// when something depends on it and `choice` is not set; for
+    /// `redownload`, the files to remove (listed now, before the change).
+    async fn dependents_plan(
+        &self,
+        id: &str,
+        gone: Option<&stream_sources::Source>,
+        choice: Option<Dependents>,
+    ) -> Result<Option<crate::acquisition::client_redownload::Plan>, Failure> {
+        let db = self.store.db();
+        let now = Timestamp::now().0;
+        let counts = stream_sources::dependents(&db, id, gone, now)
+            .await
+            .map_err(Failure::internal)?;
+        if !counts.any() {
+            return Ok(None);
+        }
+        match choice {
+            None => Err(api::conflict(
+                ErrorCode::ClientHasDependents,
+                format!(
+                    "{} library files stream from this download client; \
+                     set dependents to keep or redownload",
+                    counts.files
+                ),
+            )
+            .with_details(counts)
+            .into()),
+            Some(Dependents::Keep) => Ok(None),
+            Some(Dependents::Redownload) => {
+                let Some(gone) = gone else { return Ok(None) };
+                let files = stream_sources::files(&db, gone, now)
+                    .await
+                    .map_err(Failure::internal)?;
+                if files.is_empty() {
+                    return Ok(None);
+                }
+                if self.scheduler.is_none() {
+                    return Err(Failure::internal(std::io::Error::other(
+                        "no scheduler runs the redownload job",
+                    )));
+                }
+                Ok(Some(crate::acquisition::client_redownload::Plan {
+                    client_id: id.to_string(),
+                    files,
+                }))
+            }
+        }
+    }
+
+    /// After client `id` lost source `gone`: stops the Usenet engine of a
+    /// provider no client has now, and starts the redownload job of `plan`.
+    /// The torrent engine serves the whole process and keeps running. The
+    /// client change is saved by now, so a failure here is logged.
+    async fn source_gone(
+        &self,
+        id: &str,
+        gone: Option<stream_sources::Source>,
+        plan: Option<crate::acquisition::client_redownload::Plan>,
+        created_by: &str,
+    ) {
+        match &gone {
+            Some(stream_sources::Source::Usenet(key)) => {
+                crate::download::engine_usenet::stop(key).await;
+            }
+            Some(stream_sources::Source::Torrent) => {
+                tracing::info!(client = %id, "the last built-in torrent client is gone; the torrent engine keeps running until restart");
+            }
+            None => {}
+        }
+        if let (Some(plan), Some(scheduler)) = (plan, &self.scheduler) {
+            if let Err(e) =
+                crate::acquisition::client_redownload::start(scheduler, &plan, created_by).await
+            {
+                tracing::warn!(client = %id, error = %e, "cannot start the redownload of a removed source");
+            }
+        }
+    }
+
+    fn notify_clients_changed(&self) {
+        if let Some(changed) = &self.clients_changed {
+            changed();
+        }
     }
 
     async fn mappings(&self) -> Result<Vec<RemotePathMapping>, Failure> {
@@ -899,6 +1097,13 @@ impl Handler {
 /// Whether moss can list `path` as a folder.
 async fn readable_dir(path: &str) -> bool {
     tokio::fs::read_dir(path).await.is_ok()
+}
+
+/// The id of the user who sent `request`; empty when unknown.
+fn created_by(request: &Request) -> String {
+    crate::platform::identity::user_from(request.extensions())
+        .map(|u| u.id.clone())
+        .unwrap_or_default()
 }
 
 pub(super) fn no_content() -> Response {

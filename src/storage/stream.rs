@@ -64,6 +64,13 @@ impl Marker {
         }
     }
 
+    /// The file's path in its release (torrent or post).
+    pub fn name(&self) -> &str {
+        match self {
+            Marker::Torrent { name, .. } | Marker::Usenet { name, .. } => name,
+        }
+    }
+
     /// A stable id of the bytes (vod keys its metadata cache by it).
     pub fn version(&self) -> String {
         match self {
@@ -101,51 +108,14 @@ pub fn recorded_size(path: &std::path::Path, meta: &std::fs::Metadata) -> u64 {
     if !is_marker(&path.to_string_lossy()) {
         return meta.len();
     }
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Marker>(&text).ok())
-        .map_or(meta.len(), |marker| marker.size())
+    read_marker(path).map_or(meta.len(), |marker| marker.size())
 }
 
-/// The name a file at `path` is saved under when downloaded: its base name,
-/// or for a marker the stream's real name. The importer names a marker
-/// `<name>.kownip-stream` in place of the video's extension, so the marker's
-/// stem keeps the library name and the extension comes from the stream's own
-/// file name (`Film (2021).kownip-stream` over `x.mkv` is `Film (2021).mkv`).
-/// A marker that cannot be read keeps its stem.
-pub fn original_name(path: &std::path::Path) -> String {
-    let base = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    if !is_marker(&base) {
-        return base;
-    }
-    let stem = &base[..base.len() - MARKER_EXTENSION.len()];
-    let inner = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Marker>(&text).ok())
-        .map(|marker| match marker {
-            Marker::Torrent { name, .. } | Marker::Usenet { name, .. } => name,
-        })
-        .unwrap_or_default();
-    // The stream's path may use either separator.
-    let inner = inner.rsplit(['/', '\\']).next().unwrap_or_default();
-    if stem.is_empty() {
-        return inner.to_string();
-    }
-    let ext = match inner.rfind('.') {
-        Some(dot) if dot > 0 => &inner[dot..],
-        _ => "",
-    };
-    if ext.len() < 2
-        || stem
-            .to_ascii_lowercase()
-            .ends_with(&ext.to_ascii_lowercase())
-    {
-        return stem.to_string();
-    }
-    format!("{stem}{ext}")
+/// The marker at `path`, or `None` when it cannot be read or parsed.
+/// Reads only the small marker file, never the stream.
+pub fn read_marker(path: &std::path::Path) -> Option<Marker> {
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
 }
 
 /// A seekable byte source an engine hands out (always used pinned).
@@ -189,13 +159,108 @@ impl<T: AsyncSeek + Unpin> AsyncSeek for Unbounded<T> {
 
 impl<T: AsyncRead + AsyncSeek + Unpin + Send> Stream for Unbounded<T> {}
 
+/// Why an on-demand file cannot be read now. The reason is about the
+/// file's source (the download engine or provider), not the file: the same
+/// file plays again once the source is back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Unavailable {
+    /// No download engine is running in this process (no opener installed).
+    EngineStopped,
+    /// The Usenet provider the marker names is no longer set up.
+    ProviderRemoved,
+    /// The built-in torrent client is gone, or its engine no longer has the
+    /// torrent.
+    TorrentRemoved,
+    /// Opening failed for a reason that may pass: a connection, a login or a
+    /// time-out.
+    ProviderUnreachable,
+}
+
+impl Unavailable {
+    /// The stable key clients steer on (`details.reason` of the API error).
+    pub fn reason(self) -> &'static str {
+        match self {
+            Unavailable::EngineStopped => "engine_stopped",
+            Unavailable::ProviderRemoved => "provider_removed",
+            Unavailable::TorrentRemoved => "torrent_removed",
+            Unavailable::ProviderUnreachable => "provider_unreachable",
+        }
+    }
+
+    /// A plain sentence for a person. It names no host or secret.
+    pub fn message(self) -> &'static str {
+        match self {
+            Unavailable::EngineStopped => "The download engine that streams this file is not running.",
+            Unavailable::ProviderRemoved => {
+                "The Usenet provider this file streams from is no longer set up. Add it again to play the file."
+            }
+            Unavailable::TorrentRemoved => {
+                "The torrent this file streams from is no longer in the built-in torrent client."
+            }
+            Unavailable::ProviderUnreachable => {
+                "The source of this file cannot be reached right now. Try again later."
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+impl std::error::Error for Unavailable {}
+
+/// Why [`Opener::open`] gave no reader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenError {
+    /// The file's source is not available (see [`Unavailable`]).
+    Unavailable(Unavailable),
+    /// Anything else (a bad layout, an engine error). The text names no
+    /// secret.
+    Failed(String),
+}
+
+impl std::fmt::Display for OpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            OpenError::Unavailable(u) => write!(f, "{}", u.message()),
+            OpenError::Failed(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for OpenError {}
+
+impl From<Unavailable> for OpenError {
+    fn from(u: Unavailable) -> OpenError {
+        OpenError::Unavailable(u)
+    }
+}
+
 /// Opens readers for markers. The app installs one at start.
+#[async_trait::async_trait]
 pub trait Opener: Send + Sync {
+    /// Whether the marker's source is set up, without network: a provider
+    /// that is gone answers at once instead of after a failed open.
+    async fn check(&self, marker: &Marker) -> Result<(), Unavailable>;
+
     /// A reader over the marker's bytes, and the runtime to drive it on.
+    /// It blocks the thread: never call it from an async task.
     fn open(
         &self,
         marker: &Marker,
-    ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), String>;
+    ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), OpenError>;
+}
+
+/// [`Opener::check`] on the process's opener; no opener is
+/// [`Unavailable::EngineStopped`].
+pub async fn check(marker: &Marker) -> Result<(), Unavailable> {
+    match opener() {
+        Some(opener) => opener.check(marker).await,
+        None => Err(Unavailable::EngineStopped),
+    }
 }
 
 static OPENER: OnceLock<Arc<dyn Opener>> = OnceLock::new();
@@ -707,50 +772,6 @@ mod tests {
         assert_eq!(m.size(), 10);
         assert!(is_marker("Film (2021)/Film (2021).KOWNIP-STREAM"));
         assert!(!is_marker("Film.mkv"));
-    }
-
-    #[test]
-    fn a_marker_downloads_under_its_stream_name() {
-        let dir = tempfile::tempdir().unwrap();
-        let write = |file: &str, name: &str| {
-            let marker = Marker::Usenet {
-                server: "s".into(),
-                layout: "l".into(),
-                size: 1,
-                name: name.into(),
-                job: None,
-            };
-            let path = dir.path().join(file);
-            std::fs::write(&path, serde_json::to_string(&marker).unwrap()).unwrap();
-            path
-        };
-        for (file, inner, want) in [
-            (
-                "Film (2021).kownip-stream",
-                "Rel/film.2021.mkv",
-                "Film (2021).mkv",
-            ),
-            (
-                "Show - S01E01.KOWNIP-STREAM",
-                "a\\b.MP4",
-                "Show - S01E01.MP4",
-            ),
-            ("Film.mkv.kownip-stream", "x.mkv", "Film.mkv"),
-            ("Film.kownip-stream", "noext", "Film"),
-            (".kownip-stream", "dir/inner.mkv", "inner.mkv"),
-        ] {
-            assert_eq!(
-                original_name(&write(file, inner)),
-                want,
-                "{file} over {inner}"
-            );
-        }
-        let plain = dir.path().join("Plain.mkv");
-        std::fs::write(&plain, b"x").unwrap();
-        assert_eq!(original_name(&plain), "Plain.mkv");
-        let broken = dir.path().join("Broken.kownip-stream");
-        std::fs::write(&broken, b"not json").unwrap();
-        assert_eq!(original_name(&broken), "Broken");
     }
 
     #[test]

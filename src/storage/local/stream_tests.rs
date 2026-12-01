@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use crate::storage::local;
-use crate::storage::stream::{Marker, Opener, Stream};
+use crate::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
 use crate::vodengine::Error;
 use std::pin::Pin;
 
@@ -12,11 +12,16 @@ pub(crate) struct CursorOpener {
     pub(crate) runtime: tokio::runtime::Handle,
 }
 
+#[async_trait::async_trait]
 impl Opener for CursorOpener {
+    async fn check(&self, _marker: &Marker) -> Result<(), Unavailable> {
+        Ok(())
+    }
+
     fn open(
         &self,
         marker: &Marker,
-    ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), String> {
+    ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), OpenError> {
         assert!(matches!(marker, Marker::Torrent { file: 3, .. }));
         Ok((
             Box::pin(std::io::Cursor::new(self.data.clone())),
@@ -180,11 +185,16 @@ pub(crate) struct SlowOpener {
     pub(crate) runtime: tokio::runtime::Handle,
 }
 
+#[async_trait::async_trait]
 impl Opener for SlowOpener {
+    async fn check(&self, _marker: &Marker) -> Result<(), Unavailable> {
+        Ok(())
+    }
+
     fn open(
         &self,
         _marker: &Marker,
-    ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), String> {
+    ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), OpenError> {
         Ok((
             Box::pin(SlowStream {
                 pos: 0,

@@ -167,24 +167,10 @@ fn open_located(
     }))
 }
 
-/// What a download of the file `rel` under `root` is: the name to save it
-/// under and its size in bytes. A marker reports its stream's name and size
-/// (see [`super::stream::original_name`]). An unsafe path, a missing file and
-/// anything that is not a regular file are `NotFound`.
-pub fn describe_file(root: &str, rel: &str) -> std::io::Result<(String, u64)> {
-    let not_found = || std::io::Error::from(std::io::ErrorKind::NotFound);
-    if !is_local(rel) {
-        return Err(not_found());
-    }
-    let path = std::path::Path::new(root).join(rel);
-    let meta = std::fs::metadata(&path)?;
-    if !meta.is_file() {
-        return Err(not_found());
-    }
-    Ok((
-        super::stream::original_name(&path),
-        super::stream::recorded_size(&path, &meta),
-    ))
+/// The path of the file `rel` under `root`, or `None` when `rel` is not a
+/// safe path below the root (the same rule [`Source`] opens by).
+pub fn file_path(root: &str, rel: &str) -> Option<std::path::PathBuf> {
+    is_local(rel).then(|| std::path::Path::new(root).join(rel))
 }
 
 /// `fmt.Errorf("...: %w", vodengine.ErrNotFound)`.
@@ -207,14 +193,25 @@ fn open_marker(
     let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
     let marker: super::stream::Marker =
         serde_json::from_str(&text).map_err(|e| fail(format!("bad marker: {e}")))?;
+    // An unavailable source carries its reason (`Error::downcast_ref`), so
+    // the probe and the playback start can answer with it.
+    let unavailable =
+        |u: super::stream::Unavailable| Error::value(format!("stream {id:?}: {}", u.message()), u);
     let opener = opener
         .or_else(super::stream::opener)
-        .ok_or_else(|| fail("no engine is running".into()))?;
-    let (stream, runtime) = opener.open(&marker).map_err(fail)?;
+        .ok_or_else(|| unavailable(super::stream::Unavailable::EngineStopped))?;
+    let (stream, runtime) = opener.open(&marker).map_err(|e| match e {
+        super::stream::OpenError::Unavailable(u) => unavailable(u),
+        super::stream::OpenError::Failed(message) => fail(message),
+    })?;
     let size = marker.size();
     let reopen_marker = marker.clone();
-    let reopen: super::stream::Reopen =
-        Arc::new(move || opener.open(&reopen_marker).map(|(stream, _)| stream));
+    let reopen: super::stream::Reopen = Arc::new(move || {
+        opener
+            .open(&reopen_marker)
+            .map(|(stream, _)| stream)
+            .map_err(|e| e.to_string())
+    });
     Ok(Box::new(StreamedFile {
         reader: super::stream::BlockingReader::new(stream, runtime, size)
             .with_pool(reopen, super::stream::POOL_STREAMS),

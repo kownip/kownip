@@ -43,7 +43,7 @@ fn runtime() -> tokio::runtime::Runtime {
 fn log_requests(dir: &Path) -> Arc<dyn Handle> {
     let built = build(options(dir));
     let guard = built.guard.expect("writer");
-    tracing::subscriber::with_default(built.subscriber, || {
+    crate::platform::testlog::with(built.subscriber, || {
         runtime().block_on(async {
             let ids = RequestId {
                 id: "req-1".to_string(),

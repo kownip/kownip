@@ -158,6 +158,12 @@ pub struct App {
     pub db: Db,
     /// The catalog.
     pub store: Arc<Store>,
+    /// The `.strm` export.
+    pub export_strm: Arc<crate::export::strm::Export>,
+    /// Whether `/dav/` is on (`KOWNIP_EXPORT_WEBDAV_ENABLED`, live).
+    pub webdav: Arc<crate::export::dav::Switch>,
+    /// The NFS export (`KOWNIP_EXPORT_NFS_*`, live).
+    pub nfs: Arc<crate::export::nfs::Nfs>,
     /// Accounts.
     pub users: Arc<users::Service>,
     /// The live sign-in settings: public URL, passkeys, OpenID Connect provider.
@@ -711,10 +717,71 @@ impl App {
                 fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
             );
         }
+        // The .strm export; a catalog tree change, a scan or an access
+        // change wakes it.
+        let export_strm = Arc::new(
+            crate::export::strm::Export::new(
+                database.clone(),
+                Arc::new(LibraryRootsSource {
+                    store: Arc::clone(&store),
+                }),
+                cfg.data_dir.clone(),
+                crate::export::strm::Settings::of_config(&cfg),
+            )
+            .with_access(Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>),
+        );
+        store.on_tree_change(export_strm.waker());
+        let webdav = Arc::new(crate::export::dav::Switch::new(cfg.export_webdav_enabled));
+        // A change of which libraries a user may see can change what the
+        // export key's user sees.
+        access_service.store().on_change(export_strm.waker());
+        user_service.on_access_change(export_strm.waker());
+        scanner.add_after_scan(export_strm.waker());
+        // The NFS export; a tree or access change makes it read the catalog
+        // again. It starts listening once the timers' registry exists.
+        let nfs = Arc::new(
+            crate::export::nfs::Nfs::new(
+                Arc::clone(&store),
+                Some(Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>),
+                Arc::clone(&media_bytes),
+                None,
+                crate::export::nfs::Settings::of_config(&cfg),
+            )
+            .with_folders(
+                Arc::new(LibraryRootsSource {
+                    store: Arc::clone(&store),
+                }),
+                &cfg.data_dir,
+            ),
+        );
+        store.on_tree_change(nfs.change_hook());
+        access_service.store().on_change(nfs.change_hook());
+        user_service.on_access_change(nfs.change_hook());
+        if let Err(e) = crate::export::strm::register(&scheduler, &export_strm) {
+            return Err(
+                fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+            );
+        }
+        // Removing the files of a download client's gone source
+        // (`dependents=redownload`).
+        if let Err(e) = crate::acquisition::client_redownload::register(
+            &scheduler,
+            Arc::new(crate::acquisition::client_redownload::Redownload::new(
+                Arc::clone(&store),
+                Some(Arc::new(crate::server::EngineInvalidator {
+                    engine: Arc::clone(&engine),
+                })),
+                Some(Arc::clone(&title_search) as _),
+            )),
+        ) {
+            return Err(
+                fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+            );
+        }
         let health_wake = Arc::new(tokio::sync::Notify::new());
         {
             let wake = Arc::clone(&health_wake);
-            scanner.set_after_scan(Arc::new(move || wake.notify_one()));
+            scanner.add_after_scan(Arc::new(move || wake.notify_one()));
         }
 
         if let Err(e) = crate::admin::titles::moving::register(
@@ -914,6 +981,14 @@ impl App {
             health_wake,
             poll_token.clone(),
         );
+        let export_handle = crate::export::strm::start_timer(
+            Arc::clone(&export_strm),
+            Arc::clone(&scheduler),
+            Arc::clone(&schedules),
+            poll_token.clone(),
+        );
+        nfs.set_schedules(Arc::clone(&schedules));
+        nfs.apply().await;
 
         // 24. the signer.
         let signer = match signedlink::Signer::new(&generate_signing_key()) {
@@ -1038,6 +1113,9 @@ impl App {
             tvdb: Arc::clone(&tvdb_client),
             routing: Arc::clone(&routing),
             requests: Arc::clone(&requests),
+            export_strm: Arc::clone(&export_strm),
+            webdav: Arc::clone(&webdav),
+            nfs: Arc::clone(&nfs),
         });
         let settings_service = Arc::new(Settings::new(
             env_cfg,
@@ -1057,6 +1135,7 @@ impl App {
                 libraries: Some(Arc::new(LibraryRootsSource {
                     store: Arc::clone(&store),
                 })),
+                export: vec![Arc::clone(&export_strm) as _, Arc::clone(&nfs) as _],
             },
         ));
 
@@ -1174,9 +1253,18 @@ impl App {
             credits: Mutex::new(credits),
             scan_timer: Mutex::new(Some(scan_timer)),
             requests,
+            export_strm,
+            webdav,
+            nfs,
             downloads: Mutex::new(Some((
                 poll_token,
-                vec![poll_handle, sweep_handle, wanted_handle, health_handle],
+                vec![
+                    poll_handle,
+                    sweep_handle,
+                    wanted_handle,
+                    health_handle,
+                    export_handle,
+                ],
             ))),
             scheduler_run: Mutex::new(Some((scheduler_token, scheduler_run))),
             closed: Mutex::new(false),
@@ -1288,6 +1376,7 @@ impl App {
             let _ = handle.await;
         }
         self.lounges.shutdown().await;
+        self.nfs.close().await;
         // The scheduler stops before the engine, so no worker is mid-probe.
         if let Some((token, handle)) = scheduler_run {
             token.cancel();
@@ -1477,9 +1566,24 @@ struct SettingsApplier {
     tvdb: Arc<metadata::tvdb::Client>,
     routing: Arc<metadata::Routing>,
     requests: Arc<crate::acquisition::requests::Requests>,
+    export_strm: Arc<crate::export::strm::Export>,
+    webdav: Arc<crate::export::dav::Switch>,
+    nfs: Arc<crate::export::nfs::Nfs>,
 }
 
 impl Applier for SettingsApplier {
+    fn set_nfs_setting(&self, key: &str, value: &SettingValue) {
+        self.nfs.set_setting(key, value);
+    }
+
+    fn set_export_setting(&self, key: &str, value: &SettingValue) {
+        self.export_strm.set_setting(key, value.text());
+    }
+
+    fn set_webdav_enabled(&self, on: bool) {
+        self.webdav.set(on);
+    }
+
     fn set_requests_need_approval(&self, on: bool) {
         self.requests.set_approval(on);
     }
@@ -1493,6 +1597,7 @@ impl Applier for SettingsApplier {
                     .then(|| config::publicurl::PublicUrl::parse(text).ok())
                     .flatten();
                 self.signin.set_public_url(url);
+                self.export_strm.set_setting(key, text);
             }
             "KOWNIP_ACCOUNTS_SIGNIN_METHODS" => self.signin.set_methods(
                 crate::platform::config::SigninMethods::parse(value.text()).unwrap_or_default(),

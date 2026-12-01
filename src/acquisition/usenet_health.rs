@@ -191,7 +191,8 @@ async fn read_marker(root: &str, rel: &str) -> Result<Marker, String> {
 }
 
 /// Gives each live Usenet marker file without a row one, and drops the rows
-/// of files that left the catalog. Returns how many rows it added.
+/// of files that left the catalog; then seeds `stream_sources` the same way.
+/// Returns how many `usenet_health` rows it added.
 pub async fn seed(db: &Db, now: i64) -> Result<usize, db::Error> {
     db.query(
         "DELETE FROM usenet_health WHERE file_id NOT IN \
@@ -274,6 +275,7 @@ pub async fn seed(db: &Db, now: i64) -> Result<usize, db::Error> {
             .await?;
         added += n as usize;
     }
+    super::stream_sources::seed(db, now).await?;
     Ok(added)
 }
 
@@ -1158,42 +1160,47 @@ impl UsenetHealth {
     /// The owner of a file when it is monitored (an episode: with its
     /// season and series).
     async fn monitored(&self, target: &Target) -> Result<Option<Owner>, db::Error> {
-        let id = target.owner_id.as_str();
-        let on = match target.owner_kind.as_str() {
-            crate::catalog::OWNER_MOVIE => self
-                .db
-                .query("SELECT monitored FROM movies WHERE id = ?")
-                .bind(id)
-                .fetch_optional(&self.db)
-                .await?
-                .map(|r| r.get::<bool>("monitored"))
-                .transpose()?
-                .unwrap_or(false)
-                .then(|| Owner::Movie(id.to_string())),
-            crate::catalog::OWNER_EPISODE => {
-                let row = self
-                    .db
-                    .query(
-                        "SELECT e.monitored AS e, s.monitored AS s, t.monitored AS t \
-                         FROM episodes e JOIN seasons s ON s.id = e.season_id \
-                         JOIN series t ON t.id = e.series_id WHERE e.id = ?",
-                    )
-                    .bind(id)
-                    .fetch_optional(&self.db)
-                    .await?;
-                match row {
-                    Some(r)
-                        if r.get::<bool>("e")? && r.get::<bool>("s")? && r.get::<bool>("t")? =>
-                    {
-                        Some(Owner::Episode(id.to_string()))
-                    }
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        Ok(on)
+        monitored_owner(&self.db, &target.owner_kind, &target.owner_id).await
     }
+}
+
+/// The owner `owner_kind`/`owner_id` of a file when it is monitored (an
+/// episode: with its season and series).
+pub async fn monitored_owner(
+    db: &Db,
+    owner_kind: &str,
+    id: &str,
+) -> Result<Option<Owner>, db::Error> {
+    let on = match owner_kind {
+        crate::catalog::OWNER_MOVIE => db
+            .query("SELECT monitored FROM movies WHERE id = ?")
+            .bind(id)
+            .fetch_optional(db)
+            .await?
+            .map(|r| r.get::<bool>("monitored"))
+            .transpose()?
+            .unwrap_or(false)
+            .then(|| Owner::Movie(id.to_string())),
+        crate::catalog::OWNER_EPISODE => {
+            let row = db
+                .query(
+                    "SELECT e.monitored AS e, s.monitored AS s, t.monitored AS t \
+                     FROM episodes e JOIN seasons s ON s.id = e.season_id \
+                     JOIN series t ON t.id = e.series_id WHERE e.id = ?",
+                )
+                .bind(id)
+                .fetch_optional(db)
+                .await?;
+            match row {
+                Some(r) if r.get::<bool>("e")? && r.get::<bool>("s")? && r.get::<bool>("t")? => {
+                    Some(Owner::Episode(id.to_string()))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    Ok(on)
 }
 
 /// The layout in a marker (base64 blob).

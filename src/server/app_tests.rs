@@ -320,6 +320,8 @@ async fn routes() {
     let mut want: Vec<String> = [
         "/api/",
         "/video/",
+        "/x/",
+        "/dav/",
         "GET /healthz",
         "GET /metrics",
         "GET /api/v1/server",
@@ -458,6 +460,7 @@ async fn routes() {
         "GET /api/v1/admin/queue",
         "GET /api/v1/admin/queue/logs/stream",
         "POST /api/v1/admin/search/reindex",
+        "POST /api/v1/admin/exports/strm/rebuild",
         "POST /api/v1/libraries/{id}/scan",
         "GET /api/v1/libraries/{id}/scan",
         "POST /api/v1/libraries/{id}/metadata/refresh",
@@ -490,6 +493,7 @@ async fn routes() {
         "GET /api/v1/admin/download-clients/{id}",
         "PUT /api/v1/admin/download-clients/{id}",
         "DELETE /api/v1/admin/download-clients/{id}",
+        "GET /api/v1/admin/download-clients/{id}/dependents",
         "GET /api/v1/admin/download-clients/{id}/items",
         "POST /api/v1/admin/download-client-tests",
         "GET /api/v1/admin/remote-path-mappings",
@@ -532,6 +536,9 @@ async fn routes() {
         "GET /api/v1/admin/issues/{id}",
         "PATCH /api/v1/admin/issues/{id}",
         "DELETE /api/v1/admin/issues/{id}",
+        "GET /api/v1/admin/access-keys",
+        "POST /api/v1/admin/access-keys",
+        "DELETE /api/v1/admin/access-keys/{id}",
         "DELETE /api/v1/admin/series/{id}",
         "DELETE /api/v1/admin/movies/{id}",
         "GET /api/v1/admin/series/{id}/settings",
@@ -596,6 +603,8 @@ async fn routes_stay_inside_reserved_prefixes() {
         assert!(
             path.starts_with("/api/")
                 || path.starts_with("/video/")
+                || path.starts_with("/x/")
+                || path.starts_with("/dav/")
                 || path.starts_with("/images/")
                 || path.starts_with("/.well-known/")
                 || path.starts_with("/oidc/")

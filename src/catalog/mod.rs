@@ -57,6 +57,10 @@ pub enum Error {
     /// Anything else.
     #[error("catalog: {0}")]
     Message(String),
+    /// The file's source (a download engine or provider) cannot be read
+    /// now; nothing is wrong with the file itself.
+    #[error("catalog: {0}")]
+    SourceUnavailable(crate::storage::stream::Unavailable),
 }
 
 /// The result of a catalog operation.

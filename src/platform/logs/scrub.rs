@@ -43,6 +43,13 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         rule(r"(://)[^/\s@:]+:[^/\s@]*@", "${1}{R}@"),
         // The signed playback token, the first segment after `/video/`.
         rule(r"(/video/)[^/\s?#]+", "${1}{R}"),
+        // The mac of an other-app file URL, the second segment after `/x/`
+        // (`/x/<key id>/<mac>/...`). The path must start the value or follow
+        // a host, so `/x/` inside another path is left alone.
+        rule(
+            r#"(^|[\s="'(<]|://[^/\s]+)(/x/[^/\s?#]+/)[^/\s?#]+"#,
+            "${1}${2}{R}",
+        ),
         // Any URL query value. The key stays, so the line still says which
         // parameter it was.
         rule(r"([?&][^=&\s#]+=)[^&\s#]*", "${1}{R}"),
@@ -192,6 +199,24 @@ mod tests {
     fn video_token_segment() {
         let out = assert_clean(&format!("GET /video/{SECRET}/abc/master.m3u8 404"));
         assert_eq!(out, format!("GET /video/{REDACTED}/abc/master.m3u8 404"));
+    }
+
+    #[test]
+    fn export_url_mac() {
+        let out = assert_clean(&format!("GET /x/key1/{SECRET}/file1/Heat.mkv 200"));
+        assert_eq!(out, format!("GET /x/key1/{REDACTED}/file1/Heat.mkv 200"));
+        let out = assert_clean(&format!(
+            "fetch https://media.example/x/key1/{SECRET}/f1/a.mkv"
+        ));
+        assert!(
+            out.ends_with(&format!("/x/key1/{REDACTED}/f1/a.mkv")),
+            "{out}"
+        );
+        assert_clean(&format!("path=/x/key1/{SECRET}"));
+        assert_clean(&format!("/x/key1/{SECRET}/f1"));
+        // `/x/` inside another path is not a file URL.
+        let line = "scan /media/x/y/z.mkv";
+        assert_eq!(scrub(line), line);
     }
 
     #[test]

@@ -254,6 +254,9 @@ impl Prober for FakeProber {
             std::future::pending::<()>().await;
         }
         match &self.err {
+            Some(catalog::Error::SourceUnavailable(why)) => {
+                Err(catalog::Error::SourceUnavailable(*why))
+            }
             Some(_) => Err(catalog::Error::Message("moov atom not found".to_string())),
             None => Ok(self.file.clone().unwrap_or_default()),
         }
@@ -3040,4 +3043,104 @@ async fn burn_stream_lists_every_text_subtitle() {
         got.url,
         format!("/video/{TEST_TOKEN}/hlsfmp4/f1/master-v1-a1-t-qh720r4000b1.m3u8")
     );
+}
+
+// --- source checks ------------------------------------------------------
+
+/// Answers every source check with what `answer` holds.
+#[derive(Default)]
+struct FakeSources {
+    answer: Mutex<Option<crate::storage::stream::Unavailable>>,
+}
+
+#[async_trait]
+impl Sources for FakeSources {
+    async fn check(&self, _file: &VideoFile) -> Result<(), crate::storage::stream::Unavailable> {
+        match *self.answer.lock().expect("answer") {
+            Some(why) => Err(why),
+            None => Ok(()),
+        }
+    }
+}
+
+fn sourced(file: VideoFile, sources: Arc<FakeSources>, prober: Arc<FakeProber>) -> Harness {
+    let handler = handler(
+        FakeItems {
+            files: BTreeMap::from([("m1".to_string(), vec![file])]),
+            ..FakeItems::default()
+        },
+        FakeEngine::default(),
+    )
+    .with_prober(prober, secs(1))
+    .with_sources(sources);
+    Harness::new(Arc::new(handler))
+}
+
+fn assert_source_unavailable(status: u16, headers: &HeaderMap, raw: &[u8], reason: &str) {
+    assert_eq!(status, 503, "body = {}", String::from_utf8_lossy(raw));
+    let body: serde_json::Value = serde_json::from_slice(raw).expect("json");
+    assert_eq!(error_code(raw), "source_unavailable");
+    assert_eq!(body["error"]["details"]["reason"], reason, "body = {body}");
+    assert!(headers.get(http::header::RETRY_AFTER).is_none());
+}
+
+#[tokio::test]
+async fn a_gone_source_answers_source_unavailable_for_each_reason() {
+    use crate::storage::stream::Unavailable;
+    for why in [
+        Unavailable::EngineStopped,
+        Unavailable::ProviderRemoved,
+        Unavailable::TorrentRemoved,
+        Unavailable::ProviderUnreachable,
+    ] {
+        let sources = Arc::new(FakeSources {
+            answer: Mutex::new(Some(why)),
+        });
+        let prober = Arc::new(FakeProber::default());
+        let harness = sourced(unprobed_file("f1"), sources, prober.clone());
+        let (status, headers, raw) = harness.post("m1", VALID_BODY).await;
+        assert_source_unavailable(status, &headers, &raw, why.reason());
+        assert!(
+            prober.calls.lock().expect("calls").is_empty(),
+            "{why:?}: no probe for a file whose source is gone"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_probed_file_is_checked_and_plays_once_its_source_is_back() {
+    use crate::storage::stream::Unavailable;
+    let sources = Arc::new(FakeSources {
+        answer: Mutex::new(Some(Unavailable::ProviderRemoved)),
+    });
+    let harness = sourced(
+        probed_file("f1", "", "a.strm.json"),
+        sources.clone(),
+        Arc::new(FakeProber::default()),
+    );
+    let (status, headers, raw) = harness.post("m1", VALID_BODY).await;
+    assert_source_unavailable(status, &headers, &raw, "provider_removed");
+
+    *sources.answer.lock().expect("answer") = None;
+    let (status, _, raw) = harness.post("m1", VALID_BODY).await;
+    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+}
+
+#[tokio::test]
+async fn a_probe_that_finds_the_source_gone_answers_source_unavailable() {
+    use crate::storage::stream::Unavailable;
+    let prober = Arc::new(FakeProber {
+        err: Some(catalog::Error::SourceUnavailable(
+            Unavailable::ProviderUnreachable,
+        )),
+        ..FakeProber::default()
+    });
+    let harness = sourced(
+        unprobed_file("f1"),
+        Arc::new(FakeSources::default()),
+        prober.clone(),
+    );
+    let (status, headers, raw) = harness.post("m1", VALID_BODY).await;
+    assert_source_unavailable(status, &headers, &raw, "provider_unreachable");
+    assert_eq!(*prober.calls.lock().expect("calls"), vec!["f1".to_string()]);
 }

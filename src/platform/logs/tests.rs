@@ -1,5 +1,6 @@
-//! The log pipeline's tests. Each one builds its own subscriber and installs
-//! it with `with_default` or `set_default`, never globally.
+//! The log pipeline's tests. Each one builds its own subscriber and routes
+//! its thread's events to it with [`crate::platform::testlog`], never
+//! globally.
 
 use std::path::Path;
 use std::sync::mpsc;
@@ -91,7 +92,7 @@ fn stores_events_with_level_priority_fields_and_task_ids() {
     let dir = tempfile::tempdir().expect("temp dir");
     let built = build(options(dir.path()));
     let guard = built.guard.expect("writer");
-    tracing::subscriber::with_default(built.subscriber, || {
+    crate::platform::testlog::with(built.subscriber, || {
         tracing::info!(target: "moss::scan", files = 12, "scan finished");
         tracing::debug!(target: "moss::scan", "filtered out at info");
         tracing::warn!(target: "moss::server", priority = 1u64, status = 404, "api request");
@@ -129,7 +130,7 @@ fn request_rows_take_ids_from_the_span_and_the_task_local() {
     let dir = tempfile::tempdir().expect("temp dir");
     let built = build(options(dir.path()));
     let guard = built.guard.expect("writer");
-    tracing::subscriber::with_default(built.subscriber, || {
+    crate::platform::testlog::with(built.subscriber, || {
         current_thread().block_on(async {
             let ids = RequestId {
                 id: "req-1".to_string(),
@@ -206,7 +207,7 @@ fn secrets_never_reach_the_stored_log_or_the_file() {
     let dir = tempfile::tempdir().expect("temp dir");
     let built = build(options(dir.path()));
     let guard = built.guard.expect("writer");
-    tracing::subscriber::with_default(built.subscriber, || {
+    crate::platform::testlog::with(built.subscriber, || {
         let error = Outer(Inner);
         tracing::error!(target: "moss::metadata", token = SECRET, "field");
         tracing::error!(target: "moss::metadata", api_key = %SECRET, "named field");
@@ -217,12 +218,13 @@ fn secrets_never_reach_the_stored_log_or_the_file() {
             "chain"
         );
         tracing::warn!(target: "moss::server", path = %format!("/video/{SECRET}/hls/x.m3u8"), "video");
+        tracing::warn!(target: "moss::server", path = %format!("/x/key1/{SECRET}/file1/Heat.mkv"), "export");
         tracing::warn!(target: "moss::server", "fetch https://x/y?token={SECRET}&a=1");
         tracing::warn!(target: "moss::server", "cookie: moss_session={SECRET}");
     });
     guard.shutdown();
     let rows = test_rows(dir.path());
-    assert_eq!(rows.len(), 7);
+    assert_eq!(rows.len(), 8);
     for row in &rows {
         let all = format!("{} {}", row.message, row.fields.as_deref().unwrap_or(""));
         assert!(!all.contains(SECRET), "stored a secret: {all}");
@@ -234,7 +236,7 @@ fn secrets_never_reach_the_stored_log_or_the_file() {
     );
     let text = text_log(dir.path());
     assert!(!text.contains(SECRET), "the file holds a secret:\n{text}");
-    assert_eq!(text.lines().count(), 7);
+    assert_eq!(text.lines().count(), 8);
 }
 
 #[test]
@@ -242,7 +244,7 @@ fn writes_in_batches_and_flushes_on_shutdown() {
     let dir = tempfile::tempdir().expect("temp dir");
     let built = build(options(dir.path()));
     let guard = built.guard.expect("writer");
-    tracing::subscriber::with_default(built.subscriber, || {
+    crate::platform::testlog::with(built.subscriber, || {
         for i in 0..(BATCH_ROWS * 2 + 200) {
             tracing::info!(target: "moss::x", i, "row");
         }
@@ -260,7 +262,7 @@ fn a_full_channel_drops_and_counts_without_waiting() {
     let subscriber =
         tracing_subscriber::Registry::default().with(StoreLayer::new(tx, Arc::clone(&stats)));
     let started = Instant::now();
-    tracing::subscriber::with_default(subscriber, || {
+    crate::platform::testlog::with(subscriber, || {
         for _ in 0..10 {
             tracing::info!("row");
         }
@@ -292,7 +294,7 @@ fn a_startup_error_reaches_the_file() {
     let dir = tempfile::tempdir().expect("temp dir");
     let built = build(options(dir.path()));
     let guard = built.guard.expect("writer");
-    tracing::subscriber::with_default(built.subscriber, || {
+    crate::platform::testlog::with(built.subscriber, || {
         tracing::error!(target: STARTUP_TARGET, "moss: config: KOWNIP_SERVER_DB_DRIVER \"x\"");
     });
     guard.shutdown();
@@ -312,7 +314,7 @@ fn a_panic_in_a_spawned_task_reaches_the_file() {
     let dir = tempfile::tempdir().expect("temp dir");
     let built = build(options(dir.path()));
     let guard = built.guard.expect("writer");
-    tracing::subscriber::with_default(built.subscriber, || {
+    crate::platform::testlog::with(built.subscriber, || {
         current_thread().block_on(async {
             let joined = tokio::spawn(async { panic!("kaboom in a task") }).await;
             assert!(joined.is_err());
@@ -339,7 +341,7 @@ fn the_debug_window_raises_the_stored_log_only_while_it_lasts() {
     let built = build(options(dir.path()));
     let guard = built.guard.expect("writer");
     let levels = Arc::clone(&built.levels);
-    tracing::subscriber::with_default(built.subscriber, || {
+    crate::platform::testlog::with(built.subscriber, || {
         tracing::debug!(target: "moss::scan", "before");
         let until = Timestamp::now().add(Duration(crate::timestamp::HOUR.0));
         levels.set_logs_setting(
@@ -595,7 +597,7 @@ fn an_unwritable_log_folder_leaves_the_file_out() {
     assert_eq!(built.notes.len(), 1, "{:?}", built.notes);
     assert!(built.notes[0].contains("continuing without a log file"));
     let guard = built.guard.expect("logs.db still works");
-    tracing::subscriber::with_default(built.subscriber, || tracing::info!("still stored"));
+    crate::platform::testlog::with(built.subscriber, || tracing::info!("still stored"));
     guard.shutdown();
     assert_eq!(test_rows(dir.path()).len(), 1);
 }

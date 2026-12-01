@@ -743,6 +743,42 @@ fn find_setting(items: &[Value], key: &str) -> Option<Value> {
 }
 
 #[tokio::test]
+async fn the_mount_folder_is_stored_canonical() {
+    let key = crate::export::nfs::PATH_KEY;
+    let base = TempDir::new();
+    let real = base.join("real");
+    std::fs::create_dir_all(format!("{real}/sub")).unwrap();
+    let link = base.join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let store = Arc::new(FakeStore::new(None));
+    let applier = Arc::new(FakeApplier::default());
+    let svc = service(
+        test_config(),
+        Arc::clone(&store),
+        Arc::clone(&applier),
+        Options::default(),
+    );
+    // Through a symlink, with dot segments, to a folder not made yet.
+    let raw = format!("{link}/./sub/../mnt/");
+    let resolved = svc.patch(patch(&[(key, json!(raw))])).await.unwrap();
+    let want = format!("{real}/mnt");
+    assert_eq!(resolved_value(&resolved, key).value.text(), want);
+    assert_eq!(store.values()[key], want);
+
+    let error = want_api_error(
+        svc.patch(patch(&[(key, json!("relative/mnt"))]))
+            .await
+            .unwrap_err(),
+        StatusCode::BAD_REQUEST,
+        "invalid_value",
+    );
+    assert!(error.message.contains(key), "{}", error.message);
+    // Empty turns the mount off and is stored as is.
+    svc.patch(patch(&[(key, json!(""))])).await.unwrap();
+    assert_eq!(store.values()[key], "");
+}
+
+#[tokio::test]
 async fn work_dir_is_writable_in_list() {
     let (handler, _, _) = new_test_handler();
     let items = config_items(
@@ -1217,7 +1253,21 @@ async fn get_config_lists_every_setting() {
             .await,
     )
     .await;
-    assert_eq!(items.len(), 72, "got {} settings", items.len());
+    assert_eq!(items.len(), 82, "got {} settings", items.len());
+    for key in [
+        "KOWNIP_EXPORT_NFS_ENABLED",
+        "KOWNIP_EXPORT_NFS_PORT",
+        "KOWNIP_EXPORT_MOUNT_KEY",
+        "KOWNIP_EXPORT_MOUNT_PATH",
+    ] {
+        let item = find_setting(&items, key).unwrap_or_else(|| panic!("{key} missing"));
+        assert_eq!(item["writable"], json!(true), "{key}");
+        assert_eq!(item["restart_required"], json!(false), "{key}");
+        assert_eq!(item["page"], json!("export"), "{key}");
+    }
+    let nfs_port = find_setting(&items, "KOWNIP_EXPORT_NFS_PORT").unwrap();
+    assert_eq!(nfs_port["value"], json!(11111));
+    assert_eq!(nfs_port["type"], json!("integer"));
     for key in [
         "KOWNIP_JOBS_WORKERS",
         "KOWNIP_JOBS_DISK_SLOTS",

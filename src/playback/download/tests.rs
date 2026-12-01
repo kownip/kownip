@@ -1,16 +1,18 @@
-//! The download link's GET side through the `/video/` mount, and the pure
-//! helpers. The POST side (sign-in, library access) is covered with the whole
-//! app in `src/server/app_tests_download.rs`.
+//! The download link's GET side through the `/video/` mount. The POST side
+//! (sign-in, library access) is covered with the whole app in
+//! `src/server/app_tests_download.rs`; the byte server's own rules (ranges,
+//! validators, names) in `src/export/bytes/tests.rs`.
 
 use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::Request;
-use http::HeaderMap;
+use http::{header, HeaderMap, Method};
 use tower::ServiceExt as _;
 
 use super::*;
 use crate::catalog;
+use crate::export::bytes::CHUNK;
 use crate::platform::db::dbtest;
 use crate::platform::secrets::Secret;
 use crate::server::video::VideoMount;
@@ -359,38 +361,4 @@ async fn head_sends_the_headers_only() {
         .await
         .expect("body");
     assert!(body.is_empty());
-}
-
-#[test]
-fn ranges_parse() {
-    let size = 1000;
-    for (header, want) in [
-        ("bytes=0-99", RangeAsk::Part(0, 100)),
-        ("bytes=900-", RangeAsk::Part(900, 1000)),
-        ("bytes=900-5000", RangeAsk::Part(900, 1000)),
-        ("bytes=-100", RangeAsk::Part(900, 1000)),
-        ("bytes=-5000", RangeAsk::Part(0, 1000)),
-        ("bytes=999-999", RangeAsk::Part(999, 1000)),
-        ("bytes=1000-", RangeAsk::Unsatisfiable),
-        ("bytes=-0", RangeAsk::Unsatisfiable),
-        ("bytes=0-1,5-6", RangeAsk::Whole),
-        ("bytes=5-1", RangeAsk::Whole),
-        ("bytes=a-b", RangeAsk::Whole),
-        ("items=0-1", RangeAsk::Whole),
-        ("bytes=", RangeAsk::Whole),
-    ] {
-        assert_eq!(parse_range(header, size), want, "{header}");
-    }
-}
-
-#[test]
-fn disposition_escapes_the_name() {
-    assert_eq!(
-        content_disposition("Amélie \"2001\".mkv"),
-        "attachment; filename=\"Am_lie _2001_.mkv\"; filename*=UTF-8''Am%C3%A9lie%20%222001%22.mkv"
-    );
-    assert_eq!(content_type("a.MKV"), "video/x-matroska");
-    assert_eq!(content_type("a.m4v"), "video/mp4");
-    assert_eq!(content_type("noext"), "application/octet-stream");
-    assert_eq!(content_type("a.xyz"), "application/octet-stream");
 }

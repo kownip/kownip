@@ -63,9 +63,9 @@ pub struct Scanner {
     /// The Lounge Rooms, told when a scan removes files. Set once, after the
     /// rooms exist (they probe through this scanner).
     lounges: std::sync::OnceLock<crate::lounge::registry::Registry>,
-    /// Runs after each library scan (the Usenet health check seeds new
-    /// files). Set once.
-    after_scan: std::sync::OnceLock<Arc<dyn Fn() + Send + Sync>>,
+    /// Run after each library scan (the Usenet health check seeds new
+    /// files; the `.strm` export syncs).
+    after_scan: crate::platform::hooks::Hooks,
     /// The probes running now, one per file version; a second caller joins.
     flights: Arc<probe::Flights>,
 }
@@ -86,7 +86,7 @@ impl Scanner {
             now: Arc::new(Timestamp::now),
             after_dir: None,
             lounges: std::sync::OnceLock::new(),
-            after_scan: std::sync::OnceLock::new(),
+            after_scan: crate::platform::hooks::Hooks::new(),
             flights: Arc::default(),
         }
     }
@@ -97,9 +97,9 @@ impl Scanner {
         let _ = self.lounges.set(lounges);
     }
 
-    /// Runs `hook` after each library scan. Later calls do nothing.
-    pub fn set_after_scan(&self, hook: Arc<dyn Fn() + Send + Sync>) {
-        let _ = self.after_scan.set(hook);
+    /// Runs `hook` after each library scan, with the hooks added before.
+    pub fn add_after_scan(&self, hook: crate::platform::hooks::Hook) {
+        self.after_scan.add(hook);
     }
 
     /// Replaces the clock, as Go's unexported `now` field let its tests.
@@ -110,6 +110,13 @@ impl Scanner {
     /// Replaces the after-directory hook.
     pub fn set_after_dir(&mut self, hook: Option<Arc<dyn AfterDir>>) {
         self.after_dir = hook;
+    }
+
+    /// Forgets the probe failures the playback start remembers, so the next
+    /// start probes again. Called when a download client is added or
+    /// changed: an on-demand file that failed to open may read now.
+    pub fn forget_probe_failures(&self) {
+        self.flights.forget_failures();
     }
 
     /// The store underneath.

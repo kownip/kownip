@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 use super::Scanner;
 use crate::catalog::{self, VideoFile};
 use crate::platform::tasks::{NewTask, Task, TaskFailure};
+use crate::storage::stream::Unavailable;
 
 /// A probe task's payload. `path` is for the admin's failed list; the handler
 /// works from the file id and version.
@@ -72,7 +73,9 @@ pub(crate) async fn probe(
         Ok(_) => Ok(()),
         Err(ProbeError::UnsupportedFormat(message)) => Err(TaskFailure::permanent(message)),
         Err(ProbeError::BadMediaInfo(message)) => Err(TaskFailure::permanent(message)),
-        Err(ProbeError::Other(message)) => Err(TaskFailure::plain(message)),
+        Err(ProbeError::Other(message)) | Err(ProbeError::Unavailable(_, message)) => {
+            Err(TaskFailure::plain(message))
+        }
     }
 }
 
@@ -82,6 +85,9 @@ pub(crate) enum ProbeError {
     UnsupportedFormat(String),
     BadMediaInfo(String),
     Other(String),
+    /// The file's source could not be read (see [`Unavailable`]). It says
+    /// nothing about the file, so it is never remembered.
+    Unavailable(Unavailable, String),
 }
 
 impl ProbeError {
@@ -89,7 +95,8 @@ impl ProbeError {
         match self {
             ProbeError::UnsupportedFormat(m)
             | ProbeError::BadMediaInfo(m)
-            | ProbeError::Other(m) => m,
+            | ProbeError::Other(m)
+            | ProbeError::Unavailable(_, m) => m,
         }
     }
 }
@@ -138,7 +145,10 @@ pub async fn probe_now(scanner: &Scanner, file_id: &str) -> catalog::Result<Vide
     // guard then cancels the probe if nobody else waits for it.
     join_probe(scanner, file, &CancellationToken::new(), true)
         .await
-        .map_err(|e| catalog::Error::Message(e.message().to_string()))
+        .map_err(|e| match e {
+            ProbeError::Unavailable(u, _) => catalog::Error::SourceUnavailable(u),
+            other => catalog::Error::Message(other.message().to_string()),
+        })
 }
 
 /// The result every caller of one flight gets.
@@ -153,6 +163,8 @@ type Outcome = Result<VideoFile, ProbeError>;
 /// A probe a playback start waited for that fails (not one that was
 /// cancelled) is remembered under its key for [`FAILURE_MEMORY`], so the start
 /// answers at once instead of probing a broken file on every play. A failure
+/// to reach the file's source ([`ProbeError::Unavailable`]) is not: the file
+/// plays as soon as the source is back. A failure
 /// of the scan's own probe task is not: the task has its own back-off.
 #[derive(Default)]
 pub(crate) struct Flights {
@@ -276,6 +288,7 @@ impl Flights {
             Ok(_) => {
                 failed.remove(key);
             }
+            Err(ProbeError::Unavailable(..)) => {}
             Err(e) => {
                 failed.insert(key.to_string(), (tokio::time::Instant::now(), e.clone()));
             }
@@ -290,10 +303,14 @@ impl Flights {
         failed.get(key).map(|(_, e)| e.clone())
     }
 
-    /// Forgets every remembered failure, as if their time ran out (for tests).
-    #[cfg(test)]
+    /// Forgets every remembered failure, as if their time ran out. The app
+    /// calls it when a download client is added or changed: a file that
+    /// failed to open may read now.
     pub(crate) fn forget_failures(&self) {
-        self.failed.lock().map(|mut f| f.clear()).unwrap_or(());
+        self.failed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     /// Drops a finished flight, unless a later one took its key.
@@ -383,7 +400,9 @@ async fn probe_and_save(
     cancel: CancellationToken,
 ) -> Result<VideoFile, ProbeError> {
     let info = scanner.engine.probe(&file.id, &cancel).await.map_err(|e| {
-        if e.is(&crate::vodengine::ERR_UNSUPPORTED_FORMAT) {
+        if let Some(u) = e.downcast_ref::<Unavailable>() {
+            ProbeError::Unavailable(*u, e.message().to_string())
+        } else if e.is(&crate::vodengine::ERR_UNSUPPORTED_FORMAT) {
             ProbeError::UnsupportedFormat(e.message().to_string())
         } else {
             ProbeError::Other(e.message().to_string())

@@ -53,6 +53,10 @@ pub struct Store {
     pub(crate) db: Db,
     pub(crate) index: Option<Arc<dyn Indexer>>,
     clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
+    /// Run after a change that can move a file in the export tree (a library
+    /// made, renamed or deleted; a file saved, renamed, moved, removed or
+    /// restored; a title deleted). Shared by every clone.
+    tree_changed: Arc<crate::platform::hooks::Hooks>,
 }
 
 impl Store {
@@ -62,7 +66,19 @@ impl Store {
             db,
             index: None,
             clock: None,
+            tree_changed: Arc::default(),
         }
+    }
+
+    /// Runs `hook` after each change that can move a file in the export tree
+    /// ([`crate::export::tree`]): the `.strm` export wakes on it.
+    pub fn on_tree_change(&self, hook: crate::platform::hooks::Hook) {
+        self.tree_changed.add(hook);
+    }
+
+    /// Runs the tree-change hooks; called after the change is committed.
+    pub(crate) fn tree_changed(&self) {
+        self.tree_changed.fire();
     }
 
     /// Replaces the wall clock, as Go's unexported `Store.now` field let its
@@ -193,7 +209,9 @@ impl Store {
             .bind(library.created_at.0),
         )
         .await?;
-        self.commit_with(tx, &refs).await
+        self.commit_with(tx, &refs).await?;
+        self.tree_changed();
+        Ok(())
     }
 
     /// The library with `id`, or [`Error::NotFound`].
@@ -282,6 +300,9 @@ impl Store {
             tx.execute(q.bind(id.to_string())).await?;
             self.touch_library(&mut tx, id).await?;
             self.commit_with(tx, &refs).await?;
+            if patch.name.is_some() {
+                self.tree_changed();
+            }
         }
         self.get_library(id).await
     }
@@ -399,6 +420,7 @@ impl Store {
             index.drop_library(&mut tx, id).await?;
         }
         tx.commit().await?;
+        self.tree_changed();
         out.image_paths = image_paths;
         Ok(out)
     }
@@ -1170,6 +1192,7 @@ impl Store {
             .await?;
         tx.commit().await?;
         if done > 0 {
+            self.tree_changed();
             if let Ok(file) = self.get_video_file(id).await {
                 self.apply_file_quality(id, &file.library_id, new_rel).await;
             }
@@ -1299,6 +1322,7 @@ impl Store {
             self.apply_file_quality(&file.id, &file.library_id, &file.rel_path)
                 .await;
         }
+        self.tree_changed();
         Ok(())
     }
 
@@ -1463,12 +1487,17 @@ impl Store {
     /// Marks file `id` removed at `at`.
     pub async fn mark_file_removed(&self, id: &str, at: Timestamp) -> Result<()> {
         self.update_file(id, "removed_at = ?", vec![at.0.into()])
-            .await
+            .await?;
+        self.tree_changed();
+        Ok(())
     }
 
     /// Marks file `id` present again.
     pub async fn mark_file_restored(&self, id: &str) -> Result<()> {
-        self.update_file(id, "removed_at = NULL", Vec::new()).await
+        self.update_file(id, "removed_at = NULL", Vec::new())
+            .await?;
+        self.tree_changed();
+        Ok(())
     }
 
     /// Sets file `id`'s recorded size.

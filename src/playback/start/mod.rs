@@ -284,6 +284,26 @@ pub trait Prober: Send + Sync {
     async fn probe_in_background(&self, file_id: &str, max: Duration);
 }
 
+/// Tells whether a file's source can be read now. A start checks it for
+/// every file before it probes or plays, so a file whose download source is
+/// gone answers 503 `source_unavailable` with the reason at once. Files on
+/// disk always pass.
+#[async_trait]
+pub trait Sources: Send + Sync {
+    /// Checks the source of `file`.
+    async fn check(&self, file: &VideoFile) -> Result<(), crate::storage::stream::Unavailable>;
+}
+
+/// The answer to a file whose source is not available.
+fn source_unavailable(file_id: &str, why: crate::storage::stream::Unavailable) -> Failure {
+    api::error(
+        api::ErrorCode::SourceUnavailable,
+        format!("file {file_id}: {}", why.message()),
+    )
+    .with_details(serde_json::json!({ "reason": why.reason() }))
+    .into()
+}
+
 /// How long a start waits for an on-demand probe.
 pub const DEFAULT_PROBE_TIMEOUT: Duration = Duration(30 * 1_000_000_000);
 
@@ -567,6 +587,7 @@ pub struct Handler {
     admission: Option<Arc<dyn Admission>>,
     sessions: Option<Arc<dyn Sessions>>,
     prober: Option<Arc<dyn Prober>>,
+    sources: Option<Arc<dyn Sources>>,
     probe_timeout: Duration,
     probe_hand_off: Duration,
     access: Option<Arc<dyn identity::Access>>,
@@ -601,6 +622,7 @@ impl Handler {
             admission: None,
             sessions: None,
             prober: None,
+            sources: None,
             probe_timeout: DEFAULT_PROBE_TIMEOUT,
             probe_hand_off: DEFAULT_PROBE_HAND_OFF,
             access: None,
@@ -661,6 +683,13 @@ impl Handler {
         if timeout.nanos() > 0 {
             self.probe_timeout = timeout;
         }
+        self
+    }
+
+    /// Checks each file's source before the probe and the play (see
+    /// [`Sources`]).
+    pub fn with_sources(mut self, sources: Arc<dyn Sources>) -> Handler {
+        self.sources = Some(sources);
         self
     }
 
@@ -892,6 +921,12 @@ impl Handler {
         drop(held);
 
         let mut file = choose_file(&item.files, &body.file_id, self.prober.is_some())?;
+        if let Some(sources) = &self.sources {
+            sources
+                .check(&file)
+                .await
+                .map_err(|why| source_unavailable(&file.id, why))?;
+        }
         if !probed(&file) {
             file = self.probe_now(&file).await?;
         }
@@ -1123,7 +1158,8 @@ impl Handler {
 
     /// Probes `file` and returns the saved row. It waits at most the probe
     /// timeout. A failure is reported as 422 `probe_failed`; the cause goes to
-    /// the log, not to the client. On a timeout the probe goes on in the
+    /// the log, not to the client. A source that could not be read is 503
+    /// `source_unavailable` with the reason. On a timeout the probe goes on in the
     /// background and the answer is 503 `preparing` with a `Retry-After`.
     async fn probe_now(&self, file: &VideoFile) -> Result<VideoFile, Failure> {
         // Cannot fail: probe_now is only reached from a handler built with
@@ -1147,8 +1183,20 @@ impl Handler {
         };
         match probed_row {
             Ok(got) if probed(&got) => Ok(got),
-            Ok(_) | Err(_) => {
-                tracing::warn!(file = %file.id, "start: probe failed");
+            Err(catalog::Error::SourceUnavailable(why)) => {
+                tracing::warn!(file = %file.id, reason = why.reason(), "start: the file's source is not available");
+                Err(source_unavailable(&file.id, why))
+            }
+            Err(e) => {
+                tracing::warn!(file = %file.id, error = %e, "start: probe failed");
+                Err(api::error(
+                    api::ErrorCode::ProbeFailed,
+                    format!("failed to probe file {}", file.id),
+                )
+                .into())
+            }
+            Ok(_) => {
+                tracing::warn!(file = %file.id, "start: probe failed: the file changed or went away");
                 Err(api::error(
                     api::ErrorCode::ProbeFailed,
                     format!("failed to probe file {}", file.id),

@@ -399,6 +399,8 @@ struct FakeEngine {
     probes: AtomicUsize,
     invalidated: Mutex<Vec<String>>,
     fail_paths: Mutex<Vec<String>>,
+    /// Paths whose probe fails because the file's source is unreachable.
+    unavailable_paths: Mutex<Vec<String>>,
     panic_paths: Mutex<Vec<String>>,
     gate: Mutex<Option<CancellationToken>>,
 }
@@ -410,8 +412,19 @@ impl FakeEngine {
             probes: AtomicUsize::new(0),
             invalidated: Mutex::new(Vec::new()),
             fail_paths: Mutex::new(Vec::new()),
+            unavailable_paths: Mutex::new(Vec::new()),
             panic_paths: Mutex::new(Vec::new()),
             gate: Mutex::new(None),
+        }
+    }
+
+    /// Makes the probe of `rel` fail as an unreachable source (`None` ends it).
+    fn unavailable(&self, rel: &str, on: bool) {
+        if let Ok(mut paths) = self.unavailable_paths.lock() {
+            paths.retain(|path| path != rel);
+            if on {
+                paths.push(rel.to_string());
+            }
         }
     }
 
@@ -497,6 +510,15 @@ impl vodengine::Engine for FakeEngine {
             .unwrap_or(false);
         if failing {
             return Err(vodengine::ERR_UNSUPPORTED_FORMAT.clone());
+        }
+        let unavailable = self
+            .unavailable_paths
+            .lock()
+            .map(|paths| paths.contains(&file.rel_path))
+            .unwrap_or(false);
+        if unavailable {
+            let why = crate::storage::stream::Unavailable::ProviderUnreachable;
+            return Err(vodengine::Error::value(why.message(), why));
         }
         let gate = self.gate.lock().ok().and_then(|gate| gate.clone());
         if let Some(gate) = gate {
@@ -3232,7 +3254,15 @@ struct SlowOpener {
     runtime: tokio::runtime::Handle,
 }
 
+#[async_trait::async_trait]
 impl crate::storage::stream::Opener for SlowOpener {
+    async fn check(
+        &self,
+        _marker: &crate::storage::stream::Marker,
+    ) -> std::result::Result<(), crate::storage::stream::Unavailable> {
+        Ok(())
+    }
+
     fn open(
         &self,
         _marker: &crate::storage::stream::Marker,
@@ -3241,7 +3271,7 @@ impl crate::storage::stream::Opener for SlowOpener {
             std::pin::Pin<Box<dyn crate::storage::stream::Stream>>,
             tokio::runtime::Handle,
         ),
-        String,
+        crate::storage::stream::OpenError,
     > {
         let stream = SlowStream {
             pos: 0,
@@ -3620,6 +3650,80 @@ async fn failed_probe_is_remembered_for_playback() {
     f.stop().await;
 }
 
+/// A probe that cannot reach the file's source answers `source_unavailable`
+/// and is not remembered: once the source is back, the next start probes and
+/// plays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unavailable_probe_is_not_remembered() {
+    let f = Fixture::movies().await;
+    f.write("Far (2000).mkv", "xx");
+    f.engine.fail("Far (2000).mkv");
+    f.scan().await;
+    f.engine.unfail("Far (2000).mkv");
+    f.engine.unavailable("Far (2000).mkv", true);
+    let file = f.file("Far (2000).mkv").await;
+    let before = f.engine.probes();
+    let harness = start_over(
+        &f,
+        &file,
+        StdDuration::from_secs(5),
+        StdDuration::from_secs(60),
+    );
+    let body = crate::playback::start::tests::VALID_BODY;
+    for attempt in 0..2 {
+        let (status, headers, raw) = harness.post("m1", body).await;
+        assert_eq!(
+            status,
+            503,
+            "attempt {attempt}: {}",
+            String::from_utf8_lossy(&raw)
+        );
+        assert_eq!(
+            crate::playback::start::tests::error_code(&raw),
+            "source_unavailable"
+        );
+        assert!(headers.get(http::header::RETRY_AFTER).is_none());
+    }
+    assert_eq!(
+        f.engine.probes() - before,
+        2,
+        "the unavailable source was remembered"
+    );
+
+    f.engine.unavailable("Far (2000).mkv", false);
+    let (status, _, raw) = harness.post("m1", body).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&raw));
+    f.stop().await;
+}
+
+/// `Scanner::forget_probe_failures` (a download client added or changed)
+/// clears the failures the start remembers: the next start probes again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forgetting_probe_failures_probes_again() {
+    let f = Fixture::movies().await;
+    f.write("Broken (2000).mkv", "xx");
+    f.engine.fail("Broken (2000).mkv");
+    f.scan().await;
+    let file = f.file("Broken (2000).mkv").await;
+    let before = f.engine.probes();
+    assert!(super::probe::probe_now(&f.scanner, &file.id).await.is_err());
+    assert!(super::probe::probe_now(&f.scanner, &file.id).await.is_err());
+    assert_eq!(
+        f.engine.probes() - before,
+        1,
+        "the failure was not remembered"
+    );
+
+    f.engine.unfail("Broken (2000).mkv");
+    f.scanner.forget_probe_failures();
+    let got = super::probe::probe_now(&f.scanner, &file.id)
+        .await
+        .expect("probe after the clear");
+    assert!(!got.probed_at.is_zero());
+    assert_eq!(f.engine.probes() - before, 2);
+    f.stop().await;
+}
+
 /// A torrent marker for a 58.9 GB stream, as JSON.
 fn big_marker() -> (String, u64) {
     let size: u64 = 58_900_000_000;
@@ -3699,6 +3803,66 @@ async fn a_marker_records_its_stream_size() {
     let again = f.file(rel).await;
     assert_eq!(again.size, size as i64);
     assert_eq!(again.version, file.version);
+    f.stop().await;
+}
+
+/// The scan records a marker's source and release name in
+/// `stream_sources` when it adds the file and again when the marker
+/// changes, so listings of the export tree never read the marker.
+#[tokio::test]
+async fn the_scan_records_a_markers_source_and_name() {
+    use crate::storage::stream::Marker;
+
+    let f = Fixture::movies().await;
+    let rel = "Night (1968).kownip-stream";
+    let row = |f: &Fixture, id: String| {
+        let db = f.db.db().clone();
+        async move {
+            let row = db
+                .query("SELECT kind, source_key, name FROM stream_sources WHERE file_id = ?")
+                .bind(id)
+                .fetch_one(&db)
+                .await
+                .expect("row");
+            (
+                row.get::<String>("kind").expect("kind"),
+                row.get::<String>("source_key").expect("key"),
+                row.get::<Option<String>>("name").expect("name"),
+            )
+        }
+    };
+    let (json, _) = big_marker();
+    f.write(rel, &json);
+    f.scan().await;
+    let file = f.file(rel).await;
+    assert_eq!(
+        row(&f, file.id.clone()).await,
+        (
+            "torrent".into(),
+            "abc".into(),
+            Some("Night (1968).mkv".into())
+        )
+    );
+
+    // A rewritten marker (another release) updates the row.
+    let marker = Marker::Usenet {
+        server: "news.example:563:me".into(),
+        layout: String::new(),
+        size: 123_456_789,
+        name: "night.1968.remux.mp4".into(),
+        job: None,
+    };
+    f.write(rel, &serde_json::to_string(&marker).expect("marker"));
+    f.scan().await;
+    assert_eq!(f.file(rel).await.id, file.id);
+    assert_eq!(
+        row(&f, file.id).await,
+        (
+            "usenet".into(),
+            "news.example:563:me".into(),
+            Some("night.1968.remux.mp4".into())
+        )
+    );
     f.stop().await;
 }
 
