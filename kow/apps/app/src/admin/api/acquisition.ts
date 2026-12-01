@@ -28,6 +28,10 @@ export type BlocklistEntry = S['BlocklistEntry']
 export type TitleRequest = S['TitleRequest']
 export type QueueEntry = S['QueueEntry']
 export type ClientKind = DownloadClient['kind']
+export type ClientDependents = S['ClientDependents']
+/** What happens to library files that lose their source when a client is deleted or its provider changes: `keep`
+    leaves them (they cannot play until a client has the source again); `redownload` removes them and searches again. */
+export type DependentsChoice = components['parameters']['ClientDependents']
 export type IndexerKind = Indexer['kind']
 
 const INDEXERS = '/api/v1/admin/indexers'
@@ -47,11 +51,15 @@ export const testIndexer = (indexer: IndexerInput) =>
   request<IndexerTestResult>('/api/v1/admin/indexer-tests', { method: 'POST', body: indexer })
 
 export const listClients = () => request<{ items: DownloadClient[] }>(CLIENTS)
-export const saveClient = (client: DownloadClientInput, existing?: string) =>
+const dependentsQuery = (choice?: DependentsChoice) => (choice ? `?dependents=${choice}` : '')
+export const saveClient = (client: DownloadClientInput, existing?: string, dependents?: DependentsChoice) =>
   existing
-    ? request<DownloadClient>(`${CLIENTS}/${id(existing)}`, { method: 'PUT', body: client })
+    ? request<DownloadClient>(`${CLIENTS}/${id(existing)}${dependentsQuery(dependents)}`, { method: 'PUT', body: client })
     : request<DownloadClient>(CLIENTS, { method: 'POST', body: client })
-export const deleteClient = (client: string) => request<undefined>(`${CLIENTS}/${id(client)}`, { method: 'DELETE' })
+export const deleteClient = ({ client, dependents }: { client: string; dependents?: DependentsChoice }) =>
+  request<undefined>(`${CLIENTS}/${id(client)}${dependentsQuery(dependents)}`, { method: 'DELETE' })
+/** The library files, films, episodes and open downloads that lose their source if the client goes or its provider changes. */
+export const getClientDependents = (client: string) => request<ClientDependents>(`${CLIENTS}/${id(client)}/dependents`)
 export const testClient = (client: DownloadClientInput) =>
   request<DownloadClientTestResult>('/api/v1/admin/download-client-tests', { method: 'POST', body: client })
 export const listClientItems = (client: string) => request<{ items: DownloadItem[] }>(`${CLIENTS}/${id(client)}/items`)
@@ -156,8 +164,10 @@ export const useDeleteIndexer = () => useSaving(deleteIndexer, [keys.indexers])
 export const useTestIndexer = () => useSaving(testIndexer, [keys.indexers])
 export const useResumeIndexer = () => useSaving(resumeIndexer, [keys.indexers])
 export const useSaveClient = () =>
-  useSaving(({ client, existing }: { client: DownloadClientInput; existing?: string }) => saveClient(client, existing), [keys.clients])
+  useSaving(({ client, existing, dependents }: { client: DownloadClientInput; existing?: string; dependents?: DependentsChoice }) => saveClient(client, existing, dependents), [keys.clients])
 export const useDeleteClient = () => useSaving(deleteClient, [keys.clients])
+/** `getClientDependents` on demand: the client modal asks just before a delete or a save that can take a source away. */
+export const useCheckClientDependents = () => useMutation({ mutationFn: getClientDependents })
 export const useTestClient = () => useMutation({ mutationFn: testClient })
 export const useSaveMapping = () =>
   useSaving(({ mapping, existing }: { mapping: RemotePathMappingInput; existing?: string }) => saveMapping(mapping, existing), [keys.mappings])

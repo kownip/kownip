@@ -24,7 +24,7 @@ import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
 import { SectionGear } from '../components/SectionNav'
 import { NamingPanel } from '../components/NamingPanel'
 import { SettingsToggle } from '../components/SettingsToggle'
-import { JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS } from '../components/navItems'
+import { APPS_PATH, JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS, REQUESTS_SETTINGS } from '../components/navItems'
 import { durationSeconds } from './durationModel'
 import { AREAS, areaOf, JOBS_AREAS, LIBRARY_AREAS, OTHER_PAGE_AREAS, KEY_HELP, keyShownFor, OPTION_LABELS, PLAYBACK_AREAS, PROVIDED_KEYS, type SettingArea, draftOf, dotKeyOf, isAdvanced, parseDraft, settingLabel, SOURCE_LABEL, secretState, settingsKey } from './settingsModel'
 import { SettingsGeneral } from './SettingsGeneral'
@@ -288,9 +288,14 @@ function SettingRow({ setting, advanced, showKey, saving, saved, error, onSave, 
 
 const SETTINGS_AREAS = AREAS.map((a) => a.id).filter((id) => !PLAYBACK_AREAS.includes(id) && !LIBRARY_AREAS.includes(id) && !JOBS_AREAS.includes(id) && !OTHER_PAGE_AREAS.includes(id))
 
+/** The page of each area that is not on Settings, Playback, Library or Jobs (`OTHER_PAGE_AREAS`). */
+const OTHER_PAGE: Partial<Record<SettingArea, string>> = { requests: REQUESTS_SETTINGS, strm: `${APPS_PATH}/strm`, webdav: `${APPS_PATH}/webdav`, mount: `${APPS_PATH}/mount` }
+
 function areaPath(area: SettingArea, params: URLSearchParams) {
   const next = new URLSearchParams(params)
   next.delete('area')
+  const other = OTHER_PAGE[area]
+  if (other) return other
   if (LIBRARY_AREAS.includes(area)) {
     return `${LIBRARY_SETTINGS}/${area}${next.size ? `?${next}` : ''}`
   }

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
@@ -16,8 +16,13 @@ const clientBase = {
 }
 
 /** moss's indexer, client, mapping, search, grab, blocklist and request routes, in memory. */
-function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = []) {
-  const calls: { method: string; path: string; body: Record<string, unknown> }[] = []
+type Dependents = { files: number; episodes: number; movies: number; open_grabs: number }
+const NO_DEPENDENTS: Dependents = { files: 0, episodes: 0, movies: 0, open_grabs: 0 }
+
+/** `dependents`: what `GET .../dependents` answers. `conflict`: the counts of a 409 `client_has_dependents` that a
+    DELETE or PUT without `?dependents=` gets. */
+function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = [], opts: { dependents?: Dependents; conflict?: Dependents } = {}) {
+  const calls: { method: string; path: string; url: string; body: Record<string, unknown> }[] = []
   let indexers = [{
     id: 'i1', name: 'Feed', kind: 'newznab', protocol: 'usenet', base_url: 'https://feed.example', api_path: '/api', api_key_set: true,
     categories: [2000], extra_query: '', priority: 25, enable_automatic_search: true, enable_interactive_search: true,
@@ -64,7 +69,7 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
     const path = url.split('?')[0]!
     const method = init?.method ?? 'GET'
     const body = init?.body ? JSON.parse(String(init.body)) : {}
-    calls.push({ method, path, body })
+    calls.push({ method, path, url, body })
     if (path === '/api/v1/admin/qualities') return json(200, { items: [] })
     if (path === '/api/v1/admin/quality-profiles') return json(200, { items: [{ id: 'p1', name: 'HD', items: [], cutoff: 0, upgrade_allowed: false, formats: { min: 0, cutoff: 0, min_upgrade: 1 }, scores: [], created_at: T, updated_at: T }] })
     if (path === '/api/v1/admin/custom-formats') return json(200, { items: [] })
@@ -81,6 +86,11 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
     if (path === '/api/v1/admin/indexer-tests') return json(200, { ok: true, caps: { server_title: 'Example', limit_max: 100, limit_default: 50, search: { available: true, params: ['q'] }, tv_search: { available: false, params: [] }, movie_search: { available: false, params: [] }, categories: [] } })
     if (path === '/api/v1/admin/download-clients' && method === 'POST') return json(201, { ...clients[0]!, ...body, id: 'c2' })
     if (path === '/api/v1/admin/download-clients') return json(200, { items: clients })
+    if (path.startsWith('/api/v1/admin/download-clients/') && path.endsWith('/dependents')) return json(200, opts.dependents ?? NO_DEPENDENTS)
+    if (path.startsWith('/api/v1/admin/download-clients/') && (method === 'PUT' || method === 'DELETE') && opts.conflict && !url.includes('dependents=')) {
+      return json(409, { error: { code: 'client_has_dependents', message: 'Library files stream from the download client.', details: opts.conflict } })
+    }
+    if (path.startsWith('/api/v1/admin/download-clients/') && method === 'DELETE') return new Response(null, { status: 204 })
     if (path.startsWith('/api/v1/admin/download-clients/') && method === 'PUT') {
       return json(200, { ...clients.find((c) => path.endsWith(`/${String(c.id)}`)), ...body })
     }
@@ -812,4 +822,120 @@ test('the requests table links a request that has a grab to its downloads', asyn
   const link = await within(table).findByRole('link', { name: 'View downloads for Ashfall (2019) · season 1' })
   expect(link).toHaveAttribute('href', adminPath('/download?request=r2'))
   expect(within(table).getAllByRole('link', { name: /^View downloads/ })).toHaveLength(1)
+})
+
+describe('a client that library files stream from', () => {
+  const news = { id: 'c3', name: 'News', kind: 'usenet', host: 'news.example', port: 563, username: 'me', use_tls: true }
+  const some: Dependents = { files: 5, episodes: 4, movies: 1, open_grabs: 2 }
+  const DEPS = '/api/v1/admin/download-clients/c3/dependents'
+  const CLIENT = '/api/v1/admin/download-clients/c3'
+  const serve = (opts: { dependents?: Dependents; conflict?: Dependents }) => {
+    server = fakeServer([news], [], [], opts)
+    vi.stubGlobal('fetch', server.fetcher)
+  }
+  const edit = async () => {
+    renderPage('/download/clients')
+    const list = await screen.findByRole('list', { name: 'Download Clients' })
+    fireEvent.click(within(list).getByRole('button', { name: 'Edit News' }))
+    return within(await screen.findByRole('dialog', { name: 'Edit News' }))
+  }
+  const ask = async (title: string) => within(await screen.findByRole('alertdialog', { name: title }))
+  const urls = (method: string) => server.calls.filter((c) => c.method === method && c.path === CLIENT).map((c) => c.url.replace(CLIENT, ''))
+
+  test.each([['Keep', 'keep'], ['Re-download', 'redownload']] as const)('delete: shows the counts; %s sends dependents=%s', async (button, choice) => {
+    serve({ dependents: some })
+    const panel = await edit()
+    fireEvent.click(panel.getByRole('button', { name: 'Delete' }))
+    const dialog = await ask('Delete News?')
+    expect(sent('GET', DEPS)).toHaveLength(1)
+    expect(dialog.getByText('4 episodes and 1 film stream from this client.')).toBeTruthy()
+    expect(dialog.getByText(/2 downloads in this client are not finished/)).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: button }))
+    await waitFor(() => expect(urls('DELETE')).toEqual([`?dependents=${choice}`]))
+  })
+
+  test.each([['Keep', 'keep'], ['Re-download', 'redownload']] as const)('a save that changes the provider: shows the counts; %s sends dependents=%s', async (button, choice) => {
+    serve({ dependents: { ...some, open_grabs: 0 } })
+    const panel = await edit()
+    fireEvent.change(panel.getByLabelText('Host'), { target: { value: 'other.example' } })
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+    const dialog = await ask('Save News?')
+    expect(dialog.getByText('4 episodes and 1 film stream from this client.')).toBeTruthy()
+    expect(dialog.queryByText(/not finished/)).toBeNull()
+    expect(urls('PUT')).toEqual([])
+    fireEvent.click(dialog.getByRole('button', { name: button }))
+    await waitFor(() => expect(urls('PUT')).toEqual([`?dependents=${choice}`]))
+    expect(sent('PUT', CLIENT)[0]!.body).toMatchObject({ host: 'other.example' })
+  })
+
+  test('Cancel sends nothing', async () => {
+    serve({ dependents: some })
+    const panel = await edit()
+    fireEvent.click(panel.getByRole('button', { name: 'Delete' }))
+    fireEvent.click((await ask('Delete News?')).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: 'Delete News?' })).toBeNull())
+    expect(urls('DELETE')).toEqual([])
+  })
+
+  test('with no dependents a delete is the plain confirm, and sends no choice', async () => {
+    serve({})
+    const panel = await edit()
+    fireEvent.click(panel.getByRole('button', { name: 'Delete' }))
+    const dialog = await ask('Delete News?')
+    expect(dialog.queryByText(/stream from this client/)).toBeNull()
+    expect(dialog.queryByRole('button', { name: 'Re-download' })).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(urls('DELETE')).toEqual(['']))
+  })
+
+  test('with no dependents a provider change saves at once; a change that keeps the provider does not ask', async () => {
+    serve({})
+    let panel = await edit()
+    fireEvent.change(panel.getByLabelText('User name'), { target: { value: 'you' } })
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(urls('PUT')).toEqual(['']))
+    expect(sent('GET', DEPS)).toHaveLength(1)
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+
+    cleanup()
+    serve({ dependents: some })
+    panel = await edit()
+    fireEvent.change(panel.getByLabelText('Connections'), { target: { value: '20' } })
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(urls('PUT')).toEqual(['']))
+    expect(sent('GET', DEPS)).toHaveLength(0)
+  })
+
+  test('only open downloads: the delete confirm says so and sends keep', async () => {
+    serve({ dependents: { ...NO_DEPENDENTS, open_grabs: 1 } })
+    const panel = await edit()
+    fireEvent.click(panel.getByRole('button', { name: 'Delete' }))
+    const dialog = await ask('Delete News?')
+    expect(dialog.getByText('1 download in this client is not finished. It stays in the queue with no client.')).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(urls('DELETE')).toEqual(['?dependents=keep']))
+  })
+
+  test('a 409 after the check (files came in between) asks with its counts, then sends the choice', async () => {
+    serve({ conflict: { files: 2, episodes: 0, movies: 2, open_grabs: 0 } })
+    const panel = await edit()
+    fireEvent.click(panel.getByRole('button', { name: 'Delete' }))
+    fireEvent.click((await ask('Delete News?')).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(urls('DELETE')).toEqual(['']))
+    const dialog = await ask('Delete News?')
+    expect(await dialog.findByText('2 films stream from this client.')).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: 'Re-download' }))
+    await waitFor(() => expect(urls('DELETE')).toEqual(['', '?dependents=redownload']))
+  })
+
+  test('a save refused with 409 asks with its counts, then sends the choice', async () => {
+    serve({ conflict: { files: 1, episodes: 1, movies: 0, open_grabs: 0 } })
+    const panel = await edit()
+    fireEvent.change(panel.getByLabelText('Connections'), { target: { value: '20' } })
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+    const dialog = await ask('Save News?')
+    expect(await dialog.findByText('1 episode streams from this client.')).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: 'Keep' }))
+    await waitFor(() => expect(urls('PUT')).toEqual(['', '?dependents=keep']))
+  })
 })

@@ -6,6 +6,7 @@ import { findNext } from './upNext'
 import { PlayerProvider } from './PlayerHost'
 import { attachPlayback } from './engine'
 import { requestPlayback } from '../title/playback'
+import { loadFiles } from '../title/api'
 import { ApiError } from '@kow/shared'
 import { TransportContext, createLocalTransport, type TransportFactory } from './transport'
 import { LoungeContext, type Lounge } from '../lounge/useLounge'
@@ -17,7 +18,7 @@ vi.mock('../lounge/session', async (importOriginal) => {
   return { ...real, useLoungeSession: () => ({ ...real.useLoungeSession(), farewell: farewellState.text }) }
 })
 vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof import('./engine')>()), attachPlayback: vi.fn(() => () => {}) }))
-vi.mock('../title/api', () => ({ loadFiles: vi.fn(async () => []) }))
+vi.mock('../title/api', () => ({ loadFiles: vi.fn(async () => ({ files: [] })) }))
 vi.mock('./upNext', () => ({ findNext: vi.fn(async () => null) }))
 vi.mock('../title/playback', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../title/playback')>()),
@@ -426,6 +427,55 @@ describe('a file that moss is still preparing', () => {
     const calls = vi.mocked(requestPlayback).mock.calls.length
     await run(60_000)
     expect(requestPlayback).toHaveBeenCalledTimes(calls)
+  })
+})
+
+describe('a file whose source is not available', () => {
+  const unavailable = (reason: string, message = 'The source is gone') => new ApiError(503, 'source_unavailable', message, { reason })
+  const ok = { url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
+  afterEach(() => {
+    vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ok)
+    vi.mocked(loadFiles).mockReset().mockImplementation(async () => ({ files: [] }))
+  })
+
+  it.each([
+    ['provider_removed', 'episode', "This episode streams from a Usenet provider that's no longer set up. An admin can add it back under Download clients, or download it again."],
+    ['provider_removed', 'movie', "This film streams from a Usenet provider that's no longer set up. An admin can add it back under Download clients, or download it again."],
+    ['torrent_removed', 'movie', "This film streamed from a torrent that's no longer in kownip's torrent client. Download it again to play it."],
+    ['engine_stopped', 'episode', "The download engine that streams this episode isn't running. Try again after kownip restarts."],
+    ['provider_unreachable', 'episode', "The provider for this episode can't be reached right now. Try again in a few minutes."],
+  ] as const)('says why for %s (%s)', async (reason, kind, text) => {
+    vi.mocked(loadFiles).mockResolvedValue({ kind, files: [] })
+    vi.mocked(requestPlayback).mockRejectedValue(unavailable(reason))
+    await open()
+    expect(screen.getByText(text)).toBeInTheDocument()
+    expect(screen.queryByText(/Failed to probe/)).toBeNull()
+  })
+
+  it('says "file" when the kind is not known', async () => {
+    vi.mocked(loadFiles).mockRejectedValue(new ApiError(500, 'internal', 'boom'))
+    vi.mocked(requestPlayback).mockRejectedValue(unavailable('engine_stopped'))
+    await open()
+    expect(screen.getByText("The download engine that streams this file isn't running. Try again after kownip restarts.")).toBeInTheDocument()
+  })
+
+  it("shows moss's message for a reason it does not know", async () => {
+    vi.mocked(requestPlayback).mockRejectedValue(unavailable('disk_on_fire', 'The source disk is on fire.'))
+    await open()
+    expect(screen.getByText('The source disk is on fire.')).toBeInTheDocument()
+  })
+
+  it('does not retry by itself; Retry asks again', async () => {
+    vi.mocked(requestPlayback).mockRejectedValue(unavailable('provider_unreachable'))
+    await open()
+    expect(requestPlayback).toHaveBeenCalledTimes(1)
+    await act(() => vi.advanceTimersByTimeAsync(10 * 60_000))
+    expect(requestPlayback).toHaveBeenCalledTimes(1)
+    vi.mocked(requestPlayback).mockResolvedValue(ok)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await advance(0)
+    expect(requestPlayback).toHaveBeenCalledTimes(2)
+    expect(attachPlayback).toHaveBeenCalledWith(video(), '/stream/a.m3u8', true, expect.any(Function))
   })
 })
 

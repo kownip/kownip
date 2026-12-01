@@ -101,7 +101,8 @@ export function useMe(): { id: string | undefined } {
   return { id: state.status === 'signedIn' ? state.user.id : undefined }
 }
 
-const invalidate = (client: ReturnType<typeof useQueryClient>) => client.invalidateQueries({ queryKey: ['directory'] })
+const invalidate = (client: ReturnType<typeof useQueryClient>) =>
+  Promise.all([client.invalidateQueries({ queryKey: ['directory'] }), client.invalidateQueries({ queryKey: ['users'] })])
 
 /* Users and roles are two views of one load, so they share a query and the page never draws one without the other.
    No timer: they change only when an admin edits them, and each edit refetches. */
@@ -111,6 +112,10 @@ function useDirectory<T>(select: (directory: Directory) => T) {
 
 export const useUsers = () => useDirectory((d) => d.users)
 export const useRoles = () => useDirectory((d) => d.roles)
+
+/** Just the users, without roles and library access: for a picker, where the directory's per-user requests would be
+    waste. */
+export const useUserList = () => useQuery({ queryKey: ['users', 'list'], queryFn: allUsers })
 
 export function useCreateUser() {
   const client = useQueryClient()

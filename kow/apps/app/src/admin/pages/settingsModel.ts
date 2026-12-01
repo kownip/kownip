@@ -2,15 +2,16 @@ import type { ServerSetting, SettingValue } from '../api/client'
 
 /** moss lists its settings and grows the list, so KOW reads the list and only decides where a key is
     shown. A server key (name, address, data) is shown under General. A key it does not know lands in `maintenance`, with a label made from its name. */
-export type SettingArea = 'general' | 'signin' | 'defaults' | 'playback' | 'metadata' | 'naming' | 'requests' | 'tasks' | 'transcoding' | 'logs' | 'maintenance'
+export type SettingArea = 'general' | 'signin' | 'defaults' | 'playback' | 'metadata' | 'naming' | 'requests' | 'strm' | 'webdav' | 'mount' | 'tasks' | 'transcoding' | 'logs' | 'maintenance'
 
 /** The areas shown on the Playback page rather than under Settings. */
 export const PLAYBACK_AREAS: SettingArea[] = ['playback', 'transcoding']
 export const LIBRARY_AREAS: readonly SettingArea[] = ['defaults', 'metadata', 'naming']
 export const JOBS_AREAS: readonly SettingArea[] = ['tasks']
 
-/** Areas shown on another page's settings view, not under Settings: the request settings are on Requests. */
-export const OTHER_PAGE_AREAS: readonly SettingArea[] = ['requests']
+/** Areas shown on another page, not under Settings: the request settings are on Requests, the .strm export, the
+    WebDAV share and the local mount on their pages under Apps. */
+export const OTHER_PAGE_AREAS: readonly SettingArea[] = ['requests', 'strm', 'webdav', 'mount']
 
 export const AREAS: { id: SettingArea; title: string; about: string }[] = [
   { id: 'general', title: 'General', about: 'How kownip looks and behaves in this browser, then the server\'s own name and where it keeps things.' },
@@ -18,6 +19,9 @@ export const AREAS: { id: SettingArea; title: string; about: string }[] = [
   { id: 'defaults', title: 'General', about: 'How kownip reads and organises your libraries.' },
   { id: 'playback', title: 'Playback', about: 'Limits on streams and viewers, and how long a playback link stays valid.' },
   { id: 'requests', title: 'Requests', about: 'Whether a request waits for an administrator.' },
+  { id: 'strm', title: '.strm export', about: 'A folder of .strm files that other apps read the library through.' },
+  { id: 'webdav', title: 'WebDAV', about: 'The library as a read-only WebDAV share.' },
+  { id: 'mount', title: 'Local mount', about: 'The library as a read-only folder on the server, and the NFS export it uses on macOS.' },
   { id: 'metadata', title: 'Metadata', about: 'Where kownip looks up titles, and the keys it uses. Secrets are never sent to kownip; it only says whether one is configured.' },
   { id: 'naming', title: 'Naming', about: 'How kownip names movie and episode files and their folders. A library is renamed from its menu on the Library page.' },
   { id: 'tasks', title: 'Tasks', about: 'How many background tasks run at once, how long finished jobs and their logs are kept, and how fast kownip may ask TMDB.' },
@@ -61,6 +65,9 @@ export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
   if (name === 'SERVER_PUBLIC_URL' || name === 'ACCOUNTS_SIGNIN_METHODS' || name.startsWith('SIGNIN_')) return 'signin'
   if (name.startsWith('LIBRARIES_') || name === 'MEDIA_DIR') return 'defaults'
   if (name.startsWith('ACQUISITION_')) return 'requests'
+  if (name.startsWith('EXPORT_WEBDAV_')) return 'webdav'
+  if (name.startsWith('EXPORT_STRM_')) return 'strm'
+  if (name.startsWith('EXPORT_NFS_') || name.startsWith('EXPORT_MOUNT_')) return 'mount'
   if (/^(PLAYBACK_SIGNING_|ACCOUNTS_COOKIE_|ACCOUNTS_SETUP_)/.test(name)) return 'general'
   if (/^(TRANSCODE_MAX_STREAMS|TRANSCODE_WORK_DIR)$/.test(name) || /^(PLAYBACK_|ACCOUNTS_SESSION_)/.test(name)) return 'playback'
   if (/^METADATA_TMDB_(RATE|BURST|TASK_SHARE)$/.test(name) || name.startsWith('JOBS_')) return 'tasks'

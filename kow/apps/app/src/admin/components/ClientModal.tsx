@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { ApiError, ConfirmDialog, Drawer, ExternalIcon, FolderIcon, KownipWordmark, Segmented, SettingsIcon } from '@kow/shared'
+import { ApiError, Drawer, ExternalIcon, FolderIcon, KownipWordmark, Segmented, SettingsIcon } from '@kow/shared'
 import {
-  CLIENT_KINDS, clientEngineName, kindInfo, useDeleteClient, useSaveClient, useTestClient,
-  type ClientKind, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult,
+  CLIENT_KINDS, clientEngineName, kindInfo, useCheckClientDependents, useDeleteClient, useSaveClient, useTestClient,
+  type ClientDependents, type ClientKind, type DependentsChoice, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult,
 } from '../api/acquisition'
+import { ClientDependentsDialog, dependentsOf, hasDependents, type DependentsAction } from './ClientDependentsDialog'
 import { Field, FormGroup, FormNotice, FormSections, ToggleList, ToggleRow, type FormSection } from './ModalForm'
 import { ENGINE_DETAILS } from './downloadEngineDetails'
 import './AcquisitionForms.css'
@@ -115,6 +116,7 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
   const save = useSaveClient()
   const remove = useDeleteClient()
   const test = useTestClient()
+  const check = useCheckClientDependents()
   const formId = useId()
   // Add: pick the engine, then set it up. Edit: open on the settings; the gear goes back to the engines.
   const [step, setStep] = useState<'engine' | 'settings'>(client ? 'settings' : 'engine')
@@ -151,7 +153,10 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
   const [repair, setRepair] = useState<Repair>(client?.repair ?? 'on')
   const [refusal, setRefusal] = useState<Refusal>()
   const [result, setResult] = useState<DownloadClientTestResult>()
-  const [deleting, setDeleting] = useState(false)
+  // The delete or save waiting for a confirm, with what would lose its source. Its counts come from the dependents
+  // check before the request, or from a 409 when they changed in between.
+  const [asking, setAsking] = useState<{ action: DependentsAction; counts: ClientDependents }>()
+  const [checking, setChecking] = useState<DependentsAction>()
   // Empty: the first section shows (Connection when the engine has one), until a tab is picked.
   const [section, setSection] = useState('')
   const info = kindInfo(kind)
@@ -213,6 +218,42 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
     stepRef.current?.querySelector<HTMLElement>('[data-step-focus]')?.focus()
   }, [step, moved])
 
+  /** A refused delete or save: a 409 `client_has_dependents` asks about the files; anything else shows the refusal. */
+  const refused = (action: DependentsAction) => (e: unknown) => {
+    const counts = dependentsOf(e)
+    if (counts) return setAsking({ action, counts })
+    setAsking(undefined)
+    refuse(refusalFor(e))
+  }
+  const again = (choice?: DependentsChoice) => (choice === 'redownload' ? ' kownip removes its files and searches for them again.' : '')
+
+  const runSave = (dependents?: DependentsChoice) => save.mutate(
+    { client: input(), existing: client?.id, dependents },
+    { onSuccess: (saved) => onSaved(client ? `Saved ${saved.name}.${again(dependents)}` : `Added ${saved.name}.`), onError: refused('save') },
+  )
+  const runDelete = (dependents?: DependentsChoice) => {
+    if (!client) return
+    remove.mutate({ client: client.id, dependents }, { onSuccess: () => onSaved(`Deleted ${client.name}.${again(dependents)}`), onError: refused('delete') })
+  }
+
+  /** Asks moss what would lose its source, then confirms. A delete always confirms; a save confirms only when
+      something depends on the client, and else saves at once. */
+  const confirmAfterCheck = (action: DependentsAction) => {
+    if (!client) return
+    setRefusal(undefined)
+    setChecking(action)
+    check.mutate(client.id, {
+      onSuccess: (counts) => (action === 'save' && !hasDependents(counts) ? runSave() : setAsking({ action, counts })),
+      onError: (e) => refuse(refusalFor(e)),
+      onSettled: () => setChecking(undefined),
+    })
+  }
+
+  // A save takes a source away from library files when a built-in client changes kind, or a Usenet engine changes
+  // its provider (host, port or user name). Moss decides; this only says when to ask it first.
+  const takesSource = !!client && !!kindInfo(client.kind).builtin && (kind !== client.kind
+    || (kind === 'usenet' && (host.trim() !== (client.host ?? '') || port !== (client.port ? String(client.port) : '') || username.trim() !== (client.username ?? ''))))
+
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (step === 'engine') {
@@ -220,10 +261,8 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
       go('settings')
       return
     }
-    save.mutate(
-      { client: input(), existing: client?.id },
-      { onSuccess: (saved) => onSaved(client ? `Saved ${saved.name}.` : `Added ${saved.name}.`), onError: (e) => refuse(refusalFor(e)) },
-    )
+    if (takesSource) confirmAfterCheck('save')
+    else runSave()
   }
 
   const runTest = () => {
@@ -262,11 +301,11 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
     <>
       {notice}
       {client
-        ? <button className="btn danger drawer-foot-start" type="button" onClick={() => setDeleting(true)}>Delete</button>
+        ? <button className="btn danger drawer-foot-start" type="button" onClick={() => confirmAfterCheck('delete')} disabled={!!checking}>{checking === 'delete' ? 'Checking…' : 'Delete'}</button>
         : <button className="btn drawer-foot-start" type="button" onClick={() => go('engine')}>Back</button>}
       <button className="btn" type="button" onClick={runTest} disabled={test.isPending}>{test.isPending ? 'Testing…' : 'Test'}</button>
       <button className="btn" type="button" onClick={onClose}>Cancel</button>
-      <button className="btn primary" type="submit" form={formId} disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save'}</button>
+      <button className="btn primary" type="submit" form={formId} disabled={save.isPending || !!checking}>{save.isPending ? 'Saving…' : checking === 'save' ? 'Checking…' : 'Save'}</button>
     </>
   )
 
@@ -542,19 +581,16 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
             : <FormSections label="Sections" sections={sections} value={section} onChange={setSection} aside={aside} head={head} />}
         </div>
       </form>
-      {deleting && client && (
-        <ConfirmDialog
-          tone="danger"
-          layer="page"
-          title={`Delete ${client.name}?`}
-          confirmLabel="Delete"
-          pendingLabel="Deleting…"
-          pending={remove.isPending}
-          onConfirm={() => remove.mutate(client.id, { onSuccess: () => onSaved(`Deleted ${client.name}.`), onError: (e) => { setDeleting(false); refuse(refusalFor(e)) } })}
-          onCancel={() => setDeleting(false)}
-        >
-          <p>kownip stops sending releases to it. Nothing is removed from the client.</p>
-        </ConfirmDialog>
+      {asking && client && (
+        <ClientDependentsDialog
+          action={asking.action}
+          name={client.name}
+          protocol={kindInfo(client.kind).protocol}
+          counts={asking.counts}
+          pending={asking.action === 'delete' ? remove.isPending : save.isPending}
+          onChoose={asking.action === 'delete' ? runDelete : runSave}
+          onCancel={() => setAsking(undefined)}
+        />
       )}
     </Drawer>
   )
