@@ -11831,7 +11831,7 @@ components:
           type: [string, "null"]
           description: |
             The folder moss mounts the library at, read-only, so apps on
-            this computer (Plex, Sonarr) see it as files: the libraries the
+            this computer (Plex, Jellyfin, a file manager) see it as files: the libraries the
             user of `KOWNIP_EXPORT_MOUNT_KEY` may see. Empty (the default)
             mounts nothing. Live: a new folder unmounts the old one and
             mounts the new one. Stored canonical (absolute, no symlinks, no

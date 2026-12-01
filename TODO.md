@@ -223,7 +223,6 @@ sources by live API and by backup zip; several instances of each app; Prowlarr i
 imported acquisition starts paused until the admin switches over. Reference source in `../reference/` is GPL-3.0: copy
 no code, regex or test. Fixtures come from throwaway containers with no real keys. Migrations: take the next free
 number at merge (title management and media segments both claim 0048). Take the phases in order.
-All items: branch feat/arr-import, worktree: ../kownip-worktrees/arr-import/moss
 
 - [ ] **I1. Acquisition settings (G5) and rename on import (G7).** Retention, minimum age, maximum size, propers mode
   and `paused` (design 7.4); `rename_episodes` and `rename_movies` on the naming config, on by default (7.1); the
