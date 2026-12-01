@@ -94,6 +94,12 @@ pub async fn engine() -> Result<Arc<TorrentEngine>, Error> {
         .cloned()
 }
 
+/// Whether the app set the engine up ([`configure`]); without it no torrent
+/// file can be read.
+pub fn configured() -> bool {
+    OPTIONS.get().is_some()
+}
+
 /// The engine if it already runs (it is not started).
 pub fn running() -> Option<Arc<TorrentEngine>> {
     ENGINE.get().cloned()

@@ -1406,10 +1406,22 @@ paths:
         stored one; an empty one clears it. A `usenet` client whose host,
         port or user name changes makes its `suspect` and `inconclusive`
         stream files due for a health check now, with state `unknown`.
+
+        A change that takes a source away from library files (a built-in
+        Usenet client moved to another host, port or user name that no
+        other client has, or a built-in client changed to another kind)
+        needs `dependents` while files stream from it or it has open grabs
+        (see `getDownloadClientDependents`); without it the answer is 409
+        `client_has_dependents` and nothing changes. A change that keeps
+        the source needs no `dependents`. The Usenet engine of a provider no
+        client has after the change stops. Creating or changing a client
+        lets files whose probe failed be probed again at once.
       tags: [admin]
       security:
         - bearerAuth: []
         - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ClientDependents"
       requestBody:
         required: true
         content:
@@ -1430,18 +1442,76 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          $ref: "#/components/responses/DownloadClientNameTaken"
+          description: |
+            Another download client already has that name
+            (`download_client_name_taken`), or library files stream from the
+            source the change takes away and `dependents` is not set
+            (`client_has_dependents`, `details` is a `ClientDependents`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
     delete:
       operationId: deleteDownloadClient
       summary: Delete a download client
-      description: Removes the client from moss; nothing is removed from the client.
+      description: |
+        Removes the client from moss; nothing is removed from the client.
+        While library files stream from a source only this client provides,
+        or the client has open grabs (see `getDownloadClientDependents`),
+        `dependents` is required; without it the answer is 409
+        `client_has_dependents` and nothing is deleted. The Usenet engine of
+        a provider no other client has stops. The built-in torrent engine
+        serves the whole server and keeps running until restart. Open grabs
+        of the client stay; they no longer name a client.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ClientDependents"
+      responses:
+        "204":
+          description: |
+            Deleted. With `dependents=redownload` the background job
+            `download-client-redownload` has started.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            Library files stream from the client and `dependents` is not set
+            (`client_has_dependents`, `details` is a `ClientDependents`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/download-clients/{id}/dependents:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getDownloadClientDependents
+      summary: What depends on a download client
+      description: |
+        The library files that would lose their source if the client were
+        deleted: the on-demand files on its Usenet provider when no other
+        client has that provider (same host, port and user name), or every
+        on-demand torrent file when it is the only built-in torrent client.
+        A client that serves no on-demand files, or whose provider another
+        client also has, has no dependents (all counts 0, also
+        `open_grabs`).
       tags: [admin]
       security:
         - bearerAuth: []
         - cookieAuth: []
       responses:
-        "204":
-          description: Deleted.
+        "200":
+          description: The counts.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClientDependents" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -3335,8 +3405,11 @@ paths:
         (old_path, new_path, old_library_id, new_library_id, file_id),
         `health_check_failed` (a Usenet stream file missed articles at two
         checks in a row; reason, missing, action, removed, path,
-        file_id) and `health_check_repaired` (its gone articles were
-        rebuilt from PAR2; reason, segments, path, file_id). A grab writes one row
+        file_id), `health_check_repaired` (its gone articles were
+        rebuilt from PAR2; reason, segments, path, file_id) and
+        `source_removed` (the download client the file streamed from was
+        deleted or moved with `dependents=redownload`; reason, removed,
+        path, file_id). A grab writes one row
         per listed episode in the library, or one row with no episode for a
         whole season; a grab whose title is not in its library writes none.
       tags: [admin]
@@ -3394,8 +3467,11 @@ paths:
         (old_path, new_path, old_library_id, new_library_id, file_id),
         `health_check_failed` (a Usenet stream file missed articles at two
         checks in a row; reason, missing, action, removed, path,
-        file_id) and `health_check_repaired` (its gone articles were
-        rebuilt from PAR2; reason, segments, path, file_id). A grab writes one row
+        file_id), `health_check_repaired` (its gone articles were
+        rebuilt from PAR2; reason, segments, path, file_id) and
+        `source_removed` (the download client the file streamed from was
+        deleted or moved with `dependents=redownload`; reason, removed,
+        path, file_id). A grab writes one row
         per listed episode in the library, or one row with no episode for a
         whole season; a grab whose title is not in its library writes none.
       tags: [admin]
@@ -6768,6 +6844,16 @@ paths:
             same request. `transcode_busy` carries a suggested wait in
             `details.retry_after_s`, in seconds, also sent as the `Retry-After`
             header; a remux is never refused for capacity.
+
+            Or the file streams on demand from a source that is not
+            available (`source_unavailable`, no `Retry-After`):
+            `details.reason` is `engine_stopped` (the download engine is not
+            set up), `provider_removed` (no download client has the file's
+            Usenet provider), `torrent_removed` (no built-in torrent client,
+            or the engine no longer has the torrent) or
+            `provider_unreachable` (the source did not answer in time). The
+            check runs on every start, also for a file probed before; once
+            the source is back the next start plays at once.
           headers:
             Retry-After:
               description: Suggested wait before retrying, in seconds.
@@ -9007,6 +9093,18 @@ components:
       in: path
       required: true
       schema: { type: string }
+    ClientDependents:
+      name: dependents
+      in: query
+      description: |
+        What to do with the library files that stream from a source the
+        request takes away (see `getDownloadClientDependents`). `keep`: the
+        files stay and answer `source_unavailable` until a client provides
+        the source again. `redownload`: a background job removes them from
+        the library (no blocklist), writes a `source_removed` history event
+        per file and searches their monitored films and episodes again.
+        Required while there are dependents; ignored when there are none.
+      schema: { type: string, enum: [keep, redownload] }
     DeleteFiles:
       name: delete_files
       in: query
@@ -9731,7 +9829,7 @@ components:
         id: { type: string }
         event:
           type: string
-          enum: [grabbed, imported, import_failed, upgraded, download_failed, file_deleted, file_renamed, file_moved, health_check_failed, health_check_repaired]
+          enum: [grabbed, imported, import_failed, upgraded, download_failed, file_deleted, file_renamed, file_moved, health_check_failed, health_check_repaired, source_removed]
         episode:
           type: object
           nullable: true
@@ -9979,6 +10077,7 @@ components:
         - `invalid_client_field` (400): A client field is invalid; the message names it.
         - `invalid_collection_id` (400): The collection filter is too long.
         - `invalid_cursor` (400): The pagination cursor is malformed.
+        - `invalid_dependents` (400): The `dependents` value is not `keep` or `redownload`.
         - `invalid_download_client` (400): The download client settings are invalid.
         - `invalid_email` (400): The email address is not valid.
         - `invalid_format` (400): The custom format is invalid.
@@ -10057,6 +10156,7 @@ components:
         - `unknown_preference` (404): No preference has that name.
         - `already_running` (409): The same job is already running.
         - `already_set_up` (409): An administrator already exists.
+        - `client_has_dependents` (409): Library files stream from the download client; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.
         - `client_is_public` (409): A public client has no secrets.
         - `download_client_name_taken` (409): Another download client has that name.
         - `email_taken` (409): Another user has this email address.
@@ -10110,6 +10210,7 @@ components:
         - `provider_error` (502): No metadata provider answered.
         - `no_providers` (503): No metadata provider is configured.
         - `preparing` (503): The file is being prepared for its first play; retry after Retry-After.
+        - `source_unavailable` (503): The file streams from a download source that is not available now; `details.reason` says why.
         - `transcode_busy` (503): Transcoding is at capacity.
         - `unhealthy` (503): The database is unreachable.
       enum:
@@ -10121,6 +10222,7 @@ components:
         - invalid_client_field
         - invalid_collection_id
         - invalid_cursor
+        - invalid_dependents
         - invalid_download_client
         - invalid_email
         - invalid_format
@@ -10199,6 +10301,7 @@ components:
         - unknown_preference
         - already_running
         - already_set_up
+        - client_has_dependents
         - client_is_public
         - download_client_name_taken
         - email_taken
@@ -10252,6 +10355,7 @@ components:
         - provider_error
         - no_providers
         - preparing
+        - source_unavailable
         - transcode_busy
         - unhealthy
     # END generated ErrorCode
@@ -12952,6 +13056,20 @@ components:
         tags: { $ref: "#/components/schemas/TagList" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    ClientDependents:
+      type: object
+      description: |
+        What would lose its source if a download client went. `files` are
+        live library files; `episodes` and `movies` count the distinct
+        titles they belong to; `open_grabs` are the client's grabs whose
+        download is not over. All 0 when the source stays (another client
+        provides it, or the client serves no on-demand files).
+      required: [files, episodes, movies, open_grabs]
+      properties:
+        files: { type: integer, minimum: 0 }
+        episodes: { type: integer, minimum: 0 }
+        movies: { type: integer, minimum: 0 }
+        open_grabs: { type: integer, minimum: 0 }
     DownloadClientTestResult:
       type: object
       required: [ok]

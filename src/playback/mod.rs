@@ -10,6 +10,7 @@ pub mod progress;
 pub mod selection;
 pub mod sessions;
 pub mod signedlink;
+pub mod sources;
 pub mod start;
 
 use serde::{Deserialize, Serialize};

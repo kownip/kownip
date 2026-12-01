@@ -359,6 +359,9 @@ pub struct UsenetEngine {
     /// The waits between tries when the providers are unavailable
     /// ([`PROVIDER_RETRY_DELAYS`]; tests shorten them).
     retry_delays: Mutex<Vec<Duration>>,
+    /// Cancelled by [`stop`]: the job tasks end where they are (nothing is
+    /// saved, so the jobs stay as they were on disk).
+    stopped: tokio_util::sync::CancellationToken,
 }
 
 /// Usenet readers open for playback, plus downloads running. The health
@@ -699,6 +702,31 @@ pub async fn running(key: &str) -> Option<Arc<UsenetEngine>> {
     ENGINES.lock().await.as_ref()?.get(key).cloned()
 }
 
+/// Whether the app set the engines up ([`configure`]); without it no
+/// Usenet file can be read.
+pub fn configured() -> bool {
+    FOLDER.get().is_some()
+}
+
+/// Stops the engine for the provider `key`, when it runs: it leaves the
+/// engine list, its job tasks end where they are, and its connections
+/// close once the reads in flight finish. Its saved jobs stay on disk. The
+/// app calls it when no download client uses the provider any more. True
+/// when an engine was running.
+pub async fn stop(key: &str) -> bool {
+    let engine = match ENGINES.lock().await.as_mut() {
+        Some(map) => map.remove(key),
+        None => None,
+    };
+    let Some(engine) = engine else {
+        return false;
+    };
+    engine.stopped.cancel();
+    engine.client.replace([]);
+    tracing::info!("usenet engine: stopped, no download client uses the provider any more");
+    true
+}
+
 fn err(e: impl std::fmt::Display) -> Error {
     Error::Refused(format!("usenet engine: {e}"))
 }
@@ -793,6 +821,7 @@ impl UsenetEngine {
             jobs: Mutex::new(BTreeMap::new()),
             applied: Mutex::new(server.clone()),
             retry_delays: Mutex::new(PROVIDER_RETRY_DELAYS.to_vec()),
+            stopped: tokio_util::sync::CancellationToken::new(),
         });
         engine.resume();
         Ok(engine)
@@ -897,7 +926,16 @@ impl UsenetEngine {
     fn spawn_run(self: &Arc<Self>, id: &str) {
         let engine = Arc::clone(self);
         let job_id = id.to_string();
+        let stopped = self.stopped.clone();
         tokio::spawn(async move {
+            stopped.run_until_cancelled(engine.run(job_id)).await;
+        });
+    }
+
+    /// The body of [`spawn_run`](Self::spawn_run).
+    async fn run(self: Arc<Self>, job_id: String) {
+        let engine = self;
+        {
             let Some(job) = engine.jobs.lock().expect("jobs").get(&job_id).cloned() else {
                 return;
             };
@@ -1044,7 +1082,7 @@ impl UsenetEngine {
                 Ok(()) => engine.set(&job_id, State::Completed),
                 Err(e) => engine.set(&job_id, State::Failed(e.to_string())),
             }
-        });
+        }
     }
 
     fn jobs_dir(&self) -> PathBuf {

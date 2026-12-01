@@ -589,6 +589,7 @@ async fn test_deps() -> DepsFixture {
         ),
         library_scan_schedule: Some(Arc::new(|| "manual".to_string())),
         diagnostics: Some(Arc::clone(&diagnostics)),
+        download_clients_changed: None,
         requests: Some(Arc::new(crate::acquisition::requests::Requests::from_db(
             db.db().clone(),
             Arc::clone(&store),
@@ -719,6 +720,7 @@ pub(super) async fn test_server_on(
         libraries_invalidator: None,
         library_scan_schedule: None,
         diagnostics: None,
+        download_clients_changed: None,
         requests: None,
         issues: None,
         version: "test".to_string(),

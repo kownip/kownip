@@ -53,6 +53,7 @@ codes! {
     InvalidClientField = "invalid_client_field", BAD_REQUEST, "A client field is invalid; the message names it.";
     InvalidCollectionId = "invalid_collection_id", BAD_REQUEST, "The collection filter is too long.";
     InvalidCursor = "invalid_cursor", BAD_REQUEST, "The pagination cursor is malformed.";
+    InvalidDependents = "invalid_dependents", BAD_REQUEST, "The `dependents` value is not `keep` or `redownload`.";
     InvalidDownloadClient = "invalid_download_client", BAD_REQUEST, "The download client settings are invalid.";
     InvalidEmail = "invalid_email", BAD_REQUEST, "The email address is not valid.";
     InvalidFormat = "invalid_format", BAD_REQUEST, "The custom format is invalid.";
@@ -135,6 +136,7 @@ codes! {
     // 409
     AlreadyRunning = "already_running", CONFLICT, "The same job is already running.";
     AlreadySetUp = "already_set_up", CONFLICT, "An administrator already exists.";
+    ClientHasDependents = "client_has_dependents", CONFLICT, "Library files stream from the download client; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.";
     ClientIsPublic = "client_is_public", CONFLICT, "A public client has no secrets.";
     DownloadClientNameTaken = "download_client_name_taken", CONFLICT, "Another download client has that name.";
     EmailTaken = "email_taken", CONFLICT, "Another user has this email address.";
@@ -195,6 +197,7 @@ codes! {
     // 503
     NoProviders = "no_providers", SERVICE_UNAVAILABLE, "No metadata provider is configured.";
     Preparing = "preparing", SERVICE_UNAVAILABLE, "The file is being prepared for its first play; retry after Retry-After.";
+    SourceUnavailable = "source_unavailable", SERVICE_UNAVAILABLE, "The file streams from a download source that is not available now; `details.reason` says why.";
     TranscodeBusy = "transcode_busy", SERVICE_UNAVAILABLE, "Transcoding is at capacity.";
     Unhealthy = "unhealthy", SERVICE_UNAVAILABLE, "The database is unreachable.";
 }

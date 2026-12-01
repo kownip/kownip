@@ -112,6 +112,13 @@ impl Scanner {
         self.after_dir = hook;
     }
 
+    /// Forgets the probe failures the playback start remembers, so the next
+    /// start probes again. Called when a download client is added or
+    /// changed: an on-demand file that failed to open may read now.
+    pub fn forget_probe_failures(&self) {
+        self.flights.forget_failures();
+    }
+
     /// The store underneath.
     pub fn store(&self) -> &Arc<Store> {
         &self.store

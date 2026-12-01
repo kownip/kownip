@@ -151,6 +151,9 @@ pub struct Deps {
     pub issues: Option<Arc<crate::admin::issues::Service>>,
     /// Title requests (`/api/v1/requests`, `/api/v1/admin/requests/...`).
     pub requests: Option<Arc<crate::acquisition::requests::Requests>>,
+    /// Called after a download client is created or updated; the app makes
+    /// the scanner forget remembered probe failures.
+    pub download_clients_changed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// The process log the request middleware writes through. Go logged both
@@ -599,10 +602,16 @@ impl Server {
             deps.db.clone(),
         ))
         .routes(&mut mux);
-        let acquisition = crate::admin::acquisition::Handler::new(
+        let mut acquisition = crate::admin::acquisition::Handler::new(
             crate::admin::acquisition::store::Store::new(deps.db.clone()),
             crate::admin::quality::store::Store::new(deps.db.clone()),
         );
+        if let Some(scheduler) = deps.scheduler.clone() {
+            acquisition = acquisition.with_scheduler(scheduler);
+        }
+        if let Some(changed) = deps.download_clients_changed.clone() {
+            acquisition = acquisition.with_clients_changed(changed);
+        }
         match deps.requests.clone() {
             Some(requests) => acquisition
                 .with_events(crate::acquisition::redownload::events(
@@ -1026,6 +1035,9 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             Arc::clone(&app.scanner) as Arc<dyn start::Prober>,
             start::DEFAULT_PROBE_TIMEOUT,
         )
+        .with_sources(Arc::new(crate::playback::sources::StreamSources::new(
+            Arc::clone(&app.store),
+        )))
         .with_room_passes(Arc::clone(&app.lounges) as Arc<dyn start::RoomPasses>)
         .with_admission(Arc::clone(&app.transcode_limit) as Arc<dyn start::Admission>)
         .with_ttl_provider({
@@ -1207,6 +1219,10 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         ))),
         diagnostics: Some(diagnostics),
         requests: Some(Arc::clone(&app.requests)),
+        download_clients_changed: Some({
+            let scanner = Arc::clone(&app.scanner);
+            Arc::new(move || scanner.forget_probe_failures())
+        }),
     };
     Server::new(deps)
 }

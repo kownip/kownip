@@ -244,6 +244,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0058_episode_order",
         include_str!("../../../migrations/0058_episode_order.sql"),
     ),
+    (
+        "0059_stream_sources",
+        include_str!("../../../migrations/0059_stream_sources.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";

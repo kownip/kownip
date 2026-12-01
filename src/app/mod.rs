@@ -711,6 +711,22 @@ impl App {
                 fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
             );
         }
+        // Removing the files of a download client's gone source
+        // (`dependents=redownload`).
+        if let Err(e) = crate::acquisition::client_redownload::register(
+            &scheduler,
+            Arc::new(crate::acquisition::client_redownload::Redownload::new(
+                Arc::clone(&store),
+                Some(Arc::new(crate::server::EngineInvalidator {
+                    engine: Arc::clone(&engine),
+                })),
+                Some(Arc::clone(&title_search) as _),
+            )),
+        ) {
+            return Err(
+                fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+            );
+        }
         let health_wake = Arc::new(tokio::sync::Notify::new());
         {
             let wake = Arc::clone(&health_wake);

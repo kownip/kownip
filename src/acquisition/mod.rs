@@ -20,6 +20,7 @@
 
 pub mod activity;
 pub mod blocklist;
+pub mod client_redownload;
 pub mod grab;
 mod grab_regroup;
 pub mod health;
@@ -29,6 +30,7 @@ pub mod poll;
 pub mod redownload;
 pub mod requests;
 pub mod search;
+pub mod stream_sources;
 pub mod streams;
 pub mod tags;
 pub mod titles;
@@ -37,6 +39,8 @@ pub mod usenet_release;
 pub mod usenet_repair;
 pub mod wanted;
 
+#[cfg(test)]
+mod client_dependents_tests;
 #[cfg(test)]
 mod health_tests;
 #[cfg(test)]

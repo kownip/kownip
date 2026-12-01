@@ -189,13 +189,108 @@ impl<T: AsyncSeek + Unpin> AsyncSeek for Unbounded<T> {
 
 impl<T: AsyncRead + AsyncSeek + Unpin + Send> Stream for Unbounded<T> {}
 
+/// Why an on-demand file cannot be read now. The reason is about the
+/// file's source (the download engine or provider), not the file: the same
+/// file plays again once the source is back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Unavailable {
+    /// No download engine is running in this process (no opener installed).
+    EngineStopped,
+    /// The Usenet provider the marker names is no longer set up.
+    ProviderRemoved,
+    /// The built-in torrent client is gone, or its engine no longer has the
+    /// torrent.
+    TorrentRemoved,
+    /// Opening failed for a reason that may pass: a connection, a login or a
+    /// time-out.
+    ProviderUnreachable,
+}
+
+impl Unavailable {
+    /// The stable key clients steer on (`details.reason` of the API error).
+    pub fn reason(self) -> &'static str {
+        match self {
+            Unavailable::EngineStopped => "engine_stopped",
+            Unavailable::ProviderRemoved => "provider_removed",
+            Unavailable::TorrentRemoved => "torrent_removed",
+            Unavailable::ProviderUnreachable => "provider_unreachable",
+        }
+    }
+
+    /// A plain sentence for a person. It names no host or secret.
+    pub fn message(self) -> &'static str {
+        match self {
+            Unavailable::EngineStopped => "The download engine that streams this file is not running.",
+            Unavailable::ProviderRemoved => {
+                "The Usenet provider this file streams from is no longer set up. Add it again to play the file."
+            }
+            Unavailable::TorrentRemoved => {
+                "The torrent this file streams from is no longer in the built-in torrent client."
+            }
+            Unavailable::ProviderUnreachable => {
+                "The source of this file cannot be reached right now. Try again later."
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+impl std::error::Error for Unavailable {}
+
+/// Why [`Opener::open`] gave no reader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenError {
+    /// The file's source is not available (see [`Unavailable`]).
+    Unavailable(Unavailable),
+    /// Anything else (a bad layout, an engine error). The text names no
+    /// secret.
+    Failed(String),
+}
+
+impl std::fmt::Display for OpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            OpenError::Unavailable(u) => write!(f, "{}", u.message()),
+            OpenError::Failed(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for OpenError {}
+
+impl From<Unavailable> for OpenError {
+    fn from(u: Unavailable) -> OpenError {
+        OpenError::Unavailable(u)
+    }
+}
+
 /// Opens readers for markers. The app installs one at start.
+#[async_trait::async_trait]
 pub trait Opener: Send + Sync {
+    /// Whether the marker's source is set up, without network: a provider
+    /// that is gone answers at once instead of after a failed open.
+    async fn check(&self, marker: &Marker) -> Result<(), Unavailable>;
+
     /// A reader over the marker's bytes, and the runtime to drive it on.
+    /// It blocks the thread: never call it from an async task.
     fn open(
         &self,
         marker: &Marker,
-    ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), String>;
+    ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), OpenError>;
+}
+
+/// [`Opener::check`] on the process's opener; no opener is
+/// [`Unavailable::EngineStopped`].
+pub async fn check(marker: &Marker) -> Result<(), Unavailable> {
+    match opener() {
+        Some(opener) => opener.check(marker).await,
+        None => Err(Unavailable::EngineStopped),
+    }
 }
 
 static OPENER: OnceLock<Arc<dyn Opener>> = OnceLock::new();

@@ -490,6 +490,7 @@ async fn routes() {
         "GET /api/v1/admin/download-clients/{id}",
         "PUT /api/v1/admin/download-clients/{id}",
         "DELETE /api/v1/admin/download-clients/{id}",
+        "GET /api/v1/admin/download-clients/{id}/dependents",
         "GET /api/v1/admin/download-clients/{id}/items",
         "POST /api/v1/admin/download-client-tests",
         "GET /api/v1/admin/remote-path-mappings",
