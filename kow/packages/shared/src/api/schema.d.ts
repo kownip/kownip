@@ -2760,6 +2760,197 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/segments/files/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** A file's segments, candidates and locks */
+        get: operations["getSegmentFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/segments/files/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve a file again from its candidates */
+        post: operations["resolveSegmentFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/segments/files/{id}/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                kind: components["schemas"]["SegmentKind"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a kind's segments by hand
+         * @description The spans become `manual` segments and the kind is locked: no source
+         *     changes it until it is deleted. Spans must lie inside the file, not
+         *     overlap, and at most one may be final.
+         */
+        put: operations["setSegmentKind"];
+        post?: never;
+        /**
+         * Drop a kind's manual segments and lock
+         * @description The sources decide the kind again.
+         */
+        delete: operations["deleteSegmentKind"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/segments/files/{id}/{kind}/lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                kind: components["schemas"]["SegmentKind"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Keep a kind's current segments */
+        post: operations["lockSegmentKind"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/segments/series/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Every episode file of a series with its segments */
+        get: operations["getSegmentSeries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/segments/scope": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What detection reads */
+        get: operations["getSegmentScope"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/segments/scope/libraries/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a library's detection mode and budget
+         * @description Switching to `new` sets `since` to now; staying in `new` keeps it.
+         */
+        put: operations["setSegmentLibraryScope"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/segments/scope/series/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Include or exclude a series */
+        put: operations["setSegmentSeriesScope"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/segments/detect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Detect segments now
+         * @description Reads the seasons of a series, a season, or a file's season right away,
+         *     outside quiet hours and the daily budget (it still waits while the
+         *     server is busy streaming), then compares them. Scope does not apply.
+         *     Seasons already read are compared again.
+         *
+         *     A movie (or a movie file) has no season to compare with: only a
+         *     credits model finds its credits. Its files are read (end window only)
+         *     and detected; without a credits model the job does nothing.
+         */
+        post: operations["detectSegmentsNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/libraries": {
         parameters: {
             query?: never;
@@ -4285,7 +4476,20 @@ export interface paths {
     };
     "/images/movies/{id}/poster": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -4304,7 +4508,20 @@ export interface paths {
     };
     "/images/movies/{id}/backdrop": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -4323,7 +4540,20 @@ export interface paths {
     };
     "/images/movies/{id}/logo": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -4342,7 +4572,20 @@ export interface paths {
     };
     "/images/series/{id}/poster": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -4361,7 +4604,20 @@ export interface paths {
     };
     "/images/series/{id}/backdrop": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -4380,7 +4636,20 @@ export interface paths {
     };
     "/images/series/{id}/logo": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -4399,7 +4668,20 @@ export interface paths {
     };
     "/images/seasons/{id}/poster": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -4418,7 +4700,20 @@ export interface paths {
     };
     "/images/series/{id}/episodes/{season}/{number}/thumb": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -4444,7 +4739,20 @@ export interface paths {
     };
     "/images/episodes/{id}/thumb": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -4463,7 +4771,20 @@ export interface paths {
     };
     "/images/series/{id}/episodes/{season}/{number}/still": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -4490,7 +4811,20 @@ export interface paths {
     };
     "/images/episodes/{id}/still": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -4512,9 +4846,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/images/people/{id}/profile": {
+        parameters: {
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Cast or crew profile photo
+         * @description The photo of a cast or crew member, as `Credit.profile_url` lists it.
+         *     Any signed-in user can read it. 404 when moss has no photo of the person.
+         */
+        get: operations["getPersonProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/images/signin/{slot}": {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 /** @description The position in `ServerInfo.signin.backdrops`, 0 to 4. */
@@ -4600,6 +4983,30 @@ export interface paths {
          *     reason in `X-Kownip-Unavailable`.
          */
         post: operations["startFileDownload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/items/{id}/segments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Skip segments of a movie or episode
+         * @description The segments of the file a playback start would pick, or of
+         *     `file_id`. Same access rule as the playback start; a Lounge Room
+         *     member passes `lounge`.
+         */
+        get: operations["getItemSegments"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6638,6 +7045,7 @@ export interface components {
          *     - `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.
          *     - `invalid_schedule` (400): The schedule is not a valid interval or cron pattern.
          *     - `invalid_season` (400): The season is not a number.
+         *     - `invalid_segments` (400): The segment request is invalid; `details.field` names the field.
          *     - `invalid_setting` (400): The settings request is invalid.
          *     - `invalid_size_limits` (400): The size limits are invalid.
          *     - `invalid_sort` (400): The sort order is not one of the allowed values.
@@ -6651,6 +7059,7 @@ export interface components {
          *     - `invalid_user` (400): A user field is invalid.
          *     - `invalid_username` (400): The username does not meet the rules.
          *     - `invalid_value` (400): A setting value is invalid.
+         *     - `invalid_width` (400): The image width `w` is not a positive integer.
          *     - `invalid_window` (400): The time window is not a positive duration.
          *     - `invalid_year` (400): The year is not a four-digit year.
          *     - `not_a_directory` (400): The path is not a directory.
@@ -6679,6 +7088,7 @@ export interface components {
          *     - `already_set_up` (409): An administrator already exists.
          *     - `client_has_dependents` (409): Library files stream from the download client; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.
          *     - `client_is_public` (409): A public client has no secrets.
+         *     - `detection_off` (409): Intro and credits detection is off, or ffmpeg is missing.
          *     - `download_client_name_taken` (409): Another download client has that name.
          *     - `email_taken` (409): Another user has this email address.
          *     - `export_off` (409): The .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first.
@@ -6737,7 +7147,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -7559,6 +7969,42 @@ export interface components {
             KOWNIP_METADATA_SWEEP_SCHEDULE?: string | null;
             /** @description When kownip deletes finished jobs, tasks and log lines past the history limits, as an interval such as `1h` (at least `1m`) or a cron schedule such as `30 * * * *`. */
             KOWNIP_JOBS_PRUNE_SCHEDULE?: string | null;
+            /**
+             * @description Whether kownip finds intros and credits in episodes from their own audio and picture. Applies after a restart.
+             * @enum {string|null}
+             */
+            KOWNIP_SEGMENTS_DETECT?: "true" | "false" | null;
+            /** @description When intro and credits detection may read files, as `HH:MM-HH:MM` in the server time zone (may wrap past midnight). Empty means any time. Applies after a restart. */
+            KOWNIP_SEGMENTS_QUIET_HOURS?: string | null;
+            /** @description How often kownip looks for episodes to detect intros and credits in, as an interval such as `6h` (at least `1m`) or a cron schedule such as `0 2 * * *`. Applies after a restart. */
+            KOWNIP_SEGMENTS_SCHEDULE?: string | null;
+            /**
+             * @description Whether the season of a newly added episode is read right away, outside the quiet hours (never while someone is watching). Applies after a restart.
+             * @enum {string|null}
+             */
+            KOWNIP_SEGMENTS_NEW_ANYTIME?: "true" | "false" | null;
+            /**
+             * @description Whether kownip imports intro and credits times from the IntroDB daily export (ODbL). On by default. Applies after a restart.
+             * @enum {string|null}
+             */
+            KOWNIP_SEGMENTS_INTRODB?: "true" | "false" | null;
+            /**
+             * @description Whether kownip asks TheIntroDB for intro and credits times, sending the TMDB id, season, episode and duration of each file in scope. Off by default. Applies after a restart.
+             * @enum {string|null}
+             */
+            KOWNIP_SEGMENTS_THEINTRODB?: "true" | "false" | null;
+            /**
+             * @description Whether kownip asks AniSkip for anime opening and ending times, by MyAnimeList id and episode. Off by default. Applies after a restart.
+             * @enum {string|null}
+             */
+            KOWNIP_SEGMENTS_ANISKIP?: "true" | "false" | null;
+            /**
+             * @description Whether detection trusts community times that fit the file. A movie they cover is not read. In a season, the episodes they cover are read only as a sample of three that checks the community intros; if detection mostly disagrees, the whole season is read and detection wins. On by default. Applies after a restart.
+             * @enum {string|null}
+             */
+            KOWNIP_SEGMENTS_TRUST_COMMUNITY?: "true" | "false" | null;
+            /** @description Path to a credits model file. Empty means no model (movies are then not detected). Applies after a restart. */
+            KOWNIP_SEGMENTS_CREDITS_MODEL?: string | null;
             /** @description Requests per second sent to TMDB. */
             KOWNIP_METADATA_TMDB_RATE?: number | null;
             /** @description Requests that may go to TMDB at once. */
@@ -8153,8 +8599,8 @@ export interface components {
             gender: number;
             known_for_department: string;
             popularity: number;
-            /** @description A provider path: for `tmdb` relative to its image host; for `tvdb` an absolute URL. */
-            profile_path: string;
+            /** @description The stored photo of the person, a moss path relative to the server (`/images/people/{id}/profile`). Empty when moss has no photo. */
+            profile_url: string;
             character: string;
             department: string;
             job: string;
@@ -8592,6 +9038,104 @@ export interface components {
              *     one that has no file. Null when no later episode exists.
              */
             next_missing?: components["schemas"]["SkippedEpisode"] | null;
+            /**
+             * @description Skip segments of the played file, in time order (the same list as
+             *     `GET /api/v1/items/{id}/segments`). Empty when none are known.
+             */
+            segments?: components["schemas"]["PlaybackSegment"][];
+        };
+        /**
+         * @description A part of a file a player may offer to skip. `end_ms` null means the
+         *     segment runs to the end of the file. "Skip credits" jumps to the end
+         *     of the block; autoplay of the next episode waits for the block marked
+         *     `final` (the last credits block; a mid-episode credits block is not
+         *     final).
+         */
+        PlaybackSegment: {
+            kind: components["schemas"]["SegmentKind"];
+            /** Format: int64 */
+            start_ms: number;
+            /** Format: int64 */
+            end_ms: number | null;
+            final: boolean;
+        };
+        /** @enum {string} */
+        SegmentKind: "intro" | "recap" | "credits" | "post_credits" | "preview";
+        /**
+         * @description Who found a segment. `manual` is an admin edit.
+         * @enum {string}
+         */
+        SegmentSource: "manual" | "chapter" | "introdb" | "theintrodb" | "aniskip" | "plex" | "fingerprint" | "visual" | "subtitle";
+        AdminSegment: {
+            kind: components["schemas"]["SegmentKind"];
+            /** Format: int64 */
+            start_ms: number;
+            /** Format: int64 */
+            end_ms: number | null;
+            final: boolean;
+            source: components["schemas"]["SegmentSource"];
+            confidence: number;
+            /** @description An admin edit or lock; no source overwrites it. */
+            locked: boolean;
+        };
+        SegmentCandidate: {
+            source: components["schemas"]["SegmentSource"];
+            kind: components["schemas"]["SegmentKind"];
+            /** Format: int64 */
+            start_ms: number;
+            /** Format: int64 */
+            end_ms: number | null;
+            final: boolean;
+            confidence: number;
+            /** @description Made for an earlier version of the file; not used. */
+            stale: boolean;
+            /** @description Source-specific facts, as the source stored them. */
+            detail?: unknown;
+        };
+        SegmentFile: {
+            file_id: string;
+            /** Format: int64 */
+            duration_ms: number | null;
+            /** @description Size and duration; segments of another key are stale. */
+            content_key: string | null;
+            segments: components["schemas"]["AdminSegment"][];
+            /** @description Every source's candidates, stale ones included. */
+            candidates: components["schemas"]["SegmentCandidate"][];
+            /** @description Kinds no source changes (an empty locked kind stays empty). */
+            locked_kinds: components["schemas"]["SegmentKind"][];
+        };
+        SegmentLibraryScope: {
+            library_id: string;
+            /**
+             * @description Movies libraries are read only when a credits model is installed.
+             * @enum {string}
+             */
+            kind: "shows" | "movies";
+            /**
+             * @description `all` (the default) reads every episode or movie; `new` only files
+             *     added since the library was set to `new` (`since`); `off` none.
+             * @enum {string}
+             */
+            mode: "off" | "new" | "all";
+            /**
+             * Format: int64
+             * @description Unix ms.
+             */
+            since: number | null;
+            /**
+             * Format: int64
+             * @description Daily read budget. Scheduled reads of older files wait for the next
+             *     day once the day's reads reach it; new files and "detect now" are
+             *     never held back. Null = no limit.
+             */
+            budget_bytes: number | null;
+            /** Format: int64 */
+            read_today_bytes: number;
+        };
+        SegmentSeriesScope: {
+            series_id: string;
+            /** @description true = always read, false = never, null = the library decides. */
+            include: boolean | null;
         };
         ServerInfo: {
             /** @description The `KOWNIP_SERVER_NAME` setting; empty when unset. */
@@ -8603,6 +9147,8 @@ export interface components {
             signin: components["schemas"]["SigninInfo"];
             /** @description Whether other apps can sign in through this server (OpenID Connect). True when `KOWNIP_SERVER_PUBLIC_URL` is an https address (or a loopback address) and the signing keys could be opened. */
             oidc_provider: boolean;
+            /** @description Data licence lines a client shows on its about page, for example the IntroDB ODbL line while `KOWNIP_SEGMENTS_INTRODB` is on. Empty when no such data is used. */
+            attributions: string[];
         };
         /** @description What the sign-in page offers and shows. */
         SigninInfo: {
@@ -10924,7 +11470,10 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The image. The type follows the stored file. */
+        /**
+         * @description The image. The type follows the stored file, or the resized copy
+         *     (`w`). `Cache-Control` is `private, max-age=3600`.
+         */
         Image: {
             headers: {
                 ETag?: string;
@@ -10939,6 +11488,18 @@ export interface components {
         };
     };
     parameters: {
+        /**
+         * @description The width in pixels the client wants; the height keeps the aspect
+         *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+         *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+         *     above 1920, or no `w`, serves the stored image. The server never
+         *     upscales: when the snapped width is not smaller than the stored
+         *     image's width, the stored image is served as it is. A copy is a JPEG
+         *     (quality 82), or a PNG when the stored image has an alpha channel.
+         *     The ETag differs per width. A `w` that is not a positive integer is
+         *     `400 invalid_width`.
+         */
+        ImageWidth: number;
         Id: string;
         /**
          * @description What to do with the library files that stream from a source the
@@ -14701,6 +15262,389 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    getSegmentFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentFile"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    resolveSegmentFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentFile"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setSegmentKind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                kind: components["schemas"]["SegmentKind"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description An empty list hides the kind. */
+                    spans: {
+                        /** Format: int64 */
+                        start_ms: number;
+                        /** Format: int64 */
+                        end_ms?: number | null;
+                        /** @default false */
+                        final?: boolean;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description The file after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentFile"];
+                };
+            };
+            /** @description `invalid_json`, `invalid_kind` or `invalid_segments`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The file has no probed duration (`not_probed`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteSegmentKind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                kind: components["schemas"]["SegmentKind"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentFile"];
+                };
+            };
+            /** @description `invalid_kind`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    lockSegmentKind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                kind: components["schemas"]["SegmentKind"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentFile"];
+                };
+            };
+            /** @description `invalid_kind`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The file has no probed duration (`not_probed`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getSegmentSeries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The episode files (regular seasons, probed files only). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        series_id: string;
+                        episodes: {
+                            season_id: string;
+                            episode_id: string;
+                            episode: number;
+                            file_id: string;
+                            /** Format: int64 */
+                            duration_ms: number | null;
+                            segments: components["schemas"]["AdminSegment"][];
+                            locked_kinds: components["schemas"]["SegmentKind"][];
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getSegmentScope: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every shows and movies library, and every series override. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        libraries: components["schemas"]["SegmentLibraryScope"][];
+                        /** @description Series with an include or exclude. */
+                        series: components["schemas"]["SegmentSeriesScope"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setSegmentLibraryScope: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    mode: "off" | "new" | "all";
+                    /** Format: int64 */
+                    budget_bytes?: number | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The library's scope. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentLibraryScope"];
+                };
+            };
+            /** @description `invalid_json` or `invalid_segments`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setSegmentSeriesScope: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    include: boolean | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The series' scope. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentSeriesScope"];
+                };
+            };
+            /** @description `invalid_json`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    detectSegmentsNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    kind: "series" | "season" | "movie" | "file";
+                    id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The job; progress at `Location` (`GET /api/v1/jobs/{id}`). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        job_id: string;
+                        /** @description The same job was already queued and now runs first. */
+                        promoted: boolean;
+                    };
+                };
+            };
+            /** @description `invalid_json` or `invalid_kind`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description Detection is off (`detection_off`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listLibraries: {
         parameters: {
             query?: never;
@@ -16672,7 +17616,20 @@ export interface operations {
     };
     getMoviePoster: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -16682,13 +17639,27 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
         };
     };
     getMovieBackdrop: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -16698,13 +17669,27 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
         };
     };
     getMovieLogo: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -16714,13 +17699,27 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
         };
     };
     getSeriesPoster: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -16730,13 +17729,27 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
         };
     };
     getSeriesBackdrop: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -16746,13 +17759,27 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
         };
     };
     getSeriesLogo: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -16762,13 +17789,27 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
         };
     };
     getSeasonPoster: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -16778,13 +17819,27 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
         };
     };
     getGuideEpisodeThumb: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -16796,13 +17851,27 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
         };
     };
     getEpisodeThumb: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -16812,13 +17881,27 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
         };
     };
     getGuideEpisodeStill: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -16830,13 +17913,27 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
         };
     };
     getEpisodeStill: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -16846,13 +17943,57 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getPersonProfile: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
         };
     };
     getSigninBackdrop: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
             header?: never;
             path: {
                 /** @description The position in `ServerInfo.signin.backdrops`, 0 to 4. */
@@ -16863,6 +18004,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -16989,6 +18131,53 @@ export interface operations {
              *     library the user may not see (`not_found`).
              */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getItemSegments: {
+        parameters: {
+            query?: {
+                file_id?: string;
+                lounge?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file and its segments, in time order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        file_id: string;
+                        segments: components["schemas"]["PlaybackSegment"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description Unknown item (`not_found`) or file (`file_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The item has no files (`no_playable_file`). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

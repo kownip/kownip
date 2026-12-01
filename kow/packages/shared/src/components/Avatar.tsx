@@ -1,12 +1,15 @@
+import { useState } from 'react'
 import './Avatar.css'
 
-/** The account's round picture. The server keeps no profile picture yet, so without `src` it shows the
-    person's initials; pass `src` once there is one. */
+/** A person's round picture: the photo at `src`, or the person's initials when there is no photo or it fails to
+    load. The photo loads lazily, so a long row of people fetches only the discs in view. */
 export function Avatar({ name, src }: { name: string; src?: string | null }) {
+  const [failed, setFailed] = useState<string | null>(null)
   const initials = name.split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase() || '?'
+  const photo = src && src !== failed ? src : undefined
   return (
     <span className="avatar-disc">
-      {src ? <img src={src} alt="" /> : initials}
+      {photo ? <img src={photo} alt="" loading="lazy" decoding="async" onError={() => setFailed(photo)} /> : initials}
     </span>
   )
 }
