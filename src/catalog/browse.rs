@@ -25,7 +25,7 @@ const MAX_LIBRARY_FILTER: usize = 50;
 const MAX_SHORTCUTS: usize = 50;
 const MAX_SHORTCUT_NAME: usize = 100;
 const MAX_POSITION: i64 = 10_000;
-const TITLE_CACHE_CONTROL: &str = "private, max-age=60";
+const TITLE_CACHE_CONTROL: &str = "private, no-cache";
 
 /// Serves the browse endpoints over one store.
 pub struct Handler {
