@@ -331,7 +331,7 @@ describe('PlayerHost', () => {
   /** A file with an English and a Spanish text subtitle, moss answering each pick with that track, and a video whose
       stream lists both as text tracks. Returns the two tracks. */
   async function withTwoSubtitles() {
-    vi.mocked(loadFiles).mockImplementation(async () => [{
+    vi.mocked(loadFiles).mockImplementation(async () => ({ kind: 'episode', files: [{
       id: 'f1', container: 'mkv', duration_ms: 600_000, size: 1, playable: true,
       tracks: [
         { type: 'video', number: 0, codec: 'h264', default: true, forced: false },
@@ -339,7 +339,7 @@ describe('PlayerHost', () => {
         { type: 'subtitle', number: 2, codec: 'subrip', language: 'eng', default: true, forced: false },
         { type: 'subtitle', number: 3, codec: 'subrip', language: 'spa', default: false, forced: false },
       ],
-    }])
+    }] }))
     vi.mocked(requestPlayback).mockImplementation(async (_id, choice) => {
       const pick = choice?.subtitle
       if (pick && 'off' in pick) return { url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
@@ -355,7 +355,7 @@ describe('PlayerHost', () => {
     Object.defineProperty(video(), 'textTracks', { configurable: true, get: () => list })
     return { eng, spa }
   }
-  afterEach(() => { vi.mocked(loadFiles).mockImplementation(async () => []); vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } }) as Awaited<ReturnType<typeof requestPlayback>>) })
+  afterEach(() => { vi.mocked(loadFiles).mockImplementation(async () => ({ files: [] })); vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } }) as Awaited<ReturnType<typeof requestPlayback>>) })
 
   it("Safari's own full-screen player (iPhone): only the picked track shows while in it, all go back on leaving, and the stream is not reloaded", async () => {
     const { eng, spa } = await withTwoSubtitles()

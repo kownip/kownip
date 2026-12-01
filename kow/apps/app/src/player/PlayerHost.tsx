@@ -465,7 +465,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   // own full-screen player) can show whichever the viewer picks without a new stream. Neither reloads the stream.
   const nativeFull = useNativeFullscreen(video)
   const away = cast.wireless || nativeFull
-  const textSubs = useMemo(() => subtitleChoices(files.data?.find((f) => f.playable) ?? files.data?.[0]).filter((c) => !c.picture), [files.data])
+  const textSubs = useMemo(() => subtitleChoices(file).filter((c) => !c.picture), [file])
   useStreamSubtitles(video, away, textSubs, sub ? activeSub : 0)
   useEffect(() => {
     const was = applied.current
@@ -545,7 +545,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
 
       })
     return () => { live = false; stop.abort(); setPreparing(false) }
-  }, [session.id, tries, demo, quality, pick, audioPick, initialPick])
+  }, [session.id, tries, demo, quality, pick, audioPick, initialPick, queryClient])
 
   const save = useCallback(() => {
     const el = video.current
