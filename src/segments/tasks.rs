@@ -725,6 +725,7 @@ impl Tasks {
                 &JobSpec {
                     kind: JOB_KIND.to_string(),
                     key: library_id.to_string(),
+                    subject: None,
                     priority,
                     created_by: created_by.to_string(),
                     params: None,
@@ -747,6 +748,7 @@ impl Tasks {
                 &JobSpec {
                     kind: JOB_KIND_NOW.to_string(),
                     key: key.clone(),
+                    subject: None,
                     priority: Priority::Requested,
                     created_by: created_by.to_string(),
                     params: serde_json::to_value(target).ok(),

@@ -94,6 +94,12 @@ pub async fn engine() -> Result<Arc<TorrentEngine>, Error> {
         .cloned()
 }
 
+/// Whether the app set the engine up ([`configure`]); without it no torrent
+/// file can be read.
+pub fn configured() -> bool {
+    OPTIONS.get().is_some()
+}
+
 /// The engine if it already runs (it is not started).
 pub fn running() -> Option<Arc<TorrentEngine>> {
     ENGINE.get().cloned()
@@ -304,6 +310,10 @@ impl TorrentEngine {
                     output_path,
                     message,
                     seeding,
+                    step: None,
+                    step_percent: None,
+                    finished_at: None,
+                    retryable: false,
                 });
             }
         });
@@ -315,7 +325,26 @@ impl TorrentEngine {
         let Some(handle) = self.handle(hash) else {
             return Ok(());
         };
+        if matches!(handle.stats().state, TorrentStatsState::Paused) {
+            return Ok(());
+        }
         self.session.pause(&handle).await.map_err(err)
+    }
+
+    /// Starts a paused torrent again. A torrent that runs is left as it is.
+    pub async fn resume(&self, hash: &str) -> Result<(), Error> {
+        let Some(handle) = self.handle(hash) else {
+            return Ok(());
+        };
+        if matches!(handle.stats().state, TorrentStatsState::Live) {
+            return Ok(());
+        }
+        self.session.unpause(&handle).await.map_err(err)
+    }
+
+    /// Whether the engine has the torrent `hash`.
+    pub fn has(&self, hash: &str) -> bool {
+        self.handle(hash).is_some()
     }
 
     /// Removes a torrent, and its files when `delete_files`.
@@ -339,7 +368,7 @@ impl TorrentEngine {
             .handle(hash)
             .ok_or_else(|| err(format!("no torrent {hash}")))?;
         let stream = handle.stream(index).await.map_err(err)?;
-        Ok(Box::pin(stream))
+        Ok(Box::pin(crate::storage::stream::Unbounded(stream)))
     }
 
     /// The engine's folder.
@@ -419,5 +448,29 @@ impl DownloadClient for BuiltinTorrent {
             return Ok(());
         }
         self.engine().await?.remove(id, delete_data).await
+    }
+
+    async fn pause(&self, id: &str) -> Result<(), Error> {
+        // An on-demand torrent backs library files: it must keep running.
+        if self.on_demand() {
+            return Err(Error::Unsupported("pausing an on-demand torrent"));
+        }
+        let engine = self.engine().await?;
+        if !engine.has(id) {
+            return Err(Error::Refused(format!(
+                "the torrent engine has no torrent {id}"
+            )));
+        }
+        engine.pause(id).await
+    }
+
+    async fn resume(&self, id: &str) -> Result<(), Error> {
+        let engine = self.engine().await?;
+        if !engine.has(id) {
+            return Err(Error::Refused(format!(
+                "the torrent engine has no torrent {id}"
+            )));
+        }
+        engine.resume(id).await
     }
 }

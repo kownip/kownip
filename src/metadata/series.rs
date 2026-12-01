@@ -1,6 +1,7 @@
 //! Refreshing a series with its seasons and episodes. Port of
 //! `internal/catalog/metadata/series.go`.
 
+use super::episode_order::GuidePlan;
 use super::merge::{build_episode_update, build_series_update, merge_series_infos};
 use super::service::complete_series;
 use super::titles::{
@@ -37,6 +38,45 @@ enum GuideTarget<'a> {
 struct GuideIds<'a> {
     provider: &'a str,
     external_id: &'a str,
+}
+
+/// A provider season as a guide season.
+fn guide_season(info: &SeriesInfo, number: i64, season: &SeasonInfo) -> catalog::GuideSeason {
+    let title = if season.title.is_empty() {
+        info.seasons
+            .iter()
+            .find(|s| s.number == number)
+            .map(|s| s.title.clone())
+            .unwrap_or_default()
+    } else {
+        season.title.clone()
+    };
+    catalog::GuideSeason {
+        number,
+        title,
+        overview: season.overview.clone(),
+        air_date: season.air_date.clone(),
+        episode_count: season.episodes.len() as i64,
+        episodes: season
+            .episodes
+            .iter()
+            .map(|e| catalog::GuideEpisode {
+                number: e.number,
+                absolute_number: e.absolute_number,
+                title: e.title.clone(),
+                overview: e.overview.clone(),
+                air_date: e.air_date.clone(),
+                runtime_s: e.runtime_s,
+                still_url: e.stills.first().map(|s| s.url.clone()).unwrap_or_default(),
+                large_still_url: e
+                    .large_stills
+                    .first()
+                    .map(|s| s.url.clone())
+                    .unwrap_or_default(),
+                ..catalog::GuideEpisode::default()
+            })
+            .collect(),
+    }
 }
 
 /// The thumb and still image kinds for two optional URLs.
@@ -339,8 +379,12 @@ impl Service {
         }
     }
 
-    /// Applies each stored season's provider details, matching episodes by
-    /// season and episode number.
+    /// Stores the series' guide in its episode order. It fetches the
+    /// provider's listed seasons, plans where each episode goes (see
+    /// [`super::episode_order`]), moves the stored rows there (keeping their
+    /// ids, files and watch state), applies the listed seasons' details when
+    /// the guide is the provider's own list, then stores the guide and the
+    /// episode credits.
     async fn refresh_seasons(
         &self,
         series_id: &str,
@@ -349,76 +393,91 @@ impl Service {
         info: &SeriesInfo,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
-        let seasons = self
+        let stored = self
             .store
             .list_seasons(series_id)
             .await
             .map_err(|e| Error::Catalog(e).context("metadata: list seasons"))?;
-        let owned: Vec<i64> = seasons.iter().map(|s| s.number).collect();
-        let mut guide: std::collections::BTreeMap<i64, SeasonInfo> =
-            std::collections::BTreeMap::new();
-        for season in seasons {
-            if cancel.is_cancelled() {
-                return Err(Error::Canceled);
-            }
-            let season_info = match sp.season(&info.external_id, season.number).await {
-                Ok(info) => info,
-                Err(e) if e.is_not_found() => {
-                    tracing::info!(
-                        series = series_id,
-                        season = season.number,
-                        "season not found at provider"
-                    );
-                    continue;
-                }
-                Err(e) => {
-                    return Err(e.context(&format!(
-                        "metadata: {}: season {}",
-                        info.provider, season.number
-                    )))
-                }
-            };
-            guide.insert(season.number, season_info.clone());
-            if let Some(credits) = &season_info.credits {
-                self.store
-                    .replace_credits(catalog::OWNER_SEASON, &season.id, &info.provider, credits)
-                    .await
-                    .map_err(|e| Error::Catalog(e).context("metadata: replace season credits"))?;
-            }
-            let episodes = self
+        let owned: Vec<i64> = stored.iter().map(|s| s.number).collect();
+        let order = self
+            .store
+            .episode_order(series_id)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: episode order"))?;
+        let target = GuideTarget::Series(series_id);
+        let (listed, complete) = self.fetch_listing(target, sp, info, &owned, cancel).await?;
+        let plan = self.plan_guide(target, sp, info, &listed, &order).await?;
+        if !complete && !plan.as_listed {
+            // A season the provider failed on shifts every running number
+            // after it, so no row may move on this listing.
+            tracing::warn!(
+                series = series_id,
+                "guide incomplete, episode rows not regrouped"
+            );
+            return Ok(());
+        }
+        if complete {
+            let regrouped = self
                 .store
-                .list_episodes(&season.id)
+                .regroup_episodes(series_id, &plan.regroup(), self.regroup_hook.as_deref())
                 .await
-                .map_err(|e| Error::Catalog(e).context("metadata: list episodes"))?;
+                .map_err(|e| Error::Catalog(e).context("metadata: regroup episodes"))?;
+            self.remove_image_files(&regrouped.removed_paths);
+        }
+        let mut handled = Vec::new();
+        if plan.as_listed {
+            let seasons = self
+                .store
+                .list_seasons(series_id)
+                .await
+                .map_err(|e| Error::Catalog(e).context("metadata: list seasons"))?;
             let parent = TitleParent {
                 id: series_meta.to_string(),
                 provider: info.provider.clone(),
                 external_id: info.external_id.clone(),
             };
-            self.apply_season(&season, &season_info, &episodes, &parent, cancel)
-                .await?;
+            for season in seasons {
+                let Some(season_info) = listed.get(&season.number) else {
+                    continue;
+                };
+                if cancel.is_cancelled() {
+                    return Err(Error::Canceled);
+                }
+                if let Some(credits) = &season_info.credits {
+                    self.store
+                        .replace_credits(catalog::OWNER_SEASON, &season.id, &info.provider, credits)
+                        .await
+                        .map_err(|e| {
+                            Error::Catalog(e).context("metadata: replace season credits")
+                        })?;
+                }
+                let episodes = self
+                    .store
+                    .list_episodes(&season.id)
+                    .await
+                    .map_err(|e| Error::Catalog(e).context("metadata: list episodes"))?;
+                self.apply_season(&season, season_info, &episodes, &parent, cancel)
+                    .await?;
+                handled.push(season.number);
+            }
         }
-        self.save_guide(
-            GuideTarget::Series(series_id),
-            sp,
-            info,
-            &owned,
-            guide,
-            cancel,
-        )
-        .await?;
-        self.refresh_episode_credits(series_id, sp, info, cancel)
+        let ids = self.guide_ids(info, &plan);
+        self.store_guide(target, ids, &plan.seasons, &handled, complete, cancel)
+            .await?;
+        self.refresh_episode_credits(series_id, sp, info, &plan, cancel)
             .await
     }
 
     /// Stores the credits of every matched episode row, file or not: the
-    /// guide rows `save_guide` creates have none until now. Unmatched rows
-    /// are skipped, as the provider does not list their numbers.
+    /// guide rows `store_guide` creates have none until now. Unmatched rows
+    /// are skipped, as the provider does not list their numbers. A row is
+    /// asked for by its place in the provider's own list.
     async fn refresh_episode_credits(
         &self,
         series_id: &str,
         sp: &dyn SeriesProvider,
         info: &SeriesInfo,
+        plan: &GuidePlan,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
         let Some(credits_provider) = sp.as_episode_credits() else {
@@ -442,16 +501,24 @@ impl Service {
                 if episode.match_status == catalog::MATCH_UNMATCHED {
                     continue;
                 }
+                let at = if plan.as_listed {
+                    Some((season.number, episode.number))
+                } else {
+                    plan.listing_place((season.number, episode.number))
+                };
+                let Some((listed_season, listed_number)) = at else {
+                    continue;
+                };
                 let credits = match credits_provider
-                    .episode_credits(&info.external_id, season.number, episode.number)
+                    .episode_credits(&info.external_id, listed_season, listed_number)
                     .await
                 {
                     Ok(credits) => credits,
                     Err(e) if e.is_not_found() => {
                         tracing::warn!(
                             series = series_id,
-                            season = season.number,
-                            episode = episode.number,
+                            season = listed_season,
+                            episode = listed_number,
                             "episode credits not found at provider"
                         );
                         continue;
@@ -477,118 +544,69 @@ impl Service {
         Ok(())
     }
 
-    /// Writes the guide provider's details into the owned episodes the first
-    /// provider's list (`listed`) cannot match, so the stored row holds the
-    /// right title instead of the scan's bare one. Locked fields stay.
-    async fn apply_guide_titles(
-        &self,
-        series_id: &str,
-        listed: &[catalog::GuideSeason],
-        found: &[catalog::GuideSeason],
-    ) -> Result<()> {
-        let seasons = self
-            .store
-            .list_seasons(series_id)
-            .await
-            .map_err(|e| Error::Catalog(e).context("metadata: list seasons"))?;
-        for season in seasons {
-            let in_listed = |number: i64| {
-                listed
-                    .iter()
-                    .find(|s| s.number == season.number)
-                    .is_some_and(|s| s.episodes.iter().any(|e| e.number == number))
-            };
-            let Some(guided) = found.iter().find(|s| s.number == season.number) else {
-                continue;
-            };
-            let episodes = self
-                .store
-                .list_episodes(&season.id)
-                .await
-                .map_err(|e| Error::Catalog(e).context("metadata: list episodes"))?;
-            for episode in episodes.iter().filter(|e| !in_listed(e.number)) {
-                let Some(g) = guided
-                    .episodes
-                    .iter()
-                    .find(|g| g.number == episode.number && !g.title.is_empty())
-                else {
-                    continue;
-                };
-                let pick = |new: &str, old: &str| {
-                    if new.is_empty() {
-                        old.to_string()
-                    } else {
-                        new.to_string()
-                    }
-                };
-                let update = catalog::EpisodeUpdate {
-                    absolute_number: if g.absolute_number == 0 {
-                        episode.absolute_number
-                    } else {
-                        g.absolute_number
-                    },
-                    title: g.title.clone(),
-                    overview: pick(&g.overview, &episode.overview),
-                    air_date: pick(&g.air_date, &episode.air_date),
-                    runtime_s: if g.runtime_s == 0 {
-                        episode.runtime_s
-                    } else {
-                        g.runtime_s
-                    },
-                    match_status: catalog::MATCH_MATCHED.to_string(),
-                };
-                self.store
-                    .apply_episode_metadata(&episode.id, &update)
-                    .await
-                    .map_err(|e| {
-                        Error::Catalog(e)
-                            .context(&format!("metadata: apply guide episode {}", episode.number))
-                    })?;
-            }
-        }
-        Ok(())
-    }
-
     fn guide_name(&self) -> &str {
         self.guide.as_ref().map_or("", |g| g.name())
     }
 
-    /// Stores the series' full season and episode list. The metadata provider's
-    /// own list is used when it covers the library's seasons. When it does not
-    /// (TMDB folds a multi-cour show into one long season), an aired-order
-    /// grouping from the same provider is tried, then the guide provider's
-    /// list, and last the provider's own list.
-    async fn save_guide(
+    /// The provider and series id the guide is stored under: the guide
+    /// provider's when its seasons give the guide, else the metadata
+    /// provider's.
+    fn guide_ids<'a>(&'a self, info: &'a SeriesInfo, plan: &GuidePlan) -> GuideIds<'a> {
+        if plan.from_layout && plan.layout_from_guide {
+            if let Some(id) = info.other_ids.get(self.guide_name()) {
+                return GuideIds {
+                    provider: self.guide_name(),
+                    external_id: id,
+                };
+            }
+        }
+        GuideIds {
+            provider: &info.provider,
+            external_id: &info.external_id,
+        }
+    }
+
+    /// Fetches every season the metadata provider lists or the library holds
+    /// (`owned`). A season the library holds that fails, fails the refresh; another one is skipped
+    /// and makes the listing incomplete (the second value is false).
+    async fn fetch_listing(
         &self,
         target: GuideTarget<'_>,
         sp: &dyn SeriesProvider,
         info: &SeriesInfo,
         owned: &[i64],
-        mut guide: std::collections::BTreeMap<i64, SeasonInfo>,
         cancel: &tokio_util::sync::CancellationToken,
-    ) -> Result<()> {
-        // `guide` holds the seasons `apply_season` already applied.
-        let handled: Vec<i64> = guide.keys().copied().collect();
-        // A season the provider failed on leaves the guide short; it must not
-        // delete the rows of the episodes it would have listed.
+    ) -> Result<(std::collections::BTreeMap<i64, SeasonInfo>, bool)> {
+        let mut listed = std::collections::BTreeMap::new();
         let mut complete = true;
-        let listed: Vec<i64> = info.seasons.iter().map(|s| s.number).collect();
-        for number in &listed {
-            let number = *number;
-            if guide.contains_key(&number) {
-                continue;
-            }
+        // The seasons the library holds are asked for too: a provider's
+        // season list can miss one it still serves.
+        let mut numbers: Vec<i64> = info.seasons.iter().map(|s| s.number).collect();
+        numbers.extend(owned.iter().copied().filter(|n| *n >= 0));
+        numbers.sort_unstable();
+        numbers.dedup();
+        for number in numbers {
             if cancel.is_cancelled() {
                 return Err(Error::Canceled);
             }
             match sp.season(&info.external_id, number).await {
                 Ok(season_info) => {
-                    guide.insert(number, season_info);
+                    listed.insert(number, season_info);
                 }
-                Err(e) if e.is_not_found() => {}
+                Err(e) if e.is_not_found() => {
+                    tracing::info!(
+                        series = target.id(),
+                        season = number,
+                        "season not found at provider"
+                    );
+                }
                 // A season only the guide lists must not fail the refresh of
                 // the titles the library holds.
-                Err(e) if !e.is_not_configured() && !matches!(e, Error::Canceled) => {
+                Err(e)
+                    if !owned.contains(&number)
+                        && !e.is_not_configured()
+                        && !matches!(e, Error::Canceled) =>
+                {
                     complete = false;
                     tracing::warn!(
                         series = target.id(),
@@ -598,61 +616,61 @@ impl Service {
                     );
                 }
                 Err(e) => {
-                    return Err(e.context(&format!(
-                        "metadata: {}: guide season {number}",
-                        info.provider
-                    )))
+                    return Err(e.context(&format!("metadata: {}: season {number}", info.provider)))
                 }
             }
         }
-        let mut seasons: Vec<catalog::GuideSeason> = guide
-            .into_iter()
-            .map(|(number, season)| {
-                let title = if season.title.is_empty() {
-                    info.seasons
-                        .iter()
-                        .find(|s| s.number == number)
-                        .map(|s| s.title.clone())
-                        .unwrap_or_default()
-                } else {
-                    season.title.clone()
-                };
-                catalog::GuideSeason {
-                    number,
-                    title,
-                    overview: season.overview.clone(),
-                    air_date: season.air_date.clone(),
-                    episode_count: season.episodes.len() as i64,
-                    episodes: season
-                        .episodes
-                        .iter()
-                        .map(|e| catalog::GuideEpisode {
-                            number: e.number,
-                            absolute_number: e.absolute_number,
-                            title: e.title.clone(),
-                            overview: e.overview.clone(),
-                            air_date: e.air_date.clone(),
-                            runtime_s: e.runtime_s,
-                            still_url: e.stills.first().map(|s| s.url.clone()).unwrap_or_default(),
-                            large_still_url: e
-                                .large_stills
-                                .first()
-                                .map(|s| s.url.clone())
-                                .unwrap_or_default(),
-                            ..catalog::GuideEpisode::default()
-                        })
-                        .collect(),
-                }
-            })
-            .collect();
+        Ok((listed, complete))
+    }
 
-        let library_top = owned.iter().copied().filter(|n| *n > 0).max().unwrap_or(0);
-        let covered = owned.iter().filter(|n| **n > 0).all(|n| listed.contains(n));
-        if !covered {
-            let mut better: Option<Vec<catalog::GuideSeason>> = None;
+    /// Plans the guide in `order`. The seasons layout comes from the guide
+    /// provider when its numbered seasons differ from the listing's, else
+    /// from a provider grouping that splits the listing's seasons, else it
+    /// is the listing.
+    async fn plan_guide(
+        &self,
+        target: GuideTarget<'_>,
+        sp: &dyn SeriesProvider,
+        info: &SeriesInfo,
+        listed: &std::collections::BTreeMap<i64, SeasonInfo>,
+        order: &str,
+    ) -> Result<GuidePlan> {
+        let listing: Vec<catalog::GuideSeason> = listed
+            .iter()
+            .map(|(number, season)| guide_season(info, *number, season))
+            .collect();
+        let numbered = listing
+            .iter()
+            .filter(|s| s.number > 0 && !s.episodes.is_empty())
+            .count() as i64;
+        let mut layout: Option<Vec<catalog::GuideSeason>> = None;
+        let mut from_guide = false;
+        if let (Some(guide), Some(id)) = (&self.guide, info.other_ids.get(self.guide_name())) {
+            match guide.guide(id).await {
+                Ok(found) => {
+                    let seasons: Vec<catalog::GuideSeason> = found
+                        .into_iter()
+                        .filter(|s| s.number > 0 && !s.episodes.is_empty())
+                        .collect();
+                    if !seasons.is_empty() && seasons.len() as i64 != numbered {
+                        layout = Some(seasons);
+                        from_guide = true;
+                    }
+                }
+                Err(e) if e.is_not_configured() || e.is_not_found() => {}
+                Err(e) if matches!(e, Error::Canceled) => return Err(e),
+                Err(e) => tracing::warn!(
+                    series = target.id(),
+                    error = %e,
+                    "guide provider failed"
+                ),
+            }
+        }
+        if layout.is_none() {
             if let Some(groups) = sp.as_season_groups() {
-                match groups.season_groups(&info.external_id, library_top).await {
-                    Ok(found) => better = found,
+                match groups.season_groups(&info.external_id, numbered).await {
+                    Ok(Some(found)) if !found.is_empty() => layout = Some(found),
+                    Ok(_) => {}
                     Err(e) if matches!(e, Error::Canceled) => return Err(e),
                     Err(e) => tracing::warn!(
                         series = target.id(),
@@ -661,50 +679,10 @@ impl Service {
                     ),
                 }
             }
-            if better.is_none() {
-                if let (Some(guide), Some(id)) =
-                    (&self.guide, info.other_ids.get(self.guide_name()))
-                {
-                    match guide.guide(id).await {
-                        // The guide provider's list replaces the whole guide,
-                        // specials included.
-                        Ok(found) if !found.is_empty() => {
-                            if let GuideTarget::Series(series_id) = target {
-                                self.apply_guide_titles(series_id, &seasons, &found).await?;
-                            }
-                            let ids = GuideIds {
-                                provider: guide.name(),
-                                external_id: id,
-                            };
-                            return self
-                                .store_guide(target, ids, &found, &handled, complete, cancel)
-                                .await;
-                        }
-                        Ok(_) => {}
-                        Err(e) if e.is_not_configured() => {}
-                        Err(e) if matches!(e, Error::Canceled) => return Err(e),
-                        Err(e) => tracing::warn!(
-                            series = target.id(),
-                            error = %e,
-                            "guide provider failed, using the metadata provider's seasons"
-                        ),
-                    }
-                }
-            }
-            if let Some(found) = better {
-                // The grouping holds the numbered seasons; specials stay as the
-                // provider lists them.
-                seasons.retain(|s| s.number == 0);
-                seasons.extend(found);
-                seasons.sort_by_key(|s| s.number);
-            }
         }
-        let ids = GuideIds {
-            provider: &info.provider,
-            external_id: &info.external_id,
-        };
-        self.store_guide(target, ids, &seasons, &handled, complete, cancel)
-            .await
+        let mut plan = super::episode_order::plan(&listing, layout.as_deref(), order);
+        plan.layout_from_guide = from_guide;
+        Ok(plan)
     }
 
     /// Marks a title as wanted and fetches its guide and episode thumbnails,
@@ -729,6 +707,27 @@ impl Service {
             .set_title_wanted(metadata_id, true)
             .await
             .map_err(|e| Error::Catalog(e).context("metadata: mark title wanted"))?;
+        self.fetch_title_guide(metadata_id, cancel).await
+    }
+
+    /// Fetches and stores the guide (seasons and episodes) of the series
+    /// titles_metadata row `metadata_id`, without marking it wanted. The
+    /// request options read the seasons from it.
+    pub async fn fetch_title_guide(
+        &self,
+        metadata_id: &str,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        let Some(titles) = self.store.titles() else {
+            return Ok(());
+        };
+        let title = titles
+            .get_title_metadata(metadata_id)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: get title"))?;
+        if title.kind != catalog::TITLE_SERIES {
+            return Err(Error::message("metadata: only a series has a guide"));
+        }
         let Some(provider) = self.providers.iter().find(|p| p.name() == title.provider) else {
             return Err(Error::message(format!(
                 "metadata: provider {} is not configured",
@@ -739,15 +738,20 @@ impl Service {
             return Err(Error::message("metadata: provider has no series support"));
         };
         let info = sp.series(&title.provider_id).await?;
-        self.save_guide(
-            GuideTarget::Title(metadata_id),
-            sp,
-            &info,
-            &[],
-            std::collections::BTreeMap::new(),
-            cancel,
-        )
-        .await
+        let target = GuideTarget::Title(metadata_id);
+        let (listed, complete) = self.fetch_listing(target, sp, &info, &[], cancel).await?;
+        let plan = self
+            .plan_guide(
+                target,
+                sp,
+                &info,
+                &listed,
+                super::episode_order::ORDER_SEASONS,
+            )
+            .await?;
+        let ids = self.guide_ids(&info, &plan);
+        self.store_guide(target, ids, &plan.seasons, &[], complete, cancel)
+            .await
     }
 
     /// Saves the guide. For a library series every listed episode gets its own

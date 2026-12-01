@@ -1,27 +1,37 @@
 //! Polling: follow open grabs in their clients, import what finished,
 //! blocklist what failed.
 //!
-//! One pass reads each client with open grabs once. A grab moves:
-//! - queued, paused, downloading or warning in the client → `downloading`;
+//! One pass reads each client with open grabs once. Passes run every
+//! [`POLL_EVERY`], and also soon after a [`PollWaker`] wakes the poller (a
+//! new grab, or a built-in Usenet job that completed or failed). A grab
+//! moves:
+//! - queued, paused, downloading, checking or warning in the client →
+//!   `downloading`;
 //! - failed → `failed`, on the blocklist, removed from the client when the
 //!   client says so;
-//! - completed → imported (`imported`, removed from the client when set and
-//!   no longer seeding) or, when the import fails, `completed` with the
-//!   reason, tried again next pass;
+//! - completed → `importing` while the files are imported, then `imported`
+//!   (removed from the client when set and no longer seeding) or, when the
+//!   import fails, `import_failed` or `failed` as the client says. A grab
+//!   left `importing` by a stop goes back to `completed` at the next start;
 //! - not in the client for [`LOST_AFTER`] passes, or its client deleted →
 //!   `lost`.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 
+use futures_util::FutureExt;
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use super::blocklist::Blocklist;
 use super::grab::{state, GrabRecord, GrabStore};
 use super::import::{Importer, Target};
+use crate::admin::acquisition::model::ClientSettings;
 use crate::admin::acquisition::store::{Error as StoreError, Store as ClientStore};
-use crate::download::{self, map_path, DownloadItem, ItemStatus, RemotePathMapping};
+use crate::download::{
+    self, map_path, DownloadItem, ItemStatus, OnImportFailure, RemotePathMapping,
+};
 use crate::timestamp::Timestamp;
 
 /// Passes without the grab in its client before it is lost.
@@ -29,6 +39,41 @@ pub const LOST_AFTER: i64 = 3;
 
 /// How often the timer polls.
 pub const POLL_EVERY: Duration = Duration::from_secs(60);
+
+/// How long a wake waits before its pass, so that wakes close together
+/// (several grabs at once, a job that settles just after its grab) run one
+/// pass.
+pub const WAKE_DEBOUNCE: Duration = Duration::from_millis(250);
+
+/// Asks the poller for a pass soon, without waiting for its timer. A wake
+/// that comes during a pass gives one more pass after it.
+#[derive(Debug, Clone, Default)]
+pub struct PollWaker(Arc<Notify>);
+
+impl PollWaker {
+    /// Asks for a pass.
+    pub fn wake(&self) {
+        // One stored permit: wakes before the poller waits again add up to
+        // one pass.
+        self.0.notify_one();
+    }
+}
+
+/// The waker of the running poller, for code that has no handle to it.
+static WAKER: RwLock<Option<PollWaker>> = RwLock::new(None);
+
+/// Makes [`wake`] wake `waker`; the app calls it when it starts the poller.
+pub fn install_waker(waker: PollWaker) {
+    *WAKER.write().expect("poll waker") = Some(waker);
+}
+
+/// Wakes the running poller, if there is one.
+pub fn wake() {
+    let waker = WAKER.read().expect("poll waker").clone();
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+}
 
 /// What one pass did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -50,12 +95,48 @@ pub struct PollReport {
 pub trait GrabEvents: Send + Sync {
     /// The grab was imported.
     async fn imported(&self, grab_id: &str);
-    /// The grab failed (its release is blocklisted by now).
-    async fn failed(&self, grab_id: &str, reason: &str);
+    /// The grab failed. `research` is whether to search again (the client's
+    /// `redownload_failed`). `transient` when the failure was not the
+    /// release's fault (the Usenet providers stayed unavailable through
+    /// every retry): the release is not blocklisted, and a search now would
+    /// hit the same outage. Otherwise the release is blocklisted by now.
+    async fn failed(&self, grab_id: &str, reason: &str, research: bool, transient: bool);
     /// An administrator removed the grab from its client; `blocked` when the
     /// release went on the blocklist too.
     async fn removed(&self, grab_id: &str, blocked: bool) {
         let _ = (grab_id, blocked);
+    }
+    /// The import of the finished download failed and waits for an
+    /// administrator.
+    async fn import_failed(&self, grab_id: &str, reason: &str) {
+        let _ = (grab_id, reason);
+    }
+}
+
+/// Tells every listener in order.
+pub struct Fanout(pub Vec<Arc<dyn GrabEvents>>);
+
+#[async_trait::async_trait]
+impl GrabEvents for Fanout {
+    async fn imported(&self, grab_id: &str) {
+        for e in &self.0 {
+            e.imported(grab_id).await;
+        }
+    }
+    async fn failed(&self, grab_id: &str, reason: &str, research: bool, transient: bool) {
+        for e in &self.0 {
+            e.failed(grab_id, reason, research, transient).await;
+        }
+    }
+    async fn removed(&self, grab_id: &str, blocked: bool) {
+        for e in &self.0 {
+            e.removed(grab_id, blocked).await;
+        }
+    }
+    async fn import_failed(&self, grab_id: &str, reason: &str) {
+        for e in &self.0 {
+            e.import_failed(grab_id, reason).await;
+        }
     }
 }
 
@@ -67,6 +148,7 @@ pub struct Poller {
     importer: Importer,
     events: Option<Arc<dyn GrabEvents>>,
     http: reqwest::Client,
+    waker: PollWaker,
 }
 
 impl Poller {
@@ -84,6 +166,7 @@ impl Poller {
             importer,
             events: None,
             http: download::http_client(),
+            waker: PollWaker::default(),
         }
     }
 
@@ -93,17 +176,45 @@ impl Poller {
         self
     }
 
-    /// Runs a pass every [`POLL_EVERY`] until `cancel`.
+    /// The handle that asks this poller for a pass.
+    pub fn waker(&self) -> PollWaker {
+        self.waker.clone()
+    }
+
+    /// Puts grabs left `importing` by an earlier stop back to `completed`,
+    /// then runs a pass every [`POLL_EVERY`], and [`WAKE_DEBOUNCE`] after a
+    /// wake, until `cancel`.
     pub fn start(self: Arc<Self>, cancel: CancellationToken) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
+            match self.grabs.reset_importing(Timestamp::now()).await {
+                Ok(0) => {}
+                Ok(n) => {
+                    tracing::info!(grabs = n, "downloads: unfinished imports will run again")
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "downloads: cannot reset unfinished imports")
+                }
+            }
+            let notify = Arc::clone(&self.waker.0);
             let mut tick = tokio::time::interval(POLL_EVERY);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 tokio::select! {
                     _ = cancel.cancelled() => return,
                     _ = tick.tick() => {}
+                    _ = notify.notified() => {
+                        tokio::select! {
+                            _ = cancel.cancelled() => return,
+                            _ = tokio::time::sleep(WAKE_DEBOUNCE) => {}
+                        }
+                        // Wakes in the debounce are this pass; wakes during
+                        // the pass store a permit for the next one.
+                        let _ = notify.notified().now_or_never();
+                    }
                 }
                 let report = self.poll_once().await;
+                // The timer counts from the last pass.
+                tick.reset();
                 if !report.client_errors.is_empty() {
                     tracing::warn!(errors = ?report.client_errors, "downloads: some clients could not be read");
                 }
@@ -189,6 +300,11 @@ impl Poller {
                 }
             };
             for grab in &grabs {
+                // A pass that runs beside another (an administrator's) leaves
+                // an import in progress alone.
+                if grab.state == state::IMPORTING {
+                    continue;
+                }
                 let item = items
                     .iter()
                     .find(|i| i.id.eq_ignore_ascii_case(&grab.client_item_id));
@@ -212,25 +328,19 @@ impl Poller {
                     ItemStatus::Queued
                     | ItemStatus::Paused
                     | ItemStatus::Downloading
+                    | ItemStatus::Checking
                     | ItemStatus::Warning => {
                         self.set(grab, state::DOWNLOADING, item.message.as_deref())
                             .await;
                     }
                     ItemStatus::Failed => {
-                        self.fail(grab, item, adapter.as_ref(), stored.settings.remove_failed)
+                        self.fail(grab, item, adapter.as_ref(), &stored.settings)
                             .await;
                         report.failed += 1;
                     }
                     ItemStatus::Completed => {
                         let done = self
-                            .complete(
-                                grab,
-                                item,
-                                adapter.as_ref(),
-                                &mappings,
-                                &stored.settings.host,
-                                stored.settings.remove_completed,
-                            )
+                            .complete(grab, item, adapter.as_ref(), &mappings, &stored.settings)
                             .await;
                         if done {
                             report.imported += 1;
@@ -242,17 +352,8 @@ impl Poller {
         report
     }
 
-    async fn fail(
-        &self,
-        grab: &GrabRecord,
-        item: &DownloadItem,
-        adapter: &dyn download::DownloadClient,
-        remove: bool,
-    ) {
-        let reason = item
-            .message
-            .clone()
-            .unwrap_or_else(|| "the download failed".to_string());
+    /// Puts the grab's release on the blocklist; a failure is logged.
+    async fn blocklist_release(&self, grab: &GrabRecord, reason: &str) {
         if let Err(e) = self
             .blocklist
             .add(
@@ -261,21 +362,81 @@ impl Poller {
                 grab.protocol,
                 grab.indexer_id.as_deref(),
                 Some(&grab.id),
-                &reason,
+                reason,
                 Timestamp::now(),
             )
             .await
         {
             tracing::error!(grab = %grab.id, error = %e, "downloads: cannot blocklist the release");
         }
+    }
+
+    async fn fail(
+        &self,
+        grab: &GrabRecord,
+        item: &DownloadItem,
+        adapter: &dyn download::DownloadClient,
+        settings: &ClientSettings,
+    ) {
+        let remove = settings.remove_failed;
+        let reason = item
+            .message
+            .clone()
+            .unwrap_or_else(|| "the download failed".to_string());
+        // A transient failure (the providers stayed down) is not the
+        // release's fault: it stays grabbable.
+        let transient = item.retryable;
+        if !transient {
+            self.blocklist_release(grab, &reason).await;
+        }
         self.set(grab, state::FAILED, Some(&reason)).await;
+        crate::catalog::history::download_failed(self.grabs.db(), grab, &reason, false).await;
         if remove {
             if let Err(e) = adapter.remove(&grab.client_item_id, true).await {
                 tracing::warn!(grab = %grab.id, error = %e, "downloads: cannot remove the failed download");
             }
         }
         if let Some(events) = &self.events {
-            events.failed(&grab.id, &reason).await;
+            events
+                .failed(
+                    &grab.id,
+                    &reason,
+                    settings.redownload_failed.unwrap_or(true),
+                    transient,
+                )
+                .await;
+        }
+    }
+
+    /// Stores the PAR2 set and posted date of a built-in Usenet job, before
+    /// the job (and its NZB) is removed. A failure is logged.
+    async fn keep_usenet_release(&self, grab: &GrabRecord) {
+        let id = &grab.client_item_id;
+        let Some(engine) = download::engine_usenet::with_job(id).await else {
+            return;
+        };
+        let Some(release) = engine.release(id) else {
+            return;
+        };
+        let store = super::usenet_release::UsenetReleases::new(self.grabs.db().clone());
+        if let Err(e) = store
+            .save(
+                id,
+                Some(&grab.id),
+                &grab.release_title,
+                &release,
+                Timestamp::now(),
+            )
+            .await
+        {
+            tracing::warn!(grab = %grab.id, error = %e, "downloads: cannot store the PAR2 set");
+            return;
+        }
+        // A `full` import counts as the first health check.
+        if let Some(verify) = engine.verify(id) {
+            if let Err(e) = store.set_verify(id, verify.key()).await {
+                tracing::warn!(grab = %grab.id, error = %e, "downloads: cannot store the import check");
+            }
         }
     }
 
@@ -286,9 +447,12 @@ impl Poller {
         item: &DownloadItem,
         adapter: &dyn download::DownloadClient,
         mappings: &[RemotePathMapping],
-        host: &str,
-        remove: bool,
+        settings: &ClientSettings,
     ) -> bool {
+        let host = settings.host.as_str();
+        let remove = settings.remove_completed;
+        let remove_failed = settings.remove_failed;
+        let on_import_failure = settings.on_import_failure.unwrap_or_default();
         let Some(remote) = item.output_path.as_deref() else {
             self.set(
                 grab,
@@ -303,13 +467,37 @@ impl Poller {
             .target
             .clone()
             .and_then(|t| serde_json::from_value(t).ok());
-        match self
+        self.set(grab, state::IMPORTING, None).await;
+        let started = Instant::now();
+        // From when the built-in engine finished the job (other clients do
+        // not say).
+        let waited_ms = item
+            .finished_at
+            .map(|at| started.saturating_duration_since(at).as_millis() as u64);
+        let result = self
             .importer
-            .import(target.as_ref(), &local, &grab.release_title, grab.protocol)
-            .await
-        {
+            .import_grab(
+                target.as_ref(),
+                &local,
+                &grab.release_title,
+                grab.protocol,
+                Some(&grab.id),
+            )
+            .await;
+        let import_ms = started.elapsed().as_millis() as u64;
+        tracing::info!(
+            grab = %grab.id,
+            release = %grab.release_title,
+            waited_ms,
+            import_ms,
+            files = result.as_ref().map_or(0, |i| i.files.len()),
+            outcome = if result.is_ok() { "imported" } else { "failed" },
+            "downloads: import finished"
+        );
+        match result {
             Ok(imported) => {
-                let message = format!("imported {} file(s)", imported.files.len());
+                let message = import_message(&imported);
+                self.keep_usenet_release(grab).await;
                 self.set(grab, state::IMPORTED, Some(&message)).await;
                 if let Some(events) = &self.events {
                     events.imported(&grab.id).await;
@@ -322,9 +510,46 @@ impl Poller {
                 true
             }
             Err(e) => {
-                self.set(grab, state::COMPLETED, Some(&e.to_string())).await;
+                let reason = e.to_string();
+                tracing::warn!(grab = %grab.id, error = %reason, "downloads: the import failed");
+                crate::catalog::history::import_failed(self.grabs.db(), grab, &reason).await;
+                match on_import_failure {
+                    OnImportFailure::Wait => {
+                        self.set(grab, state::IMPORT_FAILED, Some(&reason)).await;
+                        if let Some(events) = &self.events {
+                            events.import_failed(&grab.id, &reason).await;
+                        }
+                    }
+                    OnImportFailure::Research => {
+                        let reason = format!("the import failed: {reason}");
+                        self.blocklist_release(grab, &reason).await;
+                        self.set(grab, state::FAILED, Some(&reason)).await;
+                        if remove_failed {
+                            if let Err(e) = adapter.remove(&grab.client_item_id, true).await {
+                                tracing::warn!(grab = %grab.id, error = %e, "downloads: cannot remove the download");
+                            }
+                        }
+                        if let Some(events) = &self.events {
+                            events.failed(&grab.id, &reason, true, false).await;
+                        }
+                    }
+                }
                 false
             }
         }
     }
 }
+
+/// The grab's note after an import: how many files were written, and how
+/// many were left out because a better file is already there.
+pub(super) fn import_message(imported: &super::import::Imported) -> String {
+    match (imported.files.len(), imported.kept.len()) {
+        (0, k) if k > 0 => "a better file is already there".to_string(),
+        (n, 0) => format!("imported {n} file(s)"),
+        (n, k) => format!("imported {n} file(s); {k} left out: a better file is already there"),
+    }
+}
+
+#[cfg(test)]
+#[path = "poll_tests.rs"]
+mod tests;

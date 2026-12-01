@@ -158,6 +158,12 @@ pub struct App {
     pub db: Db,
     /// The catalog.
     pub store: Arc<Store>,
+    /// The `.strm` export.
+    pub export_strm: Arc<crate::export::strm::Export>,
+    /// Whether `/dav/` is on (`KOWNIP_EXPORT_WEBDAV_ENABLED`, live).
+    pub webdav: Arc<crate::export::dav::Switch>,
+    /// The NFS export (`KOWNIP_EXPORT_NFS_*`, live).
+    pub nfs: Arc<crate::export::nfs::Nfs>,
     /// Accounts.
     pub users: Arc<users::Service>,
     /// The live sign-in settings: public URL, passkeys, OpenID Connect provider.
@@ -615,7 +621,12 @@ impl App {
                     .with_routing(Arc::clone(&routing))
                     .with_guide_provider(
                         Arc::clone(&tvdb_client) as Arc<dyn metadata::GuideProvider>
-                    ),
+                    )
+                    // Open season requests follow the episode rows a
+                    // refresh moves (an episode order change).
+                    .with_regroup_hook(Arc::new(crate::acquisition::requests::RequestStore::new(
+                        database.clone(),
+                    ))),
             ),
             Err(e) => {
                 return Err(
@@ -737,6 +748,131 @@ impl App {
         } else {
             None
         };
+        let title_search = Arc::new(crate::acquisition::titles::TitleSearch::from_db(
+            database.clone(),
+        ));
+        if let Err(e) = crate::acquisition::titles::register(&scheduler, &title_search) {
+            return Err(
+                fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+            );
+        }
+        // Request searches run as `request-search` jobs; the handler finds
+        // the request service in the slot once it is built (23b).
+        let request_jobs = match crate::acquisition::requests::register(&scheduler) {
+            Ok(slot) => slot,
+            Err(e) => {
+                return Err(
+                    fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+                );
+            }
+        };
+        if let Err(e) = crate::acquisition::wanted::register(
+            &scheduler,
+            &Arc::new(crate::acquisition::wanted::Wanted::new(Arc::clone(
+                &title_search,
+            ))),
+        ) {
+            return Err(
+                fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+            );
+        }
+
+        // Usenet stream health checks; a scan wakes the seeding.
+        let usenet_health = Arc::new(
+            crate::acquisition::usenet_health::UsenetHealth::new(
+                database.clone(),
+                Arc::clone(&store),
+                Some(Arc::new(crate::server::EngineInvalidator {
+                    engine: Arc::clone(&engine),
+                })),
+            )
+            .with_research(Arc::clone(&title_search) as _),
+        );
+        if let Err(e) = crate::acquisition::usenet_health::register(&scheduler, &usenet_health) {
+            return Err(
+                fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+            );
+        }
+        // The .strm export; a catalog tree change, a scan or an access
+        // change wakes it.
+        let export_strm = Arc::new(
+            crate::export::strm::Export::new(
+                database.clone(),
+                Arc::new(LibraryRootsSource {
+                    store: Arc::clone(&store),
+                }),
+                cfg.data_dir.clone(),
+                crate::export::strm::Settings::of_config(&cfg),
+            )
+            .with_access(Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>),
+        );
+        store.on_tree_change(export_strm.waker());
+        let webdav = Arc::new(crate::export::dav::Switch::new(cfg.export_webdav_enabled));
+        // A change of which libraries a user may see can change what the
+        // export key's user sees.
+        access_service.store().on_change(export_strm.waker());
+        user_service.on_access_change(export_strm.waker());
+        scanner.add_after_scan(export_strm.waker());
+        // The NFS export; a tree or access change makes it read the catalog
+        // again. It starts listening once the timers' registry exists.
+        let nfs = Arc::new(
+            crate::export::nfs::Nfs::new(
+                Arc::clone(&store),
+                Some(Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>),
+                Arc::clone(&media_bytes),
+                None,
+                crate::export::nfs::Settings::of_config(&cfg),
+            )
+            .with_folders(
+                Arc::new(LibraryRootsSource {
+                    store: Arc::clone(&store),
+                }),
+                &cfg.data_dir,
+            ),
+        );
+        store.on_tree_change(nfs.change_hook());
+        access_service.store().on_change(nfs.change_hook());
+        user_service.on_access_change(nfs.change_hook());
+        if let Err(e) = crate::export::strm::register(&scheduler, &export_strm) {
+            return Err(
+                fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+            );
+        }
+        // Removing the files of a download client's gone source
+        // (`dependents=redownload`).
+        if let Err(e) = crate::acquisition::client_redownload::register(
+            &scheduler,
+            Arc::new(crate::acquisition::client_redownload::Redownload::new(
+                Arc::clone(&store),
+                Some(Arc::new(crate::server::EngineInvalidator {
+                    engine: Arc::clone(&engine),
+                })),
+                Some(Arc::clone(&title_search) as _),
+            )),
+        ) {
+            return Err(
+                fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+            );
+        }
+        let health_wake = Arc::new(tokio::sync::Notify::new());
+        {
+            let wake = Arc::clone(&health_wake);
+            scanner.add_after_scan(Arc::new(move || wake.notify_one()));
+        }
+
+        if let Err(e) = crate::admin::titles::moving::register(
+            &scheduler,
+            Arc::new(crate::admin::titles::moving::Mover::new(
+                Arc::clone(&store),
+                Some(Arc::new(crate::server::EngineInvalidator {
+                    engine: Arc::clone(&engine),
+                })),
+            )),
+        ) {
+            return Err(
+                fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+            );
+        }
 
         // 21. start the scheduler.
         let scheduler_token = CancellationToken::new();
@@ -858,10 +994,17 @@ impl App {
 
         // 23b. the download poller: follows grabs, imports finished
         // downloads, blocklists failed ones (docs/downloaders.md).
-        let requests = Arc::new(crate::acquisition::requests::Requests::from_db(
-            database.clone(),
-            Arc::clone(&store),
-        ));
+        let requests = Arc::new(
+            crate::acquisition::requests::Requests::from_db(database.clone(), Arc::clone(&store))
+                .with_title_details(
+                    Arc::clone(&service) as Arc<dyn crate::acquisition::requests::TitleDetails>
+                )
+                .with_access(
+                    Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>
+                )
+                .with_jobs(Arc::clone(&scheduler), Arc::clone(&request_jobs)),
+        );
+        let _ = request_jobs.set(Arc::downgrade(&requests));
         requests.set_approval(!cfg.acquisition_approval_off);
         // The built-in torrent engine starts on first use; on-demand files
         // read through it.
@@ -894,19 +1037,50 @@ impl App {
                 crate::admin::quality::store::Store::new(database.clone()),
                 Some(Arc::clone(&scans) as Arc<dyn import::ScanTrigger>),
             )
-            .with_streams(Arc::new(crate::acquisition::streams::EngineStreams));
-            Arc::new(
+            .with_streams(Arc::new(crate::acquisition::streams::EngineStreams))
+            .with_marks(database.clone());
+            let poller = Arc::new(
                 poll::Poller::new(
                     grab::GrabStore::new(database.clone()),
                     clients,
                     blocklist::Blocklist::new(database.clone()),
                     importer,
                 )
-                .with_events(Arc::clone(&requests) as Arc<dyn poll::GrabEvents>),
-            )
-            .start(poll_token.clone())
+                .with_events(crate::acquisition::redownload::events(
+                    Arc::clone(&requests),
+                    Arc::clone(&title_search),
+                )),
+            );
+            // New grabs and finished built-in Usenet jobs wake the poller,
+            // so their state and import follow at once.
+            let waker = poller.waker();
+            poll::install_waker(waker.clone());
+            crate::download::engine_usenet::on_settled(move || waker.wake());
+            poller.start(poll_token.clone())
         };
         let sweep_handle = Arc::clone(&requests).start_sweep(poll_token.clone());
+        // The wanted engine's timers (missing, cutoff, RSS sync).
+        let wanted_handle = crate::acquisition::wanted::start_timers(
+            Arc::clone(&scheduler),
+            Arc::clone(&schedules),
+            poll_token.clone(),
+        );
+        crate::acquisition::usenet_repair::configure(poll_token.clone());
+        let health_handle = crate::acquisition::usenet_health::start_timer(
+            Arc::clone(&scheduler),
+            Arc::clone(&schedules),
+            database.clone(),
+            health_wake,
+            poll_token.clone(),
+        );
+        let export_handle = crate::export::strm::start_timer(
+            Arc::clone(&export_strm),
+            Arc::clone(&scheduler),
+            Arc::clone(&schedules),
+            poll_token.clone(),
+        );
+        nfs.set_schedules(Arc::clone(&schedules));
+        nfs.apply().await;
 
         // 24. the signer.
         let signer = match signedlink::Signer::new(&generate_signing_key()) {
@@ -1031,6 +1205,9 @@ impl App {
             tvdb: Arc::clone(&tvdb_client),
             routing: Arc::clone(&routing),
             requests: Arc::clone(&requests),
+            export_strm: Arc::clone(&export_strm),
+            webdav: Arc::clone(&webdav),
+            nfs: Arc::clone(&nfs),
         });
         let settings_service = Arc::new(Settings::new(
             env_cfg,
@@ -1050,6 +1227,7 @@ impl App {
                 libraries: Some(Arc::new(LibraryRootsSource {
                     store: Arc::clone(&store),
                 })),
+                export: vec![Arc::clone(&export_strm) as _, Arc::clone(&nfs) as _],
             },
         ));
 
@@ -1169,7 +1347,19 @@ impl App {
             credits: Mutex::new(credits),
             scan_timer: Mutex::new(Some(scan_timer)),
             requests,
-            downloads: Mutex::new(Some((poll_token, vec![poll_handle, sweep_handle]))),
+            export_strm,
+            webdav,
+            nfs,
+            downloads: Mutex::new(Some((
+                poll_token,
+                vec![
+                    poll_handle,
+                    sweep_handle,
+                    wanted_handle,
+                    health_handle,
+                    export_handle,
+                ],
+            ))),
             scheduler_run: Mutex::new(Some((scheduler_token, scheduler_run))),
             closed: Mutex::new(false),
         });
@@ -1202,8 +1392,8 @@ impl App {
         Duration(self.playback_ttl.load(Ordering::Relaxed))
     }
 
-    /// Whether a scan or metadata job is queued, running or paused for the
-    /// library. A store failure counts as busy.
+    /// Whether a scan, metadata job or title move is queued, running or
+    /// paused for the library. A store failure counts as busy.
     pub async fn busy(&self, library_id: &str) -> bool {
         for kind in [scan::JOB_KIND, metadata::JOB_KIND] {
             match self.tasks.store().active_job(kind, library_id).await {
@@ -1215,7 +1405,7 @@ impl App {
                 Err(_) => return true,
             }
         }
-        false
+        crate::admin::titles::moving::library_moving(self.tasks.store(), library_id).await
     }
 
     /// Stops the background work and releases the database, in Go's order:
@@ -1280,6 +1470,7 @@ impl App {
             let _ = handle.await;
         }
         self.lounges.shutdown().await;
+        self.nfs.close().await;
         // The scheduler stops before the engine, so no worker is mid-probe.
         if let Some((token, handle)) = scheduler_run {
             token.cancel();
@@ -1469,9 +1660,24 @@ struct SettingsApplier {
     tvdb: Arc<metadata::tvdb::Client>,
     routing: Arc<metadata::Routing>,
     requests: Arc<crate::acquisition::requests::Requests>,
+    export_strm: Arc<crate::export::strm::Export>,
+    webdav: Arc<crate::export::dav::Switch>,
+    nfs: Arc<crate::export::nfs::Nfs>,
 }
 
 impl Applier for SettingsApplier {
+    fn set_nfs_setting(&self, key: &str, value: &SettingValue) {
+        self.nfs.set_setting(key, value);
+    }
+
+    fn set_export_setting(&self, key: &str, value: &SettingValue) {
+        self.export_strm.set_setting(key, value.text());
+    }
+
+    fn set_webdav_enabled(&self, on: bool) {
+        self.webdav.set(on);
+    }
+
     fn set_requests_need_approval(&self, on: bool) {
         self.requests.set_approval(on);
     }
@@ -1485,6 +1691,7 @@ impl Applier for SettingsApplier {
                     .then(|| config::publicurl::PublicUrl::parse(text).ok())
                     .flatten();
                 self.signin.set_public_url(url);
+                self.export_strm.set_setting(key, text);
             }
             "KOWNIP_ACCOUNTS_SIGNIN_METHODS" => self.signin.set_methods(
                 crate::platform::config::SigninMethods::parse(value.text()).unwrap_or_default(),

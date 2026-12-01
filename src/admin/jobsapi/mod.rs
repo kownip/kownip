@@ -83,6 +83,16 @@ pub trait ReindexStarter: Send + Sync {
     ) -> JobFuture<'a, crate::catalog::Result<(Job, bool)>>;
 }
 
+/// Starts a `.strm` export pass.
+pub trait StrmStarter: Send + Sync {
+    /// The job and whether it already existed and was raised; `None` when
+    /// the export is off.
+    fn start<'a>(
+        &'a self,
+        created_by: &'a str,
+    ) -> JobFuture<'a, crate::platform::tasks::Result<Option<(Job, bool)>>>;
+}
+
 /// One title that uses a metadata row: what a per-title refresh queues.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TitleLinkRef {
@@ -149,6 +159,7 @@ pub struct Handler {
     scans: Option<Arc<dyn ScanStarter>>,
     meta: Option<Arc<dyn MetadataStarter>>,
     reindex: Option<Arc<dyn ReindexStarter>>,
+    strm: Option<Arc<dyn StrmStarter>>,
     titles: Option<Arc<dyn Titles>>,
     libraries: Option<Arc<dyn Libraries>>,
     probes: Option<Arc<dyn Probes>>,
@@ -173,6 +184,7 @@ impl Handler {
             scans: None,
             meta: None,
             reindex: None,
+            strm: None,
             titles: None,
             libraries: None,
             probes: None,
@@ -197,6 +209,12 @@ impl Handler {
     /// Serves `POST /api/v1/admin/search/reindex` from `r`.
     pub fn with_reindex(mut self, r: Arc<dyn ReindexStarter>) -> Handler {
         self.reindex = Some(r);
+        self
+    }
+
+    /// Serves `POST /api/v1/admin/exports/strm/rebuild` from `s`.
+    pub fn with_strm(mut self, s: Arc<dyn StrmStarter>) -> Handler {
+        self.strm = Some(s);
         self
     }
 
@@ -303,6 +321,9 @@ impl Handler {
         if handler.reindex.is_some() {
             route!("POST /api/v1/admin/search/reindex", start_reindex);
         }
+        if handler.strm.is_some() {
+            route!("POST /api/v1/admin/exports/strm/rebuild", start_strm);
+        }
         if handler.libraries.is_some() && handler.probes.is_some() {
             route!("GET /api/v1/libraries/{id}/files", library_files);
         }
@@ -331,6 +352,8 @@ pub struct JobJson {
     pub kind: String,
     /// Its dedup key.
     pub key: String,
+    /// What it runs on, in words; null when the kind and key name it.
+    pub subject: Option<String>,
     /// Its state.
     pub state: String,
     /// Its priority.
@@ -383,6 +406,7 @@ impl Handler {
             id: job.id.clone(),
             kind: job.kind.clone(),
             key: job.key.clone(),
+            subject: job.subject.clone(),
             state: job.state.as_str().to_string(),
             priority: job.priority.as_str().to_string(),
             created_by: job.created_by.clone(),
@@ -795,6 +819,26 @@ impl Handler {
         };
         let created_by = created_by(&request);
         let (job, promoted) = reindex.start(&created_by).await.map_err(internal)?;
+        let location = format!("/api/v1/jobs/{}", job.id);
+        self.accepted(&location, &job, promoted, None).await
+    }
+
+    async fn start_strm(&self, request: Request) -> Response {
+        api::finish(self.start_strm_inner(request).await)
+    }
+
+    async fn start_strm_inner(&self, request: Request) -> Result<Response, Failure> {
+        let Some(strm) = &self.strm else {
+            return Err(api::no_endpoint().into());
+        };
+        let created_by = created_by(&request);
+        let Some((job, promoted)) = strm.start(&created_by).await.map_err(internal)? else {
+            return Err(api::conflict(
+                api::ErrorCode::ExportOff,
+                "the .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first",
+            )
+            .into());
+        };
         let location = format!("/api/v1/jobs/{}", job.id);
         self.accepted(&location, &job, promoted, None).await
     }

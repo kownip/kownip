@@ -9,7 +9,7 @@
 
 pub mod parse;
 mod probe;
-mod shows;
+pub(crate) mod shows;
 mod tasks;
 mod timer;
 mod walk;
@@ -26,7 +26,7 @@ pub use parse::{
     has_episode_marker, is_season_dir, is_video_file, parse_movie, parse_show, sort_title,
     EpisodeRef, ParsedMovie, ParsedShow,
 };
-pub use probe::probe_now;
+pub use probe::{probe_in_background, probe_now};
 pub use tasks::{
     failed_probes, job_result, register, start_job, FailedProbe, Starter, JOB_KIND, KIND_PROBE,
     KIND_WALK,
@@ -63,6 +63,11 @@ pub struct Scanner {
     /// The Lounge Rooms, told when a scan removes files. Set once, after the
     /// rooms exist (they probe through this scanner).
     lounges: std::sync::OnceLock<crate::lounge::registry::Registry>,
+    /// Run after each library scan (the Usenet health check seeds new
+    /// files; the `.strm` export syncs).
+    after_scan: crate::platform::hooks::Hooks,
+    /// The probes running now, one per file version; a second caller joins.
+    flights: Arc<probe::Flights>,
 }
 
 impl std::fmt::Debug for Scanner {
@@ -81,6 +86,8 @@ impl Scanner {
             now: Arc::new(Timestamp::now),
             after_dir: None,
             lounges: std::sync::OnceLock::new(),
+            after_scan: crate::platform::hooks::Hooks::new(),
+            flights: Arc::default(),
         }
     }
 
@@ -88,6 +95,11 @@ impl Scanner {
     /// nothing.
     pub fn set_lounges(&self, lounges: crate::lounge::registry::Registry) {
         let _ = self.lounges.set(lounges);
+    }
+
+    /// Runs `hook` after each library scan, with the hooks added before.
+    pub fn add_after_scan(&self, hook: crate::platform::hooks::Hook) {
+        self.after_scan.add(hook);
     }
 
     /// Replaces the clock, as Go's unexported `now` field let its tests.
@@ -98,6 +110,13 @@ impl Scanner {
     /// Replaces the after-directory hook.
     pub fn set_after_dir(&mut self, hook: Option<Arc<dyn AfterDir>>) {
         self.after_dir = hook;
+    }
+
+    /// Forgets the probe failures the playback start remembers, so the next
+    /// start probes again. Called when a download client is added or
+    /// changed: an on-demand file that failed to open may read now.
+    pub fn forget_probe_failures(&self) {
+        self.flights.forget_failures();
     }
 
     /// The store underneath.
@@ -276,5 +295,9 @@ pub(crate) const PROBE_BACKOFF_SECOND: Duration = Duration(10 * crate::timestamp
 impl crate::playback::start::Prober for Scanner {
     async fn probe_now(&self, file_id: &str) -> crate::catalog::Result<crate::catalog::VideoFile> {
         probe::probe_now(self, file_id).await
+    }
+
+    async fn probe_in_background(&self, file_id: &str, max: Duration) {
+        probe::probe_in_background(self, file_id, max.std()).await
     }
 }

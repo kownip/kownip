@@ -201,16 +201,68 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../../../migrations/0047_episode_has_file.sql"),
     ),
     (
-        "0048_media_segments",
-        include_str!("../../../migrations/0048_media_segments.sql"),
+        "0048_title_management",
+        include_str!("../../../migrations/0048_title_management.sql"),
     ),
     (
-        "0049_segment_runs",
-        include_str!("../../../migrations/0049_segment_runs.sql"),
+        "0049_wanted_engine",
+        include_str!("../../../migrations/0049_wanted_engine.sql"),
     ),
     (
-        "0050_segment_scope",
-        include_str!("../../../migrations/0050_segment_scope.sql"),
+        "0050_request_options",
+        include_str!("../../../migrations/0050_request_options.sql"),
+    ),
+    (
+        "0051_file_release_title",
+        include_str!("../../../migrations/0051_file_release_title.sql"),
+    ),
+    (
+        "0052_usenet_par2",
+        include_str!("../../../migrations/0052_usenet_par2.sql"),
+    ),
+    (
+        "0053_usenet_health",
+        include_str!("../../../migrations/0053_usenet_health.sql"),
+    ),
+    (
+        "0054_usenet_repair",
+        include_str!("../../../migrations/0054_usenet_repair.sql"),
+    ),
+    (
+        "0055_request_dedupe",
+        include_str!("../../../migrations/0055_request_dedupe.sql"),
+    ),
+    (
+        "0056_request_jobs",
+        include_str!("../../../migrations/0056_request_jobs.sql"),
+    ),
+    (
+        "0057_job_subject",
+        include_str!("../../../migrations/0057_job_subject.sql"),
+    ),
+    (
+        "0058_episode_order",
+        include_str!("../../../migrations/0058_episode_order.sql"),
+    ),
+    (
+        "0059_stream_sources",
+        include_str!("../../../migrations/0059_stream_sources.sql"),
+    ),
+    (
+        "0060_access_keys",
+        include_str!("../../../migrations/0060_access_keys.sql"),
+    ),
+    (
+        "0061_media_segments",
+        include_str!("../../../migrations/0061_media_segments.sql"),
+    ),
+    (
+        "0062_segment_runs",
+        include_str!("../../../migrations/0062_segment_runs.sql"),
+    ),
+    (
+        "0063_segment_scope",
+        include_str!("../../../migrations/0063_segment_scope.sql"),
     ),
 ];
 

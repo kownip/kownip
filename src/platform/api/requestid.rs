@@ -72,10 +72,12 @@ fn clean_client_id(value: &HeaderValue) -> Option<String> {
 }
 
 /// Gives each request an id, runs it with the id as the task-local and sets
-/// `X-Request-Id` on the response. `/video/` is skipped: there are many
-/// requests per playback.
+/// `X-Request-Id` on the response. The media byte routes, `/video/` and
+/// `/x/`, are skipped: there are many requests per playback, and their paths
+/// carry credentials that must not enter the request span.
 pub async fn assign(request: Request, next: Next) -> Response {
-    if request.uri().path().starts_with("/video/") {
+    let path = request.uri().path();
+    if path.starts_with("/video/") || path.starts_with("/x/") {
         return next.run(request).await;
     }
     let ids = RequestId {

@@ -27,7 +27,11 @@ pub const SPEC_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/api/openapi.ya
 const PENDING_ROUTES: &[&str] = &[];
 
 /// Suffix routes that carry no method map to the spec path that documents them.
-const SPEC_ROUTES: &[(&str, &str)] = &[("/video/", "GET /video/{token}/{path}")];
+const SPEC_ROUTES: &[(&str, &str)] = &[
+    ("/video/", "GET /video/{token}/{path}"),
+    ("/x/", "GET /x/{key}/{mac}/{file}/{name}"),
+    ("/dav/", "GET /dav/library/{path}"),
+];
 
 const HTTP_METHODS: &[&str] = &[
     "get", "put", "post", "delete", "options", "head", "patch", "trace",
@@ -344,6 +348,17 @@ fn test_scheduler(db: crate::platform::db::Db) -> Arc<crate::platform::tasks::Sc
     ))
 }
 
+/// No library roots, for the `.strm` export the route table needs.
+struct NoRoots;
+
+impl crate::admin::settings::workdir::LibraryRoots for NoRoots {
+    fn root_paths(
+        &self,
+    ) -> crate::admin::settings::workdir::BoxFuture<'_, Result<Vec<String>, String>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
 /// A server's deps plus the handles its playback tests need to drive them.
 pub(crate) struct DepsFixture {
     pub(crate) deps: Deps,
@@ -481,12 +496,27 @@ async fn test_deps() -> DepsFixture {
     );
     let activity =
         crate::playback::activity::new(None, crate::playback::activity::Options::default());
-    let video = Arc::new(crate::server::video::VideoMount::new(
-        Arc::clone(&signer),
-        Arc::clone(&engine) as Arc<dyn crate::vodengine::Engine>,
-        media_bytes,
-        Some(Arc::clone(&session_registry)),
-    ));
+    let downloads = Arc::new(
+        crate::playback::download::Downloads::new(
+            Arc::clone(&store),
+            Arc::clone(&signer),
+            Arc::new(|| crate::timestamp::HOUR),
+        )
+        .with_access(Arc::clone(&access_trait)),
+    );
+    let video = Arc::new(
+        crate::server::video::VideoMount::new(
+            Arc::clone(&signer),
+            Arc::clone(&engine) as Arc<dyn crate::vodengine::Engine>,
+            Arc::clone(&media_bytes),
+            Some(Arc::clone(&session_registry)),
+        )
+        .with_downloads(Arc::clone(&downloads)),
+    );
+    let exports = Arc::new(
+        crate::export::Exports::new(Arc::clone(&store), media_bytes)
+            .with_access(Arc::clone(&access_trait)),
+    );
     let users_for_fixture = Arc::clone(&users);
     let store_for_hardware: Arc<dyn crate::vodengine::Engine> =
         Arc::new(FakeVodEngine) as Arc<dyn crate::vodengine::Engine>;
@@ -519,6 +549,8 @@ async fn test_deps() -> DepsFixture {
         progress: Some(progress),
         activity: Some(activity),
         video: Some(video),
+        downloads: Some(downloads),
+        exports: Some(exports),
         db: db.db().clone(),
         users,
         auth: auth_service,
@@ -532,6 +564,15 @@ async fn test_deps() -> DepsFixture {
         reindex: Some(Arc::new(crate::search::Starter::new(Arc::clone(
             &scheduler_holder,
         )))),
+        strm: Some(Arc::new(crate::export::strm::Starter::new(
+            Arc::new(crate::export::strm::Export::new(
+                db.db().clone(),
+                Arc::new(NoRoots),
+                String::new(),
+                crate::export::strm::Settings::default(),
+            )),
+            Arc::clone(&scheduler_holder),
+        ))),
         access: Some(access_service),
         data_dir: String::new(),
         web_dir: String::new(),
@@ -582,6 +623,7 @@ async fn test_deps() -> DepsFixture {
             db.db().clone(),
             None,
         ))),
+        download_clients_changed: None,
         requests: Some(Arc::new(crate::acquisition::requests::Requests::from_db(
             db.db().clone(),
             Arc::clone(&store),
@@ -631,6 +673,23 @@ pub(super) async fn test_server_on(
     secure_cookie: bool,
     public_url: Option<config::publicurl::PublicUrl>,
     oidc: Option<Arc<crate::accounts::oidc::Provider>>,
+) -> TestServer {
+    test_server_logging_to(
+        db,
+        secure_cookie,
+        public_url,
+        oidc,
+        Arc::new(TracingRequestLog),
+    )
+}
+
+/// Like `test_server_on`, with `log` as the request log.
+fn test_server_logging_to(
+    db: dbtest::TestDb,
+    secure_cookie: bool,
+    public_url: Option<config::publicurl::PublicUrl>,
+    oidc: Option<Arc<crate::accounts::oidc::Provider>>,
+    log: Arc<dyn RequestLog>,
 ) -> TestServer {
     let users = Arc::new(users::Service::new(users::Store::new(db.db().clone())));
     let access_service = Arc::new(access::Service::new(
@@ -686,10 +745,13 @@ pub(super) async fn test_server_on(
         search: None,
         admin_search: None,
         reindex: None,
+        strm: None,
         playback: None,
         progress: None,
         activity: None,
         video: None,
+        downloads: None,
+        exports: None,
         access: Some(Arc::clone(&access_service)),
         data_dir: String::new(),
         web_dir: String::new(),
@@ -713,6 +775,7 @@ pub(super) async fn test_server_on(
         diagnostics: None,
         segments: None,
         attributions: Vec::new(),
+        download_clients_changed: None,
         requests: None,
         issues: None,
         version: "test".to_string(),
@@ -720,7 +783,7 @@ pub(super) async fn test_server_on(
     };
     let _ = access_service;
     TestServer {
-        router: Server::new(deps).into_router(),
+        router: Server::new(deps).into_router_with(log),
         users,
         _db: db,
     }
@@ -1586,50 +1649,59 @@ async fn create_and_read_libraries() {
     }
 }
 
-/// Captures what a scoped tracing subscriber writes.
-#[derive(Clone, Default)]
-struct LogBuffer(Arc<std::sync::Mutex<Vec<u8>>>);
+/// Records the internal errors the server reports through its request log.
+#[derive(Default)]
+struct InternalErrors(std::sync::Mutex<Vec<(String, String, String)>>);
 
-impl std::io::Write for LogBuffer {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("log lock").extend_from_slice(buf);
-        Ok(buf.len())
+impl RequestLog for InternalErrors {
+    fn api_request(
+        &self,
+        _ids: &RequestId,
+        _method: &str,
+        _path: &str,
+        _status: u16,
+        _code: Option<&str>,
+        _duration_ms: i64,
+    ) {
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
+    fn handler_panic(&self, _ids: &RequestId, _method: &str, _path: &str, _panic: &str) {}
+
+    fn internal_error(&self, _ids: &RequestId, method: &str, path: &str, cause: &str) {
+        self.0.lock().expect("internal errors").push((
+            method.to_string(),
+            path.to_string(),
+            cause.to_string(),
+        ));
     }
 }
 
-impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
-    type Writer = LogBuffer;
-
-    fn make_writer(&'a self) -> LogBuffer {
-        self.clone()
-    }
-}
-
+/// The client gets a bare "internal error"; the cause goes to the request
+/// log. The request log is given to the server, not read back from a
+/// `tracing` subscriber: a scoped subscriber shares the process-wide
+/// callsite cache with every other test thread, so it can miss events.
 #[tokio::test]
 async fn internal_errors_do_not_leak() {
-    let server = test_server(false).await;
+    let log = Arc::new(InternalErrors::default());
+    let db = dbtest::open_test_db().await;
+    let server = test_server_logging_to(db, false, None, None, Arc::clone(&log) as _);
     let token = server.admin().await;
-    let logs = LogBuffer::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(logs.clone())
-        .with_ansi(false)
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
 
     server._db.db().close().await; // every store call now fails with a driver error
     let response = server.get("/api/v1/libraries", Some(&token)).await;
     assert_eq!(response.status, 500);
     assert_eq!(response.error_code(), "internal");
     assert_eq!(response.json()["error"]["message"], "internal error");
-    let written = String::from_utf8_lossy(&logs.0.lock().expect("log lock")).to_string();
-    assert!(
-        written.contains("internal error"),
-        "the cause was not logged:\n{written}"
+    let logged = log.0.lock().expect("internal errors").clone();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    let (method, path, cause) = &logged[0];
+    assert_eq!(
+        (method.as_str(), path.as_str()),
+        ("GET", "/api/v1/libraries")
     );
+    assert!(!cause.is_empty() && cause != "internal error", "{cause}");
+    let body = String::from_utf8_lossy(&response.body);
+    assert!(!body.contains(cause.as_str()), "the cause leaked: {body}");
 }
 
 #[tokio::test]
@@ -1681,6 +1753,8 @@ async fn routes_stay_inside_reserved_prefixes() {
         assert!(
             path.starts_with("/api/")
                 || path.starts_with("/video/")
+                || path.starts_with("/x/")
+                || path.starts_with("/dav/")
                 || path.starts_with("/images/")
                 || path == "/healthz"
                 || path == "/metrics"
@@ -1688,7 +1762,7 @@ async fn routes_stay_inside_reserved_prefixes() {
                 || path == "/openapi.json"
                 || path.starts_with("/.well-known/")
                 || path.starts_with("/oidc/"),
-            "route {route:?} is outside /api/, /video/, /images/, /.well-known/, /oidc/, \
+            "route {route:?} is outside /api/, /video/, /x/, /dav/, /images/, /.well-known/, /oidc/, \
              /healthz, /metrics and the spec documents"
         );
     }

@@ -473,7 +473,9 @@ pub fn clean_path(path: &str) -> String {
     cleaned
 }
 
-fn not_found() -> Response {
+/// The router's own 404 page, for a path no route serves. A route that is
+/// switched off answers with it, as if it were not there.
+pub fn not_found() -> Response {
     plain(StatusCode::NOT_FOUND, "404 page not found\n")
 }
 

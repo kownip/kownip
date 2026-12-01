@@ -320,6 +320,8 @@ async fn routes() {
     let mut want: Vec<String> = [
         "/api/",
         "/video/",
+        "/x/",
+        "/dav/",
         "GET /healthz",
         "GET /metrics",
         "GET /api/v1/server",
@@ -354,6 +356,7 @@ async fn routes() {
         "GET /api/v1/admin/search",
         "GET /api/v1/me/settings",
         "POST /api/v1/items/{id}/playback",
+        "POST /api/v1/files/{id}/download",
         "PUT /api/v1/items/{id}/progress",
         "GET /api/v1/items/{id}/progress",
         "DELETE /api/v1/items/{id}/progress",
@@ -457,6 +460,7 @@ async fn routes() {
         "GET /api/v1/admin/queue",
         "GET /api/v1/admin/queue/logs/stream",
         "POST /api/v1/admin/search/reindex",
+        "POST /api/v1/admin/exports/strm/rebuild",
         "POST /api/v1/libraries/{id}/scan",
         "GET /api/v1/libraries/{id}/scan",
         "POST /api/v1/libraries/{id}/metadata/refresh",
@@ -489,6 +493,7 @@ async fn routes() {
         "GET /api/v1/admin/download-clients/{id}",
         "PUT /api/v1/admin/download-clients/{id}",
         "DELETE /api/v1/admin/download-clients/{id}",
+        "GET /api/v1/admin/download-clients/{id}/dependents",
         "GET /api/v1/admin/download-clients/{id}/items",
         "POST /api/v1/admin/download-client-tests",
         "GET /api/v1/admin/remote-path-mappings",
@@ -498,7 +503,11 @@ async fn routes() {
         "POST /api/v1/admin/release-searches",
         "GET /api/v1/admin/grabs",
         "POST /api/v1/admin/grabs",
+        "GET /api/v1/admin/grabs/{id}",
         "DELETE /api/v1/admin/grabs/{id}",
+        "POST /api/v1/admin/grabs/{id}/import",
+        "POST /api/v1/admin/grabs/{id}/pause",
+        "POST /api/v1/admin/grabs/{id}/resume",
         "GET /api/v1/admin/download-queue",
         "GET /api/v1/admin/library-profiles",
         "GET /api/v1/admin/libraries/{id}/quality-profile",
@@ -507,9 +516,11 @@ async fn routes() {
         "GET /api/v1/admin/blocklist",
         "DELETE /api/v1/admin/blocklist/{id}",
         "POST /api/v1/requests",
+        "GET /api/v1/requests/options",
         "GET /api/v1/requests",
         "GET /api/v1/requests/{id}",
         "DELETE /api/v1/requests/{id}",
+        "GET /api/v1/titles/{id}/acquisition",
         "POST /api/v1/admin/requests/{id}/approve",
         "POST /api/v1/admin/requests/{id}/decline",
         "POST /api/v1/admin/requests/{id}/search",
@@ -536,8 +547,34 @@ async fn routes() {
         "PUT /api/v1/admin/segments/scope/libraries/{id}",
         "PUT /api/v1/admin/segments/scope/series/{id}",
         "POST /api/v1/admin/segments/detect",
+        "GET /api/v1/admin/access-keys",
+        "POST /api/v1/admin/access-keys",
+        "DELETE /api/v1/admin/access-keys/{id}",
         "DELETE /api/v1/admin/series/{id}",
         "DELETE /api/v1/admin/movies/{id}",
+        "GET /api/v1/admin/series/{id}/settings",
+        "PATCH /api/v1/admin/series/{id}/settings",
+        "GET /api/v1/admin/movies/{id}/settings",
+        "PATCH /api/v1/admin/movies/{id}/settings",
+        "GET /api/v1/admin/series/{id}/monitoring",
+        "POST /api/v1/admin/series/{id}/monitoring",
+        "PATCH /api/v1/admin/seasons/{id}",
+        "PATCH /api/v1/admin/episodes/{id}",
+        "PUT /api/v1/admin/episodes/monitored",
+        "GET /api/v1/admin/tags",
+        "GET /api/v1/admin/series/{id}/files",
+        "GET /api/v1/admin/movies/{id}/files",
+        "PATCH /api/v1/admin/files/{id}",
+        "POST /api/v1/admin/files/delete",
+        "POST /api/v1/admin/files/{id}/health-check",
+        "GET /api/v1/admin/series/{id}/history",
+        "GET /api/v1/admin/movies/{id}/history",
+        "POST /api/v1/admin/history/{id}/failed",
+        "POST /api/v1/admin/series/{id}/search",
+        "POST /api/v1/admin/movies/{id}/search",
+        "POST /api/v1/admin/episodes/{id}/search",
+        "POST /api/v1/admin/episodes/{id}/release-search",
+        "POST /api/v1/admin/movies/{id}/release-search",
         "GET /api/v1/admin/naming",
         "PUT /api/v1/admin/naming",
         "POST /api/v1/admin/naming/test",
@@ -577,6 +614,8 @@ async fn routes_stay_inside_reserved_prefixes() {
         assert!(
             path.starts_with("/api/")
                 || path.starts_with("/video/")
+                || path.starts_with("/x/")
+                || path.starts_with("/dav/")
                 || path.starts_with("/images/")
                 || path.starts_with("/.well-known/")
                 || path.starts_with("/oidc/")
@@ -1661,4 +1700,343 @@ async fn contract_job_routes_match_the_spec() {
         env.contract_call(&spec, operation, &format!("{job_path}/{action}"), None, 409)
             .await;
     }
+}
+
+// --- request options (T8) ---------------------------------------------------
+
+/// A film guide row for requests.
+async fn film_title(env: &Env, provider_id: &str) -> String {
+    let mut title = crate::catalog::TitleMetadata {
+        kind: "movie".into(),
+        provider: "tmdb".into(),
+        provider_id: provider_id.into(),
+        title: "Asked Film".into(),
+        ..crate::catalog::TitleMetadata::default()
+    };
+    env.app
+        .store
+        .upsert_title_metadata(&mut title)
+        .await
+        .expect("title");
+    let profile: crate::release::Profile = serde_json::from_value(json!({
+        "name": "HD",
+        "items": [{"qualities": ["webdl-1080p"], "allowed": true}],
+        "cutoff": 0,
+        "upgrade_allowed": false,
+        "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
+    }))
+    .expect("profile");
+    // One profile, for requests to take by default.
+    let _ = crate::admin::quality::store::Store::new(env.app.db.clone())
+        .create_profile("p1", &profile, crate::timestamp::Timestamp::now())
+        .await;
+    title.id
+}
+
+#[tokio::test]
+async fn request_options_and_advanced_fields_follow_the_role() {
+    let mut env = new_env().await;
+    let films = env.create_library("Films", "movies").await;
+    let kids = env.create_library("Kids", "movies").await;
+    let meta = film_title(&env, "77").await;
+    let bob = env.sign_in("bob", false).await;
+    let bob_id = env.user_id("bob").await;
+    env.app
+        .access
+        .set_library_access(&kids, &[], std::slice::from_ref(&bob_id))
+        .await
+        .expect("grant");
+    let options_path = format!("/api/v1/requests/options?metadata_id={meta}");
+
+    // An administrator sees every library and the advanced choices.
+    let (status, body, _) = env.call(Method::GET, &options_path, None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["advanced"], json!(true));
+    let ids: Vec<&str> = body["libraries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [films.as_str(), kids.as_str()]);
+    assert_eq!(body["libraries"][0]["default"], json!(true));
+    assert_eq!(str_at(&body, &["defaults", "library_id"]), films);
+    assert_eq!(body["defaults"]["search"], json!(true));
+    assert_eq!(
+        str_at(&body, &["defaults", "minimum_availability"]),
+        "released"
+    );
+    assert!(body["profiles"].is_array() && body["clients"].is_array());
+
+    // A basic user sees only the libraries they may see, no advanced lists.
+    let (status, body, _) = env
+        .call_with(Some(&bob), Method::GET, &options_path, None)
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["advanced"], json!(false));
+    let ids: Vec<&str> = body["libraries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [kids.as_str()]);
+    for list in ["profiles", "clients", "tags"] {
+        assert_eq!(body[list], json!([]), "{list}");
+    }
+    let (status, body, _) = env
+        .call_with(Some(&bob), Method::GET, "/api/v1/requests/options", None)
+        .await;
+    assert_eq!((status, error_code(&body)), (400, "invalid_request"));
+
+    // Only the title: the defaults, into the library the user sees.
+    let (status, body, _) = env
+        .call_with(
+            Some(&bob),
+            Method::POST,
+            "/api/v1/requests",
+            Some(json!({ "metadata_id": meta })),
+        )
+        .await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(str_at(&body, &["library_id"]), kids);
+    assert_eq!(body["options"]["search"], json!(true));
+    let first = str_at(&body, &["id"]).to_string();
+    // Waiting for approval: nothing is added and nothing searched.
+    assert_eq!(body["state"], json!("pending"));
+    assert_eq!(body["title_id"], Value::Null, "{body}");
+    assert_eq!(body["searching"], json!(false));
+
+    // One open request per film and library.
+    let (status, body, _) = env
+        .call_with(
+            Some(&bob),
+            Method::POST,
+            "/api/v1/requests",
+            Some(json!({ "metadata_id": meta })),
+        )
+        .await;
+    assert_eq!(
+        (status, error_code(&body)),
+        (409, "request_exists"),
+        "{body}"
+    );
+    assert_eq!(str_at(&body, &["error", "details", "request_id"]), first);
+
+    // Every advanced field needs the permission.
+    for (field, value) in [
+        ("profile_id", json!("p")),
+        ("client_id", json!("c")),
+        ("tags", json!(["kids"])),
+        ("folder", json!("Mine")),
+        ("search", json!(false)),
+        ("monitor", json!("all")),
+        ("monitor_new_seasons", json!("all")),
+        ("series_type", json!("standard")),
+        ("minimum_availability", json!("released")),
+    ] {
+        let mut request = json!({ "metadata_id": meta });
+        request[field] = value;
+        let (status, body, _) = env
+            .call_with(Some(&bob), Method::POST, "/api/v1/requests", Some(request))
+            .await;
+        assert_eq!(
+            (status, error_code(&body)),
+            (403, "missing_permission"),
+            "{field}: {body}"
+        );
+        assert_eq!(
+            str_at(&body, &["error", "details", "permission"]),
+            "request_advanced"
+        );
+        assert_eq!(str_at(&body, &["error", "details", "field"]), field);
+    }
+
+    // An administrator gives the permission.
+    let (status, body, _) = env
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/admin/users/{bob_id}"),
+            Some(json!({ "permissions": ["nope"] })),
+        )
+        .await;
+    assert_eq!(
+        (status, error_code(&body)),
+        (400, "invalid_request"),
+        "{body}"
+    );
+    let (status, body, _) = env
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/admin/users/{bob_id}"),
+            Some(json!({ "permissions": ["request_advanced"] })),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["permissions"], json!(["request_advanced"]));
+    let (_, list, _) = env.call(Method::GET, "/api/v1/admin/users", None).await;
+    let admin = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["username"] == "admin")
+        .unwrap();
+    assert_eq!(
+        admin["permissions"],
+        json!(["request_advanced"]),
+        "an administrator has it"
+    );
+
+    let (status, body, _) = env
+        .call_with(Some(&bob), Method::GET, &options_path, None)
+        .await;
+    assert_eq!(
+        (status, body["advanced"].clone()),
+        (200, json!(true)),
+        "{body}"
+    );
+    let (status, body, _) = env
+        .call_with(
+            Some(&bob),
+            Method::DELETE,
+            &format!("/api/v1/requests/{first}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body, _) = env
+        .call_with(
+            Some(&bob),
+            Method::POST,
+            "/api/v1/requests",
+            Some(json!({
+                "metadata_id": meta, "tags": ["Kids"], "search": false,
+                "minimum_availability": "announced",
+            })),
+        )
+        .await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(body["options"]["tags"], json!(["kids"]));
+    assert_eq!(body["options"]["minimum_availability"], json!("announced"));
+
+    // A bad value is refused with the allowed list.
+    let (status, body, _) = env
+        .call_with(
+            Some(&bob),
+            Method::POST,
+            "/api/v1/requests",
+            Some(json!({ "metadata_id": meta, "minimum_availability": "soon" })),
+        )
+        .await;
+    assert_eq!(
+        (status, error_code(&body)),
+        (400, "invalid_request"),
+        "{body}"
+    );
+    assert_eq!(
+        str_at(&body, &["error", "details", "field"]),
+        "minimum_availability"
+    );
+
+    // Taking the permission away.
+    let (status, body, _) = env
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/admin/users/{bob_id}"),
+            Some(json!({ "permissions": [] })),
+        )
+        .await;
+    assert_eq!(
+        (status, body["permissions"].clone()),
+        (200, json!([])),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn an_administrators_request_adds_the_film_at_once() {
+    let env = new_env().await;
+    let films = env.create_library("Films", "movies").await;
+    let meta = film_title(&env, "79").await;
+    let (status, body, _) = env
+        .call(
+            Method::POST,
+            "/api/v1/requests",
+            Some(json!({ "metadata_id": meta, "library_id": films, "search": false })),
+        )
+        .await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(body["state"], json!("wanted"));
+    assert_eq!(body["searching"], json!(true));
+    let title_id = str_at(&body, &["title_id"]).to_string();
+    let (status, movie, _) = env
+        .call(Method::GET, &format!("/api/v1/movies/{title_id}"), None)
+        .await;
+    assert_eq!(status, 200, "{movie}");
+    assert_eq!(movie["title"], json!("Asked Film"), "{movie}");
+}
+
+/// One test per refused folder shape, then a taken one.
+#[tokio::test]
+async fn bad_request_folders_are_refused() {
+    let env = new_env().await;
+    let (library, _) = env.new_library(&["Taken/old.mkv"]).await;
+    let meta = film_title(&env, "78").await;
+    let long = "x".repeat(256);
+    for (case, folder) in [
+        ("empty", ""),
+        ("a slash", "/"),
+        ("a slash inside", "a/b"),
+        ("a backslash", "a\\b"),
+        ("dot dot", ".."),
+        ("dot", "."),
+        ("a control character", "a\u{7}b"),
+        ("a newline", "a\nb"),
+        ("too long", long.as_str()),
+    ] {
+        let (status, body, _) = env
+            .call(
+                Method::POST,
+                "/api/v1/requests",
+                Some(json!({
+                    "metadata_id": meta, "library_id": library,
+                    "folder": folder, "search": false,
+                })),
+            )
+            .await;
+        assert_eq!(
+            (status, error_code(&body)),
+            (400, "invalid_request"),
+            "{case}: {body}"
+        );
+        assert_eq!(
+            str_at(&body, &["error", "details", "field"]),
+            "folder",
+            "{case}"
+        );
+    }
+    let (status, body, _) = env
+        .call(
+            Method::POST,
+            "/api/v1/requests",
+            Some(json!({
+                "metadata_id": meta, "library_id": library,
+                "folder": "Taken", "search": false,
+            })),
+        )
+        .await;
+    assert_eq!((status, error_code(&body)), (409, "folder_taken"), "{body}");
+    assert_eq!(str_at(&body, &["error", "details", "path"]), "Taken");
+    let (status, body, _) = env
+        .call(
+            Method::POST,
+            "/api/v1/requests",
+            Some(json!({
+                "metadata_id": meta, "library_id": library,
+                "folder": "Asked Film (2020)", "search": false,
+            })),
+        )
+        .await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(body["options"]["folder"], json!("Asked Film (2020)"));
 }

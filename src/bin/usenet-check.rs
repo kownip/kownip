@@ -1,0 +1,48 @@
+//! Command usenet-check STATs every segment of a release on the Usenet
+//! provider of the moss database, and prints a JSON report. It never prints
+//! the provider's host, user name or password.
+//!
+//! usenet-check (<nzb path> | --file <catalog file id>) --db <moss.db>
+//!     [--connections N] [--all]
+//!
+//! It runs no migration and writes no rows. Use a copy of a live database. `--all` counts every missing segment; without it the
+//! check stops at the first.
+
+use std::process::ExitCode;
+
+use moss::download::usenet_check::{run, Command};
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let cmd = match Command::parse(std::env::args().skip(1)) {
+        Ok(cmd) => cmd,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    if !std::path::Path::new(&cmd.db).is_file() {
+        eprintln!("no database at {}", cmd.db);
+        return ExitCode::FAILURE;
+    }
+    let db = match moss::platform::db::open_sqlite(&cmd.db).await {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("cannot open the database: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match run(&cmd, &db).await {
+        Ok(report) => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).expect("a report is JSON")
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}

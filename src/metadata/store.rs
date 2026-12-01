@@ -117,6 +117,17 @@ pub trait Store: Send + Sync {
         series_id: &str,
         seasons: &[catalog::GuideSeason],
     ) -> catalog::Result<Vec<String>>;
+    /// Moves a series' numbered episode rows to their place in a new guide
+    /// (see [`catalog::Store::regroup_episodes`]); `hook` follows the moves
+    /// in the same transaction.
+    async fn regroup_episodes(
+        &self,
+        series_id: &str,
+        plan: &catalog::Regroup,
+        hook: Option<&dyn catalog::RegroupHook>,
+    ) -> catalog::Result<catalog::Regrouped>;
+    /// The series' episode order (`seasons` or `absolute`).
+    async fn episode_order(&self, series_id: &str) -> catalog::Result<String>;
     /// Deletes the `metadata` images of a library series' guide rows; returns
     /// their files.
     async fn delete_guide_images(&self, series_id: &str) -> catalog::Result<Vec<String>>;
@@ -356,6 +367,19 @@ impl Store for catalog::Store {
         seasons: &[catalog::GuideSeason],
     ) -> catalog::Result<Vec<String>> {
         catalog::Store::drop_unlisted_episodes(self, series_id, seasons).await
+    }
+
+    async fn regroup_episodes(
+        &self,
+        series_id: &str,
+        plan: &catalog::Regroup,
+        hook: Option<&dyn catalog::RegroupHook>,
+    ) -> catalog::Result<catalog::Regrouped> {
+        catalog::Store::regroup_episodes(self, series_id, plan, hook).await
+    }
+
+    async fn episode_order(&self, series_id: &str) -> catalog::Result<String> {
+        catalog::Store::episode_order(self, series_id).await
     }
 
     async fn delete_guide_images(&self, series_id: &str) -> catalog::Result<Vec<String>> {

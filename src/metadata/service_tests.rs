@@ -2047,47 +2047,67 @@ fn episodes_of(rows: &[(String, i64, i64, String)]) -> Vec<(i64, i64, &str)> {
 }
 
 #[tokio::test]
-async fn guide_from_the_provider_when_it_covers_the_library() {
+async fn guide_from_the_provider_when_no_source_splits_its_seasons() {
+    // The guide provider numbers as many seasons as TMDB lists, and no
+    // group splits them: the guide is TMDB's own list.
     let guide = Arc::new(super::fake::ScriptedGuide::new(
         "tvdb",
-        vec![guide_season(1, "tvdb", 2)],
+        vec![guide_season(1, "tvdb", 2), guide_season(2, "tvdb", 1)],
     ));
     let mut p = None;
-    let rows = stored_guide(
-        &[1],
-        &[1, 2],
-        Some(vec![guide_season(1, "group", 2)]),
-        Some(&guide),
-        true,
-        &mut p,
-    )
-    .await;
+    let rows = stored_guide(&[1], &[1, 2], None, Some(&guide), true, &mut p).await;
     assert!(rows.iter().all(|r| r.0 == "tmdb:guide"));
     assert_eq!(
         episodes_of(&rows),
         vec![(1, 1, "tmdb S1E1"), (2, 1, "tmdb S2E1")]
     );
-    assert!(guide.asked().is_empty(), "the guide provider is not asked");
-    assert!(
-        p.expect("provider")
-            .group_requests
-            .lock()
-            .unwrap()
-            .is_empty(),
-        "no groups are asked for"
+    assert_eq!(guide.asked(), vec!["99"]);
+    assert_eq!(
+        *p.expect("provider").group_requests.lock().unwrap(),
+        vec![2],
+        "groups are asked to split TMDB's two seasons"
     );
 }
 
 #[tokio::test]
 async fn guide_from_a_tmdb_group_when_the_season_list_is_folded() {
+    let mut p = None;
+    // TMDB folds two aired seasons into season 1; the library holds season
+    // 1 only and the series has no guide provider id.
+    let rows = stored_guide(
+        &[1],
+        &[1],
+        Some(vec![
+            guide_season(1, "group", 1),
+            guide_season(2, "group", 1),
+        ]),
+        None,
+        false,
+        &mut p,
+    )
+    .await;
+    assert!(rows.iter().all(|r| r.0 == "tmdb:guide"));
+    // An episode TMDB lists keeps TMDB's details; one only the group lists
+    // takes the group's.
+    assert_eq!(
+        episodes_of(&rows),
+        vec![(1, 1, "tmdb S1E1"), (2, 1, "group S2E1")]
+    );
+    assert_eq!(
+        *p.expect("provider").group_requests.lock().unwrap(),
+        vec![1]
+    );
+}
+
+#[tokio::test]
+async fn guide_from_the_guide_provider_when_it_splits_the_list() {
     let guide = Arc::new(super::fake::ScriptedGuide::new(
         "tvdb",
-        vec![guide_season(1, "tvdb", 2)],
+        vec![guide_season(1, "tvdb", 2), guide_season(2, "tvdb", 1)],
     ));
     let mut p = None;
-    // The library has seasons 1 and 2; TMDB lists season 1 only.
     let rows = stored_guide(
-        &[1, 2],
+        &[1],
         &[1],
         Some(vec![
             guide_season(1, "group", 1),
@@ -2098,38 +2118,24 @@ async fn guide_from_a_tmdb_group_when_the_season_list_is_folded() {
         &mut p,
     )
     .await;
-    assert_eq!(
-        episodes_of(&rows),
-        vec![(1, 1, "group S1E1"), (2, 1, "group S2E1")]
-    );
-    assert_eq!(
-        *p.expect("provider").group_requests.lock().unwrap(),
-        vec![2]
-    );
-    assert!(
-        guide.asked().is_empty(),
-        "a group wins over the guide provider"
-    );
-}
-
-#[tokio::test]
-async fn guide_from_the_guide_provider_when_no_group_fits() {
-    let guide = Arc::new(super::fake::ScriptedGuide::new(
-        "tvdb",
-        vec![guide_season(1, "tvdb", 2), guide_season(2, "tvdb", 1)],
-    ));
-    let mut p = None;
-    let rows = stored_guide(&[1, 2], &[1], None, Some(&guide), true, &mut p).await;
     assert!(rows.iter().all(|r| r.0 == "tvdb:guide"));
     assert_eq!(
         episodes_of(&rows),
         vec![
-            (1, 1, "tvdb S1E1"),
+            (1, 1, "tmdb S1E1"),
             (1, 2, "tvdb S1E2"),
             (2, 1, "tvdb S2E1")
         ]
     );
     assert_eq!(guide.asked(), vec!["99"]);
+    assert!(
+        p.expect("provider")
+            .group_requests
+            .lock()
+            .unwrap()
+            .is_empty(),
+        "the guide provider wins over a group"
+    );
 }
 
 #[tokio::test]
@@ -3074,4 +3080,185 @@ async fn cache_size_cap_deletes_the_least_recently_used_titles() {
     assert_eq!(service.sweep_cache_size(1).await.expect("sweep"), 2);
     cat.get_title_metadata(&held.id).await.expect("held");
     assert!(data_dir.join("images/held.jpg").exists());
+}
+
+/// Records the moves a refresh reports.
+#[derive(Default)]
+struct MoveSpy(std::sync::Mutex<Vec<Vec<catalog::EpisodeMove>>>);
+
+#[async_trait::async_trait]
+impl catalog::RegroupHook for MoveSpy {
+    async fn regrouped(
+        &self,
+        _tx: &mut crate::platform::db::Tx,
+        _series_id: &str,
+        moves: &[catalog::EpisodeMove],
+    ) -> std::result::Result<(), crate::platform::db::Error> {
+        self.0.lock().unwrap().push(moves.to_vec());
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn switching_the_episode_order_moves_the_rows_and_keeps_them() {
+    use crate::platform::db::dbtest;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let library = catalog::tests::show_library(&cat).await;
+    let series = catalog::tests::series(&cat, &library, "Folded", 2023).await;
+    // TMDB folds six episodes into season 1; TVDB airs them as 3 + 3. The
+    // library holds season 1 only, E4 with a file.
+    let s1 = catalog::tests::season(&cat, &series, 1).await;
+    let mut ids = Vec::new();
+    for n in 1..=6 {
+        ids.push(catalog::tests::episode(&cat, &s1, n, "").await.id);
+    }
+    let e4 = catalog::tests::episode_file(
+        &cat,
+        &library,
+        &catalog::Episode {
+            id: ids[3].clone(),
+            ..catalog::Episode::default()
+        },
+        "Folded/Season 01/Folded - S01E04.mkv",
+    )
+    .await;
+    let info = SeriesInfo {
+        provider: "tmdb".into(),
+        external_id: "5".into(),
+        title: "Folded".into(),
+        year: 2023,
+        other_ids: [("tvdb".to_string(), "99".to_string())].into(),
+        seasons: vec![SeasonInfo {
+            number: 1,
+            ..SeasonInfo::default()
+        }],
+        ..SeriesInfo::default()
+    };
+    let listing = SeasonInfo {
+        number: 1,
+        episodes: (1..=6)
+            .map(|n| EpisodeInfo {
+                season_number: 1,
+                number: n,
+                title: format!("tmdb S1E{n}"),
+                ..EpisodeInfo::default()
+            })
+            .collect(),
+        ..SeasonInfo::default()
+    };
+    let p = Arc::new(tmdb_series_provider(info, vec![(1, listing)]));
+    let guide = Arc::new(super::fake::ScriptedGuide::new(
+        "tvdb",
+        vec![guide_season(1, "tvdb", 3), guide_season(2, "tvdb", 3)],
+    ));
+    let spy = Arc::new(MoveSpy::default());
+    let data_dir = tempfile::tempdir().expect("data dir").keep();
+    let service = Service::new(
+        Arc::clone(&cat) as Arc<dyn MetadataStore>,
+        vec![p as Arc<dyn Provider>],
+        super::ServiceConfig {
+            data_dir: data_dir.to_string_lossy().into_owned(),
+            now: Some(Arc::new(fixed_now)),
+            ..super::ServiceConfig::default()
+        },
+    )
+    .expect("service")
+    .with_guide_provider(Arc::clone(&guide) as Arc<dyn super::GuideProvider>)
+    .with_regroup_hook(Arc::clone(&spy) as Arc<dyn catalog::RegroupHook>);
+
+    // (season, number, title) of each row, by id.
+    let rows = || {
+        let db = db.db().clone();
+        let ids = ids.clone();
+        async move {
+            let mut out = Vec::new();
+            for id in &ids {
+                let r = db
+                    .query(
+                        "SELECT se.number AS season, e.number, e.title FROM episodes e \
+                         JOIN seasons se ON se.id = e.season_id WHERE e.id = ?",
+                    )
+                    .bind(id.as_str())
+                    .fetch_one(&db)
+                    .await
+                    .expect("row kept");
+                out.push((
+                    r.get::<i64>("season").unwrap(),
+                    r.get::<i64>("number").unwrap(),
+                    r.get::<String>("title").unwrap(),
+                ));
+            }
+            out
+        }
+    };
+    let set_order = |order: &'static str| {
+        let db = db.db().clone();
+        let id = series.id.clone();
+        async move {
+            db.query("UPDATE series SET episode_order = ? WHERE id = ?")
+                .bind(order)
+                .bind(id.as_str())
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+    };
+    let owner = || {
+        let db = db.db().clone();
+        let id = e4.id.clone();
+        async move {
+            db.query("SELECT owner_id FROM video_files WHERE id = ?")
+                .bind(id.as_str())
+                .fetch_one(&db)
+                .await
+                .unwrap()
+                .get::<String>("owner_id")
+                .unwrap()
+        }
+    };
+
+    // Seasons order: the aired seasons, with TMDB's episode details.
+    refresh_series(&service, &series.id).await.expect("refresh");
+    let got = rows().await;
+    assert_eq!((got[3].0, got[3].1), (2, 1), "{got:?}");
+    assert_eq!(got[3].2, "tmdb S1E4");
+    assert_eq!((got[2].0, got[2].1), (1, 3));
+    assert_eq!(owner().await, ids[3]);
+    assert!(spy
+        .0
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .iter()
+        .any(|m| m.id == ids[3] && m.from == (1, 4) && m.to == (2, 1)));
+
+    // Absolute order: every episode in season 1 again.
+    set_order("absolute").await;
+    refresh_series(&service, &series.id).await.expect("refresh");
+    let got = rows().await;
+    for (i, r) in got.iter().enumerate() {
+        assert_eq!((r.0, r.1), (1, i as i64 + 1), "{got:?}");
+    }
+    assert_eq!(got[3].2, "tmdb S1E4");
+    assert_eq!(owner().await, ids[3]);
+    let seasons = cat.list_seasons(&series.id).await.unwrap();
+    assert_eq!(
+        seasons.iter().map(|s| s.number).collect::<Vec<_>>(),
+        vec![1],
+        "season 2 goes"
+    );
+
+    // And back.
+    set_order("seasons").await;
+    refresh_series(&service, &series.id).await.expect("refresh");
+    let got = rows().await;
+    assert_eq!((got[3].0, got[3].1), (2, 1), "{got:?}");
+    assert_eq!(owner().await, ids[3]);
+    assert_eq!(
+        spy.0.lock().unwrap().len(),
+        3,
+        "each switch reports its moves"
+    );
 }

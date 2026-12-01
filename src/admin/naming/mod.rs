@@ -12,7 +12,7 @@
 //! - `POST /api/v1/admin/libraries/{id}/rename`: does a plan.
 
 mod facts;
-mod plan;
+pub(crate) mod plan;
 mod samples;
 pub mod store;
 
@@ -650,12 +650,20 @@ impl Handler {
             Ok(file) if file.rel_path == item.from && file.removed_at.0 == 0 => {
                 // A file whose size is not the scanned size changed on disk
                 // after the preview: the next scan decides, not a rename.
+                // A marker is compared by its stream size, as the scan recorded it.
                 let on_disk = root.join(&item.from);
-                match tokio::fs::metadata(&on_disk).await {
-                    Ok(meta) if file.size >= 0 && meta.len() as i64 != file.size => {
-                        return outcome("changed", None)
+                let size = tokio::task::spawn_blocking(move || {
+                    std::fs::metadata(&on_disk)
+                        .ok()
+                        .map(|meta| crate::storage::stream::recorded_size(&on_disk, &meta))
+                })
+                .await
+                .ok()
+                .flatten();
+                if let Some(size) = size {
+                    if file.size >= 0 && size as i64 != file.size {
+                        return outcome("changed", None);
                     }
-                    _ => {}
                 }
             }
             Ok(_) | Err(crate::catalog::Error::NotFound) => return outcome("changed", None),
@@ -684,6 +692,13 @@ impl Handler {
             };
             return outcome("failed", Some(why));
         }
+        crate::catalog::history::file_renamed_by_id(
+            self.catalog.db(),
+            &item.file_id,
+            &item.from,
+            &item.to,
+        )
+        .await;
         if let Some(invalidator) = &self.invalidator {
             invalidator.invalidate(&item.file_id).await;
         }

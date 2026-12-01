@@ -56,6 +56,7 @@ pub use size::{
 };
 pub use terms::{CompiledProfile, ReleaseProfile, TermError, TermSet, TermVerdict, MAX_TERMS};
 pub use upgrade::{is_upgrade, Held, Propers};
+pub use words::LANGUAGES;
 
 use episode::SeasonEpisodes;
 use quality::Evidence;

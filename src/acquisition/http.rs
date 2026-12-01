@@ -1,10 +1,15 @@
 //! The request routes.
 //!
 //! Signed-in users:
-//! - `POST /api/v1/requests`: ask for a film or for episodes of a season.
+//! - `POST /api/v1/requests`: ask for a film or for seasons or episodes of
+//!   a show.
+//! - `GET /api/v1/requests/options?metadata_id=`: what the caller may pick
+//!   when requesting a title, with the defaults.
 //! - `GET /api/v1/requests`: my requests (`?all=true`: everyone's, for an
 //!   administrator).
 //! - `GET /api/v1/requests/{id}`, `DELETE /api/v1/requests/{id}` (cancel).
+//! - `GET /api/v1/titles/{id}/acquisition`: the open requests and downloads
+//!   of a title (see [`Handler::title_acquisition`]).
 //!
 //! Administrators:
 //! - `POST /api/v1/admin/requests/{id}/approve`, `.../decline`,
@@ -18,7 +23,15 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::requests::{Actor, NewRequest, RequestError, RequestRecord, Requests};
+use super::activity::{Activity, Live, Look};
+use super::grab::{protocol_key, state as grab_state, GrabRecord};
+use super::import::Target;
+use super::requests::{
+    is_searching, state as req_state, Actor, Coverage, NewRequest, RequestError, RequestRecord,
+    Requests, TitleOptions, MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, MONITOR_VALUES,
+    RESEARCH_AFTER, SERIES_TYPES,
+};
+use crate::accounts::permissions::{self, REQUEST_ADVANCED};
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
 use crate::platform::identity::user_from;
 use crate::server::{add, Level};
@@ -38,6 +51,64 @@ struct NewBody {
     season: Option<u32>,
     #[serde(default)]
     episodes: Vec<u32>,
+    #[serde(default)]
+    seasons: Vec<u32>,
+    // The advanced fields: they need the `request_advanced` permission.
+    #[serde(default)]
+    client_id: Option<String>,
+    #[serde(default)]
+    tags: Option<Vec<String>>,
+    #[serde(default)]
+    folder: Option<String>,
+    #[serde(default)]
+    search: Option<bool>,
+    #[serde(default)]
+    monitor: Option<String>,
+    #[serde(default)]
+    monitor_new_seasons: Option<String>,
+    #[serde(default)]
+    series_type: Option<String>,
+    #[serde(default)]
+    minimum_availability: Option<String>,
+}
+
+impl NewBody {
+    /// The first advanced field the body sets, if any.
+    fn advanced_field(&self) -> Option<&'static str> {
+        [
+            ("profile_id", self.profile_id.is_some()),
+            ("client_id", self.client_id.is_some()),
+            ("tags", self.tags.is_some()),
+            ("folder", self.folder.is_some()),
+            ("search", self.search.is_some()),
+            ("monitor", self.monitor.is_some()),
+            ("monitor_new_seasons", self.monitor_new_seasons.is_some()),
+            ("series_type", self.series_type.is_some()),
+            ("minimum_availability", self.minimum_availability.is_some()),
+        ]
+        .into_iter()
+        .find(|(_, set)| *set)
+        .map(|(field, _)| field)
+    }
+}
+
+/// `value` when it is one of `allowed`, else a 400 on `field`.
+fn one_of(
+    field: &'static str,
+    value: Option<String>,
+    allowed: &'static [&'static str],
+) -> Result<Option<String>, Failure> {
+    match value {
+        None => Ok(None),
+        Some(v) if allowed.contains(&v.as_str()) => Ok(Some(v)),
+        Some(v) => Err(Invalid::new(field, Expected::OneOf, Got::Unknown)
+            .allowed(allowed.iter().copied())
+            .error(
+                ErrorCode::InvalidRequest,
+                format!("{field} {v:?} is not one of {}", allowed.join(", ")),
+            )
+            .into()),
+    }
 }
 
 /// The body of a decline.
@@ -71,13 +142,28 @@ struct RequestView<'a> {
     searched_at: Option<Timestamp>,
     created_at: Timestamp,
     updated_at: Timestamp,
+    /// The options the request was made with.
+    options: &'a TitleOptions,
+    /// Whether the request is being searched now.
+    searching: bool,
+    /// The `request-search` job that searched it last (or searches it now).
+    job_id: Option<&'a str>,
+    /// Aired episodes asked for; `None` for a film or a title not in its
+    /// library.
+    episodes_total: Option<u32>,
+    /// Those with a live file or an imported grab of the request.
+    episodes_covered: Option<u32>,
+    /// When the sweep searches a `wanted` request again; `None` otherwise.
+    next_search_at: Option<Timestamp>,
 }
 
-/// Names to show with requests: titles by metadata id, users by id.
+/// Names to show with requests: titles by metadata id, users by id, and
+/// what each request has by request id.
 #[derive(Default)]
 struct Names {
     titles: std::collections::HashMap<String, (String, Option<u16>)>,
     users: std::collections::HashMap<String, String>,
+    coverage: std::collections::HashMap<String, Coverage>,
 }
 
 fn view<'a>(r: &'a RequestRecord, names: &Names) -> RequestView<'a> {
@@ -101,6 +187,12 @@ fn view<'a>(r: &'a RequestRecord, names: &Names) -> RequestView<'a> {
         searched_at: r.searched_at,
         created_at: r.created_at,
         updated_at: r.updated_at,
+        options: &r.options,
+        searching: is_searching(&r.id),
+        job_id: r.job_id.as_deref(),
+        episodes_total: names.coverage.get(&r.id).map(|c| c.total),
+        episodes_covered: names.coverage.get(&r.id).map(|c| c.covered),
+        next_search_at: next_search_at(r),
     }
 }
 
@@ -122,6 +214,19 @@ fn map_error(id: &str) -> impl Fn(RequestError) -> Failure + '_ {
                 .with_details(json!({ "state": s }))
                 .into()
         }
+        RequestError::Invalid(field, m) => invalid(field, Got::Invalid, m),
+        RequestError::FolderTaken(folder) => api::conflict(
+            ErrorCode::FolderTaken,
+            format!("the library already holds a folder {folder:?} with other files"),
+        )
+        .with_details(json!({ "path": folder }))
+        .into(),
+        RequestError::Exists(request_id) => api::conflict(
+            ErrorCode::RequestExists,
+            "the film already has an open request in that library",
+        )
+        .with_details(json!({ "request_id": request_id }))
+        .into(),
         RequestError::Store(_) => Failure::internal(e),
     }
 }
@@ -145,15 +250,226 @@ fn id_param(request: &Request) -> String {
         .to_string()
 }
 
+/// The provider ids of a title, to find the downloads for it.
+#[derive(Debug, Default)]
+struct TitleIds {
+    /// True for a film, false for a show.
+    movie: bool,
+    tmdb_id: Option<u32>,
+    tvdb_id: Option<u32>,
+    imdb_id: Option<String>,
+}
+
+impl TitleIds {
+    /// Whether the grab `target` is for this title: the same kind and at
+    /// least one equal provider id.
+    fn matches(&self, target: &Target) -> bool {
+        let (movie, tmdb, tvdb, imdb) = match target {
+            Target::Movie {
+                tmdb_id, imdb_id, ..
+            } => (true, tmdb_id, &None, imdb_id),
+            Target::Episode {
+                tmdb_id,
+                tvdb_id,
+                imdb_id,
+                ..
+            } => (false, tmdb_id, tvdb_id, imdb_id),
+        };
+        if movie != self.movie {
+            return false;
+        }
+        let same = |a: &Option<u32>, b: &Option<u32>| a.is_some() && a == b;
+        same(&self.tmdb_id, tmdb)
+            || same(&self.tvdb_id, tvdb)
+            || matches!((&self.imdb_id, imdb), (Some(a), Some(b)) if a.eq_ignore_ascii_case(b))
+    }
+
+    /// Fills the ids that are not set from the catalog's `external_ids`.
+    fn fill(&mut self, ids: &std::collections::HashMap<String, String>) {
+        if self.tmdb_id.is_none() {
+            self.tmdb_id = ids.get("tmdb").and_then(|v| v.parse().ok());
+        }
+        if self.tvdb_id.is_none() {
+            self.tvdb_id = ids.get("tvdb").and_then(|v| v.parse().ok());
+        }
+        if self.imdb_id.is_none() {
+            self.imdb_id = ids.get("imdb").filter(|v| v.starts_with("tt")).cloned();
+        }
+    }
+}
+
+/// An open request for a title, as the acquisition route shows it.
+#[derive(Serialize)]
+struct AcquisitionRequest<'a> {
+    id: &'a str,
+    state: &'a str,
+    user_id: &'a str,
+    requested_by: Option<String>,
+    mine: bool,
+    created_at: Timestamp,
+    searched_at: Option<Timestamp>,
+    /// Whether the request is being searched now.
+    searching: bool,
+    /// The last search's outcome while `wanted` (why nothing was grabbed).
+    reason: Option<&'a str>,
+    /// When the sweep searches a `wanted` request again; `None` otherwise.
+    next_search_at: Option<Timestamp>,
+    /// The `request-search` job that searched it last (or searches it now).
+    job_id: Option<&'a str>,
+    /// Aired episodes asked for; `None` for a film or a title not in its
+    /// library.
+    episodes_total: Option<u32>,
+    /// Those with a live file or an imported grab of the request.
+    episodes_covered: Option<u32>,
+}
+
+/// An open download for a title, as the acquisition route shows it.
+#[derive(Serialize)]
+struct AcquisitionGrab<'a> {
+    id: &'a str,
+    state: &'a str,
+    release_title: &'a str,
+    indexer_name: Option<String>,
+    client_name: &'a str,
+    protocol: &'static str,
+    size: Option<u64>,
+    quality: Option<&'a str>,
+    created_at: Timestamp,
+    /// When the grab was imported; `None` unless its state is `imported`.
+    imported_at: Option<Timestamp>,
+    message: Option<&'a str>,
+    live: Option<Live<'a>>,
+    client_error: Option<String>,
+    can_pause: bool,
+    episodes: Vec<u32>,
+}
+
+/// The episode numbers a grab holds, lowest first: those its target lists,
+/// else those its release name holds. A target with no episodes whose
+/// release names no episode (a season pack) holds every episode of the
+/// season, as `episode_counts` (season number to episode count from the
+/// stored guide) says. Listed episodes count for the season of the part
+/// (`part`; `None`: the target's season). Empty for a film, for a release
+/// numbered only by absolute episode, and when the guide does not know the
+/// season.
+fn grab_episodes(
+    g: &GrabRecord,
+    part: Option<u32>,
+    episode_counts: &std::collections::HashMap<(String, u32), u32>,
+) -> Vec<u32> {
+    let target = g
+        .target
+        .as_ref()
+        .and_then(|t| serde_json::from_value::<Target>(t.clone()).ok());
+    let Some(Target::Episode {
+        library_id,
+        season,
+        episodes,
+        ..
+    }) = target
+    else {
+        return Vec::new();
+    };
+    let mut out: Vec<u32> = if !episodes.is_empty() {
+        episodes
+            .iter()
+            .filter(|e| e.season.unwrap_or(season) == part.unwrap_or(season))
+            .map(|e| e.number)
+            .collect()
+    } else {
+        let named = crate::release::parse(&g.release_title).episodes;
+        if !named.episodes.is_empty() {
+            if named.seasons.first().is_some_and(|s| *s != season) {
+                Vec::new()
+            } else {
+                named.episodes
+            }
+        } else if named.absolute.is_empty() {
+            (1..=episode_counts
+                .get(&(library_id, season))
+                .copied()
+                .unwrap_or(0))
+                .collect()
+        } else {
+            Vec::new()
+        }
+    };
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// One part of a title: a film, a season or some episodes of a season.
+#[derive(Serialize)]
+struct AcquisitionItem<'a> {
+    season: Option<u32>,
+    episodes: Vec<u32>,
+    request: Option<AcquisitionRequest<'a>>,
+    grab: Option<AcquisitionGrab<'a>>,
+}
+
+fn facts_error(e: String) -> Failure {
+    Failure::internal(RequestError::Store(e))
+}
+
+/// A part of a title before it is shown: its request, its grab, the
+/// season and the episodes.
+type Part<'a> = (
+    Option<&'a RequestRecord>,
+    Option<&'a GrabRecord>,
+    Option<u32>,
+    Vec<u32>,
+);
+
+/// The order of the items: films first, then by season, then by the
+/// lowest episode (a whole season first).
+fn item_order(a: &AcquisitionItem, b: &AcquisitionItem) -> std::cmp::Ordering {
+    let key = |i: &AcquisitionItem| (i.season, i.episodes.iter().min().copied());
+    key(a).cmp(&key(b))
+}
+
 /// Serves the request routes.
 pub struct Handler {
     requests: Arc<Requests>,
+    permissions: Option<permissions::Store>,
+    client_http: reqwest::Client,
 }
 
 impl Handler {
-    /// A handler over `requests`.
+    /// A handler over `requests`. Without [`Self::with_permissions`] only
+    /// administrators have `request_advanced`.
     pub fn new(requests: Arc<Requests>) -> Handler {
-        Handler { requests }
+        Handler {
+            requests,
+            permissions: None,
+            client_http: crate::download::http_client(),
+        }
+    }
+
+    /// Asks the download clients with `http` (tests use a fake).
+    pub fn with_client_http(mut self, http: reqwest::Client) -> Handler {
+        self.client_http = http;
+        self
+    }
+
+    /// Reads users' permissions from `store`.
+    pub fn with_permissions(mut self, store: permissions::Store) -> Handler {
+        self.permissions = Some(store);
+        self
+    }
+
+    /// Whether `actor` has `request_advanced`.
+    async fn advanced(&self, actor: &Actor) -> Result<bool, Failure> {
+        if actor.is_admin {
+            return Ok(true);
+        }
+        match &self.permissions {
+            Some(store) => store
+                .has(&actor.id, false, REQUEST_ADVANCED)
+                .await
+                .map_err(Failure::internal),
+            None => Ok(false),
+        }
     }
 
     /// The names shown with `records`.
@@ -167,7 +483,23 @@ impl Handler {
                 .user_names()
                 .await
                 .map_err(Failure::internal)?,
+            coverage: self.coverage(records).await,
         })
+    }
+
+    /// What each of `records` has, by request id (series in their library
+    /// only).
+    async fn coverage(
+        &self,
+        records: &[RequestRecord],
+    ) -> std::collections::HashMap<String, Coverage> {
+        let mut out = std::collections::HashMap::new();
+        for r in records {
+            if let Some(c) = self.requests.coverage(r).await {
+                out.insert(r.id.clone(), c);
+            }
+        }
+        out
     }
 
     /// One request as the routes show it.
@@ -189,9 +521,15 @@ impl Handler {
             }};
         }
         route!("POST /api/v1/requests", Level::User, create);
+        route!("GET /api/v1/requests/options", Level::User, options);
         route!("GET /api/v1/requests", Level::User, list);
         route!("GET /api/v1/requests/{id}", Level::User, get);
         route!("DELETE /api/v1/requests/{id}", Level::User, cancel);
+        route!(
+            "GET /api/v1/titles/{id}/acquisition",
+            Level::User,
+            title_acquisition
+        );
         route!(
             "POST /api/v1/admin/requests/{id}/approve",
             Level::Admin,
@@ -220,16 +558,22 @@ impl Handler {
                 "metadata_id is required",
             ));
         }
-        let library_id = body.library_id.trim().to_string();
-        if library_id.is_empty() {
-            return Err(invalid(
-                "library_id",
-                Got::Missing,
-                "library_id is required",
-            ));
+        if let Some(field) = body.advanced_field() {
+            if !self.advanced(&actor).await? {
+                return Err(api::error(
+                    ErrorCode::MissingPermission,
+                    format!("{field} needs the {REQUEST_ADVANCED} permission"),
+                )
+                .with_details(json!({ "permission": REQUEST_ADVANCED, "field": field }))
+                .into());
+            }
         }
+        let library_id = body.library_id.trim().to_string();
         if body.episodes.len() > 1000 {
             return Err(invalid("episodes", Got::TooLong, "at most 1000 episodes"));
+        }
+        if body.seasons.len() > 1000 {
+            return Err(invalid("seasons", Got::TooLong, "at most 1000 seasons"));
         }
         if !body.episodes.is_empty() && body.season.is_none() {
             return Err(invalid(
@@ -238,6 +582,51 @@ impl Handler {
                 "episodes need their season",
             ));
         }
+        let folder = match body.folder {
+            None => None,
+            Some(folder) => {
+                if let Some(problem) = crate::admin::titles::moving::folder_name_problem(&folder) {
+                    let got = if folder.is_empty() {
+                        Got::Missing
+                    } else if folder.len() > crate::admin::titles::moving::MAX_FOLDER_NAME {
+                        Got::TooLong
+                    } else {
+                        Got::Malformed
+                    };
+                    return Err(Invalid::new("folder", Expected::String, got)
+                        .range(1, crate::admin::titles::moving::MAX_FOLDER_NAME)
+                        .error(ErrorCode::InvalidRequest, format!("folder: {problem}"))
+                        .into());
+                }
+                Some(folder)
+            }
+        };
+        let tags = match body.tags {
+            None => Vec::new(),
+            Some(tags) => super::tags::check(ErrorCode::InvalidRequest, "tags", &tags)?,
+        };
+        let options = TitleOptions {
+            client_id: body
+                .client_id
+                .map(|c| c.trim().to_string())
+                .filter(|c| !c.is_empty()),
+            tags,
+            folder,
+            monitor: one_of("monitor", body.monitor, MONITOR_VALUES)?,
+            monitor_new_seasons: one_of(
+                "monitor_new_seasons",
+                body.monitor_new_seasons,
+                MONITOR_NEW_SEASONS,
+            )?,
+            series_type: one_of("series_type", body.series_type, SERIES_TYPES)?,
+            minimum_availability: one_of(
+                "minimum_availability",
+                body.minimum_availability,
+                MINIMUM_AVAILABILITY,
+            )?,
+            search: body.search.unwrap_or(true),
+            applied: false,
+        };
         let new = NewRequest {
             metadata_id,
             library_id,
@@ -247,13 +636,52 @@ impl Handler {
                 .filter(|p| !p.is_empty()),
             season: body.season,
             episodes: body.episodes,
+            seasons: body.seasons,
+            options,
         };
-        let record = self
+        let (made, _task) = self
             .requests
-            .create(&actor, new)
+            .create_now(&actor, new)
             .await
             .map_err(map_error(""))?;
-        self.one(StatusCode::CREATED, &record).await
+        let records = &made.records;
+        let names = self.names(records).await?;
+        let first = &records[0];
+        let mut out = serde_json::to_value(view(first, &names)).map_err(Failure::internal)?;
+        if records.len() > 1 {
+            let also: Vec<RequestView> = records[1..].iter().map(|r| view(r, &names)).collect();
+            out["also_created"] = serde_json::to_value(also).map_err(Failure::internal)?;
+        }
+        out["title_id"] = json!(made.title_id);
+        out["searching"] = json!(made.searching);
+        // 200 when open requests already covered everything asked.
+        let status = if made.changed_any() {
+            StatusCode::CREATED
+        } else {
+            StatusCode::OK
+        };
+        Ok(api::write_json(status, &out))
+    }
+
+    async fn options(&self, request: Request) -> Result<Response, Failure> {
+        let actor = actor(&request);
+        let metadata_id = crate::admin::jobsapi::query_param(&request, "metadata_id")?
+            .map(|m| m.trim().to_string())
+            .unwrap_or_default();
+        if metadata_id.is_empty() {
+            return Err(invalid(
+                "metadata_id",
+                Got::Missing,
+                "metadata_id is required",
+            ));
+        }
+        let advanced = self.advanced(&actor).await?;
+        let options = self
+            .requests
+            .options(&actor, advanced, &metadata_id)
+            .await
+            .map_err(map_error(""))?;
+        Ok(api::write_json(StatusCode::OK, &options))
     }
 
     async fn list(&self, request: Request) -> Result<Response, Failure> {
@@ -303,12 +731,16 @@ impl Handler {
     async fn approve(&self, request: Request) -> Result<Response, Failure> {
         let actor = actor(&request);
         let id = id_param(&request);
-        let r = self
+        let (r, title_id, task) = self
             .requests
-            .approve(&actor, &id)
+            .approve_now(&actor, &id)
             .await
             .map_err(map_error(&id))?;
-        self.one(StatusCode::OK, &r).await
+        let names = self.names(std::slice::from_ref(&r)).await?;
+        let mut out = serde_json::to_value(view(&r, &names)).map_err(Failure::internal)?;
+        out["title_id"] = json!(title_id);
+        out["searching"] = json!(task.is_some());
+        Ok(api::write_json(StatusCode::OK, &out))
     }
 
     async fn decline(&self, request: Request) -> Result<Response, Failure> {
@@ -350,4 +782,316 @@ impl Handler {
             .map_err(map_error(&id))?;
         self.one(StatusCode::OK, &r).await
     }
+
+    /// The catalog id `id` (a `movies` or `series` row, else a
+    /// `titles_metadata` row) as the requests' metadata id and the
+    /// provider ids. The ids come from the guide row, then from the catalog
+    /// row. `None` when no title has the id.
+    async fn resolve_title(&self, id: &str) -> Result<Option<(Option<String>, TitleIds)>, Failure> {
+        let db = self.requests.store().db();
+        let tables = [
+            ("movies", crate::catalog::OWNER_MOVIE, true),
+            ("series", crate::catalog::OWNER_SERIES, false),
+        ];
+        // The catalog row: by its own id, else by its guide row.
+        let mut catalog: Option<(String, &str, bool, Option<String>)> = None;
+        for column in ["id", "metadata_id"] {
+            for (table, owner, movie) in tables {
+                let row = db
+                    .query(&format!(
+                        "SELECT id, metadata_id FROM {table} WHERE {column} = ? ORDER BY id LIMIT 1"
+                    ))
+                    .bind(id)
+                    .fetch_optional(&db)
+                    .await
+                    .map_err(Failure::internal)?;
+                if let Some(row) = row {
+                    let row_id: String = row.get("id").map_err(Failure::internal)?;
+                    let metadata_id: Option<String> =
+                        row.get("metadata_id").map_err(Failure::internal)?;
+                    catalog = Some((row_id, owner, movie, metadata_id));
+                    break;
+                }
+            }
+            if catalog.is_some() {
+                break;
+            }
+        }
+        let metadata_id = match &catalog {
+            Some((_, _, _, m)) => m.clone(),
+            None => Some(id.to_string()),
+        };
+        let facts = match &metadata_id {
+            Some(m) => self.requests.title_facts(m).await.map_err(facts_error)?,
+            None => None,
+        };
+        let mut ids = match (&facts, &catalog) {
+            (Some(f), _) => TitleIds {
+                movie: f.kind == crate::catalog::TITLE_MOVIE,
+                tmdb_id: f.tmdb_id,
+                tvdb_id: f.tvdb_id,
+                imdb_id: f.imdb_id.clone(),
+            },
+            (None, Some((_, _, movie, _))) => TitleIds {
+                movie: *movie,
+                ..TitleIds::default()
+            },
+            (None, None) => return Ok(None),
+        };
+        if let Some((row_id, owner, _, _)) = &catalog {
+            let rows = db
+                .query("SELECT provider, external_id FROM external_ids WHERE owner_kind = ? AND owner_id = ?")
+                .bind(*owner)
+                .bind(row_id.as_str())
+                .fetch_all(&db)
+                .await
+                .map_err(Failure::internal)?;
+            let mut found = std::collections::HashMap::new();
+            for row in &rows {
+                let provider: String = row.get("provider").map_err(Failure::internal)?;
+                let value: String = row.get("external_id").map_err(Failure::internal)?;
+                found.insert(provider, value);
+            }
+            ids.fill(&found);
+        }
+        Ok(Some((metadata_id, ids)))
+    }
+
+    /// `GET /api/v1/titles/{id}/acquisition`: the title's open requests,
+    /// each with its open grab, and (for an administrator) the open grabs
+    /// for the title that no request holds. A grab imported less than
+    /// [`LINGER_FOR`] ago whose files the catalog does not have yet stays,
+    /// with its (now `available`) request, so the title does not look
+    /// empty between the import and the scan. A user who is not an
+    /// administrator sees only their own requests.
+    async fn title_acquisition(&self, request: Request) -> Result<Response, Failure> {
+        let actor = actor(&request);
+        let id = id_param(&request);
+        let Some((metadata_id, ids)) = self.resolve_title(&id).await? else {
+            return Err(api::not_found("title", &id, "title not found").into());
+        };
+        let store = self.requests.store();
+        let mut records = match &metadata_id {
+            Some(m) => store.open_for_title(m).await.map_err(Failure::internal)?,
+            None => Vec::new(),
+        };
+        let grab_store = self.requests.grabber().grab_store();
+        let mut open: Vec<GrabRecord> = grab_store.active().await.map_err(Failure::internal)?;
+        let since = Timestamp::now().sub(crate::timestamp::Duration::from_std(LINGER_FOR));
+        let lingering: Vec<GrabRecord> = grab_store
+            .lingering_imports(since)
+            .await
+            .map_err(Failure::internal)?
+            .into_iter()
+            .filter(|g| {
+                g.target
+                    .as_ref()
+                    .and_then(|t| serde_json::from_value::<Target>(t.clone()).ok())
+                    .is_some_and(|t| ids.matches(&t))
+            })
+            .collect();
+        let mut held = store.open_grab_ids().await.map_err(Failure::internal)?;
+        if let (Some(m), false) = (&metadata_id, lingering.is_empty()) {
+            let grab_ids: Vec<&str> = lingering.iter().map(|g| g.id.as_str()).collect();
+            let done = store
+                .available_for_grabs(m, &grab_ids)
+                .await
+                .map_err(Failure::internal)?;
+            held.extend(done.iter().filter_map(|r| r.grab_id.clone()));
+            records.extend(done);
+        }
+        open.extend(lingering);
+        if !actor.is_admin {
+            records.retain(|r| r.user_id == actor.id);
+        }
+        let by_id: std::collections::HashMap<&str, &GrabRecord> =
+            open.iter().map(|g| (g.id.as_str(), g)).collect();
+
+        // The parts of the title: requests first, then grabs with no request.
+        let mut parts: Vec<Part> = Vec::new();
+        for r in &records {
+            let grab = r.grab_id.as_deref().and_then(|g| by_id.get(g).copied());
+            let mut episodes = r.episodes.clone();
+            episodes.sort_unstable();
+            parts.push((Some(r), grab, r.season, episodes));
+        }
+        if actor.is_admin {
+            for g in &open {
+                if held.contains(&g.id) {
+                    continue;
+                }
+                let target = g
+                    .target
+                    .as_ref()
+                    .and_then(|t| serde_json::from_value::<Target>(t.clone()).ok());
+                let Some(target) = target.filter(|t| ids.matches(t)) else {
+                    continue;
+                };
+                match &target {
+                    Target::Movie { .. } => parts.push((None, Some(g), None, Vec::new())),
+                    Target::Episode {
+                        season, episodes, ..
+                    } => {
+                        // One part for each season the grab holds episodes
+                        // of (a regroup may spread them).
+                        let mut by_season: std::collections::BTreeMap<u32, Vec<u32>> =
+                            [(*season, Vec::new())].into();
+                        for e in episodes {
+                            by_season
+                                .entry(e.season.unwrap_or(*season))
+                                .or_default()
+                                .push(e.number);
+                        }
+                        for (s, mut numbers) in by_season {
+                            if numbers.is_empty() && s != *season {
+                                continue;
+                            }
+                            numbers.sort_unstable();
+                            parts.push((None, Some(g), Some(s), numbers));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Owned, so the future stays Send.
+        let grabs: Vec<GrabRecord> = parts.iter().filter_map(|p| p.1.cloned()).collect();
+        let (activity, indexers) = if grabs.is_empty() {
+            (Activity::default(), std::collections::HashMap::new())
+        } else {
+            let clients = self.requests.grabber().client_store();
+            // Imported grabs are done with their client.
+            let in_client: Vec<GrabRecord> = grabs
+                .iter()
+                .filter(|g| g.state != grab_state::IMPORTED)
+                .cloned()
+                .collect();
+            let activity = Activity::ask(clients, &self.client_http, &in_client)
+                .await
+                .map_err(Failure::internal)?;
+            let indexers: std::collections::HashMap<String, String> = clients
+                .list_indexers()
+                .await
+                .map_err(Failure::internal)?
+                .into_iter()
+                .map(|i| (i.row.id, i.row.settings.name))
+                .collect();
+            (activity, indexers)
+        };
+        // The guide's episode counts, for season packs with no episodes
+        // listed in their target.
+        let whole_season = grabs.iter().any(|g| {
+            matches!(
+                g.target.as_ref().and_then(|t| serde_json::from_value::<Target>(t.clone()).ok()),
+                Some(Target::Episode { ref episodes, .. }) if episodes.is_empty()
+            )
+        });
+        // Counted in each grab's library: the library series' own seasons
+        // follow its episode order.
+        let mut episode_counts: std::collections::HashMap<(String, u32), u32> =
+            std::collections::HashMap::new();
+        if let (Some(m), true) = (&metadata_id, whole_season) {
+            let libraries: std::collections::BTreeSet<String> = grabs
+                .iter()
+                .filter_map(
+                    |g| match serde_json::from_value::<Target>(g.target.clone()?).ok()? {
+                        Target::Episode { library_id, .. } => Some(library_id),
+                        Target::Movie { .. } => None,
+                    },
+                )
+                .collect();
+            for library in libraries {
+                for s in self
+                    .requests
+                    .stored_seasons(m, Some(&library))
+                    .await
+                    .map_err(Failure::internal)?
+                {
+                    episode_counts.insert((library.clone(), s.number), s.episode_count);
+                }
+            }
+        }
+        let names = if records.is_empty() {
+            std::collections::HashMap::new()
+        } else {
+            store.user_names().await.map_err(Failure::internal)?
+        };
+
+        let coverage = self.coverage(&records).await;
+        let mut items: Vec<AcquisitionItem> = parts
+            .into_iter()
+            .map(|(r, g, season, episodes)| AcquisitionItem {
+                season,
+                episodes,
+                request: r.map(|r| AcquisitionRequest {
+                    id: &r.id,
+                    state: &r.state,
+                    user_id: &r.user_id,
+                    requested_by: names.get(&r.user_id).cloned(),
+                    mine: r.user_id == actor.id,
+                    created_at: r.created_at,
+                    searched_at: r.searched_at,
+                    searching: is_searching(&r.id),
+                    reason: r.reason.as_deref(),
+                    next_search_at: next_search_at(r),
+                    job_id: r.job_id.as_deref(),
+                    episodes_total: coverage.get(&r.id).map(|c| c.total),
+                    episodes_covered: coverage.get(&r.id).map(|c| c.covered),
+                }),
+                grab: g.map(|g| {
+                    let imported = g.state == grab_state::IMPORTED;
+                    let look = if imported {
+                        Look {
+                            live: None,
+                            client_error: None,
+                            can_pause: false,
+                        }
+                    } else {
+                        activity.look(g)
+                    };
+                    AcquisitionGrab {
+                        id: &g.id,
+                        state: &g.state,
+                        release_title: &g.release_title,
+                        indexer_name: g.indexer_id.as_ref().and_then(|i| indexers.get(i).cloned()),
+                        client_name: &g.client_name,
+                        protocol: protocol_key(g.protocol),
+                        size: g.size,
+                        quality: g.quality.as_deref(),
+                        created_at: g.created_at,
+                        // Nothing updates an imported grab after its import.
+                        imported_at: imported.then_some(g.updated_at),
+                        message: g.message.as_deref(),
+                        live: look.live,
+                        client_error: look.client_error,
+                        can_pause: look.can_pause,
+                        episodes: grab_episodes(g, season, &episode_counts),
+                    }
+                }),
+            })
+            .collect();
+        // A stable sort keeps requests before grabs and older before newer.
+        items.sort_by(item_order);
+        Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
+    }
+}
+
+/// How long an imported grab stays on its title while the catalog does not
+/// have its files yet (see `title_acquisition`).
+const LINGER_FOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// When the sweep searches `r` again: for a `wanted` request, its
+/// provider-outage retry (`retry_at`) when it has one, else the last search
+/// plus [`RESEARCH_AFTER`]. A request never searched (made with
+/// `search: false`) waits one period from when it was made or approved
+/// (`updated_at`), as the sweep does.
+fn next_search_at(r: &RequestRecord) -> Option<Timestamp> {
+    if r.state != req_state::WANTED {
+        return None;
+    }
+    if let Some(at) = r.retry_at {
+        return Some(at);
+    }
+    let after = crate::timestamp::Duration::from_std(RESEARCH_AFTER);
+    Some(r.searched_at.unwrap_or(r.updated_at).add(after))
 }

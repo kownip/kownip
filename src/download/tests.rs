@@ -332,6 +332,8 @@ fn qb_responder(sid: &'static str) -> impl Fn(&Seen) -> Reply + Send + Sync {
             "/api/v2/torrents/createCategory" => ok(""),
             "/api/v2/torrents/add" => ok("Ok."),
             "/api/v2/torrents/delete" => ok(""),
+            // qBittorrent 5 names; version 4 answers 404 to them.
+            "/api/v2/torrents/stop" | "/api/v2/torrents/start" => ok(""),
             "/api/v2/torrents/info" => ok(format!(
                 r#"[
                 {{"hash": "{}", "name": "The.Movie.2021.2160p", "category": "kownip", "state": "downloading",
@@ -597,6 +599,136 @@ async fn qbittorrent_remove_sends_the_hash() {
     let body = delete.body_text();
     assert!(body.contains(&format!("hashes={HASH}")), "{body}");
     assert!(body.contains("deleteFiles=true"), "{body}");
+}
+
+#[tokio::test]
+async fn qbittorrent_5_stops_and_starts() {
+    let fake = Fake::start(qb_responder("s1")).await;
+    let qb = build(
+        ClientKind::Qbittorrent,
+        fake.connection(QB_PASS),
+        http_client(),
+    );
+    qb.pause(&HASH.to_uppercase()).await.unwrap();
+    let stop = fake.seen().pop().unwrap();
+    assert_eq!(stop.method, Method::POST);
+    assert_eq!(stop.path, "/api/v2/torrents/stop");
+    assert_eq!(stop.body_text(), format!("hashes={HASH}"));
+    qb.resume(HASH).await.unwrap();
+    let start = fake.seen().pop().unwrap();
+    assert_eq!(start.path, "/api/v2/torrents/start");
+    assert_eq!(start.body_text(), format!("hashes={HASH}"));
+}
+
+#[tokio::test]
+async fn qbittorrent_4_pauses_and_resumes() {
+    let v5 = qb_responder("s1");
+    let fake = Fake::start(move |seen: &Seen| match seen.path.as_str() {
+        "/api/v2/torrents/stop" | "/api/v2/torrents/start" => {
+            (StatusCode::NOT_FOUND, vec![], String::new())
+        }
+        "/api/v2/torrents/pause" | "/api/v2/torrents/resume" => ok(""),
+        _ => v5(seen),
+    })
+    .await;
+    let qb = build(
+        ClientKind::Qbittorrent,
+        fake.connection(QB_PASS),
+        http_client(),
+    );
+    qb.pause(HASH).await.unwrap();
+    let paths: Vec<String> = fake.seen().into_iter().map(|s| s.path).collect();
+    assert!(
+        paths.ends_with(&[
+            "/api/v2/torrents/stop".into(),
+            "/api/v2/torrents/pause".into()
+        ]),
+        "{paths:?}"
+    );
+    assert_eq!(
+        fake.seen().pop().unwrap().body_text(),
+        format!("hashes={HASH}")
+    );
+    qb.resume(HASH).await.unwrap();
+    let paths: Vec<String> = fake.seen().into_iter().map(|s| s.path).collect();
+    assert!(
+        paths.ends_with(&[
+            "/api/v2/torrents/start".into(),
+            "/api/v2/torrents/resume".into()
+        ]),
+        "{paths:?}"
+    );
+
+    // Another HTTP error is not a reason to try the old name.
+    let fake = Fake::start(move |seen: &Seen| match seen.path.as_str() {
+        "/api/v2/auth/login" => (
+            StatusCode::OK,
+            vec![("set-cookie", "SID=s1; path=/".into())],
+            "Ok.".into(),
+        ),
+        _ => (StatusCode::INTERNAL_SERVER_ERROR, vec![], String::new()),
+    })
+    .await;
+    let qb = build(
+        ClientKind::Qbittorrent,
+        fake.connection(QB_PASS),
+        http_client(),
+    );
+    assert_eq!(qb.pause(HASH).await, Err(Error::Http(500)));
+    assert_eq!(fake.seen().len(), 2, "sign-in and stop only");
+}
+
+#[tokio::test]
+async fn sabnzbd_pauses_and_resumes_a_job() {
+    let fake = Fake::start(|seen: &Seen| match (seen.q("mode"), seen.q("name")) {
+        ("queue", "pause") | ("queue", "resume") => {
+            ok(r#"{"status": true, "nzo_ids": ["SABnzbd_nzo_1"]}"#)
+        }
+        _ => ok(r#"{"status": false, "error": "not implemented"}"#),
+    })
+    .await;
+    let sab = build(ClientKind::Sabnzbd, fake.connection(SAB_KEY), http_client());
+    sab.pause("SABnzbd_nzo_1").await.unwrap();
+    sab.resume("SABnzbd_nzo_1").await.unwrap();
+    let seen = fake.seen();
+    assert_eq!(seen.len(), 2);
+    for (s, name) in seen.iter().zip(["pause", "resume"]) {
+        assert_eq!(s.path, "/api");
+        assert_eq!(s.q("mode"), "queue");
+        assert_eq!(s.q("name"), name);
+        assert_eq!(s.q("value"), "SABnzbd_nzo_1");
+        assert_eq!(s.q("apikey"), SAB_KEY);
+    }
+}
+
+#[tokio::test]
+async fn blackholes_and_the_usenet_engine_cannot_pause() {
+    for kind in [
+        ClientKind::UsenetBlackhole,
+        ClientKind::TorrentBlackhole,
+        ClientKind::BuiltinUsenet,
+    ] {
+        assert!(!kind.can_pause(), "{kind:?}");
+        let client = build(kind, Connection::default(), http_client());
+        assert!(
+            matches!(client.pause("x").await, Err(Error::Unsupported(_))),
+            "{kind:?}"
+        );
+        assert!(
+            matches!(client.resume("x").await, Err(Error::Unsupported(_))),
+            "{kind:?}"
+        );
+    }
+    for kind in [
+        ClientKind::Sabnzbd,
+        ClientKind::Nzbget,
+        ClientKind::Qbittorrent,
+        ClientKind::Transmission,
+        ClientKind::Deluge,
+        ClientKind::BuiltinTorrent,
+    ] {
+        assert!(kind.can_pause(), "{kind:?}");
+    }
 }
 
 // --- helpers ---------------------------------------------------------------

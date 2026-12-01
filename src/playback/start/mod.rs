@@ -277,10 +277,43 @@ impl<T: crate::vodengine::Engine> Engine for T {
 pub trait Prober: Send + Sync {
     /// Probes one file.
     async fn probe_now(&self, file_id: &str) -> catalog::Result<VideoFile>;
+
+    /// Keeps the running probe of `file_id` going for at most `max` after
+    /// the caller stops waiting for it. Called while the caller's
+    /// `probe_now` is still waiting, so the probe is never left without a
+    /// waiter.
+    async fn probe_in_background(&self, file_id: &str, max: Duration);
+}
+
+/// Tells whether a file's source can be read now. A start checks it for
+/// every file before it probes or plays, so a file whose download source is
+/// gone answers 503 `source_unavailable` with the reason at once. Files on
+/// disk always pass.
+#[async_trait]
+pub trait Sources: Send + Sync {
+    /// Checks the source of `file`.
+    async fn check(&self, file: &VideoFile) -> Result<(), crate::storage::stream::Unavailable>;
+}
+
+/// The answer to a file whose source is not available.
+fn source_unavailable(file_id: &str, why: crate::storage::stream::Unavailable) -> Failure {
+    api::error(
+        api::ErrorCode::SourceUnavailable,
+        format!("file {file_id}: {}", why.message()),
+    )
+    .with_details(serde_json::json!({ "reason": why.reason() }))
+    .into()
 }
 
 /// How long a start waits for an on-demand probe.
 pub const DEFAULT_PROBE_TIMEOUT: Duration = Duration(30 * 1_000_000_000);
+
+/// How long a probe goes on in the background after a start gave up waiting:
+/// as long as the scan's probe task may run.
+pub const DEFAULT_PROBE_HAND_OFF: Duration = crate::scan::PROBE_TIMEOUT;
+
+/// The `Retry-After` of a `preparing` answer, in seconds.
+const PREPARING_RETRY_AFTER: i64 = 5;
 
 /// Issues one signed URL path segment per playback.
 pub trait Signer: Send + Sync {
@@ -572,7 +605,9 @@ pub struct Handler {
     admission: Option<Arc<dyn Admission>>,
     sessions: Option<Arc<dyn Sessions>>,
     prober: Option<Arc<dyn Prober>>,
+    sources: Option<Arc<dyn Sources>>,
     probe_timeout: Duration,
+    probe_hand_off: Duration,
     access: Option<Arc<dyn identity::Access>>,
     owners: Option<Arc<dyn OwnerLibraries>>,
     ttl_provider: Option<Arc<dyn Fn() -> Duration + Send + Sync>>,
@@ -607,7 +642,9 @@ impl Handler {
             admission: None,
             sessions: None,
             prober: None,
+            sources: None,
             probe_timeout: DEFAULT_PROBE_TIMEOUT,
+            probe_hand_off: DEFAULT_PROBE_HAND_OFF,
             access: None,
             owners: None,
             ttl_provider: None,
@@ -666,14 +703,28 @@ impl Handler {
     }
 
     /// Lets a start probe an un-probed file on demand instead of answering 409
-    /// `not_probed`. Every start of such a file probes again, so a file whose
-    /// probe failed gets a fresh attempt each time. A timeout of zero or less
-    /// means [`DEFAULT_PROBE_TIMEOUT`].
+    /// `not_probed`. A probe that outlives `timeout` goes on in the
+    /// background and the start answers 503 `preparing`. A timeout of zero or
+    /// less means [`DEFAULT_PROBE_TIMEOUT`].
     pub fn with_prober(mut self, prober: Arc<dyn Prober>, timeout: Duration) -> Handler {
         self.prober = Some(prober);
         if timeout.nanos() > 0 {
             self.probe_timeout = timeout;
         }
+        self
+    }
+
+    /// Checks each file's source before the probe and the play (see
+    /// [`Sources`]).
+    pub fn with_sources(mut self, sources: Arc<dyn Sources>) -> Handler {
+        self.sources = Some(sources);
+        self
+    }
+
+    /// Sets how long a probe goes on in the background after the start gave
+    /// up waiting (default [`DEFAULT_PROBE_HAND_OFF`]).
+    pub fn with_probe_hand_off(mut self, max: Duration) -> Handler {
+        self.probe_hand_off = max;
         self
     }
 
@@ -882,6 +933,12 @@ impl Handler {
         drop(held);
 
         let mut file = choose_file(&item.files, &body.file_id, self.prober.is_some())?;
+        if let Some(sources) = &self.sources {
+            sources
+                .check(&file)
+                .await
+                .map_err(|why| source_unavailable(&file.id, why))?;
+        }
         if !probed(&file) {
             file = self.probe_now(&file).await?;
         }
@@ -1075,20 +1132,12 @@ impl Handler {
         // and they share the single expires_at.
         let token = self.signer.issue_session(&file.id, &session_id, ttl, now);
         let rel = location.trim_start_matches('/').to_string();
-        // A burned-in track is part of the picture, so there is no .ass document
-        // for it. The .ass route is keyed by the item and track, not by the
-        // manifest, so a transcoded stream with a selected text track still has
-        // one.
-        let subtitle = if selection
-            .target
-            .transcode
-            .as_ref()
-            .is_none_or(|t| t.burn_subtitle == 0)
-        {
-            subtitle_file(&info, selection.subtitle, &rel, &token, &file.id)
-        } else {
-            None
-        };
+        // The track is offered from the probed metadata alone: the start
+        // reads nothing from the source for it, so a source that fails now
+        // (a refused download connection) does not take the track away. A
+        // subtitle fetch that fails later is the client's to report.
+        let subtitle = subtitle_document(&info, &selection)
+            .and_then(|document| document.reference(&rel, &token, &file.id, &selection.target));
         let mut processing = TrackProcessing::default();
         if selection.video != 0 {
             processing.video = crate::vodengine::MODE_REMUX.to_string();
@@ -1238,29 +1287,52 @@ impl Handler {
     }
 
     /// Probes `file` and returns the saved row. It waits at most the probe
-    /// timeout. A failure is reported as 422 `probe_failed` and a timeout as 503
-    /// `probe_timeout`; the cause goes to the log, not to the client.
+    /// timeout. A failure is reported as 422 `probe_failed`; the cause goes to
+    /// the log, not to the client. A source that could not be read is 503
+    /// `source_unavailable` with the reason. On a timeout the probe goes on in the
+    /// background and the answer is 503 `preparing` with a `Retry-After`.
     async fn probe_now(&self, file: &VideoFile) -> Result<VideoFile, Failure> {
         // Cannot fail: probe_now is only reached from a handler built with
         // with_prober (choose_file refuses an unprobed file otherwise).
         let prober = self.prober.as_ref().expect("caller checks");
-        let budget = self.probe_timeout.std();
-        let probed_row = tokio::time::timeout(budget, prober.probe_now(&file.id)).await;
+        let probe = prober.probe_now(&file.id);
+        tokio::pin!(probe);
+        let probed_row = tokio::select! {
+            got = &mut probe => got,
+            _ = tokio::time::sleep(self.probe_timeout.std()) => {
+                // Hand the probe over while this start still waits for it,
+                // so it never runs without a waiter.
+                prober.probe_in_background(&file.id, self.probe_hand_off).await;
+                return Err(api::error(
+                    api::ErrorCode::Preparing,
+                    format!("file {} is being prepared; retry shortly", file.id),
+                )
+                .with_retry_after(PREPARING_RETRY_AFTER)
+                .into());
+            }
+        };
         match probed_row {
-            Ok(Ok(got)) if probed(&got) => Ok(got),
-            Ok(Ok(_)) | Ok(Err(_)) => {
-                tracing::warn!(file = %file.id, "start: probe failed");
+            Ok(got) if probed(&got) => Ok(got),
+            Err(catalog::Error::SourceUnavailable(why)) => {
+                tracing::warn!(file = %file.id, reason = why.reason(), "start: the file's source is not available");
+                Err(source_unavailable(&file.id, why))
+            }
+            Err(e) => {
+                tracing::warn!(file = %file.id, error = %e, "start: probe failed");
                 Err(api::error(
                     api::ErrorCode::ProbeFailed,
                     format!("failed to probe file {}", file.id),
                 )
                 .into())
             }
-            Err(_elapsed) => Err(api::error(
-                api::ErrorCode::ProbeTimeout,
-                format!("probing file {} took too long; try again", file.id),
-            )
-            .into()),
+            Ok(_) => {
+                tracing::warn!(file = %file.id, "start: probe failed: the file changed or went away");
+                Err(api::error(
+                    api::ErrorCode::ProbeFailed,
+                    format!("failed to probe file {}", file.id),
+                )
+                .into())
+            }
         }
     }
 }
@@ -1312,7 +1384,8 @@ pub(crate) struct TrackSelection {
     subtitle: i64,
 }
 
-/// Names a complete source subtitle document for the client to render.
+/// Names the source subtitles of the selected track for the client to render:
+/// the segmented routes of a text track, or the raw document of a PGS track.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct SubtitleRef {
     number: i64,
@@ -1320,7 +1393,32 @@ pub(crate) struct SubtitleRef {
     codec: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     language: String,
-    url: String,
+    /// The whole raw document (`sub-tN.sup`), for a PGS track only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+    /// The segmented routes, for a text track (`ass` and `vtt`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    segments: Option<SubtitleSegments>,
+}
+
+/// The segmented routes of a text subtitle track. A segment holds the cues
+/// that start in it; the playlist's `#EXTINF` lines give the grid. Every URL
+/// shares the session's token.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct SubtitleSegments {
+    /// The subtitle playlist (`index-tN.m3u8`).
+    playlist_url: String,
+    /// One segment, with `{index}` where the segment's number goes: the
+    /// WebVTT cues of a `vtt` track, the `[Events]` lines of an `ass` track.
+    segment_url: String,
+    /// The number of the playlist's first segment.
+    first_index: u32,
+    /// After a seek, the client also fetches the segments this far before
+    /// the target: a cue on screen there started up to this much earlier.
+    lookback_ms: u64,
+    /// The ASS header (script info and styles), for an `ass` track only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    header_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -1432,46 +1530,100 @@ fn probed(file: &VideoFile) -> bool {
     !raw.is_empty() && raw != "null"
 }
 
-/// Returns a source subtitle document independent of whether video is
-/// transcoded. VTT uses vod's full-document DASH route, which shares the
-/// playback session's token.
-fn subtitle_file(
-    info: &MediaInfo,
-    number: i64,
-    rel: &str,
-    token: &str,
-    file_id: &str,
-) -> Option<SubtitleRef> {
-    if number == 0 || (info.container != "matroska" && info.container != "webm") {
+/// The source subtitles a selection offers: the selected text or PGS track of
+/// a Matroska or WebM file. A burned-in track is part of the picture, so it
+/// offers none. A transcoded stream with a selected text track still offers
+/// it: the routes read the source file.
+fn subtitle_document<'a>(
+    info: &'a MediaInfo,
+    selection: &selection::Selection,
+) -> Option<SubtitleDocument<'a>> {
+    let burned = selection
+        .target
+        .transcode
+        .as_ref()
+        .is_some_and(|t| t.burn_subtitle != 0);
+    let number = selection.subtitle;
+    if burned || number == 0 || (info.container != "matroska" && info.container != "webm") {
         return None;
     }
-    for track in &info.tracks {
-        if track.track_type != crate::vodengine::TRACK_SUBTITLE || track.number != number {
-            continue;
+    let track = info
+        .tracks
+        .iter()
+        .find(|t| t.track_type == crate::vodengine::TRACK_SUBTITLE && t.number == number)?;
+    let (format, extension) = if selection::is_raw_pgs(track) {
+        ("pgs", "sup")
+    } else if track.subtitle_format == "srt" || track.subtitle_format == "webvtt" {
+        ("vtt", "vtt")
+    } else if track.subtitle_format == "ass" || track.subtitle_format == "ssa" {
+        ("ass", "ass")
+    } else {
+        return None;
+    };
+    Some(SubtitleDocument {
+        track,
+        number,
+        format,
+        extension,
+    })
+}
+
+/// A subtitle track the start can offer.
+struct SubtitleDocument<'a> {
+    track: &'a crate::vodengine::Track,
+    number: i64,
+    format: &'static str,
+    extension: &'static str,
+}
+
+impl SubtitleDocument<'_> {
+    /// The track's reference. A text track gets vod's segmented routes, which
+    /// [`crate::vodengine::subtitle_location`] names for the session's target;
+    /// a PGS track gets its raw document beside the manifest. All share the
+    /// session's token. `None` when vod refuses the target, which the start's
+    /// own `location` call has already accepted.
+    fn reference(
+        &self,
+        rel: &str,
+        token: &str,
+        file_id: &str,
+        target: &crate::vodengine::Target,
+    ) -> Option<SubtitleRef> {
+        let video = |path: &str| format!("/video/{token}/{path}");
+        let mut reference = SubtitleRef {
+            number: self.number,
+            format: self.format.to_string(),
+            codec: self.track.subtitle_format.clone(),
+            language: self.track.language.clone(),
+            url: None,
+            segments: None,
+        };
+        if self.format == "pgs" {
+            let name = format!("sub-t{}.{}", self.number, self.extension);
+            reference.url = Some(video(&path_join(&path_dir(rel), &name)));
+            return Some(reference);
         }
-        let mut format = "ass";
-        let mut extension = "ass";
-        let mut rel = rel.to_string();
-        if selection::is_raw_pgs(track) {
-            format = "pgs";
-            extension = "sup";
-        } else if track.subtitle_format == "srt" || track.subtitle_format == "webvtt" {
-            format = "vtt";
-            extension = "vtt";
-            rel = path_join("dash", &path_join(file_id, "manifest.mpd"));
-        } else if track.subtitle_format != "ass" && track.subtitle_format != "ssa" {
-            return None;
-        }
-        let name = format!("sub-t{}.{extension}", track.number);
-        return Some(SubtitleRef {
-            number: track.number,
-            format: format.to_string(),
-            codec: track.subtitle_format.clone(),
-            language: track.language.clone(),
-            url: format!("/video/{token}/{}", path_join(&path_dir(&rel), &name)),
+        let at = match crate::vodengine::subtitle_location(file_id, target, self.number) {
+            Ok(at) => at,
+            Err(error) => {
+                tracing::warn!(file_id, track = self.number, %error, "subtitle routes not named");
+                return None;
+            }
+        };
+        let ass = self.format == "ass";
+        reference.segments = Some(SubtitleSegments {
+            playlist_url: video(&at.playlist),
+            segment_url: video(if ass {
+                &at.ass_segment
+            } else {
+                &at.vtt_segment
+            }),
+            first_index: 1,
+            lookback_ms: crate::vodengine::SUBTITLE_LOOKBACK_MS,
+            header_url: ass.then(|| video(&at.ass_head)),
         });
+        Some(reference)
     }
-    None
 }
 
 /// The `details` of the cannot-play answer: Go's

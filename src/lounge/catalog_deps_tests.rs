@@ -21,6 +21,7 @@ impl Prober for FakeProber {
         file.probed_at = Timestamp(2_000);
         Ok(file)
     }
+    async fn probe_in_background(&self, _: &str, _: crate::timestamp::Duration) {}
 }
 
 struct Fx {

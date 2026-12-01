@@ -89,7 +89,11 @@ fn nzbget(seen: &Seen) -> Reply {
              "FileSizeLo": 2000, "FileSizeHi": 0, "DestDir": "/data/inter/Done", "FinalDir": "/data/complete/Done"},
             {"NZBID": 3, "Name": "Broken", "Category": "kownip", "Status": "FAILURE/PAR", "DestDir": "/x"},
         ])),
-        "editqueue" => rpc(json!(true)),
+        "editqueue" => match b["params"][2][0].as_i64() {
+            // Group 404 is not in the queue: NZBGet answers false.
+            Some(404) => rpc(json!(false)),
+            _ => rpc(json!(true)),
+        },
         _ => ok(json!({"error": {"code": 1, "message": "Invalid procedure"}}).to_string()),
     }
 }
@@ -201,6 +205,7 @@ fn transmission(seen: &Seen) -> Reply {
             {"hashString": "f", "name": "Other", "downloadDir": "/downloads/tv", "status": 4},
         ]})),
         "torrent-remove" => reply(json!({})),
+        "torrent-stop" | "torrent-start" => reply(json!({})),
         _ => ok(json!({"result": "method name not recognized"}).to_string()),
     }
 }
@@ -311,6 +316,12 @@ fn deluge(seen: &Seen) -> Reply {
             "c": {"name": "Broken", "state": "Error", "message": "disk full", "label": "kownip"},
         }})),
         "core.remove_torrent" => rpc(json!(true)),
+        "core.pause_torrent" | "core.resume_torrent" if b["params"] == json!([HASH]) => {
+            rpc(Value::Null)
+        }
+        "core.pause_torrent" | "core.resume_torrent" => ok(json!({"result": null,
+            "error": {"code": 4, "message": "torrent_id not in session"}, "id": 1})
+        .to_string()),
         _ => ok(
             json!({"result": null, "error": {"code": 2, "message": "Unknown method"}, "id": 1})
                 .to_string(),
@@ -367,6 +378,94 @@ async fn deluge_signs_in_labels_and_lists() {
         http_client(),
     );
     assert_eq!(wrong.test().await, Err(Error::Auth));
+}
+
+#[tokio::test]
+async fn nzbget_pauses_and_resumes_a_group() {
+    let fake = FakeHttp::start(nzbget).await;
+    let client = build(
+        ClientKind::Nzbget,
+        connection(fake.port, "nzbget", "secret"),
+        http_client(),
+    );
+    client.pause("1").await.unwrap();
+    client.resume("1").await.unwrap();
+    let calls: Vec<Value> = fake
+        .seen()
+        .iter()
+        .map(body)
+        .filter(|b| b["method"] == "editqueue")
+        .map(|b| b["params"].clone())
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            json!(["GroupPause", "", [1]]),
+            json!(["GroupResume", "", [1]])
+        ]
+    );
+    assert!(
+        matches!(client.pause("404").await, Err(Error::Refused(_))),
+        "not in the queue"
+    );
+    assert!(matches!(client.resume("abc").await, Err(Error::Refused(_))));
+}
+
+#[tokio::test]
+async fn transmission_stops_and_starts() {
+    let fake = FakeHttp::start(transmission).await;
+    let client = build(
+        ClientKind::Transmission,
+        connection(fake.port, "", ""),
+        http_client(),
+    );
+    client.pause(&HASH.to_uppercase()).await.unwrap();
+    client.resume(HASH).await.unwrap();
+    // The first call gets the session id (409) and is sent again.
+    let calls: Vec<(String, Value)> = fake
+        .seen()
+        .iter()
+        .filter(|s| s.headers.contains_key("x-transmission-session-id"))
+        .map(body)
+        .filter(|b| b["method"] == "torrent-stop" || b["method"] == "torrent-start")
+        .map(|b| {
+            (
+                b["method"].as_str().unwrap().to_string(),
+                b["arguments"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("torrent-stop".to_string(), json!({"ids": [HASH]})),
+            ("torrent-start".to_string(), json!({"ids": [HASH]})),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn deluge_pauses_and_resumes() {
+    let fake = FakeHttp::start(deluge).await;
+    let client = build(
+        ClientKind::Deluge,
+        connection(fake.port, "", "deluge"),
+        http_client(),
+    );
+    client.pause(&HASH.to_uppercase()).await.unwrap();
+    client.resume(HASH).await.unwrap();
+    let methods: Vec<String> = fake
+        .seen()
+        .iter()
+        .map(body)
+        .filter(|b| b["params"] == json!([HASH]))
+        .map(|b| b["method"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(methods, ["core.pause_torrent", "core.resume_torrent"]);
+    assert!(
+        matches!(client.pause("ffff").await, Err(Error::Refused(_))),
+        "an unknown torrent is refused"
+    );
 }
 
 // --- blackholes ------------------------------------------------------------

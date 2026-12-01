@@ -20,17 +20,198 @@ use async_trait::async_trait;
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
-use super::grab::{GrabRequest, Grabber};
-use super::import::{Libraries, Target, TargetEpisode};
+use serde::{Deserialize, Serialize};
+
+use super::grab::{GrabRecord, GrabStore, Grabber};
+use super::import::{Libraries, LibraryInfo, Target, TargetEpisode};
 use super::poll::GrabEvents;
 use super::search::{SearchInput, Searcher};
+use super::titles::{JobResult, OutcomeKind, RequestScope, RequestTarget, TitleKind, TitleSearch};
 use crate::admin::quality::store::Store as QualityStore;
 use crate::indexer::Query;
 use crate::platform::db::{self, Db, Row};
+use crate::platform::tasks::{self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 use crate::timestamp::Timestamp;
 
 /// How long a wanted request waits before the sweep searches it again.
 pub const RESEARCH_AFTER: Duration = Duration::from_secs(6 * 3600);
+
+/// How long a request waits before the sweep searches it again after a
+/// grab failed because the Usenet providers were unavailable, by retry in a
+/// row: 10 minutes, 30 minutes, 1 hour, then 6 hours.
+pub const RETRY_BACKOFF: [Duration; 4] = [
+    Duration::from_secs(10 * 60),
+    Duration::from_secs(30 * 60),
+    Duration::from_secs(3600),
+    Duration::from_secs(6 * 3600),
+];
+
+/// The scheduler job kind of a request search; its key is the request id
+/// and it is made by the requester.
+pub const JOB_KIND: &str = "request-search";
+
+/// The task kind of a [`JOB_KIND`] job.
+pub const KIND_RUN: &str = "request-search.run";
+
+/// Ends a request search that has not moved on for this long.
+pub const NO_PROGRESS: crate::timestamp::Duration = super::titles::NO_PROGRESS;
+
+/// How long [`Requests::run_search`] waits for the job before it answers
+/// with the request as it is.
+const JOB_WAIT: Duration = Duration::from_secs(15 * 60);
+
+/// A request search of this process, from when it is asked for until its
+/// job ends (see [`Requests::run_search`]).
+#[derive(Default)]
+struct JobState {
+    /// The job's task runs.
+    started: bool,
+    /// A search was asked for while the task ran: it searches once more.
+    rerun: bool,
+    /// Callers waiting for the job to end.
+    waiters: Vec<tokio::sync::oneshot::Sender<()>>,
+}
+
+/// The request searches of this process, by request id.
+static JOBS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, JobState>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn jobs() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, JobState>> {
+    JOBS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Answers the waiters of request `id`'s search and forgets it, when the
+/// job's task ends in any way (also cancelled or failed).
+struct JobDone(String);
+
+impl Drop for JobDone {
+    fn drop(&mut self) {
+        let waiters = jobs()
+            .remove(&self.0)
+            .map(|s| s.waiters)
+            .unwrap_or_default();
+        for w in waiters {
+            let _ = w.send(());
+        }
+    }
+}
+
+/// Where the [`KIND_RUN`] handler finds the request service, set once the
+/// service is built (see [`register`]).
+pub type JobSlot = Arc<std::sync::OnceLock<std::sync::Weak<Requests>>>;
+
+/// The payload of a [`KIND_RUN`] task.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct JobPayload {
+    request_id: String,
+}
+
+/// Adds the [`KIND_RUN`] kind to `scheduler` and returns the slot to put
+/// the request service in once it is built. One attempt only: a retry
+/// would grab again what the first run grabbed. Call it before the
+/// scheduler runs.
+pub fn register(scheduler: &Arc<Scheduler>) -> tasks::Result<JobSlot> {
+    let slot: JobSlot = Arc::default();
+    let me = Arc::clone(&slot);
+    scheduler.register(Kind {
+        max_attempts: 1,
+        no_progress: NO_PROGRESS,
+        ..Kind::new(KIND_RUN, move |task, rt| {
+            let me = Arc::clone(&me);
+            Box::pin(async move {
+                let payload: JobPayload = task
+                    .payload
+                    .clone()
+                    .and_then(|p| serde_json::from_value(p).ok())
+                    .ok_or_else(|| TaskFailure::plain("request search: the task has no request"))?;
+                // A task resumed at start may run before the service is in
+                // the slot: wait for it a little.
+                let mut requests = None;
+                for _ in 0..300 {
+                    requests = me.get().and_then(std::sync::Weak::upgrade);
+                    if requests.is_some() || me.get().is_some() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                let requests = requests
+                    .ok_or_else(|| TaskFailure::plain("request search: requests are not running"))?;
+                if let Err(e) = requests.store.set_job(&payload.request_id, &task.job_id).await {
+                    tracing::warn!(request = %payload.request_id, error = %e, "requests: cannot save the job");
+                }
+                let report = {
+                    let rt = rt.clone();
+                    move |r: &JobResult| rt.report(tasks::to_raw(r))
+                };
+                let result = requests.job(&payload.request_id, &report).await;
+                rt.report(tasks::to_raw(&result));
+                rt.set_result(|_| tasks::to_raw(&result)).await;
+                Ok(())
+            })
+        })
+    })?;
+    Ok(slot)
+}
+
+/// Requests being searched in this process now, by id, with how many
+/// searches hold each (a sweep and a manual search can overlap). The API
+/// shows it as a request's `searching`. Process-wide so that every view of
+/// a request can read it; ids are unique, so tests do not see each other.
+static SEARCHING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, usize>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Whether request `id` is being searched now (also while its
+/// `request-search` job waits to run).
+pub fn is_searching(id: &str) -> bool {
+    jobs().contains_key(id)
+        || SEARCHING
+            .lock()
+            .expect("searching")
+            .get(id)
+            .is_some_and(|n| *n > 0)
+}
+
+/// Every request id being searched now, for tests.
+#[cfg(test)]
+pub fn searching_ids() -> Vec<String> {
+    SEARCHING
+        .lock()
+        .expect("searching")
+        .keys()
+        .cloned()
+        .collect()
+}
+
+/// Marks requests as searched until dropped, also when the search fails or
+/// its task is cancelled.
+#[must_use]
+pub struct Searching(Vec<String>);
+
+impl Searching {
+    /// Marks `ids`.
+    pub fn mark<I: IntoIterator<Item = S>, S: Into<String>>(ids: I) -> Searching {
+        let ids: Vec<String> = ids.into_iter().map(Into::into).collect();
+        let mut set = SEARCHING.lock().expect("searching");
+        for id in &ids {
+            *set.entry(id.clone()).or_default() += 1;
+        }
+        Searching(ids)
+    }
+}
+
+impl Drop for Searching {
+    fn drop(&mut self) {
+        let mut set = SEARCHING.lock().unwrap_or_else(|e| e.into_inner());
+        for id in &self.0 {
+            if let Some(n) = set.get_mut(id) {
+                *n -= 1;
+                if *n == 0 {
+                    set.remove(id);
+                }
+            }
+        }
+    }
+}
 
 /// How often the sweep looks for wanted requests.
 pub const SWEEP_EVERY: Duration = Duration::from_secs(15 * 60);
@@ -51,6 +232,82 @@ pub mod state {
     pub const CANCELLED: &str = "cancelled";
 }
 
+/// The `monitor` values of a series request. Each picks episodes with the
+/// rule of the series preset of the same name (`first` is `first_season`,
+/// `latest` is `last_season`), inside the seasons the request names.
+pub const MONITOR_VALUES: &[&str] = &[
+    "all", "future", "missing", "existing", "first", "latest", "none",
+];
+/// The `monitor_new_seasons`, `series_type` and `minimum_availability`
+/// values: those of the title settings.
+pub use crate::admin::titles::store::{MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, SERIES_TYPES};
+
+/// The options a request carries besides what it asks for, kept as JSON in
+/// `requests.options`. A field left `None` takes the default (see
+/// [`Requests::options`]). The catalog reads the title settings from the
+/// same JSON (`catalog::monitoring::RequestSettings`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TitleOptions {
+    /// The download client the grab goes to; `None` picks by the tag rule
+    /// and priority.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    /// Tags added to the title (normalized).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// The title folder under the library root; `None` takes the naming
+    /// engine's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// One of [`MONITOR_VALUES`] (series).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub monitor: Option<String>,
+    /// One of [`MONITOR_NEW_SEASONS`] (series).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub monitor_new_seasons: Option<String>,
+    /// One of [`SERIES_TYPES`] (series).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub series_type: Option<String>,
+    /// One of [`MINIMUM_AVAILABILITY`] (film).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minimum_availability: Option<String>,
+    /// Whether to search when the request is made or approved; when false
+    /// the sweep searches it after [`RESEARCH_AFTER`].
+    pub search: bool,
+    /// Whether the catalog wrote the title settings (set by the catalog).
+    pub applied: bool,
+}
+
+impl Default for TitleOptions {
+    fn default() -> TitleOptions {
+        TitleOptions {
+            client_id: None,
+            tags: Vec::new(),
+            folder: None,
+            monitor: None,
+            monitor_new_seasons: None,
+            series_type: None,
+            minimum_availability: None,
+            search: true,
+            applied: false,
+        }
+    }
+}
+
+/// One season of a series, from its stored guide.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SeasonFacts {
+    /// The season number (0 is specials).
+    pub number: u32,
+    /// Its name, when the guide has one.
+    pub name: String,
+    /// How many episodes the guide lists.
+    pub episode_count: u32,
+    /// When it first aired (`YYYY-MM-DD`), when known.
+    pub air_date: Option<String>,
+}
+
 /// A title as a request needs it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TitleFacts {
@@ -68,6 +325,35 @@ pub struct TitleFacts {
     pub imdb_id: Option<String>,
     /// The TVDB id (shows), when known.
     pub tvdb_id: Option<u32>,
+    /// Whether the row holds the provider's full details (false for a title
+    /// only seen in a search).
+    pub detailed: bool,
+    /// A Japanese animation: the original language is Japanese and the
+    /// genres include Animation.
+    pub anime: bool,
+}
+
+impl TitleFacts {
+    /// The `series_type` a request gets when it names none.
+    pub fn default_series_type(&self) -> &'static str {
+        if self.anime {
+            "anime"
+        } else {
+            "standard"
+        }
+    }
+
+    /// Whether the provider's details should be fetched before a search:
+    /// the row is a search hit, or it lacks the id indexers search by (the
+    /// IMDb id of a film, the TVDB id of a series).
+    pub fn needs_details(&self) -> bool {
+        !self.detailed
+            || match self.kind.as_str() {
+                crate::catalog::TITLE_MOVIE => self.imdb_id.is_none(),
+                crate::catalog::TITLE_SERIES => self.tvdb_id.is_none(),
+                _ => false,
+            }
+    }
 }
 
 /// Where titles come from.
@@ -77,7 +363,77 @@ pub trait Titles: Send + Sync {
     async fn title(&self, id: &str) -> Result<Option<TitleFacts>, String>;
     /// Marks the title as wanted, so the metadata sweep keeps it.
     async fn set_wanted(&self, id: &str, wanted: bool) -> Result<(), String>;
+    /// Monitors what an approved request asks for when its title is in the
+    /// request's library (see `catalog::Store::monitor_wanted`).
+    /// A title not in the library yet is left alone.
+    async fn monitor(&self, _r: &RequestRecord) -> Result<(), String> {
+        Ok(())
+    }
+    /// The seasons of the series `id` as a request into `library_id` names
+    /// them: the library series' own seasons (in its episode order) when
+    /// the title is in that library, else the stored guide (in seasons
+    /// order, the order a series added to a library starts in). Empty when
+    /// neither is stored.
+    async fn seasons(
+        &self,
+        _id: &str,
+        _library_id: Option<&str>,
+    ) -> Result<Vec<SeasonFacts>, String> {
+        Ok(Vec::new())
+    }
+    /// The folder (relative to the library root) the title `metadata_id`
+    /// has in `library_id`, when it is there with files.
+    async fn library_folder(
+        &self,
+        _metadata_id: &str,
+        _library_id: &str,
+    ) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    /// The film or series row of `metadata_id` in `library_id`, when the
+    /// library has it. Reads only the database.
+    async fn library_title(
+        &self,
+        _metadata_id: &str,
+        _library_id: &str,
+    ) -> Result<Option<LibraryTitle>, String> {
+        Ok(None)
+    }
+    /// Adds the title `metadata_id` to `library_id` (a film or series row
+    /// linked to it, with no files) when the library does not have it yet.
+    /// Returns the row and whether this call made it; `None` when this
+    /// source cannot add titles. Makes no provider call.
+    async fn add_to_library(
+        &self,
+        _metadata_id: &str,
+        _library_id: &str,
+    ) -> Result<Option<(LibraryTitle, bool)>, String> {
+        Ok(None)
+    }
+    /// Sets the `series_type` of the series row of `metadata_id` in
+    /// `library_id`.
+    async fn set_series_type(
+        &self,
+        _metadata_id: &str,
+        _library_id: &str,
+        _series_type: &str,
+    ) -> Result<(), String> {
+        Ok(())
+    }
 }
+
+/// A film or series row of a library.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LibraryTitle {
+    /// The row id (`movies.id` or `series.id`): the title page's id.
+    pub id: String,
+    /// The series' `series_type`; `None` for a film.
+    pub series_type: Option<String>,
+}
+
+/// Serializes the adds of titles to libraries in this process, so two
+/// requests made at once do not make two rows for one title.
+static ADD_TITLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[async_trait]
 impl Titles for crate::catalog::Store {
@@ -105,6 +461,8 @@ impl Titles for crate::catalog::Store {
                 .then(|| t.provider_id.parse().ok())
                 .flatten(),
             runtime_minutes: (t.runtime_s > 0).then(|| t.runtime_s as f64 / 60.0),
+            detailed: t.detailed,
+            anime: t.original_language == "ja" && t.genres.iter().any(|g| g == "Animation"),
         }))
     }
 
@@ -113,6 +471,275 @@ impl Titles for crate::catalog::Store {
             .await
             .map_err(|e| e.to_string())
     }
+
+    async fn monitor(&self, r: &RequestRecord) -> Result<(), String> {
+        let options = serde_json::to_string(&r.options).expect("options are JSON");
+        let wanted = crate::catalog::monitoring::Wanted {
+            kind: r.kind.clone(),
+            season: r.season.map(i64::from),
+            episodes: r.episodes.iter().map(|n| i64::from(*n)).collect(),
+            request_id: r.id.clone(),
+            settings: crate::catalog::monitoring::RequestSettings::parse(Some(&options)),
+        };
+        self.monitor_wanted(&r.metadata_id, &r.library_id, &wanted)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    async fn seasons(
+        &self,
+        id: &str,
+        library_id: Option<&str>,
+    ) -> Result<Vec<SeasonFacts>, String> {
+        let library = match library_id {
+            Some(library_id) => self
+                .library_seasons(id, library_id)
+                .await
+                .map_err(|e| e.to_string())?,
+            None => None,
+        };
+        let rows = match library {
+            Some(rows) => rows,
+            None => self
+                .title_guide_seasons(id)
+                .await
+                .map_err(|e| e.to_string())?,
+        };
+        Ok(rows
+            .into_iter()
+            .filter_map(|(number, name, count, date)| {
+                Some(SeasonFacts {
+                    number: u32::try_from(number).ok()?,
+                    name,
+                    episode_count: u32::try_from(count).unwrap_or(0),
+                    air_date: (!date.is_empty()).then(|| date.chars().take(10).collect()),
+                })
+            })
+            .collect())
+    }
+
+    async fn library_folder(
+        &self,
+        metadata_id: &str,
+        library_id: &str,
+    ) -> Result<Option<String>, String> {
+        for (table, series) in [("movies", false), ("series", true)] {
+            let rows = self
+                .db()
+                .query(&format!(
+                    "SELECT id FROM {table} WHERE metadata_id = ? AND library_id = ?"
+                ))
+                .bind(metadata_id)
+                .bind(library_id)
+                .fetch_all(self.db())
+                .await
+                .map_err(|e| e.to_string())?;
+            for row in &rows {
+                let id: String = row.get("id").map_err(|e| e.to_string())?;
+                let files = self
+                    .title_live_files(series, &id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let rels: Vec<String> = files.files.into_iter().map(|f| f.rel_path).collect();
+                if let Some(folder) = crate::catalog::title_remove::title_folder(&rels, series) {
+                    return Ok(Some(folder));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    async fn library_title(
+        &self,
+        metadata_id: &str,
+        library_id: &str,
+    ) -> Result<Option<LibraryTitle>, String> {
+        let row = self
+            .db()
+            .query(
+                "SELECT id, NULL AS series_type FROM movies WHERE metadata_id = ? AND library_id = ? \
+                 UNION ALL SELECT id, series_type FROM series WHERE metadata_id = ? AND library_id = ? \
+                 ORDER BY id LIMIT 1",
+            )
+            .bind(metadata_id)
+            .bind(library_id)
+            .bind(metadata_id)
+            .bind(library_id)
+            .fetch_optional(self.db())
+            .await
+            .map_err(|e| e.to_string())?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        Ok(Some(LibraryTitle {
+            id: row.get("id").map_err(|e| e.to_string())?,
+            series_type: row.get("series_type").map_err(|e| e.to_string())?,
+        }))
+    }
+
+    async fn add_to_library(
+        &self,
+        metadata_id: &str,
+        library_id: &str,
+    ) -> Result<Option<(LibraryTitle, bool)>, String> {
+        let _held = ADD_TITLE.lock().await;
+        if let Some(have) = self.library_title(metadata_id, library_id).await? {
+            return Ok(Some((have, false)));
+        }
+        let t = self
+            .get_title_metadata(metadata_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let movie = t.kind == crate::catalog::TITLE_MOVIE;
+        let owner = if movie {
+            crate::catalog::OWNER_MOVIE
+        } else {
+            crate::catalog::OWNER_SERIES
+        };
+        let id = if movie {
+            let mut row = crate::catalog::Movie {
+                library_id: library_id.to_string(),
+                title: t.title.clone(),
+                sort_title: crate::scan::parse::sort_title(&t.title),
+                year: t.year,
+                match_status: crate::catalog::MATCH_MATCHED.to_string(),
+                original_title: t.original_title.clone(),
+                original_language: t.original_language.clone(),
+                ..crate::catalog::Movie::default()
+            };
+            self.create_movie(&mut row)
+                .await
+                .map_err(|e| e.to_string())?;
+            row.id
+        } else {
+            let mut row = crate::catalog::Series {
+                library_id: library_id.to_string(),
+                title: t.title.clone(),
+                sort_title: crate::scan::parse::sort_title(&t.title),
+                year: t.year,
+                match_status: crate::catalog::MATCH_MATCHED.to_string(),
+                original_title: t.original_title.clone(),
+                original_language: t.original_language.clone(),
+                ..crate::catalog::Series::default()
+            };
+            self.create_series(&mut row)
+                .await
+                .map_err(|e| e.to_string())?;
+            row.id
+        };
+        // The provider ids, so the metadata refresh finds the title.
+        let mut ids = self
+            .external_ids(owner, metadata_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        if !t.provider.is_empty() && !t.provider_id.is_empty() {
+            ids.entry(t.provider.clone())
+                .or_insert(t.provider_id.clone());
+        }
+        for (provider, external) in &ids {
+            self.set_external_id(owner, &id, provider, external)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        // Linking applies the open requests' title settings.
+        self.link_metadata(owner, &id, metadata_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let added = self
+            .library_title(metadata_id, library_id)
+            .await?
+            .unwrap_or(LibraryTitle {
+                id,
+                series_type: (!movie).then(|| "standard".to_string()),
+            });
+        Ok(Some((added, true)))
+    }
+
+    async fn set_series_type(
+        &self,
+        metadata_id: &str,
+        library_id: &str,
+        series_type: &str,
+    ) -> Result<(), String> {
+        self.db()
+            .query("UPDATE series SET series_type = ? WHERE metadata_id = ? AND library_id = ?")
+            .bind(series_type)
+            .bind(metadata_id)
+            .bind(library_id)
+            .execute(self.db())
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Fetches a title's full details from its metadata provider.
+#[async_trait]
+pub trait TitleDetails: Send + Sync {
+    /// Fetches the details of the titles_metadata row `id` and stores them
+    /// (a detailed row and its external ids), so [`Titles::title`] then
+    /// returns the IMDb id, TVDB id and runtime the provider knows.
+    async fn fetch_details(&self, id: &str) -> Result<(), String>;
+    /// Fetches and stores the guide (seasons, episodes) of the series row
+    /// `id`, so [`Titles::seasons`] then lists its seasons.
+    async fn fetch_guide(&self, _id: &str) -> Result<(), String> {
+        Ok(())
+    }
+    /// Refreshes the metadata of the library row `id` (a film when `movie`,
+    /// else a series), so a series just added gets its season and episode
+    /// rows.
+    async fn refresh_library_title(&self, _movie: bool, _id: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl TitleDetails for crate::metadata::Service {
+    async fn fetch_details(&self, id: &str) -> Result<(), String> {
+        self.fetch_title_details(id)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn fetch_guide(&self, id: &str) -> Result<(), String> {
+        self.fetch_title_guide(id, &CancellationToken::new())
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn refresh_library_title(&self, movie: bool, id: &str) -> Result<(), String> {
+        let cancel = CancellationToken::new();
+        let (_, error) = if movie {
+            self.refresh_movie(id, &cancel).await
+        } else {
+            self.refresh_series(id, &cancel).await
+        };
+        match error {
+            Some(e) => Err(e.to_string()),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A request in words, as its job's subject names it: a film with its
+/// year; a series with the season, the episode, the number of episodes, or
+/// "All seasons" for a request not yet split by season.
+pub fn request_subject(title: &str, year: Option<u16>, r: &RequestRecord) -> String {
+    let film = r.kind == "movie";
+    let name = super::titles::title_subject(title, year.map(i64::from), film);
+    if film {
+        return name;
+    }
+    let scope = match (r.season, r.episodes.as_slice()) {
+        (None, _) => "All seasons".to_string(),
+        (Some(0), []) => "Specials".to_string(),
+        (Some(s), []) => format!("Season {s}"),
+        (Some(s), [e]) => format!("S{s:02}E{e:02}"),
+        (Some(0), many) => format!("Specials · {} episodes", many.len()),
+        (Some(s), many) => format!("Season {s} · {} episodes", many.len()),
+    };
+    format!("{name} · {scope}")
 }
 
 /// A stored request.
@@ -148,6 +775,16 @@ pub struct RequestRecord {
     pub created_at: Timestamp,
     /// When it last changed.
     pub updated_at: Timestamp,
+    /// The options picked when it was made.
+    pub options: TitleOptions,
+    /// The `request-search` job that searched it last (or searches it now).
+    pub job_id: Option<String>,
+    /// When the sweep searches it again after a provider outage failed its
+    /// grab (`None`: the plain [`RESEARCH_AFTER`] wait).
+    pub retry_at: Option<Timestamp>,
+    /// How many provider-outage retries in a row it had (picks the next
+    /// wait in [`RETRY_BACKOFF`]).
+    pub retry_count: u32,
 }
 
 impl RequestRecord {
@@ -167,15 +804,15 @@ pub struct RequestStore {
 }
 
 impl RequestStore {
-    /// The database, for tests that set up rows beside it.
-    #[cfg(test)]
+    /// The database (tests also set up rows beside it).
     pub fn db(&self) -> Db {
         self.db.clone()
     }
 }
 
 const COLUMNS: &str = "id, user_id, metadata_id, kind, library_id, profile_id, season, episodes, \
-     state, reason, grab_id, approved_by, searched_at, created_at, updated_at";
+     state, reason, grab_id, approved_by, searched_at, created_at, updated_at, options, job_id, \
+     retry_at, retry_count";
 
 fn scan(row: &Row) -> Result<RequestRecord, db::Error> {
     let season: Option<i64> = row.get("season")?;
@@ -199,6 +836,14 @@ fn scan(row: &Row) -> Result<RequestRecord, db::Error> {
         searched_at: searched.map(Timestamp),
         created_at: Timestamp(row.get("created_at")?),
         updated_at: Timestamp(row.get("updated_at")?),
+        options: row
+            .get::<Option<String>>("options")?
+            .filter(|o| !o.is_empty())
+            .and_then(|o| serde_json::from_str(&o).ok())
+            .unwrap_or_default(),
+        job_id: row.get("job_id")?,
+        retry_at: row.get::<Option<i64>>("retry_at")?.map(Timestamp),
+        retry_count: u32::try_from(row.get::<i64>("retry_count")?).unwrap_or(0),
     })
 }
 
@@ -211,7 +856,8 @@ impl RequestStore {
     /// Records a request.
     pub async fn insert(&self, r: &RequestRecord) -> Result<(), db::Error> {
         let sql = format!(
-            "INSERT INTO requests ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO requests ({COLUMNS}) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         self.db
             .query(&sql)
@@ -233,6 +879,10 @@ impl RequestStore {
             .bind(r.searched_at.map(|t| t.0))
             .bind(r.created_at.0)
             .bind(r.updated_at.0)
+            .bind(serde_json::to_string(&r.options).expect("options are JSON"))
+            .bind(r.job_id.clone())
+            .bind(r.retry_at.map(|t| t.0))
+            .bind(i64::from(r.retry_count))
             .execute(&self.db)
             .await?;
         Ok(())
@@ -267,6 +917,58 @@ impl RequestStore {
         rows.iter().map(scan).collect()
     }
 
+    /// The open requests (pending, wanted, grabbed) for the title
+    /// `metadata_id`, oldest first.
+    pub async fn open_for_title(&self, metadata_id: &str) -> Result<Vec<RequestRecord>, db::Error> {
+        let sql = format!(
+            "SELECT {COLUMNS} FROM requests WHERE metadata_id = ? \
+             AND state IN ('pending', 'wanted', 'grabbed') ORDER BY created_at, id"
+        );
+        let rows = self
+            .db
+            .query(&sql)
+            .bind(metadata_id)
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter().map(scan).collect()
+    }
+
+    /// The `available` requests for the title `metadata_id` whose grab is
+    /// one of `grab_ids`, oldest first.
+    pub async fn available_for_grabs(
+        &self,
+        metadata_id: &str,
+        grab_ids: &[&str],
+    ) -> Result<Vec<RequestRecord>, db::Error> {
+        if grab_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "SELECT {COLUMNS} FROM requests WHERE metadata_id = ? AND state = ? \
+             AND grab_id IN ({}) ORDER BY created_at, id",
+            vec!["?"; grab_ids.len()].join(", ")
+        );
+        let mut query = self.db.query(&sql).bind(metadata_id).bind(state::AVAILABLE);
+        for id in grab_ids {
+            query = query.bind(*id);
+        }
+        let rows = query.fetch_all(&self.db).await?;
+        rows.iter().map(scan).collect()
+    }
+
+    /// The grabs that open requests point to.
+    pub async fn open_grab_ids(&self) -> Result<std::collections::HashSet<String>, db::Error> {
+        let rows = self
+            .db
+            .query(
+                "SELECT grab_id FROM requests WHERE grab_id IS NOT NULL \
+                 AND state IN ('pending', 'wanted', 'grabbed')",
+            )
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter().map(|row| row.get("grab_id")).collect()
+    }
+
     /// The name shown for each user who made a request: the display name,
     /// else the user name.
     pub async fn user_names(&self) -> Result<std::collections::HashMap<String, String>, db::Error> {
@@ -291,29 +993,100 @@ impl RequestStore {
             .collect()
     }
 
-    /// The open request that follows `grab_id`, if any.
+    /// The open request that holds `grab_id`, if any: the request the grab
+    /// names (`grabs.request_id`), else the request whose latest grab it is
+    /// (`requests.grab_id`, for grabs made before the column).
     pub async fn by_grab(&self, grab_id: &str) -> Result<Option<RequestRecord>, db::Error> {
-        let sql = format!("SELECT {COLUMNS} FROM requests WHERE grab_id = ? AND state = ?");
+        let sql = format!(
+            "SELECT {COLUMNS} FROM requests WHERE state IN ('pending', 'wanted', 'grabbed') AND (\
+             id = (SELECT request_id FROM grabs WHERE id = ?) \
+             OR (grab_id = ? AND NOT EXISTS (\
+                 SELECT 1 FROM grabs WHERE id = ? AND request_id IS NOT NULL))) \
+             ORDER BY created_at, id LIMIT 1"
+        );
         let row = self
             .db
             .query(&sql)
             .bind(grab_id)
-            .bind(state::GRABBED)
+            .bind(grab_id)
+            .bind(grab_id)
             .fetch_optional(&self.db)
             .await?;
         row.as_ref().map(scan).transpose()
     }
 
-    /// Wanted requests not searched since `before`, oldest first.
+    /// Whether a request holds `grab_id` (made it, or points to it). A grab
+    /// a request holds is the request's to search again after a failure.
+    pub async fn holds_grab(&self, grab_id: &str) -> Result<bool, db::Error> {
+        let row = self
+            .db
+            .query(
+                "SELECT (EXISTS (SELECT 1 FROM grabs WHERE id = ? AND request_id IS NOT NULL) \
+                 OR EXISTS (SELECT 1 FROM requests WHERE grab_id = ? \
+                     AND state IN ('pending', 'wanted', 'grabbed'))) AS held",
+            )
+            .bind(grab_id)
+            .bind(grab_id)
+            .fetch_optional(&self.db)
+            .await?;
+        Ok(match row {
+            Some(row) => row.get::<i64>("held")? != 0,
+            None => false,
+        })
+    }
+
+    /// Sets the job that searches request `id`.
+    pub async fn set_job(&self, id: &str, job_id: &str) -> Result<(), db::Error> {
+        self.db
+            .query("UPDATE requests SET job_id = ? WHERE id = ?")
+            .bind(job_id)
+            .bind(id)
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// Sets (or clears) the provider-outage retry of request `id`.
+    pub async fn set_retry(
+        &self,
+        id: &str,
+        retry_at: Option<Timestamp>,
+        retry_count: u32,
+    ) -> Result<(), db::Error> {
+        self.db
+            .query("UPDATE requests SET retry_at = ?, retry_count = ? WHERE id = ?")
+            .bind(retry_at.map(|t| t.0))
+            .bind(i64::from(retry_count))
+            .bind(id)
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// Wanted requests due a search, oldest first: those with a
+    /// provider-outage retry whose time (`retry_at`) is before `now`, and
+    /// those with none not searched since `before`.
     pub async fn due(&self, before: Timestamp) -> Result<Vec<RequestRecord>, db::Error> {
+        self.due_at(before, Timestamp::now()).await
+    }
+
+    /// As [`Self::due`], with the clock given.
+    pub async fn due_at(
+        &self,
+        before: Timestamp,
+        now: Timestamp,
+    ) -> Result<Vec<RequestRecord>, db::Error> {
         let sql = format!(
-            "SELECT {COLUMNS} FROM requests WHERE state = ? \
-             AND (searched_at IS NULL OR searched_at < ?) ORDER BY created_at, id"
+            "SELECT {COLUMNS} FROM requests WHERE state = ? AND (\
+             (retry_at IS NOT NULL AND retry_at <= ?) \
+             OR (retry_at IS NULL AND (searched_at IS NULL OR searched_at < ?))) \
+             ORDER BY created_at, id"
         );
         let rows = self
             .db
             .query(&sql)
             .bind(state::WANTED)
+            .bind(now.0)
             .bind(before.0)
             .fetch_all(&self.db)
             .await?;
@@ -342,6 +1115,66 @@ impl RequestStore {
         Ok(n > 0)
     }
 
+    /// Updates the season, episodes and options (what the request covers).
+    pub async fn save_scope(&self, r: &RequestRecord) -> Result<(), db::Error> {
+        self.db
+            .query(
+                "UPDATE requests SET season = ?, episodes = ?, options = ?, updated_at = ? \
+                 WHERE id = ?",
+            )
+            .bind(r.season.map(i64::from))
+            .bind(
+                (!r.episodes.is_empty())
+                    .then(|| serde_json::to_string(&r.episodes).expect("numbers are JSON")),
+            )
+            .bind(serde_json::to_string(&r.options).expect("options are JSON"))
+            .bind(r.updated_at.0)
+            .bind(r.id.as_str())
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// Sets the episodes of `id` to `episodes` only while they are still
+    /// `old` (a compare and swap, so two requests that widen one record at
+    /// once do not lose an episode). False when they changed in between.
+    pub async fn widen_episodes(
+        &self,
+        id: &str,
+        old: &[u32],
+        episodes: &[u32],
+        updated_at: Timestamp,
+    ) -> Result<bool, db::Error> {
+        let json = |e: &[u32]| {
+            (!e.is_empty()).then(|| serde_json::to_string(e).expect("numbers are JSON"))
+        };
+        let n = self
+            .db
+            .query(
+                "UPDATE requests SET episodes = ?, updated_at = ? \
+                 WHERE id = ? AND COALESCE(episodes, '') = ?",
+            )
+            .bind(json(episodes))
+            .bind(updated_at.0)
+            .bind(id)
+            .bind(json(old).unwrap_or_default())
+            .execute(&self.db)
+            .await?;
+        Ok(n > 0)
+    }
+
+    /// Updates the options only.
+    pub async fn save_options(&self, r: &RequestRecord) -> Result<(), db::Error> {
+        self.db
+            .query("UPDATE requests SET options = ?, updated_at = ? WHERE id = ?")
+            .bind(serde_json::to_string(&r.options).expect("options are JSON"))
+            .bind(r.updated_at.0)
+            .bind(r.id.as_str())
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
     /// Updates the state, reason, grab, approver and search time.
     pub async fn save(&self, r: &RequestRecord) -> Result<(), db::Error> {
         self.db
@@ -362,19 +1195,339 @@ impl RequestStore {
     }
 }
 
+/// What one open season request covers after a regroup: the new season
+/// and its episodes (`None`: the whole season).
+type Remapped = Vec<(u32, Option<Vec<u32>>)>;
+
+/// Where the episodes of `r` went in `moves`, by new season. A whole-season
+/// request stays whole for each new season it fills completely.
+fn remap_request(r: &RequestRecord, moves: &[crate::catalog::EpisodeMove]) -> Option<Remapped> {
+    let season = i64::from(r.season?);
+    let mut to_of = std::collections::HashMap::new();
+    let mut new_sizes: std::collections::BTreeMap<i64, usize> = Default::default();
+    for m in moves {
+        to_of.insert(m.from, m.to);
+        *new_sizes.entry(m.to.0).or_default() += 1;
+    }
+    let old: Vec<(i64, i64)> = if r.episodes.is_empty() {
+        moves
+            .iter()
+            .filter(|m| m.from.0 == season)
+            .map(|m| m.from)
+            .collect()
+    } else {
+        r.episodes.iter().map(|e| (season, i64::from(*e))).collect()
+    };
+    if old.is_empty() {
+        return None;
+    }
+    let mut groups: std::collections::BTreeMap<i64, Vec<u32>> = Default::default();
+    for place in old {
+        let (s, n) = to_of.get(&place).copied().unwrap_or(place);
+        if let (Ok(s), Ok(n)) = (u32::try_from(s), u32::try_from(n)) {
+            groups.entry(i64::from(s)).or_default().push(n);
+        }
+    }
+    Some(
+        groups
+            .into_iter()
+            .map(|(s, mut episodes)| {
+                episodes.sort_unstable();
+                episodes.dedup();
+                let whole = r.episodes.is_empty()
+                    && new_sizes.get(&s).copied().unwrap_or(0) == episodes.len();
+                (s as u32, (!whole).then_some(episodes))
+            })
+            .collect(),
+    )
+}
+
+impl RequestStore {
+    /// Moves the open season requests of library series `series_id` after
+    /// its episode rows moved (`moves`, every numbered row): each request
+    /// then names the seasons and numbers its episodes have now. A request
+    /// whose episodes now span seasons is split (copies with new ids); two
+    /// requests that now name one season merge into the older one and the
+    /// other is cancelled as a duplicate. The grab targets of the series
+    /// follow too (see [`super::grab_regroup::remap_grabs`]). One
+    /// transaction; the regroup itself runs the same work in its own
+    /// transaction (the [`crate::catalog::RegroupHook`]).
+    pub async fn remap_series(
+        &self,
+        series_id: &str,
+        moves: &[crate::catalog::EpisodeMove],
+        now: Timestamp,
+    ) -> Result<(), db::Error> {
+        let mut tx = self.db.begin().await?;
+        remap_requests(&mut tx, series_id, moves, now).await?;
+        super::grab_regroup::remap_grabs(&mut tx, series_id, moves).await?;
+        tx.commit().await
+    }
+}
+
+/// The request half of [`RequestStore::remap_series`], in `tx`. A request
+/// merged into another and cancelled hands its grabs, its grab link and its
+/// issues to the request that holds its episodes now.
+async fn remap_requests(
+    tx: &mut db::Tx,
+    series_id: &str,
+    moves: &[crate::catalog::EpisodeMove],
+    now: Timestamp,
+) -> Result<(), db::Error> {
+    let Some(series) = tx
+        .query("SELECT metadata_id, library_id FROM series WHERE id = ?")
+        .bind(series_id)
+        .fetch_optional_tx(tx)
+        .await?
+    else {
+        return Ok(());
+    };
+    let metadata_id: Option<String> = series.get("metadata_id")?;
+    let Some(metadata_id) = metadata_id.filter(|m| !m.is_empty()) else {
+        return Ok(());
+    };
+    let library_id: String = series.get("library_id")?;
+    let sql = format!(
+        "SELECT {COLUMNS} FROM requests WHERE metadata_id = ? AND library_id = ? \
+         AND season IS NOT NULL AND state IN ('pending', 'wanted', 'grabbed') \
+         ORDER BY created_at, id"
+    );
+    let open: Vec<RequestRecord> = tx
+        .query(&sql)
+        .bind(metadata_id.as_str())
+        .bind(library_id.as_str())
+        .fetch_all_tx(tx)
+        .await?
+        .iter()
+        .map(scan)
+        .collect::<Result<_, _>>()?;
+    // The final record of each season: the request that holds it, else
+    // the oldest that names it (or a copy of that one when it already
+    // holds another season).
+    struct Final {
+        from: usize,
+        id: String,
+        /// A new request, a copy of `from`.
+        copy: bool,
+        episodes: Option<Vec<u32>>,
+        /// Every request merged into it asked for whole seasons.
+        whole: bool,
+    }
+    // How many episodes each season holds after the moves.
+    let mut sizes: std::collections::BTreeMap<u32, usize> = Default::default();
+    for m in moves {
+        if let Ok(season) = u32::try_from(m.to.0) {
+            *sizes.entry(season).or_default() += 1;
+        }
+    }
+    let mut finals: std::collections::BTreeMap<u32, Final> = Default::default();
+    let mut kept: std::collections::HashSet<usize> = Default::default();
+    // The request that now holds the episodes of each request, by index:
+    // the first season its episodes went to.
+    let mut heir: std::collections::HashMap<usize, String> = Default::default();
+    let mut changed = false;
+    // Where each request's episodes go, by new season.
+    let mut placed: Vec<(usize, u32, Option<Vec<u32>>)> = Vec::new();
+    for (k, r) in open.iter().enumerate() {
+        let groups = match remap_request(r, moves) {
+            Some(groups) => groups,
+            None => vec![(
+                r.season.unwrap_or(0),
+                (!r.episodes.is_empty()).then(|| r.episodes.clone()),
+            )],
+        };
+        let same = groups.len() == 1
+            && groups[0].0 == r.season.unwrap_or(0)
+            && groups[0].1.clone().unwrap_or_default() == r.episodes;
+        changed |= !same;
+        placed.extend(groups.into_iter().map(|(s, e)| (k, s, e)));
+    }
+    // The request that holds a season keeps it; else the oldest that
+    // names it takes it.
+    placed.sort_by_key(|(k, s, _)| (open[*k].season != Some(*s), *k));
+    for (k, season, episodes) in placed {
+        let r = &open[k];
+        match finals.get_mut(&season) {
+            Some(f) => {
+                changed = true;
+                heir.entry(k).or_insert_with(|| f.id.clone());
+                f.whole &= r.episodes.is_empty();
+                f.episodes = match (f.episodes.take(), episodes) {
+                    (Some(mut a), Some(b)) => {
+                        a.extend(b);
+                        a.sort_unstable();
+                        a.dedup();
+                        // Whole seasons that join into one ask for
+                        // the whole of it.
+                        let full = sizes.get(&season).copied() == Some(a.len());
+                        (!(f.whole && full)).then_some(a)
+                    }
+                    _ => None,
+                };
+            }
+            None => {
+                let copy = !kept.insert(k);
+                let id = if copy {
+                    crate::catalog::new_id()
+                } else {
+                    r.id.clone()
+                };
+                heir.entry(k).or_insert_with(|| id.clone());
+                finals.insert(
+                    season,
+                    Final {
+                        from: k,
+                        id,
+                        copy,
+                        episodes,
+                        whole: r.episodes.is_empty(),
+                    },
+                );
+            }
+        }
+    }
+    if !changed {
+        return Ok(());
+    }
+    let json = |e: &Option<Vec<u32>>| {
+        e.as_ref()
+            .filter(|e| !e.is_empty())
+            .map(|e| serde_json::to_string(e).expect("numbers are JSON"))
+    };
+    // Copies first, so a cancelled request has its heir to hand over to.
+    for (season, f) in finals.iter().filter(|(_, f)| f.copy) {
+        let mut copy = open[f.from].clone();
+        copy.id = f.id.clone();
+        copy.season = Some(*season);
+        copy.episodes = f.episodes.clone().unwrap_or_default();
+        copy.grab_id = None;
+        copy.job_id = None;
+        copy.updated_at = now;
+        // Out of the open-season index until every request is in place.
+        let insert = format!(
+            "INSERT INTO requests ({COLUMNS}) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        );
+        tx.query(&insert)
+            .bind(copy.id.as_str())
+            .bind(copy.user_id.as_str())
+            .bind(copy.metadata_id.as_str())
+            .bind(copy.kind.as_str())
+            .bind(copy.library_id.as_str())
+            .bind(copy.profile_id.as_str())
+            .bind(-1 - i64::from(*season))
+            .bind(json(&f.episodes))
+            .bind(copy.state.as_str())
+            .bind(copy.reason.clone())
+            .bind(copy.grab_id.clone())
+            .bind(copy.approved_by.clone())
+            .bind(copy.searched_at.map(|t| t.0))
+            .bind(copy.created_at.0)
+            .bind(copy.updated_at.0)
+            .bind(serde_json::to_string(&copy.options).expect("options are JSON"))
+            .bind(copy.job_id.clone())
+            .bind(copy.retry_at.map(|t| t.0))
+            .bind(i64::from(copy.retry_count))
+            .execute_tx(tx)
+            .await?;
+    }
+    for (k, r) in open.iter().enumerate() {
+        if kept.contains(&k) {
+            continue;
+        }
+        if let Some(heir) = heir.get(&k) {
+            hand_over(tx, r, heir).await?;
+        }
+        tx.query(
+            "UPDATE requests SET state = ?, reason = 'duplicate', updated_at = ? WHERE id = ?",
+        )
+        .bind(state::CANCELLED)
+        .bind(now.0)
+        .bind(r.id.as_str())
+        .execute_tx(tx)
+        .await?;
+    }
+    // Out of the open-season index first, then into place.
+    for (n, k) in kept.iter().enumerate() {
+        tx.query("UPDATE requests SET season = ? WHERE id = ?")
+            .bind(-1_000_000 - n as i64)
+            .bind(open[*k].id.as_str())
+            .execute_tx(tx)
+            .await?;
+    }
+    for (season, f) in &finals {
+        tx.query("UPDATE requests SET season = ?, episodes = ?, updated_at = ? WHERE id = ?")
+            .bind(i64::from(*season))
+            .bind(json(&f.episodes))
+            .bind(now.0)
+            .bind(f.id.as_str())
+            .execute_tx(tx)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Hands what links to request `r` (its grabs, its grab, the issues that
+/// name it) to request `heir`, before `r` is cancelled as its duplicate.
+async fn hand_over(tx: &mut db::Tx, r: &RequestRecord, heir: &str) -> Result<(), db::Error> {
+    tx.query("UPDATE grabs SET request_id = ? WHERE request_id = ?")
+        .bind(heir)
+        .bind(r.id.as_str())
+        .execute_tx(tx)
+        .await?;
+    if let Some(grab) = &r.grab_id {
+        tx.query("UPDATE requests SET grab_id = ? WHERE id = ? AND grab_id IS NULL")
+            .bind(grab.as_str())
+            .bind(heir)
+            .execute_tx(tx)
+            .await?;
+        tx.query("UPDATE grabs SET request_id = ? WHERE id = ? AND request_id IS NULL")
+            .bind(heir)
+            .bind(grab.as_str())
+            .execute_tx(tx)
+            .await?;
+    }
+    tx.query("UPDATE issues SET request_id = ? WHERE request_id = ?")
+        .bind(heir)
+        .bind(r.id.as_str())
+        .execute_tx(tx)
+        .await?;
+    Ok(())
+}
+
+#[async_trait::async_trait]
+impl crate::catalog::RegroupHook for RequestStore {
+    async fn regrouped(
+        &self,
+        tx: &mut db::Tx,
+        series_id: &str,
+        moves: &[crate::catalog::EpisodeMove],
+    ) -> Result<(), db::Error> {
+        remap_requests(tx, series_id, moves, Timestamp::now()).await?;
+        super::grab_regroup::remap_grabs(tx, series_id, moves).await
+    }
+}
+
 /// What someone asks for.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct NewRequest {
     /// The titles_metadata row of a film or a series.
     pub metadata_id: String,
-    /// The library it goes into.
+    /// The library it goes into; empty takes the default library of the
+    /// title's kind (the first by name the caller may see).
     pub library_id: String,
-    /// The quality profile; `None` takes the first profile by name.
+    /// The quality profile; `None` takes the library's default profile,
+    /// else the first by name.
     pub profile_id: Option<String>,
-    /// The season (series only; required for them).
+    /// One season (series only), with `episodes`.
     pub season: Option<u32>,
-    /// Episode numbers; empty asks for the whole season.
+    /// Episode numbers of `season`; empty asks for the whole season.
     pub episodes: Vec<u32>,
+    /// Several whole seasons (series only); one request is made per season.
+    /// With neither `season` nor `seasons`, every season but the specials.
+    pub seasons: Vec<u32>,
+    /// The other options; their defaults when left out.
+    pub options: TitleOptions,
 }
 
 /// Who acts.
@@ -384,6 +1537,46 @@ pub struct Actor {
     pub id: String,
     /// Whether the user is an administrator.
     pub is_admin: bool,
+}
+
+/// What [`Requests::store_request`] did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Created {
+    /// The records that answer the request, by season: made, widened, or
+    /// already open and covering what was asked.
+    pub records: Vec<RequestRecord>,
+    /// The wanted records made or widened, which the later step
+    /// ([`Requests::follow_up`]) takes.
+    pub follow: Vec<String>,
+    /// The records made or widened (any state).
+    pub changed: Vec<String>,
+    /// The library title's id (`movies.id` or `series.id`), when the title
+    /// is in the library.
+    pub title_id: Option<String>,
+    /// Whether this request added the title to the library.
+    pub title_added: bool,
+    /// Whether a later step runs (search, and the split of a request with
+    /// no season).
+    pub searching: bool,
+}
+
+impl Created {
+    /// Whether this call stored or widened a record (false: open requests
+    /// already covered everything asked).
+    pub fn changed_any(&self) -> bool {
+        !self.changed.is_empty()
+    }
+}
+
+/// How [`Requests::place`] answered a season.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Placed {
+    /// A new record.
+    Made,
+    /// An open record, with more episodes now.
+    Widened,
+    /// An open record that already covered it.
+    Covered,
 }
 
 /// A request that cannot be made or changed.
@@ -408,13 +1601,242 @@ pub enum RequestError {
     /// The request is not in a state that allows this.
     #[error("request: it is {0}")]
     WrongState(String),
+    /// A field that breaks a rule: the field and why.
+    #[error("request: {1}")]
+    Invalid(&'static str, String),
+    /// The picked folder already holds files that are not the title's: the
+    /// folder.
+    #[error("request: the folder {0:?} is taken")]
+    FolderTaken(String),
+    /// The film already has an open request in the library: its id.
+    #[error("request: the film already has an open request")]
+    Exists(String),
     /// A store failed.
     #[error("request: {0}")]
     Store(String),
 }
 
+/// What a caller may pick when requesting a title, with the defaults: the
+/// `GET /api/v1/requests/options` answer.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RequestOptions {
+    /// The titles_metadata row.
+    pub metadata_id: String,
+    /// `movie` or `series`.
+    pub kind: String,
+    /// Whether the caller may pick the options beyond the library and the
+    /// seasons (`request_advanced`). Without it the lists below are empty.
+    pub advanced: bool,
+    /// The libraries of the title's kind the caller may see, by name.
+    pub libraries: Vec<LibraryChoice>,
+    /// The quality profiles, by name.
+    pub profiles: Vec<NamedChoice>,
+    /// The enabled download clients the title's tags allow, by priority
+    /// then name. `default` marks the one an unpinned grab picks for each
+    /// protocol.
+    pub clients: Vec<ClientChoice>,
+    /// Every tag in use on a title, an indexer or a client, sorted.
+    pub tags: Vec<String>,
+    /// The seasons of a series in the default library (see
+    /// [`LibraryChoice::seasons`]; empty for a film).
+    pub seasons: Vec<SeasonFacts>,
+    /// The values a request that leaves a field out gets.
+    pub defaults: OptionDefaults,
+}
+
+/// A library a request may go into.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LibraryChoice {
+    /// The library id.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// The profile a request into it gets by default.
+    pub profile_id: Option<String>,
+    /// Whether it is the default library.
+    pub default: bool,
+    /// The seasons of a series as a request into this library names them:
+    /// the library series' own seasons, in its episode order, when the
+    /// title is in it, else the guide's (empty for a film).
+    pub seasons: Vec<SeasonFacts>,
+}
+
+/// A quality profile.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NamedChoice {
+    /// The id.
+    pub id: String,
+    /// The name.
+    pub name: String,
+    /// Whether it is the default (of the default library).
+    pub default: bool,
+}
+
+/// A download client a request may pin.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ClientChoice {
+    /// The id.
+    pub id: String,
+    /// The name.
+    pub name: String,
+    /// `usenet` or `torrent`.
+    pub protocol: String,
+    /// Whether an unpinned grab of this protocol picks it.
+    pub default: bool,
+}
+
+/// The defaults of a request.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OptionDefaults {
+    /// The default library; `None` when the caller may see none of the kind.
+    pub library_id: Option<String>,
+    /// The default library's profile.
+    pub profile_id: Option<String>,
+    /// Always `None`: the client is picked per release by the tag rule and
+    /// priority (`clients[].default`).
+    pub client_id: Option<String>,
+    /// No tags are added.
+    pub tags: Vec<String>,
+    /// `None`: the naming engine's folder.
+    pub folder: Option<String>,
+    /// Search when the request is made.
+    pub search: bool,
+    /// Series: `all`.
+    pub monitor: Option<String>,
+    /// Series: `all`.
+    pub monitor_new_seasons: Option<String>,
+    /// Series: `standard`.
+    pub series_type: Option<String>,
+    /// Film: `released`.
+    pub minimum_availability: Option<String>,
+    /// Series: every season but the specials.
+    pub seasons: Vec<u32>,
+}
+
+/// The profile of a request or title that names none: the library's
+/// default (`defaults`), else the first quality profile by name. `None`
+/// when there is no profile at all.
+pub(crate) async fn default_profile_id(
+    quality: &QualityStore,
+    defaults: Option<&crate::admin::acquisition::store::Store>,
+    library_id: &str,
+) -> Result<Option<String>, String> {
+    if let Some(store) = defaults {
+        if let Some(id) = store
+            .library_profile(library_id)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            return Ok(Some(id));
+        }
+    }
+    Ok(quality
+        .list_profiles()
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .next()
+        .map(|p| p.id))
+}
+
+/// Whether `err` is a unique-index violation (here: a second open request
+/// for one title, library and season).
+fn is_unique_violation(err: &db::Error) -> bool {
+    let m = err.to_string().to_lowercase();
+    m.contains("unique") || m.contains("duplicate key")
+}
+
+/// The union of two episode lists of one season; an empty list is the whole
+/// season and wins.
+fn widen(have: &[u32], more: &[u32]) -> Vec<u32> {
+    if have.is_empty() || more.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<u32> = have.iter().chain(more).copied().collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 fn store_err(e: impl std::fmt::Display) -> RequestError {
     RequestError::Store(e.to_string())
+}
+
+/// What a request has of what it asks for: its aired episodes (a film
+/// counts as one), and how many have a live file or an imported grab of
+/// the request.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Coverage {
+    /// Aired episodes asked for.
+    pub total: u32,
+    /// Those with a live file or an imported grab of the request.
+    pub covered: u32,
+    /// The numbers of the others, in order.
+    pub missing: Vec<u32>,
+}
+
+impl Coverage {
+    /// Every aired episode is covered (and one has aired).
+    pub fn complete(&self) -> bool {
+        self.total > 0 && self.covered >= self.total
+    }
+
+    /// The reason of a request that still misses episodes, such as
+    /// `No release found yet for 4 of 12 episodes (E2–E5)`.
+    pub fn missing_text(&self) -> String {
+        if self.total == 0 {
+            return "none of the requested episodes has aired yet".into();
+        }
+        if self.missing.is_empty() {
+            return "no release found yet".into();
+        }
+        let n = self.missing.len();
+        let noun = if self.total == 1 {
+            "episode"
+        } else {
+            "episodes"
+        };
+        format!(
+            "No release found yet for {n} of {} {noun} ({})",
+            self.total,
+            episode_ranges(&self.missing)
+        )
+    }
+}
+
+/// `2, 3, 4, 5, 7` as `E2–E5, E7`.
+fn episode_ranges(numbers: &[u32]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < numbers.len() {
+        let start = numbers[i];
+        let mut end = start;
+        while i + 1 < numbers.len() && numbers[i + 1] == end + 1 {
+            i += 1;
+            end = numbers[i];
+        }
+        parts.push(if end == start {
+            format!("E{start}")
+        } else {
+            format!("E{start}\u{2013}E{end}")
+        });
+        i += 1;
+    }
+    parts.join(", ")
+}
+
+/// Why a request search grabbed nothing, from its last search.
+fn search_note(result: &JobResult) -> Option<String> {
+    let last = result.searches.last()?;
+    Some(match last.outcome {
+        OutcomeKind::NoResults => "no releases were found".into(),
+        OutcomeKind::NothingAccepted => "no release was accepted".into(),
+        OutcomeKind::GrabFailed => last
+            .message
+            .clone()
+            .unwrap_or_else(|| "the grab failed".into()),
+        OutcomeKind::Grabbed => return None,
+    })
 }
 
 /// Runs requests.
@@ -429,6 +1851,14 @@ pub struct Requests {
     grabber: Grabber,
     /// Libraries' default profiles.
     defaults: Option<crate::admin::acquisition::store::Store>,
+    /// Fetches the details of a title only seen in a search.
+    details: Option<Arc<dyn TitleDetails>>,
+    /// The titles whose details were fetched, so each is fetched once.
+    detailed: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Which libraries a user may see; `None` lets everyone see all.
+    access: Option<Arc<dyn crate::platform::identity::Access>>,
+    /// Runs searches as `request-search` jobs; `None` searches inline.
+    jobs: Option<(Arc<Scheduler>, JobSlot)>,
 }
 
 impl Requests {
@@ -450,7 +1880,38 @@ impl Requests {
             searcher,
             grabber,
             defaults: None,
+            details: None,
+            detailed: std::sync::Mutex::new(std::collections::HashSet::new()),
+            access: None,
+            jobs: None,
         }
+    }
+
+    /// Runs searches as `request-search` jobs on `scheduler`, whose
+    /// [`KIND_RUN`] kind [`register`] added and returned `slot` for. Put the
+    /// service in `slot` once it is in an `Arc`.
+    pub fn with_jobs(mut self, scheduler: Arc<Scheduler>, slot: JobSlot) -> Requests {
+        self.jobs = Some((scheduler, slot));
+        self
+    }
+
+    /// Limits the libraries a user who is not an administrator may request
+    /// into to those `access` lets them see.
+    pub fn with_access(mut self, access: Arc<dyn crate::platform::identity::Access>) -> Requests {
+        self.access = Some(access);
+        self
+    }
+
+    /// The grabber (its client store).
+    pub fn grabber(&self) -> &Grabber {
+        &self.grabber
+    }
+
+    /// Fetches a title's details from `details` before its first search
+    /// when the row lacks them.
+    pub fn with_title_details(mut self, details: Arc<dyn TitleDetails>) -> Requests {
+        self.details = Some(details);
+        self
     }
 
     /// Reads libraries' default profiles from `store`.
@@ -498,6 +1959,11 @@ impl Requests {
         &self.store
     }
 
+    /// The facts of the title `metadata_id`; `None` when there is none.
+    pub async fn title_facts(&self, metadata_id: &str) -> Result<Option<TitleFacts>, String> {
+        self.titles.title(metadata_id).await
+    }
+
     /// The title and year of each of `metadata_ids` that still exists. A
     /// title that cannot be read is left out.
     pub async fn title_names(
@@ -516,99 +1982,456 @@ impl Requests {
         out
     }
 
-    /// Makes a request. An administrator's starts `wanted` and is searched
-    /// before this returns; a user's waits as `pending`.
+    /// Whether a library of `library_kind` takes a title of `title_kind`.
+    fn fits(title_kind: &str, library_kind: &str) -> bool {
+        if title_kind == crate::catalog::TITLE_MOVIE {
+            library_kind == "movies"
+        } else {
+            library_kind != "movies"
+        }
+    }
+
+    /// The ids of the libraries `actor` may see; `None` is every library
+    /// (an administrator, or no access rules).
+    async fn visible(
+        &self,
+        actor: &Actor,
+    ) -> Result<Option<std::collections::HashSet<String>>, RequestError> {
+        match &self.access {
+            Some(access) if !actor.is_admin => Ok(Some(
+                access
+                    .libraries(&actor.id)
+                    .await
+                    .map_err(store_err)?
+                    .into_iter()
+                    .collect(),
+            )),
+            _ => Ok(None),
+        }
+    }
+
+    /// The libraries of a title of `title_kind` that `actor` may see, by
+    /// name. The first is the default library.
+    async fn libraries_for(
+        &self,
+        actor: &Actor,
+        title_kind: &str,
+    ) -> Result<Vec<LibraryInfo>, RequestError> {
+        let visible = self.visible(actor).await?;
+        let mut out: Vec<LibraryInfo> = self
+            .libraries
+            .libraries()
+            .await
+            .map_err(store_err)?
+            .into_iter()
+            .filter(|l| Self::fits(title_kind, &l.kind))
+            .filter(|l| visible.as_ref().is_none_or(|v| v.contains(&l.id)))
+            .collect();
+        out.sort_by(|a, b| {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(out)
+    }
+
+    /// The seasons of the series `metadata_id` as a request into
+    /// `library_id` names them (see [`Titles::seasons`]), from what is
+    /// stored only (no provider call); empty when nothing is stored.
+    pub async fn stored_seasons(
+        &self,
+        metadata_id: &str,
+        library_id: Option<&str>,
+    ) -> Result<Vec<SeasonFacts>, RequestError> {
+        self.titles
+            .seasons(metadata_id, library_id)
+            .await
+            .map_err(store_err)
+    }
+
+    /// The seasons of the series `metadata_id` as a request into
+    /// `library_id` names them: from what is stored, else from its guide
+    /// fetched from its provider once (a failure is logged).
+    async fn known_seasons(
+        &self,
+        metadata_id: &str,
+        library_id: Option<&str>,
+    ) -> Result<Vec<SeasonFacts>, RequestError> {
+        let seasons = self.stored_seasons(metadata_id, library_id).await?;
+        if !seasons.is_empty() {
+            return Ok(seasons);
+        }
+        let Some(details) = &self.details else {
+            return Ok(seasons);
+        };
+        if let Err(e) = details.fetch_guide(metadata_id).await {
+            tracing::warn!(title = %metadata_id, error = %e, "requests: cannot fetch the guide");
+            return Ok(seasons);
+        }
+        self.stored_seasons(metadata_id, library_id).await
+    }
+
+    /// A grab target naming the title in `library_id`, for its tags.
+    fn tag_target(title: &TitleFacts, library_id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "kind": if title.kind == crate::catalog::TITLE_MOVIE { "movie" } else { "episode" },
+            "library_id": library_id,
+            "tmdb_id": title.tmdb_id,
+            "tvdb_id": title.tvdb_id,
+            "imdb_id": title.imdb_id,
+        })
+    }
+
+    /// Refuses `folder` under `root` when something is there that is not
+    /// the title's own folder (`own`): a file, a link, or a folder with
+    /// entries. An empty folder is free.
+    async fn check_folder(root: &str, folder: &str, own: Option<&str>) -> Result<(), RequestError> {
+        if own == Some(folder) {
+            return Ok(());
+        }
+        let path = std::path::Path::new(root).join(folder);
+        let taken = tokio::task::spawn_blocking(move || match std::fs::symlink_metadata(&path) {
+            Err(_) => false,
+            Ok(meta) if meta.is_dir() => std::fs::read_dir(&path)
+                .map(|mut entries| entries.next().is_some())
+                .unwrap_or(true),
+            Ok(_) => true,
+        })
+        .await
+        .map_err(store_err)?;
+        if taken {
+            return Err(RequestError::FolderTaken(folder.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Makes a request and runs its later step before it returns; see
+    /// [`Self::create_all`]. Returns the first record (the lowest season).
     pub async fn create(
         &self,
         actor: &Actor,
         new: NewRequest,
     ) -> Result<RequestRecord, RequestError> {
+        let mut all = self.create_all(actor, new).await?;
+        Ok(all.remove(0))
+    }
+
+    /// Makes a request (see [`Self::store_request`]) and runs its later step
+    /// ([`Self::follow_up`]) before it returns: the synchronous form, for
+    /// tests and callers that want the search done. Returns the records by
+    /// season (a film's one record; a series request with no season comes
+    /// back split into one record per season).
+    pub async fn create_all(
+        &self,
+        actor: &Actor,
+        new: NewRequest,
+    ) -> Result<Vec<RequestRecord>, RequestError> {
+        let made = self.store_request(actor, new).await?;
+        let mut out = Vec::with_capacity(made.records.len());
+        if !made.follow.is_empty() {
+            out = self.follow_up(&made.follow, made.title_added, false).await;
+        }
+        for r in made.records {
+            if !made.follow.contains(&r.id) {
+                out.push(r);
+            }
+        }
+        out.sort_by(|a, b| {
+            a.season
+                .cmp(&b.season)
+                .then_with(|| a.created_at.cmp(&b.created_at))
+        });
+        Ok(out)
+    }
+
+    /// Makes a request (see [`Self::store_request`]) and starts its later
+    /// step ([`Self::follow_up`]) in the background: the POST's form. The
+    /// answer is ready once the records are stored and the title is in the
+    /// library. The handle is the later step's task (`None` when there is
+    /// nothing to do), for tests that wait for it.
+    pub async fn create_now(
+        self: &Arc<Self>,
+        actor: &Actor,
+        new: NewRequest,
+    ) -> Result<(Created, Option<tokio::task::JoinHandle<()>>), RequestError> {
+        let made = self.store_request(actor, new).await?;
+        let task = self.spawn_follow_up(made.follow.clone(), made.title_added);
+        Ok((made, task))
+    }
+
+    fn spawn_follow_up(
+        self: &Arc<Self>,
+        ids: Vec<String>,
+        title_added: bool,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        if ids.is_empty() {
+            return None;
+        }
+        // Marked before the task starts, so the answer that made the
+        // request already shows it as searched.
+        let marked = Searching::mark(ids.iter().cloned());
+        let this = Arc::clone(self);
+        Some(tokio::spawn(async move {
+            let _marked = marked;
+            this.follow_up(&ids, title_added, false).await;
+        }))
+    }
+
+    /// Places one record for `season` like `template`: the one open request
+    /// per title, library and season. A film with an open request is
+    /// [`RequestError::Exists`]. A numbered season (not the specials) that
+    /// an open request with no season covers is answered with that request.
+    /// A season with an open request widens it (the union of the episodes;
+    /// an empty list is the whole season and wins). Otherwise a new record
+    /// is stored. `except` is a record left out of the check (the one being
+    /// split). Returns the record and whether it was made or widened (false:
+    /// covered as it was).
+    async fn place(
+        &self,
+        template: &RequestRecord,
+        season: Option<u32>,
+        except: Option<&str>,
+    ) -> Result<(RequestRecord, Placed), RequestError> {
+        let movie = template.kind == "movie";
+        // A unique violation means a concurrent request made the row in
+        // between: read again and widen it.
+        for _ in 0..5 {
+            let open: Vec<RequestRecord> = self
+                .store
+                .open_for_title(&template.metadata_id)
+                .await
+                .map_err(store_err)?
+                .into_iter()
+                .filter(|r| r.library_id == template.library_id && Some(r.id.as_str()) != except)
+                .collect();
+            if movie {
+                if let Some(o) = open.into_iter().next() {
+                    return Err(RequestError::Exists(o.id));
+                }
+            } else {
+                if season.is_some_and(|s| s > 0) {
+                    if let Some(o) = open.iter().find(|r| r.season.is_none()) {
+                        return Ok((o.clone(), Placed::Covered));
+                    }
+                }
+                if let Some(o) = open.into_iter().find(|r| r.season == season) {
+                    let episodes = widen(&o.episodes, &template.episodes);
+                    if episodes == o.episodes {
+                        return Ok((o, Placed::Covered));
+                    }
+                    let now = Timestamp::now();
+                    if !self
+                        .store
+                        .widen_episodes(&o.id, &o.episodes, &episodes, now)
+                        .await
+                        .map_err(store_err)?
+                    {
+                        continue; // widened by another request in between
+                    }
+                    let mut o = o;
+                    o.episodes = episodes;
+                    o.updated_at = now;
+                    return Ok((o, Placed::Widened));
+                }
+            }
+            let mut record = template.clone();
+            record.id = crate::catalog::new_id();
+            record.season = season;
+            match self.store.insert(&record).await {
+                Ok(()) => return Ok((record, Placed::Made)),
+                Err(e) if is_unique_violation(&e) => continue,
+                Err(e) => return Err(store_err(e)),
+            }
+        }
+        Err(RequestError::Store(
+            "request: another request for the same season kept changing".into(),
+        ))
+    }
+
+    /// Stores a request; makes no provider call and no search.
+    ///
+    /// An empty library takes the default library of the title's kind. A
+    /// user who is not an administrator requests only into a library they
+    /// may see. The options are checked (the folder is free, the pinned
+    /// client exists, is enabled and the tags allow it) and kept on every
+    /// record. A film gets one record, a series one per season named
+    /// (`season`, or `seasons`); a series request with neither is one record
+    /// with no season, which stands for every season but the specials until
+    /// the later step splits it. Each record goes through [`Self::place`]
+    /// (one open request per title, library and season).
+    ///
+    /// An administrator's records start `wanted` (a user's too when
+    /// approval is off): the title is added to the library at once and
+    /// what is asked for is monitored. A user's records wait as `pending`
+    /// when approval is on, and nothing is added. With no `series_type`, a
+    /// series already in the library keeps its own; one just added gets
+    /// its type from the details in the later step.
+    pub async fn store_request(
+        &self,
+        actor: &Actor,
+        new: NewRequest,
+    ) -> Result<Created, RequestError> {
         let title = self
             .titles
             .title(&new.metadata_id)
             .await
             .map_err(store_err)?
             .ok_or(RequestError::NoTitle)?;
-        let library = self
-            .libraries
-            .library_root(&new.library_id)
-            .await
-            .map_err(store_err)?
-            .ok_or(RequestError::NoLibrary)?;
-        let kind = match title.kind.as_str() {
-            crate::catalog::TITLE_MOVIE => {
-                if library.kind != "movies" {
-                    return Err(RequestError::Mismatch(
-                        "a film goes into a film library".into(),
-                    ));
-                }
-                if new.season.is_some() || !new.episodes.is_empty() {
-                    return Err(RequestError::Mismatch("a film has no seasons".into()));
-                }
-                "movie"
-            }
-            crate::catalog::TITLE_SERIES => {
-                if library.kind == "movies" {
-                    return Err(RequestError::Mismatch(
-                        "a show goes into a show library".into(),
-                    ));
-                }
-                if new.season.is_none() {
-                    return Err(RequestError::Mismatch(
-                        "a show request names a season".into(),
-                    ));
-                }
-                "episode"
-            }
+        let movie = match title.kind.as_str() {
+            crate::catalog::TITLE_MOVIE => true,
+            crate::catalog::TITLE_SERIES => false,
             _ => {
                 return Err(RequestError::Mismatch(
                     "ask for a film or a series, not a season or an episode".into(),
                 ))
             }
         };
-        let profile_id = match new.profile_id {
+        let library_id = if new.library_id.is_empty() {
+            self.libraries_for(actor, &title.kind)
+                .await?
+                .into_iter()
+                .next()
+                .map(|l| l.id)
+                .ok_or(RequestError::Invalid(
+                    "library_id",
+                    "no library of the title's kind is open to you".into(),
+                ))?
+        } else {
+            if let Some(visible) = self.visible(actor).await? {
+                if !visible.contains(&new.library_id) {
+                    return Err(RequestError::NoLibrary);
+                }
+            }
+            new.library_id.clone()
+        };
+        let library = self
+            .libraries
+            .library_root(&library_id)
+            .await
+            .map_err(store_err)?
+            .ok_or(RequestError::NoLibrary)?;
+        let mut options = new.options;
+        let seasons: Vec<Option<u32>> = if movie {
+            if library.kind != "movies" {
+                return Err(RequestError::Mismatch(
+                    "a film goes into a film library".into(),
+                ));
+            }
+            if new.season.is_some() || !new.episodes.is_empty() || !new.seasons.is_empty() {
+                return Err(RequestError::Mismatch("a film has no seasons".into()));
+            }
+            for (field, set) in [
+                ("monitor", options.monitor.is_some()),
+                ("monitor_new_seasons", options.monitor_new_seasons.is_some()),
+                ("series_type", options.series_type.is_some()),
+            ] {
+                if set {
+                    return Err(RequestError::Invalid(
+                        field,
+                        format!("a film has no {field}"),
+                    ));
+                }
+            }
+            vec![None]
+        } else {
+            if library.kind == "movies" {
+                return Err(RequestError::Mismatch(
+                    "a show goes into a show library".into(),
+                ));
+            }
+            if options.minimum_availability.is_some() {
+                return Err(RequestError::Invalid(
+                    "minimum_availability",
+                    "a show has no minimum_availability".into(),
+                ));
+            }
+            match new.season {
+                Some(season) => {
+                    if !new.seasons.is_empty() {
+                        return Err(RequestError::Invalid(
+                            "seasons",
+                            "name one season with season, or several with seasons, not both".into(),
+                        ));
+                    }
+                    vec![Some(season)]
+                }
+                None => {
+                    if !new.episodes.is_empty() {
+                        return Err(RequestError::Invalid(
+                            "season",
+                            "episodes need their season".into(),
+                        ));
+                    }
+                    let mut list = new.seasons.clone();
+                    list.sort_unstable();
+                    list.dedup();
+                    if list.is_empty() {
+                        // Every season: split in the later step.
+                        vec![None]
+                    } else {
+                        list.into_iter().map(Some).collect()
+                    }
+                }
+            }
+        };
+        let in_library = self
+            .titles
+            .library_title(&new.metadata_id, &library_id)
+            .await
+            .map_err(store_err)?;
+        if !movie && options.series_type.is_none() {
+            // A series already in the library keeps its own type.
+            options.series_type = in_library.as_ref().and_then(|t| t.series_type.clone());
+        }
+        if let Some(folder) = &options.folder {
+            let own = self
+                .titles
+                .library_folder(&new.metadata_id, &library_id)
+                .await
+                .map_err(store_err)?;
+            Self::check_folder(&library.root_path, folder, own.as_deref()).await?;
+        }
+        if let Some(client) = &options.client_id {
+            let mut tags =
+                super::tags::of_target(&self.store.db(), &Self::tag_target(&title, &library_id))
+                    .await
+                    .map_err(store_err)?;
+            tags.extend(options.tags.iter().cloned());
+            tags.sort();
+            tags.dedup();
+            self.grabber
+                .check_request_pin(client, &tags)
+                .await
+                .map_err(|why| RequestError::Invalid("client_id", why))?;
+        }
+        let profile_id = match &new.profile_id {
             Some(id) => self
                 .quality
-                .get_profile(&id)
+                .get_profile(id)
                 .await
                 .map(|p| p.id)
                 .map_err(|_| RequestError::NoProfile)?,
-            None => {
-                let default = match &self.defaults {
-                    Some(store) => store
-                        .library_profile(&new.library_id)
-                        .await
-                        .map_err(store_err)?,
-                    None => None,
-                };
-                match default {
-                    Some(id) => id,
-                    None => self
-                        .quality
-                        .list_profiles()
-                        .await
-                        .map_err(store_err)?
-                        .into_iter()
-                        .next()
-                        .map(|p| p.id)
-                        .ok_or(RequestError::NoProfile)?,
-                }
-            }
+            None => default_profile_id(&self.quality, self.defaults.as_ref(), &library_id)
+                .await
+                .map_err(RequestError::Store)?
+                .ok_or(RequestError::NoProfile)?,
         };
         let mut episodes = new.episodes;
         episodes.sort_unstable();
         episodes.dedup();
+        let wanted = actor.is_admin || !self.approval();
         let now = Timestamp::now();
-        let record = RequestRecord {
-            id: crate::catalog::new_id(),
+        let template = RequestRecord {
+            id: String::new(),
             user_id: actor.id.clone(),
             metadata_id: new.metadata_id.clone(),
-            kind: kind.into(),
-            library_id: new.library_id,
+            kind: if movie { "movie" } else { "episode" }.into(),
+            library_id: library_id.clone(),
             profile_id,
-            season: new.season,
+            season: None,
             episodes,
-            state: if actor.is_admin || !self.approval() {
+            state: if wanted {
                 state::WANTED.into()
             } else {
                 state::PENDING.into()
@@ -620,15 +2443,444 @@ impl Requests {
             searched_at: None,
             created_at: now,
             updated_at: now,
+            options,
+            job_id: None,
+            retry_at: None,
+            retry_count: 0,
         };
-        self.store.insert(&record).await.map_err(store_err)?;
-        if let Err(e) = self.titles.set_wanted(&record.metadata_id, true).await {
-            tracing::warn!(request = %record.id, error = %e, "requests: cannot mark the title wanted");
+        let mut records: Vec<RequestRecord> = Vec::with_capacity(seasons.len());
+        let mut follow = Vec::new();
+        let mut changed = Vec::new();
+        for season in seasons {
+            let (record, placed) = self.place(&template, season, None).await?;
+            if records.iter().any(|r| r.id == record.id) {
+                continue; // one open request covered several seasons
+            }
+            if placed != Placed::Covered {
+                changed.push(record.id.clone());
+                if record.state == state::WANTED {
+                    follow.push(record.id.clone());
+                }
+            }
+            records.push(record);
         }
-        if record.state == state::WANTED {
-            return Ok(self.run_search(record).await);
+        if let Err(e) = self.titles.set_wanted(&new.metadata_id, true).await {
+            tracing::warn!(title = %new.metadata_id, error = %e, "requests: cannot mark the title wanted");
         }
-        Ok(record)
+        let mut title_id = in_library.map(|t| t.id);
+        let mut title_added = false;
+        if wanted {
+            match self
+                .titles
+                .add_to_library(&new.metadata_id, &library_id)
+                .await
+            {
+                Ok(Some((t, added))) => {
+                    title_id = Some(t.id);
+                    title_added = added;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::warn!(title = %new.metadata_id, error = %e,
+                        "requests: cannot add the title to the library");
+                }
+            }
+            for r in records.iter().filter(|r| follow.contains(&r.id)) {
+                self.monitor(r).await;
+            }
+        }
+        Ok(Created {
+            searching: !follow.is_empty(),
+            records,
+            follow,
+            changed,
+            title_id,
+            title_added,
+        })
+    }
+
+    /// The later step of wanted requests `ids` (one title), in this order:
+    /// the title's details are fetched when it needs them; a series just
+    /// added (`title_added`) is refreshed so it gets its season and episode
+    /// rows; a record with no `series_type` sets the series' type from the
+    /// details (anime or standard); a record with no season is split into
+    /// one record per season the guide knows but the specials (through
+    /// [`Self::place`], so a season with an open request widens it); then
+    /// each record is searched, season after season, unless its `search`
+    /// is false. `monitor` monitors the records first (approval); split
+    /// records are always monitored. A failure is kept as the reason of
+    /// the record, which stays `wanted` for the sweep. Returns the records.
+    pub async fn follow_up(
+        &self,
+        ids: &[String],
+        title_added: bool,
+        monitor: bool,
+    ) -> Vec<RequestRecord> {
+        let _marked = Searching::mark(ids.iter().cloned());
+        let mut records = Vec::with_capacity(ids.len());
+        for id in ids {
+            match self.store.get(id).await {
+                Ok(Some(r)) => records.push(r),
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::error!(request = %id, error = %e, "requests: cannot read the request")
+                }
+            }
+        }
+        let Some(first) = records.iter().find(|r| r.state == state::WANTED).cloned() else {
+            return records;
+        };
+        let movie = first.kind == "movie";
+        let mut title = match self.titles.title(&first.metadata_id).await {
+            Ok(Some(t)) => Some(t),
+            Ok(None) => None,
+            Err(e) => {
+                tracing::warn!(title = %first.metadata_id, error = %e, "requests: cannot read the title");
+                None
+            }
+        };
+        // Only a series needs the details here (its type and its seasons);
+        // the search fetches them for the rest.
+        let needs_details = !movie
+            && records.iter().any(|r| {
+                r.state == state::WANTED && (r.season.is_none() || r.options.series_type.is_none())
+            });
+        if let Some(t) = title.as_ref().filter(|_| needs_details) {
+            if self.ensure_details(&first, t).await {
+                if let Ok(Some(t)) = self.titles.title(&first.metadata_id).await {
+                    title = Some(t);
+                }
+            }
+        }
+        if title_added {
+            if let (Some(details), Ok(Some(row))) = (
+                &self.details,
+                self.titles
+                    .library_title(&first.metadata_id, &first.library_id)
+                    .await,
+            ) {
+                if let Err(e) = details.refresh_library_title(movie, &row.id).await {
+                    tracing::warn!(title = %first.metadata_id, error = %e,
+                        "requests: cannot refresh the title just added");
+                }
+            }
+        }
+        // The series type from the details, for a request that names none.
+        if !movie
+            && records
+                .iter()
+                .any(|r| r.state == state::WANTED && r.options.series_type.is_none())
+        {
+            if let Some(t) = &title {
+                let kind = t.default_series_type();
+                if let Err(e) = self
+                    .titles
+                    .set_series_type(&first.metadata_id, &first.library_id, kind)
+                    .await
+                {
+                    tracing::warn!(title = %first.metadata_id, error = %e,
+                        "requests: cannot set the series type");
+                }
+                for r in records.iter_mut() {
+                    if r.state != state::WANTED || r.options.series_type.is_some() {
+                        continue;
+                    }
+                    // The catalog may have changed the options: read again.
+                    if let Ok(Some(fresh)) = self.store.get(&r.id).await {
+                        *r = fresh;
+                    }
+                    r.options.series_type = Some(kind.to_string());
+                    r.updated_at = Timestamp::now();
+                    if let Err(e) = self.store.save_options(r).await {
+                        tracing::error!(request = %r.id, error = %e, "requests: cannot save the request");
+                    }
+                }
+            }
+        }
+        // Split the records with no season.
+        let mut out: Vec<RequestRecord> = Vec::new();
+        let mut monitored: Vec<String> = Vec::new();
+        for r in records {
+            if r.state != state::WANTED || movie || r.season.is_some() {
+                out.push(r);
+                continue;
+            }
+            let (split, made) = self.split(r).await;
+            monitored.extend(made);
+            out.extend(split);
+        }
+        out.sort_by(|a, b| {
+            a.season
+                .cmp(&b.season)
+                .then_with(|| a.created_at.cmp(&b.created_at))
+        });
+        out.dedup_by(|a, b| a.id == b.id);
+        let mut done = Vec::with_capacity(out.len());
+        for r in out {
+            if r.state != state::WANTED || (!movie && r.season.is_none()) {
+                done.push(r);
+                continue;
+            }
+            if monitor || monitored.contains(&r.id) {
+                self.monitor(&r).await;
+            }
+            if r.options.search {
+                done.push(self.run_search(r).await);
+            } else {
+                // The settings may have been applied: read the record again.
+                done.push(self.get(&r.id).await.unwrap_or(r));
+            }
+        }
+        done
+    }
+
+    /// Splits the wanted record `r` with no season into one record per
+    /// season the guide knows but the specials. `r` itself becomes the
+    /// first season that no other open request covers; other seasons with
+    /// an open request widen it to the whole season. When every season has
+    /// one, `r` is cancelled. With no season known, `r` keeps the reason
+    /// and stays wanted. Returns the records, and the ids of the records
+    /// made or widened (to monitor).
+    async fn split(&self, mut r: RequestRecord) -> (Vec<RequestRecord>, Vec<String>) {
+        let seasons: Vec<u32> = match self
+            .known_seasons(&r.metadata_id, Some(&r.library_id))
+            .await
+        {
+            Ok(list) => list
+                .into_iter()
+                .map(|s| s.number)
+                .filter(|n| *n > 0)
+                .collect(),
+            Err(e) => {
+                tracing::warn!(request = %r.id, error = %e, "requests: cannot read the seasons");
+                Vec::new()
+            }
+        };
+        if seasons.is_empty() {
+            let now = Timestamp::now();
+            r.reason = Some(
+                "no seasons are known for this show yet; the periodic search tries again".into(),
+            );
+            r.searched_at = Some(now);
+            r.updated_at = now;
+            if let Err(e) = self.store.save(&r).await {
+                tracing::error!(request = %r.id, error = %e, "requests: cannot save the request");
+            }
+            return (vec![r], Vec::new());
+        }
+        let template = r.clone();
+        let mut out = Vec::new();
+        let mut made = Vec::new();
+        let mut reused = false;
+        for season in seasons {
+            let others = match self.store.open_for_title(&r.metadata_id).await {
+                Ok(open) => open.into_iter().any(|o| {
+                    o.id != r.id && o.library_id == r.library_id && o.season == Some(season)
+                }),
+                Err(e) => {
+                    tracing::error!(request = %r.id, error = %e, "requests: cannot read the requests");
+                    true
+                }
+            };
+            if !reused && !others {
+                r.season = Some(season);
+                r.updated_at = Timestamp::now();
+                match self.store.save_scope(&r).await {
+                    Ok(()) => {
+                        reused = true;
+                        made.push(r.id.clone());
+                        out.push(r.clone());
+                        continue;
+                    }
+                    Err(e) if is_unique_violation(&e) => {
+                        r.season = None; // a concurrent request took it: place below
+                    }
+                    Err(e) => {
+                        tracing::error!(request = %r.id, error = %e, "requests: cannot save the request");
+                        r.season = None;
+                    }
+                }
+            }
+            let except = (!reused).then_some(r.id.as_str());
+            match self.place(&template, Some(season), except).await {
+                Ok((placed, how)) => {
+                    if how != Placed::Covered {
+                        made.push(placed.id.clone());
+                    }
+                    out.push(placed);
+                }
+                Err(e) => {
+                    tracing::error!(request = %r.id, season, error = %e, "requests: cannot split the request");
+                }
+            }
+        }
+        if !reused {
+            r.state = state::CANCELLED.into();
+            r.reason = Some("every season already has an open request".into());
+            r.updated_at = Timestamp::now();
+            if let Err(e) = self.store.save(&r).await {
+                tracing::error!(request = %r.id, error = %e, "requests: cannot save the request");
+            }
+            out.push(r);
+        }
+        (out, made)
+    }
+
+    /// What `actor` may pick when requesting `metadata_id`, with the
+    /// defaults. `advanced` (the `request_advanced` permission) adds the
+    /// profiles, clients and tags; without it only the libraries and the
+    /// seasons are listed.
+    pub async fn options(
+        &self,
+        actor: &Actor,
+        advanced: bool,
+        metadata_id: &str,
+    ) -> Result<RequestOptions, RequestError> {
+        let title = self
+            .titles
+            .title(metadata_id)
+            .await
+            .map_err(store_err)?
+            .ok_or(RequestError::NoTitle)?;
+        let movie = match title.kind.as_str() {
+            crate::catalog::TITLE_MOVIE => true,
+            crate::catalog::TITLE_SERIES => false,
+            _ => {
+                return Err(RequestError::Mismatch(
+                    "ask for a film or a series, not a season or an episode".into(),
+                ))
+            }
+        };
+        let mut libraries = Vec::new();
+        for (i, l) in self
+            .libraries_for(actor, &title.kind)
+            .await?
+            .into_iter()
+            .enumerate()
+        {
+            let profile_id = default_profile_id(&self.quality, self.defaults.as_ref(), &l.id)
+                .await
+                .map_err(RequestError::Store)?;
+            let seasons = if movie {
+                Vec::new()
+            } else {
+                self.known_seasons(metadata_id, Some(&l.id)).await?
+            };
+            libraries.push(LibraryChoice {
+                id: l.id,
+                name: l.name,
+                profile_id,
+                default: i == 0,
+                seasons,
+            });
+        }
+        let default_library = libraries.first().map(|l| l.id.clone());
+        let default_profile = libraries.first().and_then(|l| l.profile_id.clone());
+        let seasons = match libraries.first() {
+            Some(l) => l.seasons.clone(),
+            None if !movie => self.known_seasons(metadata_id, None).await?,
+            None => Vec::new(),
+        };
+        let (mut profiles, mut clients, mut tags) = (Vec::new(), Vec::new(), Vec::new());
+        if advanced {
+            profiles = self
+                .quality
+                .list_profiles()
+                .await
+                .map_err(store_err)?
+                .into_iter()
+                .map(|p| NamedChoice {
+                    default: default_profile.as_deref() == Some(p.id.as_str()),
+                    id: p.id,
+                    name: p.profile.name,
+                })
+                .collect();
+            let title_tags = match &default_library {
+                Some(library) => {
+                    super::tags::of_target(&self.store.db(), &Self::tag_target(&title, library))
+                        .await
+                        .map_err(store_err)?
+                }
+                None => Vec::new(),
+            };
+            let mut seen = Vec::new();
+            for c in self
+                .grabber
+                .eligible_clients(&title_tags)
+                .await
+                .map_err(store_err)?
+            {
+                let protocol = super::grab::protocol_key(c.settings.client_kind().protocol());
+                let default = !seen.contains(&protocol);
+                seen.push(protocol);
+                clients.push(ClientChoice {
+                    id: c.id,
+                    name: c.settings.name,
+                    protocol: protocol.to_string(),
+                    default,
+                });
+            }
+            tags = self.tags_in_use().await?;
+        }
+        Ok(RequestOptions {
+            metadata_id: metadata_id.to_string(),
+            kind: title.kind.clone(),
+            advanced,
+            libraries,
+            profiles,
+            clients,
+            tags,
+            defaults: OptionDefaults {
+                library_id: default_library,
+                profile_id: default_profile,
+                client_id: None,
+                tags: Vec::new(),
+                folder: None,
+                search: true,
+                monitor: (!movie).then(|| "all".into()),
+                monitor_new_seasons: (!movie).then(|| "all".into()),
+                series_type: (!movie).then(|| title.default_series_type().into()),
+                minimum_availability: movie.then(|| "released".into()),
+                seasons: seasons
+                    .iter()
+                    .map(|s| s.number)
+                    .filter(|n| *n > 0)
+                    .collect(),
+            },
+            seasons,
+        })
+    }
+
+    /// Every tag in use on a title, an indexer or a download client, sorted.
+    async fn tags_in_use(&self) -> Result<Vec<String>, RequestError> {
+        let db = self.store.db();
+        let mut out: Vec<String> = Vec::new();
+        for row in db
+            .query("SELECT DISTINCT tag FROM title_tags")
+            .fetch_all(&db)
+            .await
+            .map_err(store_err)?
+        {
+            out.push(row.get("tag").map_err(store_err)?);
+        }
+        let clients = self.grabber.client_store();
+        for i in clients.list_indexers().await.map_err(store_err)? {
+            out.extend(i.row.settings.tags);
+        }
+        for c in clients.list_clients().await.map_err(store_err)? {
+            out.extend(c.settings.tags);
+        }
+        out.sort();
+        out.dedup();
+        Ok(out)
+    }
+
+    /// Monitors what an approved request asks for (design: a request is a
+    /// user asking for monitoring). A failure is logged; the request goes on.
+    async fn monitor(&self, r: &RequestRecord) {
+        if let Err(e) = self.titles.monitor(r).await {
+            tracing::warn!(request = %r.id, error = %e, "requests: cannot monitor the title");
+        }
     }
 
     async fn get(&self, id: &str) -> Result<RequestRecord, RequestError> {
@@ -671,8 +2923,14 @@ impl Requests {
         Ok(r)
     }
 
-    /// Approves a pending request and searches it.
-    pub async fn approve(&self, admin: &Actor, id: &str) -> Result<RequestRecord, RequestError> {
+    /// Approves a pending request: it becomes `wanted`, its title is
+    /// added to the library and what it asks for is monitored. Returns the
+    /// record, the library title's id and whether the title was added.
+    async fn approve_store(
+        &self,
+        admin: &Actor,
+        id: &str,
+    ) -> Result<(RequestRecord, Option<String>, bool), RequestError> {
         let mut r = self.get(id).await?;
         if r.state != state::PENDING {
             return Err(RequestError::WrongState(r.state));
@@ -681,7 +2939,73 @@ impl Requests {
         r.approved_by = Some(admin.id.clone());
         r.updated_at = Timestamp::now();
         self.store.save(&r).await.map_err(store_err)?;
-        Ok(self.run_search(r).await)
+        let (mut title_id, mut added) = (None, false);
+        match self
+            .titles
+            .add_to_library(&r.metadata_id, &r.library_id)
+            .await
+        {
+            Ok(Some((t, made))) => {
+                title_id = Some(t.id);
+                added = made;
+            }
+            Ok(None) => {}
+            Err(e) => {
+                tracing::warn!(request = %r.id, error = %e, "requests: cannot add the title to the library");
+            }
+        }
+        if r.kind != "movie" && r.options.series_type.is_none() {
+            // A series already in the library keeps its own type.
+            if !added {
+                if let Ok(Some(t)) = self
+                    .titles
+                    .library_title(&r.metadata_id, &r.library_id)
+                    .await
+                {
+                    if t.series_type.is_some() {
+                        r.options.series_type = t.series_type;
+                        self.store.save_options(&r).await.map_err(store_err)?;
+                    }
+                }
+            }
+        }
+        self.monitor(&r).await;
+        Ok((r, title_id, added))
+    }
+
+    /// Approves a pending request and runs its later step (see
+    /// [`Self::follow_up`]) before it returns. Returns the record.
+    pub async fn approve(&self, admin: &Actor, id: &str) -> Result<RequestRecord, RequestError> {
+        let (r, _, added) = self.approve_store(admin, id).await?;
+        let out = self
+            .follow_up(std::slice::from_ref(&r.id), added, false)
+            .await;
+        Ok(out
+            .iter()
+            .find(|x| x.id == r.id)
+            .or(out.first())
+            .cloned()
+            .unwrap_or(r))
+    }
+
+    /// Approves a pending request and starts its later step in the
+    /// background. Returns the record (`wanted`), the library title's id
+    /// and the later step's task.
+    pub async fn approve_now(
+        self: &Arc<Self>,
+        admin: &Actor,
+        id: &str,
+    ) -> Result<
+        (
+            RequestRecord,
+            Option<String>,
+            Option<tokio::task::JoinHandle<()>>,
+        ),
+        RequestError,
+    > {
+        let (r, title_id, added) = self.approve_store(admin, id).await?;
+        let task = self.spawn_follow_up(vec![r.id.clone()], added);
+        Ok((r, title_id, task))
     }
 
     /// Declines a pending request.
@@ -707,30 +3031,430 @@ impl Requests {
         self.close(r, state::CANCELLED, None).await
     }
 
-    /// Searches a wanted request now.
+    /// Searches a wanted request now (a series request with no season is
+    /// split first, see [`Self::follow_up`]).
     pub async fn search_now(&self, id: &str) -> Result<RequestRecord, RequestError> {
         let r = self.get(id).await?;
         if r.state != state::WANTED {
             return Err(RequestError::WrongState(r.state));
         }
+        if Self::unsplit(&r) {
+            let out = self
+                .follow_up(std::slice::from_ref(&r.id), false, false)
+                .await;
+            return Ok(out
+                .iter()
+                .find(|x| x.id == r.id)
+                .or(out.first())
+                .cloned()
+                .unwrap_or(r));
+        }
         Ok(self.run_search(r).await)
     }
 
-    /// Searches `r` and grabs the best accepted release. Failures are kept
-    /// on the request as its reason; the request stays `wanted`.
-    pub async fn run_search(&self, mut r: RequestRecord) -> RequestRecord {
+    /// Whether `r` still needs its later step before a plain search: a
+    /// series request with no season, or with no series type.
+    /// The subject of `r`'s job: the title, and for a series what of it
+    /// the request asks for ("Severance · Season 2", "Severance · S02E04",
+    /// "Severance · All seasons"). `None` when the title row is gone.
+    async fn job_subject(&self, r: &RequestRecord) -> Option<String> {
+        match self.titles.title(&r.metadata_id).await {
+            Ok(Some(t)) => Some(request_subject(&t.title, t.year, r)),
+            Ok(None) => None,
+            Err(e) => {
+                tracing::warn!(request = %r.id, error = %e, "requests: cannot read the title for the job");
+                None
+            }
+        }
+    }
+
+    fn unsplit(r: &RequestRecord) -> bool {
+        r.kind != "movie" && (r.season.is_none() || r.options.series_type.is_none())
+    }
+
+    /// Searches `r` and grabs, and returns the request after the search.
+    ///
+    /// With jobs (see [`Self::with_jobs`]) the search is the
+    /// `request-search` job of the request (key: its id), started at the
+    /// requested level or, when one is active, raised; this waits for the job
+    /// to end. A search asked for while the job's task runs is not lost: the
+    /// request's [`JobState`] gets `rerun`, and the task searches once more
+    /// when its pass ends (only what is still missing, as open grabs are
+    /// skipped), then answers every caller that waited. A search asked for
+    /// while the task is ending (the scheduler drops a seed while the task
+    /// still runs) is started again until a new job takes it.
+    ///
+    /// Without jobs it searches inline. Failures are kept on the request as
+    /// its reason.
+    pub async fn run_search(&self, r: RequestRecord) -> RequestRecord {
+        let Some((scheduler, _)) = self.jobs.clone() else {
+            return self.search_inline(r, &|_| {}).await.0;
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let own = {
+            let mut map = jobs();
+            match map.get_mut(&r.id) {
+                Some(state) => {
+                    if state.started {
+                        state.rerun = true;
+                    }
+                    state.waiters.push(tx);
+                    false
+                }
+                None => {
+                    map.insert(
+                        r.id.clone(),
+                        JobState {
+                            waiters: vec![tx],
+                            ..JobState::default()
+                        },
+                    );
+                    true
+                }
+            }
+        };
+        if let Err(e) = self.start_job(&scheduler, &r, own).await {
+            tracing::warn!(request = %r.id, error = %e, "requests: cannot start the search job; searching inline");
+            if own {
+                jobs().remove(&r.id);
+            }
+            return self.search_inline(r, &|_| {}).await.0;
+        }
+        if tokio::time::timeout(JOB_WAIT, rx).await.is_err() {
+            tracing::warn!(request = %r.id, "requests: the search job did not end in time");
+            let mut map = jobs();
+            if map.get(&r.id).is_some_and(|s| !s.started) {
+                map.remove(&r.id);
+            }
+        }
+        match self.store.get(&r.id).await {
+            Ok(Some(now)) => now,
+            _ => r,
+        }
+    }
+
+    /// Searches `r` without waiting: as a job when the service has jobs,
+    /// else inline.
+    async fn queue_search(&self, r: RequestRecord) {
+        let me = self
+            .jobs
+            .as_ref()
+            .and_then(|(_, slot)| slot.get())
+            .and_then(std::sync::Weak::upgrade);
+        match me {
+            Some(me) => {
+                tokio::spawn(async move {
+                    me.run_search(r).await;
+                });
+            }
+            None => {
+                self.search_inline(r, &|_| {}).await;
+            }
+        }
+    }
+
+    /// Starts (or raises) the job of `r`. `own`: this call made the
+    /// request's [`JobState`], so no task of this process holds it; a raised
+    /// job then either has the task pending (it runs) or is ending (it
+    /// dropped the seed), so this tries again until the task starts or a new
+    /// job is made.
+    async fn start_job(
+        &self,
+        scheduler: &Arc<Scheduler>,
+        r: &RequestRecord,
+        own: bool,
+    ) -> tasks::Result<()> {
+        let payload = serde_json::to_value(JobPayload {
+            request_id: r.id.clone(),
+        })
+        .expect("a payload is JSON");
+        let spec = JobSpec {
+            kind: JOB_KIND.to_string(),
+            key: r.id.clone(),
+            subject: self.job_subject(r).await,
+            priority: Priority::Requested,
+            created_by: r.user_id.clone(),
+            params: Some(payload.clone()),
+        };
+        for _ in 0..50 {
+            let (job, promoted) = scheduler
+                .start_job(
+                    &spec,
+                    vec![NewTask {
+                        payload: Some(payload.clone()),
+                        ..NewTask::new(KIND_RUN, &r.id)
+                    }],
+                )
+                .await?;
+            if let Err(e) = self.store.set_job(&r.id, &job.id).await {
+                tracing::warn!(request = %r.id, error = %e, "requests: cannot save the job");
+            }
+            if !(own && promoted) {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            match jobs().get(&r.id) {
+                Some(state) if !state.started => {}
+                _ => return Ok(()),
+            }
+        }
+        Ok(())
+    }
+
+    /// The work of request `id`'s job: searches it while it is open and
+    /// approved, once more for each `rerun`, then answers the waiters.
+    async fn job(&self, id: &str, progress: &(dyn Fn(&JobResult) + Send + Sync)) -> JobResult {
+        let _done = JobDone(id.to_string());
+        let _marked = Searching::mark([id.to_string()]);
+        {
+            let mut map = jobs();
+            let state = map.entry(id.to_string()).or_default();
+            state.started = true;
+            state.rerun = false;
+        }
+        let mut result = JobResult::default();
+        loop {
+            match self.store.get(id).await {
+                Ok(Some(r))
+                    if matches!(r.state.as_str(), state::WANTED | state::GRABBED)
+                        && !Self::unsplit(&r) =>
+                {
+                    result = self.search_inline(r, progress).await.1;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    tracing::error!(request = %id, error = %e, "requests: cannot read the request");
+                }
+            }
+            let waiters = {
+                let mut map = jobs();
+                match map.get_mut(id) {
+                    Some(state) if state.rerun => {
+                        state.rerun = false;
+                        continue;
+                    }
+                    _ => map.remove(id).map(|s| s.waiters).unwrap_or_default(),
+                }
+            };
+            for w in waiters {
+                let _ = w.send(());
+            }
+            return result;
+        }
+    }
+
+    /// The library title search of `r`, when its title is in its library.
+    async fn scope(&self, r: &RequestRecord) -> Option<RequestScope> {
+        let title = match self
+            .titles
+            .library_title(&r.metadata_id, &r.library_id)
+            .await
+        {
+            Ok(t) => t?,
+            Err(e) => {
+                tracing::warn!(request = %r.id, error = %e, "requests: cannot read the library title");
+                return None;
+            }
+        };
+        Some(RequestScope {
+            kind: if r.kind == "movie" {
+                TitleKind::Movie
+            } else {
+                TitleKind::Series
+            },
+            title_id: title.id,
+            profile_id: r.profile_id.clone(),
+            anime: r.options.series_type.as_deref().map(|t| t == "anime"),
+            season: r.season,
+            episodes: r.episodes.clone(),
+            target: RequestTarget {
+                request_id: r.id.clone(),
+                folder: r.options.folder.clone(),
+                tags: r.options.tags.clone(),
+                client_id: r.options.client_id.clone(),
+            },
+        })
+    }
+
+    /// Searches `r` now and grabs, in this task. A title in its library is
+    /// searched as the title search does it (see
+    /// [`TitleSearch::search_request`]): a season pack first, then one
+    /// release per episode still wanted, skipping episodes an open grab
+    /// covers; the request's state then follows its grabs and files (see
+    /// [`Self::recompute`]). A title not in the library yet is searched
+    /// with one query for the whole request. Saves the request.
+    async fn search_inline(
+        &self,
+        mut r: RequestRecord,
+        progress: &(dyn Fn(&JobResult) + Send + Sync),
+    ) -> (RequestRecord, JobResult) {
+        let _marked = Searching::mark([r.id.clone()]);
         let now = Timestamp::now();
         r.searched_at = Some(now);
         r.updated_at = now;
+        // The search the outage retry waited for is this one; the count
+        // stays until a download imports.
+        if r.retry_at.is_some() {
+            r.retry_at = None;
+            if let Err(e) = self.store.set_retry(&r.id, None, r.retry_count).await {
+                tracing::error!(request = %r.id, error = %e, "requests: cannot save the retry");
+            }
+        }
+        if let Some(scope) = self.scope(&r).await {
+            let search =
+                TitleSearch::new(self.store.db(), self.searcher.clone(), self.grabber.clone());
+            let outcome = match search.search_request(&scope, progress).await {
+                Ok(result) => {
+                    let note = (result.grabbed == 0)
+                        .then(|| search_note(&result))
+                        .flatten();
+                    Some((result, note))
+                }
+                // The row went away (or the title source does not keep
+                // rows): search as for a title not in the library.
+                Err(super::titles::Error::NotFound) => None,
+                Err(e) => Some((JobResult::default(), Some(e.to_string()))),
+            };
+            if let Some((result, note)) = outcome {
+                let r = self.recompute(r, None, note).await;
+                return (r, result);
+            }
+        }
+        let mut result = JobResult {
+            wanted: 1,
+            searched: 1,
+            ..JobResult::default()
+        };
+        progress(&result);
+        if r.state != state::WANTED {
+            return (r, JobResult::default());
+        }
         match self.search_and_grab(&r).await {
             Ok(grab_id) => {
                 r.state = state::GRABBED.into();
                 r.grab_id = Some(grab_id);
                 r.reason = None;
+                result.grabbed = 1;
             }
             Err(reason) => {
                 r.state = state::WANTED.into();
                 r.reason = Some(reason);
+                result.nothing_found = 1;
+            }
+        }
+        if let Err(e) = self.store.save(&r).await {
+            tracing::error!(request = %r.id, error = %e, "requests: cannot save the request");
+        }
+        (r, result)
+    }
+
+    /// The grabs `r` holds, newest first: those made for it
+    /// (`grabs.request_id`) and its `grab_id` when that grab names no
+    /// request (made before the column). `settled` overrides the state of
+    /// one grab (an event about it may come before its row changes).
+    async fn grabs_of(
+        &self,
+        r: &RequestRecord,
+        settled: Option<(&str, &str)>,
+    ) -> Result<Vec<GrabRecord>, db::Error> {
+        let store = GrabStore::new(self.store.db());
+        let mut grabs = store.of_request(&r.id).await?;
+        if let Some(id) = &r.grab_id {
+            if !grabs.iter().any(|g| &g.id == id) {
+                if let Some(g) = store.get(id).await? {
+                    if store.request_of(id).await?.is_none() {
+                        grabs.push(g);
+                    }
+                }
+            }
+        }
+        if let Some((id, grab_state)) = settled {
+            for g in grabs.iter_mut().filter(|g| g.id == id) {
+                g.state = grab_state.to_string();
+            }
+        }
+        Ok(grabs)
+    }
+
+    /// Sets `r`'s state from its grabs and saves it:
+    /// - `grabbed` while one of its grabs is open (or waits for an
+    ///   administrator after a failed import);
+    /// - else `available` when every aired episode it asks for (unaired ones
+    ///   do not count) has a live file or an imported grab of the request,
+    ///   or a film has a file or an imported grab;
+    /// - else `wanted`, with what is missing as the reason (and `note`, the
+    ///   last search's or download's failure).
+    ///
+    /// `settled` is a grab an event just settled, with its new state.
+    async fn recompute(
+        &self,
+        mut r: RequestRecord,
+        settled: Option<(&str, &str)>,
+        note: Option<String>,
+    ) -> RequestRecord {
+        if !r.is_open() || r.state == state::PENDING {
+            return r;
+        }
+        let grabs = match self.grabs_of(&r, settled).await {
+            Ok(g) => g,
+            Err(e) => {
+                tracing::error!(request = %r.id, error = %e, "requests: cannot read the request's grabs");
+                return r;
+            }
+        };
+        r.updated_at = Timestamp::now();
+        if let Some(open) = grabs
+            .iter()
+            .find(|g| super::grab::state::ACTIVE.contains(&g.state.as_str()))
+        {
+            r.state = state::GRABBED.into();
+            r.grab_id = Some(open.id.clone());
+            if !grabs
+                .iter()
+                .any(|g| g.state == super::grab::state::IMPORT_FAILED)
+            {
+                r.reason = None;
+            }
+        } else {
+            let imported: Vec<&GrabRecord> = grabs
+                .iter()
+                .filter(|g| g.state == super::grab::state::IMPORTED)
+                .collect();
+            if let Some(g) = grabs.first() {
+                r.grab_id = Some(g.id.clone());
+            }
+            match self.coverage_with(&r, &imported).await {
+                Ok(Some(c)) if c.complete() => {
+                    r.state = state::AVAILABLE.into();
+                    r.reason = None;
+                }
+                Ok(Some(c)) => {
+                    r.state = state::WANTED.into();
+                    r.reason = Some(match note {
+                        Some(n) => format!("{}; {n}", c.missing_text()),
+                        None => c.missing_text(),
+                    });
+                }
+                Ok(None) if !imported.is_empty() => {
+                    r.state = state::AVAILABLE.into();
+                    r.reason = None;
+                }
+                Ok(None) => {
+                    r.state = state::WANTED.into();
+                    r.reason = Some(note.unwrap_or_else(|| "no release found yet".into()));
+                }
+                Err(e) => {
+                    tracing::error!(request = %r.id, error = %e, "requests: cannot read what the request has");
+                    r.state = state::WANTED.into();
+                    r.reason = note.or(r.reason);
+                }
+            }
+        }
+        if r.state == state::AVAILABLE && (r.retry_at.is_some() || r.retry_count > 0) {
+            r.retry_at = None;
+            r.retry_count = 0;
+            if let Err(e) = self.store.set_retry(&r.id, None, 0).await {
+                tracing::error!(request = %r.id, error = %e, "requests: cannot save the retry");
             }
         }
         if let Err(e) = self.store.save(&r).await {
@@ -739,12 +3463,178 @@ impl Requests {
         r
     }
 
+    /// What `r` has of what it asks for, for the API: `None` for a film or
+    /// a title not in its library.
+    pub async fn coverage(&self, r: &RequestRecord) -> Option<Coverage> {
+        if r.kind == "movie" {
+            return None;
+        }
+        let grabs = self.grabs_of(r, None).await.ok()?;
+        let imported: Vec<&GrabRecord> = grabs
+            .iter()
+            .filter(|g| g.state == super::grab::state::IMPORTED)
+            .collect();
+        self.coverage_with(r, &imported).await.ok().flatten()
+    }
+
+    /// What `r` has, given its `imported` grabs. `None` when its title is
+    /// not in its library, or the library has no episode it asks for yet.
+    async fn coverage_with(
+        &self,
+        r: &RequestRecord,
+        imported: &[&GrabRecord],
+    ) -> Result<Option<Coverage>, db::Error> {
+        let db = self.store.db();
+        let movie = r.kind == "movie";
+        let table = if movie { "movies" } else { "series" };
+        let Some(row) = db
+            .query(&format!(
+                "SELECT id FROM {table} WHERE metadata_id = ? AND library_id = ? ORDER BY id LIMIT 1"
+            ))
+            .bind(r.metadata_id.as_str())
+            .bind(r.library_id.as_str())
+            .fetch_optional(&db)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let title_id: String = row.get("id")?;
+        // What the imported grabs cover: episode ids, whole seasons, or the
+        // film.
+        let mut episodes: std::collections::HashSet<String> = Default::default();
+        let mut seasons: std::collections::HashSet<i64> = Default::default();
+        let mut film = false;
+        for g in imported {
+            let Some(target) = &g.target else { continue };
+            for t in crate::catalog::history::targets(&db, target).await? {
+                if t.id != title_id {
+                    continue;
+                }
+                match t.episode_id {
+                    Some(e) => {
+                        episodes.insert(e);
+                    }
+                    None if movie => film = true,
+                    None => {
+                        let listed = target
+                            .get("episodes")
+                            .and_then(serde_json::Value::as_array)
+                            .is_some_and(|a| !a.is_empty());
+                        if let (false, Some(s)) = (
+                            listed,
+                            target.get("season").and_then(serde_json::Value::as_i64),
+                        ) {
+                            seasons.insert(s);
+                        }
+                    }
+                }
+            }
+        }
+        if movie {
+            let has_file = db
+                .query(
+                    "SELECT id FROM video_files WHERE owner_kind = ? AND owner_id = ?                      AND removed_at IS NULL LIMIT 1",
+                )
+                .bind(crate::catalog::OWNER_MOVIE)
+                .bind(title_id.as_str())
+                .fetch_optional(&db)
+                .await?
+                .is_some();
+            let have = u32::from(film || has_file);
+            return Ok(Some(Coverage {
+                total: 1,
+                covered: have,
+                missing: Vec::new(),
+            }));
+        }
+        let mut sql = String::from(
+            "SELECT e.id, e.number, e.air_date, s.number AS season,              EXISTS (SELECT 1 FROM video_files f WHERE f.owner_kind = ? AND f.owner_id = e.id                  AND f.removed_at IS NULL) AS has_file              FROM episodes e JOIN seasons s ON s.id = e.season_id WHERE e.series_id = ?",
+        );
+        if r.season.is_some() {
+            sql.push_str(" AND s.number = ?");
+        }
+        sql.push_str(" ORDER BY s.number, e.number");
+        let mut q = db
+            .query(&sql)
+            .bind(crate::catalog::OWNER_EPISODE)
+            .bind(title_id.as_str());
+        if let Some(season) = r.season {
+            q = q.bind(i64::from(season));
+        }
+        let today: String = Timestamp::now().rfc3339().chars().take(10).collect();
+        let mut c = Coverage::default();
+        let mut known = 0;
+        for row in q.fetch_all(&db).await? {
+            let number: i64 = row.get("number")?;
+            let number = u32::try_from(number).unwrap_or_default();
+            if !r.episodes.is_empty() && !r.episodes.contains(&number) {
+                continue;
+            }
+            known += 1;
+            let air_date: Option<String> = row.get("air_date")?;
+            let aired = air_date
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|d| !d.is_empty() && d.get(..10).unwrap_or(d) <= today.as_str());
+            if !aired {
+                continue;
+            }
+            let id: String = row.get("id")?;
+            let season: i64 = row.get("season")?;
+            let has_file: bool = row.get("has_file")?;
+            c.total += 1;
+            if has_file || episodes.contains(&id) || seasons.contains(&season) {
+                c.covered += 1;
+            } else {
+                c.missing.push(number);
+            }
+        }
+        // No guide rows for what it asks for yet: nothing to count.
+        if known == 0 {
+            return Ok(None);
+        }
+        Ok(Some(c))
+    }
+
+    /// Fetches the details of `title` (the row `metadata_id`) when it lacks
+    /// them and they were not fetched before. Returns whether they were
+    /// fetched. A provider failure is logged; the search goes on with what
+    /// the row has.
+    async fn ensure_details(&self, r: &RequestRecord, title: &TitleFacts) -> bool {
+        let Some(details) = &self.details else {
+            return false;
+        };
+        if !title.needs_details() || self.detailed.lock().unwrap().contains(&r.metadata_id) {
+            return false;
+        }
+        match details.fetch_details(&r.metadata_id).await {
+            Ok(()) => {
+                self.detailed.lock().unwrap().insert(r.metadata_id.clone());
+                true
+            }
+            Err(e) => {
+                tracing::warn!(request = %r.id, title = %r.metadata_id, error = %e,
+                    "requests: cannot fetch the title's details; searching with what is known");
+                false
+            }
+        }
+    }
+
     async fn search_and_grab(&self, r: &RequestRecord) -> Result<String, String> {
-        let title = self
+        let mut title = self
             .titles
             .title(&r.metadata_id)
             .await?
             .ok_or_else(|| "the title is gone".to_string())?;
+        if self.ensure_details(r, &title).await {
+            match self.titles.title(&r.metadata_id).await {
+                Ok(Some(t)) => title = t,
+                Ok(None) => return Err("the title is gone".into()),
+                Err(e) => {
+                    tracing::warn!(request = %r.id, error = %e, "requests: cannot read the title again");
+                }
+            }
+        }
         let (query, target) = if r.kind == "movie" {
             (
                 Query::Movie {
@@ -759,6 +3649,9 @@ impl Requests {
                     year: title.year,
                     imdb_id: title.imdb_id.clone(),
                     tmdb_id: title.tmdb_id,
+                    folder: r.options.folder.clone(),
+                    tags: r.options.tags.clone(),
+                    client_id: r.options.client_id.clone(),
                 },
             )
         } else {
@@ -771,6 +3664,7 @@ impl Requests {
                     imdb_id: title.imdb_id.clone(),
                     season: Some(season),
                     episode: (r.episodes.len() == 1).then(|| r.episodes[0]),
+                    absolute: None,
                 },
                 Target::Episode {
                     library_id: r.library_id.clone(),
@@ -785,20 +3679,41 @@ impl Requests {
                         .iter()
                         .map(|n| TargetEpisode {
                             number: *n,
+                            season: None,
                             title: String::new(),
+                            absolute: None,
+                            alt: None,
                         })
                         .collect(),
+                    folder: r.options.folder.clone(),
+                    tags: r.options.tags.clone(),
+                    client_id: r.options.client_id.clone(),
                 },
             )
         };
+        let mut target = serde_json::to_value(&target).expect("a target is JSON");
+        // The grab keeps the request id in `grabs.request_id`.
+        if let Some(map) = target.as_object_mut() {
+            map.insert(
+                super::grab::REQUEST_KEY.into(),
+                serde_json::Value::String(r.id.clone()),
+            );
+        }
+        // The library title's tags limit the indexers (and, in the grab,
+        // the clients); a title not in the library yet has none.
+        let tags = super::tags::of_target(&self.store.db(), &target)
+            .await
+            .map_err(|e| e.to_string())?;
         let input = SearchInput {
             query,
             profile_id: r.profile_id.clone(),
             runtime_minutes: title.runtime_minutes,
-            anime: false,
+            anime: r.options.series_type.as_deref() == Some("anime"),
             interactive: false,
             blocklist: Vec::new(),
             refresh: false,
+            held: None,
+            tags: Some(tags),
         };
         let outcome = self
             .searcher
@@ -806,31 +3721,27 @@ impl Requests {
             .await
             .map_err(|e| e.to_string())?;
         if outcome.asked == 0 {
-            return Err("no indexer is enabled for automatic search".into());
+            return Err(
+                "no indexer is enabled for automatic search and allowed by the title's tags".into(),
+            );
         }
-        // Try the accepted releases best first; a link that fails moves on.
-        let mut last = String::from("no release was accepted");
-        for found in outcome.found.iter().filter(|f| f.accepted()) {
-            let grab = GrabRequest {
-                indexer_id: Some(found.indexer_id.clone()),
-                title: found.item.title.clone(),
-                guid: found.item.guid.clone(),
-                protocol: found.protocol,
-                download_url: found.item.download_url.clone(),
-                magnet_url: found.item.magnet_url.clone(),
-                info_hash: found.item.info_hash.clone(),
-                size: found.item.size,
-                quality: Some(found.decision.quality.key().to_string()),
-                target: Some(serde_json::to_value(&target).expect("a target is JSON")),
-            };
-            // A release of a protocol with no client, or a link that fails:
-            // try the next one.
-            match self.grabber.grab(&grab).await {
-                Ok(record) => return Ok(record.id),
-                Err(e) => last = e.to_string(),
+        if outcome.found.is_empty() {
+            // No indexer answered at all: say why, from the first one.
+            if outcome.failures.len() + outcome.skipped.len() >= outcome.asked {
+                let why = match (outcome.failures.first(), outcome.skipped.first()) {
+                    (Some(f), _) => f.error.to_string(),
+                    (None, Some(s)) => s.reason.text().to_string(),
+                    (None, None) => "no answer".to_string(),
+                };
+                return Err(format!("every indexer failed: {why}"));
             }
+            return Err("no releases were found".into());
         }
-        Err(last)
+        match super::titles::grab_best(&self.grabber, outcome.found.iter(), &target, false).await {
+            Ok(Some(record)) => Ok(record.id),
+            Ok(None) => Err("no release was accepted".into()),
+            Err((e, _)) => Err(e.to_string()),
+        }
     }
 
     /// Searches every wanted request not searched for [`RESEARCH_AFTER`].
@@ -843,9 +3754,22 @@ impl Requests {
                 return 0;
             }
         };
+        // A request made with `search: false` waits one sweep period from
+        // when it was made (or approved) before its first search.
+        let due: Vec<RequestRecord> = due
+            .into_iter()
+            .filter(|r| r.options.search || r.searched_at.is_some() || r.updated_at < before)
+            .collect();
         let n = due.len();
+        // Each request shows as searched while the sweep is on it (marked
+        // by `follow_up` and `run_search`), not while it waits its turn.
         for r in due {
-            self.run_search(r).await;
+            if Self::unsplit(&r) {
+                self.follow_up(std::slice::from_ref(&r.id), false, false)
+                    .await;
+            } else {
+                self.run_search(r).await;
+            }
         }
         n
     }
@@ -868,37 +3792,68 @@ impl Requests {
 
 #[async_trait]
 impl GrabEvents for Requests {
+    /// The request that holds the grab follows its grabs (see
+    /// [`Requests::recompute`]): `available` once everything it asks for is
+    /// in, still `grabbed` while another of its grabs is open.
     async fn imported(&self, grab_id: &str) {
-        let Ok(Some(mut r)) = self.store.by_grab(grab_id).await else {
+        let Ok(Some(r)) = self.store.by_grab(grab_id).await else {
             return;
         };
-        r.state = state::AVAILABLE.into();
-        r.reason = None;
-        r.updated_at = Timestamp::now();
-        if let Err(e) = self.store.save(&r).await {
-            tracing::error!(request = %r.id, error = %e, "requests: cannot save the request");
+        self.recompute(r, Some((grab_id, super::grab::state::IMPORTED)), None)
+            .await;
+    }
+
+    /// The request follows its grabs. A failure that is not the release's
+    /// fault (`transient`: the Usenet providers were unavailable) blocks
+    /// nothing and waits [`RETRY_BACKOFF`] for the sweep (`retry_at`); any
+    /// other failure, with `research`, searches the request again (the
+    /// failed release is on the blocklist by then).
+    async fn failed(&self, grab_id: &str, reason: &str, research: bool, transient: bool) {
+        let Ok(Some(r)) = self.store.by_grab(grab_id).await else {
+            return;
+        };
+        let mut r = self
+            .recompute(
+                r,
+                Some((grab_id, super::grab::state::FAILED)),
+                Some(format!("the download failed: {reason}")),
+            )
+            .await;
+        if transient {
+            let step = RETRY_BACKOFF[(r.retry_count as usize).min(RETRY_BACKOFF.len() - 1)];
+            let at = Timestamp::now().add(crate::timestamp::Duration::from_std(step));
+            r.retry_at = Some(at);
+            r.retry_count += 1;
+            if let Err(e) = self.store.set_retry(&r.id, r.retry_at, r.retry_count).await {
+                tracing::error!(request = %r.id, error = %e, "requests: cannot save the retry");
+            }
+            return;
+        }
+        if research && r.is_open() {
+            self.queue_search(r).await;
         }
     }
 
-    async fn failed(&self, grab_id: &str, reason: &str) {
+    /// The import failed and waits for an administrator: the request keeps
+    /// its state and shows why; nothing is searched.
+    async fn import_failed(&self, grab_id: &str, reason: &str) {
         let Ok(Some(mut r)) = self.store.by_grab(grab_id).await else {
             return;
         };
-        r.state = state::WANTED.into();
-        r.reason = Some(format!("the download failed: {reason}"));
+        r.reason = Some(format!("the import failed: {reason}"));
         r.updated_at = Timestamp::now();
         if let Err(e) = self.store.save(&r).await {
             tracing::error!(request = %r.id, error = %e, "requests: cannot save the request");
-            return;
         }
-        self.run_search(r).await;
     }
 
     /// A removed and blocked release counts as a failure: the next release is
     /// searched for. A release removed without blocking cancels the request.
     async fn removed(&self, grab_id: &str, blocked: bool) {
         if blocked {
-            return self.failed(grab_id, "removed by an administrator").await;
+            return self
+                .failed(grab_id, "removed by an administrator", true, false)
+                .await;
         }
         let Ok(Some(mut r)) = self.store.by_grab(grab_id).await else {
             return;

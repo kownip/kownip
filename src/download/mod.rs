@@ -20,6 +20,7 @@ pub mod qbittorrent;
 pub mod sabnzbd;
 mod torrent_file;
 pub mod transmission;
+pub mod usenet_check;
 
 #[cfg(test)]
 mod adapter_tests;
@@ -29,6 +30,10 @@ mod engine_torrent_tests;
 mod engine_usenet_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod usenet_check_tests;
+#[cfg(test)]
+pub(crate) mod usenet_testkit;
 
 use std::time::Duration;
 
@@ -144,6 +149,12 @@ impl ClientKind {
         !self.is_blackhole() && self != ClientKind::BuiltinTorrent
     }
 
+    /// Whether moss can pause and resume its downloads. A blackhole has no
+    /// API for it; the built-in Usenet engine cannot hold a job yet.
+    pub fn can_pause(self) -> bool {
+        !self.is_blackhole() && self != ClientKind::BuiltinUsenet
+    }
+
     /// Whether it is a pair of folders rather than a program on the network.
     pub fn is_blackhole(self) -> bool {
         matches!(
@@ -180,6 +191,140 @@ pub struct Connection {
     pub seed_ratio: Option<f64>,
     /// Built-in torrent engine: stop seeding after this many minutes.
     pub seed_minutes: Option<u32>,
+    /// Built-in Usenet engine: connections to open to the provider; `None`
+    /// uses the engine's default.
+    pub connections: Option<u32>,
+    /// Built-in Usenet engine: how many articles a grab checks.
+    pub verify: Verify,
+}
+
+/// How many articles the built-in Usenet engine checks (STAT) when it adds
+/// a release. A missing article fails the grab.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verify {
+    /// Every article of every playable file (video files and the archive
+    /// volumes that hold them).
+    #[default]
+    Full,
+    /// A sample of about 5 % of the articles.
+    Sample,
+}
+
+impl Verify {
+    /// Every value, in the order the API lists them.
+    pub const ALL: [Verify; 2] = [Verify::Full, Verify::Sample];
+
+    /// The stored and API name.
+    pub fn key(self) -> &'static str {
+        match self {
+            Verify::Full => "full",
+            Verify::Sample => "sample",
+        }
+    }
+
+    /// The value with the name `key`.
+    pub fn from_key(key: &str) -> Option<Verify> {
+        Verify::ALL.into_iter().find(|v| v.key() == key)
+    }
+}
+
+/// What the built-in Usenet engine's health check does when a file has
+/// lost articles (two checks in a row).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnUnhealthy {
+    /// Blocklist the release, remove the file and search again when the
+    /// title is monitored.
+    #[default]
+    Research,
+    /// Blocklist the release and remove the file; no search.
+    Remove,
+    /// Keep the file; only write a history event.
+    Nothing,
+}
+
+impl OnUnhealthy {
+    /// Every value, in the order the API lists them.
+    pub const ALL: [OnUnhealthy; 3] = [
+        OnUnhealthy::Research,
+        OnUnhealthy::Remove,
+        OnUnhealthy::Nothing,
+    ];
+
+    /// The stored and API name.
+    pub fn key(self) -> &'static str {
+        match self {
+            OnUnhealthy::Research => "research",
+            OnUnhealthy::Remove => "remove",
+            OnUnhealthy::Nothing => "nothing",
+        }
+    }
+
+    /// The value with the name `key`.
+    pub fn from_key(key: &str) -> Option<OnUnhealthy> {
+        OnUnhealthy::ALL.into_iter().find(|v| v.key() == key)
+    }
+}
+
+/// What a finished download that cannot be imported does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnImportFailure {
+    /// Park the grab as `import_failed` for an administrator to retry or
+    /// remove.
+    #[default]
+    Wait,
+    /// Blocklist the release, fail the grab and search again.
+    Research,
+}
+
+impl OnImportFailure {
+    /// Every value, in the order the API lists them.
+    pub const ALL: [OnImportFailure; 2] = [OnImportFailure::Wait, OnImportFailure::Research];
+
+    /// The stored and API name.
+    pub fn key(self) -> &'static str {
+        match self {
+            OnImportFailure::Wait => "wait",
+            OnImportFailure::Research => "research",
+        }
+    }
+
+    /// The value with the name `key`.
+    pub fn from_key(key: &str) -> Option<OnImportFailure> {
+        OnImportFailure::ALL.into_iter().find(|v| v.key() == key)
+    }
+}
+
+/// Whether the built-in Usenet engine's health check repairs a file from
+/// the release's PAR2 volumes before it runs the `on_unhealthy` action.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Repair {
+    /// Repair when the PAR2 volumes hold enough recovery blocks.
+    #[default]
+    On,
+    /// Never repair; run the action.
+    Off,
+}
+
+impl Repair {
+    /// Every value, in the order the API lists them.
+    pub const ALL: [Repair; 2] = [Repair::On, Repair::Off];
+
+    /// The stored and API name.
+    pub fn key(self) -> &'static str {
+        match self {
+            Repair::On => "on",
+            Repair::Off => "off",
+        }
+    }
+
+    /// The value with the name `key`.
+    pub fn from_key(key: &str) -> Option<Repair> {
+        Repair::ALL.into_iter().find(|v| v.key() == key)
+    }
 }
 
 /// The output path of an on-demand download: what follows names the item in
@@ -275,6 +420,10 @@ pub enum ItemStatus {
     Paused,
     /// Downloading, or being checked, repaired or unpacked.
     Downloading,
+    /// The built-in Usenet engine checks the post (reads its headers, maps
+    /// its files, checks that its articles exist) before it downloads or
+    /// streams it. `step` and `step_percent` say how far it got.
+    Checking,
     /// Done; the files are at the output path.
     Completed,
     /// Failed for good.
@@ -306,6 +455,21 @@ pub struct DownloadItem {
     pub message: Option<String>,
     /// A completed torrent that is still seeding.
     pub seeding: bool,
+    /// What a [`ItemStatus::Checking`] item does now ("Checking articles").
+    /// `None` for every other status and every other client.
+    pub step: Option<String>,
+    /// How far that step got, 0 to 100.
+    pub step_percent: Option<u8>,
+    /// When the client finished the item (completed or failed), when it
+    /// knows. Only the built-in Usenet engine does, and only in memory:
+    /// the poller uses it to log how long a finished item waited.
+    pub finished_at: Option<std::time::Instant>,
+    /// A [`ItemStatus::Failed`] item that failed for a reason that may pass
+    /// (the built-in Usenet engine: the providers stayed unavailable through
+    /// every retry), not for a fault of the release. The poller then fails
+    /// the grab without blocklisting the release. False for every other
+    /// client.
+    pub retryable: bool,
 }
 
 /// A failed client call.
@@ -327,6 +491,9 @@ pub enum Error {
     /// The client read the request and refused it.
     #[error("download client: refused: {0}")]
     Refused(String),
+    /// The client kind cannot do this.
+    #[error("download client: {0} is not supported by this client")]
+    Unsupported(&'static str),
 }
 
 impl Error {
@@ -361,12 +528,28 @@ pub trait DownloadClient: Send + Sync {
     /// Removes an item, and its files when `delete_data` is set. Removing an
     /// item the client no longer has is not an error.
     async fn remove(&self, id: &str, delete_data: bool) -> Result<(), Error>;
+
+    /// Pauses an item; it keeps its data and stays listed. When the client
+    /// says it has no such item, that error is returned; when the client
+    /// cannot tell, a missing item is not an error.
+    async fn pause(&self, id: &str) -> Result<(), Error> {
+        let _ = id;
+        Err(Error::Unsupported("pause"))
+    }
+
+    /// Resumes a paused item. A missing item is handled as in
+    /// [`Self::pause`].
+    async fn resume(&self, id: &str) -> Result<(), Error> {
+        let _ = id;
+        Err(Error::Unsupported("resume"))
+    }
 }
 
 /// The HTTP client the adapters share: a timeout, no proxy surprises.
 pub fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(REQUEST_TIMEOUT)
+        .user_agent(crate::USER_AGENT)
         .build()
         .unwrap_or_default()
 }

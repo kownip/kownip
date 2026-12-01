@@ -53,6 +53,7 @@ codes! {
     InvalidClientField = "invalid_client_field", BAD_REQUEST, "A client field is invalid; the message names it.";
     InvalidCollectionId = "invalid_collection_id", BAD_REQUEST, "The collection filter is too long.";
     InvalidCursor = "invalid_cursor", BAD_REQUEST, "The pagination cursor is malformed.";
+    InvalidDependents = "invalid_dependents", BAD_REQUEST, "The `dependents` value is not `keep` or `redownload`.";
     InvalidDownloadClient = "invalid_download_client", BAD_REQUEST, "The download client settings are invalid.";
     InvalidEmail = "invalid_email", BAD_REQUEST, "The email address is not valid.";
     InvalidFormat = "invalid_format", BAD_REQUEST, "The custom format is invalid.";
@@ -122,6 +123,7 @@ codes! {
     Forbidden = "forbidden", FORBIDDEN, "The operation needs an administrator.";
     ForbiddenOrigin = "forbidden_origin", FORBIDDEN, "The page origin may not open a Lounge Room socket.";
     LoopbackOnly = "loopback_only", FORBIDDEN, "The operation is open only from a loopback address.";
+    MissingPermission = "missing_permission", FORBIDDEN, "The user lacks a permission the request needs; `details.permission` names it.";
     OnlineSearchDisabled = "online_search_disabled", FORBIDDEN, "Online search is turned off for users.";
     PasswordSigninOff = "password_signin_off", FORBIDDEN, "Password sign-in is off. Sign in with a passkey or a one-time code.";
     PermissionDenied = "permission_denied", FORBIDDEN, "The server may not read the path.";
@@ -135,20 +137,26 @@ codes! {
     // 409
     AlreadyRunning = "already_running", CONFLICT, "The same job is already running.";
     AlreadySetUp = "already_set_up", CONFLICT, "An administrator already exists.";
+    ClientHasDependents = "client_has_dependents", CONFLICT, "Library files stream from the download client; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.";
     ClientIsPublic = "client_is_public", CONFLICT, "A public client has no secrets.";
     DetectionOff = "detection_off", CONFLICT, "Intro and credits detection is off, or ffmpeg is missing.";
     DownloadClientNameTaken = "download_client_name_taken", CONFLICT, "Another download client has that name.";
     EmailTaken = "email_taken", CONFLICT, "Another user has this email address.";
+    ExportOff = "export_off", CONFLICT, "The .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first.";
     FormatNameTaken = "format_name_taken", CONFLICT, "Another custom format has that name.";
-    GrabClosed = "grab_closed", CONFLICT, "The download is over; only an open download can be removed.";
+    GrabClosed = "grab_closed", CONFLICT, "The download is over; only an open download can be removed, paused or resumed.";
+    GrabExists = "grab_exists", CONFLICT, "The release is already being downloaded; `details.grab_id` names the grab.";
+    HistoryNotFailable = "history_not_failable", CONFLICT, "Only a grabbed or imported history row of a download can be marked failed.";
     IndexerLimitReached = "indexer_limit_reached", CONFLICT, "The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.";
     IndexerNameTaken = "indexer_name_taken", CONFLICT, "Another indexer has that name.";
     JobInactive = "job_inactive", CONFLICT, "The task's job was canceled or failed.";
     LastAdmin = "last_admin", CONFLICT, "The change would leave no enabled administrator.";
     LastSignInMethod = "last_sign_in_method", CONFLICT, "The change would leave the account with no way to sign in.";
-    LibraryBusy = "library_busy", CONFLICT, "A scan or metadata refresh holds the library.";
+    FolderTaken = "folder_taken", CONFLICT, "The target folder already holds files that are not the title's.";
+    LibraryBusy = "library_busy", CONFLICT, "A scan, metadata refresh or title move holds the library.";
     LibraryExists = "library_exists", CONFLICT, "Another library uses this root path.";
-    NoDownloadClient = "no_download_client", CONFLICT, "No enabled download client takes the release's protocol.";
+    NoDownloadClient = "no_download_client", CONFLICT, "No enabled download client takes the release's protocol, or none the title's tags allow.";
+    NoProfile = "no_profile", CONFLICT, "No quality profile exists to judge releases.";
     NoPlayableFile = "no_playable_file", CONFLICT, "The item has no file to play.";
     NotFailed = "not_failed", CONFLICT, "The task is not failed.";
     NotInLibrary = "not_in_library", CONFLICT, "No library holds the title.";
@@ -158,13 +166,14 @@ codes! {
     OidcUnavailable = "oidc_unavailable", CONFLICT, "Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.";
     PasskeyExists = "passkey_exists", CONFLICT, "The passkey is already registered.";
     PasskeysUnavailable = "passkeys_unavailable", CONFLICT, "Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.";
+    PauseUnsupported = "pause_unsupported", CONFLICT, "The download client cannot pause or resume the download, or it was deleted.";
     PathMappingTaken = "path_mapping_taken", CONFLICT, "Another mapping has that host and remote folder.";
     ProfileNameTaken = "profile_name_taken", CONFLICT, "Another profile has that name.";
+    RequestExists = "request_exists", CONFLICT, "The film already has an open request in that library; `details.request_id` names it.";
     RequestState = "request_state", CONFLICT, "The request is not in a state that allows this.";
     RoleNameTaken = "role_name_taken", CONFLICT, "Another role has that name.";
     RoleRestrictsClient = "role_restricts_client", CONFLICT, "The role is the last one an app lets sign in; remove it from the app first.";
     ReauthenticationRequired = "reauthentication_required", CONFLICT, "The app asked the user to sign in again; sign in and retry.";
-    TitleHasFiles = "title_has_files", CONFLICT, "The title still has a file; delete or remove the files first.";
     TooManySecrets = "too_many_secrets", CONFLICT, "The client keeps the most secrets allowed.";
     UsernameTaken = "username_taken", CONFLICT, "Another user has that username.";
     UserInRoom = "user_in_room", CONFLICT, "The user is already in a Lounge Room.";
@@ -180,6 +189,7 @@ codes! {
     RateLimited = "rate_limited", TOO_MANY_REQUESTS, "Too many requests; wait for Retry-After.";
     TooManyAttempts = "too_many_attempts", TOO_MANY_REQUESTS, "Too many failed sign-ins; wait for Retry-After.";
     // 500
+    FilesNotDeleted = "files_not_deleted", INTERNAL_SERVER_ERROR, "Some files could not be deleted from disk; the title is kept and `details.failed` lists them.";
     Internal = "internal", INTERNAL_SERVER_ERROR, "An internal error; the cause is in the server log.";
     // 501
     NotImplemented = "not_implemented", NOT_IMPLEMENTED, "The feature is not configured on this server.";
@@ -189,7 +199,8 @@ codes! {
     ProviderError = "provider_error", BAD_GATEWAY, "No metadata provider answered.";
     // 503
     NoProviders = "no_providers", SERVICE_UNAVAILABLE, "No metadata provider is configured.";
-    ProbeTimeout = "probe_timeout", SERVICE_UNAVAILABLE, "Probing the file took too long.";
+    Preparing = "preparing", SERVICE_UNAVAILABLE, "The file is being prepared for its first play; retry after Retry-After.";
+    SourceUnavailable = "source_unavailable", SERVICE_UNAVAILABLE, "The file streams from a download source that is not available now; `details.reason` says why.";
     TranscodeBusy = "transcode_busy", SERVICE_UNAVAILABLE, "Transcoding is at capacity.";
     Unhealthy = "unhealthy", SERVICE_UNAVAILABLE, "The database is unreachable.";
 }

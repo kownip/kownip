@@ -69,6 +69,9 @@ pub enum Query {
         season: Option<u32>,
         /// The episode number.
         episode: Option<u32>,
+        /// The show-wide (absolute) episode number of an anime episode. A
+        /// text search sends it (`Title 05`) in place of `S01E05`.
+        absolute: Option<u32>,
     },
 }
 
@@ -158,6 +161,7 @@ pub fn search_url(
             imdb_id,
             season,
             episode,
+            absolute,
         } => {
             let mode = &caps.tv_search;
             let mut ids = Vec::new();
@@ -187,7 +191,11 @@ pub fn search_url(
                 push_numbers(&mut params, mode, *season, *episode);
             } else if caps.search.supports("q") && !title.is_empty() {
                 params.push(("t", "search".into()));
-                params.push(("q", format!("{title}{}", numbers_text(*season, *episode))));
+                let numbers = match absolute {
+                    Some(n) => format!(" {n:02}"),
+                    None => numbers_text(*season, *episode),
+                };
+                params.push(("q", format!("{title}{numbers}")));
             } else {
                 return Err(UrlError::Unsupported);
             }

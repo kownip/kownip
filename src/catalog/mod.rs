@@ -4,12 +4,17 @@
 
 pub mod browse;
 pub mod collections;
+pub mod file_quality;
 pub mod folderimport;
 mod guide_rows;
+pub mod history;
 pub mod libraries;
 pub mod metadata_store;
+pub mod monitoring;
 pub mod signin_art;
 mod title_delete;
+mod title_move;
+pub mod title_remove;
 pub mod titles_store;
 
 mod store;
@@ -23,9 +28,11 @@ use thiserror::Error;
 use crate::platform::db;
 use crate::timestamp::Timestamp;
 
-pub use guide_rows::GuideEpisodeRow;
+pub use guide_rows::{
+    at_place, EpisodeMove, EpisodePlace, GuideEpisodeRow, Regroup, RegroupHook, Regrouped,
+};
 pub use store::*;
-pub use title_delete::DeletedTitle;
+pub use title_delete::{DeletedTitle, TitleFile, TitleFiles};
 
 /// Requests a full-size still in the background.
 pub trait StillFetcher: Send + Sync {
@@ -41,9 +48,6 @@ pub enum Error {
     /// A cursor that does not decode, or names another sort.
     #[error("catalog: bad cursor")]
     BadCursor,
-    /// The title still has a live file.
-    #[error("catalog: title has files")]
-    HasFiles,
     /// The database failed.
     #[error(transparent)]
     Db(#[from] db::Error),
@@ -53,6 +57,10 @@ pub enum Error {
     /// Anything else.
     #[error("catalog: {0}")]
     Message(String),
+    /// The file's source (a download engine or provider) cannot be read
+    /// now; nothing is wrong with the file itself.
+    #[error("catalog: {0}")]
+    SourceUnavailable(crate::storage::stream::Unavailable),
 }
 
 /// The result of a catalog operation.
@@ -1094,6 +1102,12 @@ pub struct MovieUpdate {
     pub year: i64,
     /// The release date, ISO 8601.
     pub release_date: String,
+    /// The earliest theatrical release date, ISO 8601; empty unknown.
+    pub in_cinemas_date: String,
+    /// The earliest digital release date, ISO 8601; empty unknown.
+    pub digital_release_date: String,
+    /// The earliest physical release date, ISO 8601; empty unknown.
+    pub physical_release_date: String,
     /// The runtime in seconds.
     pub runtime_s: i64,
     /// The production status.

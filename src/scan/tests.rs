@@ -399,6 +399,8 @@ struct FakeEngine {
     probes: AtomicUsize,
     invalidated: Mutex<Vec<String>>,
     fail_paths: Mutex<Vec<String>>,
+    /// Paths whose probe fails because the file's source is unreachable.
+    unavailable_paths: Mutex<Vec<String>>,
     panic_paths: Mutex<Vec<String>>,
     gate: Mutex<Option<CancellationToken>>,
 }
@@ -410,8 +412,19 @@ impl FakeEngine {
             probes: AtomicUsize::new(0),
             invalidated: Mutex::new(Vec::new()),
             fail_paths: Mutex::new(Vec::new()),
+            unavailable_paths: Mutex::new(Vec::new()),
             panic_paths: Mutex::new(Vec::new()),
             gate: Mutex::new(None),
+        }
+    }
+
+    /// Makes the probe of `rel` fail as an unreachable source (`None` ends it).
+    fn unavailable(&self, rel: &str, on: bool) {
+        if let Ok(mut paths) = self.unavailable_paths.lock() {
+            paths.retain(|path| path != rel);
+            if on {
+                paths.push(rel.to_string());
+            }
         }
     }
 
@@ -497,6 +510,15 @@ impl vodengine::Engine for FakeEngine {
             .unwrap_or(false);
         if failing {
             return Err(vodengine::ERR_UNSUPPORTED_FORMAT.clone());
+        }
+        let unavailable = self
+            .unavailable_paths
+            .lock()
+            .map(|paths| paths.contains(&file.rel_path))
+            .unwrap_or(false);
+        if unavailable {
+            let why = crate::storage::stream::Unavailable::ProviderUnreachable;
+            return Err(vodengine::Error::value(why.message(), why));
         }
         let gate = self.gate.lock().ok().and_then(|gate| gate.clone());
         if let Some(gate) = gate {
@@ -1752,7 +1774,8 @@ async fn probe_rechecks_before_running() {
 
 /// `probe_now` probes a file the scan left unprobed and saves the result; a
 /// file that already has one is returned without asking the engine; a failure
-/// leaves the row unprobed so the next play tries again.
+/// leaves the row unprobed and is remembered for a while, after which the next
+/// play tries again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn probe_now() {
     let f = Fixture::movies().await;
@@ -1771,8 +1794,20 @@ async fn probe_now() {
         "ProbeNow of a file the engine refuses returned no error"
     );
     assert!(f.file("Broken (2000).mkv").await.probed_at.is_zero());
+    assert!(
+        super::probe::probe_now(&f.scanner, &broken.id)
+            .await
+            .is_err(),
+        "the remembered failure was not returned"
+    );
+    assert_eq!(
+        f.engine.probes() - before,
+        1,
+        "the failure was probed again"
+    );
 
     f.engine.unfail("Broken (2000).mkv");
+    f.scanner.flights.forget_failures();
     let got = super::probe::probe_now(&f.scanner, &broken.id)
         .await
         .expect("probe now");
@@ -2282,6 +2317,70 @@ async fn scan_show_multi_episode_and_skipped_files() {
     f.stop().await;
 }
 
+/// A file named in the episode order the series does not use links to the
+/// row whose other-order place it names, in both directions, and makes no
+/// stray season.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_show_links_a_file_named_in_the_other_order() {
+    let f = Fixture::shows().await;
+    // Two shows: "Aired" in seasons order (2 + 1), "Flat" in absolute order
+    // (one season of 3). Both air 2 + 1 elsewhere.
+    let aired = catalog::tests::series(&f.store, &f.lib, "Aired", 2020).await;
+    let flat = catalog::tests::series(&f.store, &f.lib, "Flat", 2020).await;
+    let set_alt = |id: String, s: i64, n: i64| {
+        let db = f.db.db().clone();
+        async move {
+            db.query("UPDATE episodes SET alt_season = ?, alt_number = ? WHERE id = ?")
+                .bind(s)
+                .bind(n)
+                .bind(id)
+                .execute(&db)
+                .await
+                .expect("alt");
+        }
+    };
+    let a1 = catalog::tests::season(&f.store, &aired, 1).await;
+    let a2 = catalog::tests::season(&f.store, &aired, 2).await;
+    for n in 1..=2 {
+        let e = catalog::tests::episode(&f.store, &a1, n, "").await;
+        set_alt(e.id, 1, n).await;
+    }
+    let aired_third = catalog::tests::episode(&f.store, &a2, 1, "").await;
+    set_alt(aired_third.id.clone(), 1, 3).await;
+    let f1 = catalog::tests::season(&f.store, &flat, 1).await;
+    let mut flat_third = String::new();
+    for n in 1..=3 {
+        let e = catalog::tests::episode(&f.store, &f1, n, "").await;
+        let (s, m) = if n <= 2 { (1, n) } else { (2, 1) };
+        set_alt(e.id.clone(), s, m).await;
+        flat_third = e.id;
+    }
+    const AIRED: &str = "Aired (2020)/Season 1/Aired - S01E03.mkv";
+    const FLAT: &str = "Flat (2020)/Season 2/Flat - S02E01.mkv";
+    f.write(AIRED, "aa");
+    f.write(FLAT, "bb");
+    f.scan().await;
+    assert_eq!(f.file(AIRED).await.owner_id, aired_third.id);
+    assert_eq!(f.file(FLAT).await.owner_id, flat_third);
+    let numbers =
+        |seasons: Vec<catalog::Season>| seasons.iter().map(|s| s.number).collect::<Vec<_>>();
+    assert_eq!(
+        numbers(f.store.list_seasons(&aired.id).await.unwrap()),
+        vec![1, 2]
+    );
+    assert_eq!(
+        numbers(f.store.list_seasons(&flat.id).await.unwrap()),
+        vec![1],
+        "no stray season 2"
+    );
+    assert_eq!(
+        f.store.list_episodes(&a1.id).await.unwrap().len(),
+        2,
+        "no stray S01E03"
+    );
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn scan_show_purges_after_grace_period() {
     let f = Fixture::with_grace(catalog::KIND_SHOWS, "Shows", Some(Duration(24 * HOUR.0))).await;
@@ -2787,5 +2886,1060 @@ async fn walk_batches_large_directories() {
         .expect("unstamped");
     assert_eq!(left.len(), n, "all files are stamped");
     super::walk::set_enqueue_batch(old);
+    f.stop().await;
+}
+
+/// The quality fields one file has, as stored.
+async fn quality_of(f: &Fixture, rel: &str) -> (Option<String>, Option<String>, Option<String>) {
+    let id = f.file(rel).await.id;
+    let row =
+        f.db.query("SELECT quality, release_group, quality_source FROM video_files WHERE id = ?")
+            .bind(id.as_str())
+            .fetch_one(f.db.db())
+            .await
+            .expect("file row");
+    (
+        row.get("quality").expect("quality"),
+        row.get("release_group").expect("group"),
+        row.get("quality_source").expect("source"),
+    )
+}
+
+/// The scan fills a file's quality fields from its name, and refreshes them
+/// when it saves the file again, but never overwrites values from a release
+/// or an administrator.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_refreshes_name_quality_but_keeps_release_and_manual() {
+    let f = Fixture::movies().await;
+    let by_name = "Dune (2021)/Dune.2021.1080p.BluRay.x264-GRP.mkv";
+    let imported = "Arrival (2016)/Arrival (2016).mkv";
+    let manual = "Heat (1995)/Heat.1995.720p.WEB-DL-AAA.mkv";
+    // An import mark gives the imported file its release's values.
+    crate::catalog::file_quality::put_import_mark(
+        f.db.db(),
+        &f.lib.id,
+        imported,
+        "Arrival.2016.2160p.WEB-DL.DDP5.1-REL",
+        None,
+    )
+    .await
+    .expect("mark");
+    f.write(by_name, "aaaa");
+    f.write(imported, "bb");
+    f.write(manual, "cc");
+    let (result, _) = f.scan().await;
+    assert_eq!(result.added, 3, "first scan");
+    assert_eq!(
+        quality_of(&f, by_name).await,
+        (
+            Some("bluray-1080p".into()),
+            Some("GRP".into()),
+            Some("name".into())
+        )
+    );
+    assert_eq!(
+        quality_of(&f, imported).await,
+        (
+            Some("webdl-2160p".into()),
+            Some("REL".into()),
+            Some("release".into())
+        )
+    );
+    let heat = f.file(manual).await;
+    f.store
+        .set_file_quality(&heat.id, Some("remux-1080p"), None, Some(None))
+        .await
+        .expect("manual");
+    // A stale name value is refreshed when the scan saves the file again.
+    f.db.query("UPDATE video_files SET quality = 'sdtv' WHERE rel_path = ?")
+        .bind(by_name)
+        .execute(f.db.db())
+        .await
+        .expect("stale");
+
+    // Every file changes on disk, so the scan saves each again.
+    f.write(by_name, "aaaaaa");
+    f.write(imported, "bbbbbb");
+    f.write(manual, "cccccc");
+    let (result, _) = f.scan().await;
+    assert_eq!(result.found, 3, "second scan");
+    assert_eq!(
+        quality_of(&f, by_name).await,
+        (
+            Some("bluray-1080p".into()),
+            Some("GRP".into()),
+            Some("name".into())
+        ),
+        "name values are refreshed"
+    );
+    assert_eq!(
+        quality_of(&f, imported).await,
+        (
+            Some("webdl-2160p".into()),
+            Some("REL".into()),
+            Some("release".into())
+        ),
+        "release values are kept"
+    );
+    assert_eq!(
+        quality_of(&f, manual).await,
+        (Some("remux-1080p".into()), None, Some("manual".into())),
+        "manual values are kept"
+    );
+}
+
+/// The `imported` history rows of the file at `rel`, oldest first, as
+/// `(source_title, grab_id)`.
+async fn imported_rows(f: &Fixture, rel: &str) -> Vec<(Option<String>, Option<String>)> {
+    let id = f.file(rel).await.id;
+    f.db.query(
+        "SELECT source_title, grab_id FROM title_history WHERE event = 'imported' \
+         AND data LIKE ? ORDER BY created_at, id",
+    )
+    .bind(format!("%\"file_id\":\"{id}\"%"))
+    .fetch_all(f.db.db())
+    .await
+    .expect("history")
+    .iter()
+    .map(|r| (r.get("source_title").unwrap(), r.get("grab_id").unwrap()))
+    .collect()
+}
+
+/// A second import of the same file (the same stream marker or bytes at
+/// the same path) leaves the file unchanged on disk, so the scan does not
+/// save it; the end of the scan still takes the import mark, writes the
+/// `imported` row and keeps the release name on the file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reimport_of_an_unchanged_file_writes_the_imported_row() {
+    let f = Fixture::movies().await;
+    let rel = "Arrival (2016)/Arrival (2016) WEBDL-2160p.mkv";
+    let release = "Arrival.2016.2160p.WEB-DL.DDP5.1-REL";
+    let mark = |grab: &'static str| {
+        let db = f.db.db().clone();
+        let lib = f.lib.id.clone();
+        async move {
+            crate::catalog::file_quality::put_import_mark(&db, &lib, rel, release, Some(grab))
+                .await
+                .expect("mark");
+        }
+    };
+    mark("g1").await;
+    f.write(rel, "bb");
+    let (result, _) = f.scan().await;
+    assert_eq!(result.added, 1, "first scan");
+    assert_eq!(
+        imported_rows(&f, rel).await,
+        vec![(Some(release.to_string()), Some("g1".to_string()))]
+    );
+
+    // The same file is imported again: nothing changes on disk.
+    mark("g2").await;
+    let (result, _) = f.scan().await;
+    assert_eq!(result.unchanged, 1, "second scan");
+    assert_eq!(
+        imported_rows(&f, rel).await,
+        vec![
+            (Some(release.to_string()), Some("g1".to_string())),
+            (Some(release.to_string()), Some("g2".to_string())),
+        ]
+    );
+    let left: i64 =
+        f.db.query("SELECT COUNT(*) AS n FROM import_marks")
+            .fetch_one(f.db.db())
+            .await
+            .expect("marks")
+            .get("n")
+            .expect("n");
+    assert_eq!(left, 0, "the mark is taken");
+    let row = f
+        .db
+        .query("SELECT release_title, quality, quality_source FROM video_files WHERE rel_path = ?")
+        .bind(rel)
+        .fetch_one(f.db.db())
+        .await
+        .expect("file");
+    assert_eq!(
+        (
+            row.get::<Option<String>>("release_title").unwrap(),
+            row.get::<Option<String>>("quality").unwrap(),
+            row.get::<Option<String>>("quality_source").unwrap(),
+        ),
+        (
+            Some(release.to_string()),
+            Some("webdl-2160p".to_string()),
+            Some("release".to_string())
+        )
+    );
+    // A later scan with no new import writes nothing more.
+    f.scan().await;
+    assert_eq!(imported_rows(&f, rel).await.len(), 2);
+    f.stop().await;
+}
+
+// --- scan exclusions (title delete) ---------------------------------------
+
+async fn remove(f: &Fixture, kind: catalog::title_remove::TitleKind, id: &str, exclude: bool) {
+    catalog::title_remove::remove_title(
+        &f.store,
+        kind,
+        id,
+        catalog::title_remove::RemoveOptions {
+            delete_files: false,
+            exclude,
+        },
+    )
+    .await
+    .expect("remove title");
+}
+
+#[tokio::test]
+async fn rescan_skips_a_title_deleted_with_exclusion() {
+    use catalog::title_remove::TitleKind;
+    let f = Fixture::movies().await;
+    f.write("Dune (2021)/Dune (2021).mkv", "aaaa");
+    f.write("Dune (2021)/Extras/Dune (2021) - Trailer.mkv", "bb");
+    f.write("Dune (2021) Remastered/Dune (2021).mkv", "dd");
+    f.write("Arrival (2016).mp4", "cc");
+    let (result, _) = f.scan().await;
+    assert_eq!(result.found, 4);
+    let dune = f
+        .store
+        .find_movie(&f.lib.id, "Dune", 2021)
+        .await
+        .expect("dune");
+    // The remastered copy is the same movie in another folder; take it out so
+    // the title folder of Dune is `Dune (2021)`.
+    let remastered = f.file("Dune (2021) Remastered/Dune (2021).mkv").await;
+    assert_eq!(remastered.owner_id, dune.id);
+    std::fs::remove_dir_all(f.root.join("Dune (2021) Remastered")).expect("rm");
+    f.scan().await;
+    let arrival = f
+        .store
+        .find_movie(&f.lib.id, "Arrival", 2016)
+        .await
+        .expect("arrival");
+
+    remove(&f, TitleKind::Movie, &dune.id, true).await;
+    remove(&f, TitleKind::Movie, &arrival.id, true).await;
+    assert_eq!(
+        f.store
+            .scan_exclusions(&f.lib.id)
+            .await
+            .expect("exclusions"),
+        vec!["Arrival (2016).mp4".to_string(), "Dune (2021)".to_string()]
+    );
+    // A new folder whose name starts the same is not excluded.
+    f.write("Dune (2021) Part Two/Dune Part Two (2024).mkv", "ee");
+
+    let (result, _) = f.scan().await;
+    assert_eq!(result.found, 1, "{result:?}");
+    assert_eq!(result.added, 1, "{result:?}");
+    assert!(f.store.find_movie(&f.lib.id, "Dune", 2021).await.is_err());
+    assert!(f
+        .store
+        .find_movie(&f.lib.id, "Arrival", 2016)
+        .await
+        .is_err());
+    assert!(f.root.join("Dune (2021)/Dune (2021).mkv").exists());
+    assert!(f.root.join("Arrival (2016).mp4").exists());
+    // A later scan still skips them.
+    let (result, _) = f.scan().await;
+    assert_eq!((result.found, result.added), (1, 0), "{result:?}");
+}
+
+#[tokio::test]
+async fn rescan_re_adds_a_title_deleted_without_exclusion() {
+    use catalog::title_remove::TitleKind;
+    let f = Fixture::movies().await;
+    f.write("Dune (2021)/Dune (2021).mkv", "aaaa");
+    f.scan().await;
+    let dune = f
+        .store
+        .find_movie(&f.lib.id, "Dune", 2021)
+        .await
+        .expect("dune");
+    remove(&f, TitleKind::Movie, &dune.id, false).await;
+    assert!(f
+        .store
+        .scan_exclusions(&f.lib.id)
+        .await
+        .expect("ex")
+        .is_empty());
+    assert!(f.store.find_movie(&f.lib.id, "Dune", 2021).await.is_err());
+    let (result, _) = f.scan().await;
+    assert_eq!(result.added, 1, "{result:?}");
+    let again = f
+        .store
+        .find_movie(&f.lib.id, "Dune", 2021)
+        .await
+        .expect("re-added");
+    assert_ne!(again.id, dune.id);
+}
+
+#[tokio::test]
+async fn rescan_skips_a_series_deleted_with_exclusion() {
+    use catalog::title_remove::TitleKind;
+    let f = Fixture::shows().await;
+    const WIRE: &str = "The Wire (2002)/Season 1/The Wire - S01E01 - The Target.mkv";
+    const OTHER: &str = "Other Show/Season 1/other.show.1x01.mkv";
+    f.write(WIRE, "aaaa");
+    f.write(OTHER, "dd");
+    f.scan().await;
+    let wire = f
+        .store
+        .find_series(&f.lib.id, "The Wire", 2002)
+        .await
+        .expect("the wire");
+    remove(&f, TitleKind::Series, &wire.id, true).await;
+    assert_eq!(
+        f.store.scan_exclusions(&f.lib.id).await.expect("ex"),
+        vec!["The Wire (2002)".to_string()]
+    );
+    // A new episode in the excluded folder is skipped too.
+    f.write(
+        "The Wire (2002)/Season 2/The Wire - S02E01 - Ebb Tide.mkv",
+        "cc",
+    );
+    let (result, _) = f.scan().await;
+    assert_eq!((result.found, result.added), (1, 0), "{result:?}");
+    assert!(f
+        .store
+        .find_series(&f.lib.id, "The Wire", 2002)
+        .await
+        .is_err());
+    f.store
+        .find_series(&f.lib.id, "Other Show", 0)
+        .await
+        .expect("other show");
+
+    // Without exclusion a series comes back.
+    let other = f
+        .store
+        .find_series(&f.lib.id, "Other Show", 0)
+        .await
+        .expect("other");
+    remove(&f, TitleKind::Series, &other.id, false).await;
+    let (result, _) = f.scan().await;
+    assert_eq!(result.added, 1, "{result:?}");
+    f.store
+        .find_series(&f.lib.id, "Other Show", 0)
+        .await
+        .expect("other show back");
+}
+
+#[tokio::test]
+async fn a_year_less_folder_scans_into_the_series_of_any_year() {
+    let f = Fixture::shows().await;
+    f.write("Show (2020)/Season 1/Show - S01E01.mkv", "aaaa");
+    f.scan().await;
+    let dated = f
+        .store
+        .find_series(&f.lib.id, "Show", 2020)
+        .await
+        .expect("the dated series");
+    f.write("Show/Season 1/Show - S01E02.mkv", "bbbb");
+    f.scan().await;
+    assert_eq!(f.store.list_series(&f.lib.id).await.unwrap().len(), 1);
+    let found = f
+        .store
+        .find_series(&f.lib.id, "Show", 0)
+        .await
+        .expect("found without a year");
+    assert_eq!(found.id, dated.id);
+    let seasons = f.store.list_seasons(&dated.id).await.unwrap();
+    let episodes = f.store.list_episodes(&seasons[0].id).await.unwrap();
+    assert_eq!(episodes.len(), 2, "{episodes:?}");
+}
+
+// --- probe cancellation and single flight (D16) ---------------------------
+
+/// A download that delivers 1 KiB every 5 ms and counts what it delivered.
+struct SlowStream {
+    pos: u64,
+    read: Arc<AtomicUsize>,
+    sleep: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl tokio::io::AsyncRead for SlowStream {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let this = &mut *self;
+        let sleep = this
+            .sleep
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(StdDuration::from_millis(5))));
+        std::task::ready!(std::future::Future::poll(sleep.as_mut(), cx));
+        this.sleep = None;
+        let n = buf.remaining().min(1024);
+        buf.put_slice(&vec![0u8; n]);
+        this.pos += n as u64;
+        this.read.fetch_add(n, Ordering::SeqCst);
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+impl tokio::io::AsyncSeek for SlowStream {
+    fn start_seek(
+        mut self: std::pin::Pin<&mut Self>,
+        to: std::io::SeekFrom,
+    ) -> std::io::Result<()> {
+        if let std::io::SeekFrom::Start(at) = to {
+            self.pos = at;
+        }
+        Ok(())
+    }
+
+    fn poll_complete(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<u64>> {
+        std::task::Poll::Ready(Ok(self.pos))
+    }
+}
+
+impl crate::storage::stream::Stream for SlowStream {}
+
+struct SlowOpener {
+    read: Arc<AtomicUsize>,
+    runtime: tokio::runtime::Handle,
+}
+
+#[async_trait::async_trait]
+impl crate::storage::stream::Opener for SlowOpener {
+    async fn check(
+        &self,
+        _marker: &crate::storage::stream::Marker,
+    ) -> std::result::Result<(), crate::storage::stream::Unavailable> {
+        Ok(())
+    }
+
+    fn open(
+        &self,
+        _marker: &crate::storage::stream::Marker,
+    ) -> std::result::Result<
+        (
+            std::pin::Pin<Box<dyn crate::storage::stream::Stream>>,
+            tokio::runtime::Handle,
+        ),
+        crate::storage::stream::OpenError,
+    > {
+        let stream = SlowStream {
+            pos: 0,
+            read: Arc::clone(&self.read),
+            sleep: None,
+        };
+        Ok((Box::pin(stream), self.runtime.clone()))
+    }
+}
+
+/// An unprobed on-demand file of 1 GiB behind a slow download, and a scanner
+/// over the real vod engine that reads it. Returns the read counter.
+async fn slow_marker(f: &Fixture) -> (Arc<Scanner>, catalog::VideoFile, Arc<AtomicUsize>) {
+    let rel = "Slow (2020).kownip-stream";
+    let marker = crate::storage::stream::Marker::Torrent {
+        hash: "abc".into(),
+        file: 0,
+        size: 1 << 30,
+        name: "Slow (2020).mkv".into(),
+    };
+    f.write(rel, &serde_json::to_string(&marker).expect("marker"));
+    f.engine.fail(rel); // the scan leaves it unprobed
+    f.scan().await;
+    let file = f.file(rel).await;
+    assert!(file.probed_at.is_zero());
+    let read = Arc::new(AtomicUsize::new(0));
+    let locator = crate::storage::local::Fixed::new([(
+        file.id.clone(),
+        f.root.to_string_lossy().into_owned(),
+        rel.to_string(),
+    )]);
+    let source = crate::storage::local::new(Arc::new(locator)).with_opener(Arc::new(SlowOpener {
+        read: Arc::clone(&read),
+        runtime: tokio::runtime::Handle::current(),
+    }));
+    let engine = vodengine::adapter::open_engine(vodengine::adapter::EngineOptions {
+        source: Arc::new(source),
+        ..vodengine::adapter::EngineOptions::default()
+    })
+    .expect("engine");
+    let scanner = Arc::new(Scanner::new(Arc::clone(&f.store), Arc::new(engine)));
+    (scanner, file, read)
+}
+
+/// Fails if the download is still being read: the head read alone (64 KiB)
+/// takes over 300 ms, so a probe that was not stopped keeps the count rising.
+async fn assert_reads_stopped(read: &AtomicUsize) {
+    tokio::time::sleep(StdDuration::from_millis(50)).await;
+    let at = read.load(Ordering::SeqCst);
+    assert!(at > 0, "the probe never read");
+    tokio::time::sleep(StdDuration::from_millis(500)).await;
+    assert_eq!(
+        read.load(Ordering::SeqCst),
+        at,
+        "the download kept being read after the probe gave up"
+    );
+}
+
+/// The playback start's timeout drops the probe; the download stops being
+/// read and no probe is left running.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn probe_timeout_stops_reading() {
+    let f = Fixture::movies().await;
+    let (scanner, file, read) = slow_marker(&f).await;
+    let prober: Arc<dyn crate::playback::start::Prober> = scanner.clone();
+    let got = tokio::time::timeout(StdDuration::from_millis(100), prober.probe_now(&file.id)).await;
+    assert!(got.is_err(), "the probe finished: {got:?}");
+    assert_reads_stopped(&read).await;
+    assert_eq!(scanner.flights.len(), 0, "a probe is still running");
+    f.stop().await;
+}
+
+/// The scheduler cancels a probe task at its timeout; the download stops
+/// being read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn probe_task_cancel_stops_reading() {
+    let f = Fixture::movies().await;
+    let (scanner, file, read) = slow_marker(&f).await;
+    let task = tasks::Task {
+        payload: Some(serde_json::json!({
+            "file_id": file.id,
+            "version": file.version,
+            "path": file.rel_path,
+        })),
+        ..tasks::Task::default()
+    };
+    let token = CancellationToken::new();
+    let running = {
+        let scanner = Arc::clone(&scanner);
+        let token = token.clone();
+        tokio::spawn(async move { super::probe::probe(&scanner, task, &token).await })
+    };
+    tokio::time::sleep(StdDuration::from_millis(100)).await;
+    token.cancel();
+    let got = tokio::time::timeout(WAIT, running)
+        .await
+        .expect("the handler returned")
+        .expect("join");
+    assert!(got.is_err(), "a cancelled probe succeeded");
+    assert_reads_stopped(&read).await;
+    assert_eq!(scanner.flights.len(), 0, "a probe is still running");
+    f.stop().await;
+}
+
+/// Two callers probing the same file version share one engine probe.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_probes_of_a_file_run_once() {
+    let f = Fixture::movies().await;
+    f.write("Dune (2021).mkv", "aa");
+    f.engine.fail("Dune (2021).mkv");
+    f.scan().await;
+    f.engine.unfail("Dune (2021).mkv");
+    let file = f.file("Dune (2021).mkv").await;
+    let before = f.engine.probes();
+    let gate = f.engine.gate_probes();
+
+    let spawn = |scanner: Arc<Scanner>, id: String| {
+        tokio::spawn(async move { super::probe::probe_now(&scanner, &id).await })
+    };
+    let first = spawn(Arc::clone(&f.scanner), file.id.clone());
+    wait_async("the first probe to start", || async {
+        f.engine.probes() == before + 1
+    })
+    .await;
+    let second = spawn(Arc::clone(&f.scanner), file.id.clone());
+    tokio::time::sleep(StdDuration::from_millis(50)).await;
+    assert_eq!(f.scanner.flights.len(), 1);
+    gate.cancel();
+    let a = first.await.expect("join").expect("first probe");
+    let b = second.await.expect("join").expect("second probe");
+    assert!(!a.probed_at.is_zero() && !b.probed_at.is_zero());
+    assert_eq!(
+        f.engine.probes() - before,
+        1,
+        "one engine probe for two callers"
+    );
+    assert_eq!(f.scanner.flights.len(), 0);
+    f.stop().await;
+}
+
+/// The caller that started a probe gives up; the probe goes on for the caller
+/// still waiting, which gets the result.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_follower_outlives_the_caller_that_started_the_probe() {
+    let f = Fixture::movies().await;
+    f.write("Dune (2021).mkv", "aa");
+    f.engine.fail("Dune (2021).mkv");
+    f.scan().await;
+    f.engine.unfail("Dune (2021).mkv");
+    let file = f.file("Dune (2021).mkv").await;
+    let before = f.engine.probes();
+    let gate = f.engine.gate_probes();
+
+    let leader = {
+        let scanner = Arc::clone(&f.scanner);
+        let id = file.id.clone();
+        tokio::spawn(async move {
+            tokio::time::timeout(
+                StdDuration::from_millis(100),
+                super::probe::probe_now(&scanner, &id),
+            )
+            .await
+        })
+    };
+    wait_async("the probe to start", || async {
+        f.engine.probes() == before + 1
+    })
+    .await;
+    let follower = {
+        let scanner = Arc::clone(&f.scanner);
+        let id = file.id.clone();
+        tokio::spawn(async move { super::probe::probe_now(&scanner, &id).await })
+    };
+    assert!(leader.await.expect("join").is_err(), "the leader timed out");
+    assert_eq!(f.scanner.flights.len(), 1, "the probe still runs");
+    gate.cancel();
+    let got = tokio::time::timeout(WAIT, follower)
+        .await
+        .expect("the follower was answered")
+        .expect("join")
+        .expect("follower probe");
+    assert!(!got.probed_at.is_zero());
+    assert_eq!(f.engine.probes() - before, 1);
+    f.stop().await;
+}
+
+// --- the playback start's hand-off -------------------------------------
+
+/// A playback start over `file` that probes through `f`'s scanner: it waits
+/// `timeout` for a probe and then hands it off for at most `hand_off`.
+fn start_over(
+    f: &Fixture,
+    file: &catalog::VideoFile,
+    timeout: StdDuration,
+    hand_off: StdDuration,
+) -> crate::playback::start::tests::Harness {
+    use crate::playback::start::{self, tests as st};
+    let items = st::FakeItems {
+        files: std::collections::BTreeMap::from([("m1".to_string(), vec![file.clone()])]),
+        ..st::FakeItems::default()
+    };
+    let handler = st::handler(items, st::FakeEngine::default())
+        .with_prober(
+            Arc::clone(&f.scanner) as Arc<dyn start::Prober>,
+            Duration(timeout.as_nanos() as i64),
+        )
+        .with_probe_hand_off(Duration(hand_off.as_nanos() as i64));
+    st::Harness::new(Arc::new(handler))
+}
+
+/// A file the scan left unprobed, with the engine's probes held at a gate.
+async fn gated_file(f: &Fixture) -> (catalog::VideoFile, CancellationToken) {
+    f.write("Dune (2021).mkv", "aa");
+    f.engine.fail("Dune (2021).mkv");
+    f.scan().await;
+    f.engine.unfail("Dune (2021).mkv");
+    let file = f.file("Dune (2021).mkv").await;
+    assert!(file.probed_at.is_zero());
+    (file, f.engine.gate_probes())
+}
+
+/// Asserts a start answered 503 `preparing` with `Retry-After: 5`.
+fn assert_preparing(status: u16, headers: &http::HeaderMap, raw: &[u8]) {
+    assert_eq!(status, 503, "body = {}", String::from_utf8_lossy(raw));
+    assert_eq!(crate::playback::start::tests::error_code(raw), "preparing");
+    assert_eq!(
+        headers
+            .get(http::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok()),
+        Some("5")
+    );
+}
+
+/// A start whose probe outlives its wait answers `preparing`; the probe goes
+/// on in the background, and a later start gets the probed file without a
+/// second probe.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn slow_first_play_hands_the_probe_off() {
+    let f = Fixture::movies().await;
+    let (file, gate) = gated_file(&f).await;
+    let before = f.engine.probes();
+    let harness = start_over(
+        &f,
+        &file,
+        StdDuration::from_millis(50),
+        StdDuration::from_secs(60),
+    );
+    let body = crate::playback::start::tests::VALID_BODY;
+
+    let (status, headers, raw) = harness.post("m1", body).await;
+    assert_preparing(status, &headers, &raw);
+    tokio::time::sleep(StdDuration::from_millis(100)).await;
+    assert_eq!(f.scanner.flights.len(), 1, "the probe stopped");
+
+    gate.cancel();
+    wait_async("the probe to finish", || async {
+        f.scanner.flights.len() == 0
+    })
+    .await;
+    assert!(!f.file("Dune (2021).mkv").await.probed_at.is_zero());
+    let (status, _, raw) = harness.post("m1", body).await;
+    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+    let got: crate::playback::start::tests::DecodedResponse =
+        serde_json::from_slice(&raw).expect("decode");
+    assert_eq!(got.file_id, file.id);
+    assert_eq!(f.engine.probes() - before, 1, "the probe ran once");
+    f.stop().await;
+}
+
+/// The background waiter gives up at its limit and the probe is cancelled.
+/// The cancelled probe is not remembered as a failure.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hand_off_stops_at_its_limit() {
+    let f = Fixture::movies().await;
+    let (file, gate) = gated_file(&f).await;
+    let before = f.engine.probes();
+    let harness = start_over(
+        &f,
+        &file,
+        StdDuration::from_millis(50),
+        StdDuration::from_millis(300),
+    );
+    let (status, headers, raw) = harness
+        .post("m1", crate::playback::start::tests::VALID_BODY)
+        .await;
+    assert_preparing(status, &headers, &raw);
+    assert_eq!(f.scanner.flights.len(), 1, "the probe stopped at once");
+    wait_async("the hand-off to end", || async {
+        f.scanner.flights.len() == 0
+    })
+    .await;
+
+    gate.cancel();
+    let got = super::probe::probe_now(&f.scanner, &file.id)
+        .await
+        .expect("a fresh probe after the cancelled one");
+    assert!(!got.probed_at.is_zero());
+    assert_eq!(f.engine.probes() - before, 2);
+    f.stop().await;
+}
+
+/// Two starts during one preparation share one probe.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_starts_share_one_preparation() {
+    let f = Fixture::movies().await;
+    let (file, gate) = gated_file(&f).await;
+    let before = f.engine.probes();
+    let harness = Arc::new(start_over(
+        &f,
+        &file,
+        StdDuration::from_millis(100),
+        StdDuration::from_secs(60),
+    ));
+    let body = crate::playback::start::tests::VALID_BODY;
+    let spawn = |harness: Arc<crate::playback::start::tests::Harness>| {
+        tokio::spawn(async move { harness.post("m1", body).await })
+    };
+    let first = spawn(Arc::clone(&harness));
+    let second = spawn(Arc::clone(&harness));
+    for answer in [first, second] {
+        let (status, headers, raw) = answer.await.expect("join");
+        assert_preparing(status, &headers, &raw);
+    }
+    assert_eq!(f.scanner.flights.len(), 1);
+    gate.cancel();
+    wait_async("the probe to finish", || async {
+        f.scanner.flights.len() == 0
+    })
+    .await;
+    let (status, _, raw) = harness.post("m1", body).await;
+    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+    assert_eq!(f.engine.probes() - before, 1, "one probe for every start");
+    f.stop().await;
+}
+
+/// A failed probe answers the next start with `probe_failed` without a new
+/// probe; the scan's probe task still tries.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_probe_is_remembered_for_playback() {
+    let f = Fixture::movies().await;
+    f.write("Broken (2000).mkv", "xx");
+    f.engine.fail("Broken (2000).mkv");
+    f.scan().await;
+    let file = f.file("Broken (2000).mkv").await;
+    let before = f.engine.probes();
+    let harness = start_over(
+        &f,
+        &file,
+        StdDuration::from_secs(5),
+        StdDuration::from_secs(60),
+    );
+    let body = crate::playback::start::tests::VALID_BODY;
+    for attempt in 0..2 {
+        let (status, _, raw) = harness.post("m1", body).await;
+        assert_eq!(
+            status,
+            422,
+            "attempt {attempt}: {}",
+            String::from_utf8_lossy(&raw)
+        );
+        assert_eq!(
+            crate::playback::start::tests::error_code(&raw),
+            "probe_failed"
+        );
+    }
+    assert_eq!(
+        f.engine.probes() - before,
+        1,
+        "the failure was probed again"
+    );
+
+    let task = f.probe_task_of("Broken (2000).mkv").await;
+    let got = super::probe::probe(&f.scanner, task, &CancellationToken::new()).await;
+    assert!(got.is_err());
+    assert_eq!(f.engine.probes() - before, 2, "the task did not probe");
+    f.stop().await;
+}
+
+/// A probe that cannot reach the file's source answers `source_unavailable`
+/// and is not remembered: once the source is back, the next start probes and
+/// plays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unavailable_probe_is_not_remembered() {
+    let f = Fixture::movies().await;
+    f.write("Far (2000).mkv", "xx");
+    f.engine.fail("Far (2000).mkv");
+    f.scan().await;
+    f.engine.unfail("Far (2000).mkv");
+    f.engine.unavailable("Far (2000).mkv", true);
+    let file = f.file("Far (2000).mkv").await;
+    let before = f.engine.probes();
+    let harness = start_over(
+        &f,
+        &file,
+        StdDuration::from_secs(5),
+        StdDuration::from_secs(60),
+    );
+    let body = crate::playback::start::tests::VALID_BODY;
+    for attempt in 0..2 {
+        let (status, headers, raw) = harness.post("m1", body).await;
+        assert_eq!(
+            status,
+            503,
+            "attempt {attempt}: {}",
+            String::from_utf8_lossy(&raw)
+        );
+        assert_eq!(
+            crate::playback::start::tests::error_code(&raw),
+            "source_unavailable"
+        );
+        assert!(headers.get(http::header::RETRY_AFTER).is_none());
+    }
+    assert_eq!(
+        f.engine.probes() - before,
+        2,
+        "the unavailable source was remembered"
+    );
+
+    f.engine.unavailable("Far (2000).mkv", false);
+    let (status, _, raw) = harness.post("m1", body).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&raw));
+    f.stop().await;
+}
+
+/// `Scanner::forget_probe_failures` (a download client added or changed)
+/// clears the failures the start remembers: the next start probes again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forgetting_probe_failures_probes_again() {
+    let f = Fixture::movies().await;
+    f.write("Broken (2000).mkv", "xx");
+    f.engine.fail("Broken (2000).mkv");
+    f.scan().await;
+    let file = f.file("Broken (2000).mkv").await;
+    let before = f.engine.probes();
+    assert!(super::probe::probe_now(&f.scanner, &file.id).await.is_err());
+    assert!(super::probe::probe_now(&f.scanner, &file.id).await.is_err());
+    assert_eq!(
+        f.engine.probes() - before,
+        1,
+        "the failure was not remembered"
+    );
+
+    f.engine.unfail("Broken (2000).mkv");
+    f.scanner.forget_probe_failures();
+    let got = super::probe::probe_now(&f.scanner, &file.id)
+        .await
+        .expect("probe after the clear");
+    assert!(!got.probed_at.is_zero());
+    assert_eq!(f.engine.probes() - before, 2);
+    f.stop().await;
+}
+
+/// A torrent marker for a 58.9 GB stream, as JSON.
+fn big_marker() -> (String, u64) {
+    let size: u64 = 58_900_000_000;
+    let marker = crate::storage::stream::Marker::Torrent {
+        hash: "abc".into(),
+        file: 0,
+        size,
+        name: "Night (1968).mkv".into(),
+    };
+    (serde_json::to_string(&marker).expect("marker"), size)
+}
+
+/// GET `uri` on the admin titles routes over `f`'s database, as an admin.
+async fn admin_get(f: &Fixture, uri: &str) -> serde_json::Value {
+    use http_body_util::BodyExt as _;
+    use tower::ServiceExt as _;
+    let mut mux = crate::platform::api::Mux::new();
+    crate::admin::titles::Handler::new(crate::admin::titles::store::Store::new(f.db.db().clone()))
+        .with_catalog(Arc::clone(&f.store))
+        .routes(&mut mux);
+    let mut request = http::Request::builder()
+        .uri(uri)
+        .body(axum::body::Body::empty())
+        .expect("request");
+    crate::platform::identity::with_user(
+        request.extensions_mut(),
+        crate::platform::identity::User {
+            id: "u1".into(),
+            username: "u".into(),
+            display_name: "U".into(),
+            is_admin: true,
+        },
+    );
+    let response = mux.router().oneshot(request).await.expect("response");
+    assert_eq!(response.status(), http::StatusCode::OK);
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    serde_json::from_slice(&bytes).expect("json")
+}
+
+/// A marker is recorded with its stream size, not its size on disk; the
+/// admin title files route reports that size; and the next scan does not
+/// see the marker as changed.
+#[tokio::test]
+async fn a_marker_records_its_stream_size() {
+    let f = Fixture::movies().await;
+    let rel = "Night (1968).kownip-stream";
+    let (json, size) = big_marker();
+    f.write(rel, &json);
+    f.scan().await;
+    let file = f.file(rel).await;
+    assert_eq!(file.size, size as i64);
+    assert!(!file.probed_at.is_zero());
+
+    let body = admin_get(&f, &format!("/api/v1/admin/movies/{}/files", file.owner_id)).await;
+    assert_eq!(body["items"][0]["size"], size, "{body}");
+
+    let probes = f.engine.probes();
+    let invalidated_before = f.engine.invalidations();
+    let (result, _) = f.scan().await;
+    expect(
+        "unchanged",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 1,
+            unchanged: 1,
+            ..Result::default()
+        },
+    );
+    assert_eq!(f.engine.probes(), probes, "the marker was re-probed");
+    assert!(f.engine.invalidated_since(invalidated_before).is_empty());
+    let again = f.file(rel).await;
+    assert_eq!(again.size, size as i64);
+    assert_eq!(again.version, file.version);
+    f.stop().await;
+}
+
+/// The scan records a marker's source and release name in
+/// `stream_sources` when it adds the file and again when the marker
+/// changes, so listings of the export tree never read the marker.
+#[tokio::test]
+async fn the_scan_records_a_markers_source_and_name() {
+    use crate::storage::stream::Marker;
+
+    let f = Fixture::movies().await;
+    let rel = "Night (1968).kownip-stream";
+    let row = |f: &Fixture, id: String| {
+        let db = f.db.db().clone();
+        async move {
+            let row = db
+                .query("SELECT kind, source_key, name FROM stream_sources WHERE file_id = ?")
+                .bind(id)
+                .fetch_one(&db)
+                .await
+                .expect("row");
+            (
+                row.get::<String>("kind").expect("kind"),
+                row.get::<String>("source_key").expect("key"),
+                row.get::<Option<String>>("name").expect("name"),
+            )
+        }
+    };
+    let (json, _) = big_marker();
+    f.write(rel, &json);
+    f.scan().await;
+    let file = f.file(rel).await;
+    assert_eq!(
+        row(&f, file.id.clone()).await,
+        (
+            "torrent".into(),
+            "abc".into(),
+            Some("Night (1968).mkv".into())
+        )
+    );
+
+    // A rewritten marker (another release) updates the row.
+    let marker = Marker::Usenet {
+        server: "news.example:563:me".into(),
+        layout: String::new(),
+        size: 123_456_789,
+        name: "night.1968.remux.mp4".into(),
+        job: None,
+    };
+    f.write(rel, &serde_json::to_string(&marker).expect("marker"));
+    f.scan().await;
+    assert_eq!(f.file(rel).await.id, file.id);
+    assert_eq!(
+        row(&f, file.id).await,
+        (
+            "usenet".into(),
+            "news.example:563:me".into(),
+            Some("night.1968.remux.mp4".into())
+        )
+    );
+    f.stop().await;
+}
+
+/// A marker row recorded with its size on disk (before markers recorded
+/// their stream size) gets the stream size on the next scan, without a
+/// re-probe.
+#[tokio::test]
+async fn a_scan_fixes_a_marker_row_with_its_disk_size() {
+    let f = Fixture::movies().await;
+    let rel = "Night (1968).kownip-stream";
+    let (json, size) = big_marker();
+    f.write(rel, &json);
+    f.scan().await;
+    let file = f.file(rel).await;
+    f.store
+        .set_file_size(&file.id, json.len() as i64)
+        .await
+        .expect("set size");
+
+    let probes = f.engine.probes();
+    let (result, _) = f.scan().await;
+    assert_eq!(result.unchanged, 1, "{result:?}");
+    assert_eq!(f.engine.probes(), probes, "the marker was re-probed");
+    let fixed = f.file(rel).await;
+    assert_eq!(fixed.size, size as i64);
+    assert_eq!(fixed.probed_at, file.probed_at);
     f.stop().await;
 }

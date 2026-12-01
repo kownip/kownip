@@ -173,6 +173,10 @@ impl DownloadClient for Blackhole {
                 output_path: Some(path.display().to_string()),
                 message: None,
                 seeding: false,
+                step: None,
+                step_percent: None,
+                finished_at: None,
+                retryable: false,
             });
         }
         // Files the client has not picked up yet.
@@ -203,6 +207,10 @@ impl DownloadClient for Blackhole {
                     output_path: None,
                     message: None,
                     seeding: false,
+                    step: None,
+                    step_percent: None,
+                    finished_at: None,
+                    retryable: false,
                 });
             }
         }

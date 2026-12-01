@@ -9,7 +9,7 @@ use crate::admin::acquisition::store::{Store as IndexerStore, StoredIndexer};
 use crate::admin::quality::store::{Error as QualityError, Store as QualityStore};
 use crate::indexer::{self, Caps, FetchError, IndexerRelease, Query};
 use crate::release::{
-    decide, rank, Blocked, Context, Decided, Decision, FormatSet, Propers, Protocol, Quality,
+    decide, rank, Blocked, Context, Decided, Decision, FormatSet, Held, Propers, Protocol, Quality,
     Release, SizeLimits, TermSet,
 };
 use crate::timestamp::{Duration, Timestamp, MINUTE};
@@ -37,6 +37,15 @@ pub struct SearchInput {
     /// Ask every indexer even when it has cached results for the query (the
     /// fresh answer is cached).
     pub refresh: bool,
+    /// The file the item has, when a grab must be an upgrade over it (the
+    /// upgrade rules of `src/release` refuse the rest). `None` for an item
+    /// with no file, and for an administrator's search.
+    pub held: Option<Held>,
+    /// The tags of the title searched for: only indexers with no tags or a
+    /// shared tag are asked (`super::tags::applies`; a title with no tags
+    /// asks only untagged indexers). `None` for a search made for no title
+    /// (`POST /admin/release-searches`), which asks every indexer.
+    pub tags: Option<Vec<String>>,
 }
 
 /// One refusal, from the engine or from this module.
@@ -67,6 +76,18 @@ pub struct Found {
     pub refusals: Vec<Refusal>,
     /// The place among the accepted releases, 1 first; `None` when refused.
     pub rank: Option<usize>,
+    /// The custom formats the decision matched (`decision.matched`), by
+    /// name, each with its score under the profile.
+    pub custom_formats: Vec<MatchedFormat>,
+}
+
+/// One custom format a release matches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchedFormat {
+    /// The format's name.
+    pub name: String,
+    /// Its score under the search's profile; 0 when the profile gives none.
+    pub score: i32,
 }
 
 impl Found {
@@ -211,17 +232,36 @@ impl Searcher {
     /// it. Caps are fetched and kept when missing. Every request is counted;
     /// a failure pauses the indexer and a good answer clears the pause.
     async fn ask(&self, indexer: StoredIndexer, input: &SearchInput, now: Timestamp) -> Answer {
-        let reply = self.reply(&indexer, input, now).await;
+        let reply = self
+            .reply(
+                &indexer,
+                &input.query,
+                input.refresh,
+                input.interactive,
+                now,
+            )
+            .await;
         Answer { indexer, reply }
     }
 
-    async fn reply(&self, indexer: &StoredIndexer, input: &SearchInput, now: Timestamp) -> Reply {
+    async fn reply(
+        &self,
+        indexer: &StoredIndexer,
+        query: &Query,
+        refresh: bool,
+        interactive: bool,
+        now: Timestamp,
+    ) -> Reply {
         let id = indexer.row.id.as_str();
         let settings = &indexer.row.settings;
-        let pages = u32::from(settings.search_pages.max(1));
-        let key = cache_key(settings, &input.query, pages);
+        // The feed check reads the newest page only.
+        let pages = match query {
+            Query::Recent => 1,
+            _ => u32::from(settings.search_pages.max(1)),
+        };
+        let key = cache_key(settings, query, pages);
         let max_age = Duration(i64::from(settings.cache_minutes) * MINUTE.0);
-        if !input.refresh && settings.cache_minutes > 0 {
+        if !refresh && settings.cache_minutes > 0 {
             if let Ok(Some((items, at))) = self.health.cached(id, &key, max_age, now).await {
                 return Reply::Cached(items, at);
             }
@@ -234,7 +274,7 @@ impl Searcher {
                 return Reply::Skipped(SkipReason::IndexerLimit, Some(until))
             }
             // An administrator's search asks a failing indexer anyway.
-            Some((PauseReason::Failing, until)) if !input.interactive => {
+            Some((PauseReason::Failing, until)) if !interactive => {
                 return Reply::Skipped(SkipReason::Failing, Some(until))
             }
             _ => {}
@@ -279,7 +319,7 @@ impl Searcher {
         }
         let mut calls = 0;
         let result =
-            indexer::fetch_results(&self.http, &feed, &caps, &input.query, pages, &mut calls).await;
+            indexer::fetch_results(&self.http, &feed, &caps, query, pages, &mut calls).await;
         let _ = self.health.record(id, HitKind::Query, calls, now).await;
         match &result {
             Ok(items) => {
@@ -295,8 +335,23 @@ impl Searcher {
         Reply::Fresh(result)
     }
 
-    /// Runs `input` against every enabled indexer and judges what they list.
-    pub async fn search(&self, input: &SearchInput) -> Result<Outcome, Error> {
+    /// Reads one indexer's newest releases (`Query::Recent`, one page) for
+    /// the RSS sync. The cache is not used; the back-off, the indexer's own
+    /// limit and its `query_limit` are honoured as for an automatic search.
+    pub async fn recent(&self, indexer: &StoredIndexer) -> Recent {
+        match self
+            .reply(indexer, &Query::Recent, true, false, Timestamp::now())
+            .await
+        {
+            Reply::Fresh(Ok(items)) | Reply::Cached(items, _) => Recent::Items(items),
+            Reply::Fresh(Err(error)) => Recent::Failed(error),
+            Reply::Skipped(reason, until) => Recent::Skipped(reason, until),
+        }
+    }
+
+    /// Loads what judging needs: the profile, the formats, the size limits
+    /// and the blocklist.
+    async fn rules(&self, input: &SearchInput) -> Result<Rules, Error> {
         let stored = match self.quality.get_profile(&input.profile_id).await {
             Ok(p) => p,
             Err(QualityError::NotFound) => return Err(Error::ProfileNotFound),
@@ -330,22 +385,18 @@ impl Searcher {
                 .await
                 .map_err(|e| Error::Store(e.to_string()))?,
         );
-        let format_set = FormatSet::new(formats.iter().map(|f| (f.id.as_str(), &f.format)));
-        let terms = TermSet::default();
-        let ctx = Context {
-            profile: &stored.profile,
-            formats: &format_set,
-            terms: &terms,
-            limits: &limits,
-            runtime_minutes: input.runtime_minutes,
-            blocklist: &blocked,
-            held: None,
-            propers: Propers::default(),
-            preferred_protocol: None,
-            prefer_indexer_flags: false,
-            anime: input.anime,
-        };
+        Ok(Rules {
+            stored,
+            formats,
+            limits,
+            blocked,
+        })
+    }
 
+    /// Runs `input` against every enabled indexer the title's tags allow
+    /// and judges what they list.
+    pub async fn search(&self, input: &SearchInput) -> Result<Outcome, Error> {
+        let rules = self.rules(input).await?;
         let indexers: Vec<StoredIndexer> = self
             .indexers
             .list_indexers()
@@ -354,109 +405,188 @@ impl Searcher {
             .into_iter()
             .filter(|i| {
                 let s = &i.row.settings;
-                if input.interactive {
+                let enabled = if input.interactive {
                     s.enable_interactive_search
                 } else {
                     s.enable_automatic_search
-                }
+                };
+                enabled
+                    && input
+                        .tags
+                        .as_ref()
+                        .is_none_or(|t| super::tags::applies(t, &s.tags))
             })
             .collect();
-        let asked = indexers.len();
         let now = Timestamp::now();
         let answers = join_all(indexers.into_iter().map(|i| self.ask(i, input, now))).await;
+        Ok(judge(&rules, input, answers, now))
+    }
 
-        let mut outcome = Outcome {
-            asked,
-            ..Outcome::default()
-        };
-        for answer in answers {
-            let settings = &answer.indexer.row.settings;
-            let items = match answer.reply {
-                Reply::Fresh(Ok(items)) => items,
-                Reply::Cached(items, fetched_at) => {
-                    outcome.cached.push(CachedAnswer {
-                        indexer_id: answer.indexer.row.id.clone(),
-                        indexer_name: settings.name.clone(),
-                        fetched_at,
-                    });
-                    items
-                }
-                Reply::Fresh(Err(error)) => {
-                    outcome.failures.push(IndexerFailure {
-                        indexer_id: answer.indexer.row.id.clone(),
-                        indexer_name: settings.name.clone(),
-                        error,
-                    });
-                    continue;
-                }
-                Reply::Skipped(reason, until) => {
-                    outcome.skipped.push(Skipped {
-                        indexer_id: answer.indexer.row.id.clone(),
-                        indexer_name: settings.name.clone(),
-                        reason,
-                        until,
-                    });
-                    continue;
-                }
-            };
-            let protocol = settings.indexer_kind().protocol();
-            for item in items {
-                let release = item.to_release(protocol, settings.priority, now);
-                let decision = decide(&ctx, &release);
-                let mut refusals: Vec<Refusal> = decision
-                    .rejections
-                    .iter()
-                    .map(|r| Refusal {
-                        code: r.code.code(),
-                        text: r.text.clone(),
-                    })
-                    .collect();
-                if protocol == Protocol::Torrent {
-                    if let Some(seeders) = release.seeders {
-                        if seeders < settings.minimum_seeders {
-                            refusals.push(Refusal {
-                                code: NOT_ENOUGH_SEEDERS,
-                                text: format!(
-                                    "{seeders} seeders, the indexer asks for at least {}",
-                                    settings.minimum_seeders
-                                ),
-                            });
-                        }
-                    }
-                }
-                outcome.found.push(Found {
-                    indexer_id: answer.indexer.row.id.clone(),
-                    indexer_name: settings.name.clone(),
-                    protocol,
-                    item,
-                    release,
-                    decision,
-                    refusals,
-                    rank: None,
-                });
-            }
-        }
-
-        // Rank the accepted ones; the engine ranks only what it accepted, so
-        // releases this module refused are left out first.
-        let accepted: Vec<usize> = (0..outcome.found.len())
-            .filter(|&n| outcome.found[n].accepted())
-            .collect();
-        let decided: Vec<Decided> = accepted
-            .iter()
-            .map(|&n| Decided {
-                release: &outcome.found[n].release,
-                decision: &outcome.found[n].decision,
+    /// Judges releases already read (the RSS sync's), as a search for
+    /// `input` would; `input.query` is not sent anywhere.
+    pub async fn judge(
+        &self,
+        input: &SearchInput,
+        read: Vec<(StoredIndexer, Vec<IndexerRelease>)>,
+    ) -> Result<Outcome, Error> {
+        let rules = self.rules(input).await?;
+        let answers = read
+            .into_iter()
+            .map(|(indexer, items)| Answer {
+                indexer,
+                reply: Reply::Fresh(Ok(items)),
             })
             .collect();
-        let order: Vec<usize> = rank(&ctx, &decided)
-            .into_iter()
-            .map(|k| accepted[k])
-            .collect();
-        for (place, &n) in order.iter().enumerate() {
-            outcome.found[n].rank = Some(place + 1);
-        }
-        outcome.found.sort_by_key(|f| f.rank.unwrap_or(usize::MAX));
-        Ok(outcome)
+        Ok(judge(&rules, input, answers, Timestamp::now()))
     }
+}
+
+/// What came of reading one indexer's newest releases.
+#[derive(Debug)]
+pub enum Recent {
+    /// The items it listed.
+    Items(Vec<IndexerRelease>),
+    /// It failed (and is now in back-off).
+    Failed(FetchError),
+    /// It was not asked.
+    Skipped(SkipReason, Option<Timestamp>),
+}
+
+/// What judging needs, loaded once per search.
+struct Rules {
+    stored: crate::admin::quality::store::StoredProfile,
+    formats: Vec<crate::admin::quality::store::StoredFormat>,
+    limits: Vec<(Quality, SizeLimits)>,
+    blocked: Vec<Blocked>,
+}
+
+/// Judges every answer and ranks the accepted releases.
+fn judge(rules: &Rules, input: &SearchInput, answers: Vec<Answer>, now: Timestamp) -> Outcome {
+    let Rules {
+        stored,
+        formats,
+        limits,
+        blocked,
+    } = rules;
+    let format_set = FormatSet::new(formats.iter().map(|f| (f.id.as_str(), &f.format)));
+    let terms = TermSet::default();
+    let ctx = Context {
+        profile: &stored.profile,
+        formats: &format_set,
+        terms: &terms,
+        limits,
+        runtime_minutes: input.runtime_minutes,
+        blocklist: blocked,
+        held: input.held,
+        propers: Propers::default(),
+        preferred_protocol: None,
+        prefer_indexer_flags: false,
+        anime: input.anime,
+    };
+
+    let mut outcome = Outcome {
+        asked: answers.len(),
+        ..Outcome::default()
+    };
+    for answer in answers {
+        let settings = &answer.indexer.row.settings;
+        let items = match answer.reply {
+            Reply::Fresh(Ok(items)) => items,
+            Reply::Cached(items, fetched_at) => {
+                outcome.cached.push(CachedAnswer {
+                    indexer_id: answer.indexer.row.id.clone(),
+                    indexer_name: settings.name.clone(),
+                    fetched_at,
+                });
+                items
+            }
+            Reply::Fresh(Err(error)) => {
+                outcome.failures.push(IndexerFailure {
+                    indexer_id: answer.indexer.row.id.clone(),
+                    indexer_name: settings.name.clone(),
+                    error,
+                });
+                continue;
+            }
+            Reply::Skipped(reason, until) => {
+                outcome.skipped.push(Skipped {
+                    indexer_id: answer.indexer.row.id.clone(),
+                    indexer_name: settings.name.clone(),
+                    reason,
+                    until,
+                });
+                continue;
+            }
+        };
+        let protocol = settings.indexer_kind().protocol();
+        for item in items {
+            let release = item.to_release(protocol, settings.priority, now);
+            let decision = decide(&ctx, &release);
+            let mut refusals: Vec<Refusal> = decision
+                .rejections
+                .iter()
+                .map(|r| Refusal {
+                    code: r.code.code(),
+                    text: r.text.clone(),
+                })
+                .collect();
+            if protocol == Protocol::Torrent {
+                if let Some(seeders) = release.seeders {
+                    if seeders < settings.minimum_seeders {
+                        refusals.push(Refusal {
+                            code: NOT_ENOUGH_SEEDERS,
+                            text: format!(
+                                "{seeders} seeders, the indexer asks for at least {}",
+                                settings.minimum_seeders
+                            ),
+                        });
+                    }
+                }
+            }
+            let custom_formats = decision
+                .matched
+                .iter()
+                .filter_map(|id| {
+                    let format = formats.iter().find(|f| &f.id == id)?;
+                    Some(MatchedFormat {
+                        name: format.format.name.clone(),
+                        score: stored.profile.format_score(&[id.as_str()]),
+                    })
+                })
+                .collect();
+            outcome.found.push(Found {
+                indexer_id: answer.indexer.row.id.clone(),
+                indexer_name: settings.name.clone(),
+                protocol,
+                item,
+                release,
+                decision,
+                refusals,
+                rank: None,
+                custom_formats,
+            });
+        }
+    }
+
+    // Rank the accepted ones; the engine ranks only what it accepted, so
+    // releases this module refused are left out first.
+    let accepted: Vec<usize> = (0..outcome.found.len())
+        .filter(|&n| outcome.found[n].accepted())
+        .collect();
+    let decided: Vec<Decided> = accepted
+        .iter()
+        .map(|&n| Decided {
+            release: &outcome.found[n].release,
+            decision: &outcome.found[n].decision,
+        })
+        .collect();
+    let order: Vec<usize> = rank(&ctx, &decided)
+        .into_iter()
+        .map(|k| accepted[k])
+        .collect();
+    for (place, &n) in order.iter().enumerate() {
+        outcome.found[n].rank = Some(place + 1);
+    }
+    outcome.found.sort_by_key(|f| f.rank.unwrap_or(usize::MAX));
+    outcome
 }

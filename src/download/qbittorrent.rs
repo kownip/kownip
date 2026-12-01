@@ -168,6 +168,18 @@ impl Qbittorrent {
         serde_json::from_str(&text).map_err(|e| Error::Answer(format!("not JSON: {e}")))
     }
 
+    /// Stops or starts a torrent. qBittorrent 5 names the calls `stop` and
+    /// `start` (`path`); version 4 names them `pause` and `resume` (`old`)
+    /// and answers 404 to the new names. An unknown hash is not an error
+    /// (the API does not tell).
+    async fn switch(&self, id: &str, path: &str, old: &str) -> Result<(), Error> {
+        let form = || Body::Form(vec![("hashes".into(), id.to_ascii_lowercase())]);
+        match self.call(false, path, &[], form()).await {
+            Err(Error::Http(404)) => self.call(false, old, &[], form()).await.map(|_| ()),
+            other => other.map(|_| ()),
+        }
+    }
+
     /// Creates moss's category when the client does not have it yet.
     async fn ensure_category(&self) -> Result<Value, Error> {
         let categories = self.get_json("torrents/categories", &[]).await?;
@@ -249,6 +261,10 @@ fn item(t: &Value) -> Option<DownloadItem> {
         output_path,
         message,
         seeding,
+        step: None,
+        step_percent: None,
+        finished_at: None,
+        retryable: false,
     })
 }
 
@@ -350,5 +366,13 @@ impl DownloadClient for Qbittorrent {
         )
         .await?;
         Ok(())
+    }
+
+    async fn pause(&self, id: &str) -> Result<(), Error> {
+        self.switch(id, "torrents/stop", "torrents/pause").await
+    }
+
+    async fn resume(&self, id: &str) -> Result<(), Error> {
+        self.switch(id, "torrents/start", "torrents/resume").await
     }
 }

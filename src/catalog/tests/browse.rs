@@ -2995,7 +2995,7 @@ async fn titles_answer_304_while_unchanged() {
     assert_eq!(reply.header(http::header::ETAG), etag);
     assert_eq!(
         reply.header(http::header::CACHE_CONTROL),
-        "private, max-age=60"
+        "private, no-cache"
     );
     let reply = conditional(&env, "", "/api/v1/titles", "\"other\"").await;
     assert_eq!(reply.status, 200, "a different ETag");
@@ -3121,7 +3121,7 @@ async fn etag_of(env: &Env, user: &str, target: &str) -> String {
     assert_eq!(reply.status, 200, "{target} = {}", reply.status);
     assert_eq!(
         reply.header(http::header::CACHE_CONTROL),
-        "private, max-age=60",
+        "private, no-cache",
         "{target}"
     );
     let etag = reply.header(http::header::ETAG);
@@ -3220,4 +3220,31 @@ async fn a_titles_page_holds_one_connection() {
     let reply = env.get("/api/v1/rows/just_added?limit=50").await;
     assert_eq!(reply.status, 200, "{}", reply.text());
     assert_eq!(env.db.db().acquires() - before, 1, "a row: one connection");
+}
+
+#[tokio::test]
+async fn deleting_a_title_changes_the_row_etag() {
+    let env = env().await;
+    let (_, shows) = seed_rows(&env).await;
+    let extra = playable_series(&env.store, &shows, "Echo").await;
+
+    let target = "/api/v1/rows/just_added";
+    let before = env.get(target).await;
+    assert_eq!(before.status, 200, "{}", before.text());
+    assert!(before.titles().contains(&"Echo".to_string()));
+    let old = before.header(http::header::ETAG);
+
+    env.store
+        .delete_series(&extra.id, &[])
+        .await
+        .expect("delete series");
+
+    let after = conditional(&env, "", target, &old).await;
+    assert_eq!(after.status, 200, "a stale ETag must not answer 304");
+    let fresh = after.header(http::header::ETAG);
+    assert_ne!(fresh, old, "the ETag did not change after a delete");
+    assert!(!after.titles().contains(&"Echo".to_string()));
+
+    let same = conditional(&env, "", target, &fresh).await;
+    assert_eq!(same.status, 304, "an unchanged list answers 304");
 }

@@ -41,9 +41,63 @@ pub(super) struct GrabBody {
     target: Option<serde_json::Value>,
 }
 
+/// The answer to a grab that failed: `protocol` is the release's.
+pub(crate) fn grab_failure(e: GrabError, protocol: Protocol) -> Failure {
+    match e {
+        GrabError::NoClient(p) => api::conflict(
+            ErrorCode::NoDownloadClient,
+            format!(
+                "no enabled download client takes {} releases",
+                protocol_key(p)
+            ),
+        )
+        .with_details(json!({ "protocol": protocol_key(p) }))
+        .into(),
+        GrabError::NoTaggedClient(p) => api::conflict(
+            ErrorCode::NoDownloadClient,
+            format!(
+                "no enabled download client for {} releases matches the title's tags",
+                protocol_key(p)
+            ),
+        )
+        .with_details(json!({ "protocol": protocol_key(p), "reason": "tags" }))
+        .into(),
+        e @ GrabError::Limited { until, .. } => {
+            api::conflict(ErrorCode::IndexerLimitReached, e.to_string())
+                .with_details(json!({ "until": until }))
+                .into()
+        }
+        e @ GrabError::PinnedClient(_) => api::conflict(ErrorCode::NoDownloadClient, e.to_string())
+            .with_details(json!({ "protocol": protocol_key(protocol), "reason": "indexer_client" }))
+            .into(),
+        GrabError::BadRelease(m) => invalid("download_url", Got::Invalid, &m),
+        e @ GrabError::Fetch(_) => api::Error::new(ErrorCode::IndexerError, e.to_string())
+            .with_details(json!({ "reason": "fetch" }))
+            .into(),
+        GrabError::Client(e) => {
+            let problem = client_problem(&e);
+            api::Error::new(ErrorCode::DownloadClientError, problem.message.clone())
+                .with_details(json!({ "reason": problem.code }))
+                .into()
+        }
+        e @ GrabError::AlreadyGrabbed { .. } => {
+            let GrabError::AlreadyGrabbed { grab_id } = &e else {
+                unreachable!()
+            };
+            api::conflict(
+                ErrorCode::GrabExists,
+                "the release is already being downloaded",
+            )
+            .with_details(json!({ "grab_id": grab_id }))
+            .into()
+        }
+        e @ GrabError::Store(_) => Failure::internal(e),
+    }
+}
+
 /// A grab as the routes show it.
 #[derive(Serialize)]
-pub(super) struct GrabView<'a> {
+pub(crate) struct GrabView<'a> {
     id: &'a str,
     client_id: Option<&'a str>,
     client_name: &'a str,
@@ -60,9 +114,10 @@ pub(super) struct GrabView<'a> {
     message: Option<&'a str>,
     created_at: Timestamp,
     updated_at: Timestamp,
+    request_id: Option<&'a str>,
 }
 
-pub(super) fn grab_view(g: &GrabRecord) -> GrabView<'_> {
+pub(crate) fn grab_view(g: &GrabRecord) -> GrabView<'_> {
     GrabView {
         id: &g.id,
         client_id: g.client_id.as_deref(),
@@ -80,6 +135,7 @@ pub(super) fn grab_view(g: &GrabRecord) -> GrabView<'_> {
         message: g.message.as_deref(),
         created_at: g.created_at,
         updated_at: g.updated_at,
+        request_id: g.request_id.as_deref(),
     }
 }
 
@@ -189,45 +245,9 @@ impl Handler {
     pub(super) async fn create_grab(&self, request: Request) -> Result<Response, Failure> {
         let body: GrabBody = api::decode_json(request).await?;
         let req = body.check()?;
-        match self.grabber.grab(&req).await {
+        match self.grabber.grab_as(&req, true).await {
             Ok(record) => Ok(api::write_json(StatusCode::CREATED, &grab_view(&record))),
-            Err(GrabError::NoClient(p)) => Err(api::conflict(
-                ErrorCode::NoDownloadClient,
-                format!(
-                    "no enabled download client takes {} releases",
-                    protocol_key(p)
-                ),
-            )
-            .with_details(json!({ "protocol": protocol_key(p) }))
-            .into()),
-            Err(e @ GrabError::Limited { until, .. }) => {
-                Err(api::conflict(ErrorCode::IndexerLimitReached, e.to_string())
-                    .with_details(json!({ "until": until }))
-                    .into())
-            }
-            Err(e @ GrabError::PinnedClient(_)) => Err(api::conflict(
-                ErrorCode::NoDownloadClient,
-                e.to_string(),
-            )
-            .with_details(
-                json!({ "protocol": protocol_key(req.protocol), "reason": "indexer_client" }),
-            )
-            .into()),
-            Err(GrabError::BadRelease(m)) => Err(invalid("download_url", Got::Invalid, &m)),
-            Err(e @ GrabError::Fetch(_)) => {
-                Err(api::Error::new(ErrorCode::IndexerError, e.to_string())
-                    .with_details(json!({ "reason": "fetch" }))
-                    .into())
-            }
-            Err(GrabError::Client(e)) => {
-                let problem = client_problem(&e);
-                Err(
-                    api::Error::new(ErrorCode::DownloadClientError, problem.message.clone())
-                        .with_details(json!({ "reason": problem.code }))
-                        .into(),
-                )
-            }
-            Err(e @ GrabError::Store(_)) => Err(Failure::internal(e)),
+            Err(e) => Err(grab_failure(e, req.protocol)),
         }
     }
 }

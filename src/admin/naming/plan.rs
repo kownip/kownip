@@ -161,7 +161,7 @@ fn same_file(_: &fs::Metadata, _: &fs::Metadata) -> bool {
 
 /// The files beside `from` whose name starts with the video's name and a dot
 /// (`Movie.en.srt` next to `Movie.mkv`), renamed to follow the video.
-fn extras_of(root: &Path, from: &str, to: &str) -> Vec<Extra> {
+pub fn extras_of(root: &Path, from: &str, to: &str) -> Vec<Extra> {
     let (from_dir, from_name) = split(from);
     let (to_dir, to_name) = split(to);
     let old_stem = strip_extension(from_name);
@@ -192,7 +192,7 @@ fn extras_of(root: &Path, from: &str, to: &str) -> Vec<Extra> {
     out
 }
 
-fn is_sidecar(name: &str) -> bool {
+pub fn is_sidecar(name: &str) -> bool {
     name.rsplit('.')
         .next()
         .map(|ext| SIDECAR_EXTENSIONS.contains(&ext.to_lowercase().as_str()))
@@ -252,7 +252,81 @@ pub fn move_file(root: &Path, from: &str, to: &str) -> io::Result<()> {
             "the new path is taken",
         ));
     }
-    fs::rename(&source, &target)
+    rename_or_copy(&source, &target)
+}
+
+/// Moves `from` below `from_root` to `to` below `to_root` (another library,
+/// perhaps on another disk), creating folders. Never replaces a file, and
+/// refuses a new path whose real folder is outside `to_root`.
+pub fn move_between(from_root: &Path, from: &str, to_root: &Path, to: &str) -> io::Result<()> {
+    if from_root == to_root {
+        return move_file(from_root, from, to);
+    }
+    let source = from_root.join(from);
+    let target = to_root.join(to);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+        let real_root = fs::canonicalize(to_root)?;
+        if !fs::canonicalize(parent)?.starts_with(&real_root) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the new path is outside the library",
+            ));
+        }
+    }
+    if fs::symlink_metadata(&target).is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "the new path is taken",
+        ));
+    }
+    rename_or_copy(&source, &target)
+}
+
+/// Renames `source` to `target`; across file systems it copies, then
+/// deletes the source.
+fn rename_or_copy(source: &Path, target: &Path) -> io::Result<()> {
+    match fs::rename(source, target) {
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => copy_then_delete(source, target),
+        other => other,
+    }
+}
+
+/// Copies the file `source` to `target`, then deletes `source`. A failed copy
+/// removes the partial `target`, so the file stays only where it was.
+pub fn copy_then_delete(source: &Path, target: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(source)?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "only a plain file can be copied to another disk",
+        ));
+    }
+    // A target that is already there is never touched, not even removed.
+    let mut out = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)?;
+    let copied = fs::File::open(source).and_then(|mut input| {
+        io::copy(&mut input, &mut out)?;
+        out.sync_all()
+    });
+    drop(out);
+    if let Err(e) = copied {
+        let _ = fs::remove_file(target);
+        return Err(e);
+    }
+    if let Ok(modified) = meta.modified() {
+        let _ = fs::File::options()
+            .write(true)
+            .open(target)
+            .and_then(|f| f.set_modified(modified));
+    }
+    if let Err(e) = fs::remove_file(source) {
+        let _ = fs::remove_file(target);
+        return Err(e);
+    }
+    Ok(())
 }
 
 fn temporary_name(path: &Path) -> PathBuf {

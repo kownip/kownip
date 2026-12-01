@@ -43,7 +43,7 @@ const DEAD_JOB_SQL: &str = "('canceled', 'failed')";
 
 const JOB_COLS: &str =
     "id, kind, key, priority, state, created_by, params, progress, result, warnings, error, \
-tasks_total, tasks_done, tasks_failed, created_at, started_at, finished_at";
+tasks_total, tasks_done, tasks_failed, created_at, started_at, finished_at, subject";
 
 const TASK_COLS: &str =
     "id, job_id, kind, key, payload, priority, boost, bumped, state, attempts, idle_retries, \
@@ -287,8 +287,8 @@ impl Store {
                 let n = tx
                     .execute(
                         self.db.query(
-                            &("INSERT INTO jobs (id, kind, key, priority, state, created_by, params, created_at, request_id) \
-                             VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?) ON CONFLICT (kind, key) WHERE state IN "
+                            &("INSERT INTO jobs (id, kind, key, priority, state, created_by, params, created_at, request_id, subject) \
+                             VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?) ON CONFLICT (kind, key) WHERE state IN "
                                 .to_string()
                                 + ACTIVE_JOB_SQL
                                 + " DO NOTHING"),
@@ -300,7 +300,8 @@ impl Store {
                         .bind(str_or_null(&nj.created_by))
                         .bind(json_or_null(nj.params.as_ref()))
                         .bind(ms(now))
-                        .bind(str_or_null(&request_id)),
+                        .bind(str_or_null(&request_id))
+                        .bind(str_or_null(nj.subject.as_deref().unwrap_or(""))),
                     )
                     .await
                     .map_err(|e| Error::Message(format!("tasks: insert job: {e}")))?;
@@ -323,6 +324,18 @@ impl Store {
                 let existing: String = row
                     .get_index(0)
                     .map_err(|e| Error::Message(format!("tasks: check active job: {e}")))?;
+                if let Some(subject) = nj.subject.as_deref().filter(|s| !s.is_empty()) {
+                    // The active job keeps its subject; one started without
+                    // a subject gets this one.
+                    tx.execute(
+                        self.db
+                            .query("UPDATE jobs SET subject = ? WHERE id = ? AND (subject IS NULL OR subject = '')")
+                            .bind(subject)
+                            .bind(&existing),
+                    )
+                    .await
+                    .map_err(|e| Error::Message(format!("tasks: fill job subject: {e}")))?;
+                }
                 active_conflict = Some(Store::get_job_in(tx, &existing).await?);
                 break String::new();
             };
@@ -1252,6 +1265,7 @@ fn scan_job(row: &Row) -> Result<Job> {
     job.created_at = Timestamp(row.get_index(14)?);
     job.started_at = Timestamp(row.get_index::<Option<i64>>(15)?.unwrap_or(0));
     job.finished_at = Timestamp(row.get_index::<Option<i64>>(16)?.unwrap_or(0));
+    job.subject = row.get_index::<Option<String>>(17)?;
     Ok(job)
 }
 

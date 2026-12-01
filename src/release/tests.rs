@@ -92,6 +92,19 @@ fn whole_name() {
 }
 
 #[test]
+fn a_dash_number_after_the_title_is_absolute() {
+    for name in [
+        "[Kaizoku].Jujutsu.Kaisen-03.BD.1080p.[F87A51A2].mkv",
+        "[Kaizoku].Jujutsu.Kaisen-03.BD.1080p.[F87A51A2]",
+    ] {
+        let e = parse(name).episodes;
+        assert_eq!(e.absolute, vec![3], "{name}");
+        assert!(e.episodes.is_empty(), "{name}");
+        assert!(e.seasons.is_empty(), "{name}");
+    }
+}
+
+#[test]
 fn never_panics_on_odd_text() {
     for s in [
         "\u{0}",

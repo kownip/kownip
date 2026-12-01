@@ -722,7 +722,7 @@ async fn delete_series_removes_everything_under_it() {
         "guide.jpg".to_string()
     };
 
-    let deleted = store.delete_series(&ser.id).await.expect("delete");
+    let deleted = store.delete_series(&ser.id, &[]).await.expect("delete");
     assert_eq!(deleted.file_ids, vec![gone_file.id.clone()]);
     let mut paths = deleted.image_paths.clone();
     paths.sort();
@@ -757,31 +757,42 @@ async fn delete_series_removes_everything_under_it() {
         .await
         .expect("other episode");
     assert!(matches!(
-        store.delete_series(&ser.id).await,
+        store.delete_series(&ser.id, &[]).await,
         Err(Error::NotFound)
     ));
 }
 
 #[tokio::test]
-async fn delete_series_refuses_a_live_file_and_keeps_shared_title_rows() {
+async fn delete_series_takes_live_files_and_keeps_shared_title_rows() {
     let (store, db) = store().await;
     let lib = show_library(&store).await;
     let ser = series(&store, &lib, "Live", 2020).await;
     let season = season(&store, &ser, 1).await;
     let ep = episode(&store, &season, 1, "One").await;
-    let file = episode_file(&store, &lib, &ep, "live-1.mkv").await;
+    let file = episode_file(&store, &lib, &ep, "Live/Season 1/live-1.mkv").await;
     insert_image(&db, OWNER_EPISODE, &ep.id, IMAGE_POSTER, "still.jpg").await;
-    assert!(matches!(
-        store.delete_series(&ser.id).await,
-        Err(Error::HasFiles)
-    ));
+    // A live file no longer refuses the delete; its row goes and the
+    // exclusion is written in the same transaction.
+    let deleted = store
+        .delete_series(&ser.id, &["Live".to_string(), String::new()])
+        .await
+        .expect("delete");
+    assert_eq!(deleted.file_ids, vec![file.id.clone()]);
     for table in ["series", "episodes", "images", "video_files"] {
         let got = count(db.db(), &format!("SELECT COUNT(*) AS n FROM {table}"), &[]).await;
-        assert_eq!(got, 1, "{table} changed");
+        assert_eq!(got, 0, "{table} left");
     }
+    // The root ("") is never excluded.
+    assert_eq!(
+        store.scan_exclusions(&lib.id).await.expect("exclusions"),
+        vec!["Live".to_string()]
+    );
+    let ser = series(&store, &lib, "Live", 2020).await;
+    let season = self::season(&store, &ser, 1).await;
+    let ep = episode(&store, &season, 1, "One").await;
+    let file = episode_file(&store, &lib, &ep, "live-1.mkv").await;
 
-    // Once the file is only marked removed, the delete works. Another series
-    // that links the same title row keeps it.
+    // Another series that links the same title row keeps it.
     let sibling = series(&store, &lib, "Sibling", 2020).await;
     let title = cached_title(&store, "2").await;
     for id in [&ser.id, &sibling.id] {
@@ -794,7 +805,7 @@ async fn delete_series_refuses_a_live_file_and_keeps_shared_title_rows() {
         .mark_file_removed(&file.id, Timestamp(1_000))
         .await
         .expect("mark");
-    store.delete_series(&ser.id).await.expect("delete");
+    store.delete_series(&ser.id, &[]).await.expect("delete");
     store.get_title_metadata(&title.id).await.expect("kept");
 
     // A request that wants the title keeps it too.
@@ -808,7 +819,7 @@ async fn delete_series_refuses_a_live_file_and_keeps_shared_title_rows() {
         .set_title_wanted(&wanted.id, true)
         .await
         .expect("wanted");
-    store.delete_series(&lone.id).await.expect("delete");
+    store.delete_series(&lone.id, &[]).await.expect("delete");
     store
         .get_title_metadata(&wanted.id)
         .await
@@ -816,7 +827,7 @@ async fn delete_series_refuses_a_live_file_and_keeps_shared_title_rows() {
 }
 
 #[tokio::test]
-async fn delete_movie_removes_it_and_refuses_a_live_file() {
+async fn delete_movie_removes_it_with_its_live_file() {
     let (store, db) = store().await;
     let lib = library(&store).await;
     let doomed = movie(&store, &lib, "Doomed", 2000).await;
@@ -828,15 +839,7 @@ async fn delete_movie_removes_it_and_refuses_a_live_file() {
         insert_external_id(&db, OWNER_MOVIE, id, "tmdb", id).await;
         insert_watch_progress(&db, OWNER_MOVIE, id).await;
     }
-    assert!(matches!(
-        store.delete_movie(&doomed.id).await,
-        Err(Error::HasFiles)
-    ));
-    store
-        .mark_file_removed(&doomed_file.id, Timestamp(1_000))
-        .await
-        .expect("mark");
-    let deleted = store.delete_movie(&doomed.id).await.expect("delete");
+    let deleted = store.delete_movie(&doomed.id, &[]).await.expect("delete");
     assert_eq!(deleted.image_paths, vec![format!("{}.jpg", doomed.id)]);
     assert_eq!(deleted.file_ids, vec![doomed_file.id.clone()]);
     for (table, want) in [
@@ -850,7 +853,7 @@ async fn delete_movie_removes_it_and_refuses_a_live_file() {
         assert_eq!(got, want, "{table} left");
     }
     assert!(matches!(
-        store.delete_movie(&doomed.id).await,
+        store.delete_movie(&doomed.id, &[]).await,
         Err(Error::NotFound)
     ));
 }

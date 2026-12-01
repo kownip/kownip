@@ -1353,6 +1353,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
+name = "filetime"
+version = "0.2.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
+dependencies = [
+ "cfg-if",
+ "libc",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1424,6 +1434,26 @@ name = "funty"
 version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6d5a32815ae3f33302d95fdcb2ce17862f8c65363dcfd29360480ba1001fc9c"
+
+[[package]]
+name = "fuser"
+version = "0.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94a147f6d231dc1eddfe6e2ad35d6c3676a5bd6776d3975c8703ea4679f90cc3"
+dependencies = [
+ "bitflags 2.13.2",
+ "libc",
+ "log",
+ "memchr",
+ "nix 0.31.4",
+ "num_enum",
+ "page_size",
+ "parking_lot 0.12.5",
+ "pkg-config",
+ "ref-cast",
+ "smallvec",
+ "zerocopy",
+]
 
 [[package]]
 name = "futures"
@@ -2049,7 +2079,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-archive"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "hmac 0.13.0",
  "infinidysk-core",
@@ -2063,7 +2092,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-core"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "aes",
  "postcard",
@@ -2076,7 +2104,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-db"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "futures-util",
  "infinidysk-core",
@@ -2090,7 +2117,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-nntp"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "bytes",
  "infinidysk-core",
@@ -2111,7 +2137,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-par2"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "infinidysk-yenc",
  "md-5",
@@ -2121,7 +2146,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-queue"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "bytes",
  "flate2",
@@ -2143,7 +2167,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-stream"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "bytes",
  "crc32fast",
@@ -2160,7 +2183,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-testkit"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "infinidysk-yenc",
  "rcgen",
@@ -2172,7 +2194,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-vfs"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "infinidysk-core",
  "infinidysk-db",
@@ -2187,7 +2208,6 @@ dependencies = [
 [[package]]
 name = "infinidysk-yenc"
 version = "0.0.0"
-source = "git+https://github.com/infinidysk/infinidysk?rev=f9fa64d5f3b635a4d0402073f44d9347805b7971#f9fa64d5f3b635a4d0402073f44d9347805b7971"
 dependencies = [
  "cmake",
 ]
@@ -2871,6 +2891,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "memoffset"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
+dependencies = [
+ "autocfg",
+]
+
+[[package]]
 name = "metrics"
 version = "0.24.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2936,6 +2965,7 @@ dependencies = [
  "chrono-tz",
  "croner",
  "flate2",
+ "fuser",
  "futures-util",
  "getrandom 0.2.17",
  "hex",
@@ -2948,13 +2978,16 @@ dependencies = [
  "infinidysk-core",
  "infinidysk-db",
  "infinidysk-nntp",
+ "infinidysk-par2",
  "infinidysk-queue",
  "infinidysk-stream",
  "infinidysk-testkit",
  "infinidysk-vfs",
  "itoa",
  "librqbit",
+ "md-5",
  "moss",
+ "nfsserve",
  "openidconnect",
  "percent-encoding",
  "postgres",
@@ -3011,6 +3044,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nfsserve"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "byteorder",
+ "filetime",
+ "num-derive",
+ "num-traits",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "nix"
 version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3032,6 +3079,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]
@@ -3181,6 +3229,28 @@ checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
  "libm",
+]
+
+[[package]]
+name = "num_enum"
+version = "0.7.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d0bca838442ec211fa11de3a8b0e0e8f3a4522575b5c4c06ed722e005036f26"
+dependencies = [
+ "num_enum_derive",
+ "rustversion",
+]
+
+[[package]]
+name = "num_enum_derive"
+version = "0.7.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "680998035259dcfcafe653688bf2aa6d3e2dc05e98be6ab46afb089dc84f1df8"
+dependencies = [
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -3337,6 +3407,16 @@ dependencies = [
  "primefield",
  "primeorder",
  "sha2 0.11.1",
+]
+
+[[package]]
+name = "page_size"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "30d5b2194ed13191c1999ae0704b7839fb18384fa22e49b57eeaa97d79ce40da"
+dependencies = [
+ "libc",
+ "winapi",
 ]
 
 [[package]]
@@ -3689,6 +3769,15 @@ dependencies = [
  "primefield",
  "serdect",
  "wnaf",
+]
+
+[[package]]
+name = "proc-macro-crate"
+version = "3.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e67ba7e9b2b56446f1d419b1d807906278ffa1a658a8a5d8a39dcb1f5a78614f"
+dependencies = [
+ "toml_edit",
 ]
 
 [[package]]
@@ -5511,6 +5600,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "toml_edit"
+version = "0.25.19+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd43688c4858d7264ae1cf9a9f874a67c3feb74a883b1cd7bebd6a4ea8307218"
+dependencies = [
+ "indexmap 2.14.2",
+ "toml_datetime",
+ "toml_parser",
+ "winnow",
+]
+
+[[package]]
 name = "toml_parser"
 version = "1.1.5+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6322,6 +6423,9 @@ name = "winnow"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "wit-bindgen"

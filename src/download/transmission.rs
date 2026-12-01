@@ -172,6 +172,10 @@ fn item(t: &Value) -> Option<DownloadItem> {
             .then(|| format!("{}/{name}", dir.trim_end_matches(['/', '\\']))),
         message,
         seeding,
+        step: None,
+        step_percent: None,
+        finished_at: None,
+        retryable: false,
     })
 }
 
@@ -254,6 +258,19 @@ impl DownloadClient for Transmission {
             json!({ "ids": [id.to_ascii_lowercase()], "delete-local-data": delete_data }),
         )
         .await?;
+        Ok(())
+    }
+
+    async fn pause(&self, id: &str) -> Result<(), Error> {
+        // An unknown hash is not an error (the RPC does not tell).
+        self.call("torrent-stop", json!({ "ids": [id.to_ascii_lowercase()] }))
+            .await?;
+        Ok(())
+    }
+
+    async fn resume(&self, id: &str) -> Result<(), Error> {
+        self.call("torrent-start", json!({ "ids": [id.to_ascii_lowercase()] }))
+            .await?;
         Ok(())
     }
 }

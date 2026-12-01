@@ -167,6 +167,69 @@ pub(super) async fn link_title(
 }
 
 impl Service {
+    /// Fetches the provider's full description of the film or series row
+    /// `meta_id` (typically one only seen in a search) and stores it as a
+    /// detailed row, with the title's ids in external_ids under the row, so
+    /// a request can search indexers by IMDb or TVDB id and knows the
+    /// runtime. The row keeps its id. Images and credits are not fetched.
+    pub async fn fetch_title_details(&self, meta_id: &str) -> Result<()> {
+        let Some(titles) = self.store.titles() else {
+            return Err(Error::message("metadata: no title store"));
+        };
+        let row = titles
+            .get_title_metadata(meta_id)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: get title metadata"))?;
+        let provider = self
+            .providers
+            .iter()
+            .find(|p| p.name() == row.provider)
+            .ok_or_else(|| Error::message(format!("metadata: no provider {:?}", row.provider)))?;
+        let ctx = |e: Error| e.context(&format!("metadata: {}", row.provider));
+        let (owner_kind, mut t, mut ids) = match row.kind.as_str() {
+            crate::catalog::TITLE_MOVIE => {
+                let info = provider.movie(&row.provider_id).await.map_err(ctx)?;
+                let info = super::service::complete(info, provider.as_ref(), &row.provider_id);
+                (
+                    crate::catalog::OWNER_MOVIE,
+                    movie_title(&info),
+                    info.other_ids,
+                )
+            }
+            crate::catalog::TITLE_SERIES => {
+                let series = provider.as_series().ok_or_else(|| {
+                    Error::message(format!("metadata: {} describes no series", row.provider))
+                })?;
+                let info = series.series(&row.provider_id).await.map_err(ctx)?;
+                let info =
+                    super::service::complete_series(info, provider.as_ref(), &row.provider_id);
+                (
+                    crate::catalog::OWNER_SERIES,
+                    series_title(&info),
+                    info.other_ids,
+                )
+            }
+            other => {
+                return Err(Error::message(format!(
+                    "metadata: no details to fetch for a {other}"
+                )))
+            }
+        };
+        // The row's own key, so the upsert updates it in place.
+        t.provider = row.provider.clone();
+        t.provider_id = row.provider_id.clone();
+        t.detailed = true;
+        t.fetched_at = (self.now)();
+        titles
+            .upsert_title_metadata(&mut t)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: store title metadata"))?;
+        // The provider's own id last, so it wins over an other_ids entry.
+        ids.insert(row.provider.clone(), row.provider_id.clone());
+        keep_title_ids(self, owner_kind, &t.id, &ids).await;
+        Ok(())
+    }
+
     /// Keeps the images of cached titles (no library holds them) under
     /// `max_bytes`: deletes the least recently used titles first. 0 means no
     /// cap. Returns how many titles it deleted.

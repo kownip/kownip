@@ -149,6 +149,7 @@ fn defaults() -> Config {
         metadata_language: "en-US".into(),
         metadata_country: "US".into(),
         metadata_provider: "tmdb".into(),
+        export_strm_files: "on_demand".into(),
         segments_introdb: true,
         segments_trust_community: true,
         ..Config::default()

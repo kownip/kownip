@@ -595,6 +595,7 @@ async fn job_compares_a_stored_season_and_resolves_it() {
             &sched::JobSpec {
                 kind: crate::scan::JOB_KIND.to_string(),
                 key: "lib".to_string(),
+                subject: None,
                 priority: Priority::Normal,
                 created_by: String::new(),
                 params: None,

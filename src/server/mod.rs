@@ -78,6 +78,8 @@ pub struct Deps {
     pub admin_search: Option<Arc<crate::admin::adminsearch::Handler>>,
     /// The index rebuild starter; when set, the reindex route is served.
     pub reindex: Option<Arc<dyn crate::admin::jobsapi::ReindexStarter>>,
+    /// The `.strm` export; when set, its rebuild route is served.
+    pub strm: Option<Arc<dyn crate::admin::jobsapi::StrmStarter>>,
     /// The playback start handler; when set, `POST /api/v1/items/{id}/playback`
     /// is served.
     pub playback: Option<Arc<crate::playback::start::Handler>>,
@@ -89,6 +91,12 @@ pub struct Deps {
     pub activity: Option<Arc<crate::playback::activity::Recorder>>,
     /// The `/video/` mount; when set, vod serves signed media requests.
     pub video: Option<Arc<crate::server::video::VideoMount>>,
+    /// The original-file downloads; when set, `POST /api/v1/files/{id}/download`
+    /// is served (the link it issues is served by `video`).
+    pub downloads: Option<Arc<crate::playback::download::Downloads>>,
+    /// Other apps' access: when set, the `/x/` per-file URLs and the
+    /// access-key admin routes are served.
+    pub exports: Option<Arc<crate::export::Exports>>,
     /// The access service, used to scope what a user may see.
     pub access: Option<Arc<crate::accounts::access::Service>>,
     /// `KOWNIP_SERVER_DATA_DIR`.
@@ -153,6 +161,9 @@ pub struct Deps {
     pub attributions: Vec<String>,
     /// Title requests (`/api/v1/requests`, `/api/v1/admin/requests/...`).
     pub requests: Option<Arc<crate::acquisition::requests::Requests>>,
+    /// Called after a download client is created or updated; the app makes
+    /// the scanner forget remembered probe failures.
+    pub download_clients_changed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// The process log the request middleware writes through. Go logged both
@@ -559,6 +570,9 @@ impl Server {
             if let Some(reindex) = deps.reindex.clone() {
                 handler = handler.with_reindex(reindex);
             }
+            if let Some(strm) = deps.strm.clone() {
+                handler = handler.with_strm(strm);
+            }
             let handler = Arc::new(handler);
             Arc::clone(&handler).register(&mut mux);
             jobs = Some(handler);
@@ -603,16 +617,78 @@ impl Server {
             deps.db.clone(),
         ))
         .routes(&mut mux);
-        let acquisition = crate::admin::acquisition::Handler::new(
+        let mut acquisition = crate::admin::acquisition::Handler::new(
             crate::admin::acquisition::store::Store::new(deps.db.clone()),
             crate::admin::quality::store::Store::new(deps.db.clone()),
         );
+        if let Some(scheduler) = deps.scheduler.clone() {
+            acquisition = acquisition.with_scheduler(scheduler);
+        }
+        if let Some(changed) = deps.download_clients_changed.clone() {
+            acquisition = acquisition.with_clients_changed(changed);
+        }
         match deps.requests.clone() {
-            Some(requests) => acquisition.with_events(requests).routes(&mut mux),
+            Some(requests) => acquisition
+                .with_events(crate::acquisition::redownload::events(
+                    requests,
+                    Arc::new(crate::acquisition::titles::TitleSearch::from_db(
+                        deps.db.clone(),
+                    )),
+                ))
+                .routes(&mut mux),
             None => acquisition.routes(&mut mux),
         }
         if let Some(requests) = deps.requests.clone() {
-            crate::acquisition::http::Handler::new(requests).routes(&mut mux);
+            crate::acquisition::http::Handler::new(requests)
+                .with_permissions(crate::accounts::permissions::Store::new(deps.db.clone()))
+                .routes(&mut mux);
+        }
+        {
+            let mut titles = crate::admin::titles::Handler::new(
+                crate::admin::titles::store::Store::new(deps.db.clone()),
+            )
+            .with_invalidator(deps.libraries_invalidator.clone())
+            .with_busy(deps.libraries_busy.clone())
+            // The `title-move` job kind is registered in `app` (step 20).
+            .with_moves(deps.scheduler.clone());
+            if let Some(metadata) = deps.metadata.clone() {
+                titles = titles.with_regroup(metadata);
+            }
+            if let Some(catalog) = deps.catalog.clone() {
+                // The `usenet-health` job kind is registered in `app`; this
+                // serves the check-now route over the same tables.
+                let research = Arc::new(crate::acquisition::titles::TitleSearch::from_db(
+                    deps.db.clone(),
+                ));
+                titles = titles.with_health(Arc::new(
+                    crate::acquisition::usenet_health::UsenetHealth::new(
+                        deps.db.clone(),
+                        Arc::clone(&catalog),
+                        deps.libraries_invalidator.clone(),
+                    )
+                    .with_research(research),
+                ));
+                titles = titles.with_catalog(catalog);
+            }
+            if let Some(requests) = deps.requests.clone() {
+                titles = titles.with_events(crate::acquisition::redownload::events(
+                    requests,
+                    Arc::new(crate::acquisition::titles::TitleSearch::from_db(
+                        deps.db.clone(),
+                    )),
+                ));
+            }
+            // The `title-search` job kind is registered in `app` (step 20);
+            // the routes only start jobs of it.
+            titles = titles.with_search(
+                Arc::new(crate::acquisition::titles::TitleSearch::from_db(
+                    deps.db.clone(),
+                )),
+                deps.scheduler
+                    .clone()
+                    .map(crate::acquisition::titles::Starter::new),
+            );
+            titles.routes(&mut mux);
         }
         if let Some(catalog) = deps.catalog.clone() {
             crate::admin::naming::Handler::new(
@@ -639,6 +715,7 @@ impl Server {
             if let Some(access) = deps.access.clone() {
                 crate::admin::useradmin::Handler::new(Arc::clone(&deps.users), access)
                     .with_lounges(deps.lounges.clone())
+                    .with_permissions(crate::accounts::permissions::Store::new(deps.db.clone()))
                     .routes(&mut mux);
             }
         }
@@ -667,6 +744,14 @@ impl Server {
         // its authority.
         if let Some(video) = deps.video.clone() {
             video.routes(&mut mux);
+        }
+        if let Some(downloads) = deps.downloads.clone() {
+            downloads.routes(&mut mux);
+        }
+        // /x/ carries its own credential (an access key and a per-file mac),
+        // like /video/, so it sits outside the session gate.
+        if let Some(exports) = deps.exports.clone() {
+            exports.routes(&mut mux);
         }
 
         // The built web app at /app/, with the redirects into it. Nothing is
@@ -974,6 +1059,9 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             Arc::clone(&app.scanner) as Arc<dyn start::Prober>,
             start::DEFAULT_PROBE_TIMEOUT,
         )
+        .with_sources(Arc::new(crate::playback::sources::StreamSources::new(
+            Arc::clone(&app.store),
+        )))
         .with_room_passes(Arc::clone(&app.lounges) as Arc<dyn start::RoomPasses>)
         .with_admission(Arc::clone(&app.transcode_limit) as Arc<dyn start::Admission>)
         .with_ttl_provider({
@@ -999,12 +1087,34 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         .with_thresholds(Some(Arc::clone(&app.thresholds))),
     );
 
-    let video = Arc::new(video::VideoMount::new(
-        Arc::clone(&app.signer),
-        Arc::clone(&app.engine),
-        Arc::clone(&app.media_bytes),
-        Some(Arc::clone(&app.sessions)),
-    ));
+    let downloads = Arc::new(
+        crate::playback::download::Downloads::new(
+            Arc::clone(&app.store),
+            Arc::clone(&app.signer),
+            {
+                let app = Arc::clone(app);
+                Arc::new(move || app.playback_link_ttl())
+            },
+        )
+        .with_access(Arc::clone(&access)),
+    );
+    let video = Arc::new(
+        video::VideoMount::new(
+            Arc::clone(&app.signer),
+            Arc::clone(&app.engine),
+            Arc::clone(&app.media_bytes),
+            Some(Arc::clone(&app.sessions)),
+        )
+        .with_downloads(Arc::clone(&downloads)),
+    );
+    let exports = Arc::new(
+        crate::export::Exports::new(Arc::clone(&app.store), Arc::clone(&app.media_bytes))
+            .with_access(Arc::clone(&access))
+            .with_webdav(Arc::clone(&app.webdav)),
+    );
+    // A revoked key's .strm files must stop pointing at it.
+    exports.keys().on_revoke(app.export_strm.waker());
+    exports.keys().on_revoke(app.nfs.change_hook());
 
     // The streams section: the session registry and the saved positions.
     let names = {
@@ -1093,10 +1203,16 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         search: Some(search),
         admin_search: Some(admin_search),
         reindex: Some(Arc::clone(&app.reindex) as Arc<dyn crate::admin::jobsapi::ReindexStarter>),
+        strm: Some(Arc::new(crate::export::strm::Starter::new(
+            Arc::clone(&app.export_strm),
+            Arc::clone(&app.tasks),
+        ))),
         playback: Some(playback),
         progress: Some(progress),
         activity: Some(Arc::clone(&app.activity)),
         video: Some(video),
+        downloads: Some(downloads),
+        exports: Some(exports),
         access: Some(Arc::clone(&app.access)),
         data_dir: app.config.data_dir.clone(),
         web_dir: app.config.web_dir.clone(),
@@ -1145,6 +1261,10 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             app.segments.clone(),
         ))),
         attributions: app.attributions.clone(),
+        download_clients_changed: Some({
+            let scanner = Arc::clone(&app.scanner);
+            Arc::new(move || scanner.forget_probe_failures())
+        }),
     };
     Server::new(deps)
 }
@@ -1253,8 +1373,8 @@ impl crate::admin::hardware::Source for EngineHardware {
 
 /// Drops vod's cache for a deleted file. The engine's own invalidate is async,
 /// and the delete route awaits it before answering (O27).
-struct EngineInvalidator {
-    engine: Arc<dyn crate::vodengine::Engine>,
+pub(crate) struct EngineInvalidator {
+    pub(crate) engine: Arc<dyn crate::vodengine::Engine>,
 }
 
 impl crate::catalog::libraries::Invalidator for EngineInvalidator {
@@ -1952,7 +2072,11 @@ mod app_tests;
 #[cfg(test)]
 mod app_tests_access;
 #[cfg(test)]
+mod app_tests_download;
+#[cfg(test)]
 mod app_tests_enforce;
+#[cfg(test)]
+mod app_tests_exports;
 #[cfg(test)]
 mod app_tests_logs;
 #[cfg(test)]
@@ -1962,9 +2086,13 @@ mod app_tests_lounge_api;
 #[cfg(test)]
 mod app_tests_lounge_socket;
 #[cfg(test)]
+mod app_tests_nfs;
+#[cfg(test)]
 mod app_tests_oidc;
 #[cfg(test)]
 mod app_tests_online;
+#[cfg(test)]
+mod app_tests_strm;
 #[cfg(test)]
 mod login_codes_tests;
 #[cfg(test)]

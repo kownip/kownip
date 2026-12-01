@@ -158,6 +158,46 @@ fn scan(key: &str, priority: Priority) -> NewJob {
 }
 
 #[tokio::test]
+async fn a_job_keeps_its_subject_when_a_start_joins_it() {
+    let f = Fixture::new().await;
+    let named = |subject: Option<&str>| NewJob {
+        subject: subject.map(str::to_string),
+        ..scan("lib1", Priority::Normal)
+    };
+    // Started without a subject: the next start fills it.
+    let (job, _, _) = f
+        .store
+        .insert_job(&named(None), &[probe("a")])
+        .await
+        .expect("insert");
+    assert_eq!(job.subject, None);
+    let (joined, _, conflict) = f
+        .store
+        .insert_job(&named(Some("Show · Season 1")), &[probe("b")])
+        .await
+        .expect("insert");
+    assert_eq!(conflict.as_ref().map(Error::kind), Some("job_active"));
+    assert_eq!(joined.id, job.id);
+    assert_eq!(
+        f.get_job(&job.id).await.subject.as_deref(),
+        Some("Show · Season 1")
+    );
+    // A later start with another subject does not replace it.
+    f.store
+        .insert_job(&named(Some("Other")), &[probe("c")])
+        .await
+        .expect("insert");
+    let stored = f.get_job(&job.id).await;
+    assert_eq!(stored.subject.as_deref(), Some("Show · Season 1"));
+    assert_eq!(
+        f.store.list_jobs(&[]).await.expect("list")[0]
+            .subject
+            .as_deref(),
+        Some("Show · Season 1")
+    );
+}
+
+#[tokio::test]
 async fn insert_job_seeds_tasks_and_counts() {
     let f = Fixture::new().await;
     let (job, res, conflict) = f
@@ -166,6 +206,7 @@ async fn insert_job_seeds_tasks_and_counts() {
             &NewJob {
                 kind: "scan".to_string(),
                 key: "lib1".to_string(),
+                subject: None,
                 priority: Priority::Normal,
                 created_by: "u1".to_string(),
                 params: Some(json!({"force": true})),

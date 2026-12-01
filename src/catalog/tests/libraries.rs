@@ -963,19 +963,15 @@ async fn delete_title_routes() {
     )
     .await;
 
+    // A live file no longer refuses the delete (the files stay on disk).
     let path = format!("/api/v1/admin/series/{}", ser.id);
-    let reply = env.call(Method::DELETE, &path, None).await;
-    assert_eq!(reply.status, 409, "body = {}", reply.text());
-    assert!(reply.text().contains("title_has_files"), "{}", reply.text());
-    assert!(still.exists(), "a refused delete removed a file");
-
-    env.store
-        .mark_file_removed(&file.id, Timestamp(1_000))
-        .await
-        .expect("mark");
     let reply = env.call(Method::DELETE, &path, None).await;
     assert_eq!(reply.status, 204, "body = {}", reply.text());
     assert!(!still.exists(), "the still file stayed");
+    assert!(matches!(
+        env.store.get_video_file(&file.id).await,
+        Err(Error::NotFound)
+    ));
     let reply = env.call(Method::DELETE, &path, None).await;
     assert_eq!(reply.status, 404, "body = {}", reply.text());
 
@@ -986,4 +982,501 @@ async fn delete_title_routes() {
     assert_eq!(reply.status, 204, "body = {}", reply.text());
     let reply = env.call(Method::DELETE, &path, None).await;
     assert_eq!(reply.status, 404, "body = {}", reply.text());
+}
+
+// --- delete a title with its files, and scan exclusions ------------------
+
+/// A library whose root is a temp folder.
+async fn temp_library(env: &LibEnv, kind: &str) -> (Library, tempfile::TempDir) {
+    let root = tempfile::tempdir().expect("root");
+    let mut library = Library {
+        name: format!("{kind} on disk"),
+        kind: kind.to_string(),
+        root_path: root.path().to_string_lossy().into_owned(),
+        ..Library::default()
+    };
+    env.store
+        .create_library(&mut library)
+        .await
+        .expect("library");
+    (library, root)
+}
+
+/// Writes `rel` below `root`.
+fn write(root: &tempfile::TempDir, rel: &str) -> std::path::PathBuf {
+    let path = root.path().join(rel);
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&path, b"x").expect("write");
+    path
+}
+
+/// A movie with files `rels`, written to disk and saved as live rows.
+async fn movie_on_disk(
+    env: &LibEnv,
+    library: &Library,
+    root: &tempfile::TempDir,
+    title: &str,
+    rels: &[&str],
+) -> (Movie, Vec<VideoFile>) {
+    let film = movie(&env.store, library, title, 2020).await;
+    let mut files = Vec::new();
+    for rel in rels {
+        write(root, rel);
+        files.push(file(&env.store, library, &film, rel).await);
+    }
+    (film, files)
+}
+
+fn delete_env_handler(
+    invalidator: Arc<FakeInvalidator>,
+) -> impl FnOnce(libraries::Handler, &std::path::Path) -> libraries::Handler {
+    move |handler, data_dir| {
+        handler.with_delete(None, Some(invalidator), &data_dir.to_string_lossy())
+    }
+}
+
+async fn exclusions(env: &LibEnv, library: &Library) -> Vec<String> {
+    env.store
+        .scan_exclusions(&library.id)
+        .await
+        .expect("exclusions")
+}
+
+#[tokio::test]
+async fn delete_movie_with_files_removes_its_folder() {
+    let invalidator = Arc::new(FakeInvalidator(Mutex::new(Vec::new())));
+    let env = lib_env(delete_env_handler(Arc::clone(&invalidator))).await;
+    let (library, root) = temp_library(&env, KIND_MOVIES).await;
+    let (film, files) = movie_on_disk(
+        &env,
+        &library,
+        &root,
+        "Film",
+        &[
+            "Film (2020)/Film (2020).mkv",
+            "Film (2020)/Extras/trailer.mkv",
+        ],
+    )
+    .await;
+    let subtitle = write(&root, "Film (2020)/Film (2020).en.srt");
+    let (other, _) =
+        movie_on_disk(&env, &library, &root, "Other", &["Other (2021)/Other.mkv"]).await;
+
+    let reply = env
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/admin/movies/{}?delete_files=true", film.id),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, 204, "body = {}", reply.text());
+    assert!(reply.body.is_empty());
+    assert!(
+        !root.path().join("Film (2020)").exists(),
+        "the folder stayed"
+    );
+    assert!(!subtitle.exists());
+    assert!(root.path().join("Other (2021)/Other.mkv").exists());
+    assert!(root.path().exists(), "the library root went");
+    assert!(matches!(
+        env.store.get_movie(&film.id).await,
+        Err(Error::NotFound)
+    ));
+    for f in &files {
+        assert!(matches!(
+            env.store.get_video_file(&f.id).await,
+            Err(Error::NotFound)
+        ));
+    }
+    env.store.get_movie(&other.id).await.expect("other kept");
+    let mut invalidated = invalidator.0.lock().expect("lock").clone();
+    invalidated.sort();
+    let mut want: Vec<String> = files.iter().map(|f| f.id.clone()).collect();
+    want.sort();
+    assert_eq!(invalidated, want, "vod invalidations");
+    assert!(
+        exclusions(&env, &library).await.is_empty(),
+        "files went, so no exclusion"
+    );
+}
+
+#[tokio::test]
+async fn delete_series_with_files_removes_its_folder() {
+    let env = lib_env(delete_env_handler(Arc::new(FakeInvalidator(Mutex::new(
+        Vec::new(),
+    )))))
+    .await;
+    let (library, root) = temp_library(&env, KIND_SHOWS).await;
+    let ser = series(&env.store, &library, "Show", 2020).await;
+    let mut ids = Vec::new();
+    for (n, rel) in [
+        (1, "Show/Season 1/Show - S01E01.mkv"),
+        (2, "Show/Season 2/Show - S02E01.mkv"),
+    ] {
+        let season = season(&env.store, &ser, n).await;
+        let ep = episode(&env.store, &season, 1, "One").await;
+        write(&root, rel);
+        ids.push(episode_file(&env.store, &library, &ep, rel).await.id);
+    }
+    // Another show whose name starts the same is not touched.
+    let other = series(&env.store, &library, "Show 2", 2021).await;
+    let other_season = season(&env.store, &other, 1).await;
+    let other_ep = episode(&env.store, &other_season, 1, "One").await;
+    let other_rel = "Show 2/Season 1/Show 2 - S01E01.mkv";
+    write(&root, other_rel);
+    episode_file(&env.store, &library, &other_ep, other_rel).await;
+
+    let reply = env
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/admin/series/{}?delete_files=true", ser.id),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, 204, "body = {}", reply.text());
+    assert!(!root.path().join("Show").exists());
+    assert!(root.path().join(other_rel).exists());
+    assert!(matches!(
+        env.store.get_series(&ser.id).await,
+        Err(Error::NotFound)
+    ));
+    for id in &ids {
+        assert!(matches!(
+            env.store.get_video_file(id).await,
+            Err(Error::NotFound)
+        ));
+    }
+    env.store.get_series(&other.id).await.expect("other kept");
+}
+
+#[tokio::test]
+async fn delete_without_files_keeps_them_and_excludes_the_folder() {
+    let env = lib_env(|handler, data_dir| handler.with_data_dir(&data_dir.to_string_lossy())).await;
+    let (library, root) = temp_library(&env, KIND_MOVIES).await;
+    let (film, files) = movie_on_disk(
+        &env,
+        &library,
+        &root,
+        "Film",
+        &["Film (2020)/Film (2020).mkv"],
+    )
+    .await;
+    let reply = env
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/admin/movies/{}", film.id),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, 204, "body = {}", reply.text());
+    assert!(root.path().join("Film (2020)/Film (2020).mkv").exists());
+    assert!(matches!(
+        env.store.get_video_file(&files[0].id).await,
+        Err(Error::NotFound)
+    ));
+    assert_eq!(
+        exclusions(&env, &library).await,
+        vec!["Film (2020)".to_string()]
+    );
+    let title: String = env
+        .db
+        .query("SELECT title FROM scan_exclusions WHERE library_id = ?")
+        .bind(library.id.clone())
+        .fetch_one(env.db.db())
+        .await
+        .expect("row")
+        .get("title")
+        .expect("title");
+    assert_eq!(title, "Film");
+
+    // Loose files in the root: each file is excluded, never the root.
+    let (loose, _) = movie_on_disk(&env, &library, &root, "Loose", &["Loose (2019).mkv"]).await;
+    let reply = env
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/admin/movies/{}?exclude=true", loose.id),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, 204, "body = {}", reply.text());
+    assert_eq!(
+        exclusions(&env, &library).await,
+        vec!["Film (2020)".to_string(), "Loose (2019).mkv".to_string()]
+    );
+
+    // exclude=false: the rows go, nothing is excluded.
+    let (kept, _) = movie_on_disk(&env, &library, &root, "Kept", &["Kept/Kept.mkv"]).await;
+    let reply = env
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/admin/movies/{}?exclude=false", kept.id),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, 204, "body = {}", reply.text());
+    assert!(matches!(
+        env.store.get_movie(&kept.id).await,
+        Err(Error::NotFound)
+    ));
+    assert_eq!(exclusions(&env, &library).await.len(), 2);
+    assert!(root.path().join("Kept/Kept.mkv").exists());
+
+    // A folder shared with another title's file: each file is excluded.
+    let (a, _) = movie_on_disk(&env, &library, &root, "A", &["Shared/A.mkv"]).await;
+    movie_on_disk(&env, &library, &root, "B", &["Shared/B.mkv"]).await;
+    let reply = env
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/admin/movies/{}", a.id),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, 204, "body = {}", reply.text());
+    assert!(exclusions(&env, &library)
+        .await
+        .contains(&"Shared/A.mkv".to_string()));
+    assert!(!exclusions(&env, &library)
+        .await
+        .contains(&"Shared".to_string()));
+}
+
+#[tokio::test]
+async fn delete_with_files_refuses_a_read_only_root() {
+    if libc_geteuid() == 0 {
+        return; // root ignores the write bits
+    }
+    let env = lib_env(delete_env_handler(Arc::new(FakeInvalidator(Mutex::new(
+        Vec::new(),
+    )))))
+    .await;
+    let (library, root) = temp_library(&env, KIND_MOVIES).await;
+    let (film, files) = movie_on_disk(
+        &env,
+        &library,
+        &root,
+        "Film",
+        &["Film (2020)/Film (2020).mkv"],
+    )
+    .await;
+    std::fs::set_permissions(
+        root.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o555),
+    )
+    .expect("chmod");
+    let reply = env
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/admin/movies/{}?delete_files=true", film.id),
+            None,
+        )
+        .await;
+    std::fs::set_permissions(
+        root.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod back");
+    assert_eq!(reply.status, 403, "body = {}", reply.text());
+    assert_eq!(reply.error_code(), "files_not_writable");
+    assert!(root.path().join("Film (2020)/Film (2020).mkv").exists());
+    env.store.get_movie(&film.id).await.expect("kept");
+    let kept = env.store.get_video_file(&files[0].id).await.expect("row");
+    assert!(!kept.removed());
+    assert!(exclusions(&env, &library).await.is_empty());
+}
+
+#[tokio::test]
+async fn delete_with_files_never_removes_the_root_or_another_titles_files() {
+    let env = lib_env(delete_env_handler(Arc::new(FakeInvalidator(Mutex::new(
+        Vec::new(),
+    )))))
+    .await;
+    let (library, root) = temp_library(&env, KIND_MOVIES).await;
+    // Loose in the root: the title folder is the root, so each file goes.
+    let (loose, _) = movie_on_disk(
+        &env,
+        &library,
+        &root,
+        "Loose",
+        &["Loose (2019).mkv", "Loose (2019) - 4K.mkv"],
+    )
+    .await;
+    let notes = write(&root, "notes.txt");
+    movie_on_disk(
+        &env,
+        &library,
+        &root,
+        "Neighbour",
+        &["Neighbour (2018).mkv"],
+    )
+    .await;
+    let reply = env
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/admin/movies/{}?delete_files=true", loose.id),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, 204, "body = {}", reply.text());
+    assert!(!root.path().join("Loose (2019).mkv").exists());
+    assert!(!root.path().join("Loose (2019) - 4K.mkv").exists());
+    assert!(notes.exists());
+    assert!(root.path().join("Neighbour (2018).mkv").exists());
+
+    // A folder shared with another title: only the title's file goes.
+    let (a, _) = movie_on_disk(&env, &library, &root, "A", &["Shared/A.mkv"]).await;
+    movie_on_disk(&env, &library, &root, "B", &["Shared/B.mkv"]).await;
+    let reply = env
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/admin/movies/{}?delete_files=true", a.id),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, 204, "body = {}", reply.text());
+    assert!(!root.path().join("Shared/A.mkv").exists());
+    assert!(root.path().join("Shared/B.mkv").exists());
+
+    // A video in the folder that moss does not track: the folder stays.
+    let (c, _) = movie_on_disk(&env, &library, &root, "C", &["C (2020)/C (2020).mkv"]).await;
+    let untracked = write(&root, "C (2020)/.hidden/sample.mkv");
+    let reply = env
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/admin/movies/{}?delete_files=true", c.id),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, 204, "body = {}", reply.text());
+    assert!(!root.path().join("C (2020)/C (2020).mkv").exists());
+    assert!(untracked.exists(), "an untracked video was deleted");
+
+    // A title folder that is a symlink out of the root: nothing outside goes,
+    // the title is kept and the answer says what failed.
+    let outside = tempfile::tempdir().expect("outside");
+    std::fs::write(outside.path().join("D.mkv"), b"x").expect("write");
+    std::os::unix::fs::symlink(outside.path(), root.path().join("D (2020)")).expect("symlink");
+    let d = movie(&env.store, &library, "D", 2020).await;
+    let d_file = file(&env.store, &library, &d, "D (2020)/D.mkv").await;
+    let reply = env
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/admin/movies/{}?delete_files=true", d.id),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, 500, "body = {}", reply.text());
+    assert_eq!(reply.error_code(), "files_not_deleted");
+    let details = &reply.json()["error"]["details"];
+    assert_eq!(details["failed"][0]["path"], "D (2020)/D.mkv", "{details}");
+    assert!(
+        outside.path().join("D.mkv").exists(),
+        "a file outside the root went"
+    );
+    env.store.get_movie(&d.id).await.expect("kept");
+    assert!(!env
+        .store
+        .get_video_file(&d_file.id)
+        .await
+        .expect("row")
+        .removed());
+}
+
+#[tokio::test]
+async fn delete_with_files_keeps_rows_in_step_with_the_disk_on_a_failure() {
+    if libc_geteuid() == 0 {
+        return; // root ignores the write bits
+    }
+    let invalidator = Arc::new(FakeInvalidator(Mutex::new(Vec::new())));
+    let env = lib_env(delete_env_handler(Arc::clone(&invalidator))).await;
+    let (library, root) = temp_library(&env, KIND_MOVIES).await;
+    // Two loose files: one in a read-only folder (it cannot go), one not.
+    let (film, files) = movie_on_disk(
+        &env,
+        &library,
+        &root,
+        "Film",
+        &["Locked/Film.mkv", "Open/Film - 4K.mkv"],
+    )
+    .await;
+    // The folder is the root ("" is the common parent), so files go one by one.
+    let locked = root.path().join("Locked");
+    std::fs::set_permissions(&locked, std::os::unix::fs::PermissionsExt::from_mode(0o555))
+        .expect("chmod");
+    let reply = env
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/admin/movies/{}?delete_files=true", film.id),
+            None,
+        )
+        .await;
+    std::fs::set_permissions(&locked, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("chmod back");
+    assert_eq!(reply.status, 500, "body = {}", reply.text());
+    assert_eq!(reply.error_code(), "files_not_deleted");
+    let details = &reply.json()["error"]["details"];
+    assert_eq!(details["failed"][0]["path"], "Locked/Film.mkv", "{details}");
+    assert_eq!(
+        details["removed_file_ids"][0],
+        files[1].id.as_str(),
+        "{details}"
+    );
+    // The title stays; the row of the deleted file is marked removed, the other
+    // stays live.
+    env.store.get_movie(&film.id).await.expect("kept");
+    assert!(!env
+        .store
+        .get_video_file(&files[0].id)
+        .await
+        .expect("row")
+        .removed());
+    assert!(env
+        .store
+        .get_video_file(&files[1].id)
+        .await
+        .expect("row")
+        .removed());
+    assert!(root.path().join("Locked/Film.mkv").exists());
+    assert!(!root.path().join("Open/Film - 4K.mkv").exists());
+    assert_eq!(
+        *invalidator.0.lock().expect("lock"),
+        vec![files[1].id.clone()]
+    );
+
+    // A retry deletes the rest and the title.
+    let reply = env
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/admin/movies/{}?delete_files=true", film.id),
+            None,
+        )
+        .await;
+    assert_eq!(reply.status, 204, "body = {}", reply.text());
+    assert!(!root.path().join("Locked/Film.mkv").exists());
+    assert!(matches!(
+        env.store.get_movie(&film.id).await,
+        Err(Error::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn delete_title_query_and_access() {
+    let env = lib_env(|handler, data_dir| handler.with_data_dir(&data_dir.to_string_lossy())).await;
+    let library = library_named(&env.store, "Films", KIND_MOVIES).await;
+    let film = movie(&env.store, &library, "Film", 2020).await;
+    let path = format!("/api/v1/admin/movies/{}?delete_files=yes", film.id);
+    let reply = env.call(Method::DELETE, &path, None).await;
+    assert_eq!(reply.status, 400, "body = {}", reply.text());
+    assert_eq!(reply.error_code(), "invalid_query_string");
+
+    for kind in ["movies", "series"] {
+        let request = http::Request::builder()
+            .method(Method::DELETE)
+            .uri(format!("/api/v1/admin/{kind}/{}", film.id))
+            .header("X-User", "viewer")
+            .body(axum::body::Body::empty())
+            .expect("request");
+        let response = env.router.clone().oneshot(request).await.expect("response");
+        assert_eq!(response.status().as_u16(), 403, "{kind}");
+    }
+    env.store.get_movie(&film.id).await.expect("kept");
 }

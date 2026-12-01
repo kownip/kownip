@@ -180,6 +180,10 @@ fn item(hash: &str, t: &Value) -> DownloadItem {
             .then(|| format!("{}/{name}", save.trim_end_matches(['/', '\\']))),
         message,
         seeding,
+        step: None,
+        step_percent: None,
+        finished_at: None,
+        retryable: false,
     }
 }
 
@@ -289,5 +293,18 @@ impl DownloadClient for Deluge {
             Err(Error::Refused(m)) if m.to_ascii_lowercase().contains("not found") => Ok(()),
             other => other.map(|_| ()),
         }
+    }
+
+    async fn pause(&self, id: &str) -> Result<(), Error> {
+        // Deluge 2 takes one id; an unknown one is refused.
+        self.call("core.pause_torrent", json!([id.to_ascii_lowercase()]))
+            .await?;
+        Ok(())
+    }
+
+    async fn resume(&self, id: &str) -> Result<(), Error> {
+        self.call("core.resume_torrent", json!([id.to_ascii_lowercase()]))
+            .await?;
+        Ok(())
     }
 }

@@ -32,6 +32,8 @@ pub struct Service {
     /// Where the episode guide comes from when it knows the series; TMDB's
     /// own season list is the fallback.
     pub(super) guide: Option<Arc<dyn super::GuideProvider>>,
+    /// Told when a refresh moves episode rows.
+    pub(super) regroup_hook: Option<Arc<dyn catalog::RegroupHook>>,
     /// Which providers answer for a movie and for a series; every provider
     /// until a choice is set.
     pub(super) routing: Arc<super::Routing>,
@@ -68,6 +70,7 @@ impl Service {
             store,
             providers: Arc::new(providers),
             guide: None,
+            regroup_hook: None,
             routing: super::Routing::all(),
             data_dir: cfg.data_dir,
             client,
@@ -93,6 +96,12 @@ impl Service {
     /// Uses `guide` for a series' seasons and episodes when it has the series.
     pub fn with_guide_provider(mut self, guide: Arc<dyn super::GuideProvider>) -> Service {
         self.guide = Some(guide);
+        self
+    }
+
+    /// Tells `hook` when a refresh moves a series' episode rows.
+    pub fn with_regroup_hook(mut self, hook: Arc<dyn catalog::RegroupHook>) -> Service {
+        self.regroup_hook = Some(hook);
         self
     }
 

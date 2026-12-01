@@ -1,0 +1,211 @@
+//! Saving a title's original file to the viewer's device.
+//!
+//! `POST /api/v1/files/{id}/download` checks that the user may see the file's
+//! library and answers a signed link, issued by the same signer and with the
+//! same lifetime as a playback link. The link is
+//! `/video/<token>/download/<fileID>/<name>`, so the `/video/` mount's
+//! signed-link check authorizes it as it does a playback path; the mount then
+//! hands it to [`Downloads::serve`] instead of vod. The name segment is only
+//! there so a browser saving the URL picks a sensible name; the
+//! `Content-Disposition` the server sends is built from the catalog.
+//!
+//! The bytes are served by the shared byte server
+//! ([`crate::export::bytes`]) as an `attachment`.
+
+use std::sync::Arc;
+
+use axum::extract::Request;
+use axum::response::Response;
+use http::StatusCode;
+use serde::Serialize;
+
+use crate::catalog::{self, Store};
+use crate::export::bytes::{self, segment, text_page, Disposition};
+use crate::platform::api::{self, Failure};
+use crate::platform::identity;
+use crate::playback::signedlink::Signer;
+use crate::storage::stream::Opener;
+use crate::timestamp::{Duration, Timestamp};
+
+#[cfg(test)]
+mod tests;
+
+/// The protocol segment of a download link: `/video/<token>/download/...`.
+pub const PROTOCOL: &str = "download";
+
+/// The answer of `POST /api/v1/files/{id}/download`.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct FileDownload {
+    /// The signed link. Clients use it as it is.
+    pub url: String,
+    /// The name the file is saved under.
+    pub file_name: String,
+    /// The size in bytes.
+    pub size: u64,
+}
+
+/// Issues download links and serves them.
+pub struct Downloads {
+    store: Arc<Store>,
+    signer: Arc<Signer>,
+    access: Option<Arc<dyn identity::Access>>,
+    ttl: Arc<dyn Fn() -> Duration + Send + Sync>,
+    now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
+    /// Opens on-demand files; `None` uses the process's opener.
+    opener: Option<Arc<dyn Opener>>,
+}
+
+impl Downloads {
+    /// Builds the service. `ttl` is read at every issue, so a changed playback
+    /// link lifetime applies to downloads at once.
+    pub fn new(
+        store: Arc<Store>,
+        signer: Arc<Signer>,
+        ttl: Arc<dyn Fn() -> Duration + Send + Sync>,
+    ) -> Downloads {
+        Downloads {
+            store,
+            signer,
+            access: None,
+            ttl,
+            now: Arc::new(Timestamp::now),
+            opener: None,
+        }
+    }
+
+    /// Limits links to files in libraries the user may see; others are 404.
+    pub fn with_access(mut self, access: Arc<dyn identity::Access>) -> Downloads {
+        self.access = Some(access);
+        self
+    }
+
+    /// Overrides the time source.
+    pub fn with_clock(mut self, now: Arc<dyn Fn() -> Timestamp + Send + Sync>) -> Downloads {
+        self.now = now;
+        self
+    }
+
+    /// Opens on-demand files with `opener` instead of the process's one.
+    pub fn with_opener(mut self, opener: Arc<dyn Opener>) -> Downloads {
+        self.opener = Some(opener);
+        self
+    }
+
+    /// Registers `POST /api/v1/files/{id}/download`. The link it issues is
+    /// served by the `/video/` mount.
+    pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
+        let downloads = Arc::clone(self);
+        crate::server::add(
+            mux,
+            "POST /api/v1/files/{id}/download",
+            crate::server::Level::User,
+            move |request| {
+                let downloads = Arc::clone(&downloads);
+                async move { api::finish(downloads.start(request).await) }
+            },
+        );
+    }
+
+    /// Answers the link for one file.
+    async fn start(&self, request: Request) -> Result<Response, Failure> {
+        let file_id = request
+            .extensions()
+            .get::<crate::http::PathParams>()
+            .and_then(|params| params.get("id"))
+            .unwrap_or_default()
+            .to_string();
+        let user = identity::user_from(request.extensions()).cloned();
+        let not_found = || -> Failure { api::not_found("file", &file_id, "file not found").into() };
+
+        let Some((file, root)) = self.locate(&file_id).await? else {
+            return Err(not_found());
+        };
+        let visible = identity::can_see(user.as_ref(), self.access.as_deref(), &file.library_id)
+            .await
+            .map_err(|e| Failure::internal(DownloadError(e.to_string())))?;
+        if !visible {
+            return Err(not_found());
+        }
+
+        let rel = file.rel_path.clone();
+        let described = tokio::task::spawn_blocking(move || bytes::describe(&root, &rel))
+            .await
+            .map_err(|e| Failure::internal(DownloadError(e.to_string())))?;
+        let bytes::Described {
+            name: file_name,
+            size,
+            ..
+        } = match described {
+            Ok(described) => described,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(not_found()),
+            Err(e) => {
+                return Err(Failure::internal(DownloadError(format!(
+                    "file {file_id}: {e}"
+                ))))
+            }
+        };
+
+        let token = self.signer.issue(&file.id, (self.ttl)(), (self.now)());
+        let answer = FileDownload {
+            url: format!(
+                "/video/{token}/{PROTOCOL}/{}/{}",
+                segment(&file.id),
+                segment(&file_name)
+            ),
+            file_name,
+            size,
+        };
+        Ok(api::write_json(StatusCode::OK, &answer))
+    }
+
+    /// The catalog row and library root of a present file, or `None` when the
+    /// file is unknown or removed.
+    async fn locate(&self, file_id: &str) -> Result<Option<(catalog::VideoFile, String)>, Failure> {
+        let internal = |e: catalog::Error| Failure::internal(DownloadError(e.to_string()));
+        let file = match self.store.get_video_file(file_id).await {
+            Ok(file) if !file.removed() => file,
+            Ok(_) | Err(catalog::Error::NotFound) => return Ok(None),
+            Err(e) => return Err(internal(e)),
+        };
+        let library = match self.store.get_library(&file.library_id).await {
+            Ok(library) => library,
+            Err(catalog::Error::NotFound) => return Ok(None),
+            Err(e) => return Err(internal(e)),
+        };
+        Ok(Some((file, library.root_path)))
+    }
+
+    /// Serves the file `file_id` for a request whose signed link the `/video/`
+    /// mount has already verified for that file.
+    pub async fn serve(&self, file_id: &str, request: Request) -> Response {
+        let method = request.method().clone();
+        let (file, root) = match self.locate(file_id).await {
+            Ok(Some(found)) => found,
+            Ok(None) => return text_page(StatusCode::NOT_FOUND, &method),
+            Err(e) => {
+                tracing::error!(error = %e, file_id, "download: look the file up");
+                return text_page(StatusCode::INTERNAL_SERVER_ERROR, &method);
+            }
+        };
+        bytes::serve(
+            &file,
+            &root,
+            Disposition::Attachment,
+            self.opener.clone(),
+            request,
+        )
+        .await
+    }
+}
+
+/// A failure the client sees as a 500.
+#[derive(Debug)]
+struct DownloadError(String);
+
+impl std::fmt::Display for DownloadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "download: {}", self.0)
+    }
+}
+
+impl std::error::Error for DownloadError {}

@@ -11,7 +11,7 @@ mod version;
 pub use locator::{DbLocator, LocatorError, POOL_SIZE};
 
 #[cfg(test)]
-mod stream_tests;
+pub(crate) mod stream_tests;
 #[cfg(test)]
 mod tests;
 
@@ -100,48 +100,77 @@ impl vod::source::Source for Source {
     fn open(&self, _ctx: &Context, id: &Id) -> Result<Box<dyn vod::source::File>> {
         let id = id.as_str().unwrap_or_default().to_string();
         let (root, rel) = self.locator.locate(&id)?;
-        if !is_local(&rel) {
-            return Err(not_found(format!("local: unsafe path for {id:?}")));
-        }
-
-        let path = std::path::Path::new(&root).join(&rel);
-        let file = match std::fs::File::open(&path) {
-            Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(not_found(format!("local: open {id:?}")));
-            }
-            Err(e) => {
-                return Err(Error::wrap(
-                    format!("local: open {id:?}: {}", e.kind_message()),
-                    &Error::from_io(&e),
-                ));
-            }
-        };
-        let meta = match file.metadata() {
-            Ok(meta) => meta,
-            Err(e) => {
-                return Err(Error::wrap(
-                    format!("local: stat {id:?}: {}", e.kind_message()),
-                    &Error::from_io(&e),
-                ));
-            }
-        };
-        if !meta.is_file() {
-            return Err(not_found(format!("local: {id:?} is not a regular file")));
-        }
-        if super::stream::is_marker(&rel) {
-            return open_marker(&path, &meta, id, self.opener.clone());
-        }
-        let version = version::version(&meta);
-        Ok(Box::new(File {
-            file,
-            size: meta.len() as i64,
-            mod_time: mtime(&meta),
-            version,
-            closed: AtomicBool::new(false),
-            id,
-        }))
+        open_located(id, &root, &rel, self.opener.clone())
     }
+}
+
+/// Opens the file `rel` under `root` the way [`Source`] opens a located id:
+/// the same root check, and a marker opens as its on-demand stream. `opener`
+/// `None` uses the process's opener. For a caller that has already looked the
+/// file up (the original-file download).
+pub fn open_file(
+    id: &str,
+    root: &str,
+    rel: &str,
+    opener: Option<Arc<dyn super::stream::Opener>>,
+) -> Result<Box<dyn vod::source::File>> {
+    open_located(id.to_string(), root, rel, opener)
+}
+
+/// The body of [`Source::open`] once the id is located.
+fn open_located(
+    id: String,
+    root: &str,
+    rel: &str,
+    opener: Option<Arc<dyn super::stream::Opener>>,
+) -> Result<Box<dyn vod::source::File>> {
+    if !is_local(rel) {
+        return Err(not_found(format!("local: unsafe path for {id:?}")));
+    }
+
+    let path = std::path::Path::new(root).join(rel);
+    let file = match std::fs::File::open(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(not_found(format!("local: open {id:?}")));
+        }
+        Err(e) => {
+            return Err(Error::wrap(
+                format!("local: open {id:?}: {}", e.kind_message()),
+                &Error::from_io(&e),
+            ));
+        }
+    };
+    let meta = match file.metadata() {
+        Ok(meta) => meta,
+        Err(e) => {
+            return Err(Error::wrap(
+                format!("local: stat {id:?}: {}", e.kind_message()),
+                &Error::from_io(&e),
+            ));
+        }
+    };
+    if !meta.is_file() {
+        return Err(not_found(format!("local: {id:?} is not a regular file")));
+    }
+    if super::stream::is_marker(rel) {
+        return open_marker(&path, &meta, id, opener);
+    }
+    let version = version::version(&meta);
+    Ok(Box::new(File {
+        file,
+        size: meta.len() as i64,
+        mod_time: mtime(&meta),
+        version,
+        closed: AtomicBool::new(false),
+        id,
+    }))
+}
+
+/// The path of the file `rel` under `root`, or `None` when `rel` is not a
+/// safe path below the root (the same rule [`Source`] opens by).
+pub fn file_path(root: &str, rel: &str) -> Option<std::path::PathBuf> {
+    is_local(rel).then(|| std::path::Path::new(root).join(rel))
 }
 
 /// `fmt.Errorf("...: %w", vodengine.ErrNotFound)`.
@@ -164,13 +193,28 @@ fn open_marker(
     let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
     let marker: super::stream::Marker =
         serde_json::from_str(&text).map_err(|e| fail(format!("bad marker: {e}")))?;
+    // An unavailable source carries its reason (`Error::downcast_ref`), so
+    // the probe and the playback start can answer with it.
+    let unavailable =
+        |u: super::stream::Unavailable| Error::value(format!("stream {id:?}: {}", u.message()), u);
     let opener = opener
         .or_else(super::stream::opener)
-        .ok_or_else(|| fail("no engine is running".into()))?;
-    let (stream, runtime) = opener.open(&marker).map_err(fail)?;
+        .ok_or_else(|| unavailable(super::stream::Unavailable::EngineStopped))?;
+    let (stream, runtime) = opener.open(&marker).map_err(|e| match e {
+        super::stream::OpenError::Unavailable(u) => unavailable(u),
+        super::stream::OpenError::Failed(message) => fail(message),
+    })?;
     let size = marker.size();
+    let reopen_marker = marker.clone();
+    let reopen: super::stream::Reopen = Arc::new(move || {
+        opener
+            .open(&reopen_marker)
+            .map(|(stream, _)| stream)
+            .map_err(|e| e.to_string())
+    });
     Ok(Box::new(StreamedFile {
-        reader: super::stream::BlockingReader::new(stream, runtime, size),
+        reader: super::stream::BlockingReader::new(stream, runtime, size)
+            .with_pool(reopen, super::stream::POOL_STREAMS),
         mod_time: mtime(meta),
         version: marker.version(),
         closed: AtomicBool::new(false),
@@ -179,6 +223,12 @@ fn open_marker(
 }
 
 /// An on-demand file: bytes come from a download engine as they are read.
+///
+/// vod keeps one open file per asset and every request reads through it, so
+/// the reader keeps a small pool of engine streams (one per place being read)
+/// and stops a read when vod's read context for the calling thread is
+/// cancelled (or, outside vod, the thread's
+/// [`read_cancel`](super::stream::read_cancel)).
 pub struct StreamedFile {
     reader: super::stream::BlockingReader,
     mod_time: Time,
@@ -191,6 +241,17 @@ impl vod::source::File for StreamedFile {
     /// As [`File::read_at`]: a short read reports EOF; a stalled download
     /// reports an error after the read timeout.
     fn read_at(&self, buf: &mut [u8], off: i64) -> (usize, Option<Error>) {
+        self.read_at_access(buf, off, vod::source::Access::Sequential)
+    }
+
+    /// A small read is bounded to its bytes, so the download reads nothing
+    /// ahead of it ([`BlockingReader::read_small`](super::stream::BlockingReader::read_small)).
+    fn read_at_access(
+        &self,
+        buf: &mut [u8],
+        off: i64,
+        access: vod::source::Access,
+    ) -> (usize, Option<Error>) {
         if self.closed.load(Ordering::SeqCst) {
             return (
                 0,
@@ -209,7 +270,19 @@ impl vod::source::File for StreamedFile {
                 ))),
             );
         }
-        match self.reader.read_at(buf, off as u64) {
+        let mut read = || match access {
+            vod::source::Access::Small => self.reader.read_small(buf, off as u64),
+            vod::source::Access::Sequential => self.reader.read_at(buf, off as u64),
+        };
+        // vod names the work this read serves: a request, a probe, or a load
+        // shared by several requests, which ends only when none still waits.
+        // Outside vod (the original-file download) the caller's
+        // `with_read_cancel` stays in force.
+        let read = match vod::source::read_context() {
+            Some(ctx) => super::stream::with_read_cancel(ctx.cancel_token(), read),
+            None => read(),
+        };
+        match read {
             Ok(n) if n == buf.len() => (n, None),
             Ok(n) => (
                 n,
@@ -235,6 +308,7 @@ impl vod::source::File for StreamedFile {
                 &vod::error::ERR_CLOSED,
             ));
         }
+        self.reader.close();
         Ok(())
     }
 

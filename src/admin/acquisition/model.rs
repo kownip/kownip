@@ -6,7 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::download::{ClientKind, Connection, DEFAULT_CATEGORY};
+use crate::download::{
+    ClientKind, Connection, OnImportFailure, OnUnhealthy, Repair, Verify, DEFAULT_CATEGORY,
+};
 use crate::indexer::{check_base_url, Feed, IndexerKind};
 use crate::platform::api::{self, ErrorCode, Expected, Got, Invalid};
 use crate::platform::secrets::Secret;
@@ -72,6 +74,10 @@ fn default_cache_minutes() -> u32 {
     DEFAULT_CACHE_MINUTES
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// An indexer's stored settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IndexerSettings {
@@ -117,6 +123,14 @@ pub struct IndexerSettings {
     /// of the protocol.
     #[serde(default)]
     pub download_client_id: Option<String>,
+    /// Tags: a title uses the indexer only when it has none or shares one
+    /// with the title (`acquisition::tags`).
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// The RSS sync job reads the indexer's newest releases
+    /// (`acquisition::wanted`).
+    #[serde(default = "default_true")]
+    pub rss: bool,
 }
 
 impl IndexerSettings {
@@ -180,6 +194,36 @@ pub struct ClientSettings {
     /// The built-in torrent engine: stop seeding after this many minutes.
     #[serde(default)]
     pub seed_minutes: Option<u32>,
+    /// The built-in Usenet engine: connections to open to the provider.
+    #[serde(default)]
+    pub connections: Option<u32>,
+    /// The built-in Usenet engine: how many articles a grab checks. `None`
+    /// for other kinds, and for a client saved before the setting (it
+    /// works as `full`).
+    #[serde(default)]
+    pub verify: Option<Verify>,
+    /// The built-in Usenet engine: what a failed health check does. `None`
+    /// for other kinds, and for a client saved before the setting (it
+    /// works as `research`).
+    #[serde(default)]
+    pub on_unhealthy: Option<OnUnhealthy>,
+    /// What a finished download that cannot be imported does. `None` for a
+    /// client saved before the setting (it works as `wait`).
+    #[serde(default)]
+    pub on_import_failure: Option<OnImportFailure>,
+    /// Search again after a failed download. `None` for a client saved
+    /// before the setting (it works as `true`).
+    #[serde(default)]
+    pub redownload_failed: Option<bool>,
+    /// The built-in Usenet engine: whether a failed health check repairs
+    /// from PAR2 first. `None` for other kinds, and for a client saved
+    /// before the setting (it works as `on`).
+    #[serde(default)]
+    pub repair: Option<Repair>,
+    /// Tags: a title's grabs go to the client only when it has none or
+    /// shares one with the title (`acquisition::tags`).
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 impl ClientSettings {
@@ -203,6 +247,8 @@ impl ClientSettings {
             on_demand: self.on_demand,
             seed_ratio: self.seed_ratio,
             seed_minutes: self.seed_minutes,
+            connections: self.connections,
+            verify: self.verify.unwrap_or_default(),
         }
     }
 }
@@ -261,6 +307,10 @@ pub struct IndexerInput {
     cache_minutes: Option<i64>,
     #[serde(default)]
     download_client_id: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    rss: Option<bool>,
 }
 
 /// The body of a client create, replace or test.
@@ -307,6 +357,20 @@ pub struct ClientInput {
     seed_ratio: Option<f64>,
     #[serde(default)]
     seed_minutes: Option<i64>,
+    #[serde(default)]
+    connections: Option<i64>,
+    #[serde(default)]
+    verify: Option<String>,
+    #[serde(default)]
+    on_unhealthy: Option<String>,
+    #[serde(default)]
+    on_import_failure: Option<String>,
+    #[serde(default)]
+    redownload_failed: Option<bool>,
+    #[serde(default)]
+    repair: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 fn text_error(code: ErrorCode, field: &'static str, got: Got, max: usize) -> api::Error {
@@ -517,6 +581,8 @@ impl IndexerInput {
             search_pages,
             cache_minutes,
             download_client_id: (!download_client_id.is_empty()).then_some(download_client_id),
+            tags: crate::acquisition::tags::check(CODE, "tags", &self.tags)?,
+            rss: self.rss.unwrap_or(true),
         };
         Ok((settings, secret(CODE, "api_key", self.api_key.as_deref())?))
     }
@@ -566,6 +632,88 @@ impl ClientInput {
                             .error(CODE, "seed_minutes runs from 0 to 5256000 (ten years)")
                     })?,
             ),
+        };
+        let connections = match (kind == ClientKind::BuiltinUsenet, self.connections) {
+            (true, None) => Some(crate::download::engine_usenet::DEFAULT_CONNECTIONS as u32),
+            (true, Some(n)) => Some(
+                u32::try_from(n)
+                    .ok()
+                    .filter(|n| (1..=100).contains(n))
+                    .ok_or_else(|| {
+                        Invalid::new("connections", Expected::Integer, Got::OutOfRange)
+                            .range(1, 100)
+                            .error(CODE, "connections runs from 1 to 100")
+                    })?,
+            ),
+            (false, None) => None,
+            (false, Some(_)) => {
+                return Err(
+                    Invalid::new("connections", Expected::Integer, Got::Malformed)
+                        .error(CODE, "connections is only for the usenet kind"),
+                )
+            }
+        };
+        let verify = match (kind == ClientKind::BuiltinUsenet, self.verify.as_deref()) {
+            (true, None) => Some(Verify::default()),
+            (true, Some(v)) => Some(Verify::from_key(v.trim()).ok_or_else(|| {
+                let keys = Verify::ALL.map(Verify::key);
+                Invalid::new("verify", Expected::OneOf, Got::Unknown)
+                    .allowed(keys)
+                    .error(CODE, format!("verify must be one of {}", keys.join(", ")))
+            })?),
+            (false, None) => None,
+            (false, Some(_)) => {
+                return Err(Invalid::new("verify", Expected::OneOf, Got::Malformed)
+                    .error(CODE, "verify is only for the usenet kind"))
+            }
+        };
+        let on_unhealthy = match (
+            kind == ClientKind::BuiltinUsenet,
+            self.on_unhealthy.as_deref(),
+        ) {
+            (true, None) => Some(OnUnhealthy::default()),
+            (true, Some(v)) => Some(OnUnhealthy::from_key(v.trim()).ok_or_else(|| {
+                let keys = OnUnhealthy::ALL.map(OnUnhealthy::key);
+                Invalid::new("on_unhealthy", Expected::OneOf, Got::Unknown)
+                    .allowed(keys)
+                    .error(
+                        CODE,
+                        format!("on_unhealthy must be one of {}", keys.join(", ")),
+                    )
+            })?),
+            (false, None) => None,
+            (false, Some(_)) => {
+                return Err(
+                    Invalid::new("on_unhealthy", Expected::OneOf, Got::Malformed)
+                        .error(CODE, "on_unhealthy is only for the usenet kind"),
+                )
+            }
+        };
+        let on_import_failure = match self.on_import_failure.as_deref() {
+            None => Some(OnImportFailure::default()),
+            Some(v) => Some(OnImportFailure::from_key(v.trim()).ok_or_else(|| {
+                let keys = OnImportFailure::ALL.map(OnImportFailure::key);
+                Invalid::new("on_import_failure", Expected::OneOf, Got::Unknown)
+                    .allowed(keys)
+                    .error(
+                        CODE,
+                        format!("on_import_failure must be one of {}", keys.join(", ")),
+                    )
+            })?),
+        };
+        let repair = match (kind == ClientKind::BuiltinUsenet, self.repair.as_deref()) {
+            (true, None) => Some(Repair::default()),
+            (true, Some(v)) => Some(Repair::from_key(v.trim()).ok_or_else(|| {
+                let keys = Repair::ALL.map(Repair::key);
+                Invalid::new("repair", Expected::OneOf, Got::Unknown)
+                    .allowed(keys)
+                    .error(CODE, format!("repair must be one of {}", keys.join(", ")))
+            })?),
+            (false, None) => None,
+            (false, Some(_)) => {
+                return Err(Invalid::new("repair", Expected::OneOf, Got::Malformed)
+                    .error(CODE, "repair is only for the usenet kind"))
+            }
         };
         let watch_folder = folder("watch_folder", &self.watch_folder)?;
         let completed_folder = folder("completed_folder", &self.completed_folder)?;
@@ -620,6 +768,13 @@ impl ClientInput {
             on_demand: self.on_demand && kind.is_builtin(),
             seed_ratio,
             seed_minutes,
+            connections,
+            verify,
+            on_unhealthy,
+            on_import_failure,
+            redownload_failed: Some(self.redownload_failed.unwrap_or(true)),
+            repair,
+            tags: crate::acquisition::tags::check(CODE, "tags", &self.tags)?,
         };
         Ok((settings, secret(CODE, "secret", self.secret.as_deref())?))
     }

@@ -791,6 +791,7 @@ impl Community {
                 &JobSpec {
                     kind: JOB_KIND.to_string(),
                     key: JOB_KEY.to_string(),
+                    subject: None,
                     priority: Priority::Background,
                     created_by: String::new(),
                     params: None,

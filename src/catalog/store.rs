@@ -53,6 +53,10 @@ pub struct Store {
     pub(crate) db: Db,
     pub(crate) index: Option<Arc<dyn Indexer>>,
     clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
+    /// Run after a change that can move a file in the export tree (a library
+    /// made, renamed or deleted; a file saved, renamed, moved, removed or
+    /// restored; a title deleted). Shared by every clone.
+    tree_changed: Arc<crate::platform::hooks::Hooks>,
 }
 
 impl Store {
@@ -62,7 +66,19 @@ impl Store {
             db,
             index: None,
             clock: None,
+            tree_changed: Arc::default(),
         }
+    }
+
+    /// Runs `hook` after each change that can move a file in the export tree
+    /// ([`crate::export::tree`]): the `.strm` export wakes on it.
+    pub fn on_tree_change(&self, hook: crate::platform::hooks::Hook) {
+        self.tree_changed.add(hook);
+    }
+
+    /// Runs the tree-change hooks; called after the change is committed.
+    pub(crate) fn tree_changed(&self) {
+        self.tree_changed.fire();
     }
 
     /// Replaces the wall clock, as Go's unexported `Store.now` field let its
@@ -193,7 +209,9 @@ impl Store {
             .bind(library.created_at.0),
         )
         .await?;
-        self.commit_with(tx, &refs).await
+        self.commit_with(tx, &refs).await?;
+        self.tree_changed();
+        Ok(())
     }
 
     /// The library with `id`, or [`Error::NotFound`].
@@ -282,6 +300,9 @@ impl Store {
             tx.execute(q.bind(id.to_string())).await?;
             self.touch_library(&mut tx, id).await?;
             self.commit_with(tx, &refs).await?;
+            if patch.name.is_some() {
+                self.tree_changed();
+            }
         }
         self.get_library(id).await
     }
@@ -399,6 +420,7 @@ impl Store {
             index.drop_library(&mut tx, id).await?;
         }
         tx.commit().await?;
+        self.tree_changed();
         out.image_paths = image_paths;
         Ok(out)
     }
@@ -488,12 +510,14 @@ impl Store {
         let mut query = format!(
             "SELECT {MOVIE_SELECT_COLS} FROM movies WHERE library_id = ? AND LOWER(title) = LOWER(?)"
         );
+        // A folder with no year finds the title of any year (once metadata
+        // sets the year, a year-less folder still belongs to it): a title
+        // with no year first, then the oldest.
         if year == 0 {
-            query.push_str(" AND year IS NULL");
+            query.push_str(" ORDER BY (year IS NULL) DESC, added_at, id LIMIT 1");
         } else {
-            query.push_str(" AND year = ?");
+            query.push_str(" AND year = ? ORDER BY added_at, id LIMIT 1");
         }
-        query.push_str(" ORDER BY added_at, id LIMIT 1");
         let mut q = self
             .db
             .query(&query)
@@ -753,12 +777,14 @@ impl Store {
         let mut query = format!(
             "SELECT {SERIES_SELECT_COLS} FROM series WHERE library_id = ? AND LOWER(title) = LOWER(?)"
         );
+        // A folder with no year finds the title of any year (once metadata
+        // sets the year, a year-less folder still belongs to it): a title
+        // with no year first, then the oldest.
         if year == 0 {
-            query.push_str(" AND year IS NULL");
+            query.push_str(" ORDER BY (year IS NULL) DESC, added_at, id LIMIT 1");
         } else {
-            query.push_str(" AND year = ?");
+            query.push_str(" AND year = ? ORDER BY added_at, id LIMIT 1");
         }
-        query.push_str(" ORDER BY added_at, id LIMIT 1");
         let mut q = self
             .db
             .query(&query)
@@ -854,16 +880,19 @@ impl Store {
         Ok(out)
     }
 
-    /// Inserts `season`, filling id and the timestamps.
+    /// Inserts `season`, filling id and the timestamps. Its monitored flag
+    /// follows the series' `monitor_new_seasons` (see
+    /// [`Self::new_season_flag`]); its episodes inherit the flag.
     pub async fn create_season(&self, season: &mut Season) -> Result<()> {
         if season.id.is_empty() {
             season.id = new_id();
         }
         season.added_at = Timestamp(self.now());
         season.updated_at = season.added_at;
+        let monitored = self.new_season_flag(season).await?;
         let insert = format!(
-            "INSERT INTO seasons ({SEASON_COLS}) VALUES ({})",
-            placeholders(8)
+            "INSERT INTO seasons ({SEASON_COLS}, monitored) VALUES ({})",
+            placeholders(9)
         );
         self.db
             .query(&insert)
@@ -875,6 +904,7 @@ impl Store {
             .bind(str_or_null(&season.air_date))
             .bind(season.added_at.0)
             .bind(season.updated_at.0)
+            .bind(monitored)
             .execute(&self.db)
             .await?;
         Ok(())
@@ -954,9 +984,18 @@ impl Store {
             }
             episode.added_at = Timestamp(self.now());
             episode.updated_at = episode.added_at;
+            // A new episode inherits its season's monitored flag, unless an
+            // open request names its season.
+            let monitored = monitoring::new_episode_flag_tx(
+                &mut tx,
+                &episode.season_id,
+                episode.number,
+                &episode.air_date,
+            )
+            .await?;
             let insert = format!(
-                "INSERT INTO episodes ({EPISODE_COLS}) VALUES ({})",
-                placeholders(15)
+                "INSERT INTO episodes ({EPISODE_COLS}, monitored) VALUES ({})",
+                placeholders(16)
             );
             tx.execute(
                 tx.query(&insert)
@@ -974,7 +1013,8 @@ impl Store {
                     .bind(ms_or_null(episode.metadata_updated_at))
                     .bind(episode.added_at.0)
                     .bind(episode.updated_at.0)
-                    .bind(false),
+                    .bind(false)
+                    .bind(monitored),
             )
             .await?;
         } else {
@@ -1151,6 +1191,12 @@ impl Store {
             .execute_tx(&mut tx)
             .await?;
         tx.commit().await?;
+        if done > 0 {
+            self.tree_changed();
+            if let Ok(file) = self.get_video_file(id).await {
+                self.apply_file_quality(id, &file.library_id, new_rel).await;
+            }
+        }
         Ok(done > 0)
     }
 
@@ -1272,6 +1318,11 @@ impl Store {
         self.reindex(&mut tx, &refs).await?;
         self.touch_library(&mut tx, &file.library_id).await?;
         tx.commit().await?;
+        if !file.removed() {
+            self.apply_file_quality(&file.id, &file.library_id, &file.rel_path)
+                .await;
+        }
+        self.tree_changed();
         Ok(())
     }
 
@@ -1436,12 +1487,22 @@ impl Store {
     /// Marks file `id` removed at `at`.
     pub async fn mark_file_removed(&self, id: &str, at: Timestamp) -> Result<()> {
         self.update_file(id, "removed_at = ?", vec![at.0.into()])
-            .await
+            .await?;
+        self.tree_changed();
+        Ok(())
     }
 
     /// Marks file `id` present again.
     pub async fn mark_file_restored(&self, id: &str) -> Result<()> {
-        self.update_file(id, "removed_at = NULL", Vec::new()).await
+        self.update_file(id, "removed_at = NULL", Vec::new())
+            .await?;
+        self.tree_changed();
+        Ok(())
+    }
+
+    /// Sets file `id`'s recorded size.
+    pub async fn set_file_size(&self, id: &str, size: i64) -> Result<()> {
+        self.update_file(id, "size = ?", vec![size.into()]).await
     }
 
     /// Rewrites a file's version string and nothing else: the scan uses it to

@@ -234,13 +234,15 @@ impl FakeAdmission {
     }
 }
 
-/// Answers `probe_now` with a fixed result and records the calls.
+/// Answers `probe_now` with a fixed result and records the calls, and the
+/// hand-offs to the background with their limit.
 #[derive(Default)]
 pub(crate) struct FakeProber {
     pub(crate) file: Option<VideoFile>,
     pub(crate) err: Option<catalog::Error>,
     pub(crate) block: bool,
     pub(crate) calls: Mutex<Vec<String>>,
+    pub(crate) hand_offs: Mutex<Vec<(String, Duration)>>,
 }
 
 #[async_trait]
@@ -252,9 +254,19 @@ impl Prober for FakeProber {
             std::future::pending::<()>().await;
         }
         match &self.err {
+            Some(catalog::Error::SourceUnavailable(why)) => {
+                Err(catalog::Error::SourceUnavailable(*why))
+            }
             Some(_) => Err(catalog::Error::Message("moov atom not found".to_string())),
             None => Ok(self.file.clone().unwrap_or_default()),
         }
+    }
+
+    async fn probe_in_background(&self, file_id: &str, max: Duration) {
+        self.hand_offs
+            .lock()
+            .expect("hand-offs")
+            .push((file_id.to_string(), max));
     }
 }
 
@@ -497,6 +509,32 @@ pub(crate) struct DecodedSubtitle {
     pub(crate) language: String,
     #[serde(default)]
     pub(crate) url: String,
+    #[serde(default)]
+    pub(crate) segments: Option<DecodedSegments>,
+}
+
+/// The `subtitle.segments` object of a start answer.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub(crate) struct DecodedSegments {
+    pub(crate) playlist_url: String,
+    pub(crate) segment_url: String,
+    pub(crate) first_index: u32,
+    pub(crate) lookback_ms: u64,
+    #[serde(default)]
+    pub(crate) header_url: Option<String>,
+}
+
+/// The segments of ASS track `number` of file `f1` under the test token, on
+/// vod's fMP4 HLS route; `token` is the target's video transcode token.
+fn ass_segments(number: i64, token: &str) -> DecodedSegments {
+    let dir = format!("/video/{TEST_TOKEN}/hlsfmp4/f1");
+    DecodedSegments {
+        playlist_url: format!("{dir}/index-t{number}{token}.m3u8"),
+        segment_url: format!("{dir}/seg-{{index}}-t{number}{token}.ass"),
+        first_index: 1,
+        lookback_ms: crate::vodengine::SUBTITLE_LOOKBACK_MS,
+        header_url: Some(format!("{dir}/sub-t{number}-head.ass")),
+    }
 }
 
 pub(crate) fn decode_response(raw: &[u8]) -> DecodedResponse {
@@ -746,8 +784,10 @@ async fn probe_failed_every_attempt() {
     );
 }
 
+/// A probe that outlives the timeout is handed to the background and the
+/// start answers 503 `preparing` with `Retry-After: 5`.
 #[tokio::test]
-async fn probe_timeout() {
+async fn slow_probe_answers_preparing() {
     let prober = Arc::new(FakeProber {
         block: true,
         ..FakeProber::default()
@@ -759,11 +799,22 @@ async fn probe_timeout() {
         },
         FakeEngine::default(),
     )
-    .with_prober(prober, Duration(20_000_000));
+    .with_prober(prober.clone(), Duration(20_000_000))
+    .with_probe_hand_off(secs(7));
     let harness = Harness::new(Arc::new(handler));
-    let (status, raw) = post(&harness, "m1").await;
+    let (status, headers, raw) = harness.post("m1", VALID_BODY).await;
     assert_eq!(status, 503, "body = {}", String::from_utf8_lossy(&raw));
-    assert_eq!(error_code(&raw), "probe_timeout");
+    assert_eq!(error_code(&raw), "preparing");
+    assert_eq!(
+        headers
+            .get(http::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok()),
+        Some("5")
+    );
+    assert_eq!(
+        *prober.hand_offs.lock().expect("hand-offs"),
+        vec![("f1".to_string(), secs(7))]
+    );
 }
 
 #[tokio::test]
@@ -1226,7 +1277,7 @@ async fn explicit_subtitle_track() {
     assert!(
         got.subtitle
             .as_ref()
-            .is_some_and(|subtitle| subtitle.url.ends_with("/sub-t2.ass")),
+            .is_some_and(|subtitle| subtitle.segments == Some(ass_segments(2, ""))),
         "wrong subtitle returned: {}",
         String::from_utf8_lossy(&raw)
     );
@@ -1249,7 +1300,7 @@ async fn subtitle_ass() {
     file.media_info = subtitle_media_info("matroska", subtitle_track("ass", "eng"));
     let engine = FakeEngine {
         locate: Some(Box::new(|id, _| {
-            Ok(format!("hlsfmp4/{id}/master-v1-a1-t1.m3u8"))
+            Ok(format!("hlsfmp4/{id}/master-v1-a1-t-dt1.m3u8"))
         })),
         ..FakeEngine::default()
     };
@@ -1268,7 +1319,7 @@ async fn subtitle_ass() {
     let got = decode_response(&raw);
     assert_eq!(
         got.url,
-        format!("/video/{TEST_TOKEN}/hlsfmp4/f1/master-v1-a1-t1.m3u8")
+        format!("/video/{TEST_TOKEN}/hlsfmp4/f1/master-v1-a1-t-dt1.m3u8")
     );
     assert_eq!(got.tracks.subtitle, 1);
     assert_eq!(
@@ -1278,10 +1329,57 @@ async fn subtitle_ass() {
             format: "ass".to_string(),
             codec: "ass".to_string(),
             language: "eng".to_string(),
-            url: format!("/video/{TEST_TOKEN}/hlsfmp4/f1/sub-t1.ass"),
+            url: String::new(),
+            segments: Some(ass_segments(1, "")),
         })
     );
     assert_eq!(got.expires_at, "2026-01-02T04:14:05Z");
+}
+
+/// The start offers the selected subtitle track from the probed metadata
+/// alone. The engine has no subtitle question to answer, so a source that
+/// fails at start (a refused download connection) cannot take the track
+/// away; a later fetch that fails is the client's to report.
+#[tokio::test]
+async fn subtitle_offered_from_metadata() {
+    let first = subtitle_track("ass", "eng");
+    let mut second = subtitle_track("srt", "eng");
+    second.index = 3;
+    second.number = 2;
+    let mut info: crate::vodengine::MediaInfo =
+        serde_json::from_str(&subtitle_media_info("matroska", first)).expect("info");
+    info.tracks.push(second);
+    let mut file = probed_file("f1", "", "a.mkv");
+    file.media_info = serde_json::to_string(&info).expect("json");
+    let harness = server(
+        FakeItems {
+            files: BTreeMap::from([("m1".to_string(), vec![file])]),
+            ..FakeItems::default()
+        },
+        FakeEngine::default(),
+    );
+    let profile = r#""profile":{"protocols":["hls"],"packagers":["fmp4"],"video_codecs":["h264"],"audio_codecs":["aac"]}"#;
+
+    let body = format!(r#"{{{profile},"subtitle_track":1}}"#);
+    let (status, _, raw) = harness.post("m1", &body).await;
+    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+    let got = decode_response(&raw);
+    assert_eq!(got.tracks.subtitle, 1);
+    assert!(
+        got.subtitle
+            .as_ref()
+            .is_some_and(|subtitle| subtitle.segments == Some(ass_segments(1, ""))),
+        "ASS track not offered: {}",
+        String::from_utf8_lossy(&raw)
+    );
+
+    let body = format!(r#"{{{profile},"subtitle_track":2}}"#);
+    let (status, _, raw) = harness.post("m1", &body).await;
+    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+    let got = decode_response(&raw);
+    assert_eq!(got.tracks.subtitle, 2);
+    let subtitle = got.subtitle.expect("the SRT track is offered");
+    assert_eq!((subtitle.number, subtitle.format.as_str()), (2, "vtt"));
 }
 
 #[tokio::test]
@@ -1293,7 +1391,7 @@ async fn subtitle_pgs() {
     let engine = FakeEngine {
         locate: Some(Box::new(move |id, target| {
             *seen.lock().expect("served") = target.clone();
-            Ok(format!("hlsfmp4/{id}/master-v1-a1-t1.m3u8"))
+            Ok(format!("hlsfmp4/{id}/master-v1-a1-t-dt1.m3u8"))
         })),
         ..FakeEngine::default()
     };
@@ -1321,6 +1419,7 @@ async fn subtitle_pgs() {
             codec: "pgs".to_string(),
             language: "eng".to_string(),
             url: format!("/video/{TEST_TOKEN}/hlsfmp4/f1/sub-t1.sup"),
+            segments: None,
         })
     );
 }
@@ -1331,7 +1430,7 @@ async fn subtitle_pgs_without_raw_route_is_null() {
     file.media_info = subtitle_media_info("mp4", pgs_track(""));
     let engine = FakeEngine {
         locate: Some(Box::new(|id, _| {
-            Ok(format!("hlsfmp4/{id}/master-v1-a1-t1.m3u8"))
+            Ok(format!("hlsfmp4/{id}/master-v1-a1-t-dt1.m3u8"))
         })),
         ..FakeEngine::default()
     };
@@ -1350,13 +1449,11 @@ async fn subtitle_pgs_without_raw_route_is_null() {
 
 #[tokio::test]
 async fn subtitle_url_follows_protocol() {
-    #[allow(clippy::type_complexity)]
     let cases: [(
         &str,
         &str,
         &str,
         Option<crate::vodengine::Capabilities>,
-        &str,
         &str,
     ); 3] = [
         (
@@ -1364,8 +1461,7 @@ async fn subtitle_url_follows_protocol() {
             "hls",
             "fmp4",
             None,
-            "hlsfmp4/f1/master-v1-a1-t1.m3u8",
-            "hlsfmp4/f1",
+            "hlsfmp4/f1/master-v1-a1-t-dt1.m3u8",
         ),
         (
             "hls mpegts",
@@ -1382,8 +1478,7 @@ async fn subtitle_url_follows_protocol() {
                 }],
                 ..crate::vodengine::Capabilities::default()
             }),
-            "hls/f1/master-v1-a1-t1.m3u8",
-            "hls/f1",
+            "hls/f1/master-v1-a1-t-dt1.m3u8",
         ),
         (
             "dash fmp4",
@@ -1400,11 +1495,12 @@ async fn subtitle_url_follows_protocol() {
                 }],
                 ..crate::vodengine::Capabilities::default()
             }),
-            "dash/f1/manifest-v1-a1-t1.mpd",
-            "dash/f1",
+            "dash/f1/manifest-v1-a1-t-dt1.mpd",
         ),
     ];
-    for (name, protocol, packager, caps, location, ass_dir) in cases {
+    // The segments are on vod's fMP4 HLS route whatever the stream's
+    // protocol: the client fetches them itself.
+    for (name, protocol, packager, caps, location) in cases {
         let mut file = probed_file("f1", "", "a.mkv");
         file.media_info = subtitle_media_info("matroska", subtitle_track("ass", "eng"));
         let served_location = location.to_string();
@@ -1434,11 +1530,8 @@ async fn subtitle_url_follows_protocol() {
             .clone()
             .unwrap_or_else(|| panic!("{name}: subtitle = null"));
         assert_eq!(got.url, format!("/video/{TEST_TOKEN}/{location}"), "{name}");
-        assert_eq!(
-            subtitle.url,
-            format!("/video/{TEST_TOKEN}/{ass_dir}/sub-t1.ass"),
-            "{name}"
-        );
+        assert_eq!(subtitle.url, "", "{name}");
+        assert_eq!(subtitle.segments, Some(ass_segments(1, "")), "{name}");
     }
 }
 
@@ -1454,7 +1547,7 @@ async fn subtitle_url_passes_signed_link() {
     file.media_info = subtitle_media_info("matroska", subtitle_track("ass", "eng"));
     let engine = FakeEngine {
         locate: Some(Box::new(|id, _| {
-            Ok(format!("hlsfmp4/{id}/master-v1-a1-t1.m3u8"))
+            Ok(format!("hlsfmp4/{id}/master-v1-a1-t-dt1.m3u8"))
         })),
         ..FakeEngine::default()
     };
@@ -1472,15 +1565,20 @@ async fn subtitle_url_passes_signed_link() {
     assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
     let got = decode_response(&raw);
     let subtitle = got.subtitle.clone().expect("subtitle");
+    let segments = subtitle.segments.expect("segments");
     let token = got.url.split('/').nth(2).expect("token");
-    assert!(
-        subtitle.url.starts_with(&format!("/video/{token}/")),
-        "subtitle.url {:?} does not share the main url's token",
-        subtitle.url
-    );
+    let segment = segments.segment_url.replace("{index}", "3");
+    let header = segments.header_url.expect("header_url");
+    let urls = [&got.url, &segments.playlist_url, &segment, &header];
+    for url in &urls[1..] {
+        assert!(
+            url.starts_with(&format!("/video/{token}/")),
+            "{url:?} does not share the main url's token"
+        );
+    }
 
-    // The signer the server mounts accepts both URLs, the way /video/ does.
-    for url in [&got.url, &subtitle.url] {
+    // The signer the server mounts accepts every URL, the way /video/ does.
+    for url in urls {
         let rest = url.strip_prefix("/video").expect("prefix");
         let authorized = signer
             .authorize(rest, Timestamp::now())
@@ -1552,7 +1650,7 @@ async fn subtitle_formats() {
         };
         let engine = FakeEngine {
             locate: Some(Box::new(|id, _| {
-                Ok(format!("hlsfmp4/{id}/master-v1-a1-t1.m3u8"))
+                Ok(format!("hlsfmp4/{id}/master-v1-a1-t-dt1.m3u8"))
             })),
             ..FakeEngine::default()
         };
@@ -1578,13 +1676,27 @@ async fn subtitle_formats() {
             .subtitle
             .unwrap_or_else(|| panic!("{name}: subtitle = null"));
         assert_eq!(subtitle.codec, want_codec, "{name}");
+        let segments = subtitle
+            .segments
+            .unwrap_or_else(|| panic!("{name}: no segments"));
+        assert_eq!(subtitle.url, "", "{name}");
         if want_codec == "srt" || want_codec == "webvtt" {
             assert_eq!(subtitle.format, "vtt", "{name}");
-            assert!(
-                subtitle.url.ends_with("/dash/f1/sub-t1.vtt"),
-                "{name}: {}",
-                subtitle.url
+            let dir = format!("/video/{TEST_TOKEN}/hlsfmp4/f1");
+            assert_eq!(
+                segments,
+                DecodedSegments {
+                    playlist_url: format!("{dir}/index-t1.m3u8"),
+                    segment_url: format!("{dir}/seg-{{index}}-t1.vtt"),
+                    first_index: 1,
+                    lookback_ms: crate::vodengine::SUBTITLE_LOOKBACK_MS,
+                    header_url: None,
+                },
+                "{name}"
             );
+        } else {
+            assert_eq!(subtitle.format, "ass", "{name}");
+            assert_eq!(segments, ass_segments(1, ""), "{name}");
         }
     }
 }
@@ -1595,7 +1707,7 @@ async fn subtitle_language_omitted() {
     file.media_info = subtitle_media_info("matroska", subtitle_track("ass", ""));
     let engine = FakeEngine {
         locate: Some(Box::new(|id, _| {
-            Ok(format!("hlsfmp4/{id}/master-v1-a1-t1.m3u8"))
+            Ok(format!("hlsfmp4/{id}/master-v1-a1-t-dt1.m3u8"))
         })),
         ..FakeEngine::default()
     };
@@ -1625,7 +1737,14 @@ async fn subtitle_language_omitted() {
         !subtitle.contains_key("language"),
         "subtitle has a language key, want it omitted"
     );
-    assert!(subtitle.contains_key("url"), "subtitle has no url");
+    assert!(
+        subtitle.contains_key("segments"),
+        "subtitle has no segments"
+    );
+    assert!(
+        !subtitle.contains_key("url"),
+        "a text track has no whole-document url"
+    );
 }
 
 /// A fake engine that advertises both HLS transcodes on top of a remux matrix,
@@ -1854,7 +1973,7 @@ async fn burn_subtitle_transcodes() {
         }
     }));
     engine.locate = Some(Box::new(|id, _| {
-        Ok(format!("hlsfmp4/{id}/master-v1-a1-qh720r4000b1.m3u8"))
+        Ok(format!("hlsfmp4/{id}/master-v1-a1-t-qh720r4000b1.m3u8"))
     }));
     let harness = server(
         FakeItems {
@@ -1878,7 +1997,7 @@ async fn burn_subtitle_transcodes() {
     assert_eq!(spec.max_bitrate_bps, 4_000_000);
     assert_eq!(
         got.url,
-        format!("/video/{TEST_TOKEN}/hlsfmp4/f1/master-v1-a1-qh720r4000b1.m3u8")
+        format!("/video/{TEST_TOKEN}/hlsfmp4/f1/master-v1-a1-t-qh720r4000b1.m3u8")
     );
 }
 
@@ -2002,7 +2121,7 @@ async fn subtitle_url_on_transcode() {
     file.media_info = subtitle_media_info("matroska", subtitle_track("ass", "eng"));
     let mut engine = engine_with_transcode(mode_aware());
     engine.locate = Some(Box::new(|id, _| {
-        Ok(format!("hlsfmp4/{id}/master-v1-a1-t1-qh720r4000.m3u8"))
+        Ok(format!("hlsfmp4/{id}/master-v1-a1-t-dt1-qh720r4000.m3u8"))
     }));
     let harness = server(
         FakeItems {
@@ -2021,10 +2140,10 @@ async fn subtitle_url_on_transcode() {
     let got = decode_response(&raw);
     assert_eq!(got.mode, "transcode");
     let subtitle = got.subtitle.unwrap_or_else(|| panic!("subtitle = null"));
-    assert_eq!(
-        subtitle.url,
-        format!("/video/{TEST_TOKEN}/hlsfmp4/f1/sub-t1.ass")
-    );
+    // The segments sit on the converted stream's grid, as vod's own master
+    // playlist names the rendition.
+    assert_eq!(subtitle.url, "");
+    assert_eq!(subtitle.segments, Some(ass_segments(1, "-qh720r4000")));
 }
 
 const QUALITY_BODY: &str = r#"{
@@ -2580,7 +2699,7 @@ fn audio_only_engine(
         if let Some(located) = &located {
             *located.lock().expect("located") = Some(target.clone());
         }
-        Ok(format!("hlsfmp4/{id}/master-v1-a1-qaac6r384.m3u8"))
+        Ok(format!("hlsfmp4/{id}/master-v1-a1-t-qaac6r384.m3u8"))
     }));
     engine
 }
@@ -2965,4 +3084,184 @@ async fn a_start_answers_the_files_segments() {
 
     let (status, _) = harness.get("/api/v1/items/nope/segments").await;
     assert_eq!(status, 404);
+}
+
+/// An engine that answers with the manifest path vod itself builds for the
+/// target, so a test sees the subtitle tokens moss asks for.
+fn engine_with_real_location(mut engine: FakeEngine) -> FakeEngine {
+    engine.locate = Some(Box::new(|id, target| {
+        crate::vodengine::location(id, target)
+    }));
+    engine
+}
+
+/// The stream lists every text subtitle track, the selected one as the
+/// default: off lists them all with no default, a text pick adds dt<N>, and a
+/// PGS pick (fetched raw beside the stream) lists them with no default.
+#[tokio::test]
+async fn stream_lists_every_text_subtitle() {
+    let off_body = r#"{"profile":{"protocols":["hls"],"packagers":["fmp4"],"video_codecs":["h264"],"audio_codecs":["aac"]},"preferences":{"subtitle_mode":"off"}}"#;
+    for (name, track, body, url, subtitle_url) in [
+        (
+            "off",
+            subtitle_track("ass", "eng"),
+            off_body,
+            "hlsfmp4/f1/master-v1-a1-t.m3u8",
+            None,
+        ),
+        (
+            "text pick",
+            subtitle_track("ass", "eng"),
+            SUBTITLE_BODY,
+            "hlsfmp4/f1/master-v1-a1-t-dt1.m3u8",
+            None,
+        ),
+        (
+            "pgs pick",
+            pgs_track("sub-t1.sup"),
+            SUBTITLE_BODY,
+            "hlsfmp4/f1/master-v1-a1-t.m3u8",
+            Some(format!("/video/{TEST_TOKEN}/hlsfmp4/f1/sub-t1.sup")),
+        ),
+    ] {
+        let mut file = probed_file("f1", "", "a.mkv");
+        file.media_info = subtitle_media_info("matroska", track);
+        let harness = server(
+            FakeItems {
+                files: BTreeMap::from([("m1".to_string(), vec![file])]),
+                ..FakeItems::default()
+            },
+            engine_with_real_location(FakeEngine::default()),
+        );
+        let (status, _, raw) = harness.post("m1", body).await;
+        assert_eq!(status, 200, "{name}: {}", String::from_utf8_lossy(&raw));
+        let got = decode_response(&raw);
+        assert_eq!(got.url, format!("/video/{TEST_TOKEN}/{url}"), "{name}");
+        if let Some(want) = subtitle_url {
+            let subtitle = got.subtitle.expect("the PGS track is offered");
+            assert_eq!(subtitle.url, want, "{name}");
+        }
+    }
+}
+
+/// A burned subtitle rides in the transcode token; the converted stream still
+/// lists every text track, none of them the default.
+#[tokio::test]
+async fn burn_stream_lists_every_text_subtitle() {
+    let mut file = probed_file("f1", "", "a.mkv");
+    file.media_info = subtitle_media_info("matroska", subtitle_track("pgs", "eng"));
+    let harness = server(
+        FakeItems {
+            files: BTreeMap::from([("m1".to_string(), vec![file])]),
+            ..FakeItems::default()
+        },
+        engine_with_real_location(engine_with_transcode(mode_aware())),
+    );
+    let (status, _, raw) = harness.post("m1", &burn_body(1, Some("720p"))).await;
+    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+    let got = decode_response(&raw);
+    assert_eq!(
+        got.url,
+        format!("/video/{TEST_TOKEN}/hlsfmp4/f1/master-v1-a1-t-qh720r4000b1.m3u8")
+    );
+}
+
+// --- source checks ------------------------------------------------------
+
+/// Answers every source check with what `answer` holds.
+#[derive(Default)]
+struct FakeSources {
+    answer: Mutex<Option<crate::storage::stream::Unavailable>>,
+}
+
+#[async_trait]
+impl Sources for FakeSources {
+    async fn check(&self, _file: &VideoFile) -> Result<(), crate::storage::stream::Unavailable> {
+        match *self.answer.lock().expect("answer") {
+            Some(why) => Err(why),
+            None => Ok(()),
+        }
+    }
+}
+
+fn sourced(file: VideoFile, sources: Arc<FakeSources>, prober: Arc<FakeProber>) -> Harness {
+    let handler = handler(
+        FakeItems {
+            files: BTreeMap::from([("m1".to_string(), vec![file])]),
+            ..FakeItems::default()
+        },
+        FakeEngine::default(),
+    )
+    .with_prober(prober, secs(1))
+    .with_sources(sources);
+    Harness::new(Arc::new(handler))
+}
+
+fn assert_source_unavailable(status: u16, headers: &HeaderMap, raw: &[u8], reason: &str) {
+    assert_eq!(status, 503, "body = {}", String::from_utf8_lossy(raw));
+    let body: serde_json::Value = serde_json::from_slice(raw).expect("json");
+    assert_eq!(error_code(raw), "source_unavailable");
+    assert_eq!(body["error"]["details"]["reason"], reason, "body = {body}");
+    assert!(headers.get(http::header::RETRY_AFTER).is_none());
+}
+
+#[tokio::test]
+async fn a_gone_source_answers_source_unavailable_for_each_reason() {
+    use crate::storage::stream::Unavailable;
+    for why in [
+        Unavailable::EngineStopped,
+        Unavailable::ProviderRemoved,
+        Unavailable::TorrentRemoved,
+        Unavailable::ProviderUnreachable,
+    ] {
+        let sources = Arc::new(FakeSources {
+            answer: Mutex::new(Some(why)),
+        });
+        let prober = Arc::new(FakeProber::default());
+        let harness = sourced(unprobed_file("f1"), sources, prober.clone());
+        let (status, headers, raw) = harness.post("m1", VALID_BODY).await;
+        assert_source_unavailable(status, &headers, &raw, why.reason());
+        assert!(
+            prober.calls.lock().expect("calls").is_empty(),
+            "{why:?}: no probe for a file whose source is gone"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_probed_file_is_checked_and_plays_once_its_source_is_back() {
+    use crate::storage::stream::Unavailable;
+    let sources = Arc::new(FakeSources {
+        answer: Mutex::new(Some(Unavailable::ProviderRemoved)),
+    });
+    let harness = sourced(
+        probed_file("f1", "", "a.strm.json"),
+        sources.clone(),
+        Arc::new(FakeProber::default()),
+    );
+    let (status, headers, raw) = harness.post("m1", VALID_BODY).await;
+    assert_source_unavailable(status, &headers, &raw, "provider_removed");
+
+    *sources.answer.lock().expect("answer") = None;
+    let (status, _, raw) = harness.post("m1", VALID_BODY).await;
+    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+}
+
+#[tokio::test]
+async fn a_probe_that_finds_the_source_gone_answers_source_unavailable() {
+    use crate::storage::stream::Unavailable;
+    let prober = Arc::new(FakeProber {
+        err: Some(catalog::Error::SourceUnavailable(
+            Unavailable::ProviderUnreachable,
+        )),
+        ..FakeProber::default()
+    });
+    let harness = sourced(
+        unprobed_file("f1"),
+        Arc::new(FakeSources::default()),
+        prober.clone(),
+    );
+    let (status, headers, raw) = harness.post("m1", VALID_BODY).await;
+    assert_source_unavailable(status, &headers, &raw, "provider_unreachable");
+    assert_eq!(*prober.calls.lock().expect("calls"), vec!["f1".to_string()]);
 }

@@ -1046,7 +1046,7 @@ async fn grabs_are_sent_listed_and_refused() {
     let (app, _db) = app().await;
     let uri = "/api/v1/admin/grabs";
     let release = |path: &str| {
-        json!({"indexer_id": "i1", "title": "The.Movie.2021.1080p.WEB-DL-GRP", "guid": "g1",
+        json!({"indexer_id": "i1", "title": "The.Movie.2021.1080p.WEB-DL-GRP", "guid": format!("g1{path}"),
                "protocol": "usenet", "download_url": format!("{}{path}", fake.url()),
                "size": 4294967296u64, "quality": "webdl-1080p"})
     };
@@ -1191,6 +1191,38 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
     assert_eq!(entry["live"]["total_bytes"], 2048u64 * 1024 * 1024);
     assert_eq!(entry["live"]["remaining_bytes"], 1024u64 * 1024 * 1024);
     assert_eq!(entry["live"]["eta_seconds"], 60);
+    assert_eq!(entry["can_pause"], true);
+
+    // A grab whose import failed stays in the queue, with its message.
+    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    grabs
+        .set_state(
+            grab["id"].as_str().unwrap(),
+            "import_failed",
+            Some("import: no video file"),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    let (_, queue) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/download-queue",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(queue["items"][0]["state"], "import_failed", "{queue}");
+    assert_eq!(queue["items"][0]["message"], "import: no video file");
+    grabs
+        .set_state(
+            grab["id"].as_str().unwrap(),
+            "downloading",
+            None,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
 
     // Remove it and block the release.
     let uri = format!(
@@ -1278,6 +1310,385 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
 }
 
 #[tokio::test]
+async fn a_release_already_being_downloaded_is_refused() {
+    let queue = queue_sab();
+    let fake = FakeHttp::start(move |seen: &Seen| queue(seen)).await;
+    let (app, db) = app().await;
+    call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(sab("SAB", fake.port)),
+        ADMIN,
+    )
+    .await;
+    let release = json!({"title": "Release", "guid": "g1", "protocol": "usenet",
+                         "download_url": format!("{}/get/1", fake.url())});
+    let post = || {
+        call(
+            &app,
+            Method::POST,
+            "/api/v1/admin/grabs",
+            Some(release.clone()),
+            ADMIN,
+        )
+    };
+    let (status, first) = post().await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    let (status, body) = post().await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "grab_exists");
+    assert_eq!(body["error"]["details"]["grab_id"], first["id"]);
+
+    // Once the first is over, the release can be grabbed again.
+    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    grabs
+        .set_state(
+            first["id"].as_str().unwrap(),
+            "imported",
+            None,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    let (status, body) = post().await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
+#[tokio::test]
+async fn a_download_pauses_and_resumes() {
+    let queue = queue_sab();
+    let fake = FakeHttp::start(move |seen: &Seen| match (seen.q("mode"), seen.q("name")) {
+        ("queue", "pause") | ("queue", "resume") => ok(r#"{"status": true}"#),
+        _ => queue(seen),
+    })
+    .await;
+    let (app, db) = app().await;
+    let (_, client) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(sab("SAB", fake.port)),
+        ADMIN,
+    )
+    .await;
+    let release = json!({"title": "Release", "guid": "g1", "protocol": "usenet",
+                         "download_url": format!("{}/get/1", fake.url())});
+    let (status, grab) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs",
+        Some(release),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{grab}");
+    let id = grab["id"].as_str().unwrap().to_string();
+
+    for verb in ["pause", "resume"] {
+        let uri = format!("/api/v1/admin/grabs/{id}/{verb}");
+        let (status, body) = call(&app, Method::POST, &uri, None, ADMIN).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{verb}: {body}");
+        assert!(
+            fake.seen()
+                .iter()
+                .any(|s| s.q("name") == verb && s.q("value") == "nzo_1"),
+            "{verb}"
+        );
+        let (status, _) = call(&app, Method::POST, &uri, None, Some(false)).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{verb} needs an administrator"
+        );
+    }
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs/nope/pause",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    // A blackhole cannot pause, and neither can a grab whose client was
+    // deleted (its client id is gone).
+    let watch = tempfile::tempdir().unwrap();
+    let done = tempfile::tempdir().unwrap();
+    let (_, hole) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(json!({"name": "Hole", "kind": "torrent_blackhole",
+                    "watch_folder": watch.path().to_str().unwrap(),
+                    "completed_folder": done.path().to_str().unwrap()})),
+        ADMIN,
+    )
+    .await;
+    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    let record = grabs.get(&id).await.unwrap().unwrap();
+    for (grab_id, client_id) in [
+        ("g-hole", Some(hole["id"].as_str().unwrap().to_string())),
+        ("g-none", None),
+    ] {
+        let mut other = record.clone();
+        other.id = grab_id.into();
+        other.client_id = client_id;
+        grabs.insert(&other).await.unwrap();
+        let uri = format!("/api/v1/admin/grabs/{grab_id}/pause");
+        let (status, body) = call(&app, Method::POST, &uri, None, ADMIN).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{grab_id}: {body}");
+        assert_eq!(code(&body), "pause_unsupported", "{grab_id}");
+    }
+    let (_, queue) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/download-queue",
+        None,
+        ADMIN,
+    )
+    .await;
+    for entry in queue["items"].as_array().unwrap() {
+        let expect = entry["id"] == id.as_str();
+        assert_eq!(entry["can_pause"], expect, "{entry}");
+    }
+
+    // A client that cannot be reached is a client error.
+    let store = Store::new(db.db().clone());
+    let client_id = client["id"].as_str().unwrap();
+    let mut settings = store.get_client(client_id).await.unwrap().settings;
+    settings.port = closed_port().await;
+    store
+        .update_client(client_id, &settings, None, Timestamp::now())
+        .await
+        .unwrap();
+    let uri = format!("/api/v1/admin/grabs/{id}/resume");
+    let (status, body) = call(&app, Method::POST, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert_eq!(code(&body), "download_client_error");
+    assert_eq!(body["error"]["details"]["reason"], "connect", "{body}");
+
+    // A download that is over is closed.
+    grabs
+        .set_state(&id, "removed", None, Timestamp::now())
+        .await
+        .unwrap();
+    let uri = format!("/api/v1/admin/grabs/{id}/pause");
+    let (status, body) = call(&app, Method::POST, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "grab_closed");
+    assert_eq!(body["error"]["details"]["state"], "removed");
+}
+
+#[tokio::test]
+async fn a_failed_import_can_be_retried_or_removed() {
+    let (app, db) = app().await;
+    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    for (id, state) in [("g-failed", "import_failed"), ("g-done", "imported")] {
+        let now = Timestamp::now();
+        grabs
+            .insert(&crate::acquisition::grab::GrabRecord {
+                id: id.into(),
+                client_id: None,
+                client_name: "SAB".into(),
+                client_item_id: format!("nzo_{id}"),
+                protocol: crate::release::Protocol::Usenet,
+                indexer_id: None,
+                release_title: format!("Release.{id}"),
+                guid: format!("guid-{id}"),
+                info_hash: None,
+                size: None,
+                quality: None,
+                target: None,
+                state: state.to_string(),
+                message: Some("import: no video file".into()),
+                created_at: now,
+                updated_at: now,
+                request_id: None,
+            })
+            .await
+            .unwrap();
+    }
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs/g-done/import",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "grab_closed");
+    assert_eq!(body["error"]["details"]["state"], "imported");
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs/nope/import",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs/g-failed/import",
+        None,
+        Some(false),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs/g-failed/import",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["state"], "completed");
+    assert_eq!(body["message"], Value::Null);
+    let stored = grabs.get("g-failed").await.unwrap().unwrap();
+    assert_eq!(stored.state, "completed");
+
+    // A grab whose import failed can be removed.
+    grabs
+        .set_state("g-failed", "import_failed", Some("x"), Timestamp::now())
+        .await
+        .unwrap();
+    let (status, body) = call(
+        &app,
+        Method::DELETE,
+        "/api/v1/admin/grabs/g-failed",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let stored = grabs.get("g-failed").await.unwrap().unwrap();
+    assert_eq!(stored.state, "removed");
+}
+
+/// Records the `removed` events the handler sends.
+#[derive(Default)]
+struct Removals(std::sync::Mutex<Vec<(String, bool)>>);
+
+#[async_trait::async_trait]
+impl crate::acquisition::poll::GrabEvents for Removals {
+    async fn imported(&self, _grab_id: &str) {}
+    async fn failed(&self, _grab_id: &str, _reason: &str, _research: bool, _transient: bool) {}
+    async fn removed(&self, grab_id: &str, blocked: bool) {
+        self.0.lock().unwrap().push((grab_id.to_string(), blocked));
+    }
+}
+
+#[tokio::test]
+async fn deleting_a_grab_tells_the_listeners_whether_it_was_blocked() {
+    let db = dbtest::open_test_db().await;
+    let events = std::sync::Arc::new(Removals::default());
+    let mut mux = api::Mux::new();
+    Handler::new(
+        Store::new(db.db().clone()),
+        crate::admin::quality::store::Store::new(db.db().clone()),
+    )
+    .with_events(events.clone())
+    .routes(&mut mux);
+    let app = mux.router();
+    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    for id in ["g1", "g2"] {
+        let now = Timestamp::now();
+        grabs
+            .insert(&crate::acquisition::grab::GrabRecord {
+                id: id.into(),
+                client_id: None,
+                client_name: "SAB".into(),
+                client_item_id: format!("nzo_{id}"),
+                protocol: crate::release::Protocol::Usenet,
+                indexer_id: None,
+                release_title: format!("Release.{id}"),
+                guid: format!("guid-{id}"),
+                info_hash: None,
+                size: None,
+                quality: None,
+                target: None,
+                state: "downloading".into(),
+                message: None,
+                created_at: now,
+                updated_at: now,
+                request_id: None,
+            })
+            .await
+            .unwrap();
+    }
+    for uri in [
+        "/api/v1/admin/grabs/g1?blocklist=true",
+        "/api/v1/admin/grabs/g2",
+    ] {
+        let (status, body) = call(&app, Method::DELETE, uri, None, ADMIN).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    }
+    assert_eq!(
+        *events.0.lock().unwrap(),
+        [("g1".to_string(), true), ("g2".to_string(), false)]
+    );
+}
+
+#[tokio::test]
+async fn client_on_import_failure() {
+    let (app, _db) = app().await;
+    let post = |body: Value| {
+        let app = app.clone();
+        async move {
+            call(
+                &app,
+                Method::POST,
+                "/api/v1/admin/download-clients",
+                Some(body),
+                ADMIN,
+            )
+            .await
+        }
+    };
+    let qb = json!({"name": "Q", "kind": "qbittorrent", "host": "127.0.0.1"});
+    let (status, created) = post(qb.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["on_import_failure"], "wait");
+    assert_eq!(created["redownload_failed"], true);
+
+    let mut body = qb.clone();
+    body["name"] = json!("Q2");
+    body["on_import_failure"] = json!("research");
+    let (status, created) = post(body).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["on_import_failure"], "research");
+
+    let mut body = qb;
+    body["name"] = json!("Q3");
+    body["on_import_failure"] = json!("bogus");
+    let (status, answer) = post(body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(code(&answer), "invalid_download_client");
+    assert_eq!(answer["error"]["details"]["field"], "on_import_failure");
+    assert_eq!(
+        answer["error"]["details"]["allowed"],
+        json!(["wait", "research"])
+    );
+
+    let mut body = json!({"name": "Q4", "kind": "qbittorrent", "host": "127.0.0.1"});
+    body["redownload_failed"] = json!(false);
+    let (status, created) = post(body.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["redownload_failed"], false);
+    body["name"] = json!("Q5");
+    body["redownload_failed"] = json!("yes");
+    let (status, answer) = post(body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+}
+
+#[tokio::test]
 async fn the_grab_history_pages_and_filters() {
     let (app, db) = app().await;
     let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
@@ -1302,6 +1713,8 @@ async fn the_grab_history_pages_and_filters() {
                 message: None,
                 created_at: at,
                 updated_at: at,
+                // g0, g2 and g3 are request r1's.
+                request_id: [0, 2, 3].contains(&n).then(|| "r1".to_string()),
             })
             .await
             .unwrap();
@@ -1332,6 +1745,47 @@ async fn the_grab_history_pages_and_filters() {
 
     let (_, all) = call(&app, Method::GET, "/api/v1/admin/grabs", None, ADMIN).await;
     assert_eq!(all["items"].as_array().unwrap().len(), 5);
+    assert_eq!(all["items"][0]["request_id"], Value::Null);
+    assert_eq!(all["items"][1]["request_id"], "r1");
+
+    // One request's grabs: every state without `state`, else those states.
+    let (status, of_request) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/grabs?request=r1",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{of_request}");
+    assert_eq!(ids(&of_request), ["g3", "g2", "g0"]);
+    let (_, imported) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/grabs?request=r1&state=imported",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(ids(&imported), ["g3", "g0"]);
+    let (_, none) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/grabs?request=other",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(ids(&none), Vec::<String>::new());
+
+    // One grab by its id, in any state.
+    let (status, one) = call(&app, Method::GET, "/api/v1/admin/grabs/g0", None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{one}");
+    assert_eq!(one["id"], "g0");
+    assert_eq!(one["state"], "imported");
+    assert_eq!(one["request_id"], "r1");
+    let (status, _) = call(&app, Method::GET, "/api/v1/admin/grabs/nope", None, ADMIN).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
     for (query, want) in [
         ("state=done", "invalid_state"),
@@ -1489,4 +1943,558 @@ async fn a_library_default_profile_is_kept() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, body) = call(&app, Method::GET, uri, None, ADMIN).await;
     assert_eq!(body["profile_id"], Value::Null);
+}
+
+#[tokio::test]
+async fn usenet_client_connections() {
+    let (app, _db) = app().await;
+    let post = |body: Value| {
+        let app = app.clone();
+        async move {
+            call(
+                &app,
+                Method::POST,
+                "/api/v1/admin/download-clients",
+                Some(body),
+                ADMIN,
+            )
+            .await
+        }
+    };
+    let usenet = |name: &str| {
+        json!({"name": name, "kind": "usenet", "host": "news.example", "port": 563,
+               "use_tls": true, "username": "u", "secret": "p"})
+    };
+
+    // Left out, the engine's default.
+    let (status, created) = post(usenet("U1")).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["connections"], 8);
+
+    // Set on create, changed on replace.
+    let mut body = usenet("U2");
+    body["connections"] = json!(40);
+    let (status, created) = post(body.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["connections"], 40);
+    let uri = format!(
+        "/api/v1/admin/download-clients/{}",
+        created["id"].as_str().unwrap()
+    );
+    body["connections"] = json!(60);
+    let (status, changed) = call(&app, Method::PUT, &uri, Some(body), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["connections"], 60);
+
+    // Out of range.
+    for n in [0, 101] {
+        let mut body = usenet("U3");
+        body["connections"] = json!(n);
+        let (status, answer) = post(body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{n}: {answer}");
+        assert_eq!(code(&answer), "invalid_download_client");
+        assert_eq!(answer["error"]["details"]["field"], "connections");
+    }
+
+    // Other kinds refuse it.
+    let sab = json!({"name": "S", "kind": "sabnzbd", "host": "sab.lan", "secret": "k"});
+    let mut body = sab.clone();
+    body["connections"] = json!(10);
+    let (status, answer) = post(body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(code(&answer), "invalid_download_client");
+    assert_eq!(answer["error"]["details"]["field"], "connections");
+    let (status, created) = post(sab).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["connections"], Value::Null);
+}
+
+#[tokio::test]
+async fn usenet_client_verify() {
+    let (app, db) = app().await;
+    let post = |body: Value| {
+        let app = app.clone();
+        async move {
+            call(
+                &app,
+                Method::POST,
+                "/api/v1/admin/download-clients",
+                Some(body),
+                ADMIN,
+            )
+            .await
+        }
+    };
+    let usenet = |name: &str| {
+        json!({"name": name, "kind": "usenet", "host": "news.example", "port": 563,
+               "use_tls": true, "username": "u", "secret": "p"})
+    };
+
+    // Left out: full.
+    let (status, created) = post(usenet("U1")).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["verify"], "full");
+    let uri = format!(
+        "/api/v1/admin/download-clients/{}",
+        created["id"].as_str().unwrap()
+    );
+
+    // Set to sample on replace.
+    let mut body = usenet("U1");
+    body["verify"] = json!("sample");
+    let (status, changed) = call(&app, Method::PUT, &uri, Some(body), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["verify"], "sample");
+
+    // A client saved before the setting shows (and works as) full.
+    let id = created["id"].as_str().unwrap();
+    let row = db
+        .db()
+        .query("SELECT body FROM download_clients WHERE id = ?")
+        .bind(id)
+        .fetch_one(db.db())
+        .await
+        .unwrap();
+    let mut stored: Value = serde_json::from_str(&row.get::<String>("body").unwrap()).unwrap();
+    stored.as_object_mut().unwrap().remove("verify");
+    db.db()
+        .query("UPDATE download_clients SET body = ? WHERE id = ?")
+        .bind(stored.to_string())
+        .bind(id)
+        .execute(db.db())
+        .await
+        .unwrap();
+    let (status, old) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{old}");
+    assert_eq!(old["verify"], "full");
+
+    // Unknown values.
+    for v in [json!("half"), json!(""), json!("FULL ")] {
+        let mut body = usenet("U2");
+        body["verify"] = v.clone();
+        let (status, answer) = post(body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{v}: {answer}");
+        assert_eq!(code(&answer), "invalid_download_client", "{v}: {answer}");
+    }
+    let mut body = usenet("U2");
+    body["verify"] = json!("half");
+    let (_, answer) = post(body).await;
+    assert_eq!(answer["error"]["details"]["field"], "verify");
+    assert_eq!(
+        answer["error"]["details"]["allowed"],
+        json!(["full", "sample"])
+    );
+
+    // Other kinds refuse it, and show null.
+    let sab = json!({"name": "S", "kind": "sabnzbd", "host": "sab.lan", "secret": "k"});
+    let mut body = sab.clone();
+    body["verify"] = json!("full");
+    let (status, answer) = post(body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["error"]["details"]["field"], "verify");
+    let (status, created) = post(sab).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["verify"], Value::Null);
+}
+
+#[tokio::test]
+async fn usenet_client_on_unhealthy() {
+    let (app, db) = app().await;
+    let post = |body: Value| {
+        let app = app.clone();
+        async move {
+            call(
+                &app,
+                Method::POST,
+                "/api/v1/admin/download-clients",
+                Some(body),
+                ADMIN,
+            )
+            .await
+        }
+    };
+    let usenet = |name: &str| {
+        json!({"name": name, "kind": "usenet", "host": "news.example", "port": 563,
+               "use_tls": true, "username": "u", "secret": "p"})
+    };
+
+    // Left out: research.
+    let (status, created) = post(usenet("U1")).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["on_unhealthy"], "research");
+    let id = created["id"].as_str().unwrap().to_string();
+    let uri = format!("/api/v1/admin/download-clients/{id}");
+
+    for v in ["remove", "nothing", "research"] {
+        let mut body = usenet("U1");
+        body["on_unhealthy"] = json!(v);
+        let (status, changed) = call(&app, Method::PUT, &uri, Some(body), ADMIN).await;
+        assert_eq!(status, StatusCode::OK, "{changed}");
+        assert_eq!(changed["on_unhealthy"], v);
+    }
+
+    // A client saved before the setting shows research.
+    let row = db
+        .db()
+        .query("SELECT body FROM download_clients WHERE id = ?")
+        .bind(id.as_str())
+        .fetch_one(db.db())
+        .await
+        .unwrap();
+    let mut stored: Value = serde_json::from_str(&row.get::<String>("body").unwrap()).unwrap();
+    stored.as_object_mut().unwrap().remove("on_unhealthy");
+    db.db()
+        .query("UPDATE download_clients SET body = ? WHERE id = ?")
+        .bind(stored.to_string())
+        .bind(id.as_str())
+        .execute(db.db())
+        .await
+        .unwrap();
+    let (status, old) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{old}");
+    assert_eq!(old["on_unhealthy"], "research");
+
+    // Unknown values.
+    for v in [json!("delete"), json!(""), json!("Remove")] {
+        let mut body = usenet("U2");
+        body["on_unhealthy"] = v.clone();
+        let (status, answer) = post(body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{v}: {answer}");
+        assert_eq!(code(&answer), "invalid_download_client", "{v}: {answer}");
+        assert_eq!(answer["error"]["details"]["field"], "on_unhealthy");
+    }
+    let mut body = usenet("U2");
+    body["on_unhealthy"] = json!("delete");
+    let (_, answer) = post(body).await;
+    assert_eq!(
+        answer["error"]["details"]["allowed"],
+        json!(["research", "remove", "nothing"])
+    );
+
+    // Other kinds refuse it, and show null.
+    let sab = json!({"name": "S", "kind": "sabnzbd", "host": "sab.lan", "secret": "k"});
+    let mut body = sab.clone();
+    body["on_unhealthy"] = json!("remove");
+    let (status, answer) = post(body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["error"]["details"]["field"], "on_unhealthy");
+    let (status, created) = post(sab).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["on_unhealthy"], Value::Null);
+}
+
+#[tokio::test]
+async fn usenet_client_repair() {
+    let (app, db) = app().await;
+    let post = |body: Value| {
+        let app = app.clone();
+        async move {
+            call(
+                &app,
+                Method::POST,
+                "/api/v1/admin/download-clients",
+                Some(body),
+                ADMIN,
+            )
+            .await
+        }
+    };
+    let usenet = |name: &str| {
+        json!({"name": name, "kind": "usenet", "host": "news.example", "port": 563,
+               "use_tls": true, "username": "u", "secret": "p"})
+    };
+
+    // Left out: on.
+    let (status, created) = post(usenet("U1")).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["repair"], "on");
+    let id = created["id"].as_str().unwrap().to_string();
+    let uri = format!("/api/v1/admin/download-clients/{id}");
+    for v in ["off", "on"] {
+        let mut body = usenet("U1");
+        body["repair"] = json!(v);
+        let (status, changed) = call(&app, Method::PUT, &uri, Some(body), ADMIN).await;
+        assert_eq!(status, StatusCode::OK, "{changed}");
+        assert_eq!(changed["repair"], v);
+    }
+
+    // A client saved before the setting shows on.
+    let row = db
+        .db()
+        .query("SELECT body FROM download_clients WHERE id = ?")
+        .bind(id.as_str())
+        .fetch_one(db.db())
+        .await
+        .unwrap();
+    let mut stored: Value = serde_json::from_str(&row.get::<String>("body").unwrap()).unwrap();
+    stored.as_object_mut().unwrap().remove("repair");
+    db.db()
+        .query("UPDATE download_clients SET body = ? WHERE id = ?")
+        .bind(stored.to_string())
+        .bind(id.as_str())
+        .execute(db.db())
+        .await
+        .unwrap();
+    let (status, old) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{old}");
+    assert_eq!(old["repair"], "on");
+
+    // Unknown values.
+    for v in [json!("yes"), json!(""), json!("On")] {
+        let mut body = usenet("U2");
+        body["repair"] = v.clone();
+        let (status, answer) = post(body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{v}: {answer}");
+        assert_eq!(
+            answer["error"]["details"]["field"], "repair",
+            "{v}: {answer}"
+        );
+    }
+    let mut body = usenet("U2");
+    body["repair"] = json!("yes");
+    let (_, answer) = post(body).await;
+    assert_eq!(code(&answer), "invalid_download_client", "{answer}");
+    assert_eq!(answer["error"]["details"]["allowed"], json!(["on", "off"]));
+
+    // Other kinds refuse it, and show null.
+    let sab = json!({"name": "S", "kind": "sabnzbd", "host": "sab.lan", "secret": "k"});
+    let mut body = sab.clone();
+    body["repair"] = json!("off");
+    let (status, answer) = post(body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["error"]["details"]["field"], "repair");
+    let (status, created) = post(sab).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["repair"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_usenet_provider_change_resets_suspect_and_inconclusive_files() {
+    let (app, db) = app().await;
+    let usenet = |host: &str| {
+        json!({"name": "U", "kind": "usenet", "host": host, "port": 563,
+               "use_tls": true, "username": "u", "secret": "p"})
+    };
+    let (status, created) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(usenet("news.example")),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let uri = format!(
+        "/api/v1/admin/download-clients/{}",
+        created["id"].as_str().unwrap()
+    );
+    // Health rows need live files; foreign keys are not the point here.
+    db.db()
+        .query("INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('l', 'F', 'movies', '/m', 1)")
+        .execute(db.db())
+        .await
+        .unwrap();
+    let far = Timestamp::now().0 + 86_400_000;
+    for (id, state) in [("f1", "suspect"), ("f2", "inconclusive"), ("f3", "healthy")] {
+        db.db()
+            .query(
+                "INSERT INTO video_files (id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, version, added_at) \
+                 VALUES (?, 'movie', 'm', 'l', ?, 1, 1, 'v1', 1)",
+            )
+            .bind(id)
+            .bind(format!("{id}.kownip-stream"))
+            .execute(db.db())
+            .await
+            .unwrap();
+        db.db()
+            .query(
+                "INSERT INTO usenet_health (file_id, next_check_at, state, misses, updated_at) \
+                 VALUES (?, ?, ?, 1, 1)",
+            )
+            .bind(id)
+            .bind(far)
+            .bind(state)
+            .execute(db.db())
+            .await
+            .unwrap();
+    }
+    let rows = |db: &dbtest::TestDb| {
+        let db = db.db().clone();
+        async move {
+            let mut out = Vec::new();
+            for r in db
+                .query("SELECT file_id, state, next_check_at FROM usenet_health ORDER BY file_id")
+                .fetch_all(&db)
+                .await
+                .unwrap()
+            {
+                out.push((
+                    r.get::<String>("file_id").unwrap(),
+                    r.get::<String>("state").unwrap(),
+                    r.get::<i64>("next_check_at").unwrap() < far,
+                ));
+            }
+            out
+        }
+    };
+
+    // Same provider (a name change only): nothing moves.
+    let mut body = usenet("news.example");
+    body["name"] = json!("U renamed");
+    let (status, answer) = call(&app, Method::PUT, &uri, Some(body), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(rows(&db).await.iter().all(|r| !r.2));
+
+    // A new host: suspect and inconclusive are due now and start over.
+    let (status, answer) = call(
+        &app,
+        Method::PUT,
+        &uri,
+        Some(usenet("other.example")),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(
+        rows(&db).await,
+        [
+            ("f1".to_string(), "unknown".to_string(), true),
+            ("f2".to_string(), "unknown".to_string(), true),
+            ("f3".to_string(), "healthy".to_string(), false),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_found_release_lists_its_languages_and_custom_formats() {
+    let fake = FakeHttp::start(|seen: &Seen| match seen.q("t") {
+        "caps" => ok(CAPS),
+        _ => ok(r#"<rss><channel>
+            <item><title>The.Movie.2021.FRENCH.1080p.WEB-DL.H.264-GRP</title><guid>g1</guid>
+              <link>https://feed.example/get/1</link>
+              <enclosure url="https://feed.example/get/1" length="4294967296"/></item>
+            </channel></rss>"#),
+    })
+    .await;
+    let (app, db) = app().await;
+    let quality = crate::admin::quality::store::Store::new(db.db().clone());
+    let format = |name: &str, pattern: &str| -> crate::release::CustomFormat {
+        serde_json::from_value(json!({
+            "name": name,
+            "conditions": [{"type": "title", "pattern": pattern}],
+        }))
+        .unwrap()
+    };
+    for (id, name, pattern) in [
+        ("f1", "Web", "web-dl"),
+        ("f2", "French", "french"),
+        ("f3", "Remux", "remux"),
+    ] {
+        quality
+            .create_format(id, &format(name, pattern), Timestamp::now())
+            .await
+            .unwrap();
+    }
+    let profile: crate::release::Profile = serde_json::from_value(json!({
+        "name": "HD",
+        "items": [{"qualities": ["webdl-1080p"], "allowed": true}],
+        "cutoff": 0,
+        "upgrade_allowed": false,
+        "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
+        "scores": [{"format": "f1", "score": 25}, {"format": "f3", "score": 100}],
+    }))
+    .unwrap();
+    quality
+        .create_profile("p1", &profile, Timestamp::now())
+        .await
+        .unwrap();
+    call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexers",
+        Some(indexer("Feed", &fake.url())),
+        ADMIN,
+    )
+    .await;
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/release-searches",
+        Some(json!({"kind": "movie", "title": "The Movie", "year": 2021, "profile_id": "p1"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let release = &body["releases"][0];
+    assert_eq!(release["languages"], json!(["French"]), "{release}");
+    let mut formats = release["custom_formats"].as_array().unwrap().clone();
+    formats.sort_by_key(|f| f["name"].as_str().unwrap().to_string());
+    assert_eq!(
+        formats,
+        vec![
+            json!({"name": "French", "score": 0}),
+            json!({"name": "Web", "score": 25}),
+        ]
+    );
+    assert_eq!(release["score"], 25);
+}
+
+#[tokio::test]
+async fn indexer_and_client_tags_round_trip() {
+    let (app, _db) = app().await;
+    for (collection, mut body, code_want) in [
+        (
+            "/api/v1/admin/indexers",
+            indexer("Tagged", "https://indexer.example"),
+            "invalid_indexer",
+        ),
+        (
+            "/api/v1/admin/download-clients",
+            sab("Tagged", 8080),
+            "invalid_download_client",
+        ),
+    ] {
+        // No tags: an empty list.
+        let (status, created) =
+            call(&app, Method::POST, collection, Some(body.clone()), ADMIN).await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        assert_eq!(created["tags"], json!([]), "{collection}");
+        let id = created["id"].as_str().unwrap().to_string();
+        let uri = format!("{collection}/{id}");
+
+        // Normalized on write, returned on read.
+        body["tags"] = json!([" Anime", "4K", "anime"]);
+        let (status, changed) = call(&app, Method::PUT, &uri, Some(body.clone()), ADMIN).await;
+        assert_eq!(status, StatusCode::OK, "{changed}");
+        assert_eq!(changed["tags"], json!(["4k", "anime"]), "{collection}");
+        let (_, read) = call(&app, Method::GET, &uri, None, ADMIN).await;
+        assert_eq!(read["tags"], json!(["4k", "anime"]), "{collection}");
+        let (_, list) = call(&app, Method::GET, collection, None, ADMIN).await;
+        assert_eq!(
+            list["items"][0]["tags"],
+            json!(["4k", "anime"]),
+            "{collection}"
+        );
+
+        // A bad tag is refused on create and update, and nothing changes.
+        for bad in [json!(["a b"]), json!([""]), json!(["x".repeat(41)])] {
+            body["tags"] = bad.clone();
+            for (method, path) in [
+                (Method::POST, collection.to_string()),
+                (Method::PUT, uri.clone()),
+            ] {
+                let (status, refused) =
+                    call(&app, method.clone(), &path, Some(body.clone()), ADMIN).await;
+                assert_eq!(
+                    status,
+                    StatusCode::BAD_REQUEST,
+                    "{method} {path} {bad}: {refused}"
+                );
+                assert_eq!(code(&refused), code_want);
+                assert_eq!(refused["error"]["details"]["field"], "tags");
+            }
+        }
+        let (_, read) = call(&app, Method::GET, &uri, None, ADMIN).await;
+        assert_eq!(read["tags"], json!(["4k", "anime"]), "{collection}");
+    }
 }

@@ -993,3 +993,53 @@ fn a_change_of_case_alone_is_a_move() {
         .collect();
     assert_eq!(names, ["Heat.mkv"]);
 }
+
+/// An on-demand file's row holds its stream size, not the marker's size on
+/// disk; the apply does not take that difference for a change.
+#[tokio::test]
+async fn a_marker_with_its_stream_size_is_renamed() {
+    let env = env().await;
+    let films = env.library("movies").await;
+    let rel = "Heat.1995.1080p.BluRay.x264-GRP.kownip-stream";
+    let size: u64 = 58_900_000_000;
+    let marker = crate::storage::stream::Marker::Torrent {
+        hash: "abc".into(),
+        file: 0,
+        size,
+        name: "Heat.1995.1080p.BluRay.x264-GRP.mkv".into(),
+    };
+    std::fs::write(
+        env.root.path().join(rel),
+        serde_json::to_string(&marker).unwrap(),
+    )
+    .unwrap();
+    let movie = fixtures::movie(&env.catalog, &films, "Heat", 1995).await;
+    let mut file = fixtures::file(&env.catalog, &films, &movie, rel).await;
+    file.size = size as i64;
+    env.catalog
+        .save_video_file(&mut file, &mut [])
+        .await
+        .unwrap();
+
+    let (_, preview) = call(
+        &env.app,
+        Method::POST,
+        &preview_uri(&films),
+        Some(json!({})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(preview["counts"]["move"], 1, "{preview}");
+    let plan_id = preview["plan_id"].as_str().unwrap();
+    let (_, done) = call(
+        &env.app,
+        Method::POST,
+        &rename_uri(&films),
+        Some(json!({"plan_id": plan_id})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(done["changed"], 0, "{done}");
+    assert_eq!(done["moved"], 1, "{done}");
+    assert!(!exists(env.root.path(), rel));
+}

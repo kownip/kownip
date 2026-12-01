@@ -8,10 +8,18 @@ license = "UNLICENSED"
 # Test and offline-development stand-ins (src/mock/). Not part of the product:
 # the release server is built without them.
 mock = []
+# The Linux library mount over FUSE (src/export/localmount/linux): the
+# `fuser` crate with its pure-Rust mount (fusermount3 at run time, no libfuse
+# to link). Off by default; it does nothing on other platforms.
+fuse = ["dep:fuser"]
 
 [[bin]]
 name = "moss"
 path = "src/main.rs"
+
+[[bin]]
+name = "usenet-check"
+path = "src/bin/usenet-check.rs"
 
 [[bin]]
 name = "segments-dev"
@@ -39,6 +47,7 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["server", "server-graceful", "tokio"] }
 itoa = "1"
+nfsserve = { version = "0.11", default-features = false }
 percent-encoding = "2"
 postgres = "0.19"
 regex = "1"
@@ -54,7 +63,7 @@ sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio",
 subtle = "2"
 sysinfo = { version = "0.40.3", default-features = false, features = ["system"] }
 thiserror = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "fs", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "fs", "signal", "process"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
@@ -82,20 +91,47 @@ librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"
 infinidysk-core = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 infinidysk-db = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 infinidysk-nntp = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
+infinidysk-par2 = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 infinidysk-queue = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 infinidysk-stream = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 infinidysk-vfs = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 rusty-chromaprint = "0.3"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+fuser = { version = "0.19", optional = true }
+rustix = { version = "1", features = ["mount"] }
+
 [dev-dependencies]
 infinidysk-testkit = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
+# The test PAR2 encoder (src/acquisition/usenet_repair_tests.rs).
+md-5 = "0.11"
 webauthn-authenticator-rs = { version = "0.6.2", default-features = false, features = ["softpasskey"] }
 tokio-tungstenite = "0.29"
 openidconnect = { version = "4", default-features = false }
 # Lets tests/, benches/ and examples/ use src/mock/ without a feature flag.
 moss = { path = ".", features = ["mock"] }
+
+# Our InfiniDysk fork (branch `kownip` of ../infinidysk), on top of the pinned rev
+# above: it adds `Vfs::open_meta_stream`. Offer it upstream, then drop this.
+[patch."https://github.com/infinidysk/infinidysk"]
+infinidysk-archive = { path = "../infinidysk/crates/archive" }
+infinidysk-core = { path = "../infinidysk/crates/core" }
+infinidysk-db = { path = "../infinidysk/crates/db" }
+infinidysk-nntp = { path = "../infinidysk/crates/nntp" }
+infinidysk-par2 = { path = "../infinidysk/crates/par2" }
+infinidysk-queue = { path = "../infinidysk/crates/queue" }
+infinidysk-stream = { path = "../infinidysk/crates/stream" }
+infinidysk-testkit = { path = "../infinidysk/crates/testkit" }
+infinidysk-vfs = { path = "../infinidysk/crates/vfs" }
+infinidysk-yenc = { path = "../infinidysk/crates/yenc" }
+
+# nfsserve 0.11.0 with kownip's fixes (vendor/nfsserve/KOWNIP-PATCH.md): an
+# exact retransmission tracker, READDIR that honours its cookie, and a
+# listener that stops. Drop this once upstream ships them.
+[patch.crates-io]
+nfsserve = { path = "vendor/nfsserve" }
 
 [profile.release]
 lto = "thin"

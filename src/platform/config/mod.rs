@@ -359,6 +359,33 @@ pub struct Config {
     pub metadata_country: String,
     /// KOWNIP_METADATA_PROVIDER, writable: tmdb, tvdb or hybrid; default tmdb.
     pub metadata_provider: String,
+    /// KOWNIP_EXPORT_STRM_ENABLED, writable: the `.strm` export runs.
+    pub export_strm_enabled: bool,
+    /// KOWNIP_EXPORT_STRM_DIR, writable: the folder the `.strm` export
+    /// writes. Empty for none.
+    pub export_strm_dir: String,
+    /// KOWNIP_EXPORT_STRM_KEY, writable: the id of the access key whose URLs
+    /// the `.strm` files hold. Empty for none.
+    pub export_strm_key: String,
+    /// KOWNIP_EXPORT_STRM_BASE_URL, writable: the URL the `.strm` files
+    /// start with. Empty for the public URL.
+    pub export_strm_base_url: String,
+    /// KOWNIP_EXPORT_STRM_FILES, writable: `on_demand` or `all`.
+    pub export_strm_files: String,
+    /// KOWNIP_EXPORT_WEBDAV_ENABLED, writable: `/dav/` serves the export
+    /// tree over WebDAV.
+    pub export_webdav_enabled: bool,
+    /// KOWNIP_EXPORT_NFS_ENABLED, writable: the NFSv3 export listens on
+    /// `127.0.0.1`.
+    pub export_nfs_enabled: bool,
+    /// KOWNIP_EXPORT_NFS_PORT, writable: the NFS export's port.
+    pub export_nfs_port: u16,
+    /// KOWNIP_EXPORT_MOUNT_KEY, writable: the id of the access key whose
+    /// user's libraries the NFS export and the library mount show. Empty for none.
+    pub export_mount_key: String,
+    /// KOWNIP_EXPORT_MOUNT_PATH, writable: the folder moss mounts the NFS
+    /// export at (canonical). Empty for no mount.
+    pub export_mount_path: String,
 }
 
 impl Default for Config {
@@ -450,6 +477,16 @@ impl Default for Config {
             metadata_language: String::new(),
             metadata_country: String::new(),
             metadata_provider: String::new(),
+            export_strm_enabled: false,
+            export_strm_dir: String::new(),
+            export_strm_key: String::new(),
+            export_strm_base_url: String::new(),
+            export_strm_files: String::new(),
+            export_webdav_enabled: false,
+            export_nfs_enabled: false,
+            export_nfs_port: crate::export::nfs::DEFAULT_PORT,
+            export_mount_key: String::new(),
+            export_mount_path: String::new(),
         }
     }
 }
@@ -519,6 +556,7 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         metadata_language: env_str(env, "KOWNIP_METADATA_LANGUAGE", "en-US"),
         metadata_country: env_str(env, "KOWNIP_METADATA_COUNTRY", "US"),
         metadata_provider: env_str(env, "KOWNIP_METADATA_PROVIDER", "tmdb"),
+        export_strm_files: "on_demand".to_string(),
         ..Config::default()
     };
 
@@ -528,6 +566,16 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         "KOWNIP_METADATA_STILLS_MAX_AGE",
         "KOWNIP_METADATA_EPISODES_WITHOUT_FILES",
         "KOWNIP_SEARCH_METADATA_MAX_SIZE",
+        "KOWNIP_EXPORT_STRM_ENABLED",
+        "KOWNIP_EXPORT_STRM_DIR",
+        "KOWNIP_EXPORT_STRM_KEY",
+        "KOWNIP_EXPORT_STRM_BASE_URL",
+        "KOWNIP_EXPORT_STRM_FILES",
+        "KOWNIP_EXPORT_WEBDAV_ENABLED",
+        "KOWNIP_EXPORT_NFS_ENABLED",
+        "KOWNIP_EXPORT_NFS_PORT",
+        "KOWNIP_EXPORT_MOUNT_KEY",
+        "KOWNIP_EXPORT_MOUNT_PATH",
     ] {
         if let Some(raw) = non_empty(env, key) {
             let value = lookup_setting(key)
@@ -1473,6 +1521,16 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
             SettingValue::Text(cfg.library_scan_schedule.clone())
         }
         "KOWNIP_MEDIA_DIR" => SettingValue::Text(cfg.media_dir.clone()),
+        "KOWNIP_EXPORT_STRM_ENABLED" => SettingValue::Text(cfg.export_strm_enabled.to_string()),
+        "KOWNIP_EXPORT_STRM_DIR" => SettingValue::Text(cfg.export_strm_dir.clone()),
+        "KOWNIP_EXPORT_STRM_KEY" => SettingValue::Text(cfg.export_strm_key.clone()),
+        "KOWNIP_EXPORT_STRM_BASE_URL" => SettingValue::Text(cfg.export_strm_base_url.clone()),
+        "KOWNIP_EXPORT_STRM_FILES" => SettingValue::Text(cfg.export_strm_files.clone()),
+        "KOWNIP_EXPORT_WEBDAV_ENABLED" => SettingValue::Text(cfg.export_webdav_enabled.to_string()),
+        "KOWNIP_EXPORT_NFS_ENABLED" => SettingValue::Text(cfg.export_nfs_enabled.to_string()),
+        "KOWNIP_EXPORT_NFS_PORT" => SettingValue::Integer(i64::from(cfg.export_nfs_port)),
+        "KOWNIP_EXPORT_MOUNT_KEY" => SettingValue::Text(cfg.export_mount_key.clone()),
+        "KOWNIP_EXPORT_MOUNT_PATH" => SettingValue::Text(cfg.export_mount_path.clone()),
         "KOWNIP_METADATA_LANGUAGE" => SettingValue::Text(cfg.metadata_language.clone()),
         "KOWNIP_METADATA_COUNTRY" => SettingValue::Text(cfg.metadata_country.clone()),
         "KOWNIP_METADATA_PROVIDER" => SettingValue::Text(cfg.metadata_provider.clone()),

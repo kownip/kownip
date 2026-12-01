@@ -14,6 +14,7 @@ use crate::catalog::{self, Library, VideoFile};
 use crate::metadata::TitleRef;
 use crate::platform::tasks::{self, NewTask, Priority, Runtime, Task, TaskFailure};
 use crate::storage::local::{is_legacy_of, version_of};
+use crate::storage::stream::{self, Marker};
 use crate::timestamp::Timestamp;
 
 /// How many files the walk indexes, stamps and turns into probe tasks at a
@@ -54,6 +55,9 @@ struct OnDisk {
     size: i64,
     mtime: Timestamp,
     version: String,
+    /// For a marker: its content, when it can be read. Read once here, for
+    /// the recorded size and the file's `stream_sources` row.
+    marker: Option<Marker>,
 }
 
 /// The `scan.walk` handler.
@@ -108,7 +112,14 @@ pub(crate) async fn walk(
     // So a stop before the first directory ends still keeps the id.
     save_checkpoint(&rt, &state);
 
+    // Folders and files a title delete left out of the library.
+    let excluded = scanner
+        .store
+        .scan_exclusions(&lib.id)
+        .await
+        .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
     let mut walker = Walker {
+        excluded,
         scanner,
         rt: rt.clone(),
         lib: lib.clone(),
@@ -172,6 +183,8 @@ pub(crate) async fn walk(
         removed_ids.push(file.id.clone());
         walker.state.result.removed += 1;
     }
+    // Quality fields for files the walk did not save (older rows).
+    walker.scanner.store.fill_file_quality(&lib.id).await;
     if let (false, Some(lounges)) = (removed_ids.is_empty(), scanner.lounges.get()) {
         lounges.files_gone_soon(removed_ids);
     }
@@ -190,6 +203,7 @@ pub(crate) async fn walk(
         .touch_scan(&lib.id, now)
         .await
         .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
+    scanner.after_scan.fire();
     let result = walker.state.result.clone();
     walker
         .rt
@@ -229,6 +243,9 @@ fn new_scan_id() -> String {
 }
 
 struct Walker<'a> {
+    /// The library's scan exclusions: the walk skips each of these paths and
+    /// everything below it.
+    excluded: Vec<String>,
     scanner: &'a Scanner,
     rt: Runtime,
     lib: Library,
@@ -243,6 +260,12 @@ struct Walker<'a> {
 }
 
 impl Walker<'_> {
+    /// Whether entry `name` of directory `rel` is excluded from the scan.
+    fn skipped(&self, rel: &str, name: &str) -> bool {
+        !self.excluded.is_empty()
+            && super::under_any(&super::parse::path_join(rel, name), &self.excluded)
+    }
+
     fn report(&self, progress: Progress) {
         self.rt.report(tasks::to_raw(&progress));
     }
@@ -321,7 +344,7 @@ impl Walker<'_> {
         if !done {
             let names: Vec<String> = entries
                 .iter()
-                .filter(|e| !e.is_dir && is_video_file(&e.name))
+                .filter(|e| !e.is_dir && is_video_file(&e.name) && !self.skipped(rel, &e.name))
                 .map(|e| e.name.clone())
                 .collect();
             let batch = enqueue_batch();
@@ -338,7 +361,7 @@ impl Walker<'_> {
         }
         let dirs: Vec<String> = entries
             .iter()
-            .filter(|e| e.is_dir && !e.name.starts_with('.'))
+            .filter(|e| e.is_dir && !e.name.starts_with('.') && !self.skipped(rel, &e.name))
             .map(|e| e.name.clone())
             .collect();
         for name in dirs {
@@ -402,6 +425,18 @@ impl Walker<'_> {
                 }
                 other => other,
             };
+            if let Some(ex) = ex {
+                if ex.version == disk.version && ex.size != disk.size {
+                    // Same bytes, stale size (a marker row recorded before
+                    // markers recorded their stream size): fix the size
+                    // only, without a re-probe.
+                    self.scanner
+                        .store
+                        .set_file_size(&ex.id, disk.size)
+                        .await
+                        .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
+                }
+            }
             match ex {
                 None => {
                     let Some(owner) = self.resolve(&disk.rel).await? else {
@@ -423,6 +458,7 @@ impl Walker<'_> {
                         .save_video_file(&mut file, &mut [])
                         .await
                         .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
+                    self.record_source(&file.id, disk.marker.as_ref()).await?;
                     self.state.result.added += 1;
                     stamp.push(file.id.clone());
                     probes.push(probe_task(&file));
@@ -441,6 +477,7 @@ impl Walker<'_> {
                         .save_video_file(&mut ex, &mut [])
                         .await
                         .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
+                    self.record_source(&ex.id, disk.marker.as_ref()).await?;
                     self.state.result.updated += 1;
                     stamp.push(ex.id.clone());
                     probes.push(probe_task(&ex));
@@ -489,6 +526,28 @@ impl Walker<'_> {
             dir: dir.to_string(),
         });
         Ok(())
+    }
+
+    /// Records the `stream_sources` row of file `id` from its marker, read
+    /// by this scan, so listings of the export tree have the release name
+    /// without reading the marker. A file that is not a marker, or whose
+    /// marker cannot be read, gets none here (the periodic seed retries).
+    async fn record_source(
+        &self,
+        id: &str,
+        marker: Option<&Marker>,
+    ) -> std::result::Result<(), TaskFailure> {
+        let Some(marker) = marker else {
+            return Ok(());
+        };
+        crate::acquisition::stream_sources::record(
+            self.scanner.store.db(),
+            id,
+            marker,
+            Timestamp::now().0,
+        )
+        .await
+        .map_err(|e| TaskFailure::plain(format!("scan: {e}")))
     }
 
     /// Resolves one new file to its owner, creating rows as needed.
@@ -613,12 +672,22 @@ async fn stat_files(root: &str, rels: &[String]) -> HashMap<String, StatResult> 
         for rel in rels {
             let path = std::path::Path::new(&root).join(&rel);
             let result = match std::fs::metadata(&path) {
-                Ok(meta) if meta.is_file() => Ok(OnDisk {
-                    rel: rel.clone(),
-                    size: meta.len() as i64,
-                    mtime: Timestamp(mtime_ms(&meta)),
-                    version: version_of(&meta),
-                }),
+                Ok(meta) if meta.is_file() => {
+                    let marker = if stream::is_marker(&rel) {
+                        stream::read_marker(&path)
+                    } else {
+                        None
+                    };
+                    Ok(OnDisk {
+                        rel: rel.clone(),
+                        // A marker records its stream size (as
+                        // `stream::recorded_size`); `version` stays on-disk.
+                        size: marker.as_ref().map_or(meta.len(), Marker::size) as i64,
+                        mtime: Timestamp(mtime_ms(&meta)),
+                        version: version_of(&meta),
+                        marker,
+                    })
+                }
                 Ok(_) => Err((true, String::new())),
                 Err(e) => Err((e.kind() == std::io::ErrorKind::NotFound, e.to_string())),
             };

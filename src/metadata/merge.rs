@@ -46,6 +46,9 @@ pub fn merge_infos(infos: &[MovieInfo]) -> MovieInfo {
         merge_string(&mut m.original_language, &info.original_language);
         merge_number(&mut m.year, info.year);
         merge_string(&mut m.release_date, &info.release_date);
+        merge_string(&mut m.in_cinemas_date, &info.in_cinemas_date);
+        merge_string(&mut m.digital_release_date, &info.digital_release_date);
+        merge_string(&mut m.physical_release_date, &info.physical_release_date);
         merge_number(&mut m.runtime_s, info.runtime_s);
         merge_string(&mut m.status, &info.status);
         merge_string(&mut m.overview, &info.overview);
@@ -138,6 +141,9 @@ pub fn build_update(current: &Movie, m: &MovieInfo) -> crate::catalog::Result<Mo
         original_language: m.original_language.clone(),
         year: m.year,
         release_date: m.release_date.clone(),
+        in_cinemas_date: m.in_cinemas_date.clone(),
+        digital_release_date: m.digital_release_date.clone(),
+        physical_release_date: m.physical_release_date.clone(),
         runtime_s: m.runtime_s,
         status: m.status.clone(),
         overview: m.overview.clone(),

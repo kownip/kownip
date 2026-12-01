@@ -104,7 +104,8 @@ async fn find_movie() {
         ("Dune", 2021, Some(dune.id.clone())),
         ("dune", 2021, Some(dune.id.clone())),
         ("Home Video", 0, Some(untitled.id.clone())),
-        ("Dune", 0, None),
+        // A year-less folder finds the title of any year.
+        ("Dune", 0, Some(dune.id.clone())),
         ("Dune", 1999, None),
         ("Arrival", 2016, None),
     ];
@@ -1512,6 +1513,26 @@ async fn series_round_trip() {
         Err(Error::NotFound)
     ));
     assert_eq!(store.list_series(&library.id).await.expect("list").len(), 2);
+
+    // A folder with no year finds a series of any year, a year-less one first.
+    let dated = super::series(&store, &library, "Show", 2020).await;
+    assert_eq!(
+        store
+            .find_series(&library.id, "show", 0)
+            .await
+            .expect("any year")
+            .id,
+        dated.id
+    );
+    let undated = super::series(&store, &library, "Show", 0).await;
+    assert_eq!(
+        store
+            .find_series(&library.id, "show", 0)
+            .await
+            .expect("no year first")
+            .id,
+        undated.id
+    );
 }
 
 #[tokio::test]

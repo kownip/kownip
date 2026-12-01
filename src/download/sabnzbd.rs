@@ -147,6 +147,10 @@ fn queue_item(slot: &Value, queue_paused: bool) -> Option<DownloadItem> {
         output_path: None,
         message: None,
         seeding: false,
+        step: None,
+        step_percent: None,
+        finished_at: None,
+        retryable: false,
     })
 }
 
@@ -177,6 +181,10 @@ fn history_item(slot: &Value) -> Option<DownloadItem> {
             fail
         },
         seeding: false,
+        step: None,
+        step_percent: None,
+        finished_at: None,
+        retryable: false,
     })
 }
 
@@ -306,6 +314,20 @@ impl DownloadClient for Sabnzbd {
             &[("name", "delete"), ("value", id), ("del_files", del)],
         )
         .await?;
+        Ok(())
+    }
+
+    async fn pause(&self, id: &str) -> Result<(), Error> {
+        // Only a queued job can be paused; an unknown id is not an error
+        // (the API does not tell).
+        self.get("queue", &[("name", "pause"), ("value", id)])
+            .await?;
+        Ok(())
+    }
+
+    async fn resume(&self, id: &str) -> Result<(), Error> {
+        self.get("queue", &[("name", "resume"), ("value", id)])
+            .await?;
         Ok(())
     }
 }

@@ -47,6 +47,85 @@ pub struct Schedule {
     pub next_run_reason: String,
     /// Whether a pass starts a job or task (it then shows on the Jobs page).
     pub runs_as_task: bool,
+    /// How the last pass went, for a runner that reports it (the `.strm`
+    /// export); absent for the others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<RunStatus>,
+    /// The state of a server that listens rather than runs passes (the NFS
+    /// export, `export.nfs`); absent for the others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub listener: Option<ListenerStatus>,
+    /// The state of the library mount (`export.mount`); absent for the
+    /// others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mount: Option<MountStatus>,
+}
+
+/// The state of the library mount.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MountStatus {
+    /// `off`, `mounting`, `mounted`, `error` or `unsupported`.
+    pub state: MountState,
+    /// The folder it is mounted at, or would be; null when no folder is set
+    /// or the export is off.
+    pub path: Option<String>,
+    /// When it entered this state.
+    pub since: Timestamp,
+    /// Why it is in `error` or `unsupported`; null in the other states.
+    pub error: Option<String>,
+    /// Something to know about the working mount, such as that only the
+    /// user moss runs as can read it; null when there is nothing, and in
+    /// the states other than `mounted`.
+    pub note: Option<String>,
+    /// The last error since moss started, also after a recovery; null when
+    /// there was none.
+    pub last_error: Option<String>,
+    /// When the last error happened.
+    pub last_error_at: Option<Timestamp>,
+}
+
+/// What the library mount is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MountState {
+    /// No folder is set, or the export is off: nothing is mounted.
+    Off,
+    /// The first mount is being made.
+    Mounting,
+    /// Mounted, and the last health check passed.
+    Mounted,
+    /// Not mounted, or not answering; it is retried with backoff.
+    Error,
+    /// This platform, or this build, cannot mount.
+    Unsupported,
+}
+
+/// The state of a listening server.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ListenerStatus {
+    /// Whether it accepts connections now.
+    pub listening: bool,
+    /// The port it listens on, or would when turned on.
+    pub port: u16,
+    /// Why it is not listening although it is turned on (the port is
+    /// taken, the listener failed); null otherwise.
+    pub error: Option<String>,
+}
+
+/// How a runner's last pass went.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct RunStatus {
+    /// `ok`, `error` (the pass could not run, or some files failed) or `off`
+    /// (the runner is turned off; the pass did nothing).
+    pub state: &'static str,
+    /// What happened, in words.
+    pub message: String,
+    /// The files the pass wrote.
+    pub files_written: u64,
+    /// The files the pass removed.
+    pub files_removed: u64,
+    /// The files the pass could not write or remove.
+    pub errors: u64,
 }
 
 /// The server timers' records.
@@ -101,6 +180,9 @@ impl Registry {
             next_run: None,
             next_run_reason: "Has not run yet".to_string(),
             runs_as_task,
+            status: None,
+            listener: None,
+            mount: None,
         };
         self.entries
             .lock()
@@ -131,6 +213,27 @@ impl Registry {
             e.cadence_s = cadence_of(schedule);
             e.next_run = None;
             e.next_run_reason = "Not planned yet".to_string();
+        }
+    }
+
+    /// Records how the last pass of `id` went.
+    pub fn set_status(&self, id: &str, status: RunStatus) {
+        if let Some(e) = self.entries.lock().expect("schedules").get_mut(id) {
+            e.status = Some(status);
+        }
+    }
+
+    /// Records the state of the listening server `id`.
+    pub fn set_listener(&self, id: &str, listener: ListenerStatus) {
+        if let Some(e) = self.entries.lock().expect("schedules").get_mut(id) {
+            e.listener = Some(listener);
+        }
+    }
+
+    /// Records the state of the library mount `id`.
+    pub fn set_mount(&self, id: &str, mount: MountStatus) {
+        if let Some(e) = self.entries.lock().expect("schedules").get_mut(id) {
+            e.mount = Some(mount);
         }
     }
 
@@ -183,6 +286,9 @@ pub fn scan_schedule(lib: &Library, now: Timestamp, tz: chrono_tz::Tz) -> Schedu
         next_run: None,
         next_run_reason: String::new(),
         runs_as_task: true,
+        status: None,
+        listener: None,
+        mount: None,
     };
     s.next_run = crate::schedule::library_next_run(&schedule, &lib.id, lib.last_scan_at, now, tz);
     if s.next_run.is_none() {

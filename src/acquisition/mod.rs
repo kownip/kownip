@@ -3,6 +3,7 @@
 //! a release are pure and live in [`crate::release`]. Design:
 //! `docs/downloaders.md`.
 //!
+//! - [`activity`]: what the clients say about open grabs now.
 //! - [`search`]: ask every enabled indexer, decide and rank what they list.
 //! - [`health`]: indexer back-off, limits and the search result cache.
 //! - [`grab`]: send a release to a download client and record it.
@@ -10,18 +11,45 @@
 //!   the [`blocklist`].
 //! - [`requests`]: someone asks for a title; search, grab and follow it
 //!   (routes in [`http`]).
+//! - [`tags`]: tag checks and the rule that limits a title's indexers and
+//!   clients.
+//! - [`titles`]: search a film or episode of the library and grab the best
+//!   release (title page searches and the `title-search` job).
+//! - [`wanted`]: the timed `wanted-missing`, `wanted-cutoff` and `rss-sync`
+//!   jobs.
 
+pub mod activity;
 pub mod blocklist;
+pub mod client_redownload;
 pub mod grab;
+mod grab_regroup;
 pub mod health;
 pub mod http;
 pub mod import;
 pub mod poll;
+pub mod redownload;
 pub mod requests;
 pub mod search;
+pub mod stream_sources;
 pub mod streams;
+pub mod tags;
+pub mod titles;
+pub mod usenet_health;
+pub mod usenet_release;
+pub mod usenet_repair;
+pub mod wanted;
 
+#[cfg(test)]
+mod client_dependents_tests;
 #[cfg(test)]
 mod health_tests;
 #[cfg(test)]
+mod http_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod usenet_health_tests;
+#[cfg(test)]
+mod usenet_verify_tests;
+#[cfg(test)]
+mod wanted_tests;
