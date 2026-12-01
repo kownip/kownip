@@ -9,6 +9,30 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 - [ ] Ask moss for sized images: `srcset`/`sizes` with moss `?w=` (320, 640, 960, 1280, 1920) on sign-in strips, Home hero and shelves, title backdrops, posters and episode stills. Waits for moss "Image sizes" in the pinned spec. Gate: tests that each image picks a `w` for its layout width; check the network panel at 390px and desktop.
 - [ ] Match the Home and phone navbar logos to the Admin logo. Gate: check the logo color in each navbar stylesheet.
 
+- [ ] **Clear messages for files that can't stream.** Follows moss "Say why a streamed file can't play, and warn
+  before a client change orphans files", after it is in the pinned spec. (1) The player shows the moss reason for an
+  unavailable source (e.g. "This episode streams from a Usenet provider that's no longer set up. An admin can add it
+  back under Download clients, or download it again.") instead of "Failed to probe this file". (2) Deleting a download
+  client, or saving an edit that changes its provider (host, port, user), shows how many episodes and films depend on
+  it and offers "Keep them (unavailable until the provider is back)" or "Re-download them". Gate: player tests for
+  each reason; client modal tests for the count and both choices (delete and key-changing edit); lint and typecheck;
+  desktop and 390px in a browser. Branch: feat/other-apps, worktree:
+  ../kownip-worktrees/other-apps/kow
+
+## Other apps read the library
+
+Follows moss "Other apps read the library" (X1 to X3), each after it is in the pinned spec.
+
+- [ ] **Access keys page** (Admin → Settings): list (name, user, created, last used), create (pick a user; the secret
+  shows once with a copy button), revoke with a confirm. Gate: tests for create, the one-time secret and revoke; lint
+  and typecheck; desktop and 390px. Branch: feat/other-apps, worktree: ../kownip-worktrees/other-apps/kow
+- [ ] **`.strm` export settings:** switch, folder, key, base URL (prefilled from the public URL), "Only on-demand
+  files / All files" with a line on why on-demand is the default, last run (written, removed, errors), Rebuild now,
+  and a note that the other app's probes and thumbnails read from the provider. Gate: tests for save, validation
+  errors and Rebuild now; lint and typecheck; desktop and 390px. Branch: feat/other-apps, worktree: ../kownip-worktrees/other-apps/kow
+- [ ] **WebDAV panel:** switch, the URL to paste into Infuse or Kodi, which key to use, a warning when the URL is not
+  HTTPS. Gate: tests for the URL and the warning; lint and typecheck; desktop and 390px. Branch: feat/other-apps, worktree: ../kownip-worktrees/other-apps/kow
+
 ## Title page
 
 - [ ] Check the import-failed screens in a browser (client settings, title page Import failed with Retry import and Pick another release, admin queue row). Gate: desktop and 390px.
