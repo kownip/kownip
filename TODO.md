@@ -5,13 +5,6 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
-- [ ] **Image sizes.** Every `/images/...` endpoint takes `?w=`, snapped up to a fixed width (320, 640, 960, 1280,
-  1920); moss makes that size once (keeps aspect ratio, never upscales), caches it on disk and serves it. No `w`
-  serves the original as now. Image responses may be cached for an hour. Spec updated. kow then asks for sizes with
-  `srcset`/`sizes` (kow item, waits for the spec). Gate: resize and cache tests (width snapping, no upscale, cached
-  file reused, concurrent requests make one file, a bad `w` is 400, logos keep transparency), header tests; spec;
-  `make check`. Branch: feat/image-sizes, worktree: ../kownip-worktrees/image-sizes/moss
-
 - [ ] **Lighter Home loading.** Continue Watching items carry what a card and the hero draw (`library_id`, `genres`,
   `poster_url`, `still_url`, `backdrop_url`, `logo_url`), so a client builds the row from one request. The series
   detail stops embedding each season's cast and crew (133 of 156 KB on a 4-season show; no client reads them) and
