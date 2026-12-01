@@ -901,6 +901,7 @@ async fn only_rows_of_a_known_download_can_be_marked_failed() {
         "a.mkv",
         "Film.2021.1080p.WEB-DL-GRP",
         None,
+        None,
     )
     .await
     .unwrap();
@@ -1056,6 +1057,7 @@ async fn an_import_over_a_file_writes_imported_and_upgraded() {
         "Film (2021) WEBDL-1080p.mkv",
         "Film.2021.1080p.WEB-DL-NEW",
         Some("g1"),
+        None,
     )
     .await
     .unwrap();
@@ -1116,6 +1118,7 @@ async fn import_over(
         new,
         "Film.2021.1080p.WEB-DL-NEW",
         Some("g1"),
+        None,
     )
     .await
     .unwrap();
@@ -1187,6 +1190,7 @@ async fn an_upgrade_import_keeps_the_file_on_a_read_only_library() {
         new_rel,
         "Film.2021.1080p.WEB-DL-NEW",
         Some("g1"),
+        None,
     )
     .await
     .unwrap();

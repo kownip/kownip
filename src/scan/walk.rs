@@ -566,7 +566,7 @@ impl Walker<'_> {
             return Ok(owner);
         }
         let parsed = super::parse::parse_movie(rel);
-        let id = self.movie_for(parsed).await?;
+        let id = self.movie_for(parsed, rel).await?;
         Ok(Some(Owner {
             kind: catalog::OWNER_MOVIE.to_string(),
             id,
@@ -574,13 +574,28 @@ impl Walker<'_> {
         }))
     }
 
+    /// The movie of the file at `rel`: the one its folder resolved to
+    /// earlier in this scan, else the one its import mark names (the title
+    /// the import was for, whatever the folder is called), else the one its
+    /// folder title names ([`catalog::Store::find_movie`]), else a new one.
     async fn movie_for(
         &mut self,
         parsed: super::parse::ParsedMovie,
+        rel: &str,
     ) -> std::result::Result<String, TaskFailure> {
         let key = parsed.key();
         if let Some(id) = self.movies.get(&key) {
             return Ok(id.clone());
+        }
+        if let Some(id) = self
+            .scanner
+            .store
+            .marked_title(&self.lib.id, rel)
+            .await
+            .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?
+        {
+            self.movies.insert(key, id.clone());
+            return Ok(id);
         }
         let movie = match self
             .scanner

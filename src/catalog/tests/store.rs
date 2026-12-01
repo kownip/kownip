@@ -126,6 +126,65 @@ async fn find_movie() {
     assert_eq!(got.match_status, "unmatched");
 }
 
+#[test]
+fn title_key_ignores_case_and_punctuation() {
+    assert_eq!(
+        title_key("Magic Repo Man: Dumped by My Party!"),
+        title_key("Magic Repo Man - Dumped by My Party!")
+    );
+    assert_eq!(title_key("Star Wars: Episode IV"), "starwarsepisodeiv");
+    assert_eq!(title_key("Amélie"), "amélie");
+    assert_eq!(title_key("ÉCOLE 2"), "école2");
+    assert_eq!(title_key("進撃の巨人"), "進撃の巨人");
+    assert_eq!(title_key("?!"), "");
+    assert!(title_matches("?!", "?!"), "the same title matches");
+    assert!(!title_matches("?!", "..."), "an empty key names nothing");
+}
+
+/// A folder title finds a title whose title or original title differs only
+/// in case and punctuation (what the naming engine changes).
+#[tokio::test]
+async fn find_by_title_key() {
+    let (store, _db) = clock_store().await;
+    let library = library(&store).await;
+    let star = movie(&store, &library, "Star Wars: Episode IV", 1977).await;
+    let mut amelie = Movie {
+        library_id: library.id.clone(),
+        title: "Amelie".into(),
+        sort_title: "Amelie".into(),
+        original_title: "Le Fabuleux Destin d'Amélie Poulain".into(),
+        year: 2001,
+        ..Movie::default()
+    };
+    store.create_movie(&mut amelie).await.expect("movie");
+    let repo = series(&store, &library, "Magic Repo Man: Dumped by My Party", 0).await;
+    let later = series(&store, &library, "Magic Repo Man - Dumped by My Party", 0).await;
+
+    for (title, year, want) in [
+        ("Star Wars - Episode IV", 1977, Some(&star.id)),
+        ("star wars episode iv", 0, Some(&star.id)),
+        ("Star Wars - Episode IV", 1980, None),
+        ("Le Fabuleux Destin dAmélie Poulain", 2001, Some(&amelie.id)),
+        ("Star Wars", 1977, None),
+    ] {
+        let got = store.find_movie(&library.id, title, year).await;
+        match want {
+            None => assert!(matches!(got, Err(Error::NotFound)), "{title:?}: {got:?}"),
+            Some(id) => assert_eq!(&got.expect("found").id, id, "{title:?}"),
+        }
+    }
+    // Several rows with the same key: the oldest, as with the same title.
+    assert_eq!(
+        store
+            .find_series(&library.id, "Magic Repo Man - Dumped by My Party", 0)
+            .await
+            .expect("series")
+            .id,
+        repo.id
+    );
+    assert_ne!(repo.id, later.id);
+}
+
 #[tokio::test]
 async fn save_video_file() {
     let (store, _db) = store().await;
