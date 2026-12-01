@@ -232,6 +232,12 @@ pub struct Target {
     pub subtitle: i64,
     #[serde(skip_serializing_if = "is_false")]
     pub only_selected: bool,
+    /// The manifest lists every subtitle track the route can serve, and
+    /// `subtitle`, when set, is the default one. For clients whose native
+    /// player shows the stream's own subtitles: the viewer's pick is there
+    /// whatever was selected when the stream started.
+    #[serde(skip_serializing_if = "is_false")]
+    pub all_subtitles: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcode: Option<TranscodeSpec>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -369,6 +369,12 @@ type Target struct {
     Subtitle     int  `json:"subtitle,omitempty"`  // 0 = no subtitle selected (none is the default)
     OnlySelected bool `json:"only_selected,omitempty"` // true: manifest lists only the selected tracks;
                                                        // false: selected tracks are the defaults, the rest stay listed so a player menu can switch
+    // AllSubtitles lists every subtitle track the route can serve (text tracks;
+    // picture tracks are never renditions), and Subtitle, when set, is the
+    // default one. For clients whose native player shows the stream's own
+    // subtitles. It widens only the subtitles: OnlySelected still narrows video
+    // and audio.
+    AllSubtitles bool `json:"all_subtitles,omitempty"`
     // Transcode, when non-nil, asks for a re-encoded stream (Mode "transcode").
     // It requires Video > 0, and Audio == 0 then means "no audio" rather than
     // "default audio".
@@ -675,6 +681,13 @@ The handler serves paths **without** a prefix:
     otherwise. `t`/`dt` naming a track that does not exist is a 400. A
     subtitle-only HLS master (`master-t2.m3u8`, no variant) is a 400: HLS
     needs at least one A/V variant.
+  - `AllSubtitles`: a bare `t` token lists every subtitle track and `dt<N>`
+    marks `Subtitle` the default (`master-v1-a1-t-dt2.m3u8`,
+    `master-v1-a1-t.m3u8` with no subtitle selected). The `t` is written only
+    after an explicit `v`/`a` token: without one every track is listed
+    already, and a lone `t` would drop the video and audio. A transcode
+    master honours `dt<N>` the same way, and a bare `t` on a file with no
+    subtitle tracks lists none instead of failing.
   - A container default (Matroska `TrackFlagDefault`) applies when no `da` token
     is present; ISO BMFF has no flag and keeps "first track of each type".
 - A `Target` with `Transcode` set appends the `-q` token after the track tokens:

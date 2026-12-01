@@ -8,7 +8,7 @@
 //! The token vocabulary is the handler's own:
 //!
 //! ```text
-//! hls+mpegts  hls/<id>/master[-v<V>][-a<A>| -da<A>].m3u8
+//! hls+mpegts  hls/<id>/master[-v<V>][-a<A>| -da<A>][-t<T>| -dt<T>| -t[-dt<T>]].m3u8
 //! hls+fmp4    hlsfmp4/<id>/master...
 //! dash+*      dash/<id>/manifest...mpd
 //! ```
@@ -90,17 +90,32 @@ pub fn location(id: impl AsRef<[u8]>, target: &Target) -> Result<String> {
         _ => ("", String::new(), ""),
     };
 
+    // The first v/a/t token makes the selection explicit: the handler clears
+    // every track mask and lists only the tracks the tokens name.
+    let mut explicit = false;
     if target.video > 0 {
         name.push_str(&format!("-v{}", target.video));
+        explicit = true;
     }
     if target.audio > 0 {
         if target.only_selected || target.transcode.is_some() || target.audio_transcode.is_some() {
             name.push_str(&format!("-a{}", target.audio));
+            explicit = true;
         } else {
             name.push_str(&format!("-da{}", target.audio));
         }
     }
-    if target.subtitle > 0 {
+    if target.all_subtitles {
+        // A bare t lists every subtitle track the route serves. Without an
+        // explicit token every track is listed already, and a lone t would
+        // drop the video and audio.
+        if explicit {
+            name.push_str("-t");
+        }
+        if target.subtitle > 0 {
+            name.push_str(&format!("-dt{}", target.subtitle));
+        }
+    } else if target.subtitle > 0 {
         // OnlySelected narrows the manifest with t<N>; otherwise the track stays
         // listed and dt<N> makes it the default (task B1b).
         if target.only_selected || target.audio_transcode.is_some() {

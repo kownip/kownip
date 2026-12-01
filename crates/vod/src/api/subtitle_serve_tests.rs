@@ -741,7 +741,9 @@ fn subtitle_location_conformance() {
         (PROTOCOL_HLS, PACKAGER_MPEGTS),
         (PROTOCOL_DASH, PACKAGER_FMP4),
     ] {
-        for (video, audio, subtitle, only) in combos {
+        for ((video, audio, subtitle, only), all_subtitles) in
+            combos.into_iter().flat_map(|c| [(c, false), (c, true)])
+        {
             let target = Target {
                 protocol: protocol.into(),
                 packager: packager.into(),
@@ -749,6 +751,7 @@ fn subtitle_location_conformance() {
                 audio,
                 subtitle,
                 only_selected: only,
+                all_subtitles,
                 ..Default::default()
             };
             let verdict = can_serve(&info, &target).unwrap();
@@ -1064,4 +1067,202 @@ fn mov_text_probe_reads_only_subtitle_samples() {
         "Probe read {} bytes > file size {size}",
         counting.bytes_read()
     );
+}
+
+/// Remuxes `name` in `dir` into `out` with ffmpeg, mapping `maps` and adding
+/// `extra` inputs before them. No re-encode.
+fn remux_copy(dir: &Path, name: &str, extra: &[&str], maps: &[&str], out: &str) -> Option<()> {
+    let ffmpeg = ffmpeg()?;
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(["-v", "error", "-y", "-i"]).arg(dir.join(name));
+    for input in extra {
+        cmd.args(["-i", input]);
+    }
+    for map in maps {
+        cmd.args(["-map", map]);
+    }
+    let output = cmd.args(["-c", "copy"]).arg(dir.join(out)).output().ok()?;
+    output.status.success().then_some(())
+}
+
+/// The SUBTITLES renditions of an HLS master, as (URI, DEFAULT value) pairs
+/// in master order.
+fn subtitle_renditions(master: &str) -> Vec<(String, String)> {
+    master
+        .lines()
+        .filter(|l| l.starts_with("#EXT-X-MEDIA:TYPE=SUBTITLES"))
+        .map(|l| {
+            let default = l.split(',').find_map(|a| a.strip_prefix("DEFAULT="));
+            (
+                attribute(l, "URI=").unwrap_or_default().to_string(),
+                default.unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// A Target with AllSubtitles answers with a master that lists every text
+/// subtitle track, the selected one as the only default, on every route and
+/// with a converted video. A file without subtitles still answers.
+#[test]
+fn all_subtitles_manifests() {
+    let _slot = crate::test_support::child_slot();
+    let _encoder = crate::test_support::serial_slot("real-encoder");
+    let Some((name, dir)) = subtitle_mkv() else {
+        return;
+    };
+    remux_copy(dir.path(), name, &[], &["0:v", "0:a"], "plain.mkv").unwrap();
+    let engine = new(Options {
+        root: dir.path().to_string_lossy().into_owned(),
+        transcode: TranscodeOptions {
+            ffmpeg_path: ffmpeg().unwrap(),
+            storage: STORAGE_MEMORY.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .unwrap();
+    let h360 = TranscodeSpec {
+        video_codec: "h264".into(),
+        max_height: 360,
+        max_bitrate_bps: 1_000_000,
+        ..Default::default()
+    };
+    let target = |packager: &str, subtitle, transcode: Option<TranscodeSpec>| Target {
+        video: 1,
+        audio: 1,
+        subtitle,
+        only_selected: true,
+        all_subtitles: true,
+        transcode,
+        ..Target::new(PROTOCOL_HLS, packager)
+    };
+    for (label, tgt) in [
+        ("fmp4", target(PACKAGER_FMP4, 2, None)),
+        ("ts", target(PACKAGER_MPEGTS, 2, None)),
+        ("fmp4 off", target(PACKAGER_FMP4, 0, None)),
+        (
+            "fmp4 converted",
+            target(PACKAGER_FMP4, 2, Some(h360.clone())),
+        ),
+        (
+            "ts converted off",
+            target(PACKAGER_MPEGTS, 0, Some(h360.clone())),
+        ),
+    ] {
+        let loc = location(name, &tgt).unwrap();
+        let (status, _, body) = get(&engine, &format!("/{loc}"));
+        assert_eq!(status, 200, "{label}: {loc}: {}", text(&body));
+        let master = text(&body);
+        let renditions = subtitle_renditions(&master);
+        let uris: Vec<_> = renditions.iter().map(|(u, _)| u.as_str()).collect();
+        let token = tgt
+            .transcode
+            .as_ref()
+            .map(|s| format!("-{}", s.to_spec().token()))
+            .unwrap_or_default();
+        let want: Vec<_> = (1..=4).map(|n| format!("index-t{n}{token}.m3u8")).collect();
+        assert_eq!(uris, want, "{label}: every text track listed:\n{master}");
+        for (n, (uri, default)) in (1..=4).zip(&renditions) {
+            let want = if n == tgt.subtitle { "YES" } else { "NO" };
+            assert_eq!(default, want, "{label}: {uri} DEFAULT:\n{master}");
+        }
+    }
+
+    // DASH has no default flag: the selected text set comes first.
+    let dash = Target {
+        protocol: PROTOCOL_DASH.into(),
+        packager: PACKAGER_FMP4.into(),
+        ..target(PACKAGER_FMP4, 3, None)
+    };
+    let loc = location(name, &dash).unwrap();
+    let (status, _, body) = get(&engine, &format!("/{loc}"));
+    assert_eq!(status, 200, "{loc}: {}", text(&body));
+    let mpd = text(&body);
+    assert_eq!(mpd.matches("contentType=\"text\"").count(), 4, "{mpd}");
+    let first = mpd.find("<BaseURL>sub-t").unwrap();
+    assert!(mpd[first..].starts_with("<BaseURL>sub-t3.vtt"), "{mpd}");
+
+    // A default that is not a listed text track is a bad request, converted
+    // or not.
+    for path in [
+        format!("/hlsfmp4/{name}/master-v1-a1-t-dt9.m3u8"),
+        format!("/hlsfmp4/{name}/master-v1-a1-t-dt9-qh360r1000.m3u8"),
+    ] {
+        assert_eq!(get(&engine, &path).0, 400, "{path}");
+    }
+
+    // Without subtitle tracks the bare t selects none and the stream still
+    // answers, remuxed or converted.
+    for tgt in [
+        target(PACKAGER_FMP4, 0, None),
+        target(PACKAGER_FMP4, 0, Some(h360)),
+    ] {
+        let loc = location("plain.mkv", &tgt).unwrap();
+        let (status, _, body) = get(&engine, &format!("/{loc}"));
+        assert_eq!(status, 200, "{loc}: {}", text(&body));
+        assert!(subtitle_renditions(&text(&body)).is_empty());
+    }
+}
+
+/// Picture subtitles (PGS) are not in an AllSubtitles master: only the text
+/// tracks are listed, beside a selected text default.
+#[test]
+fn all_subtitles_skips_picture_tracks() {
+    let _slot = crate::test_support::child_slot();
+    let _encoder = crate::test_support::serial_slot("real-encoder");
+    let Some(corpus) = std::env::var_os("VOD_TEST_CORPUS") else {
+        return;
+    };
+    let pgs = Path::new(&corpus).join("avc_aac_pgs.mkv");
+    let Some((name, dir)) = subtitle_mkv() else {
+        return;
+    };
+    remux_copy(
+        dir.path(),
+        name,
+        &[pgs.to_str().unwrap()],
+        &["0", "1:s"],
+        "mixed.mkv",
+    )
+    .unwrap();
+    let engine = engine_for(dir.path());
+    let info = probe(&engine, "mixed.mkv");
+    let pgs_number = info
+        .tracks
+        .iter()
+        .find(|t| t.codec_name == "hdmv_pgs_subtitle")
+        .map(|t| t.number)
+        .unwrap();
+    assert_eq!(pgs_number, 5);
+    let target = Target {
+        video: 1,
+        audio: 1,
+        subtitle: 2,
+        only_selected: true,
+        all_subtitles: true,
+        ..Target::new(PROTOCOL_HLS, PACKAGER_FMP4)
+    };
+    assert!(can_serve(&info, &target).unwrap().ok);
+    let loc = location("mixed.mkv", &target).unwrap();
+    let (status, _, body) = get(&engine, &format!("/{loc}"));
+    assert_eq!(status, 200, "{loc}: {}", text(&body));
+    let master = text(&body);
+    let uris: Vec<_> = subtitle_renditions(&master)
+        .into_iter()
+        .map(|(u, _)| u)
+        .collect();
+    assert_eq!(
+        uris,
+        (1..=4)
+            .map(|n| format!("index-t{n}.m3u8"))
+            .collect::<Vec<_>>(),
+        "{master}"
+    );
+    // A selected picture track is still refused: it cannot be a rendition.
+    let picked = Target {
+        subtitle: pgs_number,
+        ..target
+    };
+    assert!(!can_serve(&info, &picked).unwrap().ok);
 }
