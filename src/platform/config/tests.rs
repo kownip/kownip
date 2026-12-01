@@ -150,6 +150,8 @@ fn defaults() -> Config {
         metadata_country: "US".into(),
         metadata_provider: "tmdb".into(),
         export_strm_files: "on_demand".into(),
+        segments_introdb: true,
+        segments_trust_community: true,
         ..Config::default()
     }
 }
@@ -714,6 +716,34 @@ fn tmdb_local_key() {
         .insert("KOWNIP_METADATA_TMDB_API_KEY".to_string(), String::new());
     std::fs::write(&path, " \n").unwrap();
     assert!(tmdb_secret(&env).is_err(), "empty local key accepted");
+}
+
+#[test]
+fn introdb_and_trust_community_are_on_unless_set_false() {
+    let home = TempDir::new().unwrap();
+    let cfg = load_with(&test_env(&[], home.path())).unwrap();
+    assert!(cfg.segments_introdb, "IntroDB import is on by default");
+    assert!(
+        cfg.segments_trust_community,
+        "covered seasons are not read by default"
+    );
+    assert!(
+        !cfg.segments_theintrodb && !cfg.segments_aniskip,
+        "lookups that send ids stay off"
+    );
+
+    let cfg = load_with(&test_env(
+        &[
+            ("KOWNIP_SEGMENTS_INTRODB", "false"),
+            ("KOWNIP_SEGMENTS_TRUST_COMMUNITY", "false"),
+        ],
+        home.path(),
+    ))
+    .unwrap();
+    assert!(!cfg.segments_introdb && !cfg.segments_trust_community);
+
+    // A config built in code stays offline.
+    assert!(!Config::default().segments_introdb);
 }
 
 #[test]

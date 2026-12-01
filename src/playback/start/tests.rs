@@ -399,6 +399,34 @@ impl Harness {
             .to_vec();
         (status, headers, body)
     }
+
+    /// A signed-in GET of `uri`.
+    pub(crate) async fn get(&self, uri: &str) -> (u16, Vec<u8>) {
+        let mut request = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .body(Body::empty())
+            .expect("request");
+        identity::with_user(
+            request.extensions_mut(),
+            identity::User {
+                id: TEST_USER_ID.to_string(),
+                ..identity::User::default()
+            },
+        );
+        let response: Response = self
+            .router
+            .clone()
+            .oneshot(request)
+            .await
+            .expect("response");
+        let status = response.status().as_u16();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body")
+            .to_vec();
+        (status, body)
+    }
 }
 
 /// Builds a handler with the defaults a test usually wants.
@@ -2963,6 +2991,99 @@ async fn episodes_without_a_file_are_skipped_and_never_played() {
     assert!(body["next_episode"].is_null());
     assert_eq!(body["next_missing"]["id"], ids[3]);
     assert_eq!(body["next_missing"]["number"], 4);
+}
+
+/// The start answers the file's skip segments of its current content, on the
+/// second connection (still two acquires), and the item route answers the
+/// same list.
+#[tokio::test]
+async fn a_start_answers_the_files_segments() {
+    use crate::catalog::tests::{episode, file_of, season, series, show_library};
+    use crate::platform::db::dbtest;
+
+    let db = dbtest::open_test_db().await;
+    let store = Arc::new(crate::catalog::Store::new(db.db().clone()));
+    let library = show_library(&store).await;
+    let series = series(&store, &library, "Epsilon", 2000).await;
+    let season = season(&store, &series, 1).await;
+    let pilot = episode(&store, &season, 1, "Pilot").await;
+    let mut file = file_of(
+        &store,
+        crate::catalog::OWNER_EPISODE,
+        &pilot.id,
+        &library,
+        "pilot.mkv",
+        false,
+    )
+    .await;
+    file.media_info = test_media_info();
+    file.probed_at = probed_at();
+    store
+        .save_video_file(&mut file, &mut [])
+        .await
+        .expect("file");
+    let file = Items::item_files(store.as_ref(), &pilot.id)
+        .await
+        .expect("files")
+        .files
+        .remove(0);
+    let key = crate::segments::content_key(file.size, file.duration_ms);
+    for (id, key, kind, start, end, last) in [
+        ("s1", key.as_str(), "intro", 1_000, Some(30_000), false),
+        ("s2", key.as_str(), "credits", 50_000, None, true),
+        ("s3", "stale:1", "recap", 0, Some(5_000), false),
+    ] {
+        db.db()
+            .query(
+                "INSERT INTO media_segments (id, file_id, content_key, kind, start_ms, end_ms, \
+                 is_final, source, confidence, locked, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 'chapter', 1, ?, 0)",
+            )
+            .bind(id)
+            .bind(file.id.as_str())
+            .bind(key)
+            .bind(kind)
+            .bind(start)
+            .bind(end)
+            .bind(last)
+            .bind(false)
+            .execute(db.db())
+            .await
+            .expect("segment");
+    }
+
+    let handler = Arc::new(
+        Handler::new(
+            Arc::clone(&store) as Arc<dyn Items>,
+            Arc::new(FakeEngine::default()),
+            Arc::new(FakeSigner),
+            Duration(600 * 1_000_000_000),
+        )
+        .with_db(db.db().clone())
+        .with_segments(),
+    );
+    let harness = Harness::new(handler);
+    let before = db.db().acquires();
+    let (status, _, raw) = harness.post(&pilot.id, VALID_BODY).await;
+    assert_eq!(status, 200, "start: {}", String::from_utf8_lossy(&raw));
+    assert_eq!(db.db().acquires() - before, 2);
+    let body: Value = serde_json::from_slice(&raw).expect("json");
+    let want = serde_json::json!([
+        { "kind": "intro", "start_ms": 1000, "end_ms": 30000, "final": false },
+        { "kind": "credits", "start_ms": 50000, "end_ms": null, "final": true },
+    ]);
+    assert_eq!(body["segments"], want, "the stale recap is left out");
+
+    let (status, raw) = harness
+        .get(&format!("/api/v1/items/{}/segments", pilot.id))
+        .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&raw));
+    let body: Value = serde_json::from_slice(&raw).expect("json");
+    assert_eq!(body["file_id"], file.id);
+    assert_eq!(body["segments"], want);
+
+    let (status, _) = harness.get("/api/v1/items/nope/segments").await;
+    assert_eq!(status, 404);
 }
 
 /// An engine that answers with the manifest path vod itself builds for the

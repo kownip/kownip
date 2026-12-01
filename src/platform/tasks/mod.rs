@@ -25,7 +25,8 @@ mod tests;
 
 pub use clock::{Clock, RealClock, Stop};
 pub use lanes::{
-    Governor, LaneSizes, StaticGovernor, LANE_CPU, LANE_DISK, LANE_TMDB, LANE_WORKERS,
+    Governor, LaneSizes, StaticGovernor, LANE_CPU, LANE_DISK, LANE_SEGMENTS, LANE_SEGMENTS_NOW,
+    LANE_TMDB, LANE_WORKERS, SEGMENTS_LANE_SIZE,
 };
 pub use logs::{Level, LogEvent, LogFilter, LogLine};
 pub use maintenance::{PrunePolicy, PruneResult, RecoveryResult};

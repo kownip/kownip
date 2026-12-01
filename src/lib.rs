@@ -35,6 +35,7 @@ pub mod release;
 pub mod scan;
 pub mod schedule;
 pub mod search;
+pub mod segments;
 pub mod server;
 pub mod storage;
 pub mod vodengine;

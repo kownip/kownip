@@ -1447,6 +1447,58 @@ async fn scan_after_a_rename_finds_the_file_in_place() {
     assert!(after.removed_at.is_zero());
 }
 
+/// A row stamped with the old version form (`{size}-{mtime}-{dev}-{ino}`) is
+/// the same file when size and mtime match: the scan rewrites the version and
+/// does not invalidate or probe again. Device and inode numbers change on a
+/// FUSE remount, so they are no longer part of the version.
+#[tokio::test]
+async fn scan_rewrites_an_old_version_without_a_probe() {
+    let f = Fixture::movies().await;
+    f.write("Dune (2021).mkv", "aaaa");
+    let (result, _) = f.scan().await;
+    assert_eq!(result.added, 1, "first scan");
+    let before = f.file("Dune (2021).mkv").await;
+    assert_eq!(before.version.split('-').count(), 2, "{}", before.version);
+    let legacy = format!("{}-66306-4242", before.version);
+    f.db.db()
+        .query("UPDATE video_files SET version = ? WHERE id = ?")
+        .bind(legacy)
+        .bind(before.id.clone())
+        .execute(f.db.db())
+        .await
+        .expect("set legacy version");
+    let probes = f.engine.probes();
+    let invalidated_before = f.engine.invalidations();
+
+    let (result, _) = f.scan().await;
+    expect(
+        "legacy version",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 1,
+            unchanged: 1,
+            ..Result::default()
+        },
+    );
+    assert_eq!(f.engine.probes(), probes, "no re-probe");
+    assert!(f.engine.invalidated_since(invalidated_before).is_empty());
+    let after = f.file("Dune (2021).mkv").await;
+    assert_eq!(after.version, before.version, "rewritten to the new form");
+    assert!(!after.probed_at.is_zero());
+
+    // A legacy row whose size differs is a changed file.
+    f.db.db()
+        .query("UPDATE video_files SET version = ? WHERE id = ?")
+        .bind("3-1-2-3".to_string())
+        .bind(before.id.clone())
+        .execute(f.db.db())
+        .await
+        .expect("set legacy version");
+    let (result, _) = f.scan().await;
+    assert_eq!(result.updated, 1, "probed again");
+}
+
 /// A panic in the engine fails that file's task (after its attempts), not the
 /// process, and the other file is probed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

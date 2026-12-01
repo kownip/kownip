@@ -93,6 +93,7 @@ codes! {
     InvalidScanSchedule = "invalid_scan_schedule", BAD_REQUEST, "The library scan schedule is not a valid schedule.";
     InvalidSchedule = "invalid_schedule", BAD_REQUEST, "The schedule is not a valid interval or cron pattern.";
     InvalidSeason = "invalid_season", BAD_REQUEST, "The season is not a number.";
+    InvalidSegments = "invalid_segments", BAD_REQUEST, "The segment request is invalid; `details.field` names the field.";
     InvalidSetting = "invalid_setting", BAD_REQUEST, "The settings request is invalid.";
     InvalidSizeLimits = "invalid_size_limits", BAD_REQUEST, "The size limits are invalid.";
     InvalidSort = "invalid_sort", BAD_REQUEST, "The sort order is not one of the allowed values.";
@@ -138,6 +139,7 @@ codes! {
     AlreadySetUp = "already_set_up", CONFLICT, "An administrator already exists.";
     ClientHasDependents = "client_has_dependents", CONFLICT, "Library files stream from the download client; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.";
     ClientIsPublic = "client_is_public", CONFLICT, "A public client has no secrets.";
+    DetectionOff = "detection_off", CONFLICT, "Intro and credits detection is off, or ffmpeg is missing.";
     DownloadClientNameTaken = "download_client_name_taken", CONFLICT, "Another download client has that name.";
     EmailTaken = "email_taken", CONFLICT, "Another user has this email address.";
     ExportOff = "export_off", CONFLICT, "The .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first.";

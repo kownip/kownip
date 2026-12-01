@@ -132,11 +132,64 @@ fn version_changes_when_the_content_or_identity_does() {
 
     // Different size.
     write(&path, "aaaaaaaa");
+    let resized = version();
     assert_ne!(
-        version(),
-        touched,
+        resized, touched,
         "Version did not change when the size changed"
     );
+
+    // A new inode (copy, then rename over) with the same size and mtime: the
+    // same version, as after a FUSE remount renumbers inodes.
+    let mtime = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .expect("mtime");
+    let ino = || std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&path).expect("stat"));
+    let old_ino = ino();
+    let copy = root.path().join("a.mkv.tmp");
+    std::fs::copy(&path, &copy).expect("copy");
+    std::fs::File::options()
+        .write(true)
+        .open(&copy)
+        .and_then(|f| f.set_modified(mtime))
+        .expect("chtimes");
+    std::fs::rename(&copy, &path).expect("rename");
+    assert_ne!(ino(), old_ino, "the inode did not change");
+    assert_eq!(version(), resized, "Version changed with only the inode");
+}
+
+#[test]
+fn legacy_versions_match_on_size_and_mtime() {
+    use super::version::is_legacy_of;
+    assert!(is_legacy_of(
+        "10-1700000000123456789-66306-4242",
+        "10-1700000000123456789"
+    ));
+    assert!(is_legacy_of("10--5-1-2", "10--5"), "mtime before the epoch");
+    assert!(
+        !is_legacy_of("10-1700000000123456789", "10-1700000000123456789"),
+        "already current"
+    );
+    assert!(!is_legacy_of(
+        "11-1700000000123456789-1-2",
+        "10-1700000000123456789"
+    ));
+    assert!(
+        !is_legacy_of("10-17000000001234567890-1-2", "10-1700000000123456789"),
+        "mtime prefix"
+    );
+    assert!(!is_legacy_of(
+        "10-1700000000123456789-1",
+        "10-1700000000123456789"
+    ));
+    assert!(!is_legacy_of(
+        "10-1700000000123456789-1-2-3",
+        "10-1700000000123456789"
+    ));
+    assert!(!is_legacy_of(
+        "10-1700000000123456789-a-2",
+        "10-1700000000123456789"
+    ));
+    assert!(!is_legacy_of("usenet-abc-10", "10-1"));
 }
 
 // --- the database-backed locator (O13) -----------------------------------

@@ -618,6 +618,11 @@ async fn test_deps() -> DepsFixture {
         ),
         library_scan_schedule: Some(Arc::new(|| "manual".to_string())),
         diagnostics: Some(Arc::clone(&diagnostics)),
+        attributions: Vec::new(),
+        segments: Some(Arc::new(crate::segments::http::Handler::new(
+            db.db().clone(),
+            None,
+        ))),
         download_clients_changed: None,
         requests: Some(Arc::new(crate::acquisition::requests::Requests::from_db(
             db.db().clone(),
@@ -768,6 +773,8 @@ fn test_server_logging_to(
         libraries_invalidator: None,
         library_scan_schedule: None,
         diagnostics: None,
+        segments: None,
+        attributions: Vec::new(),
         download_clients_changed: None,
         requests: None,
         issues: None,
@@ -1312,8 +1319,8 @@ async fn server_info_needs_no_sign_in() {
     assert_eq!(info.json()["oidc_provider"], false);
     assert_eq!(
         info.json().as_object().expect("object").len(),
-        5,
-        "want exactly name, version, spec_version, signin and oidc_provider: {}",
+        6,
+        "want exactly name, version, spec_version, signin, oidc_provider and attributions: {}",
         String::from_utf8_lossy(&info.body)
     );
 }

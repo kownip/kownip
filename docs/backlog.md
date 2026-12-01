@@ -279,8 +279,21 @@ Design: `docs/media-segments.md` (local). Parked until the S2 harness shows a ga
   sessions; harness score.
 - **MKV Cues bitrate as a credits window hint.** Fragile (no Cues in some files, none in MP4). Gate: harness shows it
   narrows the window without missing credits.
-- **AniSkip without MAL ids.** moss stores no MAL ids; map them from a public anime id list. Gate: tests for the
-  mapping; anime episodes get AniSkip data.
+
+## Media segments: community data left out (S5 rest)
+
+Parked by the user on 2026-11-25. Design and status: `../../docs/media-segments.md` section 6.
+
+- **IntroDB submission and admin keys** (issue #7). Low priority. Ask the IntroDB maintainers first. Gate: they agree
+  to a server sending submissions, and moss has a setting for the key.
+- **MAL id source for AniSkip.** The AniSkip lookup needs a MyAnimeList id, and nothing writes `external_ids`
+  rows with `provider = 'mal'` yet (`segments::community` already reads them, per series or per season). The usual
+  TVDB/TMDB to MAL map, `Fribb/anime-lists` (and its source `Anime-Lists/anime-lists`), has no licence. Gate: a
+  source with a licence that allows use, or the maintainers' permission, then an import that writes the ids.
+- **AniSkip weekly dump.** `aniskip/sanitize-db-dump` `skip_times_public.csv` (columns `anime_id` (MAL id),
+  `episode_number`, `provider_name`, `skip_type` op/ed, `votes`, `start_time`, `end_time`, `episode_length`,
+  `submit_date`; refreshed weekly). No licence. Needs the MAL id source too. Gate: the maintainers allow use, then
+  a daily-at-most import like the IntroDB export.
 
 ## Debrid download clients (Real-Debrid, AllDebrid, Premiumize, TorBox)
 

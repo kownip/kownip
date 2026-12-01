@@ -480,7 +480,10 @@ async fn queue_reports_lanes_pending_and_running_tasks() {
         .iter()
         .filter_map(|lane| lane["name"].as_str())
         .collect();
-    assert_eq!(names, vec!["cpu", "disk", "tmdb", "workers"]);
+    assert_eq!(
+        names,
+        vec!["cpu", "disk", "segments", "segments_now", "tmdb", "workers"]
+    );
     assert_eq!(json["pending"]["idle"], 0);
     assert_eq!(json["pending"]["requested"], 0);
     assert_eq!(json["running"], 0);

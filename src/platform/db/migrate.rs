@@ -252,6 +252,18 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0060_access_keys",
         include_str!("../../../migrations/0060_access_keys.sql"),
     ),
+    (
+        "0061_media_segments",
+        include_str!("../../../migrations/0061_media_segments.sql"),
+    ),
+    (
+        "0062_segment_runs",
+        include_str!("../../../migrations/0062_segment_runs.sql"),
+    ),
+    (
+        "0063_segment_scope",
+        include_str!("../../../migrations/0063_segment_scope.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";

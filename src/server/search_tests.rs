@@ -237,6 +237,8 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         libraries_invalidator: None,
         library_scan_schedule: None,
         diagnostics: None,
+        segments: None,
+        attributions: Vec::new(),
         download_clients_changed: None,
         requests: None,
         issues: None,
