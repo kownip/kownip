@@ -178,6 +178,11 @@ pub struct App {
     pub scanner: Arc<scan::Scanner>,
     /// The Lounge Rooms.
     pub lounges: Arc<crate::lounge::registry::Registry>,
+    /// Intro and credits detection; `None` when it is switched off or there
+    /// is no ffmpeg.
+    pub segments: Option<Arc<crate::segments::tasks::Tasks>>,
+    /// Data licence lines the server info shows (community sources that are on).
+    pub attributions: Vec<String>,
     /// Starts metadata work.
     pub metadata: Arc<metadata::Tasks>,
     /// Downloads missing episode stills.
@@ -629,9 +634,21 @@ impl App {
             let live = Arc::clone(&task_live);
             Arc::new(move || live.age_after()) as Arc<dyn Fn() -> Duration + Send + Sync>
         };
+        let server_zone = Arc::new(crate::schedule::ServerZone::new(cfg.server_zone()));
+        // Detection reads files only in its quiet hours and while nobody is
+        // watching (docs/media-segments.md).
+        let segments_governor = Arc::new(crate::segments::governor::Governor::new(
+            crate::segments::governor::QuietHours::parse(&cfg.segments_quiet_hours).unwrap_or(None),
+            Arc::clone(&server_zone),
+            {
+                let limit = Arc::clone(&limit);
+                Arc::new(move || limit.active() > 0)
+            },
+        ));
         let scheduler = Arc::new(Scheduler::new(
             Arc::new(tasks::Store::new(database.clone())),
             tasks::Options {
+                governor: Some(Arc::clone(&segments_governor) as Arc<dyn tasks::Governor>),
                 sizes: Some(sizes),
                 age_after: Some(age_after),
                 on_start: Some(task_hooks.on_start),
@@ -646,7 +663,6 @@ impl App {
                 fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
             );
         }
-        let server_zone = Arc::new(crate::schedule::ServerZone::new(cfg.server_zone()));
         let metadata_tasks = metadata::register(
             &scheduler,
             Arc::clone(&service),
@@ -661,6 +677,66 @@ impl App {
                 fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
             );
         }
+        let segments_tasks = if cfg.segments_detect_off || cfg.ffmpeg_path.is_empty() {
+            None
+        } else {
+            let detect = crate::segments::tasks::Config {
+                ffmpeg: std::path::PathBuf::from(&cfg.ffmpeg_path),
+                decode: crate::segments::tasks::decode_for(
+                    &cfg.hw_accel,
+                    &cfg.hw_accel_device,
+                    &cfg.hw_accel_decode,
+                ),
+                cache: crate::segments::cache::FeatureCache::in_data_dir(std::path::Path::new(
+                    &cfg.data_dir,
+                )),
+                params: crate::segments::detect::Params::default(),
+                scorer: credits_model(&cfg.segments_credits_model),
+                new_anytime: !cfg.segments_new_off,
+                trust_community: cfg.segments_trust_community,
+                zone: Arc::clone(&server_zone),
+            };
+            match crate::segments::tasks::register(&scheduler, database.clone(), detect) {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    return Err(fail_engine(
+                        e.to_string(),
+                        &engine,
+                        owns_engine,
+                        &recorder,
+                        &database,
+                    )
+                    .await)
+                }
+            }
+        };
+        // Community intro and credits sources. The IntroDB export is on by
+        // default (one download a day, nothing about the library is sent); the
+        // lookups that send ids are off by default. With all off nothing is
+        // registered and no request leaves the server.
+        let attributions = cfg.segments_sources().attributions();
+        let community = if cfg.segments_sources().any() {
+            match crate::segments::community::register(
+                &scheduler,
+                database.clone(),
+                cfg.segments_sources(),
+                crate::segments::community::Endpoints::default(),
+            ) {
+                Ok(c) => Some(c),
+                Err(e) => {
+                    return Err(fail_engine(
+                        e.to_string(),
+                        &engine,
+                        owns_engine,
+                        &recorder,
+                        &database,
+                    )
+                    .await)
+                }
+            }
+        } else {
+            None
+        };
 
         // 21. start the scheduler.
         let scheduler_token = CancellationToken::new();
@@ -720,6 +796,22 @@ impl App {
         let timed_handle = tokio::spawn(async move {
             timed.run_timed(timed_token).await;
         });
+        if let Some(t) = segments_tasks.clone() {
+            let schedule = cfg.segments_schedule();
+            schedules.register(
+                "segments.detect",
+                "Intro and credits detection",
+                &schedule,
+                true,
+            );
+            let zone = Arc::clone(&server_zone);
+            let token = timers_token.child_token();
+            tokio::spawn(async move { t.run_timed(schedule, zone, token).await });
+        }
+        if let Some(c) = community {
+            let token = timers_token.child_token();
+            tokio::spawn(async move { c.run_timed(token).await });
+        }
         let credits = if cfg.tmdb_api_key.is_set() {
             let tasks = Arc::clone(&metadata_tasks);
             Some(tokio::spawn(async move {
@@ -1035,6 +1127,8 @@ impl App {
             scans,
             scanner,
             lounges,
+            segments: segments_tasks,
+            attributions,
             metadata: metadata_tasks,
             still_fetcher: Arc::new(metadata::StillDownloads::new(Arc::clone(&service))),
             reindex,
@@ -1926,4 +2020,20 @@ fn generate_signing_key() -> Secret {
     let mut key = [0u8; 32];
     getrandom::getrandom(&mut key).expect("system random source");
     Secret::new(hex::encode(key))
+}
+
+/// The credits model of `KOWNIP_SEGMENTS_CREDITS_MODEL` (kownip/moss#8):
+/// `None` when the setting is empty or the model cannot be opened (logged;
+/// detection runs without it).
+fn credits_model(path: &str) -> Option<Arc<dyn crate::segments::detect::score::FrameScorer>> {
+    if path.is_empty() {
+        return None;
+    }
+    match crate::segments::detect::score::load(std::path::Path::new(path)) {
+        Ok(model) => Some(model),
+        Err(error) => {
+            tracing::warn!(%error, "segments: running without a credits model");
+            None
+        }
+    }
 }

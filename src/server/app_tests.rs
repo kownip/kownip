@@ -525,6 +525,17 @@ async fn routes() {
         "GET /api/v1/admin/issues/{id}",
         "PATCH /api/v1/admin/issues/{id}",
         "DELETE /api/v1/admin/issues/{id}",
+        "GET /api/v1/items/{id}/segments",
+        "GET /api/v1/admin/segments/files/{id}",
+        "PUT /api/v1/admin/segments/files/{id}/{kind}",
+        "POST /api/v1/admin/segments/files/{id}/{kind}/lock",
+        "DELETE /api/v1/admin/segments/files/{id}/{kind}",
+        "POST /api/v1/admin/segments/files/{id}/resolve",
+        "GET /api/v1/admin/segments/series/{id}",
+        "GET /api/v1/admin/segments/scope",
+        "PUT /api/v1/admin/segments/scope/libraries/{id}",
+        "PUT /api/v1/admin/segments/scope/series/{id}",
+        "POST /api/v1/admin/segments/detect",
         "DELETE /api/v1/admin/series/{id}",
         "DELETE /api/v1/admin/movies/{id}",
         "GET /api/v1/admin/naming",
@@ -605,7 +616,12 @@ async fn server_info_needs_no_sign_in() {
     assert_eq!(body["signin"]["artwork"], "forest");
     assert!(body["signin"].get("backdrops").is_none());
     assert_eq!(body["oidc_provider"], false);
-    assert_eq!(body.as_object().map(|o| o.len()), Some(5));
+    assert_eq!(
+        body["attributions"],
+        json!([]),
+        "no community data by default"
+    );
+    assert_eq!(body.as_object().map(|o| o.len()), Some(6));
 }
 
 /// Passkey-only sign-in refuses passwords once passkeys work; login codes

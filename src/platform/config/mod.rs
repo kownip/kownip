@@ -255,6 +255,31 @@ pub struct Config {
     pub metadata_changes_schedule: String,
     /// KOWNIP_METADATA_SWEEP_SCHEDULE: an interval or cron text. Empty means the default.
     pub metadata_sweep_schedule: String,
+    /// KOWNIP_SEGMENTS_DETECT=false turns intro and credits detection off.
+    pub segments_detect_off: bool,
+    /// KOWNIP_SEGMENTS_QUIET_HOURS: `HH:MM-HH:MM` server time when detection
+    /// may read files; empty means any time.
+    pub segments_quiet_hours: String,
+    /// KOWNIP_SEGMENTS_SCHEDULE: how often libraries are planned for
+    /// detection (interval or cron). Empty means every 6 hours.
+    pub segments_schedule: String,
+    /// KOWNIP_SEGMENTS_NEW_ANYTIME=false makes seasons with new episodes wait
+    /// for the quiet hours too (by default they are read right away).
+    pub segments_new_off: bool,
+    /// KOWNIP_SEGMENTS_INTRODB=false stops the daily IntroDB export import
+    /// (on by default when the config is loaded from the environment).
+    pub segments_introdb: bool,
+    /// KOWNIP_SEGMENTS_THEINTRODB=true asks TheIntroDB about each episode and movie.
+    pub segments_theintrodb: bool,
+    /// KOWNIP_SEGMENTS_ANISKIP=true asks AniSkip about anime episodes.
+    pub segments_aniskip: bool,
+    /// KOWNIP_SEGMENTS_TRUST_COMMUNITY=false reads every season. By default
+    /// (on when loaded from the environment) episodes whose community times
+    /// pass the file check are read only as a per-season sample that checks
+    /// the community intros; such a movie is not read.
+    pub segments_trust_community: bool,
+    /// KOWNIP_SEGMENTS_CREDITS_MODEL: the credits model file; empty = none.
+    pub segments_credits_model: String,
     /// Full-size still download mode.
     pub metadata_stills: String,
     /// Still storage limit in GB.
@@ -378,6 +403,15 @@ impl Default for Config {
             task_age_after: Duration::ZERO,
             metadata_changes_schedule: String::new(),
             metadata_sweep_schedule: String::new(),
+            segments_detect_off: false,
+            segments_quiet_hours: String::new(),
+            segments_schedule: String::new(),
+            segments_new_off: false,
+            segments_introdb: false,
+            segments_theintrodb: false,
+            segments_aniskip: false,
+            segments_trust_community: false,
+            segments_credits_model: String::new(),
             metadata_stills: "all".into(),
             metadata_stills_max_size: 0,
             metadata_stills_max_age: Duration::ZERO,
@@ -474,6 +508,12 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         media_dir: env_str(env, "KOWNIP_MEDIA_DIR", "").trim().to_string(),
         metadata_changes_schedule: env_str(env, "KOWNIP_METADATA_CHANGES_SCHEDULE", ""),
         metadata_sweep_schedule: env_str(env, "KOWNIP_METADATA_SWEEP_SCHEDULE", ""),
+        segments_quiet_hours: env_str(env, "KOWNIP_SEGMENTS_QUIET_HOURS", "")
+            .trim()
+            .to_string(),
+        segments_schedule: env_str(env, "KOWNIP_SEGMENTS_SCHEDULE", "")
+            .trim()
+            .to_string(),
         jobs_prune_schedule: env_str(env, "KOWNIP_JOBS_PRUNE_SCHEDULE", ""),
         timezone: env_str(env, "KOWNIP_SERVER_TIMEZONE", ""),
         metadata_language: env_str(env, "KOWNIP_METADATA_LANGUAGE", "en-US"),
@@ -637,6 +677,65 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
             ))
         })?;
         cfg.search_online_users_denied = !b;
+    }
+    if let Some(raw) = non_empty(env, "KOWNIP_SEGMENTS_DETECT") {
+        let b = parse_bool(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: KOWNIP_SEGMENTS_DETECT {raw:?}: invalid syntax"
+            ))
+        })?;
+        cfg.segments_detect_off = !b;
+    }
+    if let Some(raw) = non_empty(env, "KOWNIP_SEGMENTS_NEW_ANYTIME") {
+        let b = parse_bool(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: KOWNIP_SEGMENTS_NEW_ANYTIME {raw:?}: invalid syntax"
+            ))
+        })?;
+        cfg.segments_new_off = !b;
+    }
+    // On unless set to false. `Config::default()` keeps it off, so a config
+    // built in code (tests) never downloads community data.
+    cfg.segments_introdb = match non_empty(env, "KOWNIP_SEGMENTS_INTRODB") {
+        Some(raw) => parse_bool(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: KOWNIP_SEGMENTS_INTRODB {raw:?}: invalid syntax"
+            ))
+        })?,
+        None => true,
+    };
+    if let Some(raw) = non_empty(env, "KOWNIP_SEGMENTS_THEINTRODB") {
+        cfg.segments_theintrodb = parse_bool(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: KOWNIP_SEGMENTS_THEINTRODB {raw:?}: invalid syntax"
+            ))
+        })?;
+    }
+    if let Some(raw) = non_empty(env, "KOWNIP_SEGMENTS_ANISKIP") {
+        cfg.segments_aniskip = parse_bool(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: KOWNIP_SEGMENTS_ANISKIP {raw:?}: invalid syntax"
+            ))
+        })?;
+    }
+    // On unless set to false. `Config::default()` keeps it off, so a config
+    // built in code (tests) never downloads community data.
+    cfg.segments_trust_community = match non_empty(env, "KOWNIP_SEGMENTS_TRUST_COMMUNITY") {
+        Some(raw) => parse_bool(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: KOWNIP_SEGMENTS_TRUST_COMMUNITY {raw:?}: invalid syntax"
+            ))
+        })?,
+        None => true,
+    };
+    if let Some(raw) = non_empty(env, "KOWNIP_SEGMENTS_CREDITS_MODEL") {
+        cfg.segments_credits_model = raw;
+    }
+    crate::segments::governor::QuietHours::parse(&cfg.segments_quiet_hours)
+        .map_err(|e| Error::msg(format!("config: KOWNIP_SEGMENTS_QUIET_HOURS: {e}")))?;
+    if !cfg.segments_schedule.is_empty() {
+        crate::schedule::Schedule::parse(&cfg.segments_schedule, false)
+            .map_err(|e| Error::msg(format!("config: KOWNIP_SEGMENTS_SCHEDULE: {e}")))?;
     }
     if let Some(raw) = non_empty(env, "KOWNIP_ACQUISITION_REQUIRE_APPROVAL") {
         let b = parse_bool(&raw).ok_or_else(|| {
@@ -915,6 +1014,24 @@ impl Config {
                     .expect("the default schedule is valid")
             },
         )
+    }
+
+    /// When libraries are planned for intro and credits detection: the
+    /// setting, or every 6 hours.
+    /// The community sources that are on.
+    pub fn segments_sources(&self) -> crate::segments::community::Sources {
+        crate::segments::community::Sources {
+            introdb: self.segments_introdb,
+            theintrodb: self.segments_theintrodb,
+            aniskip: self.segments_aniskip,
+        }
+    }
+
+    pub fn segments_schedule(&self) -> crate::schedule::Schedule {
+        crate::schedule::Schedule::parse(&self.segments_schedule, false).unwrap_or_else(|_| {
+            crate::schedule::Schedule::parse(crate::segments::tasks::DEFAULT_SCHEDULE, false)
+                .expect("the default schedule is valid")
+        })
     }
 
     /// When stored title data is swept: the setting, or every 24 hours when it
@@ -1306,6 +1423,17 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
             SettingValue::Text(cfg.metadata_episodes_without_files.clone())
         }
         "KOWNIP_JOBS_PRUNE_SCHEDULE" => SettingValue::Text(cfg.prune_schedule().text()),
+        "KOWNIP_SEGMENTS_DETECT" => SettingValue::Text((!cfg.segments_detect_off).to_string()),
+        "KOWNIP_SEGMENTS_QUIET_HOURS" => SettingValue::Text(cfg.segments_quiet_hours.clone()),
+        "KOWNIP_SEGMENTS_SCHEDULE" => SettingValue::Text(cfg.segments_schedule().text()),
+        "KOWNIP_SEGMENTS_NEW_ANYTIME" => SettingValue::Text((!cfg.segments_new_off).to_string()),
+        "KOWNIP_SEGMENTS_INTRODB" => SettingValue::Text(cfg.segments_introdb.to_string()),
+        "KOWNIP_SEGMENTS_THEINTRODB" => SettingValue::Text(cfg.segments_theintrodb.to_string()),
+        "KOWNIP_SEGMENTS_ANISKIP" => SettingValue::Text(cfg.segments_aniskip.to_string()),
+        "KOWNIP_SEGMENTS_TRUST_COMMUNITY" => {
+            SettingValue::Text(cfg.segments_trust_community.to_string())
+        }
+        "KOWNIP_SEGMENTS_CREDITS_MODEL" => SettingValue::Text(cfg.segments_credits_model.clone()),
         "KOWNIP_ACCOUNTS_SESSION_TTL" => {
             let mut ttl = cfg.auth_session_ttl;
             if ttl.nanos() == 0 {

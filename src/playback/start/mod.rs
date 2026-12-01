@@ -21,6 +21,7 @@ use crate::platform::db::{Db, DbConn, DbRef};
 use crate::platform::identity;
 use crate::playback::selection::{self, ClientProfile, DefaultsHolder, Preferences};
 use crate::playback::{NextLookup, SkippedEpisode};
+use crate::segments::store::PlaybackSegment;
 use crate::timestamp::{Duration, Timestamp};
 use crate::vodengine::{MediaInfo, Target, TranscodeSpec};
 
@@ -420,6 +421,23 @@ impl Held {
         }
     }
 
+    /// The file's skip segments for its current content. None without a
+    /// database; a read failure is logged and gives none, because segments
+    /// never block playback.
+    async fn segments(&mut self, file: &VideoFile) -> Vec<PlaybackSegment> {
+        let Some(mut db) = self.db() else {
+            return Vec::new();
+        };
+        let key = crate::segments::content_key(file.size, file.duration_ms);
+        match crate::segments::store::playback_segments_on(&mut db, &file.id, &key).await {
+            Ok(segments) => segments,
+            Err(e) => {
+                tracing::warn!(file = %file.id, error = %e, "start: read segments");
+                Vec::new()
+            }
+        }
+    }
+
     /// Whether the user may see `library_id`, asked on the held connection.
     async fn can_see(
         &mut self,
@@ -567,6 +585,8 @@ pub struct Handler {
     /// Without one every collaborator takes its own, which is what a test with
     /// no database gets.
     db: Option<Db>,
+    /// Reads the file's skip segments into the start response.
+    segments: bool,
 }
 
 impl Handler {
@@ -596,6 +616,7 @@ impl Handler {
             prefs: None,
             passes: None,
             db: None,
+            segments: false,
         }
     }
 
@@ -603,6 +624,13 @@ impl Handler {
     /// and one for the reads after it (handoff O34, two acquires).
     pub fn with_db(mut self, db: Db) -> Handler {
         self.db = Some(db);
+        self
+    }
+
+    /// Adds the file's skip segments to the start response (read on the
+    /// second held connection; needs [`Handler::with_db`]).
+    pub fn with_segments(mut self) -> Handler {
+        self.segments = true;
         self
     }
 
@@ -710,6 +738,16 @@ impl Handler {
                 async move { api::finish(handler.start(request).await) }
             },
         );
+        let handler = Arc::clone(self);
+        crate::server::add(
+            mux,
+            "GET /api/v1/items/{id}/segments",
+            crate::server::Level::User,
+            move |request| {
+                let handler = Arc::clone(&handler);
+                async move { api::finish(handler.segments(request).await) }
+            },
+        );
     }
 
     pub(crate) async fn start(&self, request: Request) -> Result<Response, Failure> {
@@ -809,45 +847,19 @@ impl Handler {
                 ))))
             }
         };
-        if self.access.is_some() {
-            // Cannot fail: with_access sets access and owners together.
-            let owners = self.owners.as_ref().expect("access comes with owners");
-            match held
-                .owner_library(owners.as_ref(), &item.owner_kind, &item_id)
-                .await
-            {
-                Ok(library_id) => {
-                    let visible = held
-                        .can_see(current_user.as_ref(), self.access.as_deref(), &library_id)
-                        .await
-                        .map_err(|e| Failure::internal(StartError(e.to_string())))?;
-                    if !visible {
-                        let pass = match (&self.passes, body.lounge.is_empty()) {
-                            (Some(passes), false) => {
-                                passes.pass_file(&body.lounge, &user_id, &item_id).await
-                            }
-                            _ => None,
-                        };
-                        match pass {
-                            // The room's file is the only one the pass covers.
-                            Some(file_id) => body.file_id = file_id,
-                            None => {
-                                return Err(
-                                    api::not_found("item", &item_id, "item not found").into()
-                                )
-                            }
-                        }
-                    }
-                }
-                Err(catalog::Error::NotFound) => {
-                    return Err(api::not_found("item", &item_id, "item not found").into())
-                }
-                Err(e) => {
-                    return Err(Failure::internal(StartError(format!(
-                        "library of item {item_id}: {e}"
-                    ))))
-                }
-            }
+        if let Some(file_id) = self
+            .check_access(
+                &mut held,
+                current_user.as_ref(),
+                &user_id,
+                &item.owner_kind,
+                &item_id,
+                &body.lounge,
+            )
+            .await?
+        {
+            // The room's file is the only one the pass covers.
+            body.file_id = file_id;
         }
         if item.files.is_empty() {
             return Err(api::conflict(
@@ -973,11 +985,12 @@ impl Handler {
         // The second connection: the reads after the hop, and nothing else. A
         // start with nothing to read there (a movie with no saved position)
         // takes none, because a pooled connection costs a round trip both ways.
-        let mut held = if self.progress.is_some() || item.owner_kind == OWNER_EPISODE {
-            self.held().await?
-        } else {
-            Held::None
-        };
+        let mut held =
+            if self.progress.is_some() || item.owner_kind == OWNER_EPISODE || self.segments {
+                self.held().await?
+            } else {
+                Held::None
+            };
         let resume_ms = match &self.progress {
             None => None,
             Some(progress) => {
@@ -1002,6 +1015,11 @@ impl Handler {
             }
         } else {
             NextLookup::default()
+        };
+        let segments = if self.segments {
+            held.segments(&file).await
+        } else {
+            Vec::new()
         };
         drop(held);
         // Admission runs last, once every other answer is ready, so a refusal
@@ -1103,8 +1121,120 @@ impl Handler {
             resume_position_ms: resume_ms,
             next_missing: next.missing(),
             next_episode: next.next,
+            segments,
         };
         Ok(api::write_json(StatusCode::OK, &response))
+    }
+
+    /// Checks that the user may play the item. `Ok(None)`: the user sees its
+    /// library (or the handler checks no access). `Ok(Some(file_id))`: only a
+    /// Lounge Room pass covers it, and only that one file. Otherwise 404.
+    async fn check_access(
+        &self,
+        held: &mut Held,
+        current_user: Option<&identity::User>,
+        user_id: &str,
+        owner_kind: &str,
+        item_id: &str,
+        lounge: &str,
+    ) -> Result<Option<String>, Failure> {
+        if self.access.is_none() {
+            return Ok(None);
+        }
+        // Cannot fail: with_access sets access and owners together.
+        let owners = self.owners.as_ref().expect("access comes with owners");
+        match held
+            .owner_library(owners.as_ref(), owner_kind, item_id)
+            .await
+        {
+            Ok(library_id) => {
+                let visible = held
+                    .can_see(current_user, self.access.as_deref(), &library_id)
+                    .await
+                    .map_err(|e| Failure::internal(StartError(e.to_string())))?;
+                if visible {
+                    return Ok(None);
+                }
+                let pass = match (&self.passes, lounge.is_empty()) {
+                    (Some(passes), false) => passes.pass_file(lounge, user_id, item_id).await,
+                    _ => None,
+                };
+                match pass {
+                    Some(file_id) => Ok(Some(file_id)),
+                    None => Err(api::not_found("item", item_id, "item not found").into()),
+                }
+            }
+            Err(catalog::Error::NotFound) => {
+                Err(api::not_found("item", item_id, "item not found").into())
+            }
+            Err(e) => Err(Failure::internal(StartError(format!(
+                "library of item {item_id}: {e}"
+            )))),
+        }
+    }
+
+    /// `GET /api/v1/items/{id}/segments`: the skip segments of the file a
+    /// start would play (or `?file_id=`), with the same access check. A
+    /// Lounge Room member passes `?lounge=`.
+    pub(crate) async fn segments(&self, request: Request) -> Result<Response, Failure> {
+        let item_id = request
+            .extensions()
+            .get::<crate::http::PathParams>()
+            .and_then(|params| params.get("id"))
+            .unwrap_or_default()
+            .to_string();
+        let current_user = identity::user_from(request.extensions()).cloned();
+        let user_id = current_user
+            .as_ref()
+            .map(|user| user.id.clone())
+            .unwrap_or_default();
+        let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
+        let mut file_id = query.get("file_id").unwrap_or_default().to_string();
+        let lounge = query.get("lounge").unwrap_or_default().to_string();
+
+        let mut held = self.held().await?;
+        let item = match held.item_files(self.items.as_ref(), &item_id).await {
+            Ok(item) => item,
+            Err(catalog::Error::NotFound) => {
+                return Err(api::not_found("item", &item_id, "item not found").into())
+            }
+            Err(e) => {
+                return Err(Failure::internal(StartError(format!(
+                    "item {item_id}: {e}"
+                ))))
+            }
+        };
+        if let Some(pass_file) = self
+            .check_access(
+                &mut held,
+                current_user.as_ref(),
+                &user_id,
+                &item.owner_kind,
+                &item_id,
+                &lounge,
+            )
+            .await?
+        {
+            file_id = pass_file;
+        }
+        if item.files.is_empty() {
+            return Err(api::conflict(
+                api::ErrorCode::NoPlayableFile,
+                format!("{} has no files", kind_name(&item.owner_kind)),
+            )
+            .into());
+        }
+        // No probe here: a file that was never probed has no segments yet.
+        let file = choose_file(&item.files, &file_id, true)?;
+        let segments = held.segments(&file).await;
+        drop(held);
+        Ok(api::write_json(
+            StatusCode::OK,
+            &SegmentsResponse {
+                file_id: file.id.clone(),
+                segments,
+            },
+        ))
     }
 
     /// Probes `file` and returns the saved row. It waits at most the probe
@@ -1210,6 +1340,14 @@ struct StartResponse {
     resume_position_ms: Option<i64>,
     next_episode: Option<crate::playback::NextEpisode>,
     next_missing: Option<SkippedEpisode>,
+    /// Skip segments of the file (intro, credits, ...), in time order.
+    segments: Vec<PlaybackSegment>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+struct SegmentsResponse {
+    file_id: String,
+    segments: Vec<PlaybackSegment>,
 }
 
 /// The noun used in client-facing messages.

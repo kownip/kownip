@@ -1444,6 +1444,14 @@ impl Store {
         self.update_file(id, "removed_at = NULL", Vec::new()).await
     }
 
+    /// Rewrites a file's version string and nothing else: the scan uses it to
+    /// move a row from the old `{size}-{mtime}-{dev}-{ino}` form to the
+    /// current one without treating the file as changed.
+    pub async fn set_file_version(&self, id: &str, version: &str) -> Result<()> {
+        self.update_file(id, "version = ?", vec![version.to_string().into()])
+            .await
+    }
+
     async fn update_file(&self, id: &str, set: &str, args: Vec<db::Value>) -> Result<()> {
         let query = format!("UPDATE video_files SET {set} WHERE id = ?");
         let mut tx = self.db.begin().await?;

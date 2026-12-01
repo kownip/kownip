@@ -9,6 +9,15 @@ pub const LANE_DISK: &str = "disk";
 pub const LANE_CPU: &str = "cpu";
 /// Metadata tasks.
 pub const LANE_TMDB: &str = "tmdb";
+/// Intro and credits detection reads (`segments.extract`). Its size is fixed;
+/// the governor closes it outside quiet hours and while streams transcode.
+pub const LANE_SEGMENTS: &str = "segments";
+/// The size of [`LANE_SEGMENTS`]: one file read at a time.
+pub const SEGMENTS_LANE_SIZE: i64 = 1;
+/// Detection reads that do not wait for quiet hours (`segments.extract_now`:
+/// new files and "detect now"). Fixed size [`SEGMENTS_LANE_SIZE`]; the
+/// governor closes it only while streams transcode.
+pub const LANE_SEGMENTS_NOW: &str = "segments_now";
 
 /// The configured lane sizes; 0 means auto.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -25,7 +34,8 @@ pub struct LaneSizes {
 
 impl LaneSizes {
     /// Applies the defaults for `procs` (`runtime.GOMAXPROCS`): workers
-    /// `max(4, procs)`, disk 4, cpu `max(1, procs/2)`, tmdb 1. A lane absent
+    /// `max(4, procs)`, disk 4, cpu `max(1, procs/2)`, tmdb 1, and segments and
+    /// segments_now [`SEGMENTS_LANE_SIZE`] (not configurable). A lane absent
     /// from the result (a kind's private lane) is unlimited.
     pub fn resolve(&self, procs: i64) -> std::collections::BTreeMap<String, i64> {
         let or = |v: i64, auto: i64| if v > 0 { v } else { auto };
@@ -34,6 +44,8 @@ impl LaneSizes {
         out.insert(LANE_DISK.to_string(), or(self.disk, 4));
         out.insert(LANE_CPU.to_string(), or(self.cpu, (procs / 2).max(1)));
         out.insert(LANE_TMDB.to_string(), or(self.tmdb, 1));
+        out.insert(LANE_SEGMENTS.to_string(), SEGMENTS_LANE_SIZE);
+        out.insert(LANE_SEGMENTS_NOW.to_string(), SEGMENTS_LANE_SIZE);
         out
     }
 }

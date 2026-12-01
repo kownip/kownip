@@ -371,6 +371,8 @@ pub(crate) fn version_of(meta: &std::fs::Metadata) -> String {
     version::version(meta)
 }
 
+pub(crate) use version::is_legacy_of;
+
 #[cfg(unix)]
 fn read_at(file: &std::fs::File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {
     use std::os::unix::fs::FileExt as _;

@@ -2751,6 +2751,392 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/admin/segments/files/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getSegmentFile
+      summary: A file's segments, candidates and locks
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The file.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SegmentFile" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/segments/files/{id}/resolve:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      operationId: resolveSegmentFile
+      summary: Resolve a file again from its candidates
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The file after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SegmentFile" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/segments/files/{id}/{kind}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+      - name: kind
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/SegmentKind" }
+    put:
+      operationId: setSegmentKind
+      summary: Set a kind's segments by hand
+      description: |
+        The spans become `manual` segments and the kind is locked: no source
+        changes it until it is deleted. Spans must lie inside the file, not
+        overlap, and at most one may be final.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [spans]
+              properties:
+                spans:
+                  type: array
+                  description: An empty list hides the kind.
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [start_ms]
+                    properties:
+                      start_ms: { type: integer, format: int64, minimum: 0 }
+                      end_ms: { type: [integer, "null"], format: int64 }
+                      final: { type: boolean, default: false }
+      responses:
+        "200":
+          description: The file after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SegmentFile" }
+        "400":
+          description: "`invalid_json`, `invalid_kind` or `invalid_segments`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "The file has no probed duration (`not_probed`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    delete:
+      operationId: deleteSegmentKind
+      summary: Drop a kind's manual segments and lock
+      description: |
+        The sources decide the kind again.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The file after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SegmentFile" }
+        "400":
+          description: "`invalid_kind`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/segments/files/{id}/{kind}/lock:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+      - name: kind
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/SegmentKind" }
+    post:
+      operationId: lockSegmentKind
+      summary: Keep a kind's current segments
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The file after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SegmentFile" }
+        "400":
+          description: "`invalid_kind`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "The file has no probed duration (`not_probed`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/segments/series/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getSegmentSeries
+      summary: Every episode file of a series with its segments
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The episode files (regular seasons, probed files only).
+          content:
+            application/json:
+              schema: 
+                type: object
+                required: [series_id, episodes]
+                properties:
+                  series_id: { type: string }
+                  episodes:
+                    type: array
+                    items:
+                      type: object
+                      required: [season_id, episode_id, episode, file_id, duration_ms, segments, locked_kinds]
+                      properties:
+                        season_id: { type: string }
+                        episode_id: { type: string }
+                        episode: { type: integer }
+                        file_id: { type: string }
+                        duration_ms: { type: [integer, "null"], format: int64 }
+                        segments:
+                          type: array
+                          items: { $ref: "#/components/schemas/AdminSegment" }
+                        locked_kinds:
+                          type: array
+                          items: { $ref: "#/components/schemas/SegmentKind" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/segments/scope:
+    get:
+      operationId: getSegmentScope
+      summary: What detection reads
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Every shows and movies library, and every series override.
+          content:
+            application/json:
+              schema: 
+                type: object
+                required: [libraries, series]
+                properties:
+                  libraries:
+                    type: array
+                    items: { $ref: "#/components/schemas/SegmentLibraryScope" }
+                  series:
+                    description: Series with an include or exclude.
+                    type: array
+                    items: { $ref: "#/components/schemas/SegmentSeriesScope" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/segments/scope/libraries/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    put:
+      operationId: setSegmentLibraryScope
+      summary: Set a library's detection mode and budget
+      description: |
+        Switching to `new` sets `since` to now; staying in `new` keeps it.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mode]
+              properties:
+                mode: { type: string, enum: [off, new, all] }
+                budget_bytes: { type: [integer, "null"], format: int64, minimum: 1 }
+      responses:
+        "200":
+          description: The library's scope.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SegmentLibraryScope" }
+        "400":
+          description: "`invalid_json` or `invalid_segments`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/segments/scope/series/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    put:
+      operationId: setSegmentSeriesScope
+      summary: Include or exclude a series
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [include]
+              properties:
+                include: { type: [boolean, "null"] }
+      responses:
+        "200":
+          description: The series' scope.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SegmentSeriesScope" }
+        "400":
+          description: "`invalid_json`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/segments/detect:
+    post:
+      operationId: detectSegmentsNow
+      summary: Detect segments now
+      description: |
+        Reads the seasons of a series, a season, or a file's season right away,
+        outside quiet hours and the daily budget (it still waits while the
+        server is busy streaming), then compares them. Scope does not apply.
+        Seasons already read are compared again.
+
+        A movie (or a movie file) has no season to compare with: only a
+        credits model finds its credits. Its files are read (end window only)
+        and detected; without a credits model the job does nothing.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind, id]
+              properties:
+                kind: { type: string, enum: [series, season, movie, file] }
+                id: { type: string }
+      responses:
+        "202":
+          description: The job; progress at `Location` (`GET /api/v1/jobs/{id}`).
+          content:
+            application/json:
+              schema: 
+                type: object
+                required: [job_id, promoted]
+                properties:
+                  job_id: { type: string }
+                  promoted:
+                    type: boolean
+                    description: The same job was already queued and now runs first.
+        "400":
+          description: "`invalid_json` or `invalid_kind`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "Detection is off (`detection_off`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/libraries:
     get:
       operationId: listLibraries
@@ -5277,6 +5663,48 @@ paths:
             Retry-After:
               description: Suggested wait before retrying, in seconds.
               schema: { type: integer, minimum: 1 }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/items/{id}/segments:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getItemSegments
+      summary: Skip segments of a movie or episode
+      description: |
+        The segments of the file a playback start would pick, or of
+        `file_id`. Same access rule as the playback start; a Lounge Room
+        member passes `lounge`.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - { name: file_id, in: query, schema: { type: string } }
+        - { name: lounge, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The file and its segments, in time order.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [file_id, segments]
+                properties:
+                  file_id: { type: string }
+                  segments:
+                    type: array
+                    items: { $ref: "#/components/schemas/PlaybackSegment" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: Unknown item (`not_found`) or file (`file_not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The item has no files (`no_playable_file`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -8196,6 +8624,7 @@ components:
         - `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.
         - `invalid_schedule` (400): The schedule is not a valid interval or cron pattern.
         - `invalid_season` (400): The season is not a number.
+        - `invalid_segments` (400): The segment request is invalid; `details.field` names the field.
         - `invalid_setting` (400): The settings request is invalid.
         - `invalid_size_limits` (400): The size limits are invalid.
         - `invalid_sort` (400): The sort order is not one of the allowed values.
@@ -8235,6 +8664,7 @@ components:
         - `already_running` (409): The same job is already running.
         - `already_set_up` (409): An administrator already exists.
         - `client_is_public` (409): A public client has no secrets.
+        - `detection_off` (409): Intro and credits detection is off, or ffmpeg is missing.
         - `download_client_name_taken` (409): Another download client has that name.
         - `email_taken` (409): Another user has this email address.
         - `format_name_taken` (409): Another custom format has that name.
@@ -8331,6 +8761,7 @@ components:
         - invalid_scan_schedule
         - invalid_schedule
         - invalid_season
+        - invalid_segments
         - invalid_setting
         - invalid_size_limits
         - invalid_sort
@@ -8370,6 +8801,7 @@ components:
         - already_running
         - already_set_up
         - client_is_public
+        - detection_off
         - download_client_name_taken
         - email_taken
         - format_name_taken
@@ -9272,6 +9704,39 @@ components:
         KOWNIP_JOBS_PRUNE_SCHEDULE:
           type: [string, "null"]
           description: When kownip deletes finished jobs, tasks and log lines past the history limits, as an interval such as `1h` (at least `1m`) or a cron schedule such as `30 * * * *`.
+        KOWNIP_SEGMENTS_DETECT:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: Whether kownip finds intros and credits in episodes from their own audio and picture. Applies after a restart.
+        KOWNIP_SEGMENTS_QUIET_HOURS:
+          type: [string, "null"]
+          description: When intro and credits detection may read files, as `HH:MM-HH:MM` in the server time zone (may wrap past midnight). Empty means any time. Applies after a restart.
+        KOWNIP_SEGMENTS_SCHEDULE:
+          type: [string, "null"]
+          description: How often kownip looks for episodes to detect intros and credits in, as an interval such as `6h` (at least `1m`) or a cron schedule such as `0 2 * * *`. Applies after a restart.
+        KOWNIP_SEGMENTS_NEW_ANYTIME:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: Whether the season of a newly added episode is read right away, outside the quiet hours (never while someone is watching). Applies after a restart.
+        KOWNIP_SEGMENTS_INTRODB:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: Whether kownip imports intro and credits times from the IntroDB daily export (ODbL). On by default. Applies after a restart.
+        KOWNIP_SEGMENTS_THEINTRODB:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: Whether kownip asks TheIntroDB for intro and credits times, sending the TMDB id, season, episode and duration of each file in scope. Off by default. Applies after a restart.
+        KOWNIP_SEGMENTS_ANISKIP:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: Whether kownip asks AniSkip for anime opening and ending times, by MyAnimeList id and episode. Off by default. Applies after a restart.
+        KOWNIP_SEGMENTS_TRUST_COMMUNITY:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: Whether detection trusts community times that fit the file. A movie they cover is not read. In a season, the episodes they cover are read only as a sample of three that checks the community intros; if detection mostly disagrees, the whole season is read and detection wins. On by default. Applies after a restart.
+        KOWNIP_SEGMENTS_CREDITS_MODEL:
+          type: [string, "null"]
+          description: Path to a credits model file. Empty means no model (movies are then not detected). Applies after a restart.
         KOWNIP_METADATA_TMDB_RATE:
           type: [integer, "null"]
           minimum: 1
@@ -10328,9 +10793,116 @@ components:
           oneOf:
             - $ref: "#/components/schemas/SkippedEpisode"
             - type: "null"
+        segments:
+          description: |
+            Skip segments of the played file, in time order (the same list as
+            `GET /api/v1/items/{id}/segments`). Empty when none are known.
+          type: array
+          items: { $ref: "#/components/schemas/PlaybackSegment" }
+    PlaybackSegment:
+      type: object
+      description: |
+        A part of a file a player may offer to skip. `end_ms` null means the
+        segment runs to the end of the file. "Skip credits" jumps to the end
+        of the block; autoplay of the next episode waits for the block marked
+        `final` (the last credits block; a mid-episode credits block is not
+        final).
+      required: [kind, start_ms, end_ms, final]
+      properties:
+        kind: { $ref: "#/components/schemas/SegmentKind" }
+        start_ms: { type: integer, format: int64, minimum: 0 }
+        end_ms: { type: [integer, "null"], format: int64 }
+        final: { type: boolean }
+    SegmentKind:
+      type: string
+      enum: [intro, recap, credits, post_credits, preview]
+    SegmentSource:
+      type: string
+      description: Who found a segment. `manual` is an admin edit.
+      enum: [manual, chapter, introdb, theintrodb, aniskip, plex, fingerprint, visual, subtitle]
+    AdminSegment:
+      type: object
+      required: [kind, start_ms, end_ms, final, source, confidence, locked]
+      properties:
+        kind: { $ref: "#/components/schemas/SegmentKind" }
+        start_ms: { type: integer, format: int64 }
+        end_ms: { type: [integer, "null"], format: int64 }
+        final: { type: boolean }
+        source: { $ref: "#/components/schemas/SegmentSource" }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        locked:
+          type: boolean
+          description: An admin edit or lock; no source overwrites it.
+    SegmentCandidate:
+      type: object
+      required: [source, kind, start_ms, end_ms, final, confidence, stale]
+      properties:
+        source: { $ref: "#/components/schemas/SegmentSource" }
+        kind: { $ref: "#/components/schemas/SegmentKind" }
+        start_ms: { type: integer, format: int64 }
+        end_ms: { type: [integer, "null"], format: int64 }
+        final: { type: boolean }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        stale:
+          type: boolean
+          description: Made for an earlier version of the file; not used.
+        detail:
+          description: Source-specific facts, as the source stored them.
+    SegmentFile:
+      type: object
+      required: [file_id, duration_ms, content_key, segments, candidates, locked_kinds]
+      properties:
+        file_id: { type: string }
+        duration_ms: { type: [integer, "null"], format: int64 }
+        content_key:
+          type: [string, "null"]
+          description: Size and duration; segments of another key are stale.
+        segments:
+          type: array
+          items: { $ref: "#/components/schemas/AdminSegment" }
+        candidates:
+          description: Every source's candidates, stale ones included.
+          type: array
+          items: { $ref: "#/components/schemas/SegmentCandidate" }
+        locked_kinds:
+          description: Kinds no source changes (an empty locked kind stays empty).
+          type: array
+          items: { $ref: "#/components/schemas/SegmentKind" }
+    SegmentLibraryScope:
+      type: object
+      required: [library_id, kind, mode, since, budget_bytes, read_today_bytes]
+      properties:
+        library_id: { type: string }
+        kind:
+          type: string
+          enum: [shows, movies]
+          description: Movies libraries are read only when a credits model is installed.
+        mode:
+          type: string
+          enum: [off, new, all]
+          description: |
+            `all` (the default) reads every episode or movie; `new` only files
+            added since the library was set to `new` (`since`); `off` none.
+        since: { type: [integer, "null"], format: int64, description: "Unix ms." }
+        budget_bytes:
+          type: [integer, "null"]
+          format: int64
+          description: |
+            Daily read budget. Scheduled reads of older files wait for the next
+            day once the day's reads reach it; new files and "detect now" are
+            never held back. Null = no limit.
+        read_today_bytes: { type: integer, format: int64 }
+    SegmentSeriesScope:
+      type: object
+      required: [series_id, include]
+      properties:
+        series_id: { type: string }
+        include:
+          type: [boolean, "null"]
+          description: true = always read, false = never, null = the library decides.
     ServerInfo:
       type: object
-      required: [name, version, spec_version, signin, oidc_provider]
+      required: [name, version, spec_version, signin, oidc_provider, attributions]
       properties:
         name:
           type: string
@@ -10341,6 +10913,10 @@ components:
         oidc_provider:
           type: boolean
           description: Whether other apps can sign in through this server (OpenID Connect). True when `KOWNIP_SERVER_PUBLIC_URL` is an https address (or a loopback address) and the signing keys could be opened.
+        attributions:
+          type: array
+          items: { type: string }
+          description: Data licence lines a client shows on its about page, for example the IntroDB ODbL line while `KOWNIP_SEGMENTS_INTRODB` is on. Empty when no such data is used.
     SigninInfo:
       type: object
       description: What the sign-in page offers and shows.

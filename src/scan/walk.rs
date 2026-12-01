@@ -13,7 +13,7 @@ use super::{add_failures, FileError, Owner, Progress, Result as ScanResult, Scan
 use crate::catalog::{self, Library, VideoFile};
 use crate::metadata::TitleRef;
 use crate::platform::tasks::{self, NewTask, Priority, Runtime, Task, TaskFailure};
-use crate::storage::local::version_of;
+use crate::storage::local::{is_legacy_of, version_of};
 use crate::timestamp::Timestamp;
 
 /// How many files the walk indexes, stamps and turns into probe tasks at a
@@ -383,7 +383,26 @@ impl Walker<'_> {
         let mut probes: Vec<NewTask> = Vec::new();
         for disk in stats {
             self.state.result.found += 1;
-            match existing.get(&disk.rel) {
+            // A row stamped with the old version form (device and inode
+            // included) is the same file if size and mtime match: rewrite the
+            // version and carry on as if it had not changed.
+            let upgraded;
+            let ex = match existing.get(&disk.rel) {
+                Some(ex) if is_legacy_of(&ex.version, &disk.version) => {
+                    self.scanner
+                        .store
+                        .set_file_version(&ex.id, &disk.version)
+                        .await
+                        .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
+                    upgraded = VideoFile {
+                        version: disk.version.clone(),
+                        ..ex.clone()
+                    };
+                    Some(&upgraded)
+                }
+                other => other,
+            };
+            match ex {
                 None => {
                     let Some(owner) = self.resolve(&disk.rel).await? else {
                         continue;

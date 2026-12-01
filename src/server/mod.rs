@@ -146,6 +146,11 @@ pub struct Deps {
     pub diagnostics: Option<Arc<crate::admin::diagnostics::Diagnostics>>,
     /// Issues users sent; when set, the issue routes are served.
     pub issues: Option<Arc<crate::admin::issues::Service>>,
+    /// The admin segment routes (`/api/v1/admin/segments/...`).
+    pub segments: Option<Arc<crate::segments::http::Handler>>,
+    /// Data licence lines shown in `GET /api/v1/server` (the IntroDB ODbL
+    /// line while that source is on).
+    pub attributions: Vec<String>,
     /// Title requests (`/api/v1/requests`, `/api/v1/admin/requests/...`).
     pub requests: Option<Arc<crate::acquisition::requests::Requests>>,
 }
@@ -310,6 +315,7 @@ impl Server {
             .clone()
             .map(|store| Arc::new(crate::catalog::signin_art::SigninArt::new(store)));
         let art = signin_art.clone();
+        let attributions: Arc<Vec<String>> = Arc::new(deps.attributions.clone());
         add(
             &mut mux,
             "GET /api/v1/server",
@@ -319,9 +325,10 @@ impl Server {
                 let version = version.clone();
                 let signin = Arc::clone(&features);
                 let art = art.clone();
+                let attributions = Arc::clone(&attributions);
                 async move {
                     let info = signin_info(&signin, art.as_deref()).await;
-                    server_info(&name(), &version, signin.features(), info)
+                    server_info(&name(), &version, signin.features(), info, &attributions)
                 }
             },
         );
@@ -650,6 +657,9 @@ impl Server {
         if let Some(issues) = deps.issues.clone() {
             crate::admin::issues::http::Handler::new(issues).routes(&mut mux);
         }
+        if let Some(segments) = deps.segments.clone() {
+            segments.routes(&mut mux);
+        }
 
         // vod serves paths without a prefix. Every /video/ request must carry a
         // valid signed token as its first segment; the mount checks it and
@@ -955,6 +965,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             &app.preferences,
         ))))
         .with_db(app.db.clone())
+        .with_segments()
         .with_access(
             Arc::clone(&access),
             Arc::clone(&app.store) as Arc<dyn start::OwnerLibraries>,
@@ -1129,6 +1140,11 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         ))),
         diagnostics: Some(diagnostics),
         requests: Some(Arc::clone(&app.requests)),
+        segments: Some(Arc::new(crate::segments::http::Handler::new(
+            app.db.clone(),
+            app.segments.clone(),
+        ))),
+        attributions: app.attributions.clone(),
     };
     Server::new(deps)
 }
@@ -1394,6 +1410,7 @@ struct ServerInfoBody {
     spec_version: String,
     signin: SigninInfoBody,
     oidc_provider: bool,
+    attributions: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -1427,7 +1444,13 @@ async fn signin_info(
     }
 }
 
-fn server_info(name: &str, version: &str, features: Features, signin: SigninInfoBody) -> Response {
+fn server_info(
+    name: &str,
+    version: &str,
+    features: Features,
+    signin: SigninInfoBody,
+    attributions: &[String],
+) -> Response {
     api::write_json(
         StatusCode::OK,
         &ServerInfoBody {
@@ -1436,6 +1459,7 @@ fn server_info(name: &str, version: &str, features: Features, signin: SigninInfo
             spec_version: SPEC_VERSION.to_string(),
             signin,
             oidc_provider: features.oidc_provider,
+            attributions: attributions.to_vec(),
         },
     )
 }

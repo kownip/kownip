@@ -776,6 +776,103 @@ fn registry() -> Vec<Setting> {
         .advanced()
         .writable(),
         setting(
+            "admin.settings.segments.detect",
+            "Intro and credits detection",
+            "jobs",
+            SettingType::Enum,
+            "Find intros and credits in episodes from their own audio and picture, so players can offer Skip intro and Skip credits. Files are read only in the quiet hours and never while someone is watching. Applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value("true")
+        .options(&["true", "false"]),
+        setting(
+            "admin.settings.segments.quiet_hours",
+            "Detection quiet hours",
+            "jobs",
+            SettingType::Str,
+            "When intro and credits detection may read files, as HH:MM-HH:MM in the server time zone, for example 01:00-06:00 or 23:00-07:00. Empty means any time. Applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value(""),
+        setting(
+            "admin.settings.segments.schedule",
+            "Detection schedule",
+            "jobs",
+            SettingType::Schedule,
+            "How often kownip looks for episodes to detect intros and credits in: every so often (6h) or on a cron schedule such as 0 2 * * *, in the server time zone. Applies after a restart.",
+        )
+        .default_value("6h0m0s")
+        .startup()
+        .advanced()
+        .writable(),
+        setting(
+            "admin.settings.segments.new_anytime",
+            "Detect new episodes right away",
+            "jobs",
+            SettingType::Enum,
+            "Read the season of a newly added episode right away, outside the quiet hours, so its Skip intro button is there soon. Never while someone is watching. Applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value("true")
+        .options(&["true", "false"]),
+        setting(
+            "admin.settings.segments.introdb",
+            "IntroDB intros and credits",
+            "jobs",
+            SettingType::Enum,
+            "Import intro and credits times from the IntroDB daily export (introdb.app, ODbL). kownip downloads one file a day and sends nothing about your library. Detection and admin edits come first; IntroDB times are used only where they fit the file. Applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value("true")
+        .options(&["true", "false"]),
+        setting(
+            "admin.settings.segments.theintrodb",
+            "TheIntroDB intros and credits",
+            "jobs",
+            SettingType::Enum,
+            "Ask TheIntroDB (theintrodb.org) for intro and credits times. kownip sends the TMDB id, season, episode and file duration of each episode and movie in scope, so the service sees which titles you have. At most 20 requests per 10 seconds; answers are kept for 7 days (no data) or 30 days. Applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value("false")
+        .options(&["true", "false"]),
+        setting(
+            "admin.settings.segments.aniskip",
+            "AniSkip openings and endings",
+            "jobs",
+            SettingType::Enum,
+            "Ask AniSkip (aniskip.com) for anime opening and ending times. kownip sends the MyAnimeList id and episode number, so the service sees which titles you have. Only episodes with a MyAnimeList id are asked. Applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value("false")
+        .options(&["true", "false"]),
+        setting(
+            "admin.settings.segments.trust_community",
+            "Skip detection where community times fit",
+            "jobs",
+            SettingType::Enum,
+            "Read only three episodes per season where a community source already has intro and credits times that fit the files, to check its intros; read the whole season if they do not match. A movie with community credits is not read. Saves reads on slow storage; detection checks every file when this is off. Detect now always reads. Applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value("true")
+        .options(&["true", "false"]),
+        setting(
+            "admin.settings.segments.credits_model",
+            "Credits model file",
+            "jobs",
+            SettingType::Path,
+            "Path to a credits model file. With a model, kownip finds credits that have no shared music, and the credits of movies. Empty means no model. Applies after a restart.",
+        )
+        .startup()
+        .advanced()
+        .writable(),
+        setting(
             "admin.settings.metadata.tmdb_rate",
             "TMDB requests per second",
             "metadata",
@@ -1309,6 +1406,15 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
             cfg.metadata_episodes_without_files = text.to_string()
         }
         "KOWNIP_JOBS_PRUNE_SCHEDULE" => cfg.jobs_prune_schedule = text.to_string(),
+        "KOWNIP_SEGMENTS_DETECT" => cfg.segments_detect_off = text == "false",
+        "KOWNIP_SEGMENTS_QUIET_HOURS" => cfg.segments_quiet_hours = text.to_string(),
+        "KOWNIP_SEGMENTS_SCHEDULE" => cfg.segments_schedule = text.to_string(),
+        "KOWNIP_SEGMENTS_NEW_ANYTIME" => cfg.segments_new_off = text == "false",
+        "KOWNIP_SEGMENTS_INTRODB" => cfg.segments_introdb = text == "true",
+        "KOWNIP_SEGMENTS_THEINTRODB" => cfg.segments_theintrodb = text == "true",
+        "KOWNIP_SEGMENTS_ANISKIP" => cfg.segments_aniskip = text == "true",
+        "KOWNIP_SEGMENTS_TRUST_COMMUNITY" => cfg.segments_trust_community = text == "true",
+        "KOWNIP_SEGMENTS_CREDITS_MODEL" => cfg.segments_credits_model = text.to_string(),
         "KOWNIP_SERVER_TIMEZONE" => cfg.timezone = text.to_string(),
         _ => {}
     }
@@ -1492,6 +1598,15 @@ mod tests {
             "KOWNIP_METADATA_STILLS_MAX_AGE",
             "KOWNIP_METADATA_EPISODES_WITHOUT_FILES",
             "KOWNIP_JOBS_PRUNE_SCHEDULE",
+            "KOWNIP_SEGMENTS_DETECT",
+            "KOWNIP_SEGMENTS_QUIET_HOURS",
+            "KOWNIP_SEGMENTS_SCHEDULE",
+            "KOWNIP_SEGMENTS_NEW_ANYTIME",
+            "KOWNIP_SEGMENTS_INTRODB",
+            "KOWNIP_SEGMENTS_THEINTRODB",
+            "KOWNIP_SEGMENTS_ANISKIP",
+            "KOWNIP_SEGMENTS_TRUST_COMMUNITY",
+            "KOWNIP_SEGMENTS_CREDITS_MODEL",
             "KOWNIP_METADATA_TMDB_RATE",
             "KOWNIP_METADATA_TMDB_BURST",
             "KOWNIP_METADATA_TMDB_TASK_SHARE",
@@ -1752,8 +1867,10 @@ mod tests {
         for s in settings().iter().filter(|s| s.startup) {
             assert!(s.writable, "{}: a start-up setting is editable", s.key);
         }
-        // The public URL applies live, so it is not a start-up setting.
-        assert_eq!(settings().iter().filter(|s| s.startup).count(), 9);
+        // The public URL applies live, so it is not a start-up setting. The
+        // intro and credits settings (detection, new episodes and the three community
+        // sources) are read at start.
+        assert_eq!(settings().iter().filter(|s| s.startup).count(), 18);
     }
 
     #[test]
@@ -1826,6 +1943,8 @@ mod tests {
             "KOWNIP_METADATA_STILLS_MAX_SIZE",
             "KOWNIP_METADATA_STILLS_MAX_AGE",
             "KOWNIP_JOBS_PRUNE_SCHEDULE",
+            "KOWNIP_SEGMENTS_SCHEDULE",
+            "KOWNIP_SEGMENTS_CREDITS_MODEL",
             "KOWNIP_METADATA_TMDB_RATE",
             "KOWNIP_METADATA_TMDB_BURST",
             "KOWNIP_METADATA_TMDB_TASK_SHARE",
