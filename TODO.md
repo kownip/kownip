@@ -54,30 +54,12 @@ submission to the community databases: GitHub issue #7 (low priority).
 into kow `main` as 0762dfd, refactor/merge-admin). Any kow segments work (admin screen, skip buttons) starts from kow
 `main`. The moss branch has no kow changes and is on moss `main` 5a24dec.
 
-**Status (2026-11-25, uncommitted on feat/media-segments):** S0 to S5 code is written and tested (segments,
-config and server tests pass); `make check` not yet run. S3 follow-ups (movies, late window, subtitle gaps, budget,
-scope, scan hand-off) are done. S4 is done in moss (detection is on by default, not off). The "skip detection
-where community data passed" setting (`KOWNIP_SEGMENTS_TRUST_COMMUNITY`), the credits model hook
-(`KOWNIP_SEGMENTS_CREDITS_MODEL`, `segments-dev --scorer`) and per-source scoring (`segments-dev eval --db`) are
-done. S5 rest: issue #7 keys (low priority), a MAL id source for AniSkip, a per-source score run on starr data.
+**Status (2026-12-01):** S0 to S5 code is merged into main (segment migrations are 0061 to 0063). Still open: the S2 and S3 gates (harness runs on starr data) and the S5 rest below.
 
-- [ ] **S0. Stable file versions on FUSE mounts.** `src/storage/local/version.rs` puts device and inode in the file
-  version, so a remount or container restart can change every version: segments and fingerprints would look stale,
-  and scan re-probes (a Usenet download on nzbDAV mounts). Decide the new identity (size + mtime, plus inode only
-  where it is stable) and how existing rows migrate. Gate: a test where device and inode change but size and mtime do
-  not keeps the version; a test where size or mtime changes gives a new one; `make check`. Branch: feat/media-segments, worktree: ../kownip-worktrees/media-segments/moss
-- [ ] **S1. Segment model, chapters and gold-set inputs.** Migration 0048 for `segment_sources`,
-  `media_segments` (keyed by file id + content key, not the inode version), the resolver (doc 5.1: manual > chapter >
-  agreement > detection > community; Plex rows never resolved), the file check (5.2), chapters from the stored
-  `media_info`. Dev tools only (not product sources): the IntroDB export parser (sha256 from `manifest.json`, match by
-  series IMDb id + season + episode) and a re-runnable Plex database importer (path + size + duration within 1 s),
-  both writing to `segment_sources` for the gold set. Gate: tests for the resolver order, the file check (out of
-  range, PAL ratio, credits gap), the export parser on a fixture CSV, the Plex importer on a fixture database (empty
-  paths, duplicate paths, stale markers, `pv:final`), the chapter name mapping; `make check`. Branch: feat/media-segments, worktree: ../kownip-worktrees/media-segments/moss
 - [ ] **S2. Segment evaluation harness.** A dev command; gold set = Plex markers on `ssh starr` cross-referenced with
   the IntroDB export (agree within 5 s). Scores each source or detector: edges within 2 s and 5 s, missed, per kind;
   lists Plex/IntroDB disagreements with native's value for review by hand. Gate: on starr data it reproduces the
-  coverage and agreement tables in doc section 3.1. Branch: feat/media-segments, worktree: ../kownip-worktrees/media-segments/moss
+  coverage and agreement tables in doc section 3.1.
 - [ ] **S3. Native detection: extract and compare** (doc 5.3). Needs S0 and ffmpeg. Per file extract task (lanes
   `disk` + new `segments`, size 1, counts against the transcode process cap): one ffmpeg pass over the intro window
   (25% or 10 min) and the end window, giving PCM for `rusty-chromaprint`, 2 fps grey frames for perceptual hashes,
@@ -87,14 +69,7 @@ done. S5 rest: issue #7 keys (low priority), a MAL id source for AniSkip, a per-
   cut, keyframe, chapter; 5 s in, 2 s out). A time-aware Governor for quiet hours and a daily byte budget per library.
   Tune on a cached sample from the starr FUSE mounts (pull once). Gate: harness on the gold set: intros at least 90%
   within 5 s, credits reported; a test that each file is read once (a second run reads nothing); Governor tests;
-  `make check`. Branch: feat/media-segments, worktree: ../kownip-worktrees/media-segments/moss
-- [ ] **S4. Settings, scope, API and admin edits** (doc 1.1, 5.4). Server switch for segment detection, on by
-  default (off = no tasks, no reads). Per library mode (off / new items only / all), per-show include/exclude, quiet
-  hours, byte budget, "new items ignore quiet hours" (on). Admin "detect now" on a show, season or item, and job
-  progress. Segments in the playback start response (kind, start, end, `final`) and `GET /api/v1/items/{id}/segments`.
-  Admin routes: list with every source's candidates, edit, lock, delete, re-resolve. Spec entries. Gate: API tests
-  (switch off queues nothing, scope and overrides respected, manual and locked win, re-resolve keeps locked rows,
-  `end_ms` null); spec; `make check`. Client skip buttons follow (kow, nip-apple).
+  `make check`.
 - [ ] **S5. Opt-in community sources** (doc 5.5). Each off by default: IntroDB daily export import (ODbL attribution
   in the server info only when its data is used), TheIntroDB and AniSkip lookups in a lane `introdb_api` with a token
   bucket under 30 per 10 s for TheIntroDB (send `duration_ms` and `details=true`) and under 120 per window for AniSkip;
