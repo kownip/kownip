@@ -5,8 +5,8 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `44a7e3df872fdd0fc581481bd1b02856ad1d06e5` (`feat(requests): dedupe requests, add request jobs, episode order and job subject`)
-- Copied: 2026-11-29, from a clean working tree (no uncommitted changes under `api/`)
+- moss commit: `441a9dd12615e3aa19ba5104e94b56ee7e8fcf0f` (`merge: fix/title-list-revalidate into main`)
+- Copied: 2026-12-01, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 
 To refresh: run `api/sync.sh`, then `npm run gen:api` in `web/`, check the

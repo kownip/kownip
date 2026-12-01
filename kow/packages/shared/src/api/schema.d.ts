@@ -3271,9 +3271,10 @@ export interface paths {
          *     and there is no total. Sorts are `added_desc` (the default),
          *     `release_desc`, `rating_desc` and `title`. There is no free-form query;
          *     `q` is accepted only on a library's list.
-         *     Responses carry an `ETag` and `Cache-Control: private, max-age=60`. A
-         *     request whose `If-None-Match` matches the `ETag` gets `304` with no
-         *     body and no title query. The tag changes whenever a library the user
+         *     Responses carry an `ETag` and `Cache-Control: private, no-cache`. The
+         *     client revalidates every time (`If-None-Match`), so a delete or an
+         *     import shows at once. A request whose `If-None-Match` matches the
+         *     `ETag` gets `304` with no body and no title query. The tag changes whenever a library the user
          *     may see changes, so a cached page is never older than the last change
          *     to its libraries.
          */
@@ -3381,9 +3382,10 @@ export interface paths {
          *     "Anime" plus "Just added" is `just_added` with `genre=Anime`. The row
          *     fixes its sort: `sort` may only repeat it. Paging is by cursor, with
          *     `has_more` and no total. `q` is not accepted here.
-         *     Responses carry an `ETag` and `Cache-Control: private, max-age=60`. A
-         *     request whose `If-None-Match` matches the `ETag` gets `304` with no
-         *     body and no title query. The tag changes whenever a library the user
+         *     Responses carry an `ETag` and `Cache-Control: private, no-cache`. The
+         *     client revalidates every time (`If-None-Match`), so a delete or an
+         *     import shows at once. A request whose `If-None-Match` matches the
+         *     `ETag` gets `304` with no body and no title query. The tag changes whenever a library the user
          *     may see changes, so a cached page is never older than the last change
          *     to its libraries.
          */
@@ -3415,9 +3417,10 @@ export interface paths {
          *     `listEpisodes`. The default sort is `title`; `added_desc`,
          *     `release_desc` and `rating_desc` order by the same keys as the
          *     cross-library list.
-         *     Responses carry an `ETag` and `Cache-Control: private, max-age=60`. A
-         *     request whose `If-None-Match` matches the `ETag` gets `304` with no
-         *     body and no title query. The tag changes whenever a library the user
+         *     Responses carry an `ETag` and `Cache-Control: private, no-cache`. The
+         *     client revalidates every time (`If-None-Match`), so a delete or an
+         *     import shows at once. A request whose `If-None-Match` matches the
+         *     `ETag` gets `304` with no body and no title query. The tag changes whenever a library the user
          *     may see changes, so a cached page is never older than the last change
          *     to its libraries.
          */
@@ -8127,7 +8130,14 @@ export interface components {
              * @enum {string}
              */
             transcode_reason?: "codec_unsupported" | "resolution" | "quality" | "burn_subtitle";
-            /** @description Signed, relative to the server origin. Open it as it is. */
+            /**
+             * @description Signed, relative to the server origin. Open it as it is. The
+             *     stream lists every text subtitle track the engine serves, and the
+             *     selected one (`tracks.subtitle`) is its default. A client that
+             *     draws subtitles itself keeps the stream's subtitle tracks off; a
+             *     native player (fullscreen, AirPlay) can show any of them without
+             *     a new stream. Picture tracks (PGS) are never in the stream.
+             */
             url: string;
             /** Format: date-time */
             expires_at: string;
