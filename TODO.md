@@ -30,22 +30,6 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   history), an import test that a target's row id wins, a redownload test for the log level; spec if the target
   shape shows; `make check`.
 
-- [ ] **Say why a streamed file can't play, and warn before a client change orphans files.** (Found 2026-11-30: a
-  `.kownip-stream` marker whose Usenet provider is no longer set up shows "Failed to probe this file".) (1) A marker
-  that cannot be opened fails with its own code (e.g. `source_unavailable`, not `probe_failed`) and a reason:
-  provider not set up, engine not running, job gone, open timed out. `probe_now` (`src/playback/start/mod.rs`) stops
-  discarding the cause and logs it. (2) An unavailable source is not a probe failure: it is not kept in the 10-minute
-  failure memory (`src/scan/probe.rs`), and adding or editing a download client clears remembered failures for
-  markers. (3) moss counts the items that depend on a client (markers whose provider key matches it; open grabs), and
-  kow can ask for that count before a delete, and before an edit that changes the provider key (host, port, user).
-  (4) Delete takes a choice: keep the items (they show as unavailable and play again if the same provider is added
-  back) or re-download them (their episodes and films go back to Wanted and are searched again). The default is not
-  to block the delete. Gate: start tests for each unavailable reason (code and message); a test that a re-added
-  provider plays at once (no remembered failure); store tests for the dependents count (delete and key-changing
-  edit); delete tests for both choices; spec updated and re-pinned in kow; `make check`. kow follows in "Clear
-  messages for files that can't stream". Branch: feat/other-apps, worktree:
-  ../kownip-worktrees/other-apps/moss
-
 - [ ] **Fix the server-info tests broken by the passkeys switch** (found 2026-11-23, after `4f527ba`
   "feat(signin): apply the public URL at once and add a passkeys switch"). `GET /api/v1/server` no longer returns
   `passkeys` (it is null), so `server::tests::server_info_needs_no_sign_in` and
@@ -180,45 +164,20 @@ done by the agent), merge both branches, then delete this section.
 
 ## Other apps read the library (Jellyfin, Emby, Kodi, Infuse, Plex)
 
-Design: `docs/other-apps.md` (local file, so a brief must carry what it needs). Planned 2026-11-30. Order: X1, then
-X2 and X3 (either order), then X4a-X4e (X4a any time). X1 waits for "Say why a streamed file can't play". X3 and U7 share
-one WebDAV server (design 6.4).
+Design: `docs/other-apps.md` (local file, so a brief must carry what it needs). Planned 2026-11-30. X1 to X4d
+are merged. X3 and U7 share one WebDAV server (design 6.4).
 
-- [ ] **X1. Access keys and one byte server.** `access_keys` table and admin API (create shows the secret once, list,
-  revoke); a key reads as its user, library visibility checked per request. Per-file URLs `/x/<key id>/<mac>/<file
-  id>/<name>` (mac = HMAC of the file id with the key secret; no expiry; mac hidden in logs). The download link's byte
-  serving moves to one shared server used by the link, `/x/` and later WebDAV, adding Content-Type, ETag, If-None-Match,
-  If-Range, `inline`, and 503 with the reason for an unavailable source. The export tree function (`src/export/tree.rs`,
-  design section 3). Gate: design 4.4 plus tree tests (marker extension, name clashes, unsafe names, removed files);
-  spec re-pinned in kow; `make check`. Branch: feat/other-apps, worktree: ../kownip-worktrees/other-apps/moss (after
-  item "Say why", same branch)
-- [ ] **X2. `.strm` export.** Settings (enabled, folder outside every library root and the data dir, key, base URL,
-  `on_demand` or `all`), the `.kownip-export` folder marker, the `export_strm` job (full idempotent diff, debounced
-  wakes after scan, delete, rename, move, revoke and setting change; hourly; rebuild now); after-scan hooks become a
-  list. Gate: design 5.4 (job tests on a temp folder, a test per wake, setting validation, Jellyfin plays and seeks an
-  on-demand episode); spec; `make check`. Branch: feat/other-apps, worktree: ../kownip-worktrees/other-apps/moss
-- [ ] **X3. WebDAV library tree.** Read-only `/dav/library/` (OPTIONS, PROPFIND depth 0/1, GET/HEAD through the byte
-  server, writes 405), HTTP Basic with an access key, off by default; first check the `dav-server` crate and record the
-  choice in the design. Gate: design 6.5 (PROPFIND, Range, auth, no source read on PROPFIND; Infuse or VLC, rclone and
-  Finder by hand); spec; `make check`. Branch: feat/other-apps, worktree: ../kownip-worktrees/other-apps/moss
-- [ ] **X4a. macOS mount spike.** Can a standard user mount a localhost NFS share with no admin password? Research:
-  `docs/other-apps-x4-research.md` (decided 2026-11-30: kownip is open source; a mount visible only to moss's own macOS
-  user is fine). Gate: on macOS 26 as a standard user, a toy read-only `nfsserve` server mounts with `mount_nfs`, no
-  `sudo`; `ls` and `cat` work; a 4 GiB file streams at over 200 MB/s; killing the server makes `ls` fail within 10 s
-  (soft mount) and `umount -f` works. If it needs root, record the prompt flow and re-decide before X4b.
-- [ ] **X4b. Read-only NFSv3 export from moss** (macOS; Linux optional), on `nfsserve`, listing from the export tree
-  (X1) and reading through the byte server. After X1 and X4a. Gate: a media server (Jellyfin or Plex) and Sonarr on the
-  same Mac scan a test library through the mount and play a file; `ffprobe` of an on-demand file stays under a measured
-  bound of upstream fetches; sampled ranges match the HTTP bytes; 24-hour soak with no hang.
-- [ ] **X4c. Mount supervisor** (all platforms): one setting "Mount the library at", mount at start, unmount at stop,
-  clean a stale mount on start (`fusermount3 -uz`, `umount -f`), state shown in admin. Gate: `kill -9` moss, restart,
-  the mount works again with no manual step on macOS and Linux; a Docker consumer recovers through its healthcheck.
-- [ ] **X4d. Linux `fuser` read-only filesystem** (feature-gated, tokio bridged with a runtime handle). Gate: the
-  compose recipe (research section 5) on a real Linux host with a media server in a second container through `rslave`;
-  random 1 MiB reads finish with no ENOTCONN; results replace the "untested" notes in the research file.
+- [ ] **X5. Other apps: checks by hand** (X1 to X4d are merged; these parts of their gates need a person and real
+  apps). (1) Jellyfin plays and seeks an on-demand episode from the `.strm` export. (2) WebDAV in Infuse or VLC, rclone
+  and Finder. (3) A media server (Jellyfin or Plex) and Sonarr on the same Mac scan a test library through the mount and
+  play a file. (4) A 24-hour soak of the mount with no hang. (5) The macOS mount on a standard (non-admin) account. (6)
+  The Linux mount on a real Linux host, with Plex or Jellyfin in a second container through `rslave` (Docker Desktop
+  passed 2026-12-01). Gate: each one done and its result written in `docs/other-apps.md`.
 - [ ] **X4e. Mount setup docs** (kownip-site later): per platform, with the Plex/Jellyfin advice (no scan on change, no
   thumbnails, intro or credits analysis on this library) and the licence notes. Gate: someone who did not write it
-  gets a mount on clean macOS and Ubuntu in under 5 minutes.
+  gets a mount on clean macOS and Ubuntu in under 5 minutes. Draft: `docs/local-mount-setup.md` (local, written
+  2026-12-01, not yet tried by anyone). Before it ships: Linux release builds and any official Docker image need
+  `--features fuse` (the Makefile builds with no features today), and the compose file needs a real image name.
 
 ## In-house Usenet engine (decided 2026-11-26: replace InfiniDysk)
 
