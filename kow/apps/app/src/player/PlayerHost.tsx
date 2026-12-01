@@ -19,6 +19,7 @@ import { PREPARING_TEXT, PrepareAborted, PrepareTimeout, startWhenPrepared } fro
 import { mediaFailure, type PlaybackFailure } from './mediaError'
 import { Subtitles } from './subtitles/Subtitles'
 import { ManifestSubtitles } from './subtitles/ManifestSubtitles'
+import { isStreamSubtitle, streamTrackIndex } from './subtitles/streamTrack'
 import { absoluteSegments, type SubtitleSegments } from './subtitles/feed'
 import { fraction, nextSpeed, stamp } from './time'
 import { TransportContext, createLocalTransport } from './transport'
@@ -193,25 +194,28 @@ function useCast(video: RefObject<HTMLVideoElement | null>) {
 }
 
 /** While the page's own subtitle layers are not on the screen, the stream's own subtitle rendition shows instead: on an
-    AirPlay screen, and in Safari's own full-screen player on an iPhone (it has no element Fullscreen API). The manifest's
-    text track goes to `showing` (Safari draws it, or passes it on to the screen), and goes back to `disabled` when the
-    picture returns or the subtitles are turned off. The stream is not reloaded for that. Moss lists only the selected
-    track, so there is at most one. Picture tracks need no help: they are burned into the stream whenever they are picked
-    (vod burns in only image subtitles, never text). */
-export function useStreamSubtitles(video: RefObject<HTMLVideoElement | null>, away: boolean, on: boolean) {
+    AirPlay screen, and in Safari's own full-screen player on an iPhone (it has no element Fullscreen API). The stream lists
+    every text track the server serves, so the one that matches the viewer's pick (`active`, a file track number; 0 for
+    none) goes to `showing` and the rest to `disabled`. A new pick only changes which one shows; the stream is not reloaded.
+    Everything goes back to `disabled` when the picture returns. Picture tracks need no help: they are burned into the
+    stream whenever they are picked (vod burns in only image subtitles, never text), and are never among `text`. */
+export function useStreamSubtitles(video: RefObject<HTMLVideoElement | null>, away: boolean, text: readonly { number: number; language?: string }[], active: number) {
   useEffect(() => {
     const el = video.current
     if (!el || !away) return
     const tracks = el.textTracks
-    const mine = (t: TextTrack) => t.kind === 'subtitles' || t.kind === 'captions'
-    const show = () => { for (const t of Array.from(tracks)) if (mine(t)) t.mode = on ? 'showing' : 'disabled' }
+    const show = () => {
+      const list = Array.from(tracks)
+      const at = streamTrackIndex(list, text, active)
+      list.forEach((t, i) => { if (isStreamSubtitle(t)) t.mode = i === at ? 'showing' : 'disabled' })
+    }
     show()
     tracks.addEventListener('addtrack', show)
     return () => {
       tracks.removeEventListener('addtrack', show)
-      for (const t of Array.from(tracks)) if (mine(t)) t.mode = 'disabled'
+      for (const t of Array.from(tracks)) if (isStreamSubtitle(t)) t.mode = 'disabled'
     }
-  }, [video, away, on])
+  }, [video, away, text, active])
 }
 
 /** True while the video is in Safari's own full-screen player (iPhone: `webkitEnterFullscreen`). */
@@ -390,8 +394,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const [audioPick, setAudioPick] = useState<string>() // the viewer's audio language; until there is one, their saved settings decide
   const [stream, setStream] = useState<{ mode: 'remux' | 'transcode'; reason?: string; processing?: { video?: 'remux' | 'transcode'; audio?: 'remux' | 'transcode' } }>() // how moss is serving the loaded stream
   const [activeAudio, setActiveAudio] = useState(0) // the number of the audio track moss chose for the loaded stream
-  const applied = useRef<{ quality: Quality; pick: SubtitlePick | undefined; sent: SubtitlePick | undefined; audio: string | undefined; wireless: boolean } | null>(null)
-  const streamSub = useRef(0) // the subtitle track the loaded stream's playlist lists (0 when it lists none)
+  const applied = useRef<{ quality: Quality; pick: SubtitlePick | undefined; audio: string | undefined } | null>(null)
   const handoff = useRef<{ at: number; play: boolean } | null>(null)
   const want = useRef<number | undefined>(undefined) // the track number the viewer picked, to tell when moss chose another one
   const wantAudio = useRef<number | undefined>(undefined)
@@ -454,23 +457,19 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const [pings, setPings] = useState<Record<string, number>>({})
   const ping = (id: string) => setPings((p) => ({ ...p, [id]: (p[id] ?? 0) + 1 }))
 
-  // The stream's own playlist carries the subtitle only if it was asked for, and a track turned on after the stream loaded is
-  // only drawn by the page. An AirPlay screen plays the stream itself, so while casting the active text track is asked for
-  // too: the stream reloads with it listed, and the screen shows it in its own style.
-  const wireless = cast.wireless && !demo
-  const castTrack = wireless && sub && activeSub && !(pick && ('track' in pick || 'burn' in pick)) ? activeSub : 0
-  // Safari's own full-screen player shows the stream's text track. Entering it never reloads the stream: only casting
-  // asks for the track (`castTrack`, `wireless` in the restream rule below).
+  // The stream lists every text subtitle track, so a native player that draws the stream's own (an AirPlay screen, Safari's
+  // own full-screen player) can show whichever the viewer picks without a new stream. Neither reloads the stream.
   const nativeFull = useNativeFullscreen(video)
-  useStreamSubtitles(video, wireless || nativeFull, !!sub)
-  const sent = useMemo<SubtitlePick | undefined>(() => (castTrack ? { track: castTrack } : pick), [castTrack, pick])
+  const away = cast.wireless || nativeFull
+  const textSubs = useMemo(() => subtitleChoices(files.data?.find((f) => f.playable) ?? files.data?.[0]).filter((c) => !c.picture), [files.data])
+  useStreamSubtitles(video, away, textSubs, sub ? activeSub : 0)
   useEffect(() => {
     const was = applied.current
-    if (demo || !initialPick || (was && was.quality === quality && was.audio === audioPick && JSON.stringify(was.sent) === JSON.stringify(sent) && (was.wireless === wireless || !wireless))) return
+    if (demo || !initialPick || (was && was.quality === quality && was.audio === audioPick && JSON.stringify(was.pick) === JSON.stringify(pick))) return
     let live = true
     const stop = new AbortController()
     let told = false
-    const choice = { quality, subtitle: sent, audio: audioPick }
+    const choice = { quality, subtitle: pick, audio: audioPick }
     startWhenPrepared(() => requestPlayback(session.id, choice), stop.signal, () => {
       setPreparing(true)
       if (was && !told) setToast(PREPARING_TEXT) // a stream already plays: the loading screen is not up
@@ -482,7 +481,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         const el = video.current
         // A new quality or a burned-in track is a new picture; a text document only swaps subtitles.
         const burnOf = (p: SubtitlePick | undefined) => (p && 'burn' in p ? p.burn : undefined)
-        const restream = !was || was.quality !== quality || was.audio !== audioPick || burnOf(was.sent) !== burnOf(sent) || (wireless && !!res.subtitle && !!res.tracks.subtitle && streamSub.current !== res.tracks.subtitle)
+        const restream = !was || was.quality !== quality || was.audio !== audioPick || burnOf(was.pick) !== burnOf(pick)
         // With transcoding off the server plays the file as it is whatever was asked; keep the stream that is loaded.
         if (was && was.quality !== quality && quality !== 'original' && res.mode === 'remux') {
           setQuality(was.quality)
@@ -490,7 +489,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           return
         }
         if (was && restream && el) handoff.current = { at: el.currentTime, play: !el.paused }
-        applied.current = { quality, pick, sent, audio: audioPick, wireless }
+        applied.current = { quality, pick, audio: audioPick }
         setActiveAudio(res.tracks.audio)
         setStream({ mode: res.mode, reason: res.transcode_reason, processing: res.processing })
         if (wantAudio.current && wantAudio.current !== res.tracks.audio) setToast('The server chose another track in that language')
@@ -498,11 +497,10 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         const base = getConfig().apiBase
         const s = res.subtitle
         setSubtitle(!s ? null : s.segments ? { format: s.format, segments: absoluteSegments(s.segments, base) } : { format: s.format, url: s.url === undefined ? undefined : `${base}${s.url}` })
-        const shown = res.tracks.subtitle ?? burnOf(sent) ?? 0
+        const shown = res.tracks.subtitle ?? burnOf(pick) ?? 0
         setActiveSub(shown)
-        if (want.current && want.current !== shown && burnOf(sent) === undefined) setToast(shown ? 'The server chose another subtitle track' : 'The server has no subtitles it can show for that track')
+        if (want.current && want.current !== shown && burnOf(pick) === undefined) setToast(shown ? 'The server chose another subtitle track' : 'The server has no subtitles it can show for that track')
         want.current = undefined
-        if (restream) streamSub.current = res.tracks.subtitle ?? 0
         if (restream) { setFailed(undefined); setFetched({ url: `${getConfig().apiBase}${res.url}` }) } // a new stream supersedes the error on the old one
       })
       .catch((err) => {
@@ -533,7 +531,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
 
       })
     return () => { live = false; stop.abort(); setPreparing(false) }
-  }, [session.id, tries, demo, quality, sent, audioPick, wireless, initialPick]) // eslint-disable-line react-hooks/exhaustive-deps -- `sub` and `activeSub` only shape `sent`
+  }, [session.id, tries, demo, quality, pick, audioPick, initialPick])
 
   const save = useCallback(() => {
     const el = video.current
@@ -800,9 +798,9 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         onVolumeChange={(e) => setVolume(e.currentTarget.volume)} onWaiting={() => setWaiting(true)} onSeeking={() => setSeeking(true)} onSeeked={() => setSeeking(false)} onPlaying={() => { setWaiting(false); setSeeking(false); setStarted(true); setRolling(true) }} onCanPlay={() => setWaiting(false)}
         onError={(e) => setFailed(mediaFailure(e.currentTarget.error))} />
 
-      <ManifestSubtitles video={video} segments={sub?.format === 'vtt' ? sub.segments : undefined} wireless={cast.wireless || nativeFull}
+      <ManifestSubtitles video={video} segments={sub?.format === 'vtt' ? sub.segments : undefined} away={away}
         onFail={() => setToast("Couldn't load the subtitles")} />
-      {sub?.format === 'ass' && sub.segments && !cast.wireless && !nativeFull && (
+      {sub?.format === 'ass' && sub.segments && !away && (
         <Subtitles key={full ? 'full' : 'mini'} video={video} segments={sub.segments}
           onFallback={() => setToast("Couldn't draw the subtitles in the file's own look")}
           onFail={() => setToast("Couldn't load the subtitles")} />
