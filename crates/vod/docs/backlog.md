@@ -682,3 +682,6 @@ returned nil.
 
 - K1 to K4 and K6: moved to `TODO.md` (section 3).
 - K5. **E1, watch item:** one transient truncated-body failure seen under load, not reproduced in 15+ runs; the server now logs failed body writes.
+- K7. **`only_selected=false` with a video pick may 400** (found 2026-11-30): `location()` then writes `-v1-daN`
+  (no explicit `-aN`), which the router may reject. moss never sends this shape. Gate: a location test for each
+  `only_selected=false` shape and a router test that each one parses.
