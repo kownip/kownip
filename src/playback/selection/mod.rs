@@ -453,6 +453,10 @@ pub fn select_with_defaults(
         audio,
         subtitle,
         only_selected: true,
+        // The stream lists every text subtitle track, the selected one as the
+        // default, so a native player (iOS fullscreen, AirPlay) can show any
+        // track the viewer picks later without a new stream.
+        all_subtitles: true,
         ..Target::default()
     };
     if burn > 0 || subtitle_is_raw_pgs(&info.tracks, subtitle) {
@@ -726,7 +730,7 @@ impl Picker<'_> {
                     verdict,
                     mode,
                     transcode_reason: reason.to_string(),
-                    // A transcode serves only the selected tracks, so the
+                    // A transcode serves only the selected video and audio, so the
                     // engine's per-track reasons for the rest are informative.
                     unavailable,
                 });
