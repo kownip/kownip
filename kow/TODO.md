@@ -5,7 +5,7 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
-- [ ] Mobile view work (scope set with the user as it goes). Also: the Home hero page that slides in is not inert (so nothing dims mid-swipe) and its heading is not remounted. First: the login form flickers on reload (the signed-out `getMe` 401 cleared the whole query cache, so server info and setup refetched). Gate: an auth test that a signed-out load keeps the login queries, tests for other changed components, lint and typecheck; check 390px on a real phone and desktop. Branch: feat/mobile-view, worktree: /Users/littlerandom/development/kownip-worktrees/mobile-view/kow
+- [ ] Mobile view work (scope set with the user as it goes). Gate: tests for changed components, lint and typecheck; check 390px on a real phone and desktop. Branch: feat/mobile-view, worktree: /Users/littlerandom/development/kownip-worktrees/mobile-view/kow
 - [ ] Ask moss for sized images: `srcset`/`sizes` with moss `?w=` (320, 640, 960, 1280, 1920) on sign-in strips, Home hero and shelves, title backdrops, posters and episode stills. Waits for moss "Image sizes" in the pinned spec. Gate: tests that each image picks a `w` for its layout width; check the network panel at 390px and desktop.
 - [ ] Match the Home and phone navbar logos to the Admin logo. Gate: check the logo color in each navbar stylesheet.
 
