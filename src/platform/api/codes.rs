@@ -107,6 +107,7 @@ codes! {
     InvalidUser = "invalid_user", BAD_REQUEST, "A user field is invalid.";
     InvalidUsername = "invalid_username", BAD_REQUEST, "The username does not meet the rules.";
     InvalidValue = "invalid_value", BAD_REQUEST, "A setting value is invalid.";
+    InvalidWidth = "invalid_width", BAD_REQUEST, "The image width `w` is not a positive integer.";
     InvalidWindow = "invalid_window", BAD_REQUEST, "The time window is not a positive duration.";
     InvalidYear = "invalid_year", BAD_REQUEST, "The year is not a four-digit year.";
     NotADirectory = "not_a_directory", BAD_REQUEST, "The path is not a directory.";

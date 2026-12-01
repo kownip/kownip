@@ -45,6 +45,7 @@ impl Service {
                 tracing::warn!(path = rel, "metadata: image path escapes data directory");
                 continue;
             };
+            catalog::image_sizes::remove_variants(&self.data_dir, rel);
             if let Err(e) = std::fs::remove_file(&path) {
                 if e.kind() != std::io::ErrorKind::NotFound {
                     tracing::warn!(path = %path.display(), error = %e, "metadata: remove image");
@@ -71,6 +72,7 @@ impl Service {
         let Some(path) = safe_rel(&self.data_dir, rel) else {
             return Err(Error::message("metadata: invalid still path"));
         };
+        catalog::image_sizes::remove_variants(&self.data_dir, rel);
         match std::fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -203,6 +205,75 @@ impl Service {
         .await
     }
 
+    /// Replaces one owner's credits and brings the credited people's photos
+    /// up to date (see [`Self::refresh_person_photos`]).
+    pub(super) async fn store_credits(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+        provider: &str,
+        credits: &[catalog::Credit],
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        let people = self
+            .store
+            .replace_credits(owner_kind, owner_id, provider, credits)
+            .await
+            .map_err(|e| {
+                Error::Catalog(e).context(&format!("metadata: replace {owner_kind} credits"))
+            })?;
+        self.refresh_person_photos(&people, cancel).await
+    }
+
+    /// Downloads each person's photo, unless the stored one has the same
+    /// source. A person whose URL is now empty loses the stored photo.
+    /// Download failures are logged; store errors and cancellation return.
+    pub(super) async fn refresh_person_photos(
+        &self,
+        people: &[catalog::PersonPhoto],
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        for person in people {
+            if cancel.is_cancelled() {
+                return Err(Error::Canceled);
+            }
+            if person.profile_url.is_empty() {
+                let existing = self
+                    .store
+                    .list_images(catalog::OWNER_PERSON, &person.person_id)
+                    .await
+                    .map_err(|e| Error::Catalog(e).context("metadata: list images"))?;
+                if let Some(old) = existing.iter().find(|i| i.kind == catalog::IMAGE_PROFILE) {
+                    self.store
+                        .replace_images(
+                            catalog::OWNER_PERSON,
+                            &person.person_id,
+                            catalog::IMAGE_PROFILE,
+                            &[],
+                        )
+                        .await
+                        .map_err(|e| Error::Catalog(e).context("metadata: replace images"))?;
+                    self.remove_image_files(std::slice::from_ref(&old.file_path));
+                }
+                continue;
+            }
+            self.refresh_images_for(
+                catalog::OWNER_PERSON,
+                &person.person_id,
+                vec![ImageKinds {
+                    kind: catalog::IMAGE_PROFILE.to_string(),
+                    refs: vec![ImageRef {
+                        url: person.profile_url.clone(),
+                        ..ImageRef::default()
+                    }],
+                }],
+                cancel,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     /// Downloads the first candidate of each kind for one owner. Failures are
     /// logged and leave the previous record in place; only store errors are
     /// returned.
@@ -295,7 +366,9 @@ impl Service {
                 .await
                 .map_err(|e| Error::Catalog(e).context("metadata: replace images"))?;
             // The extension may differ from the old file's; drop the orphan.
+            // Its smaller copies go either way: they show the old artwork.
             if let Some(old) = old {
+                catalog::image_sizes::remove_variants(&self.data_dir, &old.file_path);
                 if old.file_path != rel {
                     if let Some(path) = safe_rel(&self.data_dir, &old.file_path) {
                         let _ = tokio::fs::remove_file(path).await;

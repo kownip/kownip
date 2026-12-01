@@ -230,14 +230,16 @@ impl Service {
         for info in &infos {
             if let Some(credits) = &info.credits {
                 if let Err(e) = self
-                    .store
-                    .replace_credits(catalog::OWNER_SERIES, series_id, &info.provider, credits)
+                    .store_credits(
+                        catalog::OWNER_SERIES,
+                        series_id,
+                        &info.provider,
+                        credits,
+                        cancel,
+                    )
                     .await
                 {
-                    return (
-                        Some(Outcome::Matched),
-                        Some(Error::Catalog(e).context("metadata: replace series credits")),
-                    );
+                    return (Some(Outcome::Matched), Some(e));
                 }
             }
             if let Err(e) = self
@@ -444,12 +446,14 @@ impl Service {
                     return Err(Error::Canceled);
                 }
                 if let Some(credits) = &season_info.credits {
-                    self.store
-                        .replace_credits(catalog::OWNER_SEASON, &season.id, &info.provider, credits)
-                        .await
-                        .map_err(|e| {
-                            Error::Catalog(e).context("metadata: replace season credits")
-                        })?;
+                    self.store_credits(
+                        catalog::OWNER_SEASON,
+                        &season.id,
+                        &info.provider,
+                        credits,
+                        cancel,
+                    )
+                    .await?;
                 }
                 let episodes = self
                     .store
@@ -530,15 +534,14 @@ impl Service {
                         )))
                     }
                 };
-                self.store
-                    .replace_credits(
-                        catalog::OWNER_EPISODE,
-                        &episode.id,
-                        &info.provider,
-                        &credits,
-                    )
-                    .await
-                    .map_err(|e| Error::Catalog(e).context("metadata: replace episode credits"))?;
+                self.store_credits(
+                    catalog::OWNER_EPISODE,
+                    &episode.id,
+                    &info.provider,
+                    &credits,
+                    cancel,
+                )
+                .await?;
             }
         }
         Ok(())

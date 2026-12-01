@@ -447,6 +447,7 @@ async fn routes() {
         "GET /images/series/{id}/episodes/{season}/{number}/still",
         "GET /images/episodes/{id}/thumb",
         "GET /images/episodes/{id}/still",
+        "GET /images/people/{id}/profile",
         "GET /api/v1/jobs",
         "GET /api/v1/jobs/{id}",
         "GET /api/v1/jobs/{id}/logs",
@@ -791,6 +792,78 @@ async fn signin_backdrops_follow_the_setting() {
         .call_with(None, Method::GET, "/images/signin/9", None)
         .await;
     assert_eq!(status, 404);
+}
+
+/// `?w=` resizes a sign-in backdrop too, and the setting still gates it.
+#[tokio::test]
+async fn signin_backdrops_take_a_width() {
+    let env = new_env().await;
+    let library_id = env.create_library("Films", "movies").await;
+    let library = env
+        .app
+        .store
+        .get_library(&library_id)
+        .await
+        .expect("library");
+    let rel = "images/signin/backdrop.jpg";
+    let path = std::path::Path::new(&env.app.config.data_dir).join(rel);
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&path, crate::catalog::image_sizes::tests::jpeg(1600, 900)).expect("write");
+    for n in 0..3 {
+        let movie =
+            crate::catalog::tests::movie(&env.app.store, &library, &format!("Film {n}"), 2000 + n)
+                .await;
+        let image = crate::catalog::Image {
+            owner_kind: crate::catalog::OWNER_MOVIE.to_string(),
+            owner_id: movie.id.clone(),
+            kind: crate::catalog::IMAGE_BACKDROP.to_string(),
+            file_path: rel.to_string(),
+            ..crate::catalog::Image::default()
+        };
+        env.app
+            .store
+            .replace_images(
+                crate::catalog::OWNER_MOVIE,
+                &movie.id,
+                crate::catalog::IMAGE_BACKDROP,
+                &[image],
+            )
+            .await
+            .expect("image");
+    }
+
+    // The setting is off: 404, with or without `w`.
+    for target in ["/images/signin/0", "/images/signin/0?w=640"] {
+        let (status, _, _) = env.call_with(None, Method::GET, target, None).await;
+        assert_eq!(status, 404, "{target}");
+    }
+
+    let (status, body, _) = env
+        .call(
+            Method::PATCH,
+            "/api/v1/admin/config",
+            Some(json!({"KOWNIP_SIGNIN_ARTWORK": "backdrops"})),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, _, headers) = env
+        .call_with(None, Method::GET, "/images/signin/0?v=1&w=640", None)
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/jpeg");
+    assert!(
+        headers[header::ETAG]
+            .to_str()
+            .expect("etag")
+            .ends_with("-w640\""),
+        "{:?}",
+        headers[header::ETAG]
+    );
+    assert_eq!(headers[header::CACHE_CONTROL], "private, max-age=3600");
+    let (status, body, _) = env
+        .call_with(None, Method::GET, "/images/signin/0?w=0", None)
+        .await;
+    assert_eq!((status, error_code(&body)), (400, "invalid_width"));
 }
 
 /// `TestServerInfoNameFollowsSetting`.

@@ -7095,6 +7095,7 @@ paths:
   /images/movies/{id}/poster:
     parameters:
       - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageWidth"
     get:
       operationId: getMoviePoster
       summary: Movie poster
@@ -7106,10 +7107,12 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/movies/{id}/backdrop:
     parameters:
       - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageWidth"
     get:
       operationId: getMovieBackdrop
       summary: Movie backdrop
@@ -7121,10 +7124,12 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/movies/{id}/logo:
     parameters:
       - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageWidth"
     get:
       operationId: getMovieLogo
       summary: Movie title logo
@@ -7135,10 +7140,12 @@ paths:
       responses:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/series/{id}/poster:
     parameters:
       - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageWidth"
     get:
       operationId: getSeriesPoster
       summary: Series poster
@@ -7150,10 +7157,12 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/series/{id}/backdrop:
     parameters:
       - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageWidth"
     get:
       operationId: getSeriesBackdrop
       summary: Series backdrop
@@ -7165,10 +7174,12 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/series/{id}/logo:
     parameters:
       - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageWidth"
     get:
       operationId: getSeriesLogo
       summary: Series title logo
@@ -7179,10 +7190,12 @@ paths:
       responses:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/seasons/{id}/poster:
     parameters:
       - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageWidth"
     get:
       operationId: getSeasonPoster
       summary: Season poster
@@ -7194,6 +7207,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/series/{id}/episodes/{season}/{number}/thumb:
     parameters:
@@ -7206,6 +7220,7 @@ paths:
         in: path
         required: true
         schema: { type: integer }
+      - $ref: "#/components/parameters/ImageWidth"
     get:
       operationId: getGuideEpisodeThumb
       summary: Thumbnail of an episode the provider lists
@@ -7221,10 +7236,12 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/episodes/{id}/thumb:
     parameters:
       - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageWidth"
     get:
       operationId: getEpisodeThumb
       summary: Episode thumbnail
@@ -7236,6 +7253,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/series/{id}/episodes/{season}/{number}/still:
     parameters:
@@ -7248,6 +7266,7 @@ paths:
         in: path
         required: true
         schema: { type: integer }
+      - $ref: "#/components/parameters/ImageWidth"
     get:
       operationId: getGuideEpisodeStill
       summary: Full-size still of an episode the provider lists
@@ -7264,10 +7283,12 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/episodes/{id}/still:
     parameters:
       - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageWidth"
     get:
       operationId: getEpisodeStill
       summary: Full-size episode still
@@ -7283,6 +7304,27 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /images/people/{id}/profile:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageWidth"
+    get:
+      operationId: getPersonProfile
+      summary: Cast or crew profile photo
+      description: |
+        The photo of a cast or crew member, as `Credit.profile_url` lists it.
+        Any signed-in user can read it. 404 when moss has no photo of the person.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/signin/{slot}:
     parameters:
@@ -7291,6 +7333,7 @@ paths:
         required: true
         description: The position in `ServerInfo.signin.backdrops`, 0 to 4.
         schema: { type: integer, minimum: 0, maximum: 4 }
+      - $ref: "#/components/parameters/ImageWidth"
     get:
       operationId: getSigninBackdrop
       summary: A sign-in page backdrop
@@ -7306,6 +7349,7 @@ paths:
       security: []
       responses:
         "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/v1/items/{id}/playback:
     parameters:
@@ -9869,6 +9913,20 @@ components:
         The session cookie `login` sets (HttpOnly, SameSite=Lax, Path=/). The
         web UI uses this. `Secure` follows `KOWNIP_ACCOUNTS_COOKIE_SECURE`.
   parameters:
+    ImageWidth:
+      name: w
+      in: query
+      description: |
+        The width in pixels the client wants; the height keeps the aspect
+        ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+        that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+        above 1920, or no `w`, serves the stored image. The server never
+        upscales: when the snapped width is not smaller than the stored
+        image's width, the stored image is served as it is. A copy is a JPEG
+        (quality 82), or a PNG when the stored image has an alpha channel.
+        The ETag differs per width. A `w` that is not a positive integer is
+        `400 invalid_width`.
+      schema: { type: integer, minimum: 1 }
     Id:
       name: id
       in: path
@@ -10127,7 +10185,9 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Image:
-      description: The image. The type follows the stored file.
+      description: |
+        The image. The type follows the stored file, or the resized copy
+        (`w`). `Cache-Control` is `private, max-age=3600`.
       headers:
         ETag:
           schema: { type: string }
@@ -10954,6 +11014,7 @@ components:
         - `invalid_user` (400): A user field is invalid.
         - `invalid_username` (400): The username does not meet the rules.
         - `invalid_value` (400): A setting value is invalid.
+        - `invalid_width` (400): The image width `w` is not a positive integer.
         - `invalid_window` (400): The time window is not a positive duration.
         - `invalid_year` (400): The year is not a four-digit year.
         - `not_a_directory` (400): The path is not a directory.
@@ -11102,6 +11163,7 @@ components:
         - invalid_user
         - invalid_username
         - invalid_value
+        - invalid_width
         - invalid_window
         - invalid_year
         - not_a_directory
@@ -12749,7 +12811,7 @@ components:
                   release_date: { type: [string, "null"] }
     Credit:
       type: object
-      required: [provider, provider_id, credit_id, name, original_name, gender, known_for_department, popularity, profile_path, character, department, job, order, episode_count]
+      required: [provider, provider_id, credit_id, name, original_name, gender, known_for_department, popularity, profile_url, character, department, job, order, episode_count]
       properties:
         provider: { type: string }
         provider_id: { type: string }
@@ -12759,7 +12821,7 @@ components:
         gender: { type: integer }
         known_for_department: { type: string }
         popularity: { type: number }
-        profile_path: { type: string, description: "A provider path: for `tmdb` relative to its image host; for `tvdb` an absolute URL." }
+        profile_url: { type: string, description: "The stored photo of the person, a moss path relative to the server (`/images/people/{id}/profile`). Empty when moss has no photo." }
         character: { type: string }
         department: { type: string }
         job: { type: string }

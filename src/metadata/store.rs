@@ -86,14 +86,15 @@ pub trait Store: Send + Sync {
     async fn evict_image(&self, id: &str) -> catalog::Result<()>;
     /// Deletes images of a kind and returns their paths.
     async fn delete_images_of_kind(&self, kind: &str) -> catalog::Result<Vec<String>>;
-    /// Replaces one provider's credits for one owner.
+    /// Replaces one provider's credits for one owner; returns each credited
+    /// person once with their photo URL.
     async fn replace_credits(
         &self,
         owner_kind: &str,
         owner_id: &str,
         provider: &str,
         credits: &[Credit],
-    ) -> catalog::Result<()>;
+    ) -> catalog::Result<Vec<catalog::PersonPhoto>>;
     /// Replaces a series' provider guide (every listed season and episode).
     async fn replace_series_guide(
         &self,
@@ -338,7 +339,7 @@ impl Store for catalog::Store {
         owner_id: &str,
         provider: &str,
         credits: &[Credit],
-    ) -> catalog::Result<()> {
+    ) -> catalog::Result<Vec<catalog::PersonPhoto>> {
         catalog::Store::replace_credits(self, owner_kind, owner_id, provider, credits).await
     }
 

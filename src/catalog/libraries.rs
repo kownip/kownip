@@ -900,6 +900,7 @@ fn remove_images(data_dir: &str, paths: &[String]) {
             tracing::warn!(path = rel, "libraries: image path escapes data directory");
             continue;
         };
+        super::image_sizes::remove_variants(data_dir, rel);
         if let Err(e) = std::fs::remove_file(&path) {
             if e.kind() != std::io::ErrorKind::NotFound {
                 tracing::warn!(path = %path.display(), error = %e, "libraries: remove image");

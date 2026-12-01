@@ -940,7 +940,7 @@ async fn serve_image() {
     assert_eq!(reply.header(http::header::ETAG), format!("\"{image_id}\""));
     assert_eq!(
         reply.header(http::header::CACHE_CONTROL),
-        "private, no-cache"
+        "private, max-age=3600"
     );
 
     let conditional = env.get(&target).await;
@@ -1068,6 +1068,278 @@ async fn serve_image() {
         .get(&format!("/images/movies/{}/poster", movie.id))
         .await;
     assert_eq!(reply.status, 404, "unsupported extension: {}", reply.text());
+}
+
+// --- image sizes -------------------------------------------------------
+
+use crate::catalog::image_sizes::tests::{jpeg, png_with_alpha};
+
+/// A movie whose `kind` image is `bytes` at `rel`; returns the movie id, the
+/// image id and the route.
+async fn movie_image(
+    env: &Env,
+    title: &str,
+    kind: &str,
+    file: &str,
+    bytes: &[u8],
+) -> (String, String, String) {
+    let library = films(&env.store).await;
+    let movie = super::movie(&env.store, &library, title, 0).await;
+    let rel = format!("images/{}/{file}", movie.id);
+    env.write_file(&rel, bytes);
+    let image_id = insert_image(&env.db, OWNER_MOVIE, &movie.id, kind, &rel).await;
+    let route = format!("/images/movies/{}/{kind}", movie.id);
+    (movie.id, image_id, route)
+}
+
+fn size_of(reply: &Reply) -> (u32, u32) {
+    let image = image::load_from_memory(&reply.body).expect("decode");
+    (image.width(), image.height())
+}
+
+#[tokio::test]
+async fn image_width_snaps_up() {
+    let env = env().await;
+    let original = jpeg(2400, 1200);
+    let (_, image_id, route) =
+        movie_image(&env, "Wide", IMAGE_BACKDROP, "backdrop.jpg", &original).await;
+    for (w, want) in [("1", 320), ("320", 320), ("700", 960), ("1920", 1920)] {
+        let reply = env.get(&format!("{route}?w={w}")).await;
+        assert_eq!(reply.status, 200, "w={w}: {}", reply.text());
+        assert_eq!(reply.header(http::header::CONTENT_TYPE), "image/jpeg");
+        assert_eq!(size_of(&reply), (want, want / 2), "w={w}");
+        assert_eq!(
+            reply.header(http::header::ETAG),
+            format!("\"{image_id}-w{want}\"")
+        );
+    }
+    // Above the largest width, and without `w`: the original bytes.
+    for target in [format!("{route}?w=5000"), route.clone()] {
+        let reply = env.get(&target).await;
+        assert_eq!(reply.status, 200, "{target}");
+        assert_eq!(reply.body, original, "{target}");
+        assert_eq!(reply.header(http::header::ETAG), format!("\"{image_id}\""));
+    }
+}
+
+#[tokio::test]
+async fn image_width_never_upscales() {
+    let env = env().await;
+    let original = jpeg(300, 450);
+    let (_, image_id, route) =
+        movie_image(&env, "Small", IMAGE_POSTER, "poster.jpg", &original).await;
+    for w in ["320", "1920"] {
+        let reply = env.get(&format!("{route}?w={w}")).await;
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.body, original, "w={w}");
+        assert_eq!(reply.header(http::header::ETAG), format!("\"{image_id}\""));
+    }
+}
+
+#[tokio::test]
+async fn image_width_must_be_a_positive_integer() {
+    let env = env().await;
+    let (_, _, route) =
+        movie_image(&env, "Bad", IMAGE_POSTER, "poster.jpg", &jpeg(800, 1200)).await;
+    for w in ["", "0", "-1", "wide", "1.5"] {
+        let reply = env.get(&format!("{route}?w={w}")).await;
+        assert_eq!(
+            (reply.status, reply.error_code().as_str()),
+            (400, "invalid_width"),
+            "w={w:?}"
+        );
+        assert_eq!(reply.json()["error"]["details"]["field"], "w");
+    }
+}
+
+#[tokio::test]
+async fn image_width_headers_and_conditional_requests() {
+    let env = env().await;
+    let (_, image_id, route) = movie_image(
+        &env,
+        "Etag",
+        IMAGE_BACKDROP,
+        "backdrop.jpg",
+        &jpeg(1600, 900),
+    )
+    .await;
+    let small = env.get(&format!("{route}?w=320")).await;
+    let large = env.get(&format!("{route}?w=640")).await;
+    let original = env.get(&route).await;
+    let etags: Vec<String> = [&small, &large, &original]
+        .iter()
+        .map(|r| r.header(http::header::ETAG))
+        .collect();
+    assert_eq!(
+        etags,
+        vec![
+            format!("\"{image_id}-w320\""),
+            format!("\"{image_id}-w640\""),
+            format!("\"{image_id}\""),
+        ]
+    );
+    for reply in [&small, &large, &original] {
+        assert_eq!(
+            reply.header(http::header::CACHE_CONTROL),
+            "private, max-age=3600"
+        );
+        assert!(!reply.header(http::header::LAST_MODIFIED).is_empty());
+    }
+    assert_eq!(
+        small.header(http::header::CONTENT_LENGTH),
+        small.body.len().to_string()
+    );
+
+    let conditional = |target: String, etag: String| {
+        let router = env.router.clone();
+        async move {
+            let request = http::Request::builder()
+                .method(Method::GET)
+                .uri(target)
+                .header("X-User", "harness")
+                .header(http::header::IF_NONE_MATCH, etag)
+                .body(axum::body::Body::empty())
+                .expect("request");
+            router.oneshot(request).await.expect("response").status()
+        }
+    };
+    assert_eq!(
+        conditional(format!("{route}?w=320"), etags[0].clone()).await,
+        304
+    );
+    // Another width's ETag does not match.
+    assert_eq!(
+        conditional(format!("{route}?w=640"), etags[0].clone()).await,
+        200
+    );
+}
+
+#[tokio::test]
+async fn image_width_reuses_the_cached_copy() {
+    let env = env().await;
+    let (_, _, route) = movie_image(
+        &env,
+        "Cached",
+        IMAGE_BACKDROP,
+        "backdrop.jpg",
+        &jpeg(1600, 900),
+    )
+    .await;
+    let first = env.get(&format!("{route}?w=640")).await;
+    let files = walk(&env.data_dir.join(crate::catalog::image_sizes::CACHE_DIR));
+    assert_eq!(files.len(), 1, "{files:?}");
+    let cache = files[0].parent().expect("cache folder").to_path_buf();
+    let written = std::fs::metadata(&files[0])
+        .expect("meta")
+        .modified()
+        .expect("mtime");
+    let second = env.get(&format!("{route}?w=640")).await;
+    assert_eq!(first.body, second.body);
+    assert_eq!(crate::catalog::image_sizes::encodes(&cache), 1);
+    assert_eq!(
+        std::fs::metadata(&files[0])
+            .expect("meta")
+            .modified()
+            .expect("mtime"),
+        written
+    );
+}
+
+#[tokio::test]
+async fn image_width_logo_keeps_alpha() {
+    let env = env().await;
+    let (_, _, route) = movie_image(
+        &env,
+        "Logo",
+        IMAGE_LOGO,
+        "logo.png",
+        &png_with_alpha(1000, 400),
+    )
+    .await;
+    let reply = env.get(&format!("{route}?w=320")).await;
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.header(http::header::CONTENT_TYPE), "image/png");
+    let image =
+        image::load_from_memory_with_format(&reply.body, image::ImageFormat::Png).expect("png");
+    assert!(image.color().has_alpha());
+    assert_eq!((image.width(), image.height()), (320, 128));
+}
+
+#[tokio::test]
+async fn image_width_follows_a_replaced_source() {
+    let env = env().await;
+    let (movie_id, _, route) = movie_image(
+        &env,
+        "Refresh",
+        IMAGE_BACKDROP,
+        "backdrop.jpg",
+        &jpeg(1600, 900),
+    )
+    .await;
+    let before = env.get(&format!("{route}?w=320")).await;
+    assert_eq!(size_of(&before), (320, 180));
+    // A metadata refresh writes new artwork over the same path.
+    env.write_file(
+        &format!("images/{movie_id}/backdrop.jpg"),
+        &jpeg(1600, 1600),
+    );
+    let after = env.get(&format!("{route}?w=320")).await;
+    assert_eq!(size_of(&after), (320, 320));
+    assert_eq!(
+        walk(&env.data_dir.join("cache")).len(),
+        1,
+        "old copy pruned"
+    );
+}
+
+#[tokio::test]
+async fn image_width_on_guide_and_episode_routes() {
+    let env = env().await;
+    let library = shows(&env.store).await;
+    let show = super::series(&env.store, &library, "Guide", 2020).await;
+    let season = crate::catalog::tests::season(&env.store, &show, 1).await;
+    let episode = crate::catalog::tests::episode(&env.store, &season, 1, "Pilot").await;
+    let rel = format!("images/{}/thumb.jpg", episode.id);
+    env.write_file(&rel, &jpeg(1280, 720));
+    insert_image(&env.db, OWNER_EPISODE, &episode.id, IMAGE_THUMB, &rel).await;
+    for target in [
+        format!("/images/episodes/{}/thumb?w=640", episode.id),
+        format!("/images/series/{}/episodes/1/1/thumb?w=640", show.id),
+    ] {
+        let reply = env.get(&target).await;
+        assert_eq!(reply.status, 200, "{target}: {}", reply.text());
+        assert_eq!(size_of(&reply), (640, 360), "{target}");
+    }
+    // A still whose file is not stored falls back to the thumb, resized too.
+    insert_image(
+        &env.db,
+        OWNER_EPISODE,
+        &episode.id,
+        IMAGE_STILL,
+        &format!("images/{}/still.jpg", episode.id),
+    )
+    .await;
+    let reply = env
+        .get(&format!("/images/episodes/{}/still?w=320", episode.id))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(size_of(&reply), (320, 180));
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
 }
 
 // --- rows --------------------------------------------------------------
@@ -3247,4 +3519,98 @@ async fn deleting_a_title_changes_the_row_etag() {
 
     let same = conditional(&env, "", target, &fresh).await;
     assert_eq!(same.status, 304, "an unchanged list answers 304");
+}
+
+/// Stores two credits on `movie_id`: "Has Photo" (with a stored photo file)
+/// and "No Photo". Returns the first person's id.
+async fn credits_with_photo(env: &Env, movie_id: &str, photo: &[u8]) -> String {
+    let credit = |id: &str, name: &str, order: i64| Credit {
+        provider: "tmdb".to_string(),
+        provider_id: id.to_string(),
+        credit_id: format!("c{id}"),
+        name: name.to_string(),
+        profile_url: format!("https://img.example/w185/{id}.jpg"),
+        kind: "cast".to_string(),
+        order: Some(order),
+        ..Credit::default()
+    };
+    let people = env
+        .store
+        .replace_credits(
+            OWNER_MOVIE,
+            movie_id,
+            "tmdb",
+            &[credit("1", "Has Photo", 0), credit("2", "No Photo", 1)],
+        )
+        .await
+        .expect("credits");
+    let person = people[0].person_id.clone();
+    let rel = format!("images/{person}/profile.jpg");
+    env.write_file(&rel, photo);
+    insert_image(&env.db, OWNER_PERSON, &person, IMAGE_PROFILE, &rel).await;
+    person
+}
+
+#[tokio::test]
+async fn credits_carry_the_photo_url() {
+    let env = env().await;
+    let library = films(&env.store).await;
+    let movie = super::movie(&env.store, &library, "Cast", 0).await;
+    let person = credits_with_photo(&env, &movie.id, &jpeg(10, 10)).await;
+    let reply = env.get(&format!("/api/v1/movies/{}", movie.id)).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let cast = reply.json()["cast"].clone();
+    assert_eq!(cast[0]["name"], "Has Photo");
+    assert_eq!(
+        cast[0]["profile_url"],
+        format!("/images/people/{person}/profile")
+    );
+    assert_eq!(cast[1]["name"], "No Photo");
+    assert_eq!(cast[1]["profile_url"], "");
+    assert!(cast[0].get("profile_path").is_none());
+}
+
+#[tokio::test]
+async fn person_photo_route() {
+    let env = env_with(Some(Arc::new(FixedAccess::default()))).await;
+    let library = films(&env.store).await;
+    let movie = super::movie(&env.store, &library, "Cast", 0).await;
+    let original = jpeg(400, 600);
+    let person = credits_with_photo(&env, &movie.id, &original).await;
+    let route = format!("/images/people/{person}/profile");
+
+    let reply = env.call(Method::GET, &route, None, false, None).await;
+    assert_eq!(
+        (reply.status, reply.error_code().as_str()),
+        (401, "unauthenticated")
+    );
+    // A user who sees no library still sees the photo: it is provider data.
+    let reply = env.get_as("stranger", &route).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.body, original);
+    assert_eq!(reply.header(http::header::CONTENT_TYPE), "image/jpeg");
+    assert_eq!(
+        reply.header(http::header::CACHE_CONTROL),
+        "private, max-age=3600"
+    );
+    let reply = env.get_as("stranger", &format!("{route}?w=320")).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(size_of(&reply), (320, 480));
+    let reply = env.get_as("stranger", &format!("{route}?w=x")).await;
+    assert_eq!(reply.status, 400, "{}", reply.text());
+
+    let stored = env
+        .store
+        .list_credits(OWNER_MOVIE, &movie.id, "cast", 10)
+        .await
+        .expect("credits");
+    let without = &stored[1].person_id;
+    let reply = env
+        .get_as("stranger", &format!("/images/people/{without}/profile"))
+        .await;
+    assert_eq!(reply.status, 404, "{}", reply.text());
+    let reply = env
+        .get_as("stranger", "/images/people/nobody/profile")
+        .await;
+    assert_eq!(reply.status, 404, "{}", reply.text());
 }

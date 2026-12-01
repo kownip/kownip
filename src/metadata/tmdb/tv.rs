@@ -402,7 +402,7 @@ impl Client {
             .map_err(|e| Error::Message(format!("tmdb: decode series {external_id}: {e}")))?;
 
         let mut info = SeriesInfo {
-            credits: d.aggregate_credits.as_ref().and_then(|c| c.credits()),
+            credits: self.resolve_credits(d.aggregate_credits.as_ref()).await?,
             aliases: series_aliases(&d.name, &d.alternative_titles.results, &d.translations),
             provider: self.name().to_string(),
             external_id: d.id.to_string(),
@@ -617,7 +617,7 @@ impl Client {
             d.season_number
         };
         let mut info = SeasonInfo {
-            credits: d.aggregate_credits.as_ref().and_then(|c| c.credits()),
+            credits: self.resolve_credits(d.aggregate_credits.as_ref()).await?,
             provider: self.name().to_string(),
             series_id: external_id.to_string(),
             number,

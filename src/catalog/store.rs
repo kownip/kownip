@@ -1712,7 +1712,7 @@ impl Store {
         owner_id: &str,
         kind: &str,
         limit: i64,
-    ) -> Result<Vec<Credit>> {
+    ) -> Result<Vec<StoredCredit>> {
         let mut db = DbRef::Db(&self.db);
         self.list_credits_on(&mut db, owner_kind, owner_id, kind, limit)
             .await
@@ -1726,18 +1726,22 @@ impl Store {
         owner_id: &str,
         kind: &str,
         limit: i64,
-    ) -> Result<Vec<Credit>> {
+    ) -> Result<Vec<StoredCredit>> {
         let rows = db
             .query(
-                "SELECT p.provider, p.provider_id, c.provider_credit_id, p.name, p.original_name, p.gender, \
-                 p.known_for_department, p.popularity, p.profile_path, c.kind, c.character_name, \
-                 c.department, c.job, c.billing_order, c.episode_count \
+                "SELECT p.id AS person_id, p.provider, p.provider_id, c.provider_credit_id, p.name, \
+                 p.original_name, p.gender, p.known_for_department, p.popularity, p.profile_url, \
+                 c.kind, c.character_name, c.department, c.job, c.billing_order, c.episode_count, \
+                 CASE WHEN EXISTS (SELECT 1 FROM images i WHERE i.owner_kind = ? \
+                 AND i.owner_id = p.id AND i.kind = ? AND i.file_path <> '') THEN 1 ELSE 0 END AS has_photo \
                  FROM credits c JOIN people p ON p.id = c.person_id \
                  WHERE c.owner_kind = ? AND c.owner_id = ? AND c.kind = ? \
                  ORDER BY CASE WHEN c.billing_order IS NULL THEN 1 ELSE 0 END, c.billing_order, p.name, \
                  p.provider, p.provider_id, c.provider_credit_id, c.character_name, c.department, c.job \
                  LIMIT ?",
             )
+            .bind(super::OWNER_PERSON)
+            .bind(super::IMAGE_PROFILE)
             .bind(owner_kind)
             .bind(owner_id.to_string())
             .bind(kind)
@@ -1746,7 +1750,7 @@ impl Store {
             .await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in &rows {
-            out.push(Credit {
+            let credit = Credit {
                 provider: row.get("provider")?,
                 provider_id: row.get("provider_id")?,
                 credit_id: row.get("provider_credit_id")?,
@@ -1755,13 +1759,18 @@ impl Store {
                 gender: row.get("gender")?,
                 known_for_department: row.get("known_for_department")?,
                 popularity: row.get("popularity")?,
-                profile_path: row.get("profile_path")?,
+                profile_url: row.get("profile_url")?,
                 kind: row.get("kind")?,
                 character: row.get("character_name")?,
                 department: row.get("department")?,
                 job: row.get("job")?,
                 order: row.get::<Option<i64>>("billing_order")?,
                 episode_count: row.get("episode_count")?,
+            };
+            out.push(StoredCredit {
+                person_id: row.get("person_id")?,
+                has_photo: row.get::<i64>("has_photo")? != 0,
+                credit,
             });
         }
         Ok(out)
@@ -2561,8 +2570,9 @@ pub struct Credit {
     pub known_for_department: String,
     /// The person's popularity.
     pub popularity: f64,
-    /// The profile image path.
-    pub profile_path: String,
+    /// The absolute URL of the person's photo at the provider; empty when
+    /// the provider has none.
+    pub profile_url: String,
     /// `cast` or `crew`.
     pub kind: String,
     /// The character played.
@@ -2575,4 +2585,25 @@ pub struct Credit {
     pub order: Option<i64>,
     /// Episodes the credit covers.
     pub episode_count: i64,
+}
+
+/// A stored credit as read back: the provider's credit, the moss person it
+/// belongs to, and whether that person has a stored photo.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StoredCredit {
+    /// The moss `people.id`.
+    pub person_id: String,
+    /// Whether the person has a stored profile photo.
+    pub has_photo: bool,
+    /// The credit.
+    pub credit: Credit,
+}
+
+/// A credited person's photo source, as [`Store::replace_credits`] wrote it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PersonPhoto {
+    /// The moss `people.id`.
+    pub person_id: String,
+    /// The provider's photo URL; empty when the person has none.
+    pub profile_url: String,
 }

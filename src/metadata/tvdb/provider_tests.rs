@@ -153,6 +153,10 @@ async fn a_movie_maps_to_movie_info() {
     assert_eq!(neo.kind, "cast");
     assert_eq!(neo.character, "Thomas A. Anderson / Neo");
     assert_eq!(neo.provider, "tvdb");
+    assert_eq!(
+        neo.profile_url, "https://artworks.thetvdb.com/banners/person/294100/64f31de21ef7a.jpg",
+        "TVDB's absolute photo URL is kept"
+    );
     let director = credits
         .iter()
         .find(|c| c.name == "Lana Wachowski" && c.job == "Director")

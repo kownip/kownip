@@ -2714,7 +2714,7 @@ async fn refresh_stores_credits_for_episodes_without_a_file() {
                 season.number,
                 e.number
             );
-            names.push((e.has_file, credits[0].name.clone()));
+            names.push((e.has_file, credits[0].credit.name.clone()));
         }
     }
     assert_eq!(
@@ -3261,4 +3261,225 @@ async fn switching_the_episode_order_moves_the_rows_and_keeps_them() {
         3,
         "each switch reports its moves"
     );
+}
+
+fn photo_service(cat: &Arc<catalog::Store>, data_dir: &std::path::Path) -> Service {
+    Service::new(
+        Arc::clone(cat) as Arc<dyn MetadataStore>,
+        Vec::new(),
+        super::ServiceConfig {
+            data_dir: data_dir.to_string_lossy().into_owned(),
+            now: Some(Arc::new(fixed_now)),
+            ..super::ServiceConfig::default()
+        },
+    )
+    .expect("service")
+}
+
+fn person_credit(id: &str, url: &str, character: &str) -> catalog::Credit {
+    catalog::Credit {
+        provider: "tmdb".into(),
+        provider_id: id.into(),
+        credit_id: format!("{id}-{character}"),
+        name: format!("Person {id}"),
+        profile_url: url.into(),
+        kind: "cast".into(),
+        character: character.into(),
+        ..catalog::Credit::default()
+    }
+}
+
+async fn profile_of(cat: &catalog::Store, person_id: &str) -> Option<catalog::Image> {
+    cat.list_images(catalog::OWNER_PERSON, person_id)
+        .await
+        .expect("images")
+        .into_iter()
+        .find(|i| i.kind == catalog::IMAGE_PROFILE)
+}
+
+#[tokio::test]
+async fn credits_store_each_photo_once_and_drop_a_cleared_one() {
+    use crate::platform::db::dbtest;
+    let server = super::fake::MediaServer::start().await;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let dir = tempfile::tempdir().expect("data dir");
+    let service = photo_service(&cat, dir.path());
+    let photo = format!("{}/png?a", server.url);
+    // One person credited twice, one without a photo.
+    let credits = vec![
+        person_credit("1", &photo, "First"),
+        person_credit("1", &photo, "Second"),
+        person_credit("2", "", "Other"),
+    ];
+    service
+        .store_credits(catalog::OWNER_MOVIE, "m1", "tmdb", &credits, &token())
+        .await
+        .expect("store");
+    assert_eq!(server.hits(), 1, "a person credited twice is fetched once");
+    let stored = cat
+        .list_credits(catalog::OWNER_MOVIE, "m1", "cast", 10)
+        .await
+        .expect("credits");
+    let first = stored
+        .iter()
+        .find(|c| c.credit.provider_id == "1")
+        .expect("person 1");
+    let second = stored
+        .iter()
+        .find(|c| c.credit.provider_id == "2")
+        .expect("person 2");
+    assert!(first.has_photo);
+    assert!(!second.has_photo);
+    assert_eq!(first.credit.profile_url, photo);
+    let image = profile_of(&cat, &first.person_id).await.expect("photo row");
+    assert_eq!(image.source_url, photo);
+    assert_eq!(
+        image.file_path,
+        format!("images/{}/profile.png", first.person_id)
+    );
+    let file = dir.path().join(&image.file_path);
+    assert_eq!(std::fs::read(&file).expect("photo file"), b"PNG");
+    assert_eq!(image.size_bytes, Some(3));
+
+    // The same source on another title is not fetched again.
+    service
+        .store_credits(catalog::OWNER_MOVIE, "m2", "tmdb", &credits, &token())
+        .await
+        .expect("again");
+    assert_eq!(server.hits(), 1, "an unchanged photo is not fetched again");
+
+    // A changed source is fetched; a cleared one loses row and file.
+    let changed = format!("{}/poster", server.url);
+    service
+        .store_credits(
+            catalog::OWNER_MOVIE,
+            "m1",
+            "tmdb",
+            &[person_credit("1", &changed, "First")],
+            &token(),
+        )
+        .await
+        .expect("changed");
+    assert_eq!(server.hits(), 2);
+    let image = profile_of(&cat, &first.person_id).await.expect("photo row");
+    assert_eq!(
+        image.file_path,
+        format!("images/{}/profile.jpg", first.person_id)
+    );
+    assert!(
+        !file.exists(),
+        "the old file with another extension is gone"
+    );
+    let file = dir.path().join(&image.file_path);
+    service
+        .store_credits(
+            catalog::OWNER_MOVIE,
+            "m1",
+            "tmdb",
+            &[person_credit("1", "", "First")],
+            &token(),
+        )
+        .await
+        .expect("cleared");
+    assert!(profile_of(&cat, &first.person_id).await.is_none());
+    assert!(!file.exists(), "the cleared photo's file is gone");
+    let stored = cat
+        .list_credits(catalog::OWNER_MOVIE, "m1", "cast", 10)
+        .await
+        .expect("credits");
+    assert!(!stored[0].has_photo);
+}
+
+#[tokio::test]
+async fn credit_photos_stop_on_cancel_and_survive_a_failed_download() {
+    use crate::platform::db::dbtest;
+    let server = super::fake::MediaServer::start().await;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let dir = tempfile::tempdir().expect("data dir");
+    let service = photo_service(&cat, dir.path());
+
+    let cancel = token();
+    cancel.cancel();
+    let error = service
+        .store_credits(
+            catalog::OWNER_MOVIE,
+            "m1",
+            "tmdb",
+            &[person_credit("1", &format!("{}/png", server.url), "A")],
+            &cancel,
+        )
+        .await
+        .expect_err("cancelled");
+    assert!(error.is_canceled(), "{error}");
+    assert_eq!(server.hits(), 0);
+    let stored = cat
+        .list_credits(catalog::OWNER_MOVIE, "m1", "cast", 10)
+        .await
+        .expect("credits");
+    assert_eq!(stored.len(), 1, "the credits are stored before the photos");
+
+    // A failed download is logged; the credits and the next person go on.
+    service
+        .store_credits(
+            catalog::OWNER_MOVIE,
+            "m1",
+            "tmdb",
+            &[
+                person_credit("1", &format!("{}/missing", server.url), "A"),
+                person_credit("2", &format!("{}/png", server.url), "B"),
+            ],
+            &token(),
+        )
+        .await
+        .expect("a failed download does not fail the refresh");
+    let stored = cat
+        .list_credits(catalog::OWNER_MOVIE, "m1", "cast", 10)
+        .await
+        .expect("credits");
+    let photos: Vec<(String, bool)> = stored
+        .iter()
+        .map(|c| (c.credit.provider_id.clone(), c.has_photo))
+        .collect();
+    assert_eq!(
+        photos,
+        vec![("1".to_string(), false), ("2".to_string(), true)]
+    );
+}
+
+#[tokio::test]
+async fn series_refresh_stores_series_and_episode_credit_photos() {
+    use crate::platform::db::dbtest;
+    let server = super::fake::MediaServer::start().await;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let library = catalog::tests::show_library(&cat).await;
+    let series = catalog::tests::series(&cat, &library, "Rows", 2020).await;
+    let s1 = catalog::tests::season(&cat, &series, 1).await;
+    let owned = catalog::tests::episode(&cat, &s1, 1, "file one").await;
+    catalog::tests::episode_file(&cat, &library, &owned, "one.mkv").await;
+
+    let mut p = rows_provider(&server.url, &[(1, &[1])]);
+    let lead = person_credit("lead", &format!("{}/png?lead", server.url), "Lead");
+    for info in p.series.values_mut() {
+        info.credits = Some(vec![lead.clone()]);
+    }
+    let mut director = person_credit("dir", &format!("{}/png?dir", server.url), "");
+    director.kind = "crew".into();
+    director.job = "Director".into();
+    p.episode_credits = Some(std::collections::BTreeMap::from([((1, 1), vec![director])]));
+    let (service, _) = rows_service(&cat, p, true);
+    refresh_series(&service, &series.id).await.expect("refresh");
+
+    let cast = cat
+        .list_credits(catalog::OWNER_SERIES, &series.id, "cast", 10)
+        .await
+        .expect("series credits");
+    assert!(cast[0].has_photo, "the series credit has its photo");
+    let crew = cat
+        .list_credits(catalog::OWNER_EPISODE, &owned.id, "crew", 10)
+        .await
+        .expect("episode credits");
+    assert!(crew[0].has_photo, "the episode credit has its photo");
 }

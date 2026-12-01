@@ -26,6 +26,7 @@ const MAX_SHORTCUTS: usize = 50;
 const MAX_SHORTCUT_NAME: usize = 100;
 const MAX_POSITION: i64 = 10_000;
 const TITLE_CACHE_CONTROL: &str = "private, no-cache";
+const IMAGE_CACHE_CONTROL: &str = "private, max-age=3600";
 
 /// Serves the browse endpoints over one store.
 pub struct Handler {
@@ -1009,6 +1010,15 @@ impl Handler {
             .await
     }
 
+    /// GET `/images/people/{id}/profile`: a cast or crew member's photo. Any
+    /// signed-in user may read it: a person's photo is provider data, not
+    /// part of any one library.
+    pub async fn serve_person_image(&self, request: Request) -> R<Response> {
+        let id = path_param(&request, "id");
+        self.serve_image_of(request, OWNER_PERSON, &id, IMAGE_PROFILE)
+            .await
+    }
+
     /// GET `/images/series/{id}/episodes/{season}/{number}/thumb` (and
     /// `/still`): the small or full-size still of an episode the provider
     /// lists. The episode row's image when it has one, else the guide row's.
@@ -1073,6 +1083,9 @@ impl Handler {
         id: &str,
         image_kind: &'static str,
     ) -> R<Response> {
+        let width = super::image_sizes::requested_width(
+            Query::parse(request.uri().query().unwrap_or(""))?.get("w"),
+        )?;
         let images = self
             .store
             .list_images(owner_kind, id)
@@ -1086,7 +1099,7 @@ impl Handler {
                 tracing::warn!(%error, "failed to record still view");
             }
         }
-        let read_image = |image: &Image| {
+        let find_image = |image: &Image| {
             let rel = slash_path(&image.file_path);
             if !is_local(&rel) {
                 return None;
@@ -1097,10 +1110,10 @@ impl Handler {
             if !metadata.is_file() {
                 return None;
             }
-            Some((std::fs::read(path).ok()?, content_type, metadata))
+            Some((path, content_type, metadata))
         };
-        let (served, (bytes, content_type, metadata)) = match read_image(image) {
-            Some(data) => (image, data),
+        let (served, (path, content_type, metadata)) = match find_image(image) {
+            Some(found) => (image, found),
             None if image_kind == super::IMAGE_STILL => {
                 if let Some(fetcher) = &self.still_fetcher {
                     fetcher.fetch(owner_kind, id);
@@ -1111,7 +1124,7 @@ impl Handler {
                     .ok_or_else(|| not_found("image", id))?;
                 (
                     thumb,
-                    read_image(thumb).ok_or_else(|| not_found("image", id))?,
+                    find_image(thumb).ok_or_else(|| not_found("image", id))?,
                 )
             }
             None => return Err(not_found("image", id)),
@@ -1122,6 +1135,33 @@ impl Handler {
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| Timestamp(d.as_millis() as i64))
             .unwrap_or_default();
+        if let Some(width) = width {
+            let stamp = super::image_sizes::Stamp::of(&metadata);
+            match super::image_sizes::variant(
+                Path::new(&self.data_dir),
+                &served.file_path,
+                stamp,
+                width,
+            )
+            .await
+            {
+                Ok(Some(variant)) => {
+                    return Ok(serve_content(
+                        &request,
+                        variant.bytes,
+                        variant.content_type,
+                        &format!("\"{}-w{width}\"", served.id),
+                        modified,
+                    ))
+                }
+                // Not wider than asked, or not decodable: the original.
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, image = %served.id, width, "images: resize failed");
+                }
+            }
+        }
+        let bytes = std::fs::read(&path).map_err(|_| not_found("image", id))?;
         Ok(serve_content(
             &request,
             bytes,
@@ -1484,7 +1524,8 @@ struct CreditJson {
     gender: i64,
     known_for_department: String,
     popularity: f64,
-    profile_path: String,
+    /// The moss URL of the person's photo; empty when there is none.
+    profile_url: String,
     character: String,
     department: String,
     job: String,
@@ -1492,7 +1533,8 @@ struct CreditJson {
     episode_count: i64,
 }
 
-fn credit_json(credit: &Credit) -> CreditJson {
+fn credit_json(stored: &StoredCredit) -> CreditJson {
+    let credit = &stored.credit;
     CreditJson {
         provider: credit.provider.clone(),
         provider_id: credit.provider_id.clone(),
@@ -1502,7 +1544,11 @@ fn credit_json(credit: &Credit) -> CreditJson {
         gender: credit.gender,
         known_for_department: credit.known_for_department.clone(),
         popularity: credit.popularity,
-        profile_path: credit.profile_path.clone(),
+        profile_url: if stored.has_photo {
+            format!("/images/people/{}/profile", stored.person_id)
+        } else {
+            String::new()
+        },
         character: credit.character.clone(),
         department: credit.department.clone(),
         job: credit.job.clone(),
@@ -2415,7 +2461,7 @@ fn set_headers(
     }
     response.headers_mut().insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("private, no-cache"),
+        HeaderValue::from_static(IMAGE_CACHE_CONTROL),
     );
     if !modified.is_zero() {
         if let Ok(value) = HeaderValue::from_str(&crate::accounts::auth::http_time(modified)) {

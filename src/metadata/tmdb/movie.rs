@@ -309,7 +309,7 @@ impl Client {
             .map_err(|e| Error::Message(format!("tmdb: decode movie {external_id}: {e}")))?;
 
         let mut info = MovieInfo {
-            credits: d.credits.as_ref().and_then(|c| c.credits()),
+            credits: self.resolve_credits(d.credits.as_ref()).await?,
             aliases: aliases(&d.title, &d.alternative_titles.titles, &d.translations),
             provider: self.name().to_string(),
             external_id: d.id.to_string(),

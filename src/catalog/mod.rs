@@ -8,6 +8,7 @@ pub mod file_quality;
 pub mod folderimport;
 mod guide_rows;
 pub mod history;
+pub mod image_sizes;
 pub mod libraries;
 pub mod metadata_store;
 pub mod monitoring;
@@ -81,6 +82,8 @@ pub const OWNER_SEASON: &str = "season";
 pub const OWNER_METADATA: &str = "metadata";
 /// An owner kind.
 pub const OWNER_EPISODE: &str = "episode";
+/// A `people` row, for a cast or crew member's photo.
+pub const OWNER_PERSON: &str = "person";
 
 /// A title kind.
 pub const TITLE_MOVIE: &str = "movie";
@@ -109,6 +112,8 @@ pub const IMAGE_THUMB: &str = "thumb";
 /// An episode's still at full size, for the episode details. Lists use the
 /// smaller [`IMAGE_THUMB`].
 pub const IMAGE_STILL: &str = "still";
+/// A person's profile photo.
+pub const IMAGE_PROFILE: &str = "profile";
 
 /// The index kind of a library.
 pub const INDEX_LIBRARY: &str = "library";
@@ -839,6 +844,23 @@ pub fn routes_with(
         OWNER_SEASON,
         IMAGE_POSTER
     );
+    {
+        let handler = std::sync::Arc::clone(&browse);
+        add(
+            mux,
+            "GET /images/people/{id}/profile",
+            Level::User,
+            move |request| {
+                let handler = std::sync::Arc::clone(&handler);
+                async move {
+                    match handler.serve_person_image(request).await {
+                        Ok(response) => response,
+                        Err(failure) => crate::platform::api::write_error(failure),
+                    }
+                }
+            },
+        );
+    }
     macro_rules! guide_image_route {
         ($pattern:literal, $kind:path) => {{
             let handler = std::sync::Arc::clone(&browse);
