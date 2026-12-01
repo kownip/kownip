@@ -120,6 +120,11 @@
   .acq-name-input:hover { border-bottom-color: var(--glass-edge-hover); }
   .acq-name-input:focus-visible { outline: 0; border-bottom-color: var(--text); }
   .acq-name-input[aria-invalid="true"] { border-bottom-color: var(--pill-negative-ink); }
+
+  /* The confirm for deleting a client, or saving a new provider, while library files stream from it. */
+  .confirm-body .client-dependents-count { margin-top: var(--gap); color: var(--text); font-weight: 500; }
+  .client-dependents-choices { display: grid; gap: var(--space-2xs); margin: var(--gap) 0 0; padding-left: var(--space-md); }
+  .client-dependents-choices strong { color: var(--text); font-weight: 500; }
 }
 
 @keyframes acq-step-forward { from { opacity: 0; translate: 32px 0; } }

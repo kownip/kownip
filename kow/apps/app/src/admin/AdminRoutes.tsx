@@ -13,6 +13,7 @@ import { JobsSettings, PlaybackSettings, Settings } from './pages/Settings'
 import { Setup } from './pages/Setup'
 import { Users } from './pages/Users'
 import { Apps } from './pages/Apps'
+import { OtherApps } from './pages/OtherApps'
 import { Developer } from './pages/Developer'
 import { Issues } from './pages/Issues'
 import { Logs } from './pages/Logs'
@@ -73,6 +74,10 @@ export function AdminPages() {
         <Route path="playback" element={<PlaybackSettings />} />
         <Route path="users" element={<Users />} />
         <Route path="apps" element={<Apps />} />
+        <Route path="apps/keys" element={<OtherApps view="keys" />} />
+        <Route path="apps/strm" element={<OtherApps view="strm" />} />
+        <Route path="apps/webdav" element={<OtherApps view="webdav" />} />
+        <Route path="apps/mount" element={<OtherApps view="mount" />} />
         <Route path="requests" element={<Requests />} />
         <Route path="requests/all" element={<Requests view="all" />} />
         <Route path="requests/settings" element={<RequestSettings />} />

@@ -25,6 +25,10 @@ export const PAGE_LEADS = {
   'library.settings': { description: 'How kownip reads, names and describes the files of every library.', summary: 'How kownip reads and names the library files.' },
   users: { description: 'The people who can sign in, and what each one can do.', summary: 'The people who can sign in.' },
   apps: { description: 'The apps that can sign in with kownip, and their keys.', summary: 'The apps that can sign in with kownip.' },
+  'apps.keys': { description: 'An access key lets another app read the library as one user. The app sees the libraries that user may see.', summary: 'Keys that let other apps read the library.' },
+  'apps.strm': { description: 'kownip writes a .strm file for each video into a folder. Another app adds that folder as a library and plays the files from kownip.', summary: 'A folder of link files that other apps play.' },
+  'apps.webdav': { description: 'Players and file managers (Infuse, VLC, Kodi, Finder) can open the library as a read-only WebDAV share. It holds the libraries the key\'s user may see.', summary: 'The library as a WebDAV share.' },
+  'apps.mount': { description: 'kownip mounts the library as a read-only folder on the computer that runs it. Plex, Jellyfin or a file manager can read the folder. Sonarr and Radarr cannot use it as a root folder, because they cannot write to it.', summary: 'The library as a read-only folder on the server.' },
   playback: { description: 'What the server does when a title plays: transcoding and streams.', summary: 'What the server does when a title plays.' },
   jobs: { description: 'The work the server does in the background, and what it did.', summary: 'The work the server does in the background.' },
   'jobs.settings': { description: 'How many background tasks run at once, and how long finished jobs and their logs are kept.', summary: 'How many tasks run at once and how long jobs are kept.' },
@@ -52,5 +56,5 @@ export const ROUTE_LEADS: Record<string, PageLeadId> = {
   '/requests': 'requests.waiting', '/requests/all': 'requests.all', '/requests/settings': 'requests.settings',
   '/releases': 'releases.search', '/releases/profiles': 'releases.profiles', '/releases/formats': 'releases.formats', '/releases/sizes': 'releases.sizes',
   '/download': 'download.queue', '/download/history': 'download.history', '/download/blocklist': 'download.blocklist', '/download/indexers': 'download.indexers', '/download/clients': 'download.clients',
-  '/users': 'users', '/apps': 'apps', '/playback': 'playback', '/settings': 'settings', '/jobs': 'jobs', '/jobs/settings': 'jobs.settings', '/issues': 'issues', '/logs': 'logs', '/developer': 'developer',
+  '/users': 'users', '/apps': 'apps', '/apps/keys': 'apps.keys', '/apps/strm': 'apps.strm', '/apps/webdav': 'apps.webdav', '/apps/mount': 'apps.mount', '/playback': 'playback', '/settings': 'settings', '/jobs': 'jobs', '/jobs/settings': 'jobs.settings', '/issues': 'issues', '/logs': 'logs', '/developer': 'developer',
 }

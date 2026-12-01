@@ -33,15 +33,19 @@ export async function loadMore(libraryId: string, demo: boolean): Promise<MoreTi
   return items.map((t) => ({ id: t.id, title: t.title, year: t.year, kind: t.kind, art: t.poster_url ? `url("${posterSrc(t.poster_url, base)}") center / cover` : 'var(--surface)' }))
 }
 
-/** The files of a movie or an episode, for the player's menus. The player is given an item id and not its kind: a movie is
-    tried first, and an id that is not one is an episode. */
-export async function loadFiles(id: string): Promise<VideoFile[]> {
-  if (isDemo(id)) return [demoFile]
+/** The files of a movie or an episode, and which of the two the item is. The demo item has no kind. */
+export interface ItemFiles { kind?: 'movie' | 'episode'; files: VideoFile[] }
+
+/** The files of a movie or an episode, for the player's menus and messages. The player is given an item id and not its
+    kind: a movie is tried first, and an id that is not one is an episode. */
+export async function loadFiles(id: string): Promise<ItemFiles> {
+  if (isDemo(id)) return { files: [demoFile] }
   const path = encodeURIComponent(id)
   try {
-    return (await request<{ files: VideoFile[] }>(`/api/v1/movies/${path}`)).files
+    // A movie's `files` is optional in the spec (an episode's is required): no list is no files.
+    return { kind: 'movie', files: (await request<{ files?: VideoFile[] }>(`/api/v1/movies/${path}`)).files ?? [] }
   } catch (err) {
-    if (err && typeof err === 'object' && 'status' in err && err.status === 404) return (await request<Episode>(`/api/v1/episodes/${path}`)).files
+    if (err && typeof err === 'object' && 'status' in err && err.status === 404) return { kind: 'episode', files: (await request<Episode>(`/api/v1/episodes/${path}`)).files }
     throw err
   }
 }

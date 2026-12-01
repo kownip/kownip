@@ -220,6 +220,40 @@ add and edit.
   `prefix` only.
 - `components/CopyButton` copies a value (icon form for tables, labelled form for panels). Pure logic is in `appsModel.ts`.
 
+### Apps that read the library
+
+`pages/OtherApps.tsx` holds four more Apps views, one route each under one tab strip (`APPS_VIEWS` in
+`components/navItems.ts`; the phone uses the section selector): `/apps/keys` (Access keys), `/apps/strm` (.strm export),
+`/apps/webdav` (WebDAV) and `/apps/mount` (Local mount). `/apps` stays the sign-in apps page ("Sign-in apps" in the phone selector). Each panel renders its
+own tab panel element from the `panel` prop, so the Access keys toolbar is a direct child of the page: `page-head` needs
+that to put the tools on the title's row on a phone. Pure logic is in `otherAppsModel.ts`.
+
+- Access keys (`AccessKeys.tsx`): a list page on `/api/v1/admin/access-keys`. Columns name, user ("Acts as" on a card),
+  created, last used ("never") and a revoked pill. Create is a drawer form (name and a user picker from `useUserList`,
+  one request); `invalid_name` shows under the name. The secret shows once, in a dialog with a copy button. Revoke goes
+  through `ConfirmDialog`; a revoked key stays listed, greyed, with no menu. Revoking also refreshes the export status.
+- .strm export (`StrmExport.tsx`), WebDAV (`WebDav.tsx`) and Local mount (`LocalMount.tsx`) are setting rows on the
+  Settings layout. The shared rows are in `settingRows.tsx`: `OptionRow`, `TextSetting` (saves on blur or Enter; empty
+  resets the setting) and `AccessKeyRow`. Their keys are listed
+  once, in `OTHER_PAGE_AREAS` (`settingsModel.ts`), so Settings does not show them twice. `useSettingSaver` PATCHes one
+  key at a time; a 400 `invalid_value` with `{key, reason}` shows the reason under the field moss names (`refusedField`,
+  with setting names turned into words by `plainReason`).
+- The key picker (`AccessKeyRow`) shows keys by name and stores the id. It lists keys that are not revoked and always
+  has "No key"; with no usable key it says "No access keys yet". A revoked key that is still set stays in the
+  list, marked revoked, with a note to choose another. A link goes to Access keys. The base URL's placeholder is the
+  public URL.
+- The last run shows the state, when, the message and the counts (written, removed, errors; hidden when the export is
+  off), and Rebuild now (202; a 409 shows its reason). Rebuild is off while the export is off.
+- WebDAV: the address is the public URL, or this page's origin, plus `/dav/library/`, with a copy button and a break
+  chance after each slash. A note warns when the address is not https.
+- Local mount: the access key, "Mount the library at" (an absolute path; empty means not mounted), a plain-text setup
+  note (no URL yet), and the NFS export (switch with the listener pill, and the port). The API does not say which
+  platform the server runs on, so the NFS block shows everywhere and says that only macOS needs it. A refusal for a key
+  with no field on the page shows under the folder. The State block shows the mount state (Off, Mounting, Mounted,
+  Error, Not supported), since when, the folder, the error or note, and the last error after a recovery.
+- Status comes from the schedule list (`useSchedule(id)` in `api/otherApps.ts`: `export.strm`, `export.nfs`,
+  `export.mount`). It polls every 10 s, every 2 s while a mount is in progress; a saved mount setting refetches it.
+
 ## A library's own page
 
 The Library page uses accordion cards. Each card shows a chevron, a library icon, the name,

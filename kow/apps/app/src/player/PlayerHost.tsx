@@ -1,7 +1,7 @@
 import { trackNote } from './trackNote'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, getConfig, usePhoneLayout } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
 import { loadFiles } from '../title/api'
@@ -17,6 +17,7 @@ import { luminance, scrimFor } from './scrim'
 import { attachPlayback } from './engine'
 import { PREPARING_TEXT, PrepareAborted, PrepareTimeout, startWhenPrepared } from './preparing'
 import { mediaFailure, type PlaybackFailure } from './mediaError'
+import { isSourceUnavailable, sourceUnavailableText } from './sourceUnavailable'
 import { Subtitles } from './subtitles/Subtitles'
 import { ManifestSubtitles } from './subtitles/ManifestSubtitles'
 import { isStreamSubtitle, streamTrackIndex } from './subtitles/streamTrack'
@@ -72,6 +73,9 @@ const DEMO_SUBTITLE: ShownSubtitle = {
 }
 
 interface Session { id: string; title: string; sub: string; start: number; subtitle?: SubtitlePick }
+
+/** The item's files and kind: the menus read the files, an error message reads the kind. */
+const filesQuery = (id: string) => queryOptions({ queryKey: ['files', id], queryFn: () => loadFiles(id), retry: false, staleTime: Infinity })
 
 /** A round glass button: its own pane floating over the picture, never inside another glass. */
 /** Keys that answer with an animation on the controls. */
@@ -403,8 +407,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const [subtitle, setSubtitle] = useState<ShownSubtitle | null>(null)
   const [activeSub, setActiveSub] = useState(() => (demo ? demoFile.tracks.find((t) => t.type === 'subtitle')?.number ?? 0 : 0))
   const sub = demo ? (activeSub ? DEMO_SUBTITLE : null) : subtitle
-  const files = useQuery({ queryKey: ['files', session.id], queryFn: () => loadFiles(session.id), retry: false, staleTime: Infinity })
-  const choices = subtitleChoices(files.data?.find((f) => f.playable) ?? files.data?.[0])
+  const files = useQuery(filesQuery(session.id))
+  const choices = subtitleChoices(files.data?.files.find((f) => f.playable) ?? files.data?.files[0])
   const savedSubtitle = useQuery({ queryKey: ['item-subtitle', session.id], queryFn: () => loadSubtitle(session.id), enabled: !demo, retry: false })
   const savedAudio = useQuery({ queryKey: ['item-audio', session.id], queryFn: () => loadItemAudio(session.id), enabled: !demo, retry: false })
   const [initialPick, setInitialPick] = useState(false)
@@ -416,13 +420,13 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     if (savedAudio.data) setAudioPick(savedAudio.data)
     if (session.subtitle || !savedSubtitle.data) return
     const saved = savedSubtitle.data
-    const file = files.data?.find((f) => f.playable) ?? files.data?.[0]
+    const file = files.data?.files.find((f) => f.playable) ?? files.data?.files[0]
     if ('off' in saved.pick || (file?.id === saved.fileId && choices.some((c) => ('track' in saved.pick && !c.picture && c.number === saved.pick.track) || ('burn' in saved.pick && c.picture && c.number === saved.pick.burn)))) setPick(saved.pick)
   }, [demo, savedSubtitle.isPending, savedSubtitle.data, savedAudio.isPending, savedAudio.data, files.isPending, files.data, session.subtitle]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Moss picks an audio track by language, so a track without one cannot be asked for. The menu shows only when there is a choice.
-  const audios = audioChoices(files.data?.find((f) => f.playable) ?? files.data?.[0])
-  const file = files.data?.find((f) => f.playable) ?? files.data?.[0]
+  const audios = audioChoices(files.data?.files.find((f) => f.playable) ?? files.data?.files[0])
+  const file = files.data?.files.find((f) => f.playable) ?? files.data?.files[0]
   const fits = (codec: string | undefined, allowed: string[]) => !codec || allowed.includes(codec.toLowerCase())
   const videoCodec = file?.tracks.find((t) => t.type === 'video')?.codec
   const audioCodec = file?.tracks.find((t) => t.type === 'audio' && t.number === activeAudio)?.codec
@@ -515,12 +519,22 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
             setQuality('1080p')
             return
           }
-          const message = err instanceof PrepareTimeout ? err.message
+          const fail = (message: string) => {
+            setFailed({ message })
+            reportFailure.current?.(message)
+          }
+          // The file's source is gone or down: say why, as an episode or a film. The kind comes with the files, which
+          // are loaded or on their way. No retry: the source comes back only when someone acts.
+          if (isSourceUnavailable(err)) {
+            void queryClient.fetchQuery(filesQuery(session.id))
+              .then((f) => f.kind, () => undefined)
+              .then((kind) => { if (live) fail(sourceUnavailableText(err, kind)) })
+            return
+          }
+          fail(err instanceof PrepareTimeout ? err.message
             : code === 'probe_failed' ? 'Failed to probe this file. Try again.'
             : err instanceof ApiError && code === 'cannot_play' ? err.message
-            : "The server didn't start the stream. Check that it is reachable."
-          setFailed({ message })
-          reportFailure.current?.(message)
+            : "The server didn't start the stream. Check that it is reachable.")
           return
         }
         setQuality(was.quality)

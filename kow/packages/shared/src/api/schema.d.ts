@@ -845,14 +845,59 @@ export interface paths {
          *     stored one; an empty one clears it. A `usenet` client whose host,
          *     port or user name changes makes its `suspect` and `inconclusive`
          *     stream files due for a health check now, with state `unknown`.
+         *
+         *     A change that takes a source away from library files (a built-in
+         *     Usenet client moved to another host, port or user name that no
+         *     other client has, or a built-in client changed to another kind)
+         *     needs `dependents` while files stream from it or it has open grabs
+         *     (see `getDownloadClientDependents`); without it the answer is 409
+         *     `client_has_dependents` and nothing changes. A change that keeps
+         *     the source needs no `dependents`. The Usenet engine of a provider no
+         *     client has after the change stops. Creating or changing a client
+         *     lets files whose probe failed be probed again at once.
          */
         put: operations["replaceDownloadClient"];
         post?: never;
         /**
          * Delete a download client
          * @description Removes the client from moss; nothing is removed from the client.
+         *     While library files stream from a source only this client provides,
+         *     or the client has open grabs (see `getDownloadClientDependents`),
+         *     `dependents` is required; without it the answer is 409
+         *     `client_has_dependents` and nothing is deleted. The Usenet engine of
+         *     a provider no other client has stops. The built-in torrent engine
+         *     serves the whole server and keeps running until restart. Open grabs
+         *     of the client stay; they no longer name a client.
          */
         delete: operations["deleteDownloadClient"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/download-clients/{id}/dependents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * What depends on a download client
+         * @description The library files that would lose their source if the client were
+         *     deleted: the on-demand files on its Usenet provider when no other
+         *     client has that provider (same host, port and user name), or every
+         *     on-demand torrent file when it is the only built-in torrent client.
+         *     A client that serves no on-demand files, or whose provider another
+         *     client also has, has no dependents (all counts 0, also
+         *     `open_grabs`).
+         */
+        get: operations["getDownloadClientDependents"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2097,8 +2142,11 @@ export interface paths {
          *     (old_path, new_path, old_library_id, new_library_id, file_id),
          *     `health_check_failed` (a Usenet stream file missed articles at two
          *     checks in a row; reason, missing, action, removed, path,
-         *     file_id) and `health_check_repaired` (its gone articles were
-         *     rebuilt from PAR2; reason, segments, path, file_id). A grab writes one row
+         *     file_id), `health_check_repaired` (its gone articles were
+         *     rebuilt from PAR2; reason, segments, path, file_id) and
+         *     `source_removed` (the download client the file streamed from was
+         *     deleted or moved with `dependents=redownload`; reason, removed,
+         *     path, file_id). A grab writes one row
          *     per listed episode in the library, or one row with no episode for a
          *     whole season; a grab whose title is not in its library writes none.
          */
@@ -2136,8 +2184,11 @@ export interface paths {
          *     (old_path, new_path, old_library_id, new_library_id, file_id),
          *     `health_check_failed` (a Usenet stream file missed articles at two
          *     checks in a row; reason, missing, action, removed, path,
-         *     file_id) and `health_check_repaired` (its gone articles were
-         *     rebuilt from PAR2; reason, segments, path, file_id). A grab writes one row
+         *     file_id), `health_check_repaired` (its gone articles were
+         *     rebuilt from PAR2; reason, segments, path, file_id) and
+         *     `source_removed` (the download client the file streamed from was
+         *     deleted or moved with `dependents=redownload`; reason, removed,
+         *     path, file_id). A grab writes one row
          *     per listed episode in the library, or one row with no episode for a
          *     whole season; a grab whose title is not in its library writes none.
          */
@@ -2655,6 +2706,58 @@ export interface paths {
          * @description Resolved issues are deleted 30 days after they were resolved.
          */
         patch: operations["patchIssue"];
+        trace?: never;
+    };
+    "/api/v1/admin/access-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List access keys
+         * @description Every access key, newest first, revoked ones too. The secret is never
+         *     listed.
+         */
+        get: operations["listAccessKeys"];
+        put?: never;
+        /**
+         * Make an access key for another app
+         * @description Makes a key other apps read file bytes with (`/x/...` per-file URLs).
+         *     The key acts as `user_id`: it reads only the libraries that user may
+         *     see, checked on every request, and stops working when the user is
+         *     disabled or deleted. The answer carries the secret, once; it is never
+         *     shown again.
+         */
+        post: operations["createAccessKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/access-keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke an access key
+         * @description Its URLs answer 401 from then on. The key stays in the list with
+         *     `revoked_at`; revoking it again keeps the first time.
+         */
+        delete: operations["revokeAccessKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/libraries": {
@@ -3767,6 +3870,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/exports/strm/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write the .strm export now
+         * @description Starts a job (kind `export_strm`) at priority `requested` that brings
+         *     the `.strm` export folder (`KOWNIP_EXPORT_STRM_DIR`) up to date with
+         *     the catalog, and returns at once. One pass compares the whole folder
+         *     with the catalog: it writes a `.strm` file for each exported file
+         *     that is missing or out of date, and removes the `.strm` files of
+         *     files that are gone, together with folders the removal left empty.
+         *     It never deletes any other file. A pass that is already queued or
+         *     running is joined: the server runs one pass at a time, and requests
+         *     that arrive during a pass share one more pass after it.
+         *
+         *     Each file holds one line: the file's `/x/` URL
+         *     (`GET /x/{key}/{mac}/{file}/{name}`) for the access key
+         *     `KOWNIP_EXPORT_STRM_KEY`, under `KOWNIP_EXPORT_STRM_BASE_URL` (else
+         *     `KOWNIP_SERVER_PUBLIC_URL`). The file has the export name of the video
+         *     file with its extension replaced by `.strm`.
+         *
+         *     The server also runs a pass every hour, and about 5 seconds after
+         *     each change that can change the folder (a scan, a deleted, renamed
+         *     or moved file or title, a revoked key, a changed export setting).
+         *     `GET /api/v1/admin/schedules` lists it as `export.strm`, with the
+         *     outcome of the last pass in `status`. The job's `result` is the same
+         *     outcome: `{"state", "message", "written", "removed", "errors"}`,
+         *     where `errors` lists the files that failed. A pass that cannot run
+         *     (the key is revoked, or the folder is not an export folder) fails the
+         *     job and writes nothing.
+         */
+        post: operations["rebuildStrmExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/search/online": {
         parameters: {
             query?: never;
@@ -4445,9 +4592,12 @@ export interface paths {
          *     GET on the link answers the file's bytes, unchanged, with
          *     `Content-Disposition: attachment` naming `file_name`, `Accept-Ranges:
          *     bytes` and `Content-Length`. One `Range` is honoured (206, or 416
-         *     past the end); several ranges get the whole file. An on-demand file
-         *     is read from its download source as the client reads, and `size` is
-         *     the stream's size.
+         *     past the end); several ranges get the whole file. `ETag` and
+         *     `Last-Modified` come from the catalog, and `If-None-Match` (304) and
+         *     `If-Range` are honoured. An on-demand file is read from its download
+         *     source as the client reads, and `size` is the stream's size; when its
+         *     source is not available the link answers a plain-text 503 with the
+         *     reason in `X-Kownip-Unavailable`.
          */
         post: operations["startFileDownload"];
         delete?: never;
@@ -5718,6 +5868,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/x/{key}/{mac}/{file}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A file's bytes, for another app
+         * @description Not a JSON endpoint. Registered as the prefix `/x/`. The per-file URL
+         *     other apps (a media server playing `.strm` files, a player) read a
+         *     catalog file with. `key` is an access key id, `mac` the first 16
+         *     bytes of HMAC-SHA256(key secret, `file:<file id>`) in unpadded
+         *     base64url, and `file` the video file id. `name` is the file's export
+         *     name, for the reading app; it is ignored, and may be left out. The
+         *     key and mac are the only credential, so the operation sets no
+         *     security scheme. The URL lives as long as the key and the file.
+         *
+         *     The answer is the file's bytes as they are (an on-demand file's
+         *     stream bytes), with `Content-Type` from the export name,
+         *     `Content-Disposition: inline`, `Accept-Ranges: bytes`, and the
+         *     validators `ETag` (the catalog's file version) and `Last-Modified`
+         *     (the catalog's file time). One `Range` is honoured; `If-None-Match`
+         *     and `If-Range` are honoured. HEAD answers the headers.
+         */
+        get: operations["getExportFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dav/library/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The libraries as a read-only WebDAV share
+         * @description Not a JSON endpoint. Registered as the prefix `/dav/`; this operation
+         *     stands for every method on it. A read-only WebDAV (class 1) share
+         *     for players and file managers (Infuse, VLC, Kodi, Finder, `rclone`).
+         *     It exists only while `KOWNIP_EXPORT_WEBDAV_ENABLED` is `true`; off,
+         *     every `/dav/` request is a plain 404, as for an unknown path. The
+         *     share's address is the server's public URL
+         *     (`KOWNIP_SERVER_PUBLIC_URL`) plus `/dav/library/`.
+         *
+         *     **Sign-in.** HTTP Basic: the user name is anything (it is logged),
+         *     the password is an access key's secret
+         *     (`POST /api/v1/admin/access-keys`). No credential, a wrong secret, a
+         *     revoked key or a key of a disabled user is 401 with
+         *     `WWW-Authenticate: Basic realm="kownip"`. Use HTTPS: Basic sends the
+         *     secret readable. The share holds the libraries the key's user may
+         *     see, checked on every request.
+         *
+         *     **Tree.** `/dav/` lists the roots (`library/`). `/dav/library/` lists
+         *     a folder per library (its name made safe as a file name; a name
+         *     taken twice gets ` (2)`); under it are the folders of each file's
+         *     library path, then the files, named as in the `.strm` export (an
+         *     on-demand file by its release name). A folder exists while a file is
+         *     under it; a removed file is absent. `path` is percent-encoded per
+         *     segment; a segment that decodes to `.` or `..`, or holds `/` or NUL,
+         *     is 400.
+         *
+         *     **Methods.**
+         *
+         *     - `OPTIONS` answers `DAV: 1` and `Allow`.
+         *     - `PROPFIND` with `Depth: 0` or `1` answers 207 Multi-Status
+         *       (`application/xml`). A missing `Depth` or `Depth: infinity` is 403
+         *       with a `DAV:propfind-finite-depth` error body; another value is
+         *       400. A body may ask for `allprop`, `propname` or named properties;
+         *       the answer is always the same set: `displayname`, `resourcetype`,
+         *       `getlastmodified` (RFC 1123), `creationdate` (RFC 3339), and for a
+         *       file `getcontentlength` and `getcontenttype` (from the catalog)
+         *       and `getetag` (the `ETag` GET sends). A body that is not
+         *       well-formed XML or not a `DAV:propfind` is 400; one over 64 KiB is
+         *       413. Folder hrefs end in `/`; a folder may be asked for without
+         *       it. Listing reads the catalog only, never a file.
+         *     - `GET` and `HEAD` of a file answer as
+         *       `GET /x/{key}/{mac}/{file}/{name}`: the bytes with
+         *       `Content-Disposition: inline`, one `Range`, `If-Range`,
+         *       `If-None-Match`, and 503 with `X-Kownip-Unavailable` for an
+         *       on-demand file whose source is not available. Of a folder they
+         *       are 405 (there is no HTML listing).
+         *     - Every other method (`PUT`, `DELETE`, `MKCOL`, `COPY`, `MOVE`,
+         *       `PROPPATCH`, `LOCK`, `UNLOCK`, `POST`, ...) is 405 with `Allow`.
+         */
+        get: operations["getDavLibraryFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5750,6 +6000,33 @@ export interface components {
             id: string;
             /** @description True when the open issue for the same request was updated. */
             updated: boolean;
+        };
+        AccessKey: {
+            /** @description The key id (in its URLs). */
+            id: string;
+            name: string;
+            /** @description The user the key acts as. */
+            user_id: string;
+            username: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When it last opened a file; it lags by up to a minute.
+             */
+            last_used_at: string | null;
+            /** Format: date-time */
+            revoked_at: string | null;
+        };
+        AccessKeyCreated: components["schemas"]["AccessKey"] & {
+            /**
+             * @description `ksk_` and 43 base64url characters. Shown only here; the server
+             *     keeps only its SHA-256, and per-file URL macs are keyed by that.
+             */
+            secret: string;
+        };
+        AccessKeyList: {
+            items: components["schemas"]["AccessKey"][];
         };
         Issue: {
             id: string;
@@ -6111,7 +6388,7 @@ export interface components {
         HistoryEntry: {
             id: string;
             /** @enum {string} */
-            event: "grabbed" | "imported" | "import_failed" | "upgraded" | "download_failed" | "file_deleted" | "file_renamed" | "file_moved" | "health_check_failed" | "health_check_repaired";
+            event: "grabbed" | "imported" | "import_failed" | "upgraded" | "download_failed" | "file_deleted" | "file_renamed" | "file_moved" | "health_check_failed" | "health_check_repaired" | "source_removed";
             episode: {
                 id: string;
                 /** @description Null when the episode is gone. */
@@ -6321,6 +6598,7 @@ export interface components {
          *     - `invalid_client_field` (400): A client field is invalid; the message names it.
          *     - `invalid_collection_id` (400): The collection filter is too long.
          *     - `invalid_cursor` (400): The pagination cursor is malformed.
+         *     - `invalid_dependents` (400): The `dependents` value is not `keep` or `redownload`.
          *     - `invalid_download_client` (400): The download client settings are invalid.
          *     - `invalid_email` (400): The email address is not valid.
          *     - `invalid_format` (400): The custom format is invalid.
@@ -6399,9 +6677,11 @@ export interface components {
          *     - `unknown_preference` (404): No preference has that name.
          *     - `already_running` (409): The same job is already running.
          *     - `already_set_up` (409): An administrator already exists.
+         *     - `client_has_dependents` (409): Library files stream from the download client; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.
          *     - `client_is_public` (409): A public client has no secrets.
          *     - `download_client_name_taken` (409): Another download client has that name.
          *     - `email_taken` (409): Another user has this email address.
+         *     - `export_off` (409): The .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first.
          *     - `format_name_taken` (409): Another custom format has that name.
          *     - `grab_closed` (409): The download is over; only an open download can be removed, paused or resumed.
          *     - `grab_exists` (409): The release is already being downloaded; `details.grab_id` names the grab.
@@ -6452,11 +6732,12 @@ export interface components {
          *     - `provider_error` (502): No metadata provider answered.
          *     - `no_providers` (503): No metadata provider is configured.
          *     - `preparing` (503): The file is being prepared for its first play; retry after Retry-After.
+         *     - `source_unavailable` (503): The file streams from a download source that is not available now; `details.reason` says why.
          *     - `transcode_busy` (503): Transcoding is at capacity.
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_is_public" | "download_client_name_taken" | "email_taken" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -7363,6 +7644,98 @@ export interface components {
             KOWNIP_METADATA_TMDB_API_KEY?: string | null;
             /** @description Your TVDB v4 project API key. `null` removes it. Never returned. */
             KOWNIP_METADATA_TVDB_API_KEY?: string | null;
+            /**
+             * @description Turns the `.strm` export on (`true`) or off (`false`, the default).
+             *     It can be turned on only when `KOWNIP_EXPORT_STRM_DIR`,
+             *     `KOWNIP_EXPORT_STRM_KEY` and a base URL
+             *     (`KOWNIP_EXPORT_STRM_BASE_URL` or `KOWNIP_SERVER_PUBLIC_URL`) are
+             *     set; else it is `400 invalid_value` naming the missing setting.
+             *     See `POST /api/v1/admin/exports/strm/rebuild`.
+             * @enum {string|null}
+             */
+            KOWNIP_EXPORT_STRM_ENABLED?: "true" | "false" | null;
+            /**
+             * @description The folder the `.strm` files go in, as an absolute path. It must not
+             *     be inside or contain a library folder or the data folder. kownip
+             *     marks the folder with a `.kownip-export` file on the first pass.
+             *     An empty folder can be taken; a folder with other files and no
+             *     marker is refused, so kownip never cleans a folder it did not
+             *     make. A bad folder is `400 invalid_value`.
+             */
+            KOWNIP_EXPORT_STRM_DIR?: string | null;
+            /**
+             * @description The id of the access key (`/api/v1/admin/access-keys`) the URLs are
+             *     made for. The export holds the libraries that key's user may see.
+             *     An unknown or revoked key is `400 invalid_value`. When the key is
+             *     revoked later, passes fail and write nothing until a new key is
+             *     set.
+             */
+            KOWNIP_EXPORT_STRM_KEY?: string | null;
+            /** @description The URL the `.strm` files point at, such as `http://kownip:8080` for an app on the same network. Empty (the default) uses `KOWNIP_SERVER_PUBLIC_URL`. */
+            KOWNIP_EXPORT_STRM_BASE_URL?: string | null;
+            /**
+             * @description Which files get a `.strm` file. `on_demand` (the default) writes
+             *     only files kownip streams on demand (Usenet, torrents), which other
+             *     apps cannot read from disk. `all` writes every file.
+             * @enum {string|null}
+             */
+            KOWNIP_EXPORT_STRM_FILES?: "on_demand" | "all" | null;
+            /**
+             * @description Turns the WebDAV share (`/dav/library/`, see
+             *     `getDavLibraryFile`) on (`true`) or off (`false`, the default).
+             *     Live. Its address is `KOWNIP_SERVER_PUBLIC_URL` plus
+             *     `/dav/library/`; a client signs in with an access key's secret,
+             *     sent readable unless that URL is HTTPS.
+             * @enum {string|null}
+             */
+            KOWNIP_EXPORT_WEBDAV_ENABLED?: "true" | "false" | null;
+            /**
+             * @description Turns the NFS export on (`true`) or off (`false`, the default).
+             *     Live: on starts listening at once on `127.0.0.1` (never another
+             *     address), off stops the listener and every connection. The export
+             *     is NFSv3, read-only, with the mount protocol on the same port; it
+             *     shows the libraries the user of `KOWNIP_EXPORT_MOUNT_KEY` may see.
+             *     Turning it on without a mount key is `400 invalid_value`. The
+             *     listener's state is the `export.nfs` entry of
+             *     `GET /api/v1/admin/schedules` (`listener`).
+             * @enum {string|null}
+             */
+            KOWNIP_EXPORT_NFS_ENABLED?: "true" | "false" | null;
+            /** @description The port on `127.0.0.1` the NFS export listens on, for both NFS and the mount protocol. Default 11111. Live; a port that is taken shows in the `export.nfs` listener `error`. */
+            KOWNIP_EXPORT_NFS_PORT?: number | null;
+            /**
+             * @description The id of the access key (`/api/v1/admin/access-keys`) whose user's
+             *     libraries the NFS export and the library mount
+             *     (`KOWNIP_EXPORT_MOUNT_PATH`) show. An unknown or revoked key is
+             *     `400 invalid_value`. Live. When the key is revoked later, or its
+             *     user is disabled, both show no libraries until a new key is set.
+             */
+            KOWNIP_EXPORT_MOUNT_KEY?: string | null;
+            /**
+             * @description The folder moss mounts the library at, read-only, so apps on
+             *     this computer (Plex, Jellyfin, a file manager) see it as files: the libraries the
+             *     user of `KOWNIP_EXPORT_MOUNT_KEY` may see. Empty (the default)
+             *     mounts nothing. Live: a new folder unmounts the old one and
+             *     mounts the new one. Stored canonical (absolute, no symlinks, no
+             *     `.` or `..`). The folder must not be inside or hold a library
+             *     folder or the data folder, and must be empty or already a kownip
+             *     mount.
+             *
+             *     On macOS moss mounts its own NFS export, so the folder needs
+             *     `KOWNIP_EXPORT_NFS_ENABLED` on as well as a key, and turning the
+             *     export off unmounts it; the folder must be owned by the user moss
+             *     runs as (or be creatable in a folder that user owns), so a folder
+             *     in `/Volumes`, which root owns, is refused. On Linux moss serves
+             *     the folder itself over FUSE (a build with the `fuse` feature), so
+             *     it needs a key but not the NFS export; when moss does not run as
+             *     root the folder must be owned by its user, as on macOS. Setting a
+             *     folder while something it needs is missing is `400
+             *     invalid_value` naming what is missing. A Linux build without FUSE,
+             *     and every other platform, shows the state `unsupported`. The
+             *     mount's state is the `export.mount` entry of
+             *     `GET /api/v1/admin/schedules` (`mount`).
+             */
+            KOWNIP_EXPORT_MOUNT_PATH?: string | null;
         };
         /**
          * @description What one scan did. `failed` is capped at 100 entries; `failed_total`
@@ -8431,6 +8804,70 @@ export interface components {
             /** @description Why next_run has this value. May be absent. */
             next_run_reason?: string;
             runs_as_task: boolean;
+            /** @description How the last pass went. Only on timers that report it (the `.strm` export, `export.strm`); absent before the first pass. */
+            status?: components["schemas"]["RunStatus"];
+            /** @description The state of a server that listens rather than runs passes. Only on the NFS export (`export.nfs`). */
+            listener?: components["schemas"]["ListenerStatus"];
+            /** @description The state of the library mount. Only on `export.mount`. */
+            mount?: components["schemas"]["MountStatus"];
+        };
+        /**
+         * @description The library mount (`KOWNIP_EXPORT_MOUNT_PATH`). On macOS it is the NFS
+         *     export mounted with `mount_nfs`; on Linux the library is served by
+         *     moss over FUSE. moss checks a mounted folder about every 10 s; a
+         *     folder that does not answer is force-unmounted and mounted again,
+         *     waiting 1, 2, 4 s and so on up to 60 s between tries.
+         */
+        MountStatus: {
+            /**
+             * @description `off`: nothing is wanted (no folder, or the export is off).
+             *     `mounting`: a mount is being tried. `mounted`: the folder is
+             *     mounted and answered its last check. `error`: the last try or
+             *     check failed; it is tried again (see `error`). `unsupported`:
+             *     this platform, or this build (a Linux build without FUSE), cannot
+             *     mount; `error` says which.
+             * @enum {string}
+             */
+            state: "off" | "mounting" | "mounted" | "error" | "unsupported";
+            /** @description The folder it is mounted at, or would be; null when off. */
+            path: string | null;
+            /**
+             * Format: date-time
+             * @description When it entered this state.
+             */
+            since: string;
+            /** @description Why it is in `error` or `unsupported`; null in the other states. */
+            error: string | null;
+            /** @description Something to know about the working mount, such as that only the user moss runs as can read it (a Linux FUSE mount without `allow_other`); null when there is nothing, and in the states other than `mounted`. */
+            note: string | null;
+            /** @description The last error since moss started, kept after a recovery; null when there was none. */
+            last_error: string | null;
+            /**
+             * Format: date-time
+             * @description When `last_error` happened.
+             */
+            last_error_at: string | null;
+        };
+        ListenerStatus: {
+            /** @description Whether it accepts connections now. */
+            listening: boolean;
+            /** @description The port it listens on, or would when turned on. */
+            port: number;
+            /** @description Why it is not listening although it is turned on (the port is taken, the listener failed); null otherwise. */
+            error: string | null;
+        };
+        RunStatus: {
+            /**
+             * @description `ok`: the pass ran and every file was written. `error`: the pass could not run, or some files failed. `off`: the runner is turned off and the pass did nothing.
+             * @enum {string}
+             */
+            state: "ok" | "error" | "off";
+            /** @description What happened, in words. */
+            message: string;
+            files_written: number;
+            files_removed: number;
+            /** @description The files the pass could not write or remove. */
+            errors: number;
         };
         /** @description Size limits in MB per minute of runtime. */
         SizeLimits: {
@@ -8860,6 +9297,19 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /**
+         * @description What would lose its source if a download client went. `files` are
+         *     live library files; `episodes` and `movies` count the distinct
+         *     titles they belong to; `open_grabs` are the client's grabs whose
+         *     download is not over. All 0 when the source stays (another client
+         *     provides it, or the client serves no on-demand files).
+         */
+        ClientDependents: {
+            files: number;
+            episodes: number;
+            movies: number;
+            open_grabs: number;
         };
         DownloadClientTestResult: {
             ok: boolean;
@@ -10490,6 +10940,16 @@ export interface components {
     };
     parameters: {
         Id: string;
+        /**
+         * @description What to do with the library files that stream from a source the
+         *     request takes away (see `getDownloadClientDependents`). `keep`: the
+         *     files stay and answer `source_unavailable` until a client provides
+         *     the source again. `redownload`: a background job removes them from
+         *     the library (no blocklist), writes a `source_removed` history event
+         *     per file and searches their monitored films and episodes again.
+         *     Required while there are dependents; ignored when there are none.
+         */
+        ClientDependents: "keep" | "redownload";
         /** @description Also delete the title's files from disk. */
         DeleteFiles: boolean;
         /**
@@ -10530,11 +10990,18 @@ export interface components {
     headers: {
         /**
          * @description The id the server gave this request. Every response carries it except
-         *     `/video/` media. The server makes its own id: an `X-Request-Id` the
+         *     `/video/` and `/x/` media. The server makes its own id: an `X-Request-Id` the
          *     client sends is never used as the id (it is only logged as
          *     `client_request_id`).
          */
         XRequestId: string;
+        /**
+         * @description Why an on-demand file's source is not available, on a plain-text 503
+         *     from a byte route: `engine_stopped`, `provider_removed`,
+         *     `torrent_removed` or `provider_unreachable` (the same values as
+         *     `details.reason` of the `source_unavailable` API error).
+         */
+        XKownipUnavailable: "engine_stopped" | "provider_removed" | "torrent_removed" | "provider_unreachable";
     };
     pathItems: never;
 }
@@ -11669,7 +12136,18 @@ export interface operations {
     };
     replaceDownloadClient: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description What to do with the library files that stream from a source the
+                 *     request takes away (see `getDownloadClientDependents`). `keep`: the
+                 *     files stay and answer `source_unavailable` until a client provides
+                 *     the source again. `redownload`: a background job removes them from
+                 *     the library (no blocklist), writes a `source_removed` history event
+                 *     per file and searches their monitored films and episodes again.
+                 *     Required while there are dependents; ignored when there are none.
+                 */
+                dependents?: components["parameters"]["ClientDependents"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -11695,10 +12173,73 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["DownloadClientNameTaken"];
+            /**
+             * @description Another download client already has that name
+             *     (`download_client_name_taken`), or library files stream from the
+             *     source the change takes away and `dependents` is not set
+             *     (`client_has_dependents`, `details` is a `ClientDependents`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     deleteDownloadClient: {
+        parameters: {
+            query?: {
+                /**
+                 * @description What to do with the library files that stream from a source the
+                 *     request takes away (see `getDownloadClientDependents`). `keep`: the
+                 *     files stay and answer `source_unavailable` until a client provides
+                 *     the source again. `redownload`: a background job removes them from
+                 *     the library (no blocklist), writes a `source_removed` history event
+                 *     per file and searches their monitored films and episodes again.
+                 *     Required while there are dependents; ignored when there are none.
+                 */
+                dependents?: components["parameters"]["ClientDependents"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+             * @description Deleted. With `dependents=redownload` the background job
+             *     `download-client-redownload` has started.
+             */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description Library files stream from the client and `dependents` is not set
+             *     (`client_has_dependents`, `details` is a `ClientDependents`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getDownloadClientDependents: {
         parameters: {
             query?: never;
             header?: never;
@@ -11709,12 +12250,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deleted. */
-            204: {
+            /** @description The counts. */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ClientDependents"];
+                };
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
@@ -14070,6 +14613,94 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listAccessKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The keys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessKeyList"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createAccessKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description What the key is for. Trimmed. */
+                    name: string;
+                    /** @description The user the key acts as. */
+                    user_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The key, with its secret. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessKeyCreated"];
+                };
+            };
+            /**
+             * @description `invalid_name` (empty or longer than 200 characters),
+             *     `invalid_user` (no user has `user_id`) or `invalid_json`.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    revokeAccessKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     listLibraries: {
         parameters: {
             query?: never;
@@ -15590,6 +16221,40 @@ export interface operations {
             503: components["responses"]["ShuttingDown"];
         };
     };
+    rebuildStrmExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A pass started, or the pass already queued joined. */
+            202: {
+                headers: {
+                    /** @description URL of the job. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStarted"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description The export is off (`export_off`). Set `KOWNIP_EXPORT_STRM_ENABLED` to `true` first. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["ShuttingDown"];
+        };
+    };
     searchOnline: {
         parameters: {
             query: {
@@ -16275,6 +16940,16 @@ export interface operations {
              *     same request. `transcode_busy` carries a suggested wait in
              *     `details.retry_after_s`, in seconds, also sent as the `Retry-After`
              *     header; a remux is never refused for capacity.
+             *
+             *     Or the file streams on demand from a source that is not
+             *     available (`source_unavailable`, no `Retry-After`):
+             *     `details.reason` is `engine_stopped` (the download engine is not
+             *     set up), `provider_removed` (no download client has the file's
+             *     Usenet provider), `torrent_removed` (no built-in torrent client,
+             *     or the engine no longer has the torrent) or
+             *     `provider_unreachable` (the source did not answer in time). The
+             *     check runs on every start, also for a file probed before; once
+             *     the source is back the next start plays at once.
              */
             503: {
                 headers: {
@@ -18575,6 +19250,13 @@ export interface operations {
                     "*/*": string;
                 };
             };
+            /** @description `If-None-Match` matched an original file's `ETag`. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing, invalid or expired token. */
             401: {
                 headers: {
@@ -18602,6 +19284,218 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /**
+             * @description An original on-demand file whose source is not available: a
+             *     plain-text message, and the reason in `X-Kownip-Unavailable`.
+             */
+            503: {
+                headers: {
+                    "X-Kownip-Unavailable": components["headers"]["XKownipUnavailable"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
+    getExportFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+                mac: string;
+                file: string;
+                /** @description Ignored. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The whole file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+            /** @description Part of the file, for a `Range` request (whose `If-Range` matched, if sent). */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+            /** @description `If-None-Match` matched the `ETag`. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown or revoked key, a key of a disabled user, or a wrong mac. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description Unknown or removed file, a file no longer on disk, or a file in a
+             *     library the key's user may not see.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The `Range` starts past the end of the file. */
+            416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description An on-demand file whose source is not available. The body is a
+             *     plain-text message for people; the `X-Kownip-Unavailable` header
+             *     carries the stable reason.
+             */
+            503: {
+                headers: {
+                    "X-Kownip-Unavailable": components["headers"]["XKownipUnavailable"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
+    getDavLibraryFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `<library folder>/<folders>/<file>`, each segment percent-encoded. */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The whole file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+            /** @description Part of the file, for a `Range` request (whose `If-Range` matched, if sent). */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+            /** @description A `PROPFIND` answer. */
+            207: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": string;
+                };
+            };
+            /** @description `If-None-Match` matched the `ETag`. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A bad path segment, `Depth` value or `PROPFIND` body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No credential, a wrong secret, a revoked key or a key of a disabled user. */
+            401: {
+                headers: {
+                    /** @description `Basic realm="kownip"` */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A `PROPFIND` of depth infinity (or with no `Depth`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": string;
+                };
+            };
+            /**
+             * @description The share is off, or nothing the key's user may see is at the
+             *     path.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A write method, or `GET`/`HEAD` of a folder. `Allow` lists what is served. */
+            405: {
+                headers: {
+                    Allow?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A `PROPFIND` body over 64 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The `Range` starts past the end of the file. */
+            416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description An on-demand file whose source is not available. The body is a
+             *     plain-text message for people; the `X-Kownip-Unavailable` header
+             *     carries the stable reason.
+             */
+            503: {
+                headers: {
+                    "X-Kownip-Unavailable": components["headers"]["XKownipUnavailable"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
             };
         };
     };
