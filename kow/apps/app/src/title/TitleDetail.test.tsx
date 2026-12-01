@@ -273,7 +273,7 @@ test('phone: neither the header nor the episode sheet has a Lounge action', asyn
 
 /* ---- episode details ---- */
 
-const credit = (name: string, extra: object) => ({ provider: 'tmdb', provider_id: name, credit_id: name, name, original_name: name, gender: 0, known_for_department: '', popularity: 0, profile_path: '', character: '', department: '', job: '', order: null, episode_count: 0, ...extra })
+const credit = (name: string, extra: object) => ({ provider: 'tmdb', provider_id: name, credit_id: name, name, original_name: name, gender: 0, known_for_department: '', popularity: 0, profile_url: '', character: '', department: '', job: '', order: null, episode_count: 0, ...extra })
 const fullPilot = {
   id: 'e1', title: 'Pilot', external_ids: { imdb: 'tt123' }, files: [],
   cast: [credit('Ana Lead', { character: 'Mara', order: 0 }), credit('Gus Guest', { character: 'Visitor', order: 500 })],

@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `a71740374f0c3f86efe9ce295631611f907e3481` (`docs(api): the local mount is for apps that only read`)
+- moss commit: `aa88da511a3312cc7906712d82e0dfea68bf058c` (`feat(images): resized image endpoints and cast and crew photos`)
 - Copied: 2026-12-01, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

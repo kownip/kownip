@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Avatar, Collapse, FoldToggle, SkeletonBar, type components } from '@kow/shared'
+import { Avatar, Collapse, FoldToggle, SkeletonBar, getConfig, posterSrc, type components } from '@kow/shared'
 import { episodeCredits, type Person } from './episodeCredits'
 import { clock } from './playback'
 import { needsTranscode } from './specs'
@@ -18,14 +18,20 @@ export function fileRows(file: VideoFile): [string, string][] {
   ]
 }
 
-/** One row of people that scrolls sideways: a disc with initials, the name, then the character. */
+/** The URL of a person's photo, sized for the discs (the largest is 56px, so 320 covers high-density screens). */
+function photoSrc(p: Person): string | undefined {
+  const src = posterSrc(p.photo, getConfig().apiBase)
+  return src && `${src}?w=320`
+}
+
+/** One row of people that scrolls sideways: a disc with the photo (or initials), the name, then the character. */
 function Strip({ title, people }: { title: string; people: Person[] }) {
   return (
     <section className="ef-sec" aria-label={title}>
       <h4>{title}</h4>
       <ul className="ef-strip">
         {people.map((p) => (
-          <li key={p.id}><Avatar name={p.name} /><b>{p.name}</b>{p.role && <span>{p.role}</span>}</li>
+          <li key={p.id}><Avatar name={p.name} src={photoSrc(p)} /><b>{p.name}</b>{p.role && <span>{p.role}</span>}</li>
         ))}
       </ul>
     </section>
@@ -47,7 +53,7 @@ function PeopleGrid({ people }: { people: Person[] }) {
   return (
     <ul className="ef-people">
       {people.map((p) => (
-        <li key={p.id}><Avatar name={p.name} /><span><b>{p.name}</b>{p.role && <span>{p.role}</span>}</span></li>
+        <li key={p.id}><Avatar name={p.name} src={photoSrc(p)} /><span><b>{p.name}</b>{p.role && <span>{p.role}</span>}</span></li>
       ))}
     </ul>
   )

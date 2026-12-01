@@ -8,8 +8,9 @@ const WRITING_JOBS = new Set(['Writer', 'Teleplay', 'Story', 'Screenplay'])
 /** Crew departments in the order the panel shows them. Other departments follow, A to Z. */
 const DEPARTMENTS = ['Directing', 'Writing', 'Production', 'Camera', 'Editing', 'Sound', 'Art', 'Costume & Make-Up', 'Visual Effects', 'Lighting', 'Crew']
 
-/** One person in a list: the name, and the character (cast) or the jobs (crew). */
-export interface Person { id: string; name: string; role: string }
+/** One person in a list: the name, the character (cast) or the jobs (crew), and the moss path of the person's photo
+    (empty when moss has none). */
+export interface Person { id: string; name: string; role: string; photo: string }
 export interface CrewGroup { department: string; people: Person[] }
 export interface EpisodeCredits { directors: string[]; writers: string[]; guests: Person[]; cast: Person[]; crew: CrewGroup[] }
 
@@ -19,7 +20,7 @@ function people(credits: Credit[], role: (c: Credit) => string): Person[] {
   for (const c of credits.toSorted((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity))) {
     const r = role(c)
     const known = byId.get(c.provider_id)
-    if (!known) { byId.set(c.provider_id, { id: c.provider_id, name: c.name, role: r }); continue }
+    if (!known) { byId.set(c.provider_id, { id: c.provider_id, name: c.name, role: r, photo: c.profile_url }); continue }
     if (r && !known.role.split(', ').includes(r)) known.role = known.role ? `${known.role}, ${r}` : r
   }
   return [...byId.values()]
