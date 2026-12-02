@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { animateHistory, ErrorBoundary, installLook, installScheme, installSheen, loadConfig } from '@kow/shared'
+import { animateHistory, ErrorBoundary, installKeyboardInset, installLook, installScheme, installSheen, loadConfig } from '@kow/shared'
 import { loadAdmin } from './adminChunk'
 import { App } from './App'
 import { installStaleBuildReload } from './staleBuild'
@@ -13,6 +13,7 @@ installStaleBuildReload()
 installSheen()
 installScheme()
 installLook()
+installKeyboardInset()
 animateHistory((hash) => (hash.startsWith('#/admin') ? loadAdmin() : undefined))
 
 void loadConfig().then(() => {

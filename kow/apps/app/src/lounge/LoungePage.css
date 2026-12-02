@@ -21,9 +21,12 @@
   .lgp { display: flex; flex-direction: column; }
   .lgp-main { display: flex; flex: 1; flex-direction: column; width: 100%; }
   .lgp-foot { position: sticky; bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); z-index: 5; margin-top: auto; }
-  html[data-phone-tabs] .lgp-foot { bottom: calc(var(--phone-tabs-h) + env(safe-area-inset-bottom, 0px) + 12px); transition: translate var(--dur-base) var(--ease-out); }
+  html[data-phone-tabs] .lgp-foot { bottom: calc(var(--phone-tabs-h) + env(safe-area-inset-bottom, 0px) + 12px); transition: translate var(--dur-base) var(--ease-out), bottom var(--dur-base) var(--ease-in-out); }
+  /* The open keyboard covers the bottom of the screen, so the field moves above it. The lift follows the field's
+     focus, not the keyboard size: iOS reports the closed keyboard late, and the foot must drop as soon as the field goes. */
+  html[data-keyboard] .lgp-foot:has(input:focus) { bottom: calc(var(--keyboard-inset, 0px) + 12px); }
   /* When scrolling hides the tab bar (PhoneChrome.css), the actions move down into its place, and back up with it. */
-  html[data-phone-tabs]:has(.ph-rail[data-hidden] .side-rail:not(:focus-within)) .lgp-foot { translate: 0 var(--phone-tabs-h); }
+  html[data-phone-tabs]:not([data-keyboard]:has(.lgp-foot input:focus)):has(.ph-rail[data-hidden] .side-rail:not(:focus-within)) .lgp-foot { translate: 0 var(--phone-tabs-h); }
   .lgp-foot .lg-browse-foot { padding-top: 0; border-top: 0; }
   .lgp-exit { grid-template-columns: 1fr; }
   .lgp-exit:has(> :nth-child(2)) { grid-template-columns: 1fr 1fr; }
