@@ -14,7 +14,7 @@ export const JOBS_AREAS: readonly SettingArea[] = ['tasks']
 export const OTHER_PAGE_AREAS: readonly SettingArea[] = ['requests', 'strm', 'webdav', 'mount']
 
 export const AREAS: { id: SettingArea; title: string; about: string }[] = [
-  { id: 'general', title: 'General', about: 'How kownip looks and behaves in this browser, then the server\'s own name and where it keeps things.' },
+  { id: 'general', title: 'General', about: 'How these pages behave in this browser, then the server\'s own name and where it keeps things.' },
   { id: 'signin', title: 'Sign-in', about: 'How people sign in. Passkeys and signing in to other apps need a public URL with a host name: https, or localhost. A change applies at once.' },
   { id: 'defaults', title: 'General', about: 'How kownip reads and organises your libraries.' },
   { id: 'playback', title: 'Playback', about: 'Limits on streams and viewers, and how long a playback link stays valid.' },

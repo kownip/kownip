@@ -113,7 +113,7 @@ test('More for an admin adds System under Preferences', () => {
 })
 
 test('the Preferences screen lists every preference page', () => {
-  expect(preferenceGroups(vi.fn()).flatMap((g) => g.items.map((i) => i.label))).toEqual(['General', 'Appearance', 'Player', 'Shortcuts and Pins', 'Sign-in & security'])
+  expect(preferenceGroups(vi.fn()).flatMap((g) => g.items.map((i) => i.label))).toEqual(['General', 'Layout', 'Appearance', 'Player', 'Lounge Rooms', 'Shortcuts and Pins', 'Sign-in & security'])
 })
 
 test('More shows the Lounge Rooms card under the person, and Preferences opens its own screen with Back', async () => {

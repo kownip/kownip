@@ -1,11 +1,11 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, useParams } from 'react-router'
 import {
-  AppearanceIcon, GearIcon, LibrariesIcon, LockIcon, PageHeader, Panel, PlayIcon, SettingsArea, Switch,
+  AppearanceIcon, GearIcon, LayoutIcon, LibrariesIcon, LockIcon, LoungeIcon, PageHeader, Panel, PlayIcon, SettingsArea, Switch,
   TextInput, changePassword, passwordProblem, passwordRefusal, useToast, PASSWORD_HINT, type PasswordField,
   type PasswordRefusal,
 } from '@kow/shared'
-import { APPEARANCE, PLAYBACK, type Tab } from './plan'
+import { APPEARANCE, LAYOUT, PLAYBACK, type Tab } from './plan'
 import { PreferencesShell } from './PreferencesShell'
 import { PreferenceTabs, TabSection } from './PreferenceTabs'
 import { Passkeys } from './Passkeys'
@@ -29,12 +29,20 @@ const SECTIONS: Section[] = [
     lead: 'Everyday behaviour on this device: keyboard tips, swipe actions and more.', summary: 'Everyday behaviour on this device.',
   },
   {
+    key: 'layout', label: 'Layout', icon: <LayoutIcon />, body: () => <Layout />,
+    lead: 'Where things sit on each page: Home, a library and a title.', summary: 'Where things sit on each page.',
+  },
+  {
     key: 'appearance', label: 'Appearance', icon: <AppearanceIcon />, body: () => <Appearance />,
-    lead: 'How kownip looks on this device: the layout of each page, the color scheme and the text.', summary: 'How kownip looks on this device.',
+    lead: 'How kownip looks on this device: colors, text and effects.', summary: 'How kownip looks on this device.',
   },
   {
     key: 'player', label: 'Player', icon: <PlayIcon />, body: () => <Player />,
     lead: 'How the player looks and behaves: video, audio and subtitles.', summary: 'How the player looks and behaves.',
+  },
+  {
+    key: 'lounge', label: 'Lounge Rooms', short: 'Lounge', icon: <LoungeIcon />, body: () => <Lounge />,
+    lead: 'Watch titles in sync with other people. Saved on this device, for your account only.', summary: 'Watch titles in sync with other people.',
   },
   {
     key: 'shortcuts', label: 'Shortcuts and Pins', short: 'Pins', icon: <LibrariesIcon />, narrow: true, body: () => <Shortcuts />,
@@ -48,6 +56,10 @@ const SECTIONS: Section[] = [
 
 /** The preference pages, for the phone's More screen. */
 export const PREFERENCE_LINKS = SECTIONS.map(({ key, label, icon }) => ({ to: `/preferences/${key}`, label, icon }))
+
+function Layout() {
+  return <PreferenceTabs label="Layout pages" tabs={LAYOUT} />
+}
 
 function Appearance() {
   return <PreferenceTabs label="Appearance areas" tabs={APPEARANCE} />
@@ -88,19 +100,23 @@ function General() {
         ] },
       ],
     },
-    {
-      id: 'lounge-rooms',
-      label: 'Lounge Rooms',
-      about: 'Watch titles in sync with other people. Saved on this device, for your account only.',
-      groups: [{ rows: [{
-        id: 'lounge-enabled',
-        name: 'Lounge Rooms',
-        desc: 'Watch together with others. Turning this off leaves the room you\'re in and hides Lounge Rooms in this app.',
-        control: <LoungeRoomsSwitch />,
-      }] }],
-    },
   ]
   return <SettingsArea area="general">{() => sections.map((tab) => <TabSection key={tab.id} tab={tab} />)}</SettingsArea>
+}
+
+function Lounge() {
+  const tab: Tab = {
+    id: 'lounge-rooms',
+    label: 'Lounge Rooms',
+    about: 'Turn watching together on or off in this app.',
+    groups: [{ rows: [{
+      id: 'lounge-enabled',
+      name: 'Lounge Rooms',
+      desc: 'Watch together with others. Turning this off leaves the room you\'re in and hides Lounge Rooms in this app.',
+      control: <LoungeRoomsSwitch />,
+    }] }],
+  }
+  return <SettingsArea area="lounge">{() => <TabSection tab={tab} />}</SettingsArea>
 }
 
 function Player() {

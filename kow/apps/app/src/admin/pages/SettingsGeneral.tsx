@@ -1,18 +1,6 @@
 import { useId } from 'react'
-import { ChoiceList, Segmented, SettingsGroup, SettingsRow } from '@kow/shared'
-import { usePrefs, type ReduceTransparency, type RefreshSeconds } from '../prefs'
-
-const THEMES = [
-  { value: 'glass', label: 'Glass' },
-  { value: 'flat-black', label: 'Flat black', hint: 'Coming soon', disabled: true },
-  { value: 'original', label: 'Original', hint: 'Coming soon', disabled: true },
-]
-
-const TRANSPARENCY: { label: string; value: ReduceTransparency }[] = [
-  { label: 'Follow system', value: 'system' },
-  { label: 'On', value: 'on' },
-  { label: 'Off', value: 'off' },
-]
+import { Segmented, SettingsGroup, SettingsRow } from '@kow/shared'
+import { usePrefs, type RefreshSeconds } from '../prefs'
 
 const REFRESH: { label: string; value: RefreshSeconds }[] = [
   { label: '5 s', value: 5 },
@@ -24,41 +12,12 @@ const REFRESH: { label: string; value: RefreshSeconds }[] = [
 /** KOW's own preferences: they live in this browser, not in moss, and save as soon as they change. */
 export function SettingsGeneral() {
   const [prefs, setPrefs] = usePrefs()
-  const themeId = useId()
-  const transparencyId = useId()
   const refreshId = useId()
 
-  const transparencyLabel = TRANSPARENCY.find((option) => option.value === prefs.reduceTransparency)?.label ?? 'Follow system'
   const refreshLabel = REFRESH.find((option) => option.value === prefs.refreshSeconds)?.label ?? '5 s'
 
   return (
     <>
-      <SettingsGroup title="Appearance">
-        <SettingsRow name="Theme" nameId={themeId} desc="The look of kownip in this browser.">
-          <ChoiceList
-            label="Theme"
-            choices={THEMES}
-            value={prefs.theme}
-            onChange={(value) => { if (value === 'glass') setPrefs({ theme: value }) }}
-          />
-        </SettingsRow>
-        <SettingsRow
-          name="Reduce transparency"
-          nameId={transparencyId}
-          desc="Swap glass for solid surfaces. Follow system uses your device setting."
-        >
-          <Segmented
-            label="Reduce transparency"
-            options={TRANSPARENCY.map((option) => option.label)}
-            value={transparencyLabel}
-            onChange={(label) => {
-              const next = TRANSPARENCY.find((option) => option.label === label)
-              if (next) setPrefs({ reduceTransparency: next.value })
-            }}
-          />
-        </SettingsRow>
-      </SettingsGroup>
-
       <SettingsGroup title="Refresh">
         <SettingsRow
           name="Refresh interval"

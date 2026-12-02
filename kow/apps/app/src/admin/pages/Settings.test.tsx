@@ -74,15 +74,16 @@ test('shows one area at a time under tabs, with secrets and read-only rows', asy
 
 test('with Advanced off only basic rows and their tabs show', async () => {
   mount(() => json({ items }))
-  const tabs = await screen.findAllByRole('tab')
-  expect(tabs.map((t) => t.textContent)).toEqual(['General'])
-  expect(screen.getByRole('switch', { name: 'Advanced' }).getAttribute('aria-checked')).toBe('false')
+  const advancedSwitch = await screen.findByRole('switch', { name: 'Advanced' })
+  // General is the only area left, so no tab bar is drawn
+  expect(screen.queryByRole('tablist')).toBeNull()
+  expect(advancedSwitch.getAttribute('aria-checked')).toBe('false')
   expect(screen.queryByRole('tab', { name: 'Playback' })).toBeNull()
 })
 
 test('the dotted key shows only while Advanced is on', async () => {
   mount(() => json({ items }), '/playback')
-  await screen.findAllByRole('tab')
+  await screen.findByRole('switch', { name: 'Advanced' })
   expect(screen.queryByText('admin.settings.transcode.max_streams')).toBeNull()
   expect(screen.queryByText('KOWNIP_TRANSCODE_MAX_STREAMS')).toBeNull()
   fireEvent.click(screen.getByRole('switch', { name: 'Advanced' }))
@@ -91,7 +92,7 @@ test('the dotted key shows only while Advanced is on', async () => {
 
 test('turning Advanced on shows every tab and marks advanced rows', async () => {
   mount(() => json({ items }))
-  await screen.findAllByRole('tab')
+  await screen.findByRole('switch', { name: 'Advanced' })
   fireEvent.click(screen.getByRole('switch', { name: 'Advanced' }))
   const tabs = await screen.findAllByRole('tab')
   expect(tabs.map((t) => t.textContent)).not.toContain('Transcoding')
@@ -100,7 +101,7 @@ test('turning Advanced on shows every tab and marks advanced rows', async () => 
   expect(localStorage.getItem('kow.settings.advanced')).toBe('1')
   cleanup()
   mount(() => json({ items }), '/playback')
-  await screen.findAllByRole('tab')
+  await screen.findByRole('switch', { name: 'Advanced' })
   const advancedRow = screen.getByText('Playback Link TTL').closest('li')
   expect(advancedRow?.getAttribute('data-tone')).toBe('advanced')
   expect(within(advancedRow as HTMLElement).getByText('Advanced')).toBeTruthy()
@@ -125,7 +126,7 @@ test("moss's advanced flag beats the KOW list", async () => {
 
 test('an unknown key is advanced and sits in Maintenance', async () => {
   mount(() => json({ items }))
-  await screen.findAllByRole('tab')
+  await screen.findByRole('switch', { name: 'Advanced' })
   expect(screen.queryByText('New Thing')).toBeNull()
   expect(screen.queryByRole('tab', { name: 'Maintenance' })).toBeNull()
   fireEvent.click(screen.getByRole('switch', { name: 'Advanced' }))
@@ -138,7 +139,11 @@ test('the open tab falls back to the first visible tab when Advanced is turned o
   mount(() => json({ items }), '/settings?area=maintenance')
   expect(await screen.findByText('New Thing')).toBeTruthy()
   fireEvent.click(screen.getByRole('switch', { name: 'Advanced' }))
-  await waitFor(() => expect(screen.getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true'))
+  // General is all that is left: its rows show, the hidden area's do not, and no tab bar is drawn
+  expect(await screen.findByText('Refresh interval')).toBeTruthy()
+  expect(screen.queryByText('Data Folder')).toBeNull()
+  await waitFor(() => expect(screen.queryByText('New Thing')).toBeNull())
+  expect(screen.queryByRole('tablist')).toBeNull()
 })
 
 test('arrow keys move the focus between tabs; Enter or a click opens the focused one', async () => {
@@ -274,6 +279,8 @@ const hwItems = (): Record<string, unknown>[] => [
   setting({ key: 'KOWNIP_TRANSCODE_HWACCEL', type: 'enum', value: 'vaapi', default: 'none', options: ['none', 'smart', 'videotoolbox', 'qsv', 'vaapi'], advanced: false }),
   setting({ key: 'KOWNIP_TRANSCODE_HWACCEL_DEVICE', type: 'string', value: '', advanced: true }),
   setting({ key: 'KOWNIP_TRANSCODE_FFMPEG_PATH', type: 'string', value: '/usr/bin/ffmpeg', advanced: false }),
+  // a real server always has playback settings; without a row the Playback area drops and no tab bar is drawn
+  setting({ key: 'KOWNIP_PLAYBACK_LINK_TTL', type: 'duration', value: '6h', advanced: false }),
 ]
 const hwMount = (hardware: unknown, rows = hwItems()) =>
   mount((url) => (url.includes('/transcode/hardware') ? json(hardware) : json({ items: rows })), '/playback')
@@ -287,6 +294,13 @@ test('hardware settings sit under Transcoding, not Maintenance', async () => {
   expect(screen.queryByRole('tab', { name: 'Maintenance' })).toBeNull()
   // its own heading in the left column, beside the area's, once ordinary transcoding rows are shown
   expect(screen.getByRole('heading', { name: 'Hardware Acceleration' })).toBeTruthy()
+})
+
+test('a page with one area that has rows draws no tab bar', async () => {
+  localStorage.setItem('kow.settings.advanced', '1')
+  hwMount({ enabled: true, active: '', backends: [] }, hwItems().filter((r) => !String(r.key).startsWith('KOWNIP_PLAYBACK_')))
+  expect(await screen.findByText('Hardware Encoder')).toBeTruthy()
+  expect(screen.queryByRole('tablist')).toBeNull()
 })
 
 test('the Transcoding tab lists what the probe found', async () => {
