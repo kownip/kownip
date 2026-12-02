@@ -23,6 +23,14 @@ export function successor(room: Room, members: Member[], me: Member | undefined)
   return others.find((m) => isActing(room, m)) ?? others[0]
 }
 
+/** For this member leaving the room: whether they are its host, and who becomes host then (none when they are not the host,
+    or are alone in the room). */
+export function leaveHandover(room: Room, members: Member[], memberId: Id | null): { imHost: boolean; heir: Member | undefined } {
+  const me = findMe(members, memberId)
+  const imHost = !!me && isHost(room, me)
+  return { imHost, heir: imHost ? successor(room, members, me) : undefined }
+}
+
 /** What kind of mark a member carries, most important first. `sync` is no mark. */
 export type MarkKind = 'offline' | 'cant_play' | 'idle' | 'joining' | 'catch_up' | 'waited' | 'behind' | 'sync'
 

@@ -12,6 +12,7 @@ import { Passkeys } from './Passkeys'
 import { ConnectedApps } from './ConnectedApps'
 import { SettingPreview } from './SettingPreview'
 import { SwipeSetting } from './SwipeSettings'
+import { LoungeRoomsSwitch } from './LoungeRooms'
 import { useHelpButton } from '../help/helpButton'
 import { MAX_PINNED_SHORTCUTS, shortcuts as mockShortcuts } from '../home/mock'
 import './Preferences.css'
@@ -67,6 +68,17 @@ function General() {
           { id: 'swipe-right-long', name: 'Long swipe', desc: 'Pull an episode most of the way to the right.', control: <SwipeSetting slot="right-long" name="Long swipe right" /> },
         ] },
       ],
+    }} />
+    <SettingsSection standalone tab={{
+      id: 'lounge-rooms',
+      label: 'Lounge Rooms',
+      about: 'Watch titles in sync with other people. Saved on this device, for your account only.',
+      groups: [{ rows: [{
+        id: 'lounge-enabled',
+        name: 'Lounge Rooms',
+        desc: 'Watch together with others. Turning this off leaves the room you\'re in and hides Lounge Rooms in this app.',
+        control: <LoungeRoomsSwitch />,
+      }] }],
     }} />
     </>
   )

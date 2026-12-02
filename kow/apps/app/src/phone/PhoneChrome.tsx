@@ -1,13 +1,18 @@
 // The client's phone chrome, at 760px and below: the shared top bar (PhoneTopBar in shared: the mark, a search field, the
-// Lounge button) and the bottom tab bar (Home, Library). More opens from the avatar in the top bar. Home, a title, More and the Shell pages (Library, Search, Preferences) all use it.
+// account menu; Lounge Rooms is on the More page) and the bottom tab bar (Home, Library). More opens from the avatar in the top bar. Home, a title, More and the Shell pages (Library, Search, Preferences) all use it.
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { BrowseIcon, HomeIcon, PHONE_QUERY, PhoneTopBar, placeOn, usePhoneLayout, slideTo, useHideOnScroll, useMagnifier } from '@kow/shared'
+import { PhoneAccount } from './PhoneAccount'
 import './PhoneChrome.css'
 
 export { PHONE_QUERY, PhoneTopBar, usePhoneLayout }
 
 export type PhoneTab = 'home' | 'library'
+
+/** The phone top bar's right slot (App gives it through PhoneBarActions): the account menu only. On a phone Lounge Rooms
+    opens from the More page, not from the bar. */
+export const PHONE_BAR_ACTIONS = <PhoneAccount />
 
 /** The tab to mark for a route: Library for `library/*`, Home for `/`. Other pages (More and the pages under it, a title,
     Search) mark none. */

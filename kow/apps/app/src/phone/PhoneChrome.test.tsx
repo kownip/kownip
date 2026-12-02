@@ -2,10 +2,9 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
-import { AuthProvider, PhoneBarActions } from '@kow/shared'
-import { LoungeWidget } from '../lounge/LoungeWidget'
-import { PhoneAccount } from './PhoneAccount'
-import { PhoneChrome, currentTab } from './PhoneChrome'
+import { AuthProvider, PhoneBarActions, RequireAuth } from '@kow/shared'
+import { setLoungeEnabled } from '../lounge/enabled'
+import { PHONE_BAR_ACTIONS, PhoneChrome, currentTab } from './PhoneChrome'
 import { MorePage, MorePreferencesPage, MoreSystemPage, moreGroups, preferenceGroups, systemGroups } from './MorePage'
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
@@ -13,6 +12,7 @@ let admin = false
 let phone = true
 
 beforeEach(() => {
+  localStorage.clear()
   admin = false
   phone = true
   vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: phone && query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
@@ -32,7 +32,7 @@ function Where() {
 }
 const where = () => screen.getByTestId('where').textContent
 
-function mount(at: string, page = <PhoneChrome hidden={false} />, actions = <LoungeWidget />) {
+function mount(at: string, page = <PhoneChrome hidden={false} />, actions = PHONE_BAR_ACTIONS) {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthProvider>
@@ -66,13 +66,13 @@ test('there is no More tab, and a preferences page marks no tab', () => {
   for (const name of ['Home', 'Library']) expect(screen.getByRole('link', { name })).not.toHaveAttribute('aria-current')
 })
 
-test('the top bar has the mark, a search field and the Lounge button, and no avatar', () => {
+test('the top bar has the mark, a search field and the account button, and no Lounge button', () => {
   mount('/')
   const bar = screen.getByRole('banner')
   expect(within(bar).getByRole('link', { name: 'kownip home' })).toBeInTheDocument()
   expect(within(bar).getByRole('button', { name: 'Search' })).toBeInTheDocument()
-  expect(within(bar).getByRole('button', { name: 'Lounge Rooms' })).toBeInTheDocument()
-  expect(within(bar).queryByRole('button', { name: 'Account menu' })).toBeNull()
+  expect(within(bar).getByRole('button', { name: 'Account' })).toBeInTheDocument()
+  expect(within(bar).queryByRole('button', { name: /Lounge/ })).toBeNull()
 })
 
 test('the top bar search opens Search, where it is the live search field', async () => {
@@ -207,9 +207,17 @@ test('the X is hidden while the field is closed and empty', () => {
 
 test('More → Lounge Rooms opens the Lounge Rooms page', async () => {
   mount('/more', <MorePage />)
-  // The row in the More list (the top bar's Lounge button has the same name).
   fireEvent.click(within(await screen.findByRole('main')).getByRole('button', { name: 'Lounge Rooms' }))
   await waitFor(() => expect(where()).toBe('/lounge'))
+})
+
+test('with Lounge Rooms off, More has no Lounge card and asks moss for no rooms', async () => {
+  setLoungeEnabled('u2', false)
+  // As in the app: the page draws once the user is known.
+  mount('/more', <RequireAuth><MorePage /></RequireAuth>)
+  expect(await screen.findByText('Bo')).toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: 'Lounge Rooms' })).toBeNull()
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/lounges'))).toBe(false)
 })
 
 function mountSearchFrom(home: string, search: string) {
@@ -249,13 +257,13 @@ test('leaving the field with text keeps the text and the open field', () => {
 })
 
 test('the avatar in the top bar opens More, where the mark is Back and the avatar stays', async () => {
-  mount('/', <PhoneChrome hidden={false} />, <PhoneAccount />)
+  mount('/', <PhoneChrome hidden={false} />)
   const bar = screen.getByRole('banner')
   expect(within(bar).queryByRole('button', { name: 'Account menu' })).toBeNull()
   fireEvent.click(within(bar).getByRole('button', { name: 'Account' }))
   await waitFor(() => expect(where()).toBe('/more'))
   cleanup()
-  mount('/more', <MorePage />, <PhoneAccount />)
+  mount('/more', <MorePage />)
   const moreBar = await screen.findByRole('banner')
   expect(within(moreBar).getByRole('button', { name: 'Back' })).toBeInTheDocument()
   expect(within(moreBar).queryByRole('link', { name: 'kownip home' })).toBeNull()
