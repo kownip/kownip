@@ -12,7 +12,8 @@ type Schemas = components['schemas']
 export type DownloadLive = Schemas['DownloadLive']
 /** `searching`: a search runs now. `reason`: what the last search found. `next_search_at`: when moss searches again. */
 export type TitleAcquisitionRequest = Schemas['TitleAcquisitionRequest']
-/** `importing`: moss places the file now. `imported`: placed; the library scan has not made the playable file yet. */
+/** `importing`: moss places the file now. `imported`: placed; the library scan has not made the playable file yet.
+    `researching`: the grab failed (state `failed` or `removed`) and moss searches for another release now. */
 export type TitleAcquisitionGrab = Schemas['TitleAcquisitionGrab']
 /** One request or grab: a whole season or film when `episodes` is empty, else those episodes of the season. */
 export type TitleAcquisition = Schemas['TitleAcquisition']
@@ -76,6 +77,9 @@ export interface EpisodeActivity {
   series?: boolean
   /** Verifying: the engine waits for the Usenet provider and tries again in `etaSeconds`. */
   providerWait?: boolean
+  /** Searching: the last release failed, for this reason, and moss looks for another. Its grab is over, so the
+      activity has none. */
+  failure?: string
 }
 
 /** The step the built-in Usenet engine shows while the provider is down and it waits to try again. */
@@ -95,12 +99,18 @@ function matches(item: TitleAcquisition, season: number | null, number: number |
 }
 
 /** What moss is doing for one episode (season and number) or the film (both null), or null when nothing. An owned
-    episode only has a status while a grab replaces its file. The stage follows moss's states only. */
+    episode only has a status while a grab replaces its file. A grab that failed while moss searches for another
+    release is Searching, with the failure; a grab already found by that search wins over it. The stage follows moss's
+    states only. */
 export function episodeActivity(items: readonly TitleAcquisition[], season: number | null, number: number | null, owned: boolean): EpisodeActivity | null {
   const hits = items.filter((item) => matches(item, season, number))
-  const item = hits.find((i) => i.grab) ?? hits[0]
+  const item = hits.find((i) => i.grab && !i.grab.researching) ?? hits.find((i) => i.grab) ?? hits[0]
   if (!item) return null
   const { grab, request: req } = item
+  if (grab?.researching) {
+    if (owned) return null
+    return { item, grab: null, request: req, upgrading: false, series: season !== null, kind: 'searching', failure: grab.message ?? 'The release failed' }
+  }
   if (owned && !grab) return null
   const base = { item, grab, request: req, upgrading: owned && !!grab, series: season !== null }
   if (!grab) {
@@ -254,7 +264,7 @@ export function detailLine(a: EpisodeActivity, now = Date.now()): string {
 function stageDetail(a: EpisodeActivity, now: number): string {
   switch (a.kind) {
     case 'requested': return requesterLine(a.request)
-    case 'searching': return 'Searching indexers…'
+    case 'searching': return a.failure ? 'The last release failed · looking for another' : 'Searching indexers…'
     case 'not_found': return notFoundLine(a.request, now)
     case 'queued': return a.message ?? (a.grab ? `Waiting in ${a.grab.client_name}` : 'Waiting for the client')
     case 'verifying': return [a.message ?? 'Checking the release', a.progress !== undefined ? percent(a.progress) : '', etaLine(a)].filter(Boolean).join(' · ')
@@ -387,7 +397,8 @@ export function useImportRefresh(titleId: string, data: TitleAcquisitionList | u
     const gone = [...seen.current].filter(([id]) => !now.has(id))
     seen.current = now
     if (!gone.length) return
-    const imported = gone.filter(([id]) => !canceled.has(id))
+    // A failed grab that moss searched again for is gone without an import.
+    const imported = gone.filter(([id, item]) => !canceled.has(id) && !item.grab?.researching)
     if (imported.length) {
       const set = added.get(titleId) ?? new Set<string>()
       for (const [, item] of imported) {

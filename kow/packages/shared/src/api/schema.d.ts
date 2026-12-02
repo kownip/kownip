@@ -1481,6 +1481,12 @@ export interface paths {
          *     is `available` by then. It goes once the scan saves its files, or
          *     after the 10 minutes.
          *
+         *     A download no request holds that failed (or that an administrator
+         *     removed and blocklisted) stays while moss searches for another
+         *     release (`researching`, state `failed` or `removed`). It goes once
+         *     the search ends; the next download, if one was found, is listed by
+         *     then. For a moment both can show.
+         *
          *     An administrator sees all items. Another user sees only items with
          *     their own request, and no download without a request.
          *
@@ -10385,9 +10391,10 @@ export interface components {
             id: string;
             /**
              * @description `imported` only while the catalog does not have its files yet (see `getTitleAcquisition`); its `live` is null.
+             *     `failed` and `removed` only while `researching`; `message` says why it failed, and `live` is null.
              * @enum {string}
              */
-            state: "grabbed" | "downloading" | "completed" | "importing" | "imported" | "import_failed";
+            state: "grabbed" | "downloading" | "completed" | "importing" | "imported" | "import_failed" | "failed" | "removed";
             /**
              * Format: date-time
              * @description When it was imported; null unless `imported`.
@@ -10410,6 +10417,14 @@ export interface components {
             client_error: string | null;
             /** @description As `QueueEntry.can_pause`. */
             can_pause: boolean;
+            /**
+             * @description The download failed (or an administrator removed and blocklisted
+             *     it) and moss searches for another release now. Only a download no
+             *     request holds; a request shows its own `searching`. The item goes
+             *     once the search ends: the next download replaces it, or nothing
+             *     is left when no release was found.
+             */
+            researching: boolean;
             /**
              * @description The episode numbers of the item's season the download holds,
              *     lowest first: those its target lists, else those its release

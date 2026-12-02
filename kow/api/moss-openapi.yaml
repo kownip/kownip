@@ -2360,6 +2360,12 @@ paths:
         is `available` by then. It goes once the scan saves its files, or
         after the 10 minutes.
 
+        A download no request holds that failed (or that an administrator
+        removed and blocklisted) stays while moss searches for another
+        release (`researching`, state `failed` or `removed`). It goes once
+        the search ends; the next download, if one was found, is listed by
+        then. For a moment both can show.
+
         An administrator sees all items. Another user sees only items with
         their own request, and no download without a request.
 
@@ -14797,13 +14803,15 @@ components:
     TitleAcquisitionGrab:
       type: object
       required: [id, state, release_title, indexer_name, client_name, protocol, size, quality,
-                 created_at, imported_at, message, live, client_error, can_pause, episodes]
+                 created_at, imported_at, message, live, client_error, can_pause, episodes, researching]
       properties:
         id: { type: string }
         state:
           type: string
-          enum: [grabbed, downloading, completed, importing, imported, import_failed]
-          description: "`imported` only while the catalog does not have its files yet (see `getTitleAcquisition`); its `live` is null."
+          enum: [grabbed, downloading, completed, importing, imported, import_failed, failed, removed]
+          description: |
+            `imported` only while the catalog does not have its files yet (see `getTitleAcquisition`); its `live` is null.
+            `failed` and `removed` only while `researching`; `message` says why it failed, and `live` is null.
         imported_at: { type: string, format: date-time, nullable: true, description: When it was imported; null unless `imported`. }
         release_title: { type: string }
         indexer_name: { type: string, nullable: true, description: Null when the indexer is unknown or was deleted. }
@@ -14820,6 +14828,14 @@ components:
             - $ref: "#/components/schemas/DownloadLive"
         client_error: { type: string, nullable: true, description: Why the client could not be asked. }
         can_pause: { type: boolean, description: As `QueueEntry.can_pause`. }
+        researching:
+          type: boolean
+          description: |
+            The download failed (or an administrator removed and blocklisted
+            it) and moss searches for another release now. Only a download no
+            request holds; a request shows its own `searching`. The item goes
+            once the search ends: the next download replaces it, or nothing
+            is left when no release was found.
         episodes:
           type: array
           items: { type: integer }
