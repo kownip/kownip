@@ -272,3 +272,19 @@ test('the avatar in the top bar opens More, where the mark is Back and the avata
   fireEvent.click(within(moreBar).getByRole('button', { name: 'Account' }))
   await waitFor(() => expect(where()).not.toBe('/more'))
 })
+
+test('Back on More always goes Home, even with in-app history', async () => {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/library', '/more/preferences', '/more']} initialIndex={2}>
+          <PhoneBarActions.Provider value={PHONE_BAR_ACTIONS}><Routes><Route path="*" element={<MorePage />} /></Routes></PhoneBarActions.Provider>
+          <Where />
+        </MemoryRouter>
+      </AuthProvider>
+    </QueryClientProvider>,
+  )
+  const bar = await screen.findByRole('banner')
+  fireEvent.click(within(bar).getByRole('button', { name: 'Back' }))
+  await waitFor(() => expect(where()).toBe('/'))
+})
