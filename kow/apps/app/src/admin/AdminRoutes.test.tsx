@@ -130,10 +130,10 @@ const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
 /** The app's tab strip, which the portal wears at phone width: [label, current]. */
 const appTabs = () => [...document.querySelectorAll<HTMLAnchorElement>('.ph-rail .side-rail-list a')].map((a) => [a.textContent, a.getAttribute('aria-current') === 'page'])
 
-test('at phone width the portal has the app\'s tab strip (Home, Library) with no tab current', () => {
+test('at phone width the portal has the app\'s tab strip (Home, Library, Lounge) with no tab current', () => {
   phoneWidth()
   renderAt('/dashboard')
-  expect(appTabs()).toEqual([['Home', false], ['Library', false]])
+  expect(appTabs()).toEqual([['Home', false], ['Library', false], ['Lounge', false]])
 })
 
 test('at phone width the portal\'s own More screen gives way to the app\'s More → System list', async () => {
