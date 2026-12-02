@@ -321,7 +321,7 @@ test('390 px: on admin pages with settings, the settings button is on the title 
     const gear = page.getByRole('button', { name, exact: true })
     await expect(gear).toBeVisible()
     const g = (await gear.boundingBox())!
-    const title = (await page.locator('.title-row h1').first().boundingBox())!
+    const title = (await page.locator('.kow-page-title h1').first().boundingBox())!
     const content = (await page.locator('.list-page').first().boundingBox())!
     expect(g.y < title.y + title.height && g.y + g.height > title.y, `${path}: the button is on the title's line`).toBe(true)
     expect(Math.abs(g.x + g.width - (content.x + content.width)), `${path}: the button ends at the content's right edge`).toBeLessThanOrEqual(2)
@@ -333,15 +333,15 @@ test('390 px: on admin pages with settings, the settings button is on the title 
 test('390 px: after a change on admin Settings, "Saved" is inside the setting card, on its title row', async ({ browser }) => {
   const page = await adminPhone(browser)
   await page.goto(appUrl('/admin/settings'))
-  const row = page.locator('.set-row[data-writable]').filter({ has: page.locator('input.kow-input[type="text"], input.kow-input:not([type])') }).first()
+  const row = page.locator('.kow-set-row').filter({ has: page.locator('input.kow-input[type="text"]:enabled, input.kow-input:not([type]):enabled') }).first()
   await expect(row).toBeVisible()
   const field = row.locator('input.kow-input').first()
   const before = await field.inputValue()
   await field.fill(`${before} e2e`)
   await field.press('Enter')
-  const stamp = row.locator('.set-stamp')
+  const stamp = row.locator('.kow-set-stamp')
   await expect(stamp).toHaveText('Saved')
-  const [s, r, n] = [(await stamp.boundingBox())!, (await row.boundingBox())!, (await row.locator('.set-name').boundingBox())!]
+  const [s, r, n] = [(await stamp.boundingBox())!, (await row.boundingBox())!, (await row.locator('.kow-set-name').boundingBox())!]
   expect(s.y >= r.y && s.y + s.height <= r.y + r.height && s.x + s.width <= r.x + r.width, 'inside the card').toBe(true)
   expect(s.y < n.y + n.height && s.y + s.height > n.y, 'on the title row').toBe(true)
   await page.screenshot({ path: '/tmp/kow-phone-shots/admin-settings-saved-390.png' })
@@ -355,8 +355,8 @@ test('390 px: no admin page has more than one settings control in its header', a
   const pages = ['dashboard', 'library', 'requests', 'releases', 'download', 'users', 'apps', 'playback', 'settings', 'jobs', 'issues', 'logs', 'developer']
   for (const p of pages) {
     await page.goto(appUrl(`/admin/${p}`))
-    await page.locator('.title-row').first().waitFor()
-    const names = await page.locator('.title-row').first().locator('button, a').evaluateAll((els) => els.filter((e) => (e as HTMLElement).offsetParent !== null).map((e) => e.getAttribute('aria-label') ?? e.textContent ?? ''))
+    await page.locator('.kow-page-title').first().waitFor()
+    const names = await page.locator('.kow-page-title').first().locator('button, a').evaluateAll((els) => els.filter((e) => (e as HTMLElement).offsetParent !== null).map((e) => e.getAttribute('aria-label') ?? e.textContent ?? ''))
     expect(names.filter((n) => /settings$/i.test(n.trim())).length, `${p}: ${names.join(', ')}`).toBeLessThanOrEqual(1)
   }
   await page.context().close()
@@ -372,7 +372,7 @@ test('390 px: admin Library rows are compact and open their details in a sheet; 
   await row.tap()
   await expect(page.locator('.library-sheet')).toBeVisible()
   await page.keyboard.press('Escape')
-  const tools = await page.locator('.title-row, .toolbar-tools').first().locator('button:visible').count()
+  const tools = await page.locator('.kow-page-title, .toolbar-tools').first().locator('button:visible').count()
   expect(tools).toBeLessThanOrEqual(4)
 
   await page.goto(appUrl('/admin/requests'))

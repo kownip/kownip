@@ -7,14 +7,14 @@ import {
   GearIcon,
   Menu,
   type MenuEntry,
+  SettingsTabs,
   Surface,
-  Tabs,
   TextInput,
   copyText,
   downloadText,
   getConfig,
   tabPanelId,
-  useErrorToast, EmptyState
+  useErrorToast, EmptyState, PageHeader
 } from '@kow/shared'
 import { EMPTY_FILTER, useLogFile, useLogFiles, useLogStatus, useLogs, type LogFilter, type LogRow } from '../api/diagnostics'
 import { usePatchSettings } from '../api/hooks'
@@ -26,7 +26,7 @@ import { bytes, levelLabel, rowTime, statusLines } from './logsModel'
 import '../components/ListPage.css'
 import './pages.css'
 import './Logs.css'
-import { PageLead } from '../components/PageLead'
+import { pageLead } from '../components/PageLead'
 
 const TABS = [
   { id: 'log', label: 'Log' },
@@ -54,25 +54,25 @@ export function Logs() {
   const tab = params.get('tab') === 'files' ? 'files' : 'log'
   return (
     <div className="list-page page-head logs-page">
-      <div className="title-row"><h1>Logs</h1></div>
-      <PageLead id="logs" />
+      <PageHeader title="Logs" {...pageLead('logs')} />
       <LogStatusPanel />
-      <div className="logs-tabbar">
-        <Tabs phoneMenu
-          label="Log views"
-          tabs={TABS}
-          value={tab}
-          onChange={(id) => {
-            const next = new URLSearchParams(params)
-            if (id === 'log') next.delete('tab')
-            else next.set('tab', id)
-            setParams(next, { replace: true })
-          }}
-        />
-      </div>
-      <section role="tabpanel" id={tabPanelId(tab)} aria-labelledby={`tab-${tab}`}>
-        {tab === 'log' ? <LogView /> : <FilesView />}
-      </section>
+      <SettingsTabs
+        label="Log views"
+        tabs={TABS}
+        tab={tab}
+        onChange={(id) => {
+          const next = new URLSearchParams(params)
+          if (id === 'log') next.delete('tab')
+          else next.set('tab', id)
+          setParams(next, { replace: true })
+        }}
+      >
+        {(panel) => (
+          <section role="tabpanel" id={tabPanelId(panel)} aria-labelledby={`tab-${panel}`}>
+            {panel === 'log' ? <LogView /> : <FilesView />}
+          </section>
+        )}
+      </SettingsTabs>
     </div>
   )
 }

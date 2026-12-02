@@ -258,7 +258,7 @@ export function JobPage() {
 
   return (
     <div className="list-page job-page job-detail">
-      <div className="title-row">
+      <div className="kow-page-title">
         <div className="title-stack">
           <Link className="crumb" to="/jobs"><BackIcon />Jobs</Link>
           <div className="job-heading">

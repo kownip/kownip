@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
-import { DisclosureChevronIcon, Segmented } from '@kow/shared'
+import { DisclosureChevronIcon, Segmented, SettingsRow } from '@kow/shared'
 import type { ServerSetting, SettingValue } from '../api/client'
 import { draftOf, OPTION_LABELS, settingLabel } from './settingsModel'
 
@@ -66,57 +66,61 @@ export function MetadataServerRow({ setting, saving, saved, error, onSave }: Pro
   }, [])
 
   return (
-    <li className="set-row set-provider" data-key={setting.key} data-writable={setting.writable || undefined}>
-      <div className="set-text">
-        <span className="set-name" id={labelId}>{settingLabel(setting.key)}</span>
-        <span className="set-desc">{setting.description}</span>
-        <span className="set-meta"><code>{setting.key}</code></span>
-        {error && <span className="set-error" role="alert">{error}</span>}
-      </div>
-      <div className="set-control">
-        <Segmented
-          label={settingLabel(setting.key)}
-          options={setting.options ?? CHOICES.map((c) => c.id)}
-          labels={OPTION_LABELS[setting.key]}
-          value={value}
-          disabled={saving || !setting.writable}
-          onChange={(next) => onSave(setting.key, next)}
-        />
-        <span className="set-stamp" role="status">{saved ? 'Saved' : ''}</span>
-      </div>
-      <div
-        className="set-more"
-        data-open={open}
-        id={moreId}
-        style={full ? ({ '--more-h': `${full}px` } as CSSProperties) : undefined}
-      >
-        <div className="set-more-inner" ref={inner} inert={!open}>
-          <ul className="set-choices" aria-label="How each metadata server works">
-            {CHOICES.map((c) => (
-              <li key={c.id} className="set-choice" data-chosen={c.id === value || undefined}>
-                <span className="set-namerow">
-                  <span className="set-name">{c.name}</span>
-                  {c.id === value && <span className="pill positive">In use</span>}
-                </span>
-                <span className="set-desc">{c.summary}</span>
-                <span className="set-desc"><strong>Good at:</strong> {c.good}</span>
-                <span className="set-desc"><strong>Keep in mind:</strong> {c.limits}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
-      <button
-        type="button"
-        className="set-more-toggle"
-        data-material="edge"
-        aria-expanded={open}
-        aria-controls={moreId}
-        aria-label={open ? 'Hide how each server works' : 'Show how each server works'}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <DisclosureChevronIcon />
-      </button>
-    </li>
+    <SettingsRow
+      id={setting.key}
+      className="set-provider"
+      name={settingLabel(setting.key)}
+      nameId={labelId}
+      desc={setting.description}
+      meta={<code>{setting.key}</code>}
+      error={error}
+      saved={saved}
+      extra={(
+        <>
+          <div
+            className="set-more"
+            data-open={open}
+            id={moreId}
+            style={full ? ({ '--more-h': `${full}px` } as CSSProperties) : undefined}
+          >
+            <div className="set-more-inner" ref={inner} inert={!open}>
+              <ul className="set-choices" aria-label="How each metadata server works">
+                {CHOICES.map((c) => (
+                  <li key={c.id} className="set-choice" data-chosen={c.id === value || undefined}>
+                    <span className="kow-set-namerow">
+                      <span className="kow-set-name">{c.name}</span>
+                      {c.id === value && <span className="pill positive">In use</span>}
+                    </span>
+                    <span className="kow-set-desc">{c.summary}</span>
+                    <span className="kow-set-desc"><strong>Good at:</strong> {c.good}</span>
+                    <span className="kow-set-desc"><strong>Keep in mind:</strong> {c.limits}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="set-more-toggle"
+            data-material="edge"
+            aria-expanded={open}
+            aria-controls={moreId}
+            aria-label={open ? 'Hide how each server works' : 'Show how each server works'}
+            onClick={() => setOpen((o) => !o)}
+          >
+            <DisclosureChevronIcon />
+          </button>
+        </>
+      )}
+    >
+      <Segmented
+        label={settingLabel(setting.key)}
+        options={setting.options ?? CHOICES.map((c) => c.id)}
+        labels={OPTION_LABELS[setting.key]}
+        value={value}
+        disabled={saving || !setting.writable}
+        onChange={(next) => onSave(setting.key, next)}
+      />
+    </SettingsRow>
   )
 }

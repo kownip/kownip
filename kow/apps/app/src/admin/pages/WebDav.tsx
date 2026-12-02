@@ -1,7 +1,7 @@
 /* WebDAV: the library as a read-only share for players and file managers. One switch (KOWNIP_EXPORT_WEBDAV_ENABLED);
    the address is the public URL (or this page's own address) plus /dav/library/. */
 import { Fragment, useMemo } from 'react'
-import { ErrorPanel, Surface, Switch } from '@kow/shared'
+import { ErrorPanel, SettingsGroup, SettingsSection, Surface, Switch } from '@kow/shared'
 import { useSettings } from '../api/hooks'
 import { CopyButton } from '../components/CopyButton'
 import { ACCESS_KEYS_PATH } from '../components/navItems'
@@ -34,25 +34,15 @@ function WebDav() {
 
   return (
     <div className="set-stack">
-      <div className="set-block">
-        <div className="set-intro">
-          <h2>Share</h2>
-          <p>Off, the share does not exist: every request to it gets “not found”.</p>
-        </div>
-        <Surface variant="panel" className="set-panel">
-          <ul className="set-rows">
-            <OptionRow name="WebDAV" desc="Share the library over WebDAV." error={saver.errors[WEBDAV_KEY]} saved={saver.savedKey === WEBDAV_KEY}>
-              <Switch label={on ? 'On' : 'Off'} checked={on} disabled={saver.saving || setting?.writable === false} onChange={(next) => saver.save(WEBDAV_KEY, next ? 'true' : 'false')} />
-            </OptionRow>
-          </ul>
-        </Surface>
-      </div>
-      <div className="set-block">
-        <div className="set-intro">
-          <h2>Connect</h2>
-          <p>Add a WebDAV server in the app, with these details.</p>
-        </div>
-        <Surface variant="panel" className="set-panel oa-connect">
+      <SettingsSection title="Share" about="Off, the share does not exist: every request to it gets “not found”.">
+        <SettingsGroup>
+          <OptionRow name="WebDAV" desc="Share the library over WebDAV." error={saver.errors[WEBDAV_KEY]} saved={saver.savedKey === WEBDAV_KEY}>
+            <Switch label={on ? 'On' : 'Off'} checked={on} disabled={saver.saving || setting?.writable === false} onChange={(next) => saver.save(WEBDAV_KEY, next ? 'true' : 'false')} />
+          </OptionRow>
+        </SettingsGroup>
+      </SettingsSection>
+      <SettingsSection title="Connect" about="Add a WebDAV server in the app, with these details.">
+        <Surface variant="panel" className="oa-connect">
           <dl className="oa-facts">
             <div className="oa-fact">
               <dt>Address</dt>
@@ -71,7 +61,7 @@ function WebDav() {
             </p>
           )}
         </Surface>
-      </div>
+      </SettingsSection>
     </div>
   )
 }

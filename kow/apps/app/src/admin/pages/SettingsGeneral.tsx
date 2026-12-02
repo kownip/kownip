@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import { ChoiceList, Segmented, Surface } from '@kow/shared'
+import { ChoiceList, Segmented, SettingsGroup, SettingsRow } from '@kow/shared'
 import { usePrefs, type ReduceTransparency, type RefreshSeconds } from '../prefs'
 
 const THEMES = [
@@ -32,66 +32,50 @@ export function SettingsGeneral() {
   const refreshLabel = REFRESH.find((option) => option.value === prefs.refreshSeconds)?.label ?? '5 s'
 
   return (
-    <div className="set-groups">
-      <h3 className="set-group">Appearance</h3>
-      <Surface variant="panel" className="set-panel">
-        <ul className="set-rows">
-          <li className="set-row">
-            <div className="set-text">
-              <span className="set-name" id={themeId}>Theme</span>
-              <span className="set-desc">The look of kownip in this browser.</span>
-            </div>
-            <div className="set-control">
-              <ChoiceList
-                label="Theme"
-                choices={THEMES}
-                value={prefs.theme}
-                onChange={(value) => { if (value === 'glass') setPrefs({ theme: value }) }}
-              />
-            </div>
-          </li>
-          <li className="set-row">
-            <div className="set-text">
-              <span className="set-name" id={transparencyId}>Reduce transparency</span>
-              <span className="set-desc">Swap glass for solid surfaces. Follow system uses your device setting.</span>
-            </div>
-            <div className="set-control">
-              <Segmented
-                label="Reduce transparency"
-                options={TRANSPARENCY.map((option) => option.label)}
-                value={transparencyLabel}
-                onChange={(label) => {
-                  const next = TRANSPARENCY.find((option) => option.label === label)
-                  if (next) setPrefs({ reduceTransparency: next.value })
-                }}
-              />
-            </div>
-          </li>
-        </ul>
-      </Surface>
+    <>
+      <SettingsGroup title="Appearance">
+        <SettingsRow name="Theme" nameId={themeId} desc="The look of kownip in this browser.">
+          <ChoiceList
+            label="Theme"
+            choices={THEMES}
+            value={prefs.theme}
+            onChange={(value) => { if (value === 'glass') setPrefs({ theme: value }) }}
+          />
+        </SettingsRow>
+        <SettingsRow
+          name="Reduce transparency"
+          nameId={transparencyId}
+          desc="Swap glass for solid surfaces. Follow system uses your device setting."
+        >
+          <Segmented
+            label="Reduce transparency"
+            options={TRANSPARENCY.map((option) => option.label)}
+            value={transparencyLabel}
+            onChange={(label) => {
+              const next = TRANSPARENCY.find((option) => option.label === label)
+              if (next) setPrefs({ reduceTransparency: next.value })
+            }}
+          />
+        </SettingsRow>
+      </SettingsGroup>
 
-      <h3 className="set-group">Refresh</h3>
-      <Surface variant="panel" className="set-panel">
-        <ul className="set-rows">
-          <li className="set-row">
-            <div className="set-text">
-              <span className="set-name" id={refreshId}>Refresh interval</span>
-              <span className="set-desc">How often lists and the dashboard check kownip for changes. A running job's log still updates live.</span>
-            </div>
-            <div className="set-control">
-              <Segmented
-                label="Refresh interval"
-                options={REFRESH.map((option) => option.label)}
-                value={refreshLabel}
-                onChange={(label) => {
-                  const next = REFRESH.find((option) => option.label === label)
-                  if (next) setPrefs({ refreshSeconds: next.value })
-                }}
-              />
-            </div>
-          </li>
-        </ul>
-      </Surface>
-    </div>
+      <SettingsGroup title="Refresh">
+        <SettingsRow
+          name="Refresh interval"
+          nameId={refreshId}
+          desc="How often lists and the dashboard check kownip for changes. A running job's log still updates live."
+        >
+          <Segmented
+            label="Refresh interval"
+            options={REFRESH.map((option) => option.label)}
+            value={refreshLabel}
+            onChange={(label) => {
+              const next = REFRESH.find((option) => option.label === label)
+              if (next) setPrefs({ refreshSeconds: next.value })
+            }}
+          />
+        </SettingsRow>
+      </SettingsGroup>
+    </>
   )
 }

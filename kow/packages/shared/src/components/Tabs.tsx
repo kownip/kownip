@@ -15,14 +15,16 @@ const SLOP = 4
 const GLIDE_MS = 560
 
 /** Tabs for the areas of one page: a row of text tabs that scrolls sideways when it is too wide. The page
-    renders the panel and gives it `role="tabpanel"` with `id={tabPanelId(id)}`. Arrows, Home and End move. */
+    renders the panel and gives it `role="tabpanel"` with `id={tabPanelId(id)}`. Arrows, Home and End move the focus
+    and do not choose (manual activation); Enter or Space chooses. At the first and last tab the arrows do nothing here,
+    so a bar around the tabs can take the focus on (SettingsTabs). */
 export const tabPanelId = (id: string) => `tabpanel-${id}`
 
 /** `onPreview`: while the capsule is dragged across the bar (press and hold, then move), the id of the tab it is over, and
     `undefined` when the gesture ends, just before `onChange` for the tab it was released on.
     `bare`: no capsule of its own (fill, border, margin), for a bar that sits inside a tab strip someone else draws.
     `phoneMenu`: at 760px and below the strip becomes a row of chips that scrolls sideways (see Chips). */
-export function Tabs({ label, tabs, value, onChange, onPreview, bare, manual = false, phoneMenu = false }: { label: string; tabs: TabItem[]; value: string; onChange: (id: string) => void; onPreview?: (id: string | undefined) => void; bare?: boolean; manual?: boolean; phoneMenu?: boolean }) {
+export function Tabs({ label, tabs, value, onChange, onPreview, bare, phoneMenu = false }: { label: string; tabs: TabItem[]; value: string; onChange: (id: string) => void; onPreview?: (id: string | undefined) => void; bare?: boolean; phoneMenu?: boolean }) {
   const phone = usePhoneLayout()
   const place = useRef<() => void>(() => undefined)
   const tabEls = (bar: HTMLElement) => Array.from(bar.querySelectorAll<HTMLElement>('[role="tab"]'))
@@ -127,16 +129,13 @@ export function Tabs({ label, tabs, value, onChange, onPreview, bare, manual = f
     seen.current = { tabs: ids ? ids.split('|').map((id) => ({ id, label: els.find((el) => el.dataset.tab === id)?.textContent ?? '' })) : [], left, widths, width, flight }
   }, [ids])
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    const at = tabs.findIndex((t) => t.id === (manual ? (event.currentTarget as HTMLElement).dataset.tab : value))
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const at = tabs.findIndex((t) => t.id === event.currentTarget.dataset.tab)
     const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[event.key]
-    if (to === undefined) return
-    if (manual && (to < 0 || to >= tabs.length)) return
-    event.preventDefault()
-    const next = tabs[(to + tabs.length) % tabs.length]
+    const next = to === undefined ? undefined : tabs[to]
     if (!next) return
-    if (!manual) onChange(next.id)
-    list.current?.querySelector<HTMLElement>(`[data-tab="${next.id}"]`)?.focus()
+    event.preventDefault()
+    list.current?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(next.id)}"]`)?.focus()
   }
 
   if (phoneMenu && phone) return <Chips sticky label={label} tabs={tabs} value={value} onChange={onChange} />

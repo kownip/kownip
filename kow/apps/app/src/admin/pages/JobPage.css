@@ -43,7 +43,7 @@
 .job-page .job-log .log-field + .log-field { margin-left: 8px; }
 .job-page .job-log .k { color: var(--muted); }
 
-.job-detail .title-row { align-items: flex-end; flex-wrap: wrap; gap: 14px 24px; }
+.job-detail .kow-page-title { align-items: flex-end; flex-wrap: wrap; gap: 14px 24px; }
 .job-detail .job-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .job-detail .job-heading h1 { margin: 0; overflow-wrap: anywhere; }
 .job-detail .job-duration { margin: 0; color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
@@ -104,7 +104,7 @@
   .job-page .job-log { max-height: 360px; }
 }
 @media (max-width: 860px) {
-  .job-detail .title-row { align-items: flex-start; }
+  .job-detail .kow-page-title { align-items: flex-start; }
   .job-detail .job-overview { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {

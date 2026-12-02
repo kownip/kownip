@@ -6,7 +6,7 @@
    needed. */
 import { useId, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ErrorPanel, Surface, Switch, useNow } from '@kow/shared'
+import { ErrorPanel, SettingsGroup, SettingsSection, Surface, Switch, useNow } from '@kow/shared'
 import { useSettings } from '../api/hooks'
 import { MOUNT_TIMER, NFS_TIMER, useSchedule, type ListenerStatus, type MountStatus } from '../api/otherApps'
 import { ago } from '../../title/acquisition'
@@ -30,7 +30,7 @@ function Listener({ on, listener }: { on: boolean; listener: ListenerStatus | un
   if (!listener) return null
   const [label, tone] = !on ? ['Off', ''] : listener.listening ? [`Listening on port ${listener.port}`, 'positive'] : ['Not listening', 'negative']
   return (
-    <span className="set-desc oa-listener">
+    <span className="kow-set-desc oa-listener">
       <span className={`pill ${tone}`}>{label}</span>
       {on && listener.error && <span className="oa-listener-error">{plainReason(listener.error)}</span>}
     </span>
@@ -43,12 +43,8 @@ function MountState() {
   const entryQ = useSchedule(MOUNT_TIMER)
   const mount = entryQ.data?.mount
   return (
-    <div className="set-block">
-      <div className="set-intro">
-        <h2>State</h2>
-        <p>kownip checks the mounted folder about every 10 seconds. A folder that does not answer is mounted again.</p>
-      </div>
-      <Surface variant="panel" className="set-panel">
+    <SettingsSection title="State" about="kownip checks the mounted folder about every 10 seconds. A folder that does not answer is mounted again.">
+      <Surface variant="panel">
         {entryQ.isError ? (
           <ErrorPanel error={entryQ.error} title="Couldn't load the mount state" onRetry={() => void entryQ.refetch()} />
         ) : (
@@ -60,7 +56,7 @@ function MountState() {
                   <span className="oa-status-when">{ago(mount.since, now.getTime())}</span>
                 </div>
                 {mount.path && <p className="oa-status-message">Folder <code className="mono oa-path">{mount.path}</code></p>}
-                {mount.error && <p className={mount.state === 'error' ? 'set-error' : 'oa-status-message'} role={mount.state === 'error' ? 'alert' : undefined}>{plainReason(mount.error)}</p>}
+                {mount.error && <p className={mount.state === 'error' ? 'kow-set-error' : 'oa-status-message'} role={mount.state === 'error' ? 'alert' : undefined}>{plainReason(mount.error)}</p>}
                 {mount.note && <p className="oa-warning" role="note">{plainReason(mount.note)}</p>}
                 {mount.last_error && mount.state !== 'error' && (
                   <p className="oa-status-note">
@@ -74,7 +70,7 @@ function MountState() {
           </div>
         )}
       </Surface>
-    </div>
+    </SettingsSection>
   )
 }
 
@@ -113,82 +109,70 @@ function LocalMount() {
 
   return (
     <div className="set-stack">
-      <div className="set-block">
-        <div className="set-intro">
-          <h2>Mount</h2>
-          <p>Apps on the computer that runs kownip read the folder as files.</p>
-        </div>
+      <SettingsSection title="Mount" about="Apps on the computer that runs kownip read the folder as files.">
         <div className="set-stack">
-          <Surface variant="panel" className="set-panel">
-            <ul className="set-rows">
-              <AccessKeyRow
-                settingKey={MOUNT_KEYS.key}
-                keyId={keyId}
-                nameId={ids.key}
-                desc="The folder holds the libraries that this key's user may see."
-                revokedEffect="the folder shows no libraries"
-                saver={saver}
-                locked={locked(MOUNT_KEYS.key)}
-              />
-              <OptionRow
-                name="Mount the library at"
-                nameId={ids.path}
-                desc="A full path on the server, such as /Users/you/kownip on a Mac or /home/you/kownip on Linux (not ~). Use an empty or new folder that belongs to the user kownip runs as. Clear the field to stop mounting."
-                error={saver.errors[MOUNT_KEYS.path] ?? stray}
-                saved={saver.savedKey === MOUNT_KEYS.path}
-              >
-                <TextSetting
-                  setting={get(MOUNT_KEYS.path)}
-                  labelId={ids.path}
-                  placeholder="/Users/you/kownip"
-                  invalid={!!(saver.errors[MOUNT_KEYS.path] ?? stray)}
-                  disabled={locked(MOUNT_KEYS.path)}
-                  onSave={(value) => saver.save(MOUNT_KEYS.path, value)}
-                  onClear={() => saver.setError(MOUNT_KEYS.path, undefined)}
-                />
-              </OptionRow>
-            </ul>
-          </Surface>
-          <p className="oa-note">The setup steps for each platform, such as Docker and FUSE on Linux, are in the kownip documentation.</p>
-        </div>
-      </div>
-      <div className="set-block">
-        <div className="set-intro">
-          <h2>NFS export</h2>
-          <p>On macOS, kownip mounts the library through this export, so it must be on. Linux does not use it.</p>
-        </div>
-        <Surface variant="panel" className="set-panel">
-          <ul className="set-rows">
+          <SettingsGroup>
+            <AccessKeyRow
+              settingKey={MOUNT_KEYS.key}
+              keyId={keyId}
+              nameId={ids.key}
+              desc="The folder holds the libraries that this key's user may see."
+              revokedEffect="the folder shows no libraries"
+              saver={saver}
+              locked={locked(MOUNT_KEYS.key)}
+            />
             <OptionRow
-              name="NFS export"
-              desc="Serve the library over NFS, read-only, on 127.0.0.1 only. Turning it off unmounts the folder on macOS."
-              error={saver.errors[MOUNT_KEYS.nfs]}
-              saved={saver.savedKey === MOUNT_KEYS.nfs}
-              extra={<Listener on={nfsOn} listener={nfsQ.data?.listener} />}
-            >
-              <Switch label={nfsOn ? 'On' : 'Off'} checked={nfsOn} disabled={locked(MOUNT_KEYS.nfs)} onChange={(on) => saver.save(MOUNT_KEYS.nfs, on ? 'true' : 'false')} />
-            </OptionRow>
-            <OptionRow
-              name="Port"
-              nameId={ids.port}
-              desc="The port on 127.0.0.1 for NFS and the mount protocol. Empty uses the default."
-              error={saver.errors[MOUNT_KEYS.port]}
-              saved={saver.savedKey === MOUNT_KEYS.port}
+              name="Mount the library at"
+              nameId={ids.path}
+              desc="A full path on the server, such as /Users/you/kownip on a Mac or /home/you/kownip on Linux (not ~). Use an empty or new folder that belongs to the user kownip runs as. Clear the field to stop mounting."
+              error={saver.errors[MOUNT_KEYS.path] ?? stray}
+              saved={saver.savedKey === MOUNT_KEYS.path}
             >
               <TextSetting
-                setting={portSetting}
-                labelId={ids.port}
-                placeholder={portSetting?.default === undefined ? undefined : String(portSetting.default)}
-                numeric
-                invalid={!!saver.errors[MOUNT_KEYS.port]}
-                disabled={locked(MOUNT_KEYS.port)}
-                onSave={savePort}
-                onClear={() => saver.setError(MOUNT_KEYS.port, undefined)}
+                setting={get(MOUNT_KEYS.path)}
+                labelId={ids.path}
+                placeholder="/Users/you/kownip"
+                invalid={!!(saver.errors[MOUNT_KEYS.path] ?? stray)}
+                disabled={locked(MOUNT_KEYS.path)}
+                onSave={(value) => saver.save(MOUNT_KEYS.path, value)}
+                onClear={() => saver.setError(MOUNT_KEYS.path, undefined)}
               />
             </OptionRow>
-          </ul>
-        </Surface>
-      </div>
+          </SettingsGroup>
+          <p className="oa-note">The setup steps for each platform, such as Docker and FUSE on Linux, are in the kownip documentation.</p>
+        </div>
+      </SettingsSection>
+      <SettingsSection title="NFS export" about="On macOS, kownip mounts the library through this export, so it must be on. Linux does not use it.">
+        <SettingsGroup>
+          <OptionRow
+            name="NFS export"
+            desc="Serve the library over NFS, read-only, on 127.0.0.1 only. Turning it off unmounts the folder on macOS."
+            error={saver.errors[MOUNT_KEYS.nfs]}
+            saved={saver.savedKey === MOUNT_KEYS.nfs}
+            extra={<Listener on={nfsOn} listener={nfsQ.data?.listener} />}
+          >
+            <Switch label={nfsOn ? 'On' : 'Off'} checked={nfsOn} disabled={locked(MOUNT_KEYS.nfs)} onChange={(on) => saver.save(MOUNT_KEYS.nfs, on ? 'true' : 'false')} />
+          </OptionRow>
+          <OptionRow
+            name="Port"
+            nameId={ids.port}
+            desc="The port on 127.0.0.1 for NFS and the mount protocol. Empty uses the default."
+            error={saver.errors[MOUNT_KEYS.port]}
+            saved={saver.savedKey === MOUNT_KEYS.port}
+          >
+            <TextSetting
+              setting={portSetting}
+              labelId={ids.port}
+              placeholder={portSetting?.default === undefined ? undefined : String(portSetting.default)}
+              numeric
+              invalid={!!saver.errors[MOUNT_KEYS.port]}
+              disabled={locked(MOUNT_KEYS.port)}
+              onSave={savePort}
+              onClear={() => saver.setError(MOUNT_KEYS.port, undefined)}
+            />
+          </OptionRow>
+        </SettingsGroup>
+      </SettingsSection>
       <MountState />
     </div>
   )

@@ -19,14 +19,11 @@
   --muted: #cdcdcd;
   --faint: #c1c1c1;
 
-  /* data colour: moss is the one data hue; colour appears only on data and on failure */
-  --accent: #9fd35c;
-  /* logo accent: the gradient on the chevron, the k and the dot on the i (design/branding/build.py COLOURS) */
-  --logo-1: #d6f58a; --logo-2: #9fd35c; --logo-3: #1e9a96;
+  /* data colour: one data hue (--accent), set by the colour scheme in schemes.css; colour appears only on data and on
+     failure */
   --positive: #9fd35c;
   --negative: #e5484d;
   --warning: #e5a93b;
-  --scan: #9fd35c;
   --meta: #e6e6e6;
   --fail: #e5566f;
   /* Lounge debug readout (opt-in, per device): the room's time and this device's gap to it, in hues that are not the
@@ -102,10 +99,8 @@
   /* the glass tile's optional dark layer (Glass only); same base as content */
   --glass-dim: var(--material-base);
 
-  /* backdrop fields: flat ellipses, blurred by ~40% of the short side (see glass.css for sizes) */
-  --backdrop-1: rgba(110, 170, 70, 0.40);
-  --backdrop-2: rgba(30, 125, 130, 0.36);
-  --backdrop-3: rgba(70, 120, 45, 0.30);
+  /* backdrop fields (--backdrop-1/2/3): flat ellipses, blurred by ~40% of the short side (see glass.css for sizes); set
+     by the colour scheme in schemes.css */
 
   /* type */
   --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;

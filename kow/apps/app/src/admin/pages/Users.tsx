@@ -131,7 +131,7 @@ export function Users() {
 
   return (
     <div className="list-page page-head users-page">
-      <div className="title-row">
+      <div className="kow-page-title">
         <h1>Users</h1>
       </div>
 

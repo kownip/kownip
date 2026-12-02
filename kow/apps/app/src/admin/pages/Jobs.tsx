@@ -212,7 +212,7 @@ export function Jobs() {
 
   return (
     <div className="list-page page-head">
-      <div className="title-row">
+      <div className="kow-page-title">
         <h1>Jobs</h1>
         <SettingsToggle open={false} page={JOBS_PATH} settings={JOBS_SETTINGS} title="Jobs settings" />
         <SectionGear page={JOBS_PATH} />

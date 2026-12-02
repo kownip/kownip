@@ -440,7 +440,7 @@ export function Dashboard() {
   const now = useNow()
   return (
     <>
-      <div className="title-row">
+      <div className="kow-page-title">
         <h1>Dashboard</h1>
         {data && (
           <time className="dash-muted" dateTime={data.generated_at} title={when(data.generated_at)}>

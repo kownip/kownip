@@ -43,7 +43,7 @@ export function Queue() {
 
   return (
     <div className="list-page job-page task-queue-page">
-      <div className="title-row"><div className="title-stack">
+      <div className="kow-page-title"><div className="title-stack">
         <Link className="crumb" to="/jobs"><BackIcon />Jobs</Link>
         <h1>Task queue</h1>
       </div></div>

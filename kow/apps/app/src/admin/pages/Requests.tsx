@@ -16,7 +16,7 @@ type View = 'waiting' | 'all'
 /** The title row of the Requests page: Settings opens the settings view and goes back. All is in the side rail. */
 function RequestsTitle({ settings = false }: { settings?: boolean }) {
   return (
-    <div className="title-row">
+    <div className="kow-page-title">
       <h1>Requests</h1>
       <span className="acq-title-tools">
         <SettingsToggle open={settings} page={REQUESTS_PATH} settings={REQUESTS_SETTINGS} title="Requests settings" />

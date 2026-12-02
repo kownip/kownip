@@ -369,7 +369,7 @@ export function Libraries() {
 
   return (
     <div className="list-page page-head">
-      <div className="title-row">
+      <div className="kow-page-title">
         <h1>Library</h1>
         <LibrarySettingsToggle open={false} />
         <SectionGear page={LIBRARY_PATH} />

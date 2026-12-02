@@ -1,26 +1,16 @@
 import { useState, type ReactNode } from 'react'
-import { useSearchParams } from 'react-router'
-import { DownloadIcon, describeError, Segmented, Surface, Tabs, tabPanelId } from '@kow/shared'
+import { DownloadIcon, describeError, PageHeader, Segmented, SettingsArea, SettingsGroup, SettingsRow, SettingsSection, SettingsTabs, useQueryTabs } from '@kow/shared'
 import { useLogStatus } from '../api/diagnostics'
 import { usePatchSettings, useSettings } from '../api/hooks'
 import { Link } from '../router'
 import './pages.css'
 import './Developer.css'
-import { PageLead } from '../components/PageLead'
+import { pageLead } from '../components/PageLead'
 
 /** For the person who runs the server: the way to its API reference, and what helps when something goes wrong. */
 
 function Row({ name, desc, meta, children }: { name: string; desc: string; meta?: string; children?: ReactNode }) {
-  return (
-    <li className="dev-row">
-      <div className="dev-text">
-        <span className="dev-name">{name}</span>
-        <span className="dev-desc">{desc}</span>
-        {meta && <code className="dev-meta">{meta}</code>}
-      </div>
-      <div className="dev-control">{children}</div>
-    </li>
-  )
+  return <SettingsRow name={name} desc={desc} meta={meta && <code>{meta}</code>}>{children}</SettingsRow>
 }
 
 /** moss serves its own OpenAPI document, so KOW only links to it. The endpoint does not exist yet, so the buttons wait. */
@@ -110,19 +100,25 @@ const SECTIONS = [
 ]
 
 export function Developer() {
-  const [params, setParams] = useSearchParams()
-  const open = SECTIONS.find((s) => s.id === params.get('area')) ?? SECTIONS[0]!
+  const { tab, onChange } = useQueryTabs('area')
+  const open = SECTIONS.find((s) => s.id === tab) ?? SECTIONS[0]!
   return (
     <div className="list-page page-head dev-page">
-      <div className="title-row"><h1>Developer</h1></div>
-      <PageLead id="developer" />
-      <div className="dev-tabbar">
-        <Tabs phoneMenu label="Developer areas" tabs={SECTIONS.map((s) => ({ id: s.id, label: s.title }))} value={open.id} onChange={(id) => setParams({ area: id }, { replace: true })} />
-      </div>
-      <section key={open.id} className="dev-section" role="tabpanel" id={tabPanelId(open.id)} aria-labelledby={`tab-${open.id}`}>
-        <div className="dev-intro"><h2>{open.title}</h2><p>{open.about}</p></div>
-        <Surface variant="panel" className="dev-panel"><ul className="dev-rows">{open.rows}</ul></Surface>
-      </section>
+      <PageHeader title="Developer" {...pageLead('developer')} />
+      <SettingsTabs label="Developer areas" tabs={SECTIONS.map((s) => ({ id: s.id, label: s.title }))} tab={open.id} onChange={onChange}>
+        {(panel) => (
+          <SettingsArea area={panel} tab={panel}>
+            {(id) => {
+              const section = SECTIONS.find((s) => s.id === id) ?? SECTIONS[0]!
+              return (
+                <SettingsSection title={section.title} about={section.about}>
+                  <SettingsGroup>{section.rows}</SettingsGroup>
+                </SettingsSection>
+              )
+            }}
+          </SettingsArea>
+        )}
+      </SettingsTabs>
     </div>
   )
 }

@@ -41,7 +41,8 @@ export function peekPad(widths: number[], room: number, gap: number, pad: number
 
 /** Small pills in one row that scrolls sideways: a phone's way to switch between the areas of a page. It is a tablist
     (the page renders the panel with `role="tabpanel"` and `id={tabPanelId(id)}`, as for `Tabs`). When the row overflows,
-    the chips' padding is tuned so the last chip in view is cut about in half. Arrows, Home and End move. With `sticky`
+    the chips' padding is tuned so the last chip in view is cut about in half. Arrows, Home and End move the focus
+    and do not choose; Enter or Space chooses (as Tabs). With `sticky`
     the row sticks under the top bar once scrolled to it (`data-stuck` while it does), with no fill: the page content
     goes out of view under its divider. A mask on the scroller would also hide the row, so while stuck the row moves to
     a fixed layer at the same place, outside the scroller (`.kow-chips-float`), and the app is marked
@@ -138,15 +139,16 @@ export function Chips({ label, tabs, value, onChange, sticky = false }: { label:
     else if (chip.offsetLeft + chip.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = chip.offsetLeft + chip.offsetWidth - el.clientWidth + pad
   }, [value])
 
+  // Manual activation, as Tabs: the arrows move the focus, Enter or Space chooses.
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const at = tabs.findIndex((t) => t.id === value)
+    const at = tabs.findIndex((t) => t.id === event.currentTarget.dataset.tab)
     const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[event.key]
-    if (to === undefined) return
-    event.preventDefault()
-    const next = tabs[(to + tabs.length) % tabs.length]
+    const next = to === undefined ? undefined : tabs[to]
     if (!next) return
-    onChange(next.id)
-    row.current?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(next.id)}"]`)?.focus()
+    event.preventDefault()
+    const chip = row.current?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(next.id)}"]`)
+    chip?.focus({ preventScroll: true })
+    chip?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }
 
   const list = (

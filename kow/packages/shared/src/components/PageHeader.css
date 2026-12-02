@@ -1,0 +1,27 @@
+/* A page's head (PageHeader.tsx): the title row, then the lead line. Admin pages without PageHeader use the same
+   classes. */
+.kow-page-title { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin-bottom: 18px; padding-top: 8px; }
+.kow-page-title h1 { font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -0.01em; }
+
+/* The lead keeps the same height across views; it can grow at high zoom or large text. */
+.kow-page-lead { margin: 0 0 var(--space-md); min-block-size: 2lh; max-inline-size: 62ch; color: var(--faint); font-size: var(--fs-md); line-height: 1.5; }
+/* Controls at the far right of the lead (the admin Settings' Advanced switch). */
+.kow-page-leadrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-bottom: var(--space-md); }
+.kow-page-leadrow > .kow-page-lead { flex: 1 1 0; min-inline-size: 0; margin: 0; }
+.kow-page-leadrow > :not(.kow-page-lead) { margin-left: auto; }
+@media (760px < width <= 1100px) {
+  .kow-page-lead { min-block-size: 3lh; }
+}
+
+@media (max-width: 860px) {
+  .kow-page-title { flex-direction: column; gap: 10px; margin-bottom: 12px; }
+}
+/* Phone (760px and below): the header controls (a switch, icon buttons, a settings button) sit on the title row at the
+   right, centred on the title. A title row that holds an admin toolbar keeps the toolbar's own layout (Toolbar.css).
+   The lead is one sentence: no second line is kept free. */
+@media (max-width: 760px) {
+  .kow-page-title:not(:has(.toolbar)) { flex-direction: row; align-items: center; gap: 8px; width: 100%; min-height: 44px; overflow: visible; align-self: stretch; justify-self: stretch; }
+  .kow-page-title:not(:has(.toolbar)) > :is(h1, .title-stack) { flex: 1; min-width: 0; }
+  .kow-page-title:not(:has(.toolbar)) > :not(h1, .title-stack) { flex: none; display: flex; align-items: center; gap: 4px; }
+  .kow-page-lead { min-block-size: 0; }
+}

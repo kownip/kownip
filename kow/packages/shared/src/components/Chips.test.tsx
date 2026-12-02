@@ -22,7 +22,7 @@ test('peekPad moves the padding so the edge falls in the middle of a chip', () =
   expect(peekPad([80, 80, 80], 176, 6, 14)).toBe(14)
 })
 
-test('chips are a tablist: the current chip is selected, a click and the arrows pick another', () => {
+test('chips are a tablist: the current chip is selected and a click picks another', () => {
   const onChange = vi.fn()
   render(<Chips label="Pages" tabs={tabs} value="a" onChange={onChange} />)
   const list = screen.getByRole('tablist', { name: 'Pages' })
@@ -33,10 +33,25 @@ test('chips are a tablist: the current chip is selected, a click and the arrows 
   expect(onChange).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('tab', { name: 'Blocklist' }))
   expect(onChange).toHaveBeenLastCalledWith('c')
-  fireEvent.keyDown(screen.getByRole('tab', { name: 'Search' }), { key: 'ArrowLeft' })
-  expect(onChange).toHaveBeenLastCalledWith('c')
-  fireEvent.keyDown(screen.getByRole('tab', { name: 'Search' }), { key: 'ArrowRight' })
-  expect(onChange).toHaveBeenLastCalledWith('b')
+})
+
+test('the arrows, Home and End move the focus along the chips and do not pick; the ends do not wrap', () => {
+  const onChange = vi.fn()
+  render(<Chips label="Pages" tabs={tabs} value="a" onChange={onChange} />)
+  const [search, history, blocklist] = screen.getAllByRole('tab')
+  search!.focus()
+  fireEvent.keyDown(search!, { key: 'ArrowRight' })
+  expect(history).toHaveFocus()
+  fireEvent.keyDown(history!, { key: 'End' })
+  expect(blocklist).toHaveFocus()
+  // At the last chip the arrow is left to a bar around the row (SettingsTabs).
+  expect(fireEvent.keyDown(blocklist!, { key: 'ArrowRight' })).toBe(true)
+  expect(blocklist).toHaveFocus()
+  fireEvent.keyDown(blocklist!, { key: 'Home' })
+  expect(search).toHaveFocus()
+  expect(fireEvent.keyDown(search!, { key: 'ArrowLeft' })).toBe(true)
+  expect(onChange).not.toHaveBeenCalled()
+  expect(search).toHaveAttribute('aria-selected', 'true')
 })
 
 test('a sticky row sits in a bar with no fill; a plain row has no wrapper', () => {

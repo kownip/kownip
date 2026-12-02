@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AddIcon, CloneIcon, ConfirmDialog, DownloadIcon, ErrorIcon, ResetIcon, SkeletonBar, Surface, Tabs, tabPanelId, usePhoneLayout, useToast, useErrorToast, ErrorPanel } from '@kow/shared'
+import { AddIcon, CloneIcon, ConfirmDialog, DownloadIcon, ErrorIcon, ResetIcon, SkeletonBar, Surface, SettingsTabs, tabPanelId, usePhoneLayout, useToast, useErrorToast, ErrorPanel, PageHeader } from '@kow/shared'
 import { useQualities, useQualityProfiles, useResetQualityLimits } from '../api/quality'
 import { useCustomFormats } from '../api/formats'
 import { byName, cardChips, cardStatus, fromProfile } from './acquisitionModel'
@@ -14,7 +14,7 @@ import { SectionNav } from '../components/SectionNav'
 import { useNavigate } from '../router'
 import './pages.css'
 import './Acquisition.css'
-import { PageLead } from '../components/PageLead'
+import { pageLead } from '../components/PageLead'
 
 
 const CUTOFF_TIP = 'Upgrade until this quality is met or exceeded.'
@@ -65,32 +65,20 @@ export function ReleaseRules({ area }: { area: 'profiles' | 'formats' | 'sizes' 
 
   const loading = qualitiesQ.isPending || profilesQ.isPending
   const failed = (qualitiesQ.isError && !qualitiesQ.data) || (profilesQ.isError && !profilesQ.data)
+  const resetAllButton = area === 'sizes' && !loading && !failed && (
+    <button type="button" className="btn acq-reset-all" disabled={customized.length === 0} onClick={() => setResettingAll(true)}>
+      <ResetIcon /> Reset all
+    </button>
+  )
   const retry = () => { void qualitiesQ.refetch(); void profilesQ.refetch() }
-
-  const lead = area === 'profiles'
-    ? 'A profile says which qualities kownip accepts and when a better file replaces the one you have.'
-    : area === 'formats'
-      ? 'A custom format tests a release name, its size and its other facts. A profile gives each format a score.'
-      : 'Size limits reject a release that is too small or too large for its quality.'
 
   return (
     <div className="list-page page-head acquisition-page">
-      <div className="title-row">
-        <h1>Releases</h1>
-      </div>
-      <PageLead id={`releases.${area}`} description={lead} />
+      <PageHeader title="Releases" {...pageLead(`releases.${area}`)} />
       <SectionNav page={RELEASES_PATH} />
 
-      {(!phone || (area === 'sizes' && !loading && !failed)) && (
-        <div className="acq-tabbar">
-          {!phone && <Tabs label="Release rules" tabs={RELEASE_VIEWS} value={area} onChange={chooseArea} />}
-          {area === 'sizes' && !loading && !failed && (
-            <button type="button" className="btn acq-reset-all" disabled={customized.length === 0} onClick={() => setResettingAll(true)}>
-              <ResetIcon /> Reset all
-            </button>
-          )}
-        </div>
-      )}
+      {!phone && <SettingsTabs label="Release rules" tabs={RELEASE_VIEWS} tab={area} onChange={chooseArea} end={resetAllButton} />}
+      {phone && resetAllButton && <div className="acq-tools">{resetAllButton}</div>}
 
       <div role="tabpanel" id={tabPanelId(area)} aria-labelledby={`tab-${area}`}>
         {loading ? (

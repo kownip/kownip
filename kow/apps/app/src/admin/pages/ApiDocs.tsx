@@ -305,7 +305,7 @@ export function ApiDocs({ spec = openapiDoc }: { spec?: OpenApiDoc }) {
 
   return (
     <div className="api-docs">
-      <div className="title-row">
+      <div className="kow-page-title">
         <h1>API docs</h1>
       </div>
 

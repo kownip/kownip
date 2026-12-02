@@ -117,7 +117,7 @@ function renderAt(route: string) {
 const sent = (k: string) => calls.filter((c) => c.key === k)
 const table = () => screen.getByRole('table', { name: 'Access keys' })
 const rowOf = (name: string) => within(table()).getByText(name).closest('tr')!
-const rowNamed = (name: string) => screen.getByText(name, { selector: '.set-name' }).closest('li')!
+const rowNamed = (name: string) => screen.getByText(name, { selector: '.kow-set-name' }).closest('li')!
 
 /* Access keys */
 
@@ -218,7 +218,7 @@ test('shows the export settings, the last run, and Rebuild now off while the exp
 
 test('saves the folder on Enter and stamps the row', async () => {
   renderAt('/apps/strm')
-  const input = within(await screen.findByText('Folder', { selector: '.set-name' }).then((n) => n.closest('li')!)).getByRole('textbox')
+  const input = within(await screen.findByText('Folder', { selector: '.kow-set-name' }).then((n) => n.closest('li')!)).getByRole('textbox')
   fireEvent.change(input, { target: { value: '/srv/strm' } })
   fireEvent.keyDown(input, { key: 'Enter' })
   fireEvent.blur(input)
@@ -253,7 +253,7 @@ test('turning the export on without a folder shows moss\'s refusal on the folder
 test('a refused base URL names the setting in words', async () => {
   patchAnswer = () => refuse(400, 'invalid_value', { key: 'KOWNIP_EXPORT_STRM_BASE_URL', reason: 'KOWNIP_EXPORT_STRM_BASE_URL must be an http or https URL' })
   renderAt('/apps/strm')
-  const input = within(await screen.findByText('Base URL', { selector: '.set-name' }).then((n) => n.closest('li')!)).getByRole('textbox')
+  const input = within(await screen.findByText('Base URL', { selector: '.kow-set-name' }).then((n) => n.closest('li')!)).getByRole('textbox')
   fireEvent.change(input, { target: { value: 'kownip:8080' } })
   fireEvent.blur(input)
   expect(await within(rowNamed('Base URL')).findByText('The base URL must be an http or https URL.')).toBeTruthy()
@@ -353,7 +353,7 @@ test('the key picker shows keys by name, hides revoked ones, and stores the id',
 test('with no usable key, the key row links to Access keys', async () => {
   keys = keys.filter((k) => k.revoked_at)
   renderAt('/apps/mount')
-  await screen.findByText('Access key', { selector: '.set-name' })
+  await screen.findByText('Access key', { selector: '.kow-set-name' })
   expect(await within(rowNamed('Access key')).findByText(/No access keys yet/)).toBeTruthy()
   expect(within(rowNamed('Access key')).getByRole('link', { name: 'Make an access key' }).getAttribute('href')).toContain('/apps/keys')
 })

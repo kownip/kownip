@@ -2,10 +2,10 @@
    route each under one tab strip. The section's first page (/apps) is the sign-in apps page (Apps.tsx).
    Each panel renders its own tab panel element from `panel`, so a page toolbar (Access keys) can sit outside it, as a
    direct child of the page: the phone header (page-head) puts the toolbar's tools on the title's row. */
-import { Tabs, tabPanelId, usePhoneLayout } from '@kow/shared'
+import { SettingsTabs, tabPanelId, usePhoneLayout, PageHeader } from '@kow/shared'
 import type { TabPanelProps } from './otherAppsModel'
 import { APPS_PATH, APPS_VIEWS } from '../components/navItems'
-import { PageLead } from '../components/PageLead'
+import { pageLead } from '../components/PageLead'
 import { SectionNav } from '../components/SectionNav'
 import { useNavigate } from '../router'
 import { AccessKeysPanel } from './AccessKeys'
@@ -28,13 +28,10 @@ export function OtherApps({ view }: { view: View }) {
   const Panel = PANELS[view]
   return (
     <div className="list-page page-head acquisition-page settings-page other-apps-page">
-      <div className="title-row"><h1>Apps</h1></div>
-      <PageLead id={`apps.${view}`} />
+      <PageHeader title="Apps" {...pageLead(`apps.${view}`)} />
       <SectionNav page={APPS_PATH} />
       {!phone && (
-        <div className="acq-tabbar">
-          <Tabs label="Apps pages" tabs={APPS_VIEWS} value={view} onChange={(id) => navigate(`${APPS_PATH}/${id}`, { replace: true })} />
-        </div>
+        <SettingsTabs label="Apps pages" tabs={APPS_VIEWS} tab={view} onChange={(id) => navigate(`${APPS_PATH}/${id}`, { replace: true })} />
       )}
       <Panel panel={{ role: 'tabpanel', id: tabPanelId(view), 'aria-labelledby': `tab-${view}`, className: 'acq-view' } satisfies TabPanelProps} />
     </div>

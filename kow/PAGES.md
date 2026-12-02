@@ -9,8 +9,8 @@ built the same way, so read both. Read `apps/app/src/admin/pages/Libraries.tsx` 
 
 ## Shape of a page
 
-1. **Title row**: `<div className="title-row"><h1>…</h1></div>`. The page root takes
-   `page-head` so the phone layout puts the toolbar's icons beside the title.
+1. **Title row**: `<div className="kow-page-title"><h1>…</h1></div>`, or `PageHeader` (shared) for a page with a lead
+   and no toolbar. The page root takes `page-head` so the phone layout puts the toolbar's icons beside the title.
 2. **Toolbar** (`components/Toolbar`): the count and a one-line note as the lead; icon-only
    tools at the right. Order of tool groups: actions on a selection (count first, then the
    actions, then clear), the select-mode/select-all button, create, then view tools (filter, table
@@ -26,10 +26,51 @@ built the same way, so read both. Read `apps/app/src/admin/pages/Libraries.tsx` 
 ## Form pages (Settings)
 
 `apps/app/src/admin/pages/Settings.tsx` is the reference for a page that edits values instead of listing rows. It
-is not a table page, so it has no toolbar: a title, one lead line, then `Tabs` (`components/Tabs`) drawn like the phone tab bar (a glass capsule with one lit capsule sliding under the chosen tab), one
-tab per area, kept in the `?area=` query so a reload keeps it. The open area is a label column (title and a short description, sticky on desktop) beside a `Surface` panel of
-rows; at 1100px and below the label stacks above the panel. A row is the name, moss's description, the
-key and where the value comes from on the left, and the control on the right (under the text on a phone).
+is not a table page, so it has no toolbar: `PageHeader`, then `SettingsTabs` (`components/SettingsTabs`, below), one
+tab per area, kept in the `?area=` query so a reload keeps it.
+
+**Shared parts.** Preferences (`apps/app/src/preferences`) and the admin settings pages (Settings, Developer, the Apps
+pages .strm export, WebDAV and Local mount) use one set of parts from `packages/shared/src/components/Settings.tsx`
+(classes `kow-set-*`) and `PageHeader.tsx` (classes `kow-page-*`). A page adds only its own pieces around them.
+
+- `PageHeader {title, lead?, summary?, actions?, phoneActions?, children?}`: the title row, then the lead. `lead` shows
+  on a wide screen and `summary` (one short sentence) on a phone. `actions` sit at the right of the title. `children`
+  (Settings' Advanced switch) sit at the right of the lead on a wide screen and move to the title row on a phone,
+  before `phoneActions`. The admin leads are data in `PAGE_LEADS` (`components/PageLead.tsx`, `pageLead(id)`);
+  Preferences keeps its leads with its sections.
+- `SettingsTabs {label, tabs, tab, sub?, onChange(tab, sub?), onPreview?, end?, children?(panel)}`: the tab bar of
+  every settings page (Preferences Appearance and Player, admin Settings, Developer, Logs, and the wide strips of
+  Download, Apps and Releases). It is controlled: the page keeps the open tab, mostly in the address with
+  `useQueryTabs(key, subKey?)` (writes with replace, keeps other params, drops the sub key when a main tab is chosen).
+  A tab with `sub` has sub tabs and no body of its own. `children` draws the body for a tab panel id (the previewed
+  tab, else the chosen one); put a `SettingsArea` in it. `end` sits at the far right of the bar (Releases' Reset all;
+  on a phone that page shows it in `.acq-tools` above the body). The bar and body are one block (`.kow-set-tabs`,
+  `min-width: 0`) so a grid page sees one item; the body starts 12px under the bar on every page.
+  - Wide screen: one glass strip; a tab with sub tabs opens a second slider after a divider and the strip widens.
+    Dragging over either level previews the body; letting go chooses.
+  - Phone (760px and below): with two levels, the main tabs take the full width in equal shares and the open tab's
+    sub tabs are a sticky row of `Chips` under them (a tab without sub tabs has no row). With one level the tabs are
+    the sticky chips.
+  - Keys (`Tabs` and `Chips`, everywhere): arrow keys, Home and End move the focus and do not choose; Enter or Space
+    chooses. At the ends there is no wrap: Arrow Left at the first tab goes to the current side rail item, Arrow Right
+    at the last main tab goes on to the sub tabs, and Arrow Down goes to the nearest control in the tab panel.
+- `SettingsArea {area, tab?}`: one tab's body. When `area` changes the old body fades out over `--dur-fast`, the new
+  one is drawn while the area is clear, and it fades in with a 4px rise. A newer choice restarts the wait; reduced
+  motion swaps at once. With `tab` it is that tab's `tabpanel`.
+- `SettingsSection {title, about, lead?, note?}`: a label column (title and a short line, sticky on desktop) beside
+  the content; at 1100px and below the label stacks above it. Each label sticks only within its own section. `lead`
+  spans both columns above them (the subtitle preview); `note` sits under the label (the hardware notice).
+- `SettingsGroup {title?, label?}`: an optional heading over one `Surface` panel of rows.
+- `SettingsRow`: the name, the description, more lines (`details`), a faint `meta` line (moss's key and where the
+  value comes from), the error, and the control on the right (under the text at 860px and below). `id` marks the row
+  (`data-setting`) for a link from search; `useSettingSpotlight` scrolls to it and a `Spotlight` points at it. `tag`
+  is a small label after the name; `tone="planned"` (a setting not built yet, tagged "Coming soon") mutes the name and
+  `tone="advanced"` makes it small, italic and `--faint`. `saved` reserves the "Saved" stamp; `extra` spans the row
+  under the text and the control.
+- `SettingsEmpty` is the line in place of a section's rows; `MarkedText` turns `**bold**` and `_italic_` in text
+  written in the app into `strong` and `em`.
+- Preferences: General is one area of sections (a list, so a new section is one more entry). Appearance and Player
+  are tabs of sections. Shortcuts and Security are pages of panels at a reading width (`narrow`, 720px).
 
 - The page reads moss's list and only decides where a key is shown (`settingsModel.ts`), so a new
   setting appears without a release; an unknown key lands in Maintenance with a label made from its
@@ -54,7 +95,7 @@ key and where the value comes from on the left, and the control on the right (un
   to tabs. Unknown keys go to Maintenance and count as advanced. `ACQUISITION_` keys are shown on the Requests
   settings view. The **Tasks** area lives at `/jobs/settings`, without a tab strip. Open it from the Settings
   button on the Jobs title row or from the Settings link under Jobs in the side rail.
-- **Advanced switch:** at the far right of the tab row (under the tabs on a phone), saved per browser.
+- **Advanced switch:** at the far right of the lead (on the title row on a phone), saved per browser.
   Off, only basic rows show. On, all rows show, and each advanced row is marked: its label in the small size, italic, in `--faint`, with a
   small "Advanced" tag so the signal is not colour alone. moss's own `advanced` flag decides (built in
   moss, `GET /admin/config` items carry `advanced`); until the pin includes it, `settingsModel.ts` holds the list of basic keys.
@@ -418,7 +459,7 @@ table page: title row, toolbar (filter Open, Resolved, All; table settings), `Da
 
 - A status panel: disk use of the cap, how long each kind of line is kept, the last clean-up, rows not
   stored. While debug logging is on, a banner says until when and has Stop.
-- `Tabs` (`?tab=files`): **Log** and **Files**.
+- `SettingsTabs` (`?tab=files`): **Log** and **Files**.
 - **Log:** the toolbar filter (level, time range) and table settings; a find row (text, request id, job).
   The filters live in the query (`?request_id=`, `?job=`, `?level=`, `?since=`, `?q=`), so an issue or a job
   links here filtered. A text search without a range looks at the last 24 hours (moss needs a window). The
@@ -528,8 +569,8 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
 - Loading bars: `SkeletonBar` (`components/Skeleton.tsx`, styled by `Skeleton.css`). A page's loading
   state keeps its real layout and puts one `SkeletonBar` per value or line; it does not add its own grey bar.
 - Quality profile editor, custom format editor, editor row, size row and settings card: `ProfileModal`, `ProfileSizeRow`, `FormatModal`, `FormRow`, `SizeRow`, `SettingsCard` (`components/`), used by Acquisition.
-- Form page sections: `FormSection` (`components/FormSection.tsx`), a title and a short line beside the content; Settings
-  draws the same layout with its own `set-block` rules.
+- Form page sections: `FormSection` (`components/FormSection.tsx`), a title and a short line beside the content; the
+  settings pages draw the same layout with the shared `SettingsSection`.
 - Dialog forms: `ModalForm` (`components/ModalForm.tsx`; put `className="mform"` on the form). `FormGroup` is a
   fieldset with its title as the legend, a hairline between groups, an optional `lead` line, `fold` to hide settings
   most people leave alone, and a grid of `columns` (2 by default) that drops to one column when the group is under
@@ -739,8 +780,8 @@ change. The admin portal keeps its own frame.
   button (`SectionGear`, the same `SlidersIcon` as the wide Settings button) is last. A section's other pages are one
   selector under the description (`SectionNav`), from `SECTION_PAGES` in `navItems.ts`, where `settings: true` marks
   the settings view. Every tab strip given `phoneMenu` (`Tabs`) becomes a selector (a bottom sheet for more than six).
-  A page's lead is `PageLead`: the full description on a wide screen, the one-sentence `summary` from `PAGE_LEADS` on a
-  phone. Shared leads reserve two lines, or three on intermediate widths, so the next row has a consistent starting
+  A page's lead is `PageHeader`'s (or `PageLead`'s where a page has its own title row): the full description on a wide
+  screen, the one-sentence `summary` from `PAGE_LEADS` on a phone. Shared leads reserve two lines, or three on intermediate widths, so the next row has a consistent starting
   position. The lead can grow when text wraps further. On Settings the "Saved" stamp sits on the setting's title row at the right.
 - **Header actions** (`HeaderActions`, admin components): up to three show as icon buttons; with more, the two most
   used (the first two given) stay and the rest go into a "More actions" menu; the settings button is always last.

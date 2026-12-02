@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ApiError,
   describeError,
@@ -7,12 +7,16 @@ import {
   Switch,
   TextInput,
   Panel,
-  Tabs,
-  usePhoneLayout,
-  tabPanelId,
-  Surface,
+  SettingsTabs,
   ErrorIcon,
   ResetIcon, ErrorPanel, isCommitEnter,
+  PageHeader,
+  SettingsArea,
+  SettingsEmpty,
+  SettingsGroup,
+  SettingsRow,
+  SettingsSection,
+  useSettingSpotlight,
 } from '@kow/shared'
 import { type ServerSetting, type SettingValue } from '../api/client'
 import { usePatchSettings, useSettings, useTranscodeHardware } from '../api/hooks'
@@ -35,7 +39,7 @@ import { HardwareReport } from './HardwareReport'
 import { advise, backendChoices, defaultBackend, hardwareOn, usableBackends } from './hardwareModel'
 import './pages.css'
 import './Settings.css'
-import { PageLead } from '../components/PageLead'
+import { PAGE_LEADS } from '../components/PageLead'
 
 const ADVANCED_KEY = 'kow.settings.advanced'
 function useAdvanced(): [boolean, (on: boolean) => void] {
@@ -77,6 +81,9 @@ const isProvider = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key) === 'KO
 const isApiKey = (s: Pick<ServerSetting, 'key'>) => /^KOWNIP_METADATA_T[MV]DB_API_KEY$/.test(settingsKey(s.key))
 const isSearch = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).startsWith('KOWNIP_SEARCH_')
 const isStartup = (s: Pick<ServerSetting, 'key'>) => /^(KOWNIP_ACCOUNTS_COOKIE_|KOWNIP_ACCOUNTS_SETUP_)/.test(settingsKey(s.key))
+
+/** One area of the page and the rows it shows. */
+type Section = (typeof AREAS)[number] & { rows: ServerSetting[] }
 
 /** Schedule settings where `manual` (never on its own) is an answer. */
 const MANUAL_SCHEDULES = new Set(['KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE'])
@@ -245,44 +252,45 @@ function SettingRow({ setting, advanced, showKey, saving, saved, error, onSave, 
   // A choice with one option has nothing to reset to.
   const fixed = setting.type === 'enum' && (options ?? setting.options)?.length === 1
   return (
-    <li className="set-row" data-key={setting.key} data-writable={setting.writable || undefined} data-advanced={advanced || undefined}>
-      <div className="set-text">
-        <span className="set-namerow">
-          <span className="set-name" id={labelId}>{label}</span>
-          {advanced && <span className="set-tag">Advanced</span>}
-          {provided && <span className={`pill ${state.tone}`} title={state.title}>{state.label}</span>}
+    <SettingsRow
+      id={setting.key}
+      name={label}
+      nameId={labelId}
+      tag={advanced ? 'Advanced' : undefined}
+      tone={advanced ? 'advanced' : undefined}
+      badge={provided && <span className={`pill ${state.tone}`} title={state.title}>{state.label}</span>}
+      desc={setting.description}
+      details={help && (
+        <span className="kow-set-desc">
+          Have your own {help.name} key? Add it here. <a href={help.href} target="_blank" rel="noreferrer">Get a {help.name} key</a>
         </span>
-        <span className="set-desc">{setting.description}</span>
-        {help && (
-          <span className="set-desc">
-            Have your own {help.name} key? Add it here. <a href={help.href} target="_blank" rel="noreferrer">Get a {help.name} key</a>
-          </span>
-        )}
-        <span className="set-meta" id={hintId}>
+      )}
+      meta={(
+        <>
           {showKey && <code>{dotKeyOf(setting.key)}</code>}
           {SOURCE_LABEL[setting.source] && <span className="set-source" data-source={setting.source}>{SOURCE_LABEL[setting.source]}</span>}
           {setting.writable && hasDefault && setting.source !== 'default' && <span>Default {String(setting.default)}</span>}
           {setting.restart_required && <span>Restart needed</span>}
-        </span>
-        {error && <span className="set-error" role="alert">{error}</span>}
-      </div>
-      <div className="set-control">
-        {control}
-        {setting.writable && (setting.source === 'file' || setting.source === 'stored') && !fixed && !provided && (
-          <button type="button" className="set-reset" aria-label={`Reset ${label}`} title="Reset to default" disabled={saving} onClick={reset}>
-            <ResetIcon />
-          </button>
-        )}
-        <span className="set-stamp" role="status">{saved ? 'Saved' : ''}</span>
-      </div>
-      {own && (
+        </>
+      )}
+      metaId={hintId}
+      error={error}
+      saved={saved}
+      extra={own && (
         <div className="set-extra">
           {entering ? secretForm : (
             <button type="button" className="btn" disabled={saving} onClick={() => setEntering(true)}>Replace key</button>
           )}
         </div>
       )}
-    </li>
+    >
+      {control}
+      {setting.writable && (setting.source === 'file' || setting.source === 'stored') && !fixed && !provided && (
+        <button type="button" className="set-reset" aria-label={`Reset ${label}`} title="Reset to default" disabled={saving} onClick={reset}>
+          <ResetIcon />
+        </button>
+      )}
+    </SettingsRow>
   )
 }
 
@@ -425,15 +433,6 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
   useEffect(() => {
     if (items && wanted && open && open.id !== wanted && !target) navigate(areaPath(open.id, params), { replace: true })
   }, [items, wanted, open, navigate, params, target])
-  // The Spotlight points at the row once its tab is open; closing it drops `setting` from the address.
-  const lit = open?.rows.find((row) => row === target)
-  const findRow = useCallback(() => Array.from(document.querySelectorAll<HTMLElement>('.set-row[data-key]')).find((el) => el.dataset.key === lit?.key) ?? null, [lit?.key])
-  useEffect(() => { findRow()?.scrollIntoView?.({ block: 'center' }) }, [findRow, items, advanced, open?.id])
-  const closeSpot = useCallback(() => setParams((p) => { const next = new URLSearchParams(p); next.delete('setting'); return next }, { replace: true }), [setParams])
-  // Which way the tab moved decides which side the panel slides in from. Nothing animates on first load.
-  const [last, setLast] = useState({ index: openIndex, dir: undefined as 'fwd' | 'back' | undefined })
-  if (last.index !== openIndex) setLast({ index: openIndex, dir: openIndex > last.index ? 'fwd' : 'back' })
-  const dir = last.dir
   const visibleItems = hasTabs
     ? (items ?? []).filter((s) => settingsKey(s.key) !== 'KOWNIP_SERVER_LOG_LEVEL')
     : (open?.rows ?? [])
@@ -467,6 +466,23 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
 
   const switchHardware = (next: boolean, start: string | undefined) => save(hwKey, next ? (start ?? 'none') : 'none')
 
+  const settingRows = (rows: ServerSetting[], options?: (setting: ServerSetting) => string[] | undefined) => rows.map((setting) => (
+    <SettingRow
+      key={setting.key}
+      setting={setting}
+      advanced={isAdvanced(setting)}
+      showKey={advanced}
+      saving={savingKey === setting.key}
+      saved={savedKey === setting.key}
+      error={errors[setting.key]}
+      onSave={save}
+      onInvalid={setError}
+      options={options?.(setting)}
+    />
+  ))
+
+  const rowsPanel = (rows: ServerSetting[]) => <SettingsGroup>{settingRows(rows)}</SettingsGroup>
+
   const hardwareBlock = (rows: ServerSetting[]) => {
     const mode = String(hwSetting?.value ?? 'none')
     const on = hardwareOn(mode)
@@ -475,97 +491,157 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
     const nothingUsable = usableBackends(backends).length === 0
     return (
       <div className="set-stack">
-        <Surface variant="panel" className="set-panel">
-          <ul className="set-rows">
-            <li className="set-row">
-              <div className="set-text">
-                <span className="set-name">Hardware Acceleration</span>
-                <span className="set-desc">
-                  {on || start || !hardwareQ.data?.backends.length
-                    ? 'Encode on the GPU instead of the CPU. Turning it on uses the fastest backend the probe found; you can change it below.'
-                    : 'No usable hardware was found on this machine, so streams are encoded in software.'}
-                </span>
-              </div>
-              <div className="set-control">
-                <Switch
-                  label={on ? 'On' : 'Off'}
-                  checked={on}
-                  disabled={savingKey === hwKey || (!on && (hardwareQ.isPending || nothingUsable))}
-                  onChange={(next) => switchHardware(next, start)}
-                />
-              </div>
-            </li>
-          </ul>
-        </Surface>
+        <SettingsGroup>
+          <SettingsRow
+            name="Hardware Acceleration"
+            desc={on || start || !hardwareQ.data?.backends.length
+              ? 'Encode on the GPU instead of the CPU. Turning it on uses the fastest backend the probe found; you can change it below.'
+              : 'No usable hardware was found on this machine, so streams are encoded in software.'}
+          >
+            <Switch
+              label={on ? 'On' : 'Off'}
+              checked={on}
+              disabled={savingKey === hwKey || (!on && (hardwareQ.isPending || nothingUsable))}
+              onChange={(next) => switchHardware(next, start)}
+            />
+          </SettingsRow>
+        </SettingsGroup>
         <HardwareReport watching={watching} />
         <div className="set-expand" data-open={on} inert={!on}>
           <div className="set-expand-inner">
-            <Surface variant="panel" className="set-panel">
-              <ul className="set-rows">
-                {rows.map((setting) => (
-                  <SettingRow
-                    key={setting.key}
-                    setting={setting}
-                    advanced={isAdvanced(setting)}
-            showKey={advanced}
-                    saving={savingKey === setting.key}
-                    saved={savedKey === setting.key}
-                    error={errors[setting.key]}
-                    onSave={save}
-                    onInvalid={setError}
-                    options={setting.key === hwKey ? backendChoices(backends, mode) : undefined}
-                  />
-                ))}
-              </ul>
-            </Surface>
+            <SettingsGroup>
+              {settingRows(rows, (setting) => (setting.key === hwKey ? backendChoices(backends, mode) : undefined))}
+            </SettingsGroup>
           </div>
         </div>
       </div>
     )
   }
 
-  const rowsPanel = (rows: ServerSetting[]) => (
-    <Surface variant="panel" className="set-panel">
-      <ul className="set-rows">
-        {rows.map((setting) => (
-          <SettingRow
-            key={setting.key}
-            setting={setting}
-            advanced={isAdvanced(setting)}
-            showKey={advanced}
-            saving={savingKey === setting.key}
-            saved={savedKey === setting.key}
-            error={errors[setting.key]}
-            onSave={save}
-            onInvalid={setError}
-          />
-        ))}
-      </ul>
-    </Surface>
-  )
-
   // Only the keys of the chosen metadata server are offered; Hybrid offers both.
   const provider = String(items?.find(isProvider)?.value ?? 'tmdb')
-  const keyRows = open?.id === 'metadata' ? open.rows.filter((r) => isApiKey(r) && keyShownFor(settingsKey(r.key), provider)) : []
+
+  // One area's body. It is drawn for the area SettingsArea gives, which is the old one while it fades out.
+  const areaBody = (open: Section | undefined) => {
+    if (!open) return null
+    const keyRows = open.id === 'metadata' ? open.rows.filter((r) => isApiKey(r) && keyShownFor(settingsKey(r.key), provider)) : []
+    // With no other transcoding rows, the area's own intro sits beside the hardware panel.
+    const hardwareOnly = open.id === 'transcoding' && !open.rows.some((r) => !isHardware(r))
+    // The Spotlight points at the row once its area is drawn.
+    const lit = open.rows.find((row) => row === target)
+    return (
+      <>
+        {lit && <SettingSpot setting={lit} />}
+        {open.id === 'naming' && <NamingPanel />}
+        {keepEmpty && open.id !== 'naming' && open.rows.length === 0 && (
+          <SettingsSection title={open.title} about={open.about}>
+            <SettingsEmpty>{advanced ? 'No settings here.' : 'Turn on Advanced to see more settings.'}</SettingsEmpty>
+          </SettingsSection>
+        )}
+        {open.id !== 'naming' && !(keepEmpty && open.rows.length === 0) && (open.id !== 'metadata' && open.id !== 'playback' || open.rows.some((r) =>
+          open.id === 'metadata' ? isProvider(r) : !isTracks(r) && !isResume(r)
+        )) && (
+          <SettingsSection
+            title={open.title}
+            about={open.about}
+            note={hardwareOnly && notice}
+            ref={hardwareOnly ? setHardwareEl : undefined}
+            onMouseEnter={hardwareOnly ? enterHardware : undefined}
+          >
+            {open.id === 'general' ? (
+              <SettingsGeneral />
+            ) : open.id === 'signin' ? (
+              <div className="set-stack">
+                <SignInStatus />
+                {rowsPanel(open.rows)}
+              </div>
+            ) : open.id === 'transcoding' ? (
+              hardwareOnly
+                ? open.rows.some(isHardware) && hardwareBlock(open.rows.filter(isHardware))
+                : rowsPanel(open.rows.filter((r) => !isHardware(r)))
+            ) : open.id === 'metadata' ? (
+              <SettingsGroup>
+                {open.rows.filter(isProvider).map((setting) => (
+                  <MetadataServerRow
+                    key={setting.key}
+                    setting={setting}
+                    saving={savingKey === setting.key}
+                    saved={savedKey === setting.key}
+                    error={errors[setting.key]}
+                    onSave={save}
+                  />
+                ))}
+              </SettingsGroup>
+            ) : rowsPanel(open.rows.filter((r) =>
+              !(open.id === 'playback' && (isTracks(r) || isResume(r)))
+            ))}
+          </SettingsSection>
+        )}
+        {open.id === 'playback' && open.rows.some(isTracks) && (
+          <SettingsSection title="Audio and subtitles" about="Choose server defaults for audio and subtitle track selection.">
+            {rowsPanel(open.rows.filter(isTracks))}
+          </SettingsSection>
+        )}
+        {open.id === 'playback' && open.rows.some(isResume) && (
+          <SettingsSection title="Resume and watched" about="Choose when playback can be resumed and when a title is marked watched.">
+            {rowsPanel(open.rows.filter(isResume))}
+          </SettingsSection>
+        )}
+        {keyRows.length > 0 && (
+          <SettingsSection title="API keys" about="Only the keys the chosen metadata server uses are listed. kownip may come with a shared TMDB key; bring your own to avoid sharing its rate limit. TVDB needs a key of your own. A key is stored on the server and is never shown again.">
+            {rowsPanel(keyRows)}
+          </SettingsSection>
+        )}
+        {open.id === 'metadata' && open.rows.some((r) => !isProvider(r) && !isApiKey(r) && !isSearch(r)) && (
+          <SettingsSection title="Language and region" about="The language and country titles are looked up in, and how kownip talks to the metadata servers.">
+            {rowsPanel(open.rows.filter((r) => !isProvider(r) && !isApiKey(r) && !isSearch(r)))}
+          </SettingsSection>
+        )}
+        {open.id === 'metadata' && open.rows.some(isSearch) && (
+          <SettingsSection title="Search" about="Control online searches, metadata retention, and which translated titles are searchable.">
+            {rowsPanel(open.rows.filter(isSearch))}
+          </SettingsSection>
+        )}
+        {open.id === 'general' && open.rows.some((r) => !isStartup(r)) && (
+          <SettingsSection title="Server" about="The server's name, address, and where kownip keeps its data.">
+            {rowsPanel(open.rows.filter((r) => !isStartup(r)))}
+          </SettingsSection>
+        )}
+        {open.id === 'general' && open.rows.some(isStartup) && (
+          <SettingsSection title="Sign-in and setup" about="Startup settings for the first-run setup and secure sign-in cookies.">
+            {rowsPanel(open.rows.filter(isStartup))}
+          </SettingsSection>
+        )}
+        {open.id === 'transcoding' && open.rows.some(isHardware) && !hardwareOnly && (
+          <SettingsSection
+            title="Hardware Acceleration"
+            about="Encode on the GPU instead of the CPU. kownip probes this machine when it starts and fills in what works. A change applies to streams that start afterwards; ones already playing keep their encoder."
+            note={notice}
+            ref={setHardwareEl}
+            onMouseEnter={enterHardware}
+          >
+            {hardwareBlock(open.rows.filter(isHardware))}
+          </SettingsSection>
+        )}
+      </>
+    )
+  }
 
   const loading = settingsQ.isPending
   const failed = settingsQ.isError && !settingsQ.data
-  const phone = usePhoneLayout()
+  const lead = PAGE_LEADS.settings
 
   return (
     <div className="list-page page-head settings-page">
-      {lit && <Spotlight target={findRow} label={`Setting: ${settingLabel(lit.key)}`} title={settingLabel(lit.key)} mark onClose={closeSpot}>{lit.description}</Spotlight>}
-      <div className="title-row">
-        <h1>{title}</h1>
-        {titleAction}
-        {/* A phone puts the page's header controls on the title row, the settings button last. */}
-        {phone && !loading && !failed && <Switch label="Advanced" checked={advanced} onChange={setAdvanced} />}
-        {phone && titleAction && <SectionGear page={library ? LIBRARY_PATH : JOBS_PATH} />}
-      </div>
-      <div className="set-leadrow">
-        <PageLead id="settings" className="set-lead" before={loading || failed ? '' : `${changeable} of ${visibleItems.length} settings can be changed here. `} />
-        {!phone && !loading && !failed && <Switch label="Advanced" checked={advanced} onChange={setAdvanced} />}
-      </div>
+      <PageHeader
+        title={title}
+        lead={loading || failed ? lead.description : `${changeable} of ${visibleItems.length} settings can be changed here. ${lead.description}`}
+        summary={lead.summary}
+        actions={titleAction}
+        phoneActions={titleAction && <SectionGear page={library ? LIBRARY_PATH : JOBS_PATH} />}
+      >
+        {!loading && !failed && <Switch label="Advanced" checked={advanced} onChange={setAdvanced} />}
+      </PageHeader>
 
       {loopback && (
         <div className="banner" role="alert">
@@ -586,154 +662,22 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
         </section>
       ) : (
         <>
-          {hasTabs && <div className="set-tabbar">
-            <Tabs phoneMenu
-              label={`${title} areas`}
-              tabs={sections.map((g) => ({ id: g.id, label: g.title }))}
-              value={open?.id ?? ''}
-              onChange={chooseArea}
-            />
-          </div>}
-          {open && (
-            <section
-              key={open.id}
-              data-dir={dir}
-              className="set-section"
-              role={hasTabs ? 'tabpanel' : undefined}
-              id={hasTabs ? tabPanelId(open.id) : undefined}
-              aria-labelledby={hasTabs ? `tab-${open.id}` : undefined}
-            >
-              {/* Each intro sits beside its own content in a block, so a sticky intro can only travel
-                  within its block and two intros never overlap. */}
-              {open.id === 'naming' && <NamingPanel />}
-              {keepEmpty && open.id !== 'naming' && open.rows.length === 0 && (
-                <div className="set-block">
-                  <div className="set-intro">
-                    <h2>{open.title}</h2>
-                    <p>{open.about}</p>
-                  </div>
-                  <p className="set-empty">{advanced ? 'No settings here.' : 'Turn on Advanced to see more settings.'}</p>
-                </div>
-              )}
-              {open.id !== 'naming' && !(keepEmpty && open.rows.length === 0) && (open.id !== 'metadata' && open.id !== 'playback' || open.rows.some((r) =>
-                open.id === 'metadata' ? isProvider(r) : !isTracks(r) && !isResume(r)
-              )) && <div className="set-block" ref={open.id === 'transcoding' && !open.rows.some((r) => !isHardware(r)) ? setHardwareEl : undefined} onMouseEnter={open.id === 'transcoding' && !open.rows.some((r) => !isHardware(r)) ? enterHardware : undefined}>
-                <div className="set-intro">
-                  <h2>{open.title}</h2>
-                  <p>{open.about}</p>
-                  {open.id === 'transcoding' && !open.rows.some((r) => !isHardware(r)) && notice}
-                </div>
-                {open.id === 'general' ? (
-                  <SettingsGeneral />
-                ) : open.id === 'signin' ? (
-                  <div className="set-stack">
-                    <SignInStatus />
-                    {rowsPanel(open.rows)}
-                  </div>
-                ) : open.id === 'transcoding' ? (
-                  <>
-                    {open.rows.some((r) => !isHardware(r)) && rowsPanel(open.rows.filter((r) => !isHardware(r)))}
-                    {/* With no other transcoding rows the area's own intro already sits beside the hardware panel. */}
-                    {open.rows.some(isHardware) && !open.rows.some((r) => !isHardware(r)) && hardwareBlock(open.rows.filter(isHardware))}
-                  </>
-                ) : open.id === 'metadata' ? (
-                  <div className="set-stack">
-                    <Surface variant="panel" className="set-panel">
-                      <ul className="set-rows">
-                        {open.rows.filter(isProvider).map((setting) => (
-                          <MetadataServerRow
-                            key={setting.key}
-                            setting={setting}
-                            saving={savingKey === setting.key}
-                            saved={savedKey === setting.key}
-                            error={errors[setting.key]}
-                            onSave={save}
-                          />
-                        ))}
-                      </ul>
-                    </Surface>
-                  </div>
-                ) : rowsPanel(open.rows.filter((r) =>
-                  !(open.id === 'playback' && (isTracks(r) || isResume(r)))
-                ))}
-              </div>}
-              {open.id === 'playback' && open.rows.some(isTracks) && (
-                <div className="set-block">
-                  <div className="set-intro">
-                    <h2>Audio and subtitles</h2>
-                    <p>Choose server defaults for audio and subtitle track selection.</p>
-                  </div>
-                  {rowsPanel(open.rows.filter(isTracks))}
-                </div>
-              )}
-              {open.id === 'playback' && open.rows.some(isResume) && (
-                <div className="set-block">
-                  <div className="set-intro">
-                    <h2>Resume and watched</h2>
-                    <p>Choose when playback can be resumed and when a title is marked watched.</p>
-                  </div>
-                  {rowsPanel(open.rows.filter(isResume))}
-                </div>
-              )}
-              {keyRows.length > 0 && (
-                <div className="set-block">
-                  <div className="set-intro">
-                    <h2>API keys</h2>
-                    <p>Only the keys the chosen metadata server uses are listed. kownip may come with a shared TMDB key; bring your own to avoid sharing its rate limit. TVDB needs a key of your own. A key is stored on the server and is never shown again.</p>
-                  </div>
-                  {rowsPanel(keyRows)}
-                </div>
-              )}
-              {open.id === 'metadata' && open.rows.some((r) => !isProvider(r) && !isApiKey(r) && !isSearch(r)) && (
-                <div className="set-block">
-                  <div className="set-intro">
-                    <h2>Language and region</h2>
-                    <p>The language and country titles are looked up in, and how kownip talks to the metadata servers.</p>
-                  </div>
-                  {rowsPanel(open.rows.filter((r) => !isProvider(r) && !isApiKey(r) && !isSearch(r)))}
-                </div>
-              )}
-              {open.id === 'metadata' && open.rows.some(isSearch) && (
-                <div className="set-block">
-                  <div className="set-intro">
-                    <h2>Search</h2>
-                    <p>Control online searches, metadata retention, and which translated titles are searchable.</p>
-                  </div>
-                  {rowsPanel(open.rows.filter(isSearch))}
-                </div>
-              )}
-              {open.id === 'general' && open.rows.some((r) => !isStartup(r)) && (
-                <div className="set-block">
-                  <div className="set-intro">
-                    <h2>Server</h2>
-                    <p>The server's name, address, and where kownip keeps its data.</p>
-                  </div>
-                  {rowsPanel(open.rows.filter((r) => !isStartup(r)))}
-                </div>
-              )}
-              {open.id === 'general' && open.rows.some(isStartup) && (
-                <div className="set-block">
-                  <div className="set-intro">
-                    <h2>Sign-in and setup</h2>
-                    <p>Startup settings for the first-run setup and secure sign-in cookies.</p>
-                  </div>
-                  {rowsPanel(open.rows.filter(isStartup))}
-                </div>
-              )}
-              {open.id === 'transcoding' && open.rows.some(isHardware) && open.rows.some((r) => !isHardware(r)) && (
-                <div className="set-block" ref={setHardwareEl} onMouseEnter={enterHardware}>
-                  <div className="set-intro">
-                    <h2>Hardware Acceleration</h2>
-                    <p>Encode on the GPU instead of the CPU. kownip probes this machine when it starts and fills in what works. A change applies to streams that start afterwards; ones already playing keep their encoder.</p>
-                    {notice}
-                  </div>
-                  {hardwareBlock(open.rows.filter(isHardware))}
-                </div>
-              )}
-            </section>
+          {open && hasTabs && (
+            <SettingsTabs label={`${title} areas`} tabs={sections.map((g) => ({ id: g.id, label: g.title }))} tab={open.id} onChange={chooseArea}>
+              {(panel) => <SettingsArea area={panel} tab={panel}>{(id) => areaBody(sections.find((g) => g.id === id))}</SettingsArea>}
+            </SettingsTabs>
           )}
+          {open && !hasTabs && <SettingsArea area={open.id}>{(id) => areaBody(sections.find((g) => g.id === id))}</SettingsArea>}
         </>
       )}
     </div>
   )
 }
+
+/** The Spotlight on the setting a link from search names. It is drawn with its row, so the row is there to scroll to. */
+function SettingSpot({ setting }: { setting: ServerSetting }) {
+  const spot = useSettingSpotlight(setting.key)
+  const label = settingLabel(setting.key)
+  return <Spotlight target={spot.find} label={`Setting: ${label}`} title={label} mark onClose={spot.close}>{setting.description}</Spotlight>
+}
+

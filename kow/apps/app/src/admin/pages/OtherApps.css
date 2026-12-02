@@ -28,8 +28,8 @@
 
 /* The .strm export and WebDAV pages. */
 .other-apps-page .oa-loading { margin: 0; color: var(--muted); }
-.other-apps-page .set-control .oa-text { width: 280px; text-align: left; }
-.other-apps-page .set-control .oa-select { min-width: 220px; max-width: 320px; }
+.other-apps-page .kow-set-control .oa-text { width: 280px; text-align: left; }
+.other-apps-page .kow-set-control .oa-select { min-width: 220px; max-width: 320px; }
 .other-apps-page .oa-note { margin: 0; color: var(--faint); font-size: var(--fs-sm); line-height: 21px; }
 
 /* The last run of the export: its state, what it did, and Rebuild now. */
@@ -45,7 +45,7 @@
 .other-apps-page .oa-run-counts [data-tone="negative"] dd { color: var(--pill-negative-ink); }
 .other-apps-page .oa-run-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .other-apps-page .oa-run-hint { color: var(--faint); font-size: var(--fs-sm); }
-.other-apps-page .oa-run .set-error { margin: 0; }
+.other-apps-page .oa-run .kow-set-error { margin: 0; }
 
 /* WebDAV: how to connect. */
 .other-apps-page .oa-connect { display: grid; gap: 14px; padding: 18px 22px; }
@@ -63,12 +63,12 @@
 .other-apps-page .oa-listener { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 4px; }
 .other-apps-page .oa-listener-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); }
 .other-apps-page .oa-path { overflow-wrap: anywhere; font-size: var(--fs-sm); color: var(--text); }
-.other-apps-page .oa-status-body .set-error { margin: 0; }
+.other-apps-page .oa-status-body .kow-set-error { margin: 0; }
 
 /* Phone: the fields take the row; a fact's name sits over its value. */
 @media (max-width: 860px) {
-  .other-apps-page .set-control .oa-text { flex: 1 1 100%; width: auto; }
-  .other-apps-page .set-control .oa-select { flex: 1 1 100%; max-width: none; }
+  .other-apps-page .kow-set-control .oa-text { flex: 1 1 100%; width: auto; }
+  .other-apps-page .kow-set-control .oa-select { flex: 1 1 100%; max-width: none; }
   .other-apps-page .oa-status-body, .other-apps-page .oa-connect { padding: 16px; }
   .other-apps-page .oa-fact { grid-template-columns: minmax(0, 1fr); }
   .other-apps-page .oa-url { align-items: flex-start; }

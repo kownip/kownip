@@ -87,8 +87,8 @@
 @media (max-width: 860px) {
   .page-head { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 12px; }
   .page-head > * { grid-column: 1 / -1; }
-  .page-head > .title-row { grid-column: 1; grid-row: 1; flex-direction: row; align-items: center; gap: 4px; margin-bottom: 0; padding-top: 0; }
-  .page-head > .title-row h1 { white-space: nowrap; font-size: 28px; line-height: 34px; }
+  .page-head > .kow-page-title { grid-column: 1; grid-row: 1; flex-direction: row; align-items: center; gap: 4px; margin-bottom: 0; padding-top: 0; }
+  .page-head > .kow-page-title h1 { white-space: nowrap; font-size: 28px; line-height: 34px; }
   .page-head .toolbar { display: contents; }
   .page-head .toolbar-tools { grid-column: 2; grid-row: 1; justify-self: end; margin-left: 0; column-gap: 2px; row-gap: 2px; }
   .page-head .toolbar-lead { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; gap: 2px 16px; margin: 4px 0 12px; font-size: var(--fs-sm); }
@@ -105,7 +105,7 @@
    the title and all five tools stay on one row instead of wrapping. */
 @media (max-width: 360px) {
   .page-head { column-gap: 8px; }
-  .page-head > .title-row h1 { font-size: var(--fs-title); line-height: 32px; }
+  .page-head > .kow-page-title h1 { font-size: var(--fs-title); line-height: 32px; }
   .page-head .toolbar .icon-btn { width: 32px; height: 32px; }
 }
 @media (max-width: 340px) {

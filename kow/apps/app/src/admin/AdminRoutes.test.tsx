@@ -365,7 +365,7 @@ test('the phone settings button uses the wide screen Settings icon and is the la
   renderAt('/requests')
   const gear = screen.getByRole('button', { name: 'Requests settings' })
   expect(gear.querySelector('svg')!.innerHTML).toBe(wide)
-  const row = gear.closest('.title-row')!
+  const row = gear.closest('.kow-page-title')!
   const controls = [...row.querySelectorAll('button, a, [role="switch"]')]
   expect(controls.at(-1)).toBe(gear)
 })

@@ -2,7 +2,7 @@
    adds that folder as a library. The settings are moss's (KOWNIP_EXPORT_STRM_*); moss checks them, and its refusal
    shows under the field it names. The page checks nothing of its own beyond marking the fields the export needs. */
 import { useId, useMemo, useState } from 'react'
-import { ApiError, ErrorPanel, Segmented, Surface, Switch, useNow, useToast } from '@kow/shared'
+import { ApiError, ErrorPanel, Segmented, SettingsGroup, SettingsSection, Surface, Switch, useNow, useToast } from '@kow/shared'
 import { useSettings } from '../api/hooks'
 import { useRebuildStrm, useStrmTimer, type RunStatus } from '../api/otherApps'
 import { Link } from '../router'
@@ -40,12 +40,8 @@ function LastRun({ enabled }: { enabled: boolean }) {
   }
 
   return (
-    <div className="set-block">
-      <div className="set-intro">
-        <h2>Last run</h2>
-        <p>kownip updates the folder about 5 seconds after a change, and every hour.</p>
-      </div>
-      <Surface variant="panel" className="set-panel oa-run">
+    <SettingsSection title="Last run" about="kownip updates the folder about 5 seconds after a change, and every hour.">
+      <Surface variant="panel" className="oa-run">
         {timerQ.isError ? (
           <ErrorPanel error={timerQ.error} title="Couldn't load the last run" onRetry={() => void timerQ.refetch()} />
         ) : (
@@ -74,11 +70,11 @@ function LastRun({ enabled }: { enabled: boolean }) {
               </button>
               {!enabled && <span className="oa-run-hint">Turn the export on to run it.</span>}
             </div>
-            {refused && <p className="set-error" role="alert">{refused}</p>}
+            {refused && <p className="kow-set-error" role="alert">{refused}</p>}
           </div>
         )}
       </Surface>
-    </div>
+    </SettingsSection>
   )
 }
 
@@ -109,90 +105,84 @@ function StrmExport() {
 
   return (
     <div className="set-stack">
-      <div className="set-block">
-        <div className="set-intro">
-          <h2>Export</h2>
-          <p>Add the folder as a library in the other app. Each .strm file holds a link that plays the video from kownip.</p>
-        </div>
+      <SettingsSection title="Export" about="Add the folder as a library in the other app. Each .strm file holds a link that plays the video from kownip.">
         <div className="set-stack">
-          <Surface variant="panel" className="set-panel">
-            <ul className="set-rows">
-              <OptionRow
-                name="Export"
-                desc="Write a .strm file for each video into the folder."
-                error={saver.errors[STRM_KEYS.enabled]}
-                saved={saver.savedKey === STRM_KEYS.enabled}
-              >
-                <Switch label={enabled ? 'On' : 'Off'} checked={enabled} disabled={locked(STRM_KEYS.enabled)} onChange={(on) => saver.save(STRM_KEYS.enabled, on ? 'true' : 'false')} />
-              </OptionRow>
-              <OptionRow
-                name="Folder"
-                nameId={ids.dir}
-                desc="A full path on the server, outside the libraries and the data folder. kownip only cleans a folder it made."
-                required={!dir}
-                error={saver.errors[STRM_KEYS.dir]}
-                saved={saver.savedKey === STRM_KEYS.dir}
-              >
-                <TextSetting
-                  setting={get(STRM_KEYS.dir)}
-                  labelId={ids.dir}
-                  placeholder="/srv/kownip-strm"
-                  invalid={!!saver.errors[STRM_KEYS.dir]}
-                  disabled={locked(STRM_KEYS.dir)}
-                  onSave={(value) => saver.save(STRM_KEYS.dir, value)}
-                  onClear={() => saver.setError(STRM_KEYS.dir, undefined)}
-                />
-              </OptionRow>
-              <AccessKeyRow
-                settingKey={STRM_KEYS.key}
-                keyId={keyId}
-                nameId={ids.key}
-                desc="The links open the library as this key's user. The export holds the libraries that user may see."
-                revokedEffect="the export writes nothing"
-                saver={saver}
-                locked={locked(STRM_KEYS.key)}
+          <SettingsGroup>
+            <OptionRow
+              name="Export"
+              desc="Write a .strm file for each video into the folder."
+              error={saver.errors[STRM_KEYS.enabled]}
+              saved={saver.savedKey === STRM_KEYS.enabled}
+            >
+              <Switch label={enabled ? 'On' : 'Off'} checked={enabled} disabled={locked(STRM_KEYS.enabled)} onChange={(on) => saver.save(STRM_KEYS.enabled, on ? 'true' : 'false')} />
+            </OptionRow>
+            <OptionRow
+              name="Folder"
+              nameId={ids.dir}
+              desc="A full path on the server, outside the libraries and the data folder. kownip only cleans a folder it made."
+              required={!dir}
+              error={saver.errors[STRM_KEYS.dir]}
+              saved={saver.savedKey === STRM_KEYS.dir}
+            >
+              <TextSetting
+                setting={get(STRM_KEYS.dir)}
+                labelId={ids.dir}
+                placeholder="/srv/kownip-strm"
+                invalid={!!saver.errors[STRM_KEYS.dir]}
+                disabled={locked(STRM_KEYS.dir)}
+                onSave={(value) => saver.save(STRM_KEYS.dir, value)}
+                onClear={() => saver.setError(STRM_KEYS.dir, undefined)}
               />
-              <OptionRow
-                name="Base URL"
-                nameId={ids.base}
-                desc="The address the links use, such as http://kownip:8080 for an app on the same network. Empty uses the public URL."
-                required={!baseUrl && !publicUrl}
-                error={saver.errors[STRM_KEYS.baseUrl] ?? saver.errors[PUBLIC_URL_KEY]}
-                saved={saver.savedKey === STRM_KEYS.baseUrl}
-              >
-                <TextSetting
-                  setting={get(STRM_KEYS.baseUrl)}
-                  labelId={ids.base}
-                  placeholder={publicUrl || 'No public URL set'}
-                  invalid={!!saver.errors[STRM_KEYS.baseUrl]}
-                  disabled={locked(STRM_KEYS.baseUrl)}
-                  onSave={(value) => saver.save(STRM_KEYS.baseUrl, value)}
-                  onClear={() => saver.setError(STRM_KEYS.baseUrl, undefined)}
-                />
-              </OptionRow>
-              <OptionRow
-                name="Files"
-                desc="On-demand files (Usenet, torrents) are not on disk, so other apps can't read them any other way. That is why they are the default."
-                error={saver.errors[STRM_KEYS.files]}
-                saved={saver.savedKey === STRM_KEYS.files}
-              >
-                <Segmented
-                  label="Files"
-                  options={['on_demand', 'all']}
-                  labels={{ on_demand: 'Only on-demand', all: 'All files' }}
-                  value={files}
-                  disabled={locked(STRM_KEYS.files)}
-                  onChange={(value) => saver.save(STRM_KEYS.files, value)}
-                />
-              </OptionRow>
-            </ul>
-          </Surface>
+            </OptionRow>
+            <AccessKeyRow
+              settingKey={STRM_KEYS.key}
+              keyId={keyId}
+              nameId={ids.key}
+              desc="The links open the library as this key's user. The export holds the libraries that user may see."
+              revokedEffect="the export writes nothing"
+              saver={saver}
+              locked={locked(STRM_KEYS.key)}
+            />
+            <OptionRow
+              name="Base URL"
+              nameId={ids.base}
+              desc="The address the links use, such as http://kownip:8080 for an app on the same network. Empty uses the public URL."
+              required={!baseUrl && !publicUrl}
+              error={saver.errors[STRM_KEYS.baseUrl] ?? saver.errors[PUBLIC_URL_KEY]}
+              saved={saver.savedKey === STRM_KEYS.baseUrl}
+            >
+              <TextSetting
+                setting={get(STRM_KEYS.baseUrl)}
+                labelId={ids.base}
+                placeholder={publicUrl || 'No public URL set'}
+                invalid={!!saver.errors[STRM_KEYS.baseUrl]}
+                disabled={locked(STRM_KEYS.baseUrl)}
+                onSave={(value) => saver.save(STRM_KEYS.baseUrl, value)}
+                onClear={() => saver.setError(STRM_KEYS.baseUrl, undefined)}
+              />
+            </OptionRow>
+            <OptionRow
+              name="Files"
+              desc="On-demand files (Usenet, torrents) are not on disk, so other apps can't read them any other way. That is why they are the default."
+              error={saver.errors[STRM_KEYS.files]}
+              saved={saver.savedKey === STRM_KEYS.files}
+            >
+              <Segmented
+                label="Files"
+                options={['on_demand', 'all']}
+                labels={{ on_demand: 'Only on-demand', all: 'All files' }}
+                value={files}
+                disabled={locked(STRM_KEYS.files)}
+                onChange={(value) => saver.save(STRM_KEYS.files, value)}
+              />
+            </OptionRow>
+          </SettingsGroup>
           <p className="oa-note">
             When the other app scans the folder, it reads each video from the provider through kownip to probe it and make
             thumbnails. A first scan of a large folder can take a long time.
           </p>
         </div>
-      </div>
+      </SettingsSection>
       <LastRun enabled={enabled} />
     </div>
   )

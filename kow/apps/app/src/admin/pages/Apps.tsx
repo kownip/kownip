@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react'
 import {
-  ConfirmDialog, ErrorPanel, Menu, Panel, useToast, AddIcon, GearIcon, KeyIcon, RefreshIcon, type MenuEntry, EmptyState
+  ConfirmDialog, ErrorPanel, Menu, Panel, useToast, AddIcon, GearIcon, KeyIcon, RefreshIcon, type MenuEntry, EmptyState, PageHeader
 } from '@kow/shared'
 import {
   isProviderOff, useDeleteClient, useOidcClients, useOidcRoles, useProviderOn, useRotateKey, type OIDCClient,
 } from '../api/oidc'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { APPS_PATH } from '../components/navItems'
-import { PageLead } from '../components/PageLead'
+import { pageLead } from '../components/PageLead'
 import { SectionNav } from '../components/SectionNav'
 import { Link } from '../router'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
@@ -98,10 +98,7 @@ export function Apps() {
 
   return (
     <div className="list-page page-head apps-page">
-      <div className="title-row">
-        <h1>Apps</h1>
-      </div>
-      <PageLead id="apps" />
+      <PageHeader title="Apps" {...pageLead('apps')} />
       <SectionNav page={APPS_PATH} />
 
       <Toolbar label="App actions" lead={<span className="count">{lead}</span>}>

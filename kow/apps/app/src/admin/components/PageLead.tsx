@@ -1,6 +1,6 @@
 // A page's description. A wide screen shows the full text; a phone shows the one-sentence summary.
 import type { ReactNode } from 'react'
-import './PageLead.css'
+import { PageHeaderLead } from '@kow/shared'
 
 /** Every admin page's (and view's) description and its phone summary. A summary is one short sentence that says what
     the page is for. A page with a description must have one here (a test checks it). */
@@ -37,16 +37,13 @@ export const PAGE_LEADS = {
 
 export type PageLeadId = keyof typeof PAGE_LEADS
 
-/** The page's lead line: the full description on a wide screen, the summary on a phone. `description` replaces the stored
-    one where the page words it with live numbers; `before` goes in front of the full text. */
-export function PageLead({ id, className, description, before }: { id: PageLeadId; className?: string; description?: ReactNode; before?: ReactNode }) {
-  const lead = PAGE_LEADS[id]
-  return (
-    <p className={className ? `page-lead ${className}` : 'page-lead'}>
-      <span className="page-lead-long">{before}{description ?? lead.description}</span>
-      <span className="page-lead-short">{lead.summary}</span>
-    </p>
-  )
+/** A page's lead and summary, in the shape PageHeader takes: `<PageHeader title="Logs" {...pageLead('logs')} />`. */
+export const pageLead = (id: PageLeadId) => ({ lead: PAGE_LEADS[id].description, summary: PAGE_LEADS[id].summary })
+
+/** The lead line alone, for a page that draws its own title row. `description` replaces the stored one where the page
+    words it with live numbers. */
+export function PageLead({ id, description }: { id: PageLeadId; description?: ReactNode }) {
+  return <PageHeaderLead lead={description ?? PAGE_LEADS[id].description} summary={PAGE_LEADS[id].summary} />
 }
 
 /** The lead of each page in the admin nav and each section page (`SECTION_PAGES`), by route. A route here with no entry

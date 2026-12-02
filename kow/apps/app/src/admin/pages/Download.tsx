@@ -1,14 +1,14 @@
 /* The Download page: what is downloading now (the queue), and its other pages under one tab strip: History,
    Blocklist, Indexers and Download Clients (with remote path mappings). */
 import { useSearchParams } from 'react-router'
-import { Tabs, tabPanelId, usePhoneLayout } from '@kow/shared'
+import { SettingsTabs, tabPanelId, usePhoneLayout, PageHeader } from '@kow/shared'
 import { DOWNLOAD_PATH, DOWNLOAD_VIEWS } from '../components/navItems'
 import { SectionNav } from '../components/SectionNav'
 import { Navigate, useNavigate } from '../router'
 import { BlocklistPanel, ClientsPanel, GrabsPanel, HistoryPanel, IndexersPanel, QueuePanel } from './AcquisitionDownloads'
 import './pages.css'
 import './Acquisition.css'
-import { PageLead } from '../components/PageLead'
+import { pageLead } from '../components/PageLead'
 
 type View = 'queue' | 'history' | 'blocklist' | 'indexers' | 'clients'
 
@@ -29,8 +29,7 @@ export function Download({ view = 'queue' }: { view?: View }) {
   const Panel = view === 'queue' ? null : PANELS[view]
   return (
     <div className="list-page page-head acquisition-page">
-      <div className="title-row"><h1>Download</h1></div>
-      <PageLead id={`download.${view}`} />
+      <PageHeader title="Download" {...pageLead(`download.${view}`)} />
       <SectionNav page={DOWNLOAD_PATH} />
       {Panel === null ? (
         <section className="acq-view" aria-label={request || grab ? 'Downloads' : 'Queue'}>
@@ -39,9 +38,7 @@ export function Download({ view = 'queue' }: { view?: View }) {
       ) : (
         <>
           {!phone && (
-            <div className="acq-tabbar">
-              <Tabs label="Download pages" tabs={DOWNLOAD_VIEWS} value={view} onChange={(id) => navigate(`${DOWNLOAD_PATH}/${id}`, { replace: true })} />
-            </div>
+            <SettingsTabs label="Download pages" tabs={DOWNLOAD_VIEWS} tab={view} onChange={(id) => navigate(`${DOWNLOAD_PATH}/${id}`, { replace: true })} />
           )}
           <div role="tabpanel" id={tabPanelId(view)} aria-labelledby={`tab-${view}`} className="acq-view">
             <Panel />

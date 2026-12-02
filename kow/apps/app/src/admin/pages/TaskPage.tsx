@@ -16,7 +16,7 @@ export function TaskPage() {
 
   return (
     <div className="list-page job-page">
-      <div className="title-row"><div className="title-stack">
+      <div className="kow-page-title"><div className="title-stack">
         <Link className="crumb" to={task?.job_id ? `/jobs/${task.job_id}` : '/jobs'}><BackIcon />{task?.job_id ? 'Job' : 'Jobs'}</Link>
         <h1>{task?.label ?? task?.key ?? 'Task'}</h1>
       </div></div>

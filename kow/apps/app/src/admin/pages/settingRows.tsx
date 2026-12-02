@@ -1,7 +1,7 @@
 /* The setting rows of the Apps pages that write moss settings one at a time (.strm export, WebDAV, local mount): a row
    with its name, text and moss's refusal; a text field that saves on blur or Enter; and the access key picker. */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Select, TextInput, isCommitEnter, type MenuEntry } from '@kow/shared'
+import { Select, SettingsRow, TextInput, isCommitEnter, type MenuEntry } from '@kow/shared'
 import type { ServerSetting } from '../api/client'
 import { useAccessKeys } from '../api/otherApps'
 import { ACCESS_KEYS_PATH } from '../components/navItems'
@@ -12,26 +12,15 @@ import type { useSettingSaver } from './useSettingSaver'
 /** A setting's stored value as text; '' when it has none. */
 export const settingText = (setting: ServerSetting | undefined) => (setting?.value === undefined || setting.value === null ? '' : String(setting.value))
 
-/** One row of the panel: the name, what it does, a "Required" tag, moss's refusal, and the control with its stamp. */
+/** One row of the panel: the name, what it does, a "Required" tag, moss's refusal, and the control with its stamp.
+    `extra` are more lines under the description. */
 export function OptionRow({ name, nameId, desc, required, error, saved, children, extra }: {
   name: string; nameId?: string; desc: ReactNode; required?: boolean; error?: string; saved?: boolean; children: ReactNode; extra?: ReactNode
 }) {
   return (
-    <li className="set-row">
-      <div className="set-text">
-        <span className="set-namerow">
-          <span className="set-name" id={nameId}>{name}</span>
-          {required && <span className="set-tag">Required</span>}
-        </span>
-        <span className="set-desc">{desc}</span>
-        {extra}
-        {error && <span className="set-error" role="alert">{error}</span>}
-      </div>
-      <div className="set-control">
-        {children}
-        <span className="set-stamp" role="status">{saved ? 'Saved' : ''}</span>
-      </div>
-    </li>
+    <SettingsRow name={name} nameId={nameId} desc={desc} tag={required ? 'Required' : undefined} details={extra} error={error} saved={saved ?? false}>
+      {children}
+    </SettingsRow>
   )
 }
 
@@ -95,8 +84,8 @@ export function AccessKeyRow({ settingKey, keyId, nameId, desc, revokedEffect, s
     ? `This key is revoked, so ${revokedEffect}. Choose another key.`
     : keyId && keysQ.isSuccess && !current ? 'This key does not exist. Choose another key.' : undefined
   const link = keysQ.isSuccess && usable.length === 0
-    ? <span className="set-desc">No access keys yet. <Link to={ACCESS_KEYS_PATH}>Make an access key</Link></span>
-    : <span className="set-desc"><Link to={ACCESS_KEYS_PATH}>Make an access key</Link></span>
+    ? <span className="kow-set-desc">No access keys yet. <Link to={ACCESS_KEYS_PATH}>Make an access key</Link></span>
+    : <span className="kow-set-desc"><Link to={ACCESS_KEYS_PATH}>Make an access key</Link></span>
   return (
     <OptionRow
       name="Access key"

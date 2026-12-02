@@ -1,13 +1,13 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, useParams } from 'react-router'
 import {
-  AppearanceIcon, GearIcon, LibrariesIcon, LockIcon, Panel, PlayIcon, Switch,
+  AppearanceIcon, GearIcon, LibrariesIcon, LockIcon, PageHeader, Panel, PlayIcon, SettingsArea, Switch,
   TextInput, changePassword, passwordProblem, passwordRefusal, useToast, PASSWORD_HINT, type PasswordField,
   type PasswordRefusal,
 } from '@kow/shared'
-import { APPEARANCE, PLAYBACK } from './plan'
+import { APPEARANCE, PLAYBACK, type Tab } from './plan'
 import { PreferencesShell } from './PreferencesShell'
-import { SettingsSection, SettingsTabs } from './SettingsTabs'
+import { PreferenceTabs, TabSection } from './PreferenceTabs'
 import { Passkeys } from './Passkeys'
 import { ConnectedApps } from './ConnectedApps'
 import { SettingPreview } from './SettingPreview'
@@ -17,28 +17,47 @@ import { useHelpButton } from '../help/helpButton'
 import { MAX_PINNED_SHORTCUTS, shortcuts as mockShortcuts } from '../home/mock'
 import './Preferences.css'
 
-interface Section { key: string; label: string; short?: string; icon: ReactNode; wide?: boolean; body: () => ReactNode }
+/** A preference page. `lead` says what the page is for on a wide screen; `summary` is the one short sentence a phone
+    shows in its place. `narrow` keeps the page to a reading width (a page of panels, not settings sections). */
+interface Section {
+  key: string; label: string; short?: string; icon: ReactNode; lead: string; summary: string; narrow?: boolean; body: () => ReactNode
+}
 
 const SECTIONS: Section[] = [
-  { key: 'general', label: 'General', icon: <GearIcon />, wide: true, body: () => <General /> },
-  { key: 'appearance', label: 'Appearance', icon: <AppearanceIcon />, wide: true, body: () => <Appearance /> },
-  { key: 'player', label: 'Player', icon: <PlayIcon />, wide: true, body: () => <Player /> },
-  { key: 'shortcuts', label: 'Shortcuts and Pins', short: 'Pins', icon: <LibrariesIcon />, body: () => <Shortcuts /> },
-  { key: 'security', label: 'Sign-in & security', short: 'Security', icon: <LockIcon />, body: () => <Security /> },
+  {
+    key: 'general', label: 'General', icon: <GearIcon />, body: () => <General />,
+    lead: 'Everyday behaviour on this device: keyboard tips, swipe actions and more.', summary: 'Everyday behaviour on this device.',
+  },
+  {
+    key: 'appearance', label: 'Appearance', icon: <AppearanceIcon />, body: () => <Appearance />,
+    lead: 'How kownip looks on this device: the layout of each page, the color scheme and the text.', summary: 'How kownip looks on this device.',
+  },
+  {
+    key: 'player', label: 'Player', icon: <PlayIcon />, body: () => <Player />,
+    lead: 'How the player looks and behaves: video, audio and subtitles.', summary: 'How the player looks and behaves.',
+  },
+  {
+    key: 'shortcuts', label: 'Shortcuts and Pins', short: 'Pins', icon: <LibrariesIcon />, narrow: true, body: () => <Shortcuts />,
+    lead: 'Shortcuts and pins put the libraries and pages you use most one tap away.', summary: 'Your pinned libraries and pages.',
+  },
+  {
+    key: 'security', label: 'Sign-in & security', short: 'Security', icon: <LockIcon />, narrow: true, body: () => <Security />,
+    lead: 'Your password, passkeys and the apps signed in to your account.', summary: 'Password, passkeys and signed-in apps.',
+  },
 ]
 
 /** The preference pages, for the phone's More screen. */
 export const PREFERENCE_LINKS = SECTIONS.map(({ key, label, icon }) => ({ to: `/preferences/${key}`, label, icon }))
 
 function Appearance() {
-  return <SettingsTabs label="Appearance areas" tabs={APPEARANCE} />
+  return <PreferenceTabs label="Appearance areas" tabs={APPEARANCE} />
 }
 
 function General() {
   const help = useHelpButton()
-  return (
-    <>
-    <SettingsSection standalone tab={{
+  // One settings section per entry, in this order.
+  const sections: Tab[] = [
+    {
       id: 'keyboard-tips',
       label: 'Keyboard tips',
       about: 'Control the shortcut tips shown while you use the app.',
@@ -53,8 +72,8 @@ function General() {
           {help.tipsFailed && <p className="pf-error" role="alert">Could not save that. Try again.</p>}
         </div>,
       }] }],
-    }} />
-    <SettingsSection standalone tab={{
+    },
+    {
       id: 'swipe-actions',
       label: 'Swipe actions',
       about: 'What a swipe across an episode does on a touch screen. A short swipe runs one action; pull further for the second. Saved on this device.',
@@ -68,8 +87,8 @@ function General() {
           { id: 'swipe-right-long', name: 'Long swipe', desc: 'Pull an episode most of the way to the right.', control: <SwipeSetting slot="right-long" name="Long swipe right" /> },
         ] },
       ],
-    }} />
-    <SettingsSection standalone tab={{
+    },
+    {
       id: 'lounge-rooms',
       label: 'Lounge Rooms',
       about: 'Watch titles in sync with other people. Saved on this device, for your account only.',
@@ -79,13 +98,13 @@ function General() {
         desc: 'Watch together with others. Turning this off leaves the room you\'re in and hides Lounge Rooms in this app.',
         control: <LoungeRoomsSwitch />,
       }] }],
-    }} />
-    </>
-  )
+    },
+  ]
+  return <SettingsArea area="general">{() => sections.map((tab) => <TabSection key={tab.id} tab={tab} />)}</SettingsArea>
 }
 
 function Player() {
-  return <SettingsTabs label="Player areas" tabs={PLAYBACK} />
+  return <PreferenceTabs label="Player areas" tabs={PLAYBACK} />
 }
 
 function Shortcuts() {
@@ -173,9 +192,9 @@ export function PreferencesPage() {
     <PreferencesShell
       sections={SECTIONS.map((s) => ({ to: `/preferences/${s.key}`, label: s.label, short: s.short, icon: s.icon }))}
     >
-      <div className="pf-page" data-wide={current.wide || undefined}>
-        <h1>{current.label}</h1>
-        {current.body()}
+      <div className="pf-page" data-narrow={current.narrow || undefined}>
+        <PageHeader title={current.label} lead={current.lead} summary={current.summary} />
+        <div className="pf-body">{current.body()}</div>
       </div>
     </PreferencesShell>
   )

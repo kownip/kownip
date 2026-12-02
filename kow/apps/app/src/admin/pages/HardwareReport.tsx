@@ -50,7 +50,7 @@ export function HardwareReport({ watching }: { watching: boolean }) {
 
   const found = usableBackends(body?.backends)
   return (
-    <Surface variant="panel" className="set-panel hw-report" aria-label="Encoders found">
+    <Surface variant="panel" className="hw-report" aria-label="Encoders found">
       <div className="hw-head">
         <h4>Encoders Found</h4>
       </div>

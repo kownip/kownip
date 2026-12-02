@@ -136,7 +136,7 @@ export function Issues() {
 
   return (
     <div className="list-page page-head issues-page">
-      <div className="title-row">
+      <div className="kow-page-title">
         <h1>Issues</h1>
       </div>
 

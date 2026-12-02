@@ -102,10 +102,10 @@ test('turning Advanced on shows every tab and marks advanced rows', async () => 
   mount(() => json({ items }), '/playback')
   await screen.findAllByRole('tab')
   const advancedRow = screen.getByText('Playback Link TTL').closest('li')
-  expect(advancedRow?.hasAttribute('data-advanced')).toBe(true)
+  expect(advancedRow?.getAttribute('data-tone')).toBe('advanced')
   expect(within(advancedRow as HTMLElement).getByText('Advanced')).toBeTruthy()
   const basicRow = screen.getByText('Transcode Max Streams').closest('li')
-  expect(basicRow?.hasAttribute('data-advanced')).toBe(false)
+  expect(basicRow?.hasAttribute('data-tone')).toBe(false)
 })
 
 test("moss's advanced flag beats the KOW list", async () => {
@@ -141,12 +141,20 @@ test('the open tab falls back to the first visible tab when Advanced is turned o
   await waitFor(() => expect(screen.getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true'))
 })
 
-test('arrow keys move between tabs', async () => {
+test('arrow keys move the focus between tabs; Enter or a click opens the focused one', async () => {
   localStorage.setItem('kow.settings.advanced', '1')
   mount(() => json({ items }))
   const first = await screen.findByRole('tab', { name: 'General' })
+  first.focus()
   fireEvent.keyDown(first, { key: 'ArrowRight' })
-  expect(screen.getByRole('tab', { name: 'Maintenance' }).getAttribute('aria-selected')).toBe('true')
+  const maintenance = screen.getByRole('tab', { name: 'Maintenance' })
+  expect(maintenance).toHaveFocus()
+  expect(maintenance).toHaveAttribute('aria-selected', 'false')
+  expect(first).toHaveAttribute('aria-selected', 'true')
+  // Enter on a focused button is a click.
+  fireEvent.click(maintenance)
+  expect(maintenance).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'tabpanel-maintenance')
 })
 
 test('a legacy Tasks link opens Jobs settings even when all rows are advanced', async () => {
@@ -572,7 +580,7 @@ test('a link from search opens Jobs settings, turns Advanced on and points a Spo
   expect(within(spot).getByText(/Background tasks that run at once/)).toBeTruthy()
   expect(screen.getByRole('heading', { name: 'Jobs' })).toBeTruthy()
   expect(screen.queryByRole('tab')).toBeNull()
-  expect(document.querySelector('[data-key="KOWNIP_JOBS_WORKERS"][data-spot-target]')).toBeTruthy()
+  expect(document.querySelector('[data-setting="KOWNIP_JOBS_WORKERS"][data-spot-target]')).toBeTruthy()
   expect(spot.querySelector('.spot-ring')).toBeNull()
 })
 
@@ -580,7 +588,7 @@ test('a link to a playback setting moves to the Playback page', async () => {
   Element.prototype.scrollIntoView = vi.fn()
   mount(() => json({ items }), '/settings?setting=admin.settings.playback.link_ttl')
   expect(await screen.findByRole('dialog', { name: /^Setting: / })).toBeTruthy()
-  expect(document.querySelector('[data-key="KOWNIP_PLAYBACK_LINK_TTL"]')).toBeTruthy()
+  expect(document.querySelector('[data-setting="KOWNIP_PLAYBACK_LINK_TTL"]')).toBeTruthy()
 })
 
 test('the Library settings view has the General, Metadata and Naming tabs, under the Library title', async () => {
@@ -620,5 +628,5 @@ test('a link from search opens a Library settings tab and points at the named ro
   expect(screen.getByRole('heading', { name: 'Library' })).toBeTruthy()
   expect(screen.getByRole('tab', { name: 'Metadata', selected: true })).toBeTruthy()
   expect(screen.getByRole('switch', { name: 'Advanced' })).toHaveAttribute('aria-checked', 'true')
-  expect(document.querySelector('[data-key="KOWNIP_METADATA_LANGUAGE"][data-spot-target]')).toBeTruthy()
+  expect(document.querySelector('[data-setting="KOWNIP_METADATA_LANGUAGE"][data-spot-target]')).toBeTruthy()
 })
