@@ -2,11 +2,10 @@
 // System for an admin) and Sign out. `#/more/preferences` and `#/more/system` are the Preferences and System lists, each a
 // screen of its own one step in.
 import { Navigate, useNavigate } from 'react-router'
-import { ACCOUNT_ITEMS, MoreGroup, NavIcon, MoreScreen, ProfileCard, slideTo, useAuth, useServerInfo, useSignOut, type MoreGroupData } from '@kow/shared'
+import { ACCOUNT_ITEMS, MoreGroup, NavIcon, MoreScreen, ProfileCard, revealFrom, slideTo, useAuth, useServerInfo, useSignOut, type MoreGroupData } from '@kow/shared'
 import { loadAdmin } from '../adminChunk'
 import { NAV_GROUPS, NAV_GROUP_LABELS } from '../systemNav'
 import { PREFERENCE_LINKS } from '../preferences/PreferencesPage'
-import { closeMore } from './PhoneAccount'
 import { MoreLounge } from './MoreLounge'
 import { WindowPhoneChrome, usePhoneLayout } from './PhoneChrome'
 import './MorePage.css'
@@ -57,8 +56,8 @@ export function MorePage() {
     signOut: leave.signOut,
     signingOut: leave.busy,
   })
-  // The top bar's mark is Back here: More opens from the avatar too, so Back returns to where it was opened.
-  const back = () => closeMore(navigate)
+  // The top bar's mark is Back here, and Back on More always goes Home. More slides out to the right.
+  const back = () => revealFrom(navigate, '/', 'close')
   return (
     <div className="mo">
       <WindowPhoneChrome onBack={back} />
