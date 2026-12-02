@@ -15,8 +15,7 @@ import { tokensChrome } from './home/TokensChrome'
 import { AdminRoutes, loadAdmin } from './adminChunk'
 import { LoungeRoot } from './lounge/session'
 import { LoungeBridge } from './lounge/LoungeBridge'
-import { LoungeWidget } from './lounge/LoungeWidget'
-import { PhoneAccount } from './phone/PhoneAccount'
+import { LoungeGate } from './lounge/LoungeGate'
 import { JoinPage } from './lounge/JoinPage'
 import { LoginCodePage } from './login/LoginCodePage'
 import { AuthorizePage } from './oidc/AuthorizePage'
@@ -28,7 +27,7 @@ import { MorePage, MorePreferencesPage, MoreSystemPage } from './phone/MorePage'
 import { LoungePage } from './lounge/LoungePage'
 import { TitleSheet } from './title/TitleSheet'
 import { closeTitle } from './title/transition'
-import { usePhoneLayout } from './phone/PhoneChrome'
+import { PHONE_BAR_ACTIONS, usePhoneLayout } from './phone/PhoneChrome'
 
 /** The admin portal is its own chunk: a viewer who never opens /admin never downloads it. Once it is loaded (a
     page transition into it loads it first) it renders at once; otherwise it suspends until it arrives. */
@@ -152,11 +151,11 @@ export function AppRoutes() {
         <Route path="library/:id" element={<LibraryPage />} />
       </Route>
       <Route path="title/:id" element={<RequireAuth><ToastProvider><TitlePage /></ToastProvider></RequireAuth>} />
-      <Route path="lounge" element={<RequireAuth><ToastProvider><LoungePage /></ToastProvider></RequireAuth>} />
+      <Route path="lounge" element={<RequireAuth><ToastProvider><LoungeGate><LoungePage /></LoungeGate></ToastProvider></RequireAuth>} />
       <Route path="more" element={<RequireAuth><ToastProvider><MorePage /></ToastProvider></RequireAuth>} />
       <Route path="more/preferences" element={<RequireAuth><MorePreferencesPage /></RequireAuth>} />
       <Route path="more/system" element={<RequireAuth><MoreSystemPage /></RequireAuth>} />
-      <Route path="lounge/:code" element={<RequireAuth><ToastProvider><JoinPage /></ToastProvider></RequireAuth>} />
+      <Route path="lounge/:code" element={<RequireAuth><ToastProvider><LoungeGate><JoinPage /></LoungeGate></ToastProvider></RequireAuth>} />
       <Route path="watch/:id" element={<RequireAuth><div /></RequireAuth>} />
       <Route path="*" element={<RequireAuth><ToastProvider><HomePage chrome={tokensChrome} /></ToastProvider></RequireAuth>} />
     </Routes>
@@ -174,8 +173,8 @@ export function App() {
         <HashRouter useTransitions={false}>
           <LoungeRoot>
             <PlayerProvider>
-              {/* The phone top bar's right slot (the Lounge button and the account menu) and the header's middle and actions, for the app and the admin portal alike. */}
-              <PhoneBarActions.Provider value={<><LoungeWidget /><PhoneAccount /></>}><ShellBar.Provider value={SYSTEM_BAR}><LoungeBridge><AppRoutes /></LoungeBridge></ShellBar.Provider></PhoneBarActions.Provider>
+              {/* The phone top bar's right slot (the account menu; on a phone Lounge Rooms is on the More page) and the header's middle and actions, for the app and the admin portal alike. */}
+              <PhoneBarActions.Provider value={PHONE_BAR_ACTIONS}><ShellBar.Provider value={SYSTEM_BAR}><LoungeBridge><AppRoutes /></LoungeBridge></ShellBar.Provider></PhoneBarActions.Provider>
               <KeyboardTip />
             </PlayerProvider>
           </LoungeRoot>

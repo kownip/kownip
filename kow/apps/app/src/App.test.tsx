@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router'
 import { AuthProvider } from '@kow/shared'
 import { AppRoutes } from './App'
+import { loungeEnabled, setLoungeEnabled } from './lounge/enabled'
 
 const admin = { id: 'u1', username: 'ada', display_name: 'Ada Lovelace', is_admin: true }
 const viewer = { id: 'u2', username: 'bo', display_name: 'Bo', is_admin: false }
@@ -278,4 +279,35 @@ test('L opens Library from Home without interrupting typing', async () => {
   input.remove()
   fireEvent.keyDown(document.body, { key: 'l' })
   await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/library'))
+})
+
+/* ---- Lounge Rooms on and off (lounge/enabled.ts) ---- */
+
+test('the desktop header has the Lounge button while Lounge Rooms is on', async () => {
+  moss({ 'GET /api/v1/auth/me': () => json(200, viewer) })
+  renderAt('/')
+  expect(await screen.findByRole('button', { name: 'Lounge Rooms' })).toBeInTheDocument()
+})
+
+test('with Lounge Rooms off the desktop header has no Lounge button, and moss is not asked about rooms', async () => {
+  setLoungeEnabled(viewer.id, false)
+  moss({ 'GET /api/v1/auth/me': () => json(200, viewer) })
+  renderAt('/')
+  expect(await screen.findByRole('button', { name: 'Account menu' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /^Lounge Room/ })).toBeNull()
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/lounges'))).toBe(false)
+})
+
+test('with Lounge Rooms off a join link shows a notice; turning it on shows the room', async () => {
+  setLoungeEnabled(viewer.id, false)
+  moss({
+    'GET /api/v1/auth/me': () => json(200, viewer),
+    'GET /api/v1/lounges/by-code/ABC': () => json(200, { id: 'r1', name: 'Movie night', host: { id: 'u1', name: 'Ada' }, member_count: 1 }),
+  })
+  renderAt('/lounge/ABC')
+  expect(await screen.findByRole('heading', { name: 'Lounge Rooms is off' })).toBeInTheDocument()
+  expect(screen.getByTestId('location').textContent).toBe('/lounge/ABC')
+  fireEvent.click(screen.getByRole('button', { name: 'Turn on Lounge Rooms' }))
+  expect(await screen.findByRole('heading', { name: 'Join a Lounge Room' })).toBeInTheDocument()
+  expect(loungeEnabled(viewer.id)).toBe(true)
 })

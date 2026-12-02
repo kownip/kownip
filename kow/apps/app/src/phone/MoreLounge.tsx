@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react'
 import { Avatar, ChevronIcon, Surface } from '@kow/shared'
 import { useLoungeList } from '../lounge/api'
+import { useLoungeEnabled } from '../lounge/enabled'
 import { Still, useRoomTitle } from '../lounge/roomTitle'
 import { sameId, shortTitle } from '../lounge/roster'
 import { useLoungeSession } from '../lounge/session'
@@ -19,7 +20,12 @@ function Faces({ names }: { names: string[] }) {
   )
 }
 
+/** Nothing while this user has Lounge Rooms off (enabled.ts). */
 export function MoreLounge({ onOpen }: { onOpen: () => void }) {
+  return useLoungeEnabled() ? <LoungeCard onOpen={onOpen} /> : null
+}
+
+function LoungeCard({ onOpen }: { onOpen: () => void }) {
   const lounge = useLounge()
   const session = useLoungeSession()
   const room = lounge?.room ?? null

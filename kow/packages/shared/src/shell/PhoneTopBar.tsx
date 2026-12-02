@@ -1,6 +1,6 @@
 // The phone's top bar (760px and below), shared by the client and the admin portal: flush with the top edge, the kownip
 // mark (or Back) on the left, a search field in the middle that opens the app's Search, and the app's buttons on the
-// right (the Lounge button and the account menu, given by the app through PhoneBarActions).
+// right (the account menu, given by the app through PhoneBarActions).
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { rememberSearch } from '../api/search'
@@ -10,8 +10,8 @@ import { KownipMark } from '../icons/KownipMark'
 import { SearchIcon } from '../icons/SearchIcon'
 import './PhoneTopBar.css'
 
-/** The buttons at the right of the phone top bar when a page gives none: the app puts its Lounge button here once, so the
-    admin portal (which cannot import the app) shows it too. */
+/** The buttons at the right of the phone top bar when a page gives none: the app puts them here once, so every page that
+    uses the bar shows the same buttons. */
 export const PhoneBarActions = createContext<ReactNode>(null)
 
 /** Router state that tells the Search page's top bar field to take the focus. */
@@ -72,7 +72,7 @@ function LiveSearch({ open, onOpen, onClose }: { open: boolean; onOpen: () => vo
 
 /** The flush top bar. `hidden` tucks it away while the page scrolls down; it stays while something in it has focus.
     `onBack` (a title page) puts a Back button where the mark is. On the Search page, while the field is open, the mark
-    and the Lounge button step aside; the field's X closes it again and goes back. */
+    and the buttons at the right step aside; the field's X closes it again and goes back. */
 export function PhoneTopBar({ hidden, onBack, backLabel = 'Back', actions }: { hidden: boolean; onBack?: () => void; backLabel?: string; actions?: ReactNode }) {
   const navigate = useNavigate()
   const slot = useContext(PhoneBarActions)

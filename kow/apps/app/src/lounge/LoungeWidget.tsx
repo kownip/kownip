@@ -8,14 +8,19 @@ import { LoungePanel, SheetHeadContext, type SheetHead } from './LoungeViews'
 import { useRoomTitle, Still } from './roomTitle'
 import { findMe, markOf, needsAttention, sameId, shortTitle, titleParts } from './roster'
 import type { Member, Room } from './protocol'
+import { useLoungeEnabled } from './enabled'
 import { useLoungeSession } from './session'
 import { useLounge } from './useLounge'
 import './LoungeWidget.css'
 
 /** `header` is the button beside the account menu (a pill in a room; a bottom sheet on a phone); `player` is the glass button
     in the player's tools row, whose panel opens upward inside the player so it stays visible in fullscreen. On a phone
-    both open the bottom sheet. */
+    both open the bottom sheet. Nothing while this user has Lounge Rooms off (enabled.ts). */
 export function LoungeWidget({ variant = 'header' }: { variant?: 'header' | 'player' }) {
+  return useLoungeEnabled() ? <Widget variant={variant} /> : null
+}
+
+function Widget({ variant }: { variant: 'header' | 'player' }) {
   const lounge = useLounge()
   const session = useLoungeSession()
   const phone = usePhone()

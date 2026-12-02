@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { AddIcon, ApiError, Avatar, BackIcon, CheckIcon, CloneIcon, ConfirmDialog, CrownIcon, InviteIcon, JoinIcon, LinkIcon, LockIcon, LoungeIcon, Menu, MovieIcon, OpenPlayerIcon, PowerIcon, SettingGroup, SettingRow, SettingStepperRow, SettingSwitchRow, SettingValueRow, SearchIcon, SignOutIcon, SlidersIcon, TextInput, isCommitEnter } from '@kow/shared'
 import { useRawPlay } from '../player/context'
 import { useCurrentLounge, useInvitable, useLoungeList, useRoomItem, previewLounge, type LoungeInvitable, type LoungeListEntry } from './api'
-import { isActing, isHost, isHostLike, findMe, hostOf, joinErrorText, markOf, MARK_LABEL, noTitle, positionNow, sameId, shortTitle, stateLine, successor, titleParts, type MarkKind } from './roster'
+import { isActing, isHost, isHostLike, findMe, hostOf, joinErrorText, leaveHandover, markOf, MARK_LABEL, noTitle, positionNow, sameId, shortTitle, stateLine, titleParts, type MarkKind } from './roster'
 import { Still, useRoomTitle } from './roomTitle'
 import { stamp } from '../player/time'
 import { CreateRoomField, StartLoungeDialog } from './StartLounge'
@@ -375,10 +375,7 @@ type ExitAsk = 'leave' | 'end'
 function useExit(done: () => void) {
   const lounge = useLounge()!
   const session = useLoungeSession()
-  const room = lounge.room!
-  const me = findMe(lounge.members, lounge.memberId)
-  const imHost = !!me && isHost(room, me)
-  const heir = imHost ? successor(room, lounge.members, me) : undefined
+  const { imHost, heir } = leaveHandover(lounge.room!, lounge.members, lounge.memberId)
   const leave = () => { lounge.send({ t: 'leave' }); session.exit(); done() }
   const end = () => { lounge.send({ t: 'end' }); done() }
   return { imHost, heir, leave, end }
