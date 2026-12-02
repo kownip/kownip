@@ -53,6 +53,7 @@ function navigateFromTabs(event: KeyboardEvent<HTMLDivElement>) {
     - `children` draws the body for a tab panel id: the previewed tab or sub tab, else the chosen one. A sub tab's body
       sits in its main tab's panel. Pages put a SettingsArea in it, so the body fades between tabs. Without `children`
       the page draws the tab panel itself.
+    - One tab with no sub tabs and no `end`: no bar, only the panel.
     - `end` sits at the far right of the bar (a page's own button).
     Wide screen: one strip; a tab with sub tabs opens a second slider in the same strip, after a divider, and the strip
     widens to make room. Phone: with sub tabs, the main tabs share the width and the open tab's sub tabs are a row of
@@ -87,6 +88,9 @@ export function SettingsTabs({ label, tabs, tab, sub, onChange, onPreview, end, 
   const chooseTab = (id: string) => onChange(id)
   const chooseSub = (id: string) => onChange(open.id, id)
   const main = { label, tabs: tabs.map((t) => ({ id: t.id, label: t.label, icon: t.icon })), value: open.id }
+
+  // One tab with no sub tabs and no `end`: nothing to choose, so no bar.
+  if (tabs.length === 1 && !open.sub && !end) return <div className="kow-set-tabs">{children?.(tabs[0]!.id)}</div>
 
   let bar: ReactNode
   if (phone && !twoLevels) {

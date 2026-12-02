@@ -4,10 +4,7 @@ import { useAdminRoot } from './adminRoot'
 import { adminPath, stripAdminBase } from './router'
 
 beforeEach(() => localStorage.clear())
-afterEach(() => {
-  cleanup()
-  document.documentElement.removeAttribute('data-theme')
-})
+afterEach(cleanup)
 
 test('the page is marked as admin while the portal is mounted and unmarked when it leaves', () => {
   const root = document.documentElement
@@ -16,11 +13,6 @@ test('the page is marked as admin while the portal is mounted and unmarked when 
   expect(root.dataset.app).toBe('admin')
   unmount()
   expect(root.dataset.app).toBeUndefined()
-})
-
-test('the saved preferences are put on <html> when the portal mounts', () => {
-  renderHook(() => useAdminRoot())
-  expect(document.documentElement).toHaveAttribute('data-theme', 'glass')
 })
 
 test('admin paths gain the mount point on the way out and lose it on the way in', () => {

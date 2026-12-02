@@ -1,6 +1,7 @@
 import type { ComponentType, ReactNode } from 'react'
 import { ColorScheme } from './ColorScheme'
 import { EmbeddedStyle } from './EmbeddedStyle'
+import { ReduceTransparencyControl, SurfaceStyle } from './Effects'
 import { PosterSize } from './PosterSize'
 import { AudioLanguage, SubtitleLanguage, SubtitleMode } from './SubtitleChoosing'
 import { SubtitleStyleControl } from './SubtitleDesign'
@@ -28,118 +29,98 @@ const choice = (id: string, name: string, desc: string, options: string[], value
 const toggle = (id: string, name: string, desc: string, value: boolean): Row =>
   ({ id, name, desc, kind: 'switch', value })
 
-/** Appearance is everything outside the player. Layout has a sub-tab for the app as a whole and one for each page type. */
-export const APPEARANCE: Tab[] = [
+/** Where things sit on each page type: one tab per page. */
+export const LAYOUT: Tab[] = [
   {
-    id: 'layout',
-    label: 'Layout',
-    about: 'Where things sit and how pages are arranged.',
-    groups: [],
-    sub: [
+    id: 'home',
+    label: 'Home',
+    about: 'What the Home screen shows and how its rows behave.',
+    groups: [
       {
-        id: 'layout-general',
-        label: 'General',
-        about: 'How much fits on screen and where things sit, across the whole app.',
-        groups: [
-          {
-            rows: [
-              choice('density', 'Density', 'How tightly rows, menus and lists are spaced.', ['Compact', 'Comfortable', 'Spacious'], 'Comfortable'),
-              choice('sidebar', 'Sidebar', 'Whether the side rail stays open.', ['Expanded', 'Collapsed', 'Auto-hide']),
-              choice('nav', 'Navigation position', 'Where the main navigation lives.', ['Side', 'Top']),
-              choice('width', 'Content width', 'How wide pages are allowed to grow on large screens.', ['Narrow', 'Wide', 'Full'], 'Wide'),
-              toggle('sticky', 'Sticky header', 'Keep the header in view while you scroll.', true),
-            ],
-          },
+        title: 'Rows',
+        rows: [
+          toggle('row-continue', 'Continue watching', 'Titles you have started and not finished.', true),
+          toggle('row-shortcuts', 'Shortcuts', 'Your pinned shortcuts bar.', true),
+          choice('row-order', 'Row order', 'Drag rows into the order you like. Until then, rows keep their default order.', ['Default', 'Custom']),
         ],
       },
       {
-        id: 'layout-home',
-        label: 'Home',
-        about: 'What the Home screen shows and how its rows behave.',
-        groups: [
-          {
-            title: 'Rows',
-            rows: [
-              toggle('row-continue', 'Continue watching', 'Titles you have started and not finished.', true),
-              toggle('row-shortcuts', 'Shortcuts', 'Your pinned shortcuts bar.', true),
-              choice('row-order', 'Row order', 'Drag rows into the order you like. Until then, rows keep their default order.', ['Default', 'Custom']),
-            ],
-          },
-          {
-            title: 'Collections',
-            rows: [
-              toggle('col-recent', 'Just added', 'The newest titles across every library you can see.', true),
-              toggle('col-top', 'Top rated', 'The highest rated movies and shows you can see.', false),
-              toggle('col-franchise', 'Franchises', 'Titles that belong together, such as a film series, as a row each.', true),
-              choice('col-max', 'Collections on Home', 'How many collection rows Home shows before the rest move behind “See all”.', ['3', '5', '8', 'All'], '5'),
-            ],
-          },
-          {
-            title: 'Style',
-            rows: [
-              { id: 'poster-size', name: 'Poster size', desc: 'How large the posters on Home are.', control: <PosterSize /> },
-              toggle('hero', 'Hero banner', 'A large featured title at the top of Home.', true),
-              choice('scroll', 'Row scrolling', 'Move a row a page at a time, or scroll it freely.', ['Paged', 'Free']),
-              choice('row-length', 'Row length', 'How many titles a row holds before “See all”.', ['Short', 'Medium', 'Long'], 'Medium'),
-            ],
-          },
+        title: 'Collections',
+        rows: [
+          toggle('col-recent', 'Just added', 'The newest titles across every library you can see.', true),
+          toggle('col-top', 'Top rated', 'The highest rated movies and shows you can see.', false),
+          toggle('col-franchise', 'Franchises', 'Titles that belong together, such as a film series, as a row each.', true),
+          choice('col-max', 'Collections on Home', 'How many collection rows Home shows before the rest move behind “See all”.', ['3', '5', '8', 'All'], '5'),
         ],
       },
       {
-        id: 'layout-library',
-        label: 'Library',
-        about: 'How a library lists its titles and how their posters look.',
-        groups: [
-          {
-            title: 'Posters',
-            rows: [
-              choice('aspect', 'Aspect ratio', 'The shape of each card.', ['Poster 2:3', 'Thumb 16:9', 'Square']),
-              choice('poster-radius', 'Poster corners', 'How round the corners of a poster are.', ['Sharp', 'Soft', 'Round'], 'Soft'),
-              choice('titles', 'Titles under posters', 'When a poster shows its name.', ['Always', 'On hover', 'Never']),
-              choice('fallback', 'Missing artwork', 'What a title shows when it has no poster.', ['Initials', 'Gradient', 'Icon']),
-            ],
-          },
-          {
-            title: 'Overlays and hover',
-            rows: [
-              toggle('badges', 'Badges', 'Show unwatched counts, quality and “new” on posters.', true),
-              toggle('progress', 'Watched and progress overlay', 'Mark finished titles and draw a bar on ones you have started.', true),
-              choice('hover', 'Hover effect', 'What a poster does when you point at it.', ['None', 'Lift', 'Zoom', 'Preview'], 'Lift'),
-            ],
-          },
-          {
-            title: 'Browsing',
-            rows: [
-              choice('view', 'Library view', 'How a library lists its titles.', ['Grid', 'List', 'Table']),
-              choice('per-row', 'Items per row', 'Fit as many as the screen allows, or keep a fixed count.', ['Auto', 'Fixed']),
-            ],
-          },
-        ],
-      },
-      {
-        id: 'layout-title',
-        label: 'Title',
-        about: 'How a title’s own page looks: its artwork, episodes and the extras under them.',
-        groups: [
-          {
-            title: 'Page',
-            rows: [
-              toggle('backdrop', 'Backdrop artwork', 'The large picture behind the title’s details.', true),
-              toggle('logos', 'Prefer title logos', 'Show a title’s logo instead of plain text when it has one.', false),
-              choice('episodes', 'Episode list', 'How a series lists its episodes.', ['List', 'Grid']),
-            ],
-          },
-          {
-            title: 'Below the details',
-            rows: [
-              toggle('cast', 'Cast and crew', 'The people in front of and behind the camera.', true),
-              toggle('similar', 'Similar titles', 'A row of titles like this one, and the rest of its collection.', true),
-            ],
-          },
+        title: 'Style',
+        rows: [
+          { id: 'poster-size', name: 'Poster size', desc: 'How large the posters on Home are.', control: <PosterSize /> },
+          toggle('hero', 'Hero banner', 'A large featured title at the top of Home.', true),
+          choice('scroll', 'Row scrolling', 'Move a row a page at a time, or scroll it freely.', ['Paged', 'Free']),
+          choice('row-length', 'Row length', 'How many titles a row holds before “See all”.', ['Short', 'Medium', 'Long'], 'Medium'),
         ],
       },
     ],
   },
+  {
+    id: 'library',
+    label: 'Library',
+    about: 'How a library lists its titles and how their posters look.',
+    groups: [
+      {
+        title: 'Posters',
+        rows: [
+          choice('aspect', 'Aspect ratio', 'The shape of each card.', ['Poster 2:3', 'Thumb 16:9', 'Square']),
+          choice('poster-radius', 'Poster corners', 'How round the corners of a poster are.', ['Sharp', 'Soft', 'Round'], 'Soft'),
+          choice('titles', 'Titles under posters', 'When a poster shows its name.', ['Always', 'On hover', 'Never']),
+          choice('fallback', 'Missing artwork', 'What a title shows when it has no poster.', ['Initials', 'Gradient', 'Icon']),
+        ],
+      },
+      {
+        title: 'Overlays and hover',
+        rows: [
+          toggle('badges', 'Badges', 'Show unwatched counts, quality and “new” on posters.', true),
+          toggle('progress', 'Watched and progress overlay', 'Mark finished titles and draw a bar on ones you have started.', true),
+          choice('hover', 'Hover effect', 'What a poster does when you point at it.', ['None', 'Lift', 'Zoom', 'Preview'], 'Lift'),
+        ],
+      },
+      {
+        title: 'Browsing',
+        rows: [
+          choice('view', 'Library view', 'How a library lists its titles.', ['Grid', 'List', 'Table']),
+          choice('per-row', 'Items per row', 'Fit as many as the screen allows, or keep a fixed count.', ['Auto', 'Fixed']),
+        ],
+      },
+    ],
+  },
+  {
+    id: 'title',
+    label: 'Title',
+    about: 'How a title’s own page looks: its artwork, episodes and the extras under them.',
+    groups: [
+      {
+        title: 'Page',
+        rows: [
+          toggle('backdrop', 'Backdrop artwork', 'The large picture behind the title’s details.', true),
+          toggle('logos', 'Prefer title logos', 'Show a title’s logo instead of plain text when it has one.', false),
+          choice('episodes', 'Episode list', 'How a series lists its episodes.', ['List', 'Grid']),
+        ],
+      },
+      {
+        title: 'Below the details',
+        rows: [
+          toggle('cast', 'Cast and crew', 'The people in front of and behind the camera.', true),
+          toggle('similar', 'Similar titles', 'A row of titles like this one, and the rest of its collection.', true),
+        ],
+      },
+    ],
+  },
+]
+
+/** How kownip looks outside the player: colors, text and effects. */
+export const APPEARANCE: Tab[] = [
   {
     id: 'theme',
     label: 'Theme',
@@ -163,6 +144,18 @@ export const APPEARANCE: Tab[] = [
         ],
       },
     ],
+  },
+  {
+    id: 'effects',
+    label: 'Effects',
+    about: 'Glass, motion and light effects on this device.',
+    groups: [{ rows: [
+      { id: 'surface-style', name: 'Surface style', desc: 'How panels and menus look: **Glass** lets the backdrop show through. _Flat black and Original are coming._', control: <SurfaceStyle /> },
+      { id: 'reduce-transparency', name: 'Reduce transparency', desc: 'Swap glass for solid surfaces. **Follow system** uses your device setting.', control: <ReduceTransparencyControl /> },
+      choice('reduce-motion', 'Reduce motion', 'Turn off slides, fades and zooms. **Follow system** uses your device setting.', ['Follow system', 'On', 'Off']),
+      toggle('sheen', 'Edge sheen', 'A soft light on the edges of things you can use.', true),
+      choice('blur', 'Blur strength', 'How much the glass blurs what is behind it. Less blur is faster on older devices.', ['Low', 'Medium', 'High'], 'Medium'),
+    ] }],
   },
 ]
 
