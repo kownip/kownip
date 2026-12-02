@@ -1,20 +1,19 @@
-// `#/more`: the phone's More tab. A card for the signed-in person, the Lounge Rooms card, then Settings (Preferences, and
+// `#/more`: the phone's More tab. A card for the signed-in person, then Settings (Preferences, and
 // System for an admin) and Sign out. `#/more/preferences` and `#/more/system` are the Preferences and System lists, each a
 // screen of its own one step in.
 import { Navigate, useNavigate } from 'react-router'
-import { ACCOUNT_ITEMS, MoreGroup, NavIcon, MoreScreen, ProfileCard, slideTo, useAuth, useServerInfo, useSignOut, type MoreGroupData } from '@kow/shared'
+import { ACCOUNT_ITEMS, MoreGroup, NavIcon, MoreScreen, ProfileCard, useAuth, useServerInfo, useSignOut, type MoreGroupData } from '@kow/shared'
 import { loadAdmin } from '../adminChunk'
 import { NAV_GROUPS, NAV_GROUP_LABELS } from '../systemNav'
 import { PREFERENCE_LINKS } from '../preferences/PreferencesPage'
 import { closeMore } from './PhoneAccount'
-import { MoreLounge } from './MoreLounge'
 import { WindowPhoneChrome, usePhoneLayout } from './PhoneChrome'
 import './MorePage.css'
 
 export const MORE_PREFERENCES = '/more/preferences'
 export const MORE_SYSTEM = '/more/system'
 
-/** The groups of rows under the Lounge card, in order: Settings (Preferences; System for an admin), then Sign out alone. */
+/** The groups of rows in order: Settings (Preferences; System for an admin), then Sign out alone. */
 export function moreGroups({ admin, openPreferences, openSystem, signOut, signingOut = false }: { admin: boolean; openPreferences: () => void; openSystem: () => void; signOut: () => void; signingOut?: boolean }): MoreGroupData[] {
   return [
     { label: 'Settings', items: [
@@ -65,7 +64,6 @@ export function MorePage() {
       <main className="mo-main">
         <MoreScreen>
           <ProfileCard name={name} line={[user && user.display_name && user.display_name !== user.username ? `@${user.username}` : undefined, admin ? 'Admin' : 'User'].filter(Boolean).join(' · ')} note={server.data?.name} />
-          <MoreLounge onOpen={() => void slideTo(navigate, '/lounge', 'fade')} />
           {groups.map((group) => <MoreGroup key={group.label} group={group} />)}
         </MoreScreen>
       </main>

@@ -6,7 +6,7 @@ import { useCurrentLounge, useInvitable, useLoungeList, useRoomItem, previewLoun
 import { isActing, isHost, isHostLike, findMe, hostOf, joinErrorText, leaveHandover, markOf, MARK_LABEL, noTitle, positionNow, sameId, shortTitle, stateLine, titleParts, type MarkKind } from './roster'
 import { Still, useRoomTitle } from './roomTitle'
 import { stamp } from '../player/time'
-import { CreateRoomField, StartLoungeDialog } from './StartLounge'
+import { CreateRoomField } from './StartLounge'
 import { FieldRow } from './FieldRow'
 import type { Member, Settings } from './protocol'
 import { useLoungeSession } from './session'
@@ -190,17 +190,6 @@ export function JoinWithCode({ onCancel }: { onCancel?: () => void } = {}) {
   return (
     <FieldRow from="join" label="Join with a code" placeholder="Join with a code" value={typed} onChange={(v) => { setTyped(v); setProblem(undefined) }}
       canSubmit={!busy && !!typed.trim()} submitLabel="Join" icon={<JoinIcon />} onSubmit={() => void byCode()} onCancel={onCancel} problem={problem} />
-  )
-}
-
-/** "Start a Lounge Room", which opens the dialog that names and creates one. */
-export function StartRoom() {
-  const [starting, setStarting] = useState(false)
-  return (
-    <>
-      <button type="button" className="btn primary lg-start" aria-haspopup="dialog" onClick={() => setStarting(true)}><AddIcon />Start a Lounge Room</button>
-      {starting && <StartLoungeDialog onClose={() => setStarting(false)} />}
-    </>
   )
 }
 
@@ -404,8 +393,8 @@ export function RoomExit({ done, form, onAsk, focus }: { done: () => void; form:
         </>
       ) : (
         <div className="lgp-exit">
-          <button ref={leaveRef} type="button" className="btn lgp-wide" onClick={askLeave}><SignOutIcon />Leave room</button>
-          {imHost && <button ref={endRef} type="button" className="btn lgp-wide lgp-danger" onClick={askEnd}><PowerIcon />End room</button>}
+          <button ref={leaveRef} type="button" className="btn lgp-wide" data-material="control" onClick={askLeave}><SignOutIcon />Leave room</button>
+          {imHost && <button ref={endRef} type="button" className="btn lgp-wide lgp-danger" data-material="control" onClick={askEnd}><PowerIcon />End room</button>}
         </div>
       )}
       {confirmEnd && (

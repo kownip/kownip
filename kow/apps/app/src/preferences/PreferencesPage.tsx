@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, useParams } from 'react-router'
 import {
   AppearanceIcon, GearIcon, LibrariesIcon, LockIcon, PageHeader, Panel, PlayIcon, SettingsArea, Switch,
-  TextInput, changePassword, passwordProblem, passwordRefusal, useToast, PASSWORD_HINT, type PasswordField,
+  TextInput, changePassword, passwordProblem, passwordRefusal, usePhoneLayout, useToast, PASSWORD_HINT, type PasswordField,
   type PasswordRefusal,
 } from '@kow/shared'
 import { APPEARANCE, PLAYBACK, type Tab } from './plan'
@@ -12,7 +12,8 @@ import { Passkeys } from './Passkeys'
 import { ConnectedApps } from './ConnectedApps'
 import { SettingPreview } from './SettingPreview'
 import { SwipeSetting } from './SwipeSettings'
-import { LoungeRoomsSwitch } from './LoungeRooms'
+import { LoungePlaceSetting, LoungeRoomsSwitch } from './LoungeRooms'
+import { useLoungeEnabled } from '../lounge/enabled'
 import { useHelpButton } from '../help/helpButton'
 import { MAX_PINNED_SHORTCUTS, shortcuts as mockShortcuts } from '../home/mock'
 import './Preferences.css'
@@ -55,6 +56,8 @@ function Appearance() {
 
 function General() {
   const help = useHelpButton()
+  const loungeOn = useLoungeEnabled()
+  const phone = usePhoneLayout()
   // One settings section per entry, in this order.
   const sections: Tab[] = [
     {
@@ -97,7 +100,12 @@ function General() {
         name: 'Lounge Rooms',
         desc: 'Watch together with others. Turning this off leaves the room you\'re in and hides Lounge Rooms in this app.',
         control: <LoungeRoomsSwitch />,
-      }] }],
+      }, ...(loungeOn && phone ? [{
+        id: 'lounge-place',
+        name: 'Placement',
+        desc: 'Where Lounge Rooms sits on this phone: a tab in the bottom bar, or a button in the top bar beside your profile.',
+        control: <LoungePlaceSetting />,
+      }] : [])] }],
     },
   ]
   return <SettingsArea area="general">{() => sections.map((tab) => <TabSection key={tab.id} tab={tab} />)}</SettingsArea>

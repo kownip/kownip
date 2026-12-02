@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
+import { loungePlace, setLoungeEnabled } from '../lounge/enabled'
 import { PreferencesPage } from './PreferencesPage'
 
 beforeEach(() => localStorage.clear())
@@ -169,4 +170,34 @@ test('General: the swipe actions show their defaults and a choice is saved on th
   fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Nothing' }))
   await waitFor(() => expect(JSON.parse(localStorage.getItem('kow-swipe-actions')!)['left-short']).toBe('none'))
   expect(screen.getByRole('button', { name: 'Short swipe left: Nothing' })).toBeInTheDocument()
+})
+
+const phoneWidth = (phone: boolean) => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: phone && query.includes('max-width: 760px'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+const me = () => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ id: 7, username: 'u', display_name: 'U', is_admin: false }), { status: 200 })))
+
+test('General on a phone with Lounge Rooms on: the Placement row shows, and Top bar is stored', async () => {
+  phoneWidth(true)
+  me()
+  renderAt('/preferences/general')
+  const bar = await screen.findByRole('radio', { name: 'Top bar' })
+  await waitFor(() => expect(bar).toBeEnabled())
+  expect(screen.getByRole('radio', { name: 'Bottom bar' })).toBeChecked()
+  fireEvent.click(bar)
+  await waitFor(() => expect(loungePlace('7')).toBe('top'))
+  expect(screen.getByRole('radio', { name: 'Top bar' })).toBeChecked()
+})
+
+test('General: no Placement row with Lounge Rooms off, or at desktop width', async () => {
+  me()
+  phoneWidth(true)
+  setLoungeEnabled('7', false)
+  renderAt('/preferences/general')
+  await screen.findByRole('switch', { name: 'Lounge Rooms' })
+  expect(screen.queryByRole('radio', { name: 'Top bar' })).toBeNull()
+  cleanup()
+  setLoungeEnabled('7', true)
+  phoneWidth(false)
+  renderAt('/preferences/general')
+  await screen.findByRole('switch', { name: 'Lounge Rooms' })
+  expect(screen.queryByRole('radio', { name: 'Top bar' })).toBeNull()
 })

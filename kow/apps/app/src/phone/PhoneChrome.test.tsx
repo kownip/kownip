@@ -3,7 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { AuthProvider, PhoneBarActions, RequireAuth } from '@kow/shared'
-import { setLoungeEnabled } from '../lounge/enabled'
+import { setLoungeEnabled, setLoungePlace } from '../lounge/enabled'
+import { LoungeContext } from '../lounge/useLounge'
+import { makeLounge, makeRoom } from '../lounge/testing'
 import { PHONE_BAR_ACTIONS, PhoneChrome, currentTab } from './PhoneChrome'
 import { MorePage, MorePreferencesPage, MoreSystemPage, moreGroups, preferenceGroups, systemGroups } from './MorePage'
 
@@ -47,15 +49,15 @@ function mount(at: string, page = <PhoneChrome hidden={false} />, actions = PHON
 
 test.each([
   ['/', 'home'], ['/library', 'library'], ['/library/l1', 'library'], ['/more', null], ['/more/preferences', null], ['/preferences', null],
-  ['/preferences/player', null], ['/admin/users', null], ['/admin', null], ['/adminx', null], ['/title/t1', null], ['/search', null], ['/libraryx', null],
+  ['/preferences/player', null], ['/lounge', 'lounge'], ['/lounge/x', 'lounge'], ['/loungex', null], ['/admin/users', null], ['/admin', null], ['/adminx', null], ['/title/t1', null], ['/search', null], ['/libraryx', null],
 ])('the tab for %s is %s', (path, tab) => {
   expect(currentTab(path)).toBe(tab)
 })
 
-test('the strip has Home, Library and More, and marks the current one', () => {
-  mount('/library/l1')
-  const tabs = within(screen.getByRole('navigation', { name: 'Main' })).getAllByRole('link')
-  expect(tabs.map((t) => t.textContent)).toEqual(['Home', 'Library'])
+test('the strip has Home, Library and Lounge, and marks the current one', async () => {
+  mount('/library/l1', <RequireAuth><PhoneChrome hidden={false} /></RequireAuth>)
+  const tabs = within(await screen.findByRole('navigation', { name: 'Main' })).getAllByRole('link')
+  expect(tabs.map((t) => t.textContent)).toEqual(['Home', 'Library', 'Lounge'])
   expect(screen.getByRole('link', { name: 'Library' })).toHaveAttribute('aria-current', 'page')
   expect(screen.getByRole('link', { name: 'Home' })).not.toHaveAttribute('aria-current')
 })
@@ -116,11 +118,10 @@ test('the Preferences screen lists every preference page', () => {
   expect(preferenceGroups(vi.fn()).flatMap((g) => g.items.map((i) => i.label))).toEqual(['General', 'Appearance', 'Player', 'Shortcuts and Pins', 'Sign-in & security'])
 })
 
-test('More shows the Lounge Rooms card under the person, and Preferences opens its own screen with Back', async () => {
+test('More has no Lounge Rooms card, and Preferences opens its own screen with Back', async () => {
   mount('/more', <MorePage />)
-  const card = await screen.findByRole('region', { name: 'Lounge Rooms' })
-  expect(await within(card).findByText('No rooms open. Start one, or join with a code.')).toBeInTheDocument()
-  expect(within(card).getByRole('button')).toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: 'Preferences' })).toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: 'Lounge Rooms' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Preferences' }))
   await waitFor(() => expect(where()).toBe('/more/preferences'))
 })
@@ -205,19 +206,97 @@ test('the X is hidden while the field is closed and empty', () => {
   expect(screen.queryByRole('button', { name: /search$/ , hidden: false })).toBeNull()
 })
 
-test('More → Lounge Rooms opens the Lounge Rooms page', async () => {
-  mount('/more', <MorePage />)
-  fireEvent.click(within(await screen.findByRole('main')).getByRole('button', { name: 'Lounge Rooms' }))
+test('the bar has Home, Library and Lounge in that order, and Lounge opens /lounge marked current', async () => {
+  mount('/', <RequireAuth><PhoneChrome hidden={false} /></RequireAuth>)
+  const bar = await screen.findByRole('navigation', { name: 'Main' })
+  expect(within(bar).getAllByRole('link').map((t) => t.textContent)).toEqual(['Home', 'Library', 'Lounge'])
+  fireEvent.click(within(bar).getByRole('link', { name: 'Lounge' }))
   await waitFor(() => expect(where()).toBe('/lounge'))
+  expect(within(bar).getByRole('link', { name: 'Lounge' })).toHaveAttribute('aria-current', 'page')
 })
 
-test('with Lounge Rooms off, More has no Lounge card and asks moss for no rooms', async () => {
+test('in a room, the Lounge tab says so', async () => {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/']}>
+          <LoungeContext.Provider value={makeLounge({ room: makeRoom() })}>
+            <RequireAuth><PhoneChrome hidden={false} /></RequireAuth>
+          </LoungeContext.Provider>
+        </MemoryRouter>
+      </AuthProvider>
+    </QueryClientProvider>,
+  )
+  expect(await screen.findByRole('link', { name: 'Lounge, in a room' })).toBeInTheDocument()
+})
+
+test('with Lounge Rooms off, the bar has only Home and Library and asks moss for no rooms', async () => {
   setLoungeEnabled('u2', false)
   // As in the app: the page draws once the user is known.
-  mount('/more', <RequireAuth><MorePage /></RequireAuth>)
-  expect(await screen.findByText('Bo')).toBeInTheDocument()
-  expect(screen.queryByRole('region', { name: 'Lounge Rooms' })).toBeNull()
+  mount('/', <RequireAuth><PhoneChrome hidden={false} /></RequireAuth>)
+  const bar = await screen.findByRole('navigation', { name: 'Main' })
+  expect(within(bar).getAllByRole('link').map((t) => t.textContent)).toEqual(['Home', 'Library'])
   expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/lounges'))).toBe(false)
+})
+
+const signedIn = <RequireAuth><PhoneChrome hidden={false} /></RequireAuth>
+
+test('place top: the bottom bar has only Home and Library, and the top bar has Lounge Rooms left of Account', async () => {
+  setLoungePlace('u2', 'top')
+  mount('/', signedIn)
+  const bar = await screen.findByRole('navigation', { name: 'Main' })
+  expect(within(bar).getAllByRole('link').map((t) => t.textContent)).toEqual(['Home', 'Library'])
+  const buttons = within(screen.getByRole('banner')).getAllByRole('button').map((b) => b.getAttribute('aria-label'))
+  expect(buttons.slice(-2)).toEqual(['Lounge Rooms', 'Account'])
+})
+
+test('place top: the button opens /lounge and is marked there; tapping it again goes back', async () => {
+  setLoungePlace('u2', 'top')
+  mount('/', signedIn)
+  const button = await screen.findByRole('button', { name: 'Lounge Rooms' })
+  expect(button).not.toHaveAttribute('aria-current')
+  fireEvent.click(button)
+  await waitFor(() => expect(where()).toBe('/lounge'))
+  expect(screen.getByRole('button', { name: 'Lounge Rooms' })).toHaveAttribute('aria-current', 'page')
+  fireEvent.click(screen.getByRole('button', { name: 'Lounge Rooms' }))
+  await waitFor(() => expect(where()).toBe('/'))
+})
+
+test('place top: on /lounge the top-left is Back', async () => {
+  setLoungePlace('u2', 'top')
+  mount('/lounge', <RequireAuth><PhoneChrome hidden={false} onBack={() => undefined} /></RequireAuth>)
+  expect(await within(await screen.findByRole('banner')).findByRole('button', { name: /^Back/ })).toBeInTheDocument()
+})
+
+test('place top in a room: the button says so', async () => {
+  setLoungePlace('u2', 'top')
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/']}>
+          <PhoneBarActions.Provider value={PHONE_BAR_ACTIONS}>
+            <LoungeContext.Provider value={makeLounge({ room: makeRoom() })}>{signedIn}</LoungeContext.Provider>
+          </PhoneBarActions.Provider>
+        </MemoryRouter>
+      </AuthProvider>
+    </QueryClientProvider>,
+  )
+  expect(await screen.findByRole('button', { name: 'Lounge Rooms, in a room' })).toBeInTheDocument()
+})
+
+test('place bottom: no Lounge button in the top bar', async () => {
+  mount('/', signedIn)
+  await screen.findByRole('navigation', { name: 'Main' })
+  expect(within(screen.getByRole('banner')).queryByRole('button', { name: /Lounge/ })).toBeNull()
+})
+
+test.each(['top', 'bottom'] as const)('Lounge Rooms off, place %s: neither the button nor the tab', async (place) => {
+  setLoungeEnabled('u2', false)
+  setLoungePlace('u2', place)
+  mount('/', signedIn)
+  const bar = await screen.findByRole('navigation', { name: 'Main' })
+  expect(within(bar).getAllByRole('link').map((t) => t.textContent)).toEqual(['Home', 'Library'])
+  expect(within(screen.getByRole('banner')).queryByRole('button', { name: /Lounge/ })).toBeNull()
 })
 
 function mountSearchFrom(home: string, search: string) {

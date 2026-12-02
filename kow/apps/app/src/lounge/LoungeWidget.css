@@ -215,9 +215,6 @@
 .lg-name-input { width: 60%; max-width: 220px; text-align: end; }
 
 /* The name field of the start dialog. */
-.lg-start-label { display: block; margin-bottom: 6px; color: var(--muted); font-size: var(--fs-xs); }
-.lg-start-input { width: 100%; }
-.lg-start-problem { margin: 8px 0 0; color: var(--pill-negative-ink); font-size: var(--fs-sm); }
 
 /* The join page and the resume card. */
 .lg-join { display: grid; gap: 12px; justify-items: start; max-width: 420px; }

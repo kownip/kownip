@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { loungeEnabled, setLoungeEnabled } from './enabled'
+import { loungeEnabled, loungePlace, setLoungeEnabled, setLoungePlace, useLoungePlace } from './enabled'
 import { LoungeWidget } from './LoungeWidget'
 import { LoungeContext, type Lounge } from './useLounge'
 import { LoungeRoot, SessionContext, useLoungeSession, type LoungeSession } from './session'
@@ -40,6 +40,26 @@ test('the value is saved, and each user on the device has their own', () => {
 test('a value that is not true or false counts as on', () => {
   localStorage.setItem('kownip.lounge.enabled.7', 'nope')
   expect(loungeEnabled('7')).toBe(true)
+})
+
+test('the place is the bottom bar by default, each user has their own, and only top is read as top', () => {
+  expect(loungePlace('7')).toBe('bottom')
+  expect(loungePlace(null)).toBe('bottom')
+  setLoungePlace('7', 'top')
+  expect(loungePlace('7')).toBe('top')
+  expect(loungePlace('8')).toBe('bottom')
+  setLoungePlace('7', 'bottom')
+  expect(loungePlace('7')).toBe('bottom')
+  localStorage.setItem('kownip.lounge.place.7', 'nope')
+  expect(loungePlace('7')).toBe('bottom')
+})
+
+test('a component that reads the place updates when it changes', () => {
+  const Place = () => <output>{useLoungePlace()}</output>
+  render(<Place />)
+  expect(screen.getByRole('status').textContent).toBe('bottom')
+  act(() => setLoungePlace('7', 'top'))
+  expect(screen.getByRole('status').textContent).toBe('top')
 })
 
 /* ---- the buttons ---- */
