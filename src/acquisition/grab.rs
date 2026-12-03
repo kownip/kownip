@@ -14,6 +14,7 @@ use serde_json::Value as Json;
 use thiserror::Error;
 
 use super::health::{Health, HitKind};
+use super::search::MatchedFormat;
 use crate::admin::acquisition::model::ClientSettings;
 use crate::admin::acquisition::store::{Store as ClientStore, Stored};
 use crate::download::{self, Grab, GrabSource};
@@ -109,6 +110,10 @@ pub struct GrabRequest {
     pub size: Option<u64>,
     /// The quality key read from the name.
     pub quality: Option<String>,
+    /// The custom formats it matched, with their scores under the profile.
+    pub custom_formats: Vec<MatchedFormat>,
+    /// The audio languages its name names (`release::LANGUAGES`).
+    pub languages: Vec<String>,
     /// What the release is for (JSON), if anything.
     pub target: Option<Json>,
 }
@@ -138,6 +143,10 @@ pub struct GrabRecord {
     pub size: Option<u64>,
     /// The quality key.
     pub quality: Option<String>,
+    /// The custom formats it was grabbed with, with their scores.
+    pub custom_formats: Vec<MatchedFormat>,
+    /// The audio languages its name names.
+    pub languages: Vec<String>,
     /// What it is for.
     pub target: Option<Json>,
     /// One of [`state`].
@@ -238,12 +247,22 @@ pub struct GrabStore {
 
 const COLUMNS: &str = "id, client_id, client_name, client_item_id, protocol, indexer_id, \
      release_title, guid, info_hash, size, quality, target, state, message, created_at, updated_at, \
-     request_id";
+     request_id, custom_formats, languages";
+
+/// A JSON column of a grab row, read into `T`.
+fn json_column<T: serde::de::DeserializeOwned>(column: &str, text: &str) -> Result<T, db::Error> {
+    serde_json::from_str(text).map_err(|e| db::Error::Query {
+        context: format!("read grabs.{column}"),
+        detail: e.to_string(),
+    })
+}
 
 fn scan(row: &Row) -> Result<GrabRecord, db::Error> {
     let protocol: String = row.get("protocol")?;
     let size: Option<i64> = row.get("size")?;
     let target: Option<String> = row.get("target")?;
+    let custom_formats: String = row.get("custom_formats")?;
+    let languages: String = row.get("languages")?;
     Ok(GrabRecord {
         id: row.get("id")?,
         client_id: row.get("client_id")?,
@@ -256,6 +275,8 @@ fn scan(row: &Row) -> Result<GrabRecord, db::Error> {
         info_hash: row.get("info_hash")?,
         size: size.and_then(|s| u64::try_from(s).ok()),
         quality: row.get("quality")?,
+        custom_formats: json_column("custom_formats", &custom_formats)?,
+        languages: json_column("languages", &languages)?,
         target: target.and_then(|t| serde_json::from_str(&t).ok()),
         state: row.get("state")?,
         message: row.get("message")?,
@@ -281,7 +302,7 @@ impl GrabStore {
     pub async fn insert(&self, g: &GrabRecord) -> Result<(), db::Error> {
         let sql = format!(
             "INSERT INTO grabs ({COLUMNS}) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         self.db
             .query(&sql)
@@ -302,6 +323,8 @@ impl GrabStore {
             .bind(g.created_at.0)
             .bind(g.updated_at.0)
             .bind(g.request_id.clone())
+            .bind(serde_json::to_string(&g.custom_formats).expect("formats are JSON"))
+            .bind(serde_json::to_string(&g.languages).expect("languages are JSON"))
             .execute(&self.db)
             .await?;
         Ok(())
@@ -998,6 +1021,8 @@ impl Grabber {
             info_hash,
             size: req.size,
             quality: req.quality.clone(),
+            custom_formats: req.custom_formats.clone(),
+            languages: req.languages.clone(),
             target: stored_target,
             state: state::GRABBED.into(),
             message: None,

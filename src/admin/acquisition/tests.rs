@@ -1076,6 +1076,29 @@ async fn grabs_are_sent_listed_and_refused() {
     let (status, list) = call(&app, Method::GET, uri, None, ADMIN).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list["items"][0]["id"], grab["id"]);
+    assert_eq!(grab["custom_formats"], json!([]));
+    assert_eq!(grab["languages"], json!([]));
+
+    // The formats and languages a release was grabbed with are kept.
+    let mut with_formats = release("/get/1");
+    with_formats["guid"] = json!("g-formats");
+    with_formats["custom_formats"] =
+        json!([{"name": "x265", "score": -10}, {"name": "Remux", "score": 50}]);
+    with_formats["languages"] = json!(["english", "French", "English"]);
+    let (status, grab) = call(&app, Method::POST, uri, Some(with_formats), ADMIN).await;
+    assert_eq!(status, StatusCode::CREATED, "{grab}");
+    let formats = json!([{"name": "x265", "score": -10}, {"name": "Remux", "score": 50}]);
+    assert_eq!(grab["custom_formats"], formats);
+    assert_eq!(grab["languages"], json!(["English", "French"]));
+    let (_, list) = call(&app, Method::GET, uri, None, ADMIN).await;
+    let listed = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == grab["id"])
+        .unwrap();
+    assert_eq!(listed["custom_formats"], formats);
+    assert_eq!(listed["languages"], json!(["English", "French"]));
 
     let (status, body) = call(&app, Method::POST, uri, Some(release("/get/broken")), ADMIN).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
@@ -1098,6 +1121,26 @@ async fn grabs_are_sent_listed_and_refused() {
         (
             json!({"title": "X", "protocol": "usenet", "magnet_url": "magnet:?xt=1"}),
             "magnet_url",
+        ),
+        (
+            json!({"title": "X", "protocol": "usenet", "download_url": "https://x",
+                   "languages": ["Klingon"]}),
+            "languages",
+        ),
+        (
+            json!({"title": "X", "protocol": "usenet", "download_url": "https://x",
+                   "languages": vec!["English"; 21]}),
+            "languages",
+        ),
+        (
+            json!({"title": "X", "protocol": "usenet", "download_url": "https://x",
+                   "custom_formats": [{"name": "", "score": 1}]}),
+            "custom_formats",
+        ),
+        (
+            json!({"title": "X", "protocol": "usenet", "download_url": "https://x",
+                   "custom_formats": vec![json!({"name": "F", "score": 1}); 51]}),
+            "custom_formats",
         ),
     ] {
         let (status, answer) = call(&app, Method::POST, uri, Some(body.clone()), ADMIN).await;
@@ -1489,6 +1532,8 @@ async fn a_failed_import_can_be_retried_or_removed() {
         let now = Timestamp::now();
         grabs
             .insert(&crate::acquisition::grab::GrabRecord {
+                custom_formats: Vec::new(),
+                languages: Vec::new(),
                 id: id.into(),
                 client_id: None,
                 client_name: "SAB".into(),
@@ -1602,6 +1647,8 @@ async fn deleting_a_grab_tells_the_listeners_whether_it_was_blocked() {
         let now = Timestamp::now();
         grabs
             .insert(&crate::acquisition::grab::GrabRecord {
+                custom_formats: Vec::new(),
+                languages: Vec::new(),
                 id: id.into(),
                 client_id: None,
                 client_name: "SAB".into(),
@@ -1697,6 +1744,8 @@ async fn the_grab_history_pages_and_filters() {
         let at = Timestamp(1_700_000_000_000 + n as i64 * 1000);
         grabs
             .insert(&crate::acquisition::grab::GrabRecord {
+                custom_formats: Vec::new(),
+                languages: Vec::new(),
                 id: format!("g{n}"),
                 client_id: None,
                 client_name: "SAB".into(),
