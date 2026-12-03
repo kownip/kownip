@@ -74,6 +74,19 @@ const advance = async (ms: number) => {
   if (ms === 0) await act(() => vi.advanceTimersByTimeAsync(0))
   for (let i = 0; i < ms; i++) await act(() => vi.advanceTimersByTimeAsync(1))
 }
+/**
+ * Runs the clock from timer to timer until `done` holds, and fails after `limit` ms of fake time. One act per timer,
+ * so React renders between two timers as with `advance`, and a long wait costs few acts. Setup only: a test of a
+ * timing uses `advance`, which stops at an exact time.
+ */
+const advanceUntil = async (done: () => boolean, limit: number) => {
+  const end = Date.now() + limit
+  while (!done()) {
+    if (vi.getTimerCount() === 0) throw new Error('not done, and no timer is left to run')
+    await act(() => vi.advanceTimersToNextTimerAsync())
+    if (!done() && Date.now() > end) throw new Error(`not done after ${limit} ms of fake time`)
+  }
+}
 const video = () => document.querySelector('video')!
 /** Longer than the controls' idle time, so they hide while the picture plays. */
 const IDLE_WAIT = 4000
@@ -97,12 +110,14 @@ async function open(path = '/watch/m1?title=Movie', transport: TransportFactory 
   )
   await advance(0)
 }
+/** The whole opening, in the slow (not reduced) timings, and a little more. */
+const OPENING_MS = TURN_MS + CLOSE_MS + 300 + FADE_MS + HOLD_MS + POP_MS + 100 + 20
 /** Open and run the whole intro until the picture plays and the opening button is gone. */
 async function opened(path?: string, lounge: Lounge | null = null, before: string[] = []) {
   await open(path, createLocalTransport, lounge, before)
   await fire(video(), 'loadeddata')
-  await advance(TURN_MS + CLOSE_MS + 300 + FADE_MS + 10) // the reduced-motion timings are shorter; this is enough for both
-  await advance(HOLD_MS + POP_MS + 100 + 10)
+  // A cheap query: this runs once per fake millisecond.
+  await advanceUntil(() => !document.querySelector('.pl')!.hasAttribute('data-opening'), OPENING_MS)
 }
 
 beforeEach(() => {
@@ -308,7 +323,7 @@ describe('PlayerHost', () => {
 
   it('a touch tap on the picture shows or hides the controls and never plays or pauses; a mouse click still pauses', async () => {
     await opened()
-    await advance(IDLE_WAIT)
+    await advanceUntil(() => !document.querySelector('.pl')!.hasAttribute('data-up'), IDLE_WAIT)
     expect(root()).not.toHaveAttribute('data-up') // playing, the controls have gone
     playMock.mockClear(); pauseMock.mockClear()
     const touchTap = () => { fireEvent.pointerDown(video(), { pointerType: 'touch', pointerId: 2 }); fireEvent.click(video()) }
@@ -392,27 +407,30 @@ describe('PlayerHost', () => {
     expect(vi.mocked(attachPlayback).mock.calls.length).toBe(streams)
   })
 
-  it('at phone width the cast button is in the top row, not in the bottom row; with no screen found there is none', async () => {
-    const remote = { watchAvailability: vi.fn((cb: (a: boolean) => void) => { cb(true); return Promise.resolve(1) }), cancelWatchAvailability: vi.fn(() => Promise.resolve()), prompt: vi.fn(() => Promise.resolve()) }
-    Object.defineProperty(HTMLMediaElement.prototype, 'remote', { configurable: true, get: () => remote })
-    await opened() // every media query matches here: a phone
-    const head = root().querySelector<HTMLElement>('.pl-head')!
-    const foot = root().querySelector<HTMLElement>('.pl-foot')!
-    expect(within(head).getByRole('button', { name: 'Cast' })).toBeInTheDocument()
-    expect(within(foot).queryByRole('button', { name: /^Cast/ })).toBeNull()
-    cleanup()
-    // A wide screen keeps it in the bottom row.
-    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false }))
-    await opened()
-    expect(within(root().querySelector<HTMLElement>('.pl-foot')!).getByRole('button', { name: 'Cast to a screen' })).toBeInTheDocument()
-    expect(within(root().querySelector<HTMLElement>('.pl-head')!).queryByRole('button', { name: 'Cast' })).toBeNull()
-    cleanup()
-    // No screen found: no cast button anywhere.
-    remote.watchAvailability.mockImplementation((cb: (a: boolean) => void) => { cb(false); return Promise.resolve(1) })
-    reduce(true)
-    await opened()
-    expect(screen.queryByRole('button', { name: /^(Cast|AirPlay)/ })).toBeNull()
-    delete (HTMLMediaElement.prototype as unknown as { remote?: unknown }).remote
+  describe('the cast button', () => {
+    const remote = { watchAvailability: vi.fn(), cancelWatchAvailability: vi.fn(() => Promise.resolve()), prompt: vi.fn(() => Promise.resolve()) }
+    const screens = (found: boolean) => remote.watchAvailability.mockImplementation((cb: (a: boolean) => void) => { cb(found); return Promise.resolve(1) })
+    beforeEach(() => { screens(true); Object.defineProperty(HTMLMediaElement.prototype, 'remote', { configurable: true, get: () => remote }) })
+    afterEach(() => { delete (HTMLMediaElement.prototype as unknown as { remote?: unknown }).remote })
+
+    it('at phone width is in the top row, not in the bottom row', async () => {
+      await opened() // every media query matches here: a phone
+      expect(within(root().querySelector<HTMLElement>('.pl-head')!).getByRole('button', { name: 'Cast' })).toBeInTheDocument()
+      expect(within(root().querySelector<HTMLElement>('.pl-foot')!).queryByRole('button', { name: /^Cast/ })).toBeNull()
+    })
+
+    it('on a wide screen is in the bottom row', async () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false }))
+      await opened()
+      expect(within(root().querySelector<HTMLElement>('.pl-foot')!).getByRole('button', { name: 'Cast to a screen' })).toBeInTheDocument()
+      expect(within(root().querySelector<HTMLElement>('.pl-head')!).queryByRole('button', { name: 'Cast' })).toBeNull()
+    })
+
+    it('is not there when no screen is found', async () => {
+      screens(false)
+      await opened()
+      expect(screen.queryByRole('button', { name: /^(Cast|AirPlay)/ })).toBeNull()
+    })
   })
 
   it('pauses on a click while the picture is loading', async () => {
@@ -434,7 +452,11 @@ describe('PlayerHost', () => {
     })
     it('does not throw when both plays are refused', async () => {
       playResults = ['reject', 'reject']
-      await opened()
+      // The opening stays on: the picture never plays.
+      await open()
+      await fire(video(), 'loadeddata')
+      await advanceUntil(() => playMock.mock.calls.length === 2, OPENING_MS)
+      await advance(0)
       expect(playMock).toHaveBeenCalledTimes(2)
       expect(video().paused).toBe(true)
     })
@@ -547,11 +569,13 @@ describe('a room that only the host controls', () => {
     expect(screen.getByRole('button', { name: /mute/i })).toBeEnabled()
   })
 
-  it('leaves them on for the host and for the acting host', async () => {
+  it('leaves them on for the host', async () => {
     await opened('/watch/m1?title=Movie', inRoom('u1:d1'))
     expect(screen.getByRole('button', { name: 'Forward 10 seconds' })).toBeEnabled()
     expect(screen.getByRole('slider', { name: 'Seek' })).not.toHaveAttribute('aria-disabled')
-    cleanup()
+  })
+
+  it('leaves them on for the acting host', async () => {
     await opened('/watch/m1?title=Movie', inRoom('u2:d2', { acting_host: 'u2:d2' }))
     expect(screen.getByRole('button', { name: 'Forward 10 seconds' })).toBeEnabled()
   })
