@@ -18,6 +18,8 @@ const OWNER_BATCH: usize = 500;
 pub struct Store {
     conn: Db,
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
+    /// Woken after each saved position (download ahead listens).
+    saved: Arc<tokio::sync::Notify>,
 }
 
 impl Store {
@@ -26,7 +28,15 @@ impl Store {
         Store {
             conn: database,
             now: now.unwrap_or_else(|| Arc::new(Timestamp::now)),
+            saved: Arc::default(),
         }
+    }
+
+    /// Wakes `saved` after each saved position.
+    #[must_use]
+    pub fn with_saved(mut self, saved: Arc<tokio::sync::Notify>) -> Store {
+        self.saved = saved;
+        self
     }
 
     /// Overrides the clock, so a test can make `updated_at` deterministic.
@@ -70,6 +80,7 @@ impl Store {
         .await?;
         bump_revision(&mut tx, &entry.user_id).await?;
         tx.commit().await?;
+        self.saved.notify_one();
         Ok(())
     }
 

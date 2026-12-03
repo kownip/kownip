@@ -14,6 +14,7 @@ pub mod blackhole;
 pub mod deluge;
 pub mod engine_torrent;
 pub mod engine_usenet;
+pub mod fast_start;
 pub mod nzbget;
 pub mod paths;
 pub mod qbittorrent;
@@ -24,6 +25,8 @@ pub mod usenet_check;
 
 #[cfg(test)]
 mod adapter_tests;
+#[cfg(test)]
+mod engine_prefetch_tests;
 #[cfg(test)]
 mod engine_torrent_tests;
 #[cfg(test)]
@@ -196,6 +199,8 @@ pub struct Connection {
     pub connections: Option<u32>,
     /// Built-in Usenet engine: how many articles a grab checks.
     pub verify: Verify,
+    /// Built-in Usenet engine: fast start and download ahead.
+    pub fast_start: fast_start::Settings,
 }
 
 /// How many articles the built-in Usenet engine checks (STAT) when it adds

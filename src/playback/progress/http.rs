@@ -9,8 +9,9 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::items::{Items, Summary};
+use super::row::{self, MAX_CONTINUE_SCAN};
 use super::thresholds::{self, Thresholds};
-use super::{Error, Store, KIND_EPISODE, KIND_MOVIE};
+use super::{Error, Store, KIND_EPISODE};
 use crate::catalog;
 use crate::platform::api::{self, Failure};
 use crate::platform::db;
@@ -20,9 +21,6 @@ use crate::timestamp::Timestamp;
 
 const DEFAULT_LIMIT: i64 = 20;
 const MAX_LIMIT: i64 = 100;
-/// Bounds how many entries continue-watching reads while skipping those in
-/// libraries the user cannot see.
-const MAX_CONTINUE_SCAN: i64 = 500;
 
 /// Maps an item to the library that holds it. [`catalog::Store`] implements it.
 #[async_trait::async_trait]
@@ -108,16 +106,9 @@ impl Handler {
         kind: &str,
         id: &str,
     ) -> Result<bool, Failure> {
-        let Some(owners) = &self.owners else {
-            return Ok(true);
-        };
-        match owners.owner_library_id(kind, id).await {
-            Ok(library_id) => Ok(visible(&library_id)),
-            Err(catalog::Error::NotFound) => Ok(false),
-            Err(e) => Err(Failure::internal(ProgressError(format!(
-                "library of {kind} {id}: {e}"
-            )))),
-        }
+        row::can_see(self.owners.as_deref(), visible, kind, id)
+            .await
+            .map_err(|e| Failure::internal(ProgressError(e.to_string())))
     }
 
     async fn put(&self, request: Request) -> Result<Response, Failure> {
@@ -293,55 +284,16 @@ impl Handler {
             .await
             .map_err(internal)?;
         let thresholds = thresholds::or_default(self.thresholds.as_ref());
-        let mut items: Vec<ContinueItem> = Vec::with_capacity(limit as usize);
-        let mut seen_series: std::collections::HashSet<String> = std::collections::HashSet::new();
-        for entry in entries {
-            if items.len() == limit as usize {
-                break;
-            }
-            if entry.owner_kind != KIND_MOVIE && entry.owner_kind != KIND_EPISODE {
-                continue;
-            }
-            if !thresholds.resumable(entry.position_ms, entry.duration_ms) {
-                continue;
-            }
-            if self.access.is_some()
-                && !self
-                    .can_see_item(&visible, &entry.owner_kind, &entry.owner_id)
-                    .await?
-            {
-                continue;
-            }
-            let summary = match self.items.summary(&entry.owner_kind, &entry.owner_id).await {
-                Ok(summary) => summary,
-                Err(catalog::Error::NotFound) => continue,
-                Err(e) => {
-                    tracing::warn!(item_id = %entry.owner_id, owner_kind = %entry.owner_kind, error = %e, "progress: continue-watching: load item");
-                    continue;
-                }
-            };
-            if entry.owner_kind == KIND_EPISODE && !summary.series_id.is_empty() {
-                if seen_series.contains(&summary.series_id) {
-                    continue;
-                }
-                seen_series.insert(summary.series_id.clone());
-            }
-            let next = if entry.owner_kind == KIND_EPISODE {
-                match self.items.next_episode(&entry.owner_id).await {
-                    Ok(next) => next,
-                    Err(e) => {
-                        // A failed next-episode lookup must not hide the
-                        // episode the user is already watching; keep it with no
-                        // continuation.
-                        tracing::warn!(item_id = %entry.owner_id, error = %e, "progress: continue-watching: next episode");
-                        NextLookup::default()
-                    }
-                }
-            } else {
-                NextLookup::default()
-            };
-            items.push(continue_item(&entry, &summary, next));
-        }
+        let viewer = self.access.is_some().then_some(row::Viewer {
+            visible: &visible,
+            owners: self.owners.as_deref(),
+        });
+        let items = row::continue_row(entries, &*self.items, &thresholds, limit as usize, viewer)
+            .await
+            .map_err(|e| Failure::internal(ProgressError(e.to_string())))?
+            .into_iter()
+            .map(|r| continue_item(&r.entry, &r.summary, r.next))
+            .collect();
         api::write_conditional_json(&request, &ContinueResponse { items })
     }
 }

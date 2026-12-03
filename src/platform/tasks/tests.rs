@@ -1495,12 +1495,14 @@ async fn enqueue_standalone_and_enqueue_concurrent_same_key() {
 
 #[test]
 fn lane_sizes_resolve() {
-    // Workers max(4, procs), disk 4, cpu max(1, procs/2), tmdb 1.
+    // Workers max(4, procs), disk 4, cpu max(1, procs/2), tmdb 1, prefetch and prefetch_now 1.
     let sizes = LaneSizes::default().resolve(8);
     assert_eq!(sizes[LANE_WORKERS], 8);
     assert_eq!(sizes[LANE_DISK], 4);
     assert_eq!(sizes[LANE_CPU], 4);
     assert_eq!(sizes[LANE_TMDB], 1);
+    assert_eq!(sizes[LANE_PREFETCH], 1);
+    assert_eq!(sizes[LANE_PREFETCH_NOW], 1);
 
     let small = LaneSizes::default().resolve(2);
     assert_eq!(small[LANE_WORKERS], 4);

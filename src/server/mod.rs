@@ -164,6 +164,9 @@ pub struct Deps {
     /// Called after a download client is created or updated; the app makes
     /// the scanner forget remembered probe failures.
     pub download_clients_changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The download ahead user routes (`/api/v1/fast-start`,
+    /// `/api/v1/items/{id}/warm`).
+    pub fast_start: Option<Arc<crate::acquisition::fast_start_http::Handler>>,
 }
 
 /// The process log the request middleware writes through. Go logged both
@@ -592,6 +595,9 @@ impl Server {
         }
         if let Some(progress) = deps.progress.clone() {
             progress.routes(&mut mux);
+        }
+        if let Some(fast_start) = deps.fast_start.clone() {
+            fast_start.routes(&mut mux);
         }
         if let Some(activity) = deps.activity.clone() {
             activity.routes(&mut mux);
@@ -1256,6 +1262,10 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         ))),
         diagnostics: Some(diagnostics),
         requests: Some(Arc::clone(&app.requests)),
+        fast_start: Some(Arc::new(crate::acquisition::fast_start_http::Handler::new(
+            Arc::clone(&app.fast_start),
+            Arc::clone(&app.tasks),
+        ))),
         segments: Some(Arc::new(crate::segments::http::Handler::new(
             app.db.clone(),
             app.segments.clone(),

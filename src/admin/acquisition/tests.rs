@@ -2010,6 +2010,234 @@ async fn usenet_client_connections() {
 }
 
 #[tokio::test]
+async fn usenet_client_fast_start_settings() {
+    use crate::download::fast_start::{GB, MIB};
+    let (app, _db) = app().await;
+    let post = |body: Value| {
+        let app = app.clone();
+        async move {
+            call(
+                &app,
+                Method::POST,
+                "/api/v1/admin/download-clients",
+                Some(body),
+                ADMIN,
+            )
+            .await
+        }
+    };
+    let usenet = |name: &str| {
+        json!({"name": name, "kind": "usenet", "host": "news.example", "port": 563,
+               "use_tls": true, "username": "u", "secret": "p"})
+    };
+
+    // Left out, the defaults.
+    let (status, created) = post(usenet("F1")).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let defaults = json!({
+        "fast_start": true,
+        "fast_start_bytes": 20 * GB,
+        "fast_start_head_bytes": 32 * MIB,
+        "fast_start_tail_bytes": 2 * MIB,
+        "fast_start_max_age_days": 0,
+        "prefetch_continue": true,
+        "prefetch_next_episode": true,
+        "prefetch_hover": true,
+        "prefetch_title_open": true,
+        "prefetch_connections": 2,
+        "prefetch_hover_dwell_ms": 500,
+        "prefetch_per_minute": 30,
+        "idle_connections": 2,
+    });
+    for (field, value) in defaults.as_object().unwrap() {
+        assert_eq!(&created[field], value, "{field}");
+    }
+
+    // Set on create, changed on replace, read back.
+    let mut body = usenet("F2");
+    let set = json!({
+        "fast_start": false,
+        "fast_start_bytes": 2 * GB,
+        "fast_start_head_bytes": 64 * MIB,
+        "fast_start_tail_bytes": 0,
+        "fast_start_max_age_days": 30,
+        "prefetch_continue": false,
+        "prefetch_next_episode": false,
+        "prefetch_hover": false,
+        "prefetch_title_open": false,
+        "prefetch_connections": 7,
+        "prefetch_hover_dwell_ms": 0,
+        "prefetch_per_minute": 300,
+        "idle_connections": 8,
+    });
+    for (field, value) in set.as_object().unwrap() {
+        body[field] = value.clone();
+    }
+    let (status, created) = post(body.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    for (field, value) in set.as_object().unwrap() {
+        assert_eq!(&created[field], value, "{field}");
+    }
+    let uri = format!(
+        "/api/v1/admin/download-clients/{}",
+        created["id"].as_str().unwrap()
+    );
+    body["fast_start_head_bytes"] = json!(4 * MIB);
+    let (status, changed) = call(&app, Method::PUT, &uri, Some(body), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(changed["fast_start_head_bytes"], 4 * MIB);
+    let (status, got) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["fast_start_head_bytes"], 4 * MIB);
+    assert_eq!(got["prefetch_connections"], 7);
+
+    // Each bound, just outside (8 connections, the default).
+    let outside: [(&str, Value); 13] = [
+        ("fast_start_bytes", json!(GB - 1)),
+        ("fast_start_head_bytes", json!(4 * MIB - 1)),
+        ("fast_start_head_bytes", json!(256 * MIB + 1)),
+        ("fast_start_tail_bytes", json!(-1)),
+        ("fast_start_tail_bytes", json!(32 * MIB + 1)),
+        ("fast_start_max_age_days", json!(366)),
+        ("prefetch_connections", json!(0)),
+        ("prefetch_connections", json!(8)),
+        ("prefetch_hover_dwell_ms", json!(3001)),
+        ("prefetch_per_minute", json!(0)),
+        ("prefetch_per_minute", json!(301)),
+        ("idle_connections", json!(-1)),
+        ("idle_connections", json!(9)),
+    ];
+    for (field, value) in outside {
+        let mut body = usenet("F3");
+        body[field] = value.clone();
+        let (status, answer) = post(body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{field} {value}: {answer}");
+        assert_eq!(code(&answer), "invalid_download_client");
+        assert_eq!(answer["error"]["details"]["field"], field);
+    }
+    // And on the bounds.
+    let inside: [(&str, Value); 8] = [
+        ("fast_start_head_bytes", json!(256 * MIB)),
+        ("fast_start_tail_bytes", json!(32 * MIB)),
+        ("fast_start_max_age_days", json!(365)),
+        ("prefetch_connections", json!(1)),
+        ("prefetch_hover_dwell_ms", json!(3000)),
+        ("prefetch_per_minute", json!(1)),
+        ("idle_connections", json!(0)),
+        ("fast_start", json!(true)),
+    ];
+    for (i, (field, value)) in inside.into_iter().enumerate() {
+        let mut body = usenet(&format!("F4-{i}"));
+        body[field] = value.clone();
+        let (status, answer) = post(body).await;
+        assert_eq!(status, StatusCode::CREATED, "{field} {value}: {answer}");
+        assert_eq!(answer[field], value, "{field}");
+    }
+
+    // The connection bounds follow the client's connections.
+    let mut body = usenet("F5");
+    body["connections"] = json!(3);
+    body["prefetch_connections"] = json!(3);
+    let (status, answer) = post(body.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["error"]["details"]["field"], "prefetch_connections");
+    body["prefetch_connections"] = json!(2);
+    body["idle_connections"] = json!(4);
+    let (status, answer) = post(body.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["error"]["details"]["field"], "idle_connections");
+    body["idle_connections"] = json!(3);
+    let (status, answer) = post(body).await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    // Left out with 2 connections, the defaults shrink to fit.
+    let mut body = usenet("F6");
+    body["connections"] = json!(2);
+    let (status, answer) = post(body).await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    assert_eq!(answer["prefetch_connections"], 1);
+    assert_eq!(answer["idle_connections"], 2);
+
+    // Other kinds refuse each field and show null.
+    let sab = json!({"name": "S", "kind": "sabnzbd", "host": "sab.lan", "secret": "k"});
+    for field in defaults.as_object().unwrap().keys() {
+        let mut body = sab.clone();
+        body[field] = defaults[field].clone();
+        let (status, answer) = post(body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{field}: {answer}");
+        assert_eq!(answer["error"]["details"]["field"], field.as_str());
+        assert!(answer["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("only for the usenet kind"));
+    }
+    let (status, created) = post(sab).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    for field in defaults.as_object().unwrap().keys() {
+        assert_eq!(created[field], Value::Null, "{field}");
+    }
+}
+
+#[test]
+fn fast_start_budget_is_bounded_by_the_data_volume() {
+    use crate::download::fast_start::GB;
+    use model::{check_fast_start, FastStartInput};
+    const CODE: ErrorCode = ErrorCode::InvalidDownloadClient;
+    let budget = |bytes: i64, ceiling: Option<u64>| {
+        let input = FastStartInput {
+            fast_start_bytes: Some(bytes),
+            ..Default::default()
+        };
+        check_fast_start(CODE, true, 8, &input, || ceiling)
+    };
+    let ten = Some(10 * GB);
+    assert_eq!(
+        budget(10 * GB as i64, ten).unwrap().fast_start_bytes,
+        Some(10 * GB)
+    );
+    let err = budget(10 * GB as i64 + 1, ten).unwrap_err();
+    assert!(format!("{err:?}").contains("fast_start_bytes"), "{err:?}");
+    // Less room than the smallest budget: no budget fits.
+    assert!(budget(GB as i64, Some(GB - 1)).is_err());
+    // An unknown volume bounds nothing.
+    assert!(budget(500 * GB as i64, None).is_ok());
+    // A budget left out is not checked against the volume.
+    let fields = check_fast_start(CODE, true, 8, &FastStartInput::default(), || {
+        panic!("the volume is asked only for a sent budget")
+    })
+    .unwrap();
+    assert_eq!(fields.fast_start_bytes, Some(20 * GB));
+}
+
+#[test]
+fn a_stored_client_without_fast_start_fields_takes_the_defaults() {
+    let stored = json!({
+        "name": "U", "kind": "usenet", "host": "news.example", "port": 563,
+        "use_tls": true, "url_base": "", "username": "u", "category": "kownip",
+        "priority": 1, "enabled": true, "remove_completed": true, "remove_failed": true,
+        "connections": 4
+    });
+    let settings: ClientSettings = serde_json::from_value(stored).unwrap();
+    assert_eq!(settings.fast_start, model::FastStartFields::default());
+    assert_eq!(
+        settings.fast_start_settings(),
+        crate::download::fast_start::Settings::default()
+    );
+    let connection = settings.connection(&crate::platform::secrets::Secret::default());
+    assert_eq!(
+        connection.fast_start,
+        crate::download::fast_start::Settings::default()
+    );
+    // Stored with values, they round trip flat.
+    let mut with = settings.clone();
+    with.fast_start.fast_start_head_bytes = Some(8 << 20);
+    let text = serde_json::to_value(&with).unwrap();
+    assert_eq!(text["fast_start_head_bytes"], 8 << 20);
+    let back: ClientSettings = serde_json::from_value(text).unwrap();
+    assert_eq!(back, with);
+    assert_eq!(back.fast_start_settings().fast_start_head_bytes, 8 << 20);
+}
+
+#[tokio::test]
 async fn usenet_client_verify() {
     let (app, db) = app().await;
     let post = |body: Value| {

@@ -482,7 +482,16 @@ async fn queue_reports_lanes_pending_and_running_tasks() {
         .collect();
     assert_eq!(
         names,
-        vec!["cpu", "disk", "segments", "segments_now", "tmdb", "workers"]
+        vec![
+            "cpu",
+            "disk",
+            "prefetch",
+            "prefetch_now",
+            "segments",
+            "segments_now",
+            "tmdb",
+            "workers"
+        ]
     );
     assert_eq!(json["pending"]["idle"], 0);
     assert_eq!(json["pending"]["requested"], 0);

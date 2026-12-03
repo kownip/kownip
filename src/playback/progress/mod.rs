@@ -5,6 +5,7 @@
 pub mod http;
 pub mod items;
 pub mod resume;
+pub mod row;
 pub mod series;
 pub mod store;
 pub mod thresholds;

@@ -120,6 +120,7 @@ fn settings(name: &str, kind: &str, host: &str, username: &str) -> ClientSetting
         redownload_failed: None,
         repair: None,
         tags: Vec::new(),
+        fast_start: Default::default(),
     }
 }
 

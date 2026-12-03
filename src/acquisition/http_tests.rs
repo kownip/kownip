@@ -69,6 +69,7 @@ fn client(name: &str, port: u16) -> ClientSettings {
         redownload_failed: None,
         repair: None,
         tags: Vec::new(),
+        fast_start: Default::default(),
     }
 }
 

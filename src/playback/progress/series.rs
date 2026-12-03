@@ -8,7 +8,9 @@ use http::StatusCode;
 use serde::Serialize;
 
 use super::http::Handler;
-use super::KIND_EPISODE;
+use super::items::Items;
+use super::row;
+use super::{Store, Thresholds, KIND_EPISODE};
 use crate::catalog;
 use crate::platform::api::{self, Failure, Revalidate};
 use crate::platform::identity;
@@ -173,6 +175,54 @@ impl Handler {
         }
         Ok(())
     }
+}
+
+/// The episode Play starts on series `series_id` for `user_id`: its
+/// Continue Watching episode, else the episode to watch next (as
+/// `next_episode_id`), else the first one with a file. `None`: the series
+/// is missing or no episode has a file.
+pub async fn play_episode(
+    items: &dyn Items,
+    store: &Store,
+    thresholds: &Thresholds,
+    user_id: &str,
+    series_id: &str,
+) -> Result<Option<String>, String> {
+    let (episodes, ok) = items
+        .series_episodes(series_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    if !ok {
+        return Ok(None);
+    }
+    let mut entries = store
+        .list_for_owners(user_id, KIND_EPISODE, &episodes)
+        .await
+        .map_err(|e| e.to_string())?;
+    // Newest first, as the row reads them.
+    entries.sort_by(|a, b| {
+        b.updated_at
+            .cmp(&a.updated_at)
+            .then_with(|| a.owner_id.cmp(&b.owner_id))
+    });
+    if let Some(entry) = entries.iter().find(|e| row::listed(e, thresholds)) {
+        return Ok(Some(entry.owner_id.clone()));
+    }
+    let missing = items
+        .series_missing(series_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let has_file = |id: &str| !missing.iter().any(|m| m.id == id);
+    let watched: std::collections::HashSet<&str> = entries
+        .iter()
+        .filter(|e| e.watched)
+        .map(|e| e.owner_id.as_str())
+        .collect();
+    let (next, _) = pick_next_episode(&episodes, |id| watched.contains(id), has_file);
+    if !next.is_empty() {
+        return Ok(Some(next));
+    }
+    Ok(episodes.iter().find(|id| has_file(id)).cloned())
 }
 
 /// Picks the episode to watch next from the episode ids in watch order. It is

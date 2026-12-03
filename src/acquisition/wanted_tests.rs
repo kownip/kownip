@@ -185,6 +185,7 @@ async fn env() -> Env {
             redownload_failed: None,
             repair: None,
             tags: Vec::new(),
+            fast_start: Default::default(),
         },
         &Secret::new("k"),
         Timestamp::now(),

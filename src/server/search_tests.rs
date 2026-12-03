@@ -240,6 +240,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         segments: None,
         attributions: Vec::new(),
         download_clients_changed: None,
+        fast_start: None,
         requests: None,
         issues: None,
         version: "test".to_string(),

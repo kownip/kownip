@@ -201,6 +201,8 @@ pub struct App {
     pub signer: Arc<signedlink::Signer>,
     /// The watch-progress store.
     pub progress: Arc<progress::Store>,
+    /// Download ahead (the warm routes queue through it).
+    pub fast_start: Arc<crate::acquisition::fast_start::FastStart>,
     /// The resume thresholds, changed live.
     pub thresholds: Arc<progress::Thresholds>,
     /// The playback track defaults, changed live.
@@ -777,6 +779,32 @@ impl App {
             );
         }
 
+        // Download ahead of the files users will likely play next; a saved
+        // position wakes it. It shares the resume thresholds and the
+        // progress store with the routes.
+        let resume_max = if cfg.resume_max_percent == 0 {
+            progress::DEFAULT_RESUME_MAX_PERCENT
+        } else {
+            cfg.resume_max_percent
+        };
+        let thresholds = progress::Thresholds::new(cfg.resume_min_percent, resume_max);
+        let prefetch_wake = Arc::new(tokio::sync::Notify::new());
+        let progress_store = Arc::new(
+            progress::Store::new(database.clone(), None).with_saved(Arc::clone(&prefetch_wake)),
+        );
+        let fast_start = Arc::new(crate::acquisition::fast_start::FastStart::new(
+            database.clone(),
+            Arc::clone(&progress_store),
+            Arc::clone(&store),
+            Some(Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>),
+            Arc::clone(&thresholds),
+        ));
+        if let Err(e) = crate::acquisition::fast_start::register(&scheduler, &fast_start) {
+            return Err(
+                fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+            );
+        }
+
         // Usenet stream health checks; a scan wakes the seeding.
         let usenet_health = Arc::new(
             crate::acquisition::usenet_health::UsenetHealth::new(
@@ -1073,6 +1101,14 @@ impl App {
             health_wake,
             poll_token.clone(),
         );
+        let fast_start_handle = crate::acquisition::fast_start::start_timer(
+            Arc::clone(&fast_start),
+            Arc::clone(&scheduler),
+            Arc::clone(&schedules),
+            prefetch_wake,
+            crate::acquisition::fast_start::Timing::default(),
+            poll_token.clone(),
+        );
         let export_handle = crate::export::strm::start_timer(
             Arc::clone(&export_strm),
             Arc::clone(&scheduler),
@@ -1150,14 +1186,8 @@ impl App {
             });
         }
 
-        // 28. the resume thresholds, the selection defaults, the server name
-        // and the scan interval.
-        let resume_max = if cfg.resume_max_percent == 0 {
-            progress::DEFAULT_RESUME_MAX_PERCENT
-        } else {
-            cfg.resume_max_percent
-        };
-        let thresholds = progress::Thresholds::new(cfg.resume_min_percent, resume_max);
+        // 28. the selection defaults, the server name and the scan interval
+        // (the resume thresholds are made with download ahead).
         let playback_defaults = Arc::new(selection::DefaultsHolder::new(selection_defaults(&cfg)));
         let server_name = Arc::new(Live::new(cfg.server_name.clone()));
         let signin = Arc::new(
@@ -1173,7 +1203,6 @@ impl App {
         signin.set_artwork(cfg.signin_artwork);
         let library_scan_schedule = Arc::new(Live::new(cfg.library_scan_schedule.clone()));
         let playback_ttl = Arc::new(AtomicI64::new(ttl.nanos()));
-        let progress_store_db = database.clone();
         let preferences_db = database.clone();
 
         // 29. the settings service with the applier: every setter from
@@ -1313,7 +1342,8 @@ impl App {
             schedules,
             tasks: scheduler,
             signer,
-            progress: Arc::new(progress::Store::new(progress_store_db, None)),
+            progress: progress_store,
+            fast_start,
             thresholds,
             playback_defaults,
             preferences: Arc::new(preferences::Store::new(preferences_db, None)),
@@ -1357,6 +1387,7 @@ impl App {
                     sweep_handle,
                     wanted_handle,
                     health_handle,
+                    fast_start_handle,
                     export_handle,
                 ],
             ))),

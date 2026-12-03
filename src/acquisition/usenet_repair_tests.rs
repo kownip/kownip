@@ -288,6 +288,7 @@ fn client(port: u16, repair: RepairSetting, connections: u32) -> ClientSettings 
         redownload_failed: None,
         repair: Some(repair),
         tags: Vec::new(),
+        fast_start: Default::default(),
     }
 }
 
