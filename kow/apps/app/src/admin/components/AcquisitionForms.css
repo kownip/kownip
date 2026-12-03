@@ -42,8 +42,8 @@
     background: linear-gradient(160deg, var(--logo-1), var(--logo-2), var(--logo-3));
     mask: no-repeat center / contain;
   }
-  .acq-logo[data-native="engine"] .acq-native-mark { mask-image: url(../../../../design/branding/engines/kownip-engine.svg); }
-  .acq-logo[data-native="dav"] .acq-native-mark { mask-image: url(../../../../design/branding/engines/kownip-dav.svg); }
+  .acq-logo[data-native="engine"] .acq-native-mark { mask-image: url(../../../../../design/branding/engines/kownip-engine.svg); }
+  .acq-logo[data-native="dav"] .acq-native-mark { mask-image: url(../../../../../design/branding/engines/kownip-dav.svg); }
   @media (forced-colors: active) {
     .acq-native-mark { background: CanvasText; forced-color-adjust: none; }
   }

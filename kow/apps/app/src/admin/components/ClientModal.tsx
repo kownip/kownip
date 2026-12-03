@@ -101,6 +101,12 @@ const SECTION_OF: Record<string, SectionKey> = {
   category: 'downloads', priority: 'downloads', seed_ratio: 'downloads', seed_minutes: 'downloads',
 }
 
+/** What a test says about a folder the client reports; a built-in engine runs inside kownip, so a path mapping never applies to it. */
+export function folderNote(readable: boolean, builtin: boolean): string {
+  if (readable) return 'kownip can read it'
+  return builtin ? 'kownip cannot open its own download folder; check the disk and folder permissions' : 'kownip cannot read it; add a remote path mapping'
+}
+
 function refusalFor(error: unknown): Refusal {
   if (error instanceof ApiError) {
     const field = (error.details as { field?: string } | undefined)?.field
@@ -153,6 +159,8 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
   const [repair, setRepair] = useState<Repair>(client?.repair ?? 'on')
   const [refusal, setRefusal] = useState<Refusal>()
   const [result, setResult] = useState<DownloadClientTestResult>()
+  // Whether the engine the test ran against is built in (the form may change after).
+  const [testedOwn, setTestedOwn] = useState(false)
   // The delete or save waiting for a confirm, with what would lose its source. Its counts come from the dependents
   // check before the request, or from a 409 when they changed in between.
   const [asking, setAsking] = useState<{ action: DependentsAction; counts: ClientDependents }>()
@@ -267,7 +275,8 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
 
   const runTest = () => {
     setRefusal(undefined)
-    test.mutate({ ...input(), ...(client ? { id: client.id } : {}) }, { onSuccess: setResult, onError: (e) => refuse(refusalFor(e)) })
+    const testedKind = onDemand || !!info.builtin
+    test.mutate({ ...input(), ...(client ? { id: client.id } : {}) }, { onSuccess: (r) => { setResult(r); setTestedOwn(testedKind) }, onError: (e) => refuse(refusalFor(e)) })
   }
 
   const errorOf = (field: string) => (refusal?.field === field ? refusal.text : undefined)
@@ -283,7 +292,7 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
           <ul>
             {dirs.map((dir) => (
               <li key={dir.remote}>
-                {dir.remote === dir.local ? dir.local : `${dir.remote} → ${dir.local}`}: {dir.readable ? 'kownip can read it' : 'kownip cannot read it; add a remote path mapping'}
+                {dir.remote === dir.local ? dir.local : `${dir.remote} → ${dir.local}`}: {folderNote(dir.readable, testedOwn)}
               </li>
             ))}
           </ul>
