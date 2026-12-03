@@ -17,6 +17,7 @@ import { useInTitleSheet } from './TitleSheet'
 import { ActionRow, LabelledAction, LabelledMenu, PlayLeft, PlayRow, PlaySide } from './LabelledActions'
 import { loadContinue, loadEpisode, loadLibrary, loadMore, loadSeriesEpisodes, loadSeriesProgress } from './api'
 import { DemoError, isDemo } from './demo'
+import { useFastStart, warm } from '../fast-start/warm'
 import { clock, downloadFile, isPartial, loadProgress, loadSubtitle, saveSubtitle, resumeAt, setWatched, type Progress, type SubtitlePick } from './playback'
 import { audioChoices, needsTranscode, specLine, subtitleChoices, videoLabel, type SubtitleChoice } from './specs'
 import { SeriesLanguages } from './SeriesLanguages'
@@ -1250,6 +1251,9 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const inSheet = useInTitleSheet()
   useLayoutEffect(() => { if (!reveal && !inSheet) window.scrollTo(0, 0) }, [info.id, reveal, inSheet])
   const lib = useQuery({ queryKey: ['library', info.library_id], queryFn: () => loadLibrary(info.library_id, isDemo(info.id)), retry: false })
+  // Download ahead: opening the page warms the file Play would start.
+  const warmOnOpen = useFastStart(!isDemo(info.id))?.title_open
+  useEffect(() => { if (warmOnOpen) warm(info.id, 'title_open') }, [info.id, warmOnOpen])
   const [showInfo, setShowInfo] = useState(false)
   const navigate = useNavigate()
   // Escape leaves the page, which is Back. An open menu, dialog or text field can keep the key. The episode and

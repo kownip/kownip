@@ -21,7 +21,7 @@ const NO_DEPENDENTS: Dependents = { files: 0, episodes: 0, movies: 0, open_grabs
 
 /** `dependents`: what `GET .../dependents` answers. `conflict`: the counts of a 409 `client_has_dependents` that a
     DELETE or PUT without `?dependents=` gets. */
-function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = [], opts: { dependents?: Dependents; conflict?: Dependents } = {}) {
+function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = [], opts: { dependents?: Dependents; conflict?: Dependents; fastStart?: Record<string, Record<string, unknown>> } = {}) {
   const calls: { method: string; path: string; url: string; body: Record<string, unknown> }[] = []
   let indexers = [{
     id: 'i1', name: 'Feed', kind: 'newznab', protocol: 'usenet', base_url: 'https://feed.example', api_path: '/api', api_key_set: true,
@@ -87,6 +87,15 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
     if (path === '/api/v1/admin/download-clients' && method === 'POST') return json(201, { ...clients[0]!, ...body, id: 'c2' })
     if (path === '/api/v1/admin/download-clients') return json(200, { items: clients })
     if (path.startsWith('/api/v1/admin/download-clients/') && path.endsWith('/dependents')) return json(200, opts.dependents ?? NO_DEPENDENTS)
+    if (path.startsWith('/api/v1/admin/download-clients/') && path.endsWith('/fast-start')) {
+      const stats = opts.fastStart?.[path.split('/')[5]!]
+      if (!stats) return json(404, { error: { code: 'not_found', message: 'no client' } })
+      if (method === 'DELETE') {
+        Object.assign(stats, { bytes_used: 0, entries: 0, full_entries: 0, ahead_entries: 0 })
+        return new Response(null, { status: 204 })
+      }
+      return json(200, stats)
+    }
     if (path.startsWith('/api/v1/admin/download-clients/') && (method === 'PUT' || method === 'DELETE') && opts.conflict && !url.includes('dependents=')) {
       return json(409, { error: { code: 'client_has_dependents', message: 'Library files stream from the download client.', details: opts.conflict } })
     }
@@ -519,6 +528,161 @@ test('health settings: editing shows the saved values; a client saved before the
   dialog = within(await screen.findByRole('dialog', { name: 'Edit Old' }))
   expect(dialog.getByLabelText('When a file is broken')).toHaveProperty('value', 'research')
   expect(dialog.getByLabelText('PAR2 repair')).toHaveProperty('value', 'on')
+})
+
+describe('fast start', () => {
+  const usenet = { kind: 'usenet', host: 'news.example', port: 563, use_tls: true, connections: 12 }
+  const saved = {
+    ...usenet, id: 'c3', name: 'News', fast_start: true, fast_start_bytes: 30e9, fast_start_head_bytes: 8 * 1048576, fast_start_tail_bytes: 4 * 1048576,
+    fast_start_max_age_days: 14, prefetch_continue: true, prefetch_next_episode: false, prefetch_hover: false, prefetch_title_open: true,
+    prefetch_connections: 3, prefetch_hover_dwell_ms: 700, prefetch_per_minute: 20, idle_connections: 1,
+  }
+  const stats = () => ({ enabled: true, bytes_used: 12.4e9, bytes_limit: 20e9, entries: 352, full_entries: 300, ahead_entries: 40, ceiling_bytes: 80e9, running: true, reads: 0, hits: 0 })
+  const edit = async (name: string) => {
+    const list = await screen.findByRole('list', { name: 'Download Clients' })
+    fireEvent.click(within(list).getByRole('button', { name: `Edit ${name}` }))
+    const dialog = within(await screen.findByRole('dialog', { name: `Edit ${name}` }))
+    fireEvent.click(dialog.getByRole('tab', { name: 'Fast start' }))
+    return dialog
+  }
+  const put = () => sent('PUT', '/api/v1/admin/download-clients/c3')
+
+  test('editing shows the saved values and sends them back', async () => {
+    server = fakeServer([saved], [], [], { fastStart: { c3: stats() } })
+    vi.stubGlobal('fetch', server.fetcher)
+    renderPage('/download/clients')
+    const dialog = await edit('News')
+    expect(dialog.getByLabelText('Store size')).toHaveProperty('value', '30')
+    expect(dialog.getByLabelText('Remove files not played for')).toHaveProperty('value', '14')
+    expect(dialog.getByRole('switch', { name: 'Download ahead the next episode' }).getAttribute('aria-checked')).toBe('false')
+    expect(dialog.getByLabelText('Download ahead connections')).toHaveProperty('value', '3')
+    expect(dialog.getByLabelText('Connections kept open')).toHaveProperty('value', '1')
+    expect(dialog.getByLabelText('Head size')).toHaveProperty('value', '8')
+    expect(dialog.getByText('Below 16 MB, players may reach Usenet when opening a file.')).toBeTruthy()
+
+    fireEvent.change(dialog.getByLabelText('Remove files not played for'), { target: { value: '30' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(put()).toHaveLength(1))
+    expect(put()[0]!.body).toMatchObject({
+      fast_start: true, fast_start_bytes: 30e9, fast_start_head_bytes: 8 * 1048576, fast_start_tail_bytes: 4 * 1048576, fast_start_max_age_days: 30,
+      prefetch_continue: true, prefetch_next_episode: false, prefetch_hover: false, prefetch_title_open: true, prefetch_connections: 3,
+      prefetch_hover_dwell_ms: 700, prefetch_per_minute: 20, idle_connections: 1,
+    })
+  })
+
+  test('off greys out the rest and still sends the values', async () => {
+    server = fakeServer([saved], [], [], { fastStart: { c3: stats() } })
+    vi.stubGlobal('fetch', server.fetcher)
+    renderPage('/download/clients')
+    const dialog = await edit('News')
+    fireEvent.click(dialog.getByRole('switch', { name: 'Fast start' }))
+    expect(dialog.getByLabelText('Store size')).toHaveProperty('disabled', true)
+    expect(dialog.getByLabelText('Download ahead connections')).toHaveProperty('disabled', true)
+    expect(dialog.getByRole('switch', { name: 'Download ahead Continue Watching' })).toHaveProperty('disabled', true)
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(put()).toHaveLength(1))
+    expect(put()[0]!.body).toMatchObject({ fast_start: false, fast_start_bytes: 30e9, prefetch_connections: 3, idle_connections: 1 })
+  })
+
+  test('a new Usenet client sends the defaults and leaves the connection counts to moss; other kinds send none', async () => {
+    renderPage('/download/clients')
+    const list = await screen.findByRole('list', { name: 'Download Clients' })
+    const add = async (protocol: string, name?: string) => {
+      fireEvent.click(within(list).getByRole('button', { name: /Add download client/ }))
+      const dialog = await screen.findByRole('dialog', { name: 'Add Download Client' })
+      const form = within(within(dialog).getByRole('form', { name: 'Add Download Client' }))
+      fireEvent.click(form.getByRole('radio', { name: protocol }))
+      if (name) fireEvent.click(form.getByRole('radio', { name }))
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Next' }))
+      return { panel: within(dialog), form }
+    }
+    const posted = () => sent('POST', '/api/v1/admin/download-clients')
+    let { panel } = await add('Usenet')
+    expect(panel.queryByText('Clear')).toBeNull()
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(posted()).toHaveLength(1))
+    expect(posted()[0]!.body).toMatchObject({ fast_start: true, fast_start_bytes: 20e9, fast_start_head_bytes: 32 * 1048576, fast_start_tail_bytes: 2 * 1048576, fast_start_max_age_days: 0 })
+    expect(posted()[0]!.body).not.toHaveProperty('prefetch_connections')
+    expect(posted()[0]!.body).not.toHaveProperty('idle_connections')
+
+    ;({ panel } = await add('Torrent', 'Torrent Engine'))
+    expect(panel.queryByRole('tab', { name: 'Fast start' })).toBeNull()
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(posted()).toHaveLength(2))
+    expect(posted()[1]!.body).not.toHaveProperty('fast_start')
+  })
+
+  test('Advanced is hidden until opened', async () => {
+    server = fakeServer([saved], [], [], { fastStart: { c3: stats() } })
+    vi.stubGlobal('fetch', server.fetcher)
+    renderPage('/download/clients')
+    const dialog = await edit('News')
+    const toggle = dialog.getByRole('button', { name: 'Show advanced' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(dialog.getByLabelText('Head size').closest('[inert]')).not.toBeNull()
+    fireEvent.click(toggle)
+    expect(dialog.getByRole('button', { name: 'Hide advanced' }).getAttribute('aria-expanded')).toBe('true')
+    expect(dialog.getByLabelText('Head size').closest('[inert]')).toBeNull()
+    expect(dialog.getByLabelText('Pointer rest time')).toHaveProperty('value', '700')
+  })
+
+  test('the split line follows the counts, and counts moss refuses show an error and stop the save', async () => {
+    server = fakeServer([{ ...saved, prefetch_connections: null, idle_connections: null }], [], [], { fastStart: { c3: stats() } })
+    vi.stubGlobal('fetch', server.fetcher)
+    renderPage('/download/clients')
+    const dialog = await edit('News')
+    expect(dialog.getByText('12 total: up to 2 for download ahead, 2 kept open')).toBeTruthy()
+    fireEvent.change(dialog.getByLabelText('Download ahead connections'), { target: { value: '4' } })
+    expect(dialog.getByText('12 total: up to 4 for download ahead, 2 kept open')).toBeTruthy()
+
+    fireEvent.change(dialog.getByLabelText('Download ahead connections'), { target: { value: '12' } })
+    fireEvent.change(dialog.getByLabelText('Connections kept open'), { target: { value: '13' } })
+    expect(dialog.getByText('Use fewer than the 12 connections.')).toBeTruthy()
+    expect(dialog.getByText('Use no more than the 12 connections.')).toBeTruthy()
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    expect(dialog.getByRole('tab', { name: 'Fast start, has an error' })).toBeTruthy()
+    expect(put()).toHaveLength(0)
+
+    // moss also caps both at 8.
+    fireEvent.change(dialog.getByLabelText('Download ahead connections'), { target: { value: '9' } })
+    fireEvent.change(dialog.getByLabelText('Connections kept open'), { target: { value: '9' } })
+    expect(dialog.getByText('Use 1 to 8.')).toBeTruthy()
+    expect(dialog.getByText('Use 0 to 8.')).toBeTruthy()
+
+    fireEvent.change(dialog.getByLabelText('Download ahead connections'), { target: { value: '8' } })
+    fireEvent.change(dialog.getByLabelText('Connections kept open'), { target: { value: '8' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(put()).toHaveLength(1))
+    expect(put()[0]!.body).toMatchObject({ prefetch_connections: 8, idle_connections: 8 })
+  })
+
+  test('the usage line shows the store, and Clear confirms, deletes it and reads it again', async () => {
+    server = fakeServer([saved], [], [], { fastStart: { c3: stats() } })
+    vi.stubGlobal('fetch', server.fetcher)
+    renderPage('/download/clients')
+    const dialog = await edit('News')
+    expect(await dialog.findByText('12.4 GB of 20 GB · 352 files (40 filled ahead)')).toBeTruthy()
+    const reads = sent('GET', '/api/v1/admin/download-clients/c3/fast-start').length
+    fireEvent.click(dialog.getByRole('button', { name: 'Clear' }))
+    const confirm = within(await screen.findByRole('alertdialog', { name: 'Clear the fast start store?' }))
+    expect(sent('DELETE', '/api/v1/admin/download-clients/c3/fast-start')).toHaveLength(0)
+    fireEvent.click(confirm.getByRole('button', { name: 'Clear' }))
+    await waitFor(() => expect(sent('DELETE', '/api/v1/admin/download-clients/c3/fast-start')).toHaveLength(1))
+    expect(await dialog.findByText('0 GB of 20 GB · 0 files (0 filled ahead)')).toBeTruthy()
+    expect(sent('GET', '/api/v1/admin/download-clients/c3/fast-start').length).toBeGreaterThan(reads)
+  })
+
+  test('the card chip shows the store use, or that fast start is off', async () => {
+    server = fakeServer([saved, { ...usenet, id: 'c4', name: 'Spare', fast_start: false }], [], [], { fastStart: { c3: stats(), c4: stats() } })
+    vi.stubGlobal('fetch', server.fetcher)
+    renderPage('/download/clients')
+    const list = await screen.findByRole('list', { name: 'Download Clients' })
+    const card = (name: string) => within(within(list).getByRole('button', { name: `Edit ${name}` }).closest('li')!)
+    expect(await card('News').findByText('Fast start 12.4 / 20 GB')).toBeTruthy()
+    const off = card('Spare').getByText('Fast start off')
+    expect(off.closest('.card-chip')!.hasAttribute('data-muted')).toBe(true)
+    expect(sent('GET', '/api/v1/admin/download-clients/c4/fast-start')).toHaveLength(0)
+  })
 })
 
 test('searches, shows each verdict and grabs a release', async () => {

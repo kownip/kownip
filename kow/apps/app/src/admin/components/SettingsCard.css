@@ -27,6 +27,7 @@ li.settings-card:has(.settings-card-open:focus-visible), button.settings-card:fo
 .card-chips { position: relative; z-index: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px; pointer-events: none; }
 .card-chips > * { pointer-events: auto; }
 .card-chip { position: relative; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; padding: 1px 7px; border: 1px solid var(--surface-line); border-radius: 4px; color: var(--muted); font-size: var(--fs-xs); line-height: 18px; white-space: nowrap; }
+.card-chip[data-muted] { color: var(--faint); }
 .card-chip[data-cutoff] { border-color: transparent; background: var(--accent); color: var(--ground); }
 .card-chip[data-kind="required"] { border-color: transparent; background: var(--pill-positive-bg); color: var(--pill-positive-ink); }
 .card-chip[data-kind="negate"] { border-color: transparent; background: var(--pill-negative-bg); color: var(--pill-negative-ink); }

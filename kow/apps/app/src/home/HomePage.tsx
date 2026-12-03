@@ -27,6 +27,7 @@ import { LoungeWidget } from '../lounge/LoungeWidget'
 import { WindowPhoneChrome, usePhoneLayout } from '../phone/PhoneChrome'
 import { heroReadyQuery, prepareHero, type ReadyHero } from './heroReady'
 import { PhoneHero } from './PhoneHero'
+import { useFastStart, warm } from '../fast-start/warm'
 import './HomePage.css'
 
 
@@ -863,6 +864,10 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
   const previewRequest = useRef(0)
   const pointerPreviewRequest = useRef<number | undefined>(undefined)
   const focusPreviewRequest = useRef<number | undefined>(undefined)
+  // Download ahead: a pointer that rests on a card for the server's dwell warms the title it would play.
+  const fastStart = useFastStart()
+  const warmTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(warmTimer.current), [])
   useEffect(() => {
     const pending = previewRequest
     const mode = () => { if (isKeyboardInput()) { pending.current++; pendingStep.current = undefined } }
@@ -965,6 +970,10 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
     }
   }, [client, heroRowKey, resumeReady, rowsReady])
   const preview = useHeroIntent<Title>(hero, (item, source) => {
+    if (source === 'pointer') {
+      window.clearTimeout(warmTimer.current)
+      if (fastStart?.hover) warmTimer.current = window.setTimeout(() => warm(item.id, 'hover'), fastStart.hover_dwell_ms)
+    }
     pendingStep.current = undefined
     const requestId = ++previewRequest.current
     pointerPreviewRequest.current = source === 'pointer' ? requestId : undefined
@@ -988,6 +997,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
       : Promise.resolve()
     void Promise.all([client.fetchQuery(heroReadyQuery(client, item)), hoverSettled]).then(show)
   }, () => {
+    window.clearTimeout(warmTimer.current)
     if (pointerPreviewRequest.current === previewRequest.current) previewRequest.current++
     pointerPreviewRequest.current = undefined
   }, () => {

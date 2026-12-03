@@ -62,8 +62,8 @@ export function ToggleList({ children }: { children: ReactNode }) {
   return <div className="mform-toggles mform-wide">{children}</div>
 }
 
-export function ToggleRow({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (checked: boolean) => void }) {
-  return <div className="mform-toggle"><Switch label={label} hint={hint} checked={checked} onChange={onChange} /></div>
+export function ToggleRow({ label, hint, checked, disabled, onChange }: { label: string; hint?: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
+  return <div className="mform-toggle"><Switch label={label} hint={hint} checked={checked} disabled={disabled} onChange={onChange} /></div>
 }
 
 /** A short status line: a test result, a pause, a refusal with no field. In a dialog footer it takes a whole row

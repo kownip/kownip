@@ -5,7 +5,7 @@ import { useState, type FormEvent } from 'react'
 import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, InfoIcon, PlayIcon, SearchIcon, Segmented, Select, SkeletonBar, Surface, Switch, TextInput, useErrorToast, useToast, EmptyState } from '@kow/shared'
 import { Link } from '../router'
 import {
-  canResume, clientEngineName, indexerPause, kindInfo, useActOnRequest, useHistory, useLibraryProfiles, useQueue, useRemoveGrab, useRetryGrabImport, useSetLibraryProfile, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useDeleteMapping,
+  canResume, clientEngineName, indexerPause, kindInfo, useActOnRequest, useHistory, useLibraryProfiles, useQueue, useRemoveGrab, useRetryGrabImport, useSetLibraryProfile, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useFastStart, useDeleteMapping,
   useGrab, useGrabById, useIndexers, useRequestGrabs, useMappings, useRequests, useResumeIndexer, useSaveMapping, useSearchReleases,
   type DownloadClient, type FoundRelease, type Grab, type Indexer, type QueueEntry, type ReleaseSearchInput, type RequestAction, type TitleRequest,
 } from '../api/acquisition'
@@ -18,7 +18,7 @@ import { AddCard, SettingsCard } from '../components/SettingsCard'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { episodesLine, PROVIDER_WAIT_STEP } from '../../title/acquisition'
 import { DOWNLOAD_PATH, requestDownloadsPath } from '../components/navItems'
-import { byName } from './acquisitionModel'
+import { byName, gigabytes } from './acquisitionModel'
 import { settingsKey } from './settingsModel'
 import './AcquisitionDownloads.css'
 
@@ -120,6 +120,15 @@ export function IndexersPanel() {
 
 // --- download clients --------------------------------------------------------------
 
+/** The fast start store of a built-in Usenet client: its use, or that it is off. */
+function FastStartChip({ client }: { client: DownloadClient }) {
+  const on = client.fast_start ?? true
+  const stats = useFastStart(on ? client.id : undefined)
+  if (!on) return <span className="card-chip" data-muted><span className="card-chip-text">Fast start off</span></span>
+  if (!stats.data) return null
+  return <span className="card-chip"><span className="card-chip-text">Fast start {gigabytes(stats.data.bytes_used)} / {gigabytes(stats.data.bytes_limit)} GB</span></span>
+}
+
 /** The download clients as cards, then the remote path mappings. A card's Queue action lists its downloads. */
 export function ClientsPanel() {
   const toast = useToast()
@@ -150,6 +159,7 @@ export function ClientsPanel() {
                 <span className="card-chip"><span className="card-chip-text">{info.protocol === 'usenet' ? 'Usenet' : 'Torrents'}</span></span>
                 {client.on_demand && <span className="card-chip"><span className="card-chip-text">On demand</span></span>}
                 {client.host && <span className="card-chip"><span className="card-chip-text">{client.host}{client.port ? `:${client.port}` : ''}</span></span>}
+                {client.kind === 'usenet' && <FastStartChip client={client} />}
               </span>
             </SettingsCard>
           )
