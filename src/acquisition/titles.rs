@@ -304,6 +304,7 @@ impl Item {
     /// This episode as a grab target names it.
     pub(super) fn target_episode(&self) -> Option<TargetItem> {
         self.number.map(|n| TargetItem {
+            id: self.id.clone(),
             number: n,
             absolute: self.absolute,
             alt: self.alt,
@@ -391,8 +392,10 @@ pub(super) fn worse(profile: &Profile, a: Held, b: Held) -> Held {
 }
 
 /// One episode of a grab target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TargetItem {
+    /// The episode row.
+    pub(super) id: String,
     pub(super) number: u32,
     pub(super) absolute: Option<u32>,
     pub(super) alt: Option<(u32, u32)>,
@@ -463,6 +466,14 @@ pub(crate) async fn grab_best<'a>(
             info_hash: found.item.info_hash.clone(),
             size: found.item.size,
             quality: Some(found.decision.quality.key().to_string()),
+            custom_formats: found.custom_formats.clone(),
+            languages: found
+                .release
+                .parsed
+                .languages
+                .iter()
+                .map(|l| l.to_string())
+                .collect(),
             target: Some(target.clone()),
         };
         match grabber.grab_as(&grab, manual).await {
@@ -936,6 +947,7 @@ impl TitleSearch {
                 folder: request.folder.clone(),
                 tags: request.tags.clone(),
                 client_id: request.client_id.clone(),
+                title_id: Some(title.id.clone()),
             },
             TitleKind::Series => Target::Episode {
                 library_id: title.library_id.clone(),
@@ -953,11 +965,13 @@ impl TitleSearch {
                         title: String::new(),
                         absolute: e.absolute,
                         alt: e.alt.map(|(s, n)| [s, n]),
+                        id: Some(e.id.clone()),
                     })
                     .collect(),
                 folder: request.folder.clone(),
                 tags: request.tags.clone(),
                 client_id: request.client_id.clone(),
+                title_id: Some(title.id.clone()),
             },
         };
         let mut value = serde_json::to_value(&target).expect("a target is JSON");

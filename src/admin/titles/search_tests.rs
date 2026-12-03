@@ -486,6 +486,13 @@ async fn an_episode_search_grabs_the_best_release_and_writes_automatic_history()
         "Show.S01E01.1080p.WEB-DL.H.264-BEST"
     );
     assert_eq!(body["grab"]["target"]["episodes"][0]["number"], 1);
+    // The grab names the library rows it was started from.
+    assert_eq!(body["grab"]["target"]["title_id"], series.id.as_str());
+    assert_eq!(body["grab"]["target"]["episodes"][0]["id"], e1.id.as_str());
+    // And keeps what the release was grabbed with.
+    assert_eq!(body["grab"]["custom_formats"], json!([]));
+    // The names say no language.
+    assert_eq!(body["grab"]["languages"], json!([]));
     assert_eq!(body["releases_found"], 3);
     assert_eq!(env.grabs_sent(), 1);
     assert!(env.searched_at("episodes", &e1.id).await.is_some());

@@ -14670,11 +14670,30 @@ components:
         size: { type: integer }
         quality: { type: string }
         target: { $ref: "#/components/schemas/GrabTarget" }
+        custom_formats:
+          type: array
+          maxItems: 50
+          description: The custom formats the release matched (`FoundRelease.custom_formats`). Kept on the grab.
+          items:
+            type: object
+            required: [name, score]
+            additionalProperties: false
+            properties:
+              name: { type: string, minLength: 1, maxLength: 200 }
+              score: { type: integer }
+        languages:
+          type: array
+          maxItems: 20
+          description: |
+            The audio languages of the release (`FoundRelease.languages`),
+            as language names the parser gives (`English`, `French`, ...;
+            matched without case, repeats dropped). Kept on the grab.
+          items: { type: string }
     Grab:
       type: object
       required: [id, client_id, client_name, client_item_id, protocol, indexer_id, release_title,
-                 guid, info_hash, size, quality, target, state, message, created_at, updated_at,
-                 request_id]
+                 guid, info_hash, size, quality, custom_formats, languages, target, state, message,
+                 created_at, updated_at, request_id]
       properties:
         id: { type: string }
         client_id: { type: string, nullable: true, description: Null once the client was deleted. }
@@ -14687,6 +14706,19 @@ components:
         info_hash: { type: string, nullable: true }
         size: { type: integer, nullable: true }
         quality: { type: string, nullable: true }
+        custom_formats:
+          type: array
+          description: The custom formats the release matched when it was grabbed, each with its score then. Empty for a grab made without them.
+          items:
+            type: object
+            required: [name, score]
+            properties:
+              name: { type: string }
+              score: { type: integer }
+        languages:
+          type: array
+          items: { type: string }
+          description: The audio languages of the release when it was grabbed (language names, as in `FoundRelease.languages`). Empty when none was named.
         target:
           nullable: true
           allOf:
@@ -14880,6 +14912,13 @@ components:
         imdb_id: { type: string }
         tmdb_id: { type: integer }
         tvdb_id: { type: integer, description: Episodes only. }
+        title_id:
+          type: string
+          description: |
+            The library row (the film or series id, as the title page uses)
+            the grab was started from. The import attaches the files to it;
+            when that row is gone or is not in `library_id`, the ids find the
+            title. Absent for a title not in the library yet.
         season: { type: integer, description: Episodes only; required for them. }
         episodes:
           type: array
@@ -14892,6 +14931,7 @@ components:
               number: { type: integer }
               title: { type: string }
               absolute: { type: integer, description: The absolute number (anime), when known. }
+              id: { type: string, description: The episode row, when the grab was started from the library. }
     TitleRequestInput:
       type: object
       required: [metadata_id]

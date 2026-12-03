@@ -60,9 +60,6 @@ pub(super) async fn remap_grabs(
     let tmdb: Option<u32> = ids.get("tmdb").and_then(|v| v.parse().ok());
     let tvdb: Option<u32> = ids.get("tvdb").and_then(|v| v.parse().ok());
     let imdb: Option<&String> = ids.get("imdb").filter(|v| !v.is_empty());
-    if tmdb.is_none() && tvdb.is_none() && imdb.is_none() {
-        return Ok(());
-    }
     let mut rows: HashMap<String, Row> = HashMap::new();
     for row in tx
         .query(
@@ -101,16 +98,25 @@ pub(super) async fn remap_grabs(
             imdb_id,
             season,
             episodes,
+            title_id,
             ..
         } = &mut target
         else {
             continue;
         };
-        let same = |a: Option<u32>, b: &Option<u32>| a.is_some() && a == *b;
-        let ours = *lib == library_id
-            && (same(tmdb, tmdb_id)
-                || same(tvdb, tvdb_id)
-                || matches!((imdb, imdb_id.as_ref()), (Some(a), Some(b)) if a.eq_ignore_ascii_case(b)));
+        // A target that names its series row is that row's; else (or when
+        // the row is gone) the ids say whose it is, as the import does.
+        let ours = match title_id.as_deref() {
+            Some(id) if id == series_id => true,
+            Some(id) if series_exists(tx, id).await? => false,
+            _ => {
+                let same = |a: Option<u32>, b: &Option<u32>| a.is_some() && a == *b;
+                *lib == library_id
+                    && (same(tmdb, tmdb_id)
+                        || same(tvdb, tvdb_id)
+                        || matches!((imdb, imdb_id.as_ref()), (Some(a), Some(b)) if a.eq_ignore_ascii_case(b)))
+            }
+        };
         if !ours {
             continue;
         }
@@ -127,6 +133,16 @@ pub(super) async fn remap_grabs(
             .await?;
     }
     Ok(())
+}
+
+/// Whether series row `id` exists.
+async fn series_exists(tx: &mut db::Tx, id: &str) -> Result<bool, db::Error> {
+    Ok(tx
+        .query("SELECT id FROM series WHERE id = ?")
+        .bind(id)
+        .fetch_optional_tx(tx)
+        .await?
+        .is_some())
 }
 
 /// An episode of a target in its new place: (place, the listed episode,
@@ -200,6 +216,12 @@ pub(super) fn remap_target(
                     Some(r) => r.alt.and_then(pair),
                     None => e.and_then(|e| e.alt),
                 },
+                // Rows keep their ids when they move: a listed episode
+                // names the same row; a whole season's names the moved one.
+                id: match e {
+                    Some(e) => e.id.clone(),
+                    None => id.map(str::to_string),
+                },
             })
         })
         .collect();
@@ -225,6 +247,7 @@ mod tests {
             title: String::new(),
             absolute: None,
             alt: None,
+            id: None,
         }
     }
 

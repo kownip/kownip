@@ -4075,6 +4075,90 @@ async fn scan_show_puts_an_imported_file_on_the_series_it_was_imported_for() {
     f.stop().await;
 }
 
+/// Marks the episode files `rels` as imported for `target`, and writes them.
+async fn import_marked(f: &Fixture, rels: &[&str], target: &serde_json::Value) {
+    let target = target.to_string();
+    for rel in rels {
+        crate::catalog::file_quality::put_import_mark(
+            f.db.db(),
+            &f.lib.id,
+            rel,
+            "Magic.Repo.Man.S01E01.1080p.WEB-DL-GRP",
+            Some("g1"),
+            Some(&target),
+        )
+        .await
+        .expect("mark");
+        f.write(rel, "aa");
+    }
+}
+
+/// Two series rows of one show: an imported file goes to the row its
+/// target's `title_id` names, not the oldest one.
+#[tokio::test]
+async fn scan_show_puts_an_imported_file_on_the_series_row_the_grab_named() {
+    let f = Fixture::shows().await;
+    let older = series_with_tmdb(&f, REPO_TITLE, None, "250001").await;
+    let newer = series_with_tmdb(&f, REPO_TITLE, None, "250001").await;
+    f.db.db()
+        .query("UPDATE series SET added_at = added_at + 1000 WHERE id = ?")
+        .bind(newer.as_str())
+        .execute(f.db.db())
+        .await
+        .expect("newer");
+    let e1 = "Picked Folder/Season 1/Picked Folder - S01E01.mkv";
+    let e2 = "Picked Folder/Season 1/Picked Folder - S01E02.mkv";
+    let target = serde_json::json!({
+        "kind": "episode",
+        "library_id": f.lib.id,
+        "title": REPO_TITLE,
+        "tmdb_id": 250001,
+        "season": 1,
+        "episodes": [{"number": 1}, {"number": 2}],
+        "title_id": newer,
+    });
+    import_marked(&f, &[e1, e2], &target).await;
+    f.scan().await;
+    assert_eq!(series_of(&f, e1).await, (newer.clone(), true));
+    assert_eq!(series_of(&f, e2).await, (newer, true));
+    let files: i64 =
+        f.db.db()
+            .query(
+                "SELECT COUNT(*) AS n FROM video_files v JOIN episodes e ON e.id = v.owner_id \
+             WHERE e.series_id = ?",
+            )
+            .bind(older.as_str())
+            .fetch_one(f.db.db())
+            .await
+            .expect("count")
+            .get("n")
+            .expect("n");
+    assert_eq!(files, 0);
+    f.stop().await;
+}
+
+/// A target whose `title_id` names no row (the series was removed) finds
+/// the series by its ids.
+#[tokio::test]
+async fn scan_show_finds_the_series_by_its_ids_when_the_named_row_is_gone() {
+    let f = Fixture::shows().await;
+    let id = series_with_tmdb(&f, REPO_TITLE, None, "250001").await;
+    let e1 = "Picked Folder/Season 1/Picked Folder - S01E01.mkv";
+    let target = serde_json::json!({
+        "kind": "episode",
+        "library_id": f.lib.id,
+        "title": REPO_TITLE,
+        "tmdb_id": 250001,
+        "season": 1,
+        "episodes": [{"number": 1}],
+        "title_id": "gone",
+    });
+    import_marked(&f, &[e1], &target).await;
+    f.scan().await;
+    assert_eq!(series_of(&f, e1).await, (id, true));
+    f.stop().await;
+}
+
 /// A film whose title the folder name changed (`Title: Part`) is found, not
 /// made again.
 #[tokio::test]

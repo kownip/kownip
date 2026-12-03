@@ -503,6 +503,8 @@ async fn the_only_torrent_client_takes_every_torrent_file() {
 
 fn grab(id: &str, client: &str, state: &str) -> GrabRecord {
     GrabRecord {
+        custom_formats: Vec::new(),
+        languages: Vec::new(),
         id: id.into(),
         client_id: Some(client.into()),
         client_name: "A".into(),
