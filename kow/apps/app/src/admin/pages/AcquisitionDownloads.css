@@ -60,7 +60,7 @@
       transition: color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft);
     }
     .acq-focus-clear:hover { color: var(--text); background: var(--active); }
-    .acq-focus-clear:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--text); }
+    .acq-focus-clear:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; box-shadow: 0 0 0 2px var(--text); }
     .acq-request-settings { display: grid; gap: var(--gap); max-width: 720px; }
     .acq-settings-panel { display: grid; gap: 12px; padding: var(--gap); }
     .acq-settings-panel h2 { margin: 0; font-size: var(--fs-lg); }

@@ -61,7 +61,7 @@
 }
 .toolbar .tip.tip-end { left: auto; right: 0; transform: none; }
 .toolbar .icon-btn:hover .tip,
-.toolbar .icon-btn:focus-visible .tip { opacity: 1; visibility: visible; transition-delay: 0s; }
+.toolbar .icon-btn:focus-visible:where([data-input-mode="keyboard"] *) .tip { opacity: 1; visibility: visible; transition-delay: 0s; }
 /* While the pointer is on one control, only that control's tip shows. A keyboard-focused tip
    elsewhere would otherwise sit under the hovered one, and the two labels would collide. */
 .toolbar:has(.icon-btn:hover) .icon-btn:not(:hover) .tip { opacity: 0; visibility: hidden; }

@@ -10,7 +10,7 @@
 .drawer:focus { outline: 0; }
 /* Like the preview and the confirm dialog: the sheet material lightened and more see-through, so the page shows through. */
 .drawer[data-material="sheet"] { --mat-sheet-fill: var(--glass-stage); --mat-sheet-base: var(--glass-stage-base); }
-.drawer:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.drawer:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: -2px; --focus-ring-start: -8px; }
 .drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; padding: 12px 12px 12px 24px; flex: none; border-bottom: 1px solid var(--surface-line); }
 .drawer-title { margin: 0; font-size: var(--fs-lg); line-height: 26px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 /* The title and the short line under it. */

@@ -7,5 +7,5 @@
 .size-thumb[data-thumb="preferred"] { background: var(--accent); }
 .size-thumb:hover { box-shadow: 0 0 0 4px var(--well); }
 .size-thumb:active { cursor: grabbing; }
-.size-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.size-thumb:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--accent); --focus-ring-rest: 3px; }
 }

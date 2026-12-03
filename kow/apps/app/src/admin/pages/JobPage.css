@@ -4,7 +4,7 @@
 .job-page .title-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
 .job-page .crumb { display: inline-flex; align-items: center; gap: 2px; margin-left: -4px; color: var(--faint); font-size: var(--fs-sm); text-decoration: none; }
 .job-page .crumb:hover { color: var(--text); }
-.job-page .crumb:focus-visible { outline: 0; border-radius: 6px; box-shadow: 0 0 0 2px var(--text); }
+.job-page .crumb:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; border-radius: 6px; box-shadow: 0 0 0 2px var(--text); }
 .job-page .crumb svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
 .job-page .job-body { display: grid; margin-top: 4px; }

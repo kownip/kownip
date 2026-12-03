@@ -10,7 +10,7 @@
 .mon-season-row { display: flex; align-items: center; gap: 12px; min-height: var(--setting-row-h); padding: 0 8px 0 14px; }
 .mon-season-btn { display: flex; flex: 1 1 auto; align-items: center; gap: 10px; min-width: 0; min-height: var(--setting-row-h); padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 600; text-align: left; cursor: pointer; }
 .mon-season-btn:disabled { cursor: default; }
-.mon-season-btn:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: var(--radius-item); }
+.mon-season-btn:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; border-radius: var(--radius-item); }
 .mon-season-name { flex: 1 1 auto; }
 .mon-count { color: var(--muted); font-size: var(--fs-xs); font-weight: 500; font-variant-numeric: tabular-nums; }
 .mon-season-btn svg { width: 18px; height: 18px; color: var(--muted); transform: rotate(0deg); transition: transform var(--dur-fast) var(--ease-out); }

@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { installInputModality, isKeyboardInput } from './inputModality'
+import { installInputModality, isKeyboardFocus, isKeyboardInput } from './inputModality'
 
 const move = (x: number, pointerType = 'mouse') => {
   const event = new MouseEvent('pointermove', { clientX: x, bubbles: true })
@@ -33,4 +33,29 @@ test('sustained mouse movement leaves keyboard mode, but brief or interrupted mo
     uninstall()
     vi.useRealTimers()
   }
+})
+
+test('sets data-input-mode on keydown, clears it on pointerdown and on uninstall', () => {
+  const uninstall = installInputModality()
+  const root = document.documentElement
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))
+  expect(root.dataset.inputMode).toBe('keyboard')
+  document.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+  expect(root.dataset.inputMode).toBeUndefined()
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }))
+  expect(root.dataset.inputMode).toBeUndefined()
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+  uninstall()
+  expect(root.dataset.inputMode).toBeUndefined()
+})
+
+test('isKeyboardFocus needs keyboard mode and a focus-visible match', () => {
+  const button = document.createElement('button')
+  const visible = vi.spyOn(button, 'matches').mockReturnValue(true)
+  expect(isKeyboardFocus(button)).toBe(false)
+  document.documentElement.dataset.inputMode = 'keyboard'
+  expect(isKeyboardFocus(button)).toBe(true)
+  visible.mockReturnValue(false)
+  expect(isKeyboardFocus(button)).toBe(false)
+  delete document.documentElement.dataset.inputMode
 })

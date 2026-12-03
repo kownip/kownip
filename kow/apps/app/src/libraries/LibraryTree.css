@@ -21,4 +21,4 @@
 .rt-row[data-off] svg:last-of-type { color: var(--pill-negative-ink); }
 
 /* Leave room for the spring's overshoot and the outline's thickness inside the clipped collapse containers. */
-.app .side-rail-list .side-rail-sub a.rt-row:focus-visible { --focus-ring-start: -8px; --focus-ring-rest: -1px; z-index: 1; border-radius: var(--radius-chrome); }
+.app .side-rail-list .side-rail-sub a.rt-row:focus-visible:where([data-input-mode="keyboard"] *) { --focus-ring-start: -8px; --focus-ring-rest: -1px; z-index: 1; border-radius: var(--radius-chrome); }

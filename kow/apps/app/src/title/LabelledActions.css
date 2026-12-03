@@ -19,8 +19,8 @@
 .la-label { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .la-disc { display: grid; place-items: center; width: var(--phone-action); height: var(--phone-action); border-radius: 50%; color: var(--text); transition: scale var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-soft); }
 .la-act:active .la-disc { scale: 0.94; }
-.la-act:focus-visible { outline: none; }
-.la-act:focus-visible .la-disc, .la-side:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.la-act:focus-visible:where([data-input-mode="keyboard"] *) { outline: none; }
+.la-act:focus-visible:where([data-input-mode="keyboard"] *) .la-disc, .la-side:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); outline-offset: 2px; }
 .la-act[aria-pressed="true"] .la-disc, .la-act[aria-expanded="true"] .la-disc { color: var(--accent); }
 .la-disc svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 @media (prefers-reduced-motion: reduce) { .la-disc, .la-side { transition: none; } }

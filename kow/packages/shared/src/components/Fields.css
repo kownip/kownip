@@ -15,7 +15,7 @@
 .kow-segmented span { display: flex; align-items: center; height: calc(var(--control-height) - 8px); padding: 0 14px; border-radius: var(--radius-control); color: var(--muted); font-size: var(--fs-sm); font-weight: 500; transition: color var(--dur-fast) var(--ease-soft); }
 .kow-segmented input:hover + span { color: var(--text); }
 .kow-segmented input:checked + span { color: var(--ground); font-weight: 600; }
-.kow-segmented input:focus-visible + span { box-shadow: 0 0 0 2px var(--text); }
+.kow-segmented input:focus-visible:where([data-input-mode="keyboard"] *) + span { box-shadow: 0 0 0 2px var(--text); }
 .kow-segmented input:disabled { cursor: default; }
 .kow-segmented input:disabled + span { opacity: 0.5; }
 /* The lit capsule under the chosen option, tinted by the accent. It overshoots a little and settles; the clip
@@ -43,8 +43,8 @@
 .kow-switch-thumb { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 999px; background: var(--muted); transition: translate var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft); }
 .kow-switch[aria-checked='true'] .kow-switch-track { background: var(--accent); }
 .kow-switch[aria-checked='true'] .kow-switch-thumb { translate: 16px 0; background: var(--ground); }
-.kow-switch:focus-visible { outline: 0; }
-.kow-switch:focus-visible .kow-switch-track { box-shadow: 0 0 0 2px var(--text); }
+.kow-switch:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; }
+.kow-switch:focus-visible:where([data-input-mode="keyboard"] *) .kow-switch-track { box-shadow: 0 0 0 2px var(--text); }
 .kow-switch:disabled { opacity: 0.5; cursor: default; }
 .kow-switch-text { display: grid; gap: 2px; min-width: 0; text-align: left; }
 .kow-switch-hint { color: var(--faint); font-size: var(--fs-xs); font-weight: 400; line-height: 18px; }
@@ -54,7 +54,7 @@
 .kow-choice { position: relative; display: flex; align-items: center; gap: 10px; min-height: var(--control-height); padding: 0 12px; border-radius: var(--radius-control); color: var(--text); font-size: var(--fs-sm); font-weight: 500; cursor: pointer; }
 .kow-choice input { margin: 0; accent-color: var(--accent); }
 .kow-choice:hover { background: var(--active); }
-.kow-choice:has(input:focus-visible) { box-shadow: 0 0 0 2px var(--text); }
+.kow-choice:has(input:focus-visible:where([data-input-mode="keyboard"] *)) { box-shadow: 0 0 0 2px var(--text); }
 .kow-choice[data-disabled] { color: var(--faint); cursor: default; }
 .kow-choice[data-disabled]:hover { background: none; }
 .kow-choice-hint { margin-left: auto; color: var(--faint); font-size: var(--fs-xs); font-weight: 400; }
@@ -73,9 +73,9 @@
 .kow-slider-input::-moz-range-thumb { width: var(--thumb); height: var(--thumb); border: 0; border-radius: var(--radius-control); background: var(--text); transition: scale var(--dur-fast) var(--ease-soft); }
 .kow-slider-input:hover::-webkit-slider-thumb { scale: 1.1; }
 .kow-slider-input:hover::-moz-range-thumb { scale: 1.1; }
-.kow-slider-input:focus-visible { outline: 0; }
-.kow-slider-input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--text); }
-.kow-slider-input:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--text); }
+.kow-slider-input:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; }
+.kow-slider-input:focus-visible:where([data-input-mode="keyboard"] *)::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--text); }
+.kow-slider-input:focus-visible:where([data-input-mode="keyboard"] *)::-moz-range-thumb { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--text); }
 .kow-slider[data-disabled] { opacity: 0.5; }
 .kow-slider-input:disabled { cursor: default; }
 @media (prefers-reduced-motion: reduce) { .kow-slider-input::-webkit-slider-thumb, .kow-slider-input::-moz-range-thumb { transition: none; } }
@@ -87,7 +87,7 @@
 .kow-swatch span { display: block; width: 100%; height: 100%; border-radius: var(--radius-control); box-shadow: inset 0 0 0 1px var(--control); transition: box-shadow var(--dur-fast) var(--ease-soft); }
 .kow-swatch:hover span { box-shadow: inset 0 0 0 1px var(--faint); }
 .kow-swatch input:checked + span, .kow-swatch-custom[data-selected] span { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--text); }
-.kow-swatch input:focus-visible + span { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--accent); }
+.kow-swatch input:focus-visible:where([data-input-mode="keyboard"] *) + span { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--accent); }
 .kow-swatch input:disabled { cursor: default; }
 .kow-swatch:has(input:disabled) { opacity: 0.5; }
 .kow-swatch-custom span:empty { background: conic-gradient(var(--negative), var(--warning), var(--positive), var(--accent), var(--negative)); }
@@ -110,7 +110,7 @@
 .kow-select.is-field { display: flex; width: 100%; justify-content: space-between; padding: 0 12px 0 14px; border-color: var(--control); background: var(--well); }
 .kow-select.is-field:hover, .kow-select.is-field[aria-expanded='true'] { background: var(--well); border-color: var(--faint); }
 .kow-select.is-field .kow-select-v { max-width: none; }
-.kow-select.is-field:focus-visible { outline: 0; border-color: var(--text); }
+.kow-select.is-field:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; border-color: var(--text); }
 .kow-select.is-field.is-static { border-color: transparent; background: none; padding-inline: 0; }
 
 /* The angle dial: a slider bent into a circle. An accent ring, a white dot circling on it at the angle, the value in the middle. */
@@ -119,8 +119,8 @@
 .kow-dial-track { fill: none; stroke: var(--accent); stroke-width: 6; }
 .kow-dial-dot { fill: var(--text); stroke: none; transition: scale var(--dur-fast) var(--ease-soft); transform-box: fill-box; transform-origin: center; }
 .kow-dial:hover .kow-dial-dot { scale: 1.1; }
-.kow-dial:focus-visible { outline: 0; }
-.kow-dial:focus-visible .kow-dial-dot { stroke: var(--ground); stroke-width: 2; paint-order: stroke; }
+.kow-dial:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; }
+.kow-dial:focus-visible:where([data-input-mode="keyboard"] *) .kow-dial-dot { stroke: var(--ground); stroke-width: 2; paint-order: stroke; }
 .kow-dial-value { color: var(--text); font-size: var(--fs-md); font-weight: 500; font-variant-numeric: tabular-nums; pointer-events: none; }
 .kow-dial[data-disabled] { opacity: 0.5; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .kow-dial-dot { transition: none; } }
@@ -137,7 +137,7 @@
 .kow-check input:checked + .kow-check-box, .kow-check input:indeterminate + .kow-check-box { background: var(--accent); box-shadow: none; }
 .kow-check input:checked + .kow-check-box .kow-check-tick, .kow-check input:indeterminate + .kow-check-box .kow-check-dash { stroke-dashoffset: 0; }
 .kow-check input:indeterminate + .kow-check-box .kow-check-tick { stroke-dashoffset: 14; }
-.kow-check input:focus-visible + .kow-check-box { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--text); }
+.kow-check input:focus-visible:where([data-input-mode="keyboard"] *) + .kow-check-box { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--text); }
 .kow-check input:disabled { cursor: default; }
 .kow-check input:disabled + .kow-check-box { opacity: 0.5; }
 .kow-check input:disabled:checked + .kow-check-box { background: var(--faint); }

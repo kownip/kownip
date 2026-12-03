@@ -29,7 +29,7 @@
 
 .btn.ta-act { flex-direction: column; gap: 3px; height: var(--ta-h); min-width: var(--ta-h); padding: 0 12px; border-radius: var(--ta-radius); font-size: var(--fs-2xs); font-weight: 500; line-height: 1.1; white-space: nowrap; }
 .ta-act svg { flex: none; width: var(--icon); height: var(--icon); }
-.ta-act:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.ta-act:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
 .ta-divider { flex: none; width: 1px; height: 24px; margin: 0 2px; background: var(--surface-line); }
 
 /* Reduced motion: no clip and no slide, only opacity. base.css turns transitions off here, so the row appears at once. */

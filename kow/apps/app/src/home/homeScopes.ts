@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from 'react'
-import { installInputModality, isKeyboardInput } from '@kow/shared'
+import { isKeyboardFocus, isKeyboardInput } from '@kow/shared'
 
 const focusables = (root: Element, selector: string) => Array.from(root.querySelectorAll<HTMLElement>(selector)).filter(
   (el) => !el.hasAttribute('disabled') && !el.closest('[inert], [hidden], [role="menu"], .hm-pop-panel'),
@@ -10,7 +10,6 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>, skipHero = fal
   useEffect(() => {
     const root = ref.current
     if (!root) return
-    const uninstallInputModality = installInputModality()
     let pointerMode = false
     let heroHintActive = false
     const showHeroHint = () => {
@@ -189,7 +188,7 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>, skipHero = fal
         }
         return
       }
-      if (!target.matches(':focus-visible') && !target.hasAttribute('data-keyboard-navigation')) return
+      if (!isKeyboardFocus(target) && !target.hasAttribute('data-keyboard-navigation')) return
       if (root.classList.contains('td') && target.matches('.hero-stop')) {
         document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: 'summary' }))
         return
@@ -225,7 +224,7 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>, skipHero = fal
     }
     const lostFocus = (event: FocusEvent) => { leaveHintArea(event); const gone = event.target as HTMLElement; gone.classList.remove('hm-scope-pulse'); if (gone.matches('.hero-stop')) gone.closest('.hero')?.classList.remove('hm-scope-pulse') }
     root.addEventListener('focusout', lostFocus)
-    return () => { canvas?.removeEventListener('scroll', scrollAwayFromHero); document.removeEventListener('kow:mouse-navigation', mouseNavigation); uninstallInputModality(); root.removeEventListener('keydown', keys); document.removeEventListener('keydown', start, true); root.removeEventListener('pointerdown', pointerStart); root.removeEventListener('pointermove', pointerOver); root.removeEventListener('focusout', lostFocus); root.removeEventListener('focusin', enteredFocus) }
+    return () => { canvas?.removeEventListener('scroll', scrollAwayFromHero); document.removeEventListener('kow:mouse-navigation', mouseNavigation); root.removeEventListener('keydown', keys); document.removeEventListener('keydown', start, true); root.removeEventListener('pointerdown', pointerStart); root.removeEventListener('pointermove', pointerOver); root.removeEventListener('focusout', lostFocus); root.removeEventListener('focusin', enteredFocus) }
   }, [ref, skipHero])
   useEffect(() => {
     if (!skipHero) return

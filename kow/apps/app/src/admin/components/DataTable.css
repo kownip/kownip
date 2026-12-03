@@ -21,7 +21,7 @@
 .dt th .sort { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; }
 .dt th.n .sort { display: flex; width: 100%; justify-content: flex-end; }
 .dt th .sort:hover { color: var(--text); }
-.dt th .sort:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.dt th .sort:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
 .dt th[aria-sort="ascending"] .sort, .dt th[aria-sort="descending"] .sort { color: var(--text); }
 .dt th .arrow { font-size: 10px; line-height: 1; color: var(--muted); }
 
@@ -33,13 +33,13 @@
 .dt th:hover .resize, .dt th:focus-within .resize, body.dt-resizing .dt th .resize { pointer-events: auto; }
 /* Hovering the band shows where the handle is, before the pointer is pressed. */
 .dt th .resize:hover { background: rgba(255, 255, 255, 0.06); }
-.dt th:hover .resize::after, .dt th .resize:focus-visible::after, .dt th .resize:hover::after { opacity: 1; }
-.dt th .resize:focus-visible { outline: 2px solid var(--text); outline-offset: -4px; }
+.dt th:hover .resize::after, .dt th .resize:focus-visible:where([data-input-mode="keyboard"] *)::after, .dt th .resize:hover::after { opacity: 1; }
+.dt th .resize:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: -4px; --focus-ring-start: -10px; }
 body.dt-resizing { user-select: none; -webkit-user-select: none; }
 body.dt-resizing * { cursor: col-resize !important; }
 
 .dt tbody tr[data-interactive] { cursor: pointer; }
-.dt tbody tr[tabindex]:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.dt tbody tr[tabindex]:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: -2px; --focus-ring-start: -8px; }
 .dt tbody tr[data-selected] td { background: var(--active); }
 
 /* The action column is a fixture at the table's right edge, over the page itself: it has no fill, so

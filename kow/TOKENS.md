@@ -281,6 +281,16 @@ action, never decoration. Status is always paired with text or an icon.
 | `info` | `#5aa9e6` | `#1d5fa8` | Running, neutral notice |
 | `focus` | `#7c87e8` | `#4450b8` | 2px outline, 2px offset |
 
+Focus rings show in keyboard mode only. Write `:focus-visible:where([data-input-mode="keyboard"] *)` (no specificity cost)
+in every stylesheet. `installInputModality()` in `main.tsx` sets `data-input-mode` on `<html>`. Text fields (caret fields) keep the
+plain `:focus-visible`; `focusRing.test.ts` enforces the rule and lists those exceptions. In script use `isKeyboardFocus(el)`,
+not `el.matches(':focus-visible')`.
+
+The ring pulses its `outline-offset` from `--focus-ring-start` (default 10px) to `--focus-ring-rest` (default 2px). To move
+a ring, set these two variables, not `outline-offset`. If you set the offset directly, the pulse ends at one place and the ring
+then jumps to another. In a box that clips (a scroll list, a collapse), put both values inside the element, with a few px
+of room for the spring overshoot (for example `.hm-hit`: -9px to -3px). `focusRing.test.ts` checks this too.
+
 Contrast against `bg` (dark) and `bg` (light), AA needs 4.5 for text:
 
 | Pair | Dark | Light |

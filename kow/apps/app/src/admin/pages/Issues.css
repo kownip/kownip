@@ -8,5 +8,5 @@
 .issue-report-head { display: flex; align-items: center; gap: 10px; }
 .issue-report-head h3 { flex: 1; }
 .issue-report { margin: 0; padding: 12px 14px; border-radius: var(--radius-nested); background: var(--well); color: var(--text); font-family: var(--mono); font-size: var(--fs-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.issue-report:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+.issue-report:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 1px; }
 }

@@ -40,9 +40,9 @@ button.acq-pbtn { cursor: pointer; }
 .acq-play { fill: currentColor; stroke: none; }
 .acq-pause { opacity: 0; }
 /* Hover or focus on a button that pauses: the ring gives way to the pause mark. */
-button.acq-pbtn:is(:hover, :focus-visible) .acq-picon > svg:first-child:not(:only-child) { opacity: 0; }
-button.acq-pbtn:is(:hover, :focus-visible) .acq-pause { opacity: 1; }
-button.acq-pbtn:focus-visible { outline: 2px solid var(--text); outline-offset: 4px; }
+button.acq-pbtn:is(:hover, :focus-visible:where([data-input-mode="keyboard"] *)) .acq-picon > svg:first-child:not(:only-child) { opacity: 0; }
+button.acq-pbtn:is(:hover, :focus-visible:where([data-input-mode="keyboard"] *)) .acq-pause { opacity: 1; }
+button.acq-pbtn:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 4px; }
 .acq-ptext { display: contents; }
 .acq-plabel { overflow: hidden; text-overflow: ellipsis; }
 .acq-pleft { padding-left: 10px; border-left: 1px solid color-mix(in srgb, var(--text) 25%, transparent); color: var(--muted); font-weight: 400; }
@@ -51,7 +51,7 @@ button.acq-pbtn:focus-visible { outline: 2px solid var(--text); outline-offset: 
 .acq-primary.is-wide { width: 100%; height: var(--phone-action); }
 .acq-primary svg { width: 18px; height: 18px; }
 .acq-pill:disabled { color: var(--muted); cursor: default; opacity: 1; }
-.td-ibtn.acq-danger:is(:hover, :focus-visible) { color: var(--negative); }
+.td-ibtn.acq-danger:is(:hover, :focus-visible:where([data-input-mode="keyboard"] *)) { color: var(--negative); }
 
 /* ---- the card, in the place of the row's spec line ---- */
 .td-foot.acq-foot { display: block; padding-top: 0; border-top: 0; }
@@ -101,7 +101,7 @@ button.acq-pbtn:focus-visible { outline: 2px solid var(--text); outline-offset: 
 .acq-seg[data-state="requested"] { background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--text) 45%, transparent) 0 3px, transparent 3px 6px); }
 .acq-strip-x { grid-area: 1 / 2 / 3 / 3; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: var(--radius-control); color: var(--muted); }
 .acq-strip-x svg { width: 18px; height: 18px; }
-.acq-strip-x:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.acq-strip-x:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
 .acq-strip.is-compact { gap: 6px 8px; margin: 2px 0 8px; padding-inline: 0; }
 .acq-strip.is-compact .acq-strip-sum { font-size: var(--fs-xs); }
 .acq-strip.is-compact .acq-segs { gap: 2px; }

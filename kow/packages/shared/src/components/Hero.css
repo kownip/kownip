@@ -29,7 +29,7 @@
 
 /* A keyboard stop for the whole hero. It draws nothing itself: the page rings the hero while it has focus. */
 .hero-stop { position: absolute; inset: 0; padding: 0; border: 0; border-radius: inherit; background: none; pointer-events: none; }
-.hero-stop:focus-visible { outline: none; }
+.hero-stop:focus-visible:where([data-input-mode="keyboard"] *) { outline: none; }
 
 /* The text keeps a readable measure; the action row may run wider than it. */
 .hero-copy { position: relative; display: flex; flex-direction: column; gap: 10px; width: 100%; min-height: 340px; padding: 40px var(--hero-inset); }
@@ -53,12 +53,12 @@
 .hero-previous::before { transform: none; }
 @media (hover: hover) and (pointer: fine) { :root:not([data-input-mode="keyboard"]) .hero-next:hover::before { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .hero-next::before { transition: none; } }
-.hero-next:focus-visible { outline: none; }
+.hero-next:focus-visible:where([data-input-mode="keyboard"] *) { outline: none; }
 .hero-next-disc { display: grid; place-items: center; width: var(--hero-btn-h); height: var(--hero-btn-h); border-radius: 50%; opacity: 0; scale: 0.9; transition: opacity var(--dur-base) var(--ease-soft), scale var(--dur-base) var(--ease-out); pointer-events: none; }
 .hero-next-disc svg { width: 22px; height: 22px; }
-:root:not([data-input-mode="keyboard"]) .hero-next:hover .hero-next-disc, .hero-next:focus-visible .hero-next-disc { opacity: 1; scale: 1; }
+:root:not([data-input-mode="keyboard"]) .hero-next:hover .hero-next-disc, .hero-next:focus-visible:where([data-input-mode="keyboard"] *) .hero-next-disc { opacity: 1; scale: 1; }
 .hero-next:active .hero-next-disc { scale: 0.94; transition-duration: var(--dur-fast); }
-.hero-next:focus-visible .hero-next-disc { outline: 2px solid var(--text); outline-offset: 2px; }
+.hero-next:focus-visible:where([data-input-mode="keyboard"] *) .hero-next-disc { outline: 2px solid var(--text); outline-offset: 2px; }
 @media (hover: none) { .hero-next-disc { opacity: 0.9; scale: 1; } }
 
 /* ---- actions ---- */

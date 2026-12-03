@@ -37,7 +37,7 @@
 .hm-go-hint { display: none; position: absolute; top: calc(100% + 8px); left: 50%; translate: -50% 0; z-index: 31; pointer-events: none; }
 :root[data-go-hints] .hm-go-hint { display: block; }
 :root[data-go-hints] .hm-nav-btn .tip { visibility: hidden; }
-:root:not([data-input-mode="keyboard"]) .hm-nav-btn:hover .tip, .hm-nav-btn:focus-visible .tip { opacity: 1; visibility: visible; }
+:root:not([data-input-mode="keyboard"]) .hm-nav-btn:hover .tip, .hm-nav-btn:focus-visible:where([data-input-mode="keyboard"] *) .tip { opacity: 1; visibility: visible; }
 .hm-nav-btn[aria-expanded='true'] .tip, .hm-nav[data-scrub] .tip { visibility: hidden; }
 /* The pinned shortcuts unroll to the right of the Personal shortcuts icon, out of the strip's flow so nothing beside it moves. */
 .hm-shortcuts { position: relative; display: flex; }
@@ -97,19 +97,19 @@ a.hm-item { text-decoration: none; }
 .hm-go { flex: none; display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: var(--radius-control); background: var(--text); color: var(--ground); cursor: pointer; }
 .hm-go svg { width: 20px; height: 20px; }
 .hm-go:hover { opacity: 0.85; }
-.hm-go:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.hm-go:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
 .hm-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; }
 .hm-grip { position: relative; display: block; width: 100%; height: 14px; margin: -6px 0 4px; padding: 0; border: 0; background: none; cursor: grab; touch-action: none; }
 .hm-grip:active { cursor: grabbing; }
 /* Says what the grip does, under it so it stays on screen when the panel is dragged to the top. */
 .hm-grip .tip { position: absolute; top: calc(100% + 2px); left: 50%; transform: translateX(-50%); padding: 4px 8px; color: var(--text); font-size: var(--fs-xs); white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-soft); z-index: 1; }
 /* A keyboard user gets the keys, anyone else the pointer gestures. */
-.hm-grip .tip-keys, .hm-grip:focus-visible .tip-pointer { display: none; }
-.hm-grip:focus-visible .tip-keys { display: inline; }
-.hm-grip:hover .tip, .hm-grip:focus-visible .tip { opacity: 1; visibility: visible; }
+.hm-grip .tip-keys, .hm-grip:focus-visible:where([data-input-mode="keyboard"] *) .tip-pointer { display: none; }
+.hm-grip:focus-visible:where([data-input-mode="keyboard"] *) .tip-keys { display: inline; }
+.hm-grip:hover .tip, .hm-grip:focus-visible:where([data-input-mode="keyboard"] *) .tip { opacity: 1; visibility: visible; }
 .hm-grip:active .tip { visibility: hidden; }
 .hm-grip::before { content: ''; display: block; width: 36px; height: 4px; margin: 0 auto; border-radius: 2px; background: var(--rule); transition: background-color var(--dur-fast) var(--ease-soft); }
-.hm-grip:hover::before, .hm-grip:focus-visible::before { background: var(--muted); }
+.hm-grip:hover::before, .hm-grip:focus-visible:where([data-input-mode="keyboard"] *)::before { background: var(--muted); }
 .hm-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
 .hm-chips button { height: 30px; padding: 0 14px; border: 1px solid var(--control); border-radius: var(--radius-control); background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
 .hm-chips button[aria-pressed='true'] { background: var(--text); border-color: transparent; color: var(--ground); }
@@ -121,10 +121,10 @@ a.hm-item { text-decoration: none; }
 .hm-lab { margin: 10px 4px 2px; color: var(--muted); font-size: var(--fs-xs); }
 .hm-lab span { margin-left: 4px; color: var(--faint); }
 .hm-hit { display: flex; align-items: center; gap: 12px; padding: 8px; border: 0; border-radius: var(--radius-item); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
+button.hm-hit:hover, button.hm-hit:focus-visible:where([data-input-mode="keyboard"] *) { background: var(--active); }
 /* While the field has the cursor, the first result is the one Enter picks. */
 .hm-search:has(.hm-field:focus-within) ~ .hm-results .hm-hit[data-pick] { background: var(--active); }
-.hm-hit:focus-visible { outline-offset: -2px; } /* inside the row: the list scrolls, so it clips a ring drawn outside */
+.hm-hit:focus-visible:where([data-input-mode="keyboard"] *) { --focus-ring-rest: -3px; --focus-ring-start: -9px; } /* inside the row, with room for the spring overshoot: the list scrolls, so it clips a ring drawn outside */
 .hm-hit--static { cursor: default; }
 .hm-mini { width: calc(34px * var(--finder-s, 1)); height: calc(48px * var(--finder-s, 1)); flex: none; border-radius: 6px; }
 .hm-mini--glyph { display: grid; place-items: center; background: var(--raised); color: var(--muted); }
@@ -231,23 +231,23 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 .hm-shelf:has(.hm-card--wide) .hm-row { grid-auto-columns: calc(300px * var(--cs)); }
 .hm-card { position: relative; }
 /* Keep the focused outline above neighboring artwork during its arrival pulse. */
-.hm-card:focus-visible, .hm-card:has(:focus-visible) { z-index: 1; }
+.hm-card:focus-visible:where([data-input-mode="keyboard"] *), .hm-card:has(:focus-visible:where([data-input-mode="keyboard"] *)) { z-index: 1; }
 /* When the hero has keyboard focus, keep its title prominent in its source row. */
-:root[data-input-mode="keyboard"] .hm:has(.hero:focus-visible, .hero-actions :focus-visible) .hm-row[data-hero-row] > .hm-card:not([data-hero-current]) { opacity: 0.4; }
+:root[data-input-mode="keyboard"] .hm:has(.hero:focus-visible:where([data-input-mode="keyboard"] *), .hero-actions :focus-visible:where([data-input-mode="keyboard"] *)) .hm-row[data-hero-row] > .hm-card:not([data-hero-current]) { opacity: 0.4; }
 .hm-open { display: grid; gap: 8px; align-content: start; width: 100%; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .hm-card--all { align-self: start; }
 .hm-disc-box { position: absolute; left: 0; right: 0; top: 0; display: grid; place-items: center; aspect-ratio: 2 / 3; pointer-events: none; }
 .hm-card--wide .hm-disc-box { aspect-ratio: 16 / 9; }
 .hm-disc { position: relative; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; color: var(--text); cursor: pointer; pointer-events: auto; opacity: 0; transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-fast) var(--ease-soft); }
 .hm-disc svg { width: 22px; height: 22px; margin-left: 3px; fill: currentColor; stroke: none; }
-:root:not([data-input-mode="keyboard"]) .hm-card:has(.hm-art:hover) .hm-disc, :root:not([data-input-mode="keyboard"]) .hm-disc:hover, .hm-disc:focus-visible { opacity: 1; }
+:root:not([data-input-mode="keyboard"]) .hm-card:has(.hm-art:hover) .hm-disc, :root:not([data-input-mode="keyboard"]) .hm-disc:hover, .hm-disc:focus-visible:where([data-input-mode="keyboard"] *) { opacity: 1; }
 .hm-disc[aria-busy] { opacity: 1; cursor: progress; }
 /* The ring the player shows while it loads (its keyframes), on the disc's edge. */
 .hm-ring { position: absolute; inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); overflow: visible; animation: pl-spin var(--dur-loop) var(--ease-in-out) infinite; }
 .hm-ring circle { fill: none; stroke-width: 2; stroke-linecap: round; }
 .hm-ring-track { stroke: color-mix(in srgb, var(--text) 22%, transparent); }
 .hm-ring-arc { stroke: var(--text); stroke-dasharray: 3 97; animation: pl-arc var(--dur-loop) var(--ease-in-out) infinite; }
-.hm-disc:focus-visible { background: var(--accent); color: var(--ground); scale: 1.08; outline: 2px solid var(--text); outline-offset: 2px; }
+.hm-disc:focus-visible:where([data-input-mode="keyboard"] *) { background: var(--accent); color: var(--ground); scale: 1.08; outline: 2px solid var(--text); --focus-ring-rest: 2px; }
 @media (hover: none) { .hm-disc { opacity: 0.9; } }
 .hm-art .hm-image-loading { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 0; }
 .hm-art > .hm-image { position: absolute; inset: 0; opacity: 0; }
@@ -302,7 +302,7 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
   text-align: center;
 }
 .hm-card--all .hm-art svg { width: 24px; height: 24px; }
-.hm-card--all:is(:hover, :focus-visible) .hm-art { color: var(--text); }
+.hm-card--all:is(:hover, :focus-visible:where([data-input-mode="keyboard"] *)) .hm-art { color: var(--text); }
 
 /* Loading: the shelf's cards as flat blocks at the real card size (see HomeLoading); the row does not scroll. */
 .hm-loading .hero-scrim { background: linear-gradient(90deg, color-mix(in srgb, var(--ground) 72%, transparent), transparent 65%), linear-gradient(180deg, transparent calc(100% - var(--foot)), color-mix(in srgb, var(--ground) 80%, transparent)); } /* the hero's scrim is tinted by a hue; a loading hero has none, so it stays neutral grey */
@@ -341,25 +341,26 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 @media (prefers-reduced-motion: reduce) { .hm-art, .hm-nav-btn, .hm-item { transition: none; } }
 
 /* Keyboard section focus and the one-time poster hint. */
-.hero:focus-visible, .hero:has(> .hero-stop:focus-visible) { z-index: 1; outline: 3px solid var(--text); outline-offset: 6px; }
+.hero:focus-visible:where([data-input-mode="keyboard"] *), .hero:has(> .hero-stop:focus-visible:where([data-input-mode="keyboard"] *)) { z-index: 1; outline: 3px solid var(--text); outline-offset: 6px; }
+.hero:focus-visible:where([data-input-mode="keyboard"] *) { --focus-ring-rest: 6px; --focus-ring-start: 14px; } /* the hero itself takes the global pulse; the :has() parent above does not */
 
 /* Focus outlines follow the rounded shape of keyboard targets. */
 .hm-brand, .hm-open, .hm-card--all { border-radius: var(--radius-item); }
 .hm-round { border-radius: 50%; }
 
 /* A brief pulse marks arrival in a new keyboard section. */
-.hm-bar :focus-visible, .hero-actions :focus-visible, .hm-open:focus-visible, .hm-card--all:focus-visible { outline-offset: 6px; }
-.hm-scope-pulse:focus-visible { animation: hm-focus-pulse var(--dur-slow) var(--ease-elastic); }
-.td-pick.hm-scope-pulse:focus-visible::after, .hero.hm-scope-pulse:has(> .hero-stop:focus-visible) { animation: hm-focus-pulse var(--dur-slow) var(--ease-elastic); }
+.hm-bar :focus-visible:where([data-input-mode="keyboard"] *), .hero-actions :focus-visible:where([data-input-mode="keyboard"] *), .hm-open:focus-visible:where([data-input-mode="keyboard"] *), .hm-card--all:focus-visible:where([data-input-mode="keyboard"] *) { --focus-ring-rest: 6px; --focus-ring-start: 14px; }
+.hm-scope-pulse:focus-visible:where([data-input-mode="keyboard"] *) { animation: hm-focus-pulse var(--dur-slow) var(--ease-elastic); }
+.td-pick.hm-scope-pulse:focus-visible:where([data-input-mode="keyboard"] *)::after, .hero.hm-scope-pulse:has(> .hero-stop:focus-visible:where([data-input-mode="keyboard"] *)) { animation: hm-focus-pulse var(--dur-slow) var(--ease-elastic); }
 @keyframes hm-focus-pulse {
   0% { outline-offset: 14px; }
   100% { outline-offset: 6px; }
 }
 @supports (animation-timing-function: linear(0, 1)) {
-  .hm-scope-pulse:focus-visible, .td-pick.hm-scope-pulse:focus-visible::after, .hero.hm-scope-pulse:has(> .hero-stop:focus-visible) { animation-timing-function: var(--ease-spring); }
+  .hm-scope-pulse:focus-visible:where([data-input-mode="keyboard"] *), .td-pick.hm-scope-pulse:focus-visible:where([data-input-mode="keyboard"] *)::after, .hero.hm-scope-pulse:has(> .hero-stop:focus-visible:where([data-input-mode="keyboard"] *)) { animation-timing-function: var(--ease-spring); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .hm-scope-pulse:focus-visible, .td-pick.hm-scope-pulse:focus-visible::after, .hero.hm-scope-pulse:has(> .hero-stop:focus-visible) { animation: none; }
+  .hm-scope-pulse:focus-visible:where([data-input-mode="keyboard"] *), .td-pick.hm-scope-pulse:focus-visible:where([data-input-mode="keyboard"] *)::after, .hero.hm-scope-pulse:has(> .hero-stop:focus-visible:where([data-input-mode="keyboard"] *)) { animation: none; }
 }
 
 /* ---- phone (760px and below): the phone chrome replaces the bar; the hero follows the kownip iOS app ---- */
