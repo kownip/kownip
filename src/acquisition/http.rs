@@ -26,6 +26,7 @@ use serde_json::json;
 use super::activity::{Activity, Live, Look};
 use super::grab::{protocol_key, state as grab_state, GrabRecord};
 use super::import::Target;
+use super::redownload::researching;
 use super::requests::{
     is_searching, state as req_state, Actor, Coverage, NewRequest, RequestError, RequestRecord,
     Requests, TitleOptions, MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, MONITOR_VALUES,
@@ -342,6 +343,15 @@ struct AcquisitionGrab<'a> {
     client_error: Option<String>,
     can_pause: bool,
     episodes: Vec<u32>,
+    /// The grab failed and its items are being searched again now.
+    researching: bool,
+}
+
+/// Whether the acquisition route leaves `g`'s client unasked: every grab
+/// that is not active (an imported grab, or a failed or removed one shown
+/// while it is searched again).
+fn done_with_client(g: &GrabRecord) -> bool {
+    !grab_state::ACTIVE.contains(&g.state.as_str())
 }
 
 /// The episode numbers a grab holds, lowest first: those its target lists,
@@ -859,7 +869,9 @@ impl Handler {
 
     /// `GET /api/v1/titles/{id}/acquisition`: the title's open requests,
     /// each with its open grab, and (for an administrator) the open grabs
-    /// for the title that no request holds. A grab imported less than
+    /// for the title that no request holds. A grab no request holds that
+    /// failed stays while its items are searched again (`researching`), so
+    /// the title does not look empty until the next grab. A grab imported less than
     /// [`LINGER_FOR`] ago whose files the catalog does not have yet stays,
     /// with its (now `available`) request, so the title does not look
     /// empty between the import and the scan. A user who is not an
@@ -877,6 +889,17 @@ impl Handler {
         };
         let grab_store = self.requests.grabber().grab_store();
         let mut open: Vec<GrabRecord> = grab_store.active().await.map_err(Failure::internal)?;
+        // Read once: a search that ends during this request still shows,
+        // with its flag, rather than as a bare failed grab.
+        let researching: std::collections::HashSet<String> = researching().into_iter().collect();
+        for grab_id in &researching {
+            if open.iter().any(|g| &g.id == grab_id) {
+                continue;
+            }
+            if let Some(g) = grab_store.get(grab_id).await.map_err(Failure::internal)? {
+                open.push(g);
+            }
+        }
         let since = Timestamp::now().sub(crate::timestamp::Duration::from_std(LINGER_FOR));
         let lingering: Vec<GrabRecord> = grab_store
             .lingering_imports(since)
@@ -960,10 +983,11 @@ impl Handler {
             (Activity::default(), std::collections::HashMap::new())
         } else {
             let clients = self.requests.grabber().client_store();
-            // Imported grabs are done with their client.
+            // Grabs that are over (imported, or failed and searched again)
+            // are done with their client.
             let in_client: Vec<GrabRecord> = grabs
                 .iter()
-                .filter(|g| g.state != grab_state::IMPORTED)
+                .filter(|g| !done_with_client(g))
                 .cloned()
                 .collect();
             let activity = Activity::ask(clients, &self.client_http, &in_client)
@@ -1040,7 +1064,7 @@ impl Handler {
                 }),
                 grab: g.map(|g| {
                     let imported = g.state == grab_state::IMPORTED;
-                    let look = if imported {
+                    let look = if done_with_client(g) {
                         Look {
                             live: None,
                             client_error: None,
@@ -1066,6 +1090,7 @@ impl Handler {
                         client_error: look.client_error,
                         can_pause: look.can_pause,
                         episodes: grab_episodes(g, season, &episode_counts),
+                        researching: researching.contains(&g.id),
                     }
                 }),
             })

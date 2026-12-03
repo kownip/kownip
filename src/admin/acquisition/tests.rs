@@ -1076,6 +1076,29 @@ async fn grabs_are_sent_listed_and_refused() {
     let (status, list) = call(&app, Method::GET, uri, None, ADMIN).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list["items"][0]["id"], grab["id"]);
+    assert_eq!(grab["custom_formats"], json!([]));
+    assert_eq!(grab["languages"], json!([]));
+
+    // The formats and languages a release was grabbed with are kept.
+    let mut with_formats = release("/get/1");
+    with_formats["guid"] = json!("g-formats");
+    with_formats["custom_formats"] =
+        json!([{"name": "x265", "score": -10}, {"name": "Remux", "score": 50}]);
+    with_formats["languages"] = json!(["english", "French", "English"]);
+    let (status, grab) = call(&app, Method::POST, uri, Some(with_formats), ADMIN).await;
+    assert_eq!(status, StatusCode::CREATED, "{grab}");
+    let formats = json!([{"name": "x265", "score": -10}, {"name": "Remux", "score": 50}]);
+    assert_eq!(grab["custom_formats"], formats);
+    assert_eq!(grab["languages"], json!(["English", "French"]));
+    let (_, list) = call(&app, Method::GET, uri, None, ADMIN).await;
+    let listed = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["id"] == grab["id"])
+        .unwrap();
+    assert_eq!(listed["custom_formats"], formats);
+    assert_eq!(listed["languages"], json!(["English", "French"]));
 
     let (status, body) = call(&app, Method::POST, uri, Some(release("/get/broken")), ADMIN).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
@@ -1098,6 +1121,26 @@ async fn grabs_are_sent_listed_and_refused() {
         (
             json!({"title": "X", "protocol": "usenet", "magnet_url": "magnet:?xt=1"}),
             "magnet_url",
+        ),
+        (
+            json!({"title": "X", "protocol": "usenet", "download_url": "https://x",
+                   "languages": ["Klingon"]}),
+            "languages",
+        ),
+        (
+            json!({"title": "X", "protocol": "usenet", "download_url": "https://x",
+                   "languages": vec!["English"; 21]}),
+            "languages",
+        ),
+        (
+            json!({"title": "X", "protocol": "usenet", "download_url": "https://x",
+                   "custom_formats": [{"name": "", "score": 1}]}),
+            "custom_formats",
+        ),
+        (
+            json!({"title": "X", "protocol": "usenet", "download_url": "https://x",
+                   "custom_formats": vec![json!({"name": "F", "score": 1}); 51]}),
+            "custom_formats",
         ),
     ] {
         let (status, answer) = call(&app, Method::POST, uri, Some(body.clone()), ADMIN).await;
@@ -1489,6 +1532,8 @@ async fn a_failed_import_can_be_retried_or_removed() {
         let now = Timestamp::now();
         grabs
             .insert(&crate::acquisition::grab::GrabRecord {
+                custom_formats: Vec::new(),
+                languages: Vec::new(),
                 id: id.into(),
                 client_id: None,
                 client_name: "SAB".into(),
@@ -1602,6 +1647,8 @@ async fn deleting_a_grab_tells_the_listeners_whether_it_was_blocked() {
         let now = Timestamp::now();
         grabs
             .insert(&crate::acquisition::grab::GrabRecord {
+                custom_formats: Vec::new(),
+                languages: Vec::new(),
                 id: id.into(),
                 client_id: None,
                 client_name: "SAB".into(),
@@ -1697,6 +1744,8 @@ async fn the_grab_history_pages_and_filters() {
         let at = Timestamp(1_700_000_000_000 + n as i64 * 1000);
         grabs
             .insert(&crate::acquisition::grab::GrabRecord {
+                custom_formats: Vec::new(),
+                languages: Vec::new(),
                 id: format!("g{n}"),
                 client_id: None,
                 client_name: "SAB".into(),
@@ -2725,4 +2774,129 @@ async fn indexer_and_client_tags_round_trip() {
         let (_, read) = call(&app, Method::GET, &uri, None, ADMIN).await;
         assert_eq!(read["tags"], json!(["4k", "anime"]), "{collection}");
     }
+}
+
+/// A built-in engine client body for the test endpoint; `kind` is `usenet`
+/// or `torrent`.
+fn builtin(kind: &str, port: u16, category: &str, on_demand: bool) -> Value {
+    json!({
+        "name": "Engine",
+        "kind": kind,
+        "host": "127.0.0.1",
+        "port": port,
+        "category": category,
+        "on_demand": on_demand,
+    })
+}
+
+/// Sets the Usenet engine's folder; the first call in the process wins.
+fn usenet_folder() {
+    let folder: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
+    crate::download::engine_usenet::configure(folder.path().to_path_buf());
+}
+
+#[tokio::test]
+async fn a_builtin_usenet_test_creates_the_folder_it_reports() {
+    usenet_folder();
+    let nntp = infinidysk_testkit::LoopbackServer::start(Vec::new())
+        .await
+        .unwrap();
+    let (app, _db) = app().await;
+    let (status, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-client-tests",
+        Some(builtin(
+            "usenet",
+            nntp.addr().port(),
+            "fresh-test-folder",
+            false,
+        )),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["ok"], true, "{result}");
+    let dirs = result["output_dirs"].as_array().unwrap();
+    assert_eq!(dirs.len(), 1, "{result}");
+    assert_eq!(dirs[0]["readable"], true, "{result}");
+    assert!(
+        std::path::Path::new(dirs[0]["local"].as_str().unwrap()).is_dir(),
+        "{result}"
+    );
+}
+
+#[tokio::test]
+async fn an_on_demand_builtin_usenet_test_reports_no_folder() {
+    usenet_folder();
+    let nntp = infinidysk_testkit::LoopbackServer::start(Vec::new())
+        .await
+        .unwrap();
+    let (app, _db) = app().await;
+    let (status, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-client-tests",
+        Some(builtin(
+            "usenet",
+            nntp.addr().port(),
+            "on-demand-test",
+            true,
+        )),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["output_dirs"], json!([]), "{result}");
+}
+
+/// Configures the torrent engine (once per process) with no DHT, trackers
+/// or persistence, so it starts without a network.
+fn torrent_engine() {
+    let folder: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
+    crate::download::engine_torrent::configure(crate::download::engine_torrent::EngineOptions {
+        folder: folder.path().to_path_buf(),
+        ..Default::default()
+    });
+}
+
+#[tokio::test]
+async fn a_builtin_torrent_test_creates_the_folder_it_reports() {
+    torrent_engine();
+    let (app, _db) = app().await;
+    let (status, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-client-tests",
+        Some(builtin("torrent", 1, "fresh-torrent-folder", false)),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["ok"], true, "{result}");
+    let dirs = result["output_dirs"].as_array().unwrap();
+    assert_eq!(dirs.len(), 1, "{result}");
+    assert_eq!(dirs[0]["readable"], true, "{result}");
+    assert!(
+        std::path::Path::new(dirs[0]["local"].as_str().unwrap()).is_dir(),
+        "{result}"
+    );
+}
+
+#[tokio::test]
+async fn an_on_demand_builtin_torrent_test_reports_no_folder() {
+    torrent_engine();
+    let (app, _db) = app().await;
+    let (status, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-client-tests",
+        Some(builtin("torrent", 1, "on-demand-torrent", true)),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["output_dirs"], json!([]), "{result}");
 }

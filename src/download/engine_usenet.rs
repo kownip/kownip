@@ -1742,13 +1742,20 @@ impl DownloadClient for BuiltinUsenet {
         let engine = engine(&Server::of(&self.connection)).await?;
         // A connection and a login prove the provider works.
         engine.client.warm().await;
+        // On demand writes nothing to disk, so there is no folder to
+        // report. Otherwise the engine owns the folder and creates it, so
+        // the check shows a real disk or permission problem, not a folder
+        // no download has written to yet.
+        let output_dirs = if self.connection.on_demand {
+            Vec::new()
+        } else {
+            let folder = engine.folder().join(safe(self.connection.category()));
+            let _ = tokio::fs::create_dir_all(&folder).await;
+            vec![folder.display().to_string()]
+        };
         Ok(ClientStatus {
             version: "infinidysk".into(),
-            output_dirs: vec![engine
-                .folder()
-                .join(safe(self.connection.category()))
-                .display()
-                .to_string()],
+            output_dirs,
         })
     }
 

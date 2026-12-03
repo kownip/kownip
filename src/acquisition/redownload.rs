@@ -2,6 +2,10 @@
 //! failed or an administrator removed and blocklisted it (Sonarr's
 //! "redownload failed" and "remove and blocklist"). A grab a request holds is
 //! searched for by the request (`Requests`).
+//!
+//! While such a search runs, the grab it replaces is marked
+//! ([`is_researching`]), so a title's acquisition list keeps showing the
+//! failed grab as searching again instead of nothing.
 
 use std::sync::Arc;
 
@@ -11,6 +15,63 @@ use super::requests::RequestStore;
 use super::titles::{TitleKind, TitleSearch};
 use crate::catalog::history::{self, TitleRef};
 use crate::platform::db::Db;
+
+/// Grabs whose items are being searched again in this process now, by id,
+/// with how many searches hold each (a failure and a "remove and blocklist"
+/// of one grab can overlap). Process-wide so that the acquisition route can
+/// read it; ids are unique, so tests do not see each other.
+static RESEARCHING: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, usize>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Whether the items of grab `grab_id` are being searched again now.
+pub fn is_researching(grab_id: &str) -> bool {
+    RESEARCHING
+        .lock()
+        .expect("researching")
+        .get(grab_id)
+        .is_some_and(|n| *n > 0)
+}
+
+/// Every grab whose items are being searched again now.
+pub fn researching() -> Vec<String> {
+    RESEARCHING
+        .lock()
+        .expect("researching")
+        .iter()
+        .filter(|(_, n)| **n > 0)
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// Marks a grab as searched again until dropped, also when the search
+/// fails or panics.
+#[must_use]
+pub(crate) struct Researching(String);
+
+impl Researching {
+    /// Marks `grab_id`.
+    pub(crate) fn mark(grab_id: &str) -> Researching {
+        *RESEARCHING
+            .lock()
+            .expect("researching")
+            .entry(grab_id.to_string())
+            .or_default() += 1;
+        Researching(grab_id.to_string())
+    }
+}
+
+impl Drop for Researching {
+    fn drop(&mut self) {
+        let mut set = RESEARCHING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = set.get_mut(&self.0) {
+            *n -= 1;
+            if *n == 0 {
+                set.remove(&self.0);
+            }
+        }
+    }
+}
 
 /// Searches again for grabs without a request.
 #[derive(Clone)]
@@ -78,11 +139,17 @@ impl Redownload {
         }
     }
 
-    /// Runs [`research`](Self::research) in the background.
+    /// Runs [`research`](Self::research) in the background. The grab is
+    /// marked before this returns, so it shows as searched again from the
+    /// moment its failure is reported until the search ends.
     fn spawn(&self, grab_id: &str) {
+        let mark = Researching::mark(grab_id);
         let this = self.clone();
         let grab_id = grab_id.to_string();
-        tokio::spawn(async move { this.research(&grab_id).await });
+        tokio::spawn(async move {
+            this.research(&grab_id).await;
+            drop(mark);
+        });
     }
 }
 

@@ -119,6 +119,8 @@ async fn grab_and_poll(prefix: &str, verify: Option<Verify>) -> Run {
     let grabs = GrabStore::new(db.db().clone());
     grabs
         .insert(&GrabRecord {
+            custom_formats: Vec::new(),
+            languages: Vec::new(),
             id: "g1".into(),
             client_id: Some("u0".into()),
             client_name: "Usenet".into(),
@@ -132,6 +134,7 @@ async fn grab_and_poll(prefix: &str, verify: Option<Verify>) -> Run {
             quality: None,
             target: Some(
                 serde_json::to_value(Target::Movie {
+                    title_id: None,
                     library_id: "lm".into(),
                     title: "The Movie".into(),
                     year: Some(2021),

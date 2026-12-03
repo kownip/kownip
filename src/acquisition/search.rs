@@ -82,7 +82,7 @@ pub struct Found {
 }
 
 /// One custom format a release matches.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MatchedFormat {
     /// The format's name.
     pub name: String,

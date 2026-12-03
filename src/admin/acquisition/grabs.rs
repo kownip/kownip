@@ -10,8 +10,9 @@ use serde_json::json;
 use super::{client_problem, Handler};
 use crate::acquisition::grab::{protocol_key, GrabError, GrabRecord, GrabRequest};
 use crate::acquisition::import::Target;
+use crate::acquisition::search::MatchedFormat;
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
-use crate::release::Protocol;
+use crate::release::{Protocol, LANGUAGES};
 use crate::timestamp::Timestamp;
 
 /// The body of a grab: a release as `searchReleases` listed it.
@@ -36,10 +37,33 @@ pub(super) struct GrabBody {
     size: Option<u64>,
     #[serde(default)]
     quality: Option<String>,
+    /// The custom formats the search matched, as it listed them.
+    #[serde(default)]
+    custom_formats: Vec<FormatBody>,
+    /// The audio languages the search read from the name.
+    #[serde(default)]
+    languages: Vec<String>,
     /// What the release is for, so a finished download can be imported.
     #[serde(default)]
     target: Option<serde_json::Value>,
 }
+
+/// One custom format of a grab body.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FormatBody {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    score: i32,
+}
+
+/// The most custom formats a grab body may list.
+const MAX_FORMATS: usize = 50;
+/// The most languages a grab body may list.
+const MAX_LANGUAGES: usize = 20;
+/// The longest custom format name a grab body may give.
+const MAX_FORMAT_NAME: usize = 200;
 
 /// The answer to a grab that failed: `protocol` is the release's.
 pub(crate) fn grab_failure(e: GrabError, protocol: Protocol) -> Failure {
@@ -109,6 +133,8 @@ pub(crate) struct GrabView<'a> {
     info_hash: Option<&'a str>,
     size: Option<u64>,
     quality: Option<&'a str>,
+    custom_formats: &'a [MatchedFormat],
+    languages: &'a [String],
     target: Option<&'a serde_json::Value>,
     state: &'a str,
     message: Option<&'a str>,
@@ -130,6 +156,8 @@ pub(crate) fn grab_view(g: &GrabRecord) -> GrabView<'_> {
         info_hash: g.info_hash.as_deref(),
         size: g.size,
         quality: g.quality.as_deref(),
+        custom_formats: &g.custom_formats,
+        languages: &g.languages,
         target: g.target.as_ref(),
         state: &g.state,
         message: g.message.as_deref(),
@@ -222,6 +250,61 @@ impl GrabBody {
                 Some(serde_json::to_value(&target).expect("a target is JSON"))
             }
         };
+        if self.custom_formats.len() > MAX_FORMATS {
+            return Err(Invalid::new("custom_formats", Expected::List, Got::TooLong)
+                .max(MAX_FORMATS)
+                .error(
+                    ErrorCode::InvalidGrab,
+                    format!("custom_formats has at most {MAX_FORMATS} items"),
+                )
+                .into());
+        }
+        let mut custom_formats = Vec::with_capacity(self.custom_formats.len());
+        for f in self.custom_formats {
+            let name = f.name.trim().to_string();
+            if name.is_empty() {
+                return Err(invalid(
+                    "custom_formats",
+                    Got::Missing,
+                    "each custom format needs a name",
+                ));
+            }
+            if name.chars().count() > MAX_FORMAT_NAME {
+                return Err(invalid(
+                    "custom_formats",
+                    Got::TooLong,
+                    "a custom format name has at most 200 characters",
+                ));
+            }
+            custom_formats.push(MatchedFormat {
+                name,
+                score: f.score,
+            });
+        }
+        if self.languages.len() > MAX_LANGUAGES {
+            return Err(Invalid::new("languages", Expected::List, Got::TooLong)
+                .max(MAX_LANGUAGES)
+                .error(
+                    ErrorCode::InvalidGrab,
+                    format!("languages has at most {MAX_LANGUAGES} items"),
+                )
+                .into());
+        }
+        let mut languages: Vec<String> = Vec::with_capacity(self.languages.len());
+        for l in &self.languages {
+            let Some(known) = LANGUAGES.iter().find(|k| k.eq_ignore_ascii_case(l.trim())) else {
+                return Err(Invalid::new("languages", Expected::OneOf, Got::Unknown)
+                    .allowed(LANGUAGES.iter().copied())
+                    .error(
+                        ErrorCode::InvalidGrab,
+                        format!("{l:?} is not a known language"),
+                    )
+                    .into());
+            };
+            if !languages.iter().any(|o| o == known) {
+                languages.push(known.to_string());
+            }
+        }
         let guid = opt(Some(self.guid))
             .or_else(|| download_url.clone())
             .or_else(|| magnet_url.clone())
@@ -236,6 +319,8 @@ impl GrabBody {
             info_hash: opt(self.info_hash).map(|h| h.to_ascii_lowercase()),
             size: self.size,
             quality: opt(self.quality),
+            custom_formats,
+            languages,
             target,
         })
     }

@@ -632,7 +632,7 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
     if let Some(raw) = non_empty(env, "KOWNIP_SIGNIN_ARTWORK") {
         cfg.signin_artwork = SigninArtwork::parse(&raw).ok_or_else(|| {
             Error::msg(format!(
-                "config: KOWNIP_SIGNIN_ARTWORK {raw:?}: want forest or backdrops"
+                "config: KOWNIP_SIGNIN_ARTWORK {raw:?}: want forest or posters"
             ))
         })?;
     }
@@ -1580,8 +1580,8 @@ pub enum SigninArtwork {
     /// The forest photo that ships with the web app.
     #[default]
     Forest,
-    /// Backdrops from the library, served on `/images/signin/{slot}`.
-    Backdrops,
+    /// Posters from the library, served on `/images/signin/{slot}`.
+    Posters,
 }
 
 impl SigninArtwork {
@@ -1589,7 +1589,7 @@ impl SigninArtwork {
     pub fn parse(raw: &str) -> Option<SigninArtwork> {
         match raw.trim() {
             "forest" => Some(SigninArtwork::Forest),
-            "backdrops" => Some(SigninArtwork::Backdrops),
+            "posters" => Some(SigninArtwork::Posters),
             _ => None,
         }
     }
@@ -1598,7 +1598,7 @@ impl SigninArtwork {
     pub fn as_str(self) -> &'static str {
         match self {
             SigninArtwork::Forest => "forest",
-            SigninArtwork::Backdrops => "backdrops",
+            SigninArtwork::Posters => "posters",
         }
     }
 }

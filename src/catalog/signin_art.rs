@@ -1,4 +1,4 @@
-//! The sign-in artwork: a few library backdrops that the sign-in page may
+//! The sign-in artwork: a few library posters that the sign-in page may
 //! show before anyone signs in. moss picks them at random and keeps the pick
 //! for an hour, so only these images are public.
 
@@ -9,9 +9,9 @@ use tokio::sync::Mutex;
 
 use super::Store;
 
-/// The most backdrops in one pick.
+/// The most posters in one pick.
 pub const MAX: usize = 5;
-/// The fewest backdrops worth showing; fewer means the forest photo.
+/// The fewest posters worth showing; fewer means the forest photo.
 pub const MIN: usize = 3;
 /// How long one pick lasts.
 pub const KEEP: Duration = Duration::from_secs(60 * 60);
@@ -20,14 +20,14 @@ pub const KEEP: Duration = Duration::from_secs(60 * 60);
 /// image URLs, so a browser does not show an old pick from its cache.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Pick {
-    /// `(owner_kind, owner_id)` of each backdrop, in slot order.
+    /// `(owner_kind, owner_id)` of each poster, in slot order.
     pub owners: Vec<(String, String)>,
     /// Changes with each new pick.
     pub version: u64,
 }
 
 impl Pick {
-    /// Whether the pick has enough backdrops to show.
+    /// Whether the pick has enough posters to show.
     pub fn usable(&self) -> bool {
         self.owners.len() >= MIN
     }
@@ -43,7 +43,7 @@ impl Pick {
 /// The clock, so tests can move time.
 pub type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
-/// Picks the sign-in backdrops and keeps the pick for [`KEEP`].
+/// Picks the sign-in posters and keeps the pick for [`KEEP`].
 pub struct SigninArt {
     store: Arc<Store>,
     now: Clock,
@@ -76,14 +76,14 @@ impl SigninArt {
             }
         }
         let version = current.as_ref().map_or(1, |(_, p)| p.version + 1);
-        match self.store.random_backdrop_owners(MAX as i64).await {
+        match self.store.random_poster_owners(MAX as i64).await {
             Ok(owners) => {
                 let pick = Pick { owners, version };
                 *current = Some((now, pick.clone()));
                 pick
             }
             Err(error) => {
-                tracing::warn!(%error, "signin artwork: could not pick backdrops");
+                tracing::warn!(%error, "signin artwork: could not pick posters");
                 Pick::default()
             }
         }

@@ -195,6 +195,8 @@ fn request(id: &str, user: &str, metadata_id: &str, season: Option<u32>) -> Requ
 
 fn grab(id: &str, client: &str, item: &str, target: Value) -> GrabRecord {
     GrabRecord {
+        custom_formats: Vec::new(),
+        languages: Vec::new(),
         id: id.into(),
         client_id: Some(client.into()),
         client_name: if client == "c1" { "SAB" } else { "Down" }.into(),
@@ -561,6 +563,65 @@ async fn an_imported_download_stays_until_the_catalog_has_its_file() {
     .await;
     let (_, body) = get(&s.app, "/api/v1/titles/mv1/acquisition", "u-admin", true).await;
     assert_eq!(body, json!({"items": []}));
+}
+
+/// A failed download no request holds stays, `researching`, while moss
+/// searches for another release, without asking its client; then it goes.
+/// A failed download not searched again is not listed.
+#[tokio::test]
+async fn a_failed_download_shows_while_it_is_searched_again() {
+    let s = setup().await;
+    let grabs = GrabStore::new(s.db.db().clone());
+    let film = json!({"kind": "movie", "library_id": "lm", "title": "The Matrix", "tmdb_id": 603});
+    let mut g = grab("gfail", "c2", "nzo_6", film.clone());
+    g.state = "failed".into();
+    g.message = Some("Missing articles".into());
+    grabs.insert(&g).await.unwrap();
+    let mut other = grab("gold-fail", "c1", "nzo_5", film);
+    other.state = "failed".into();
+    grabs.insert(&other).await.unwrap();
+
+    let (_, body) = get(&s.app, "/api/v1/titles/mv1/acquisition", "u-admin", true).await;
+    assert_eq!(body, json!({"items": []}), "not searched again: not listed");
+
+    let mark = super::redownload::Researching::mark("gfail");
+    let (status, body) = get(&s.app, "/api/v1/titles/mv1/acquisition", "u-admin", true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        shape(&body),
+        vec![(Value::Null, json!([]), Value::Null, json!("gfail"))]
+    );
+    let grab = &body["items"][0]["grab"];
+    assert_eq!(grab["state"], "failed");
+    assert_eq!(grab["researching"], true);
+    assert_eq!(grab["message"], "Missing articles");
+    // Its client (c2 cannot be reached) is not asked.
+    assert_eq!(grab["live"], Value::Null);
+    assert_eq!(grab["client_error"], Value::Null);
+    // Not shown to a user without a request.
+    let (_, body) = get(&s.app, "/api/v1/titles/mv1/acquisition", "u-bob", false).await;
+    assert_eq!(body, json!({"items": []}));
+
+    drop(mark);
+    let (_, body) = get(&s.app, "/api/v1/titles/mv1/acquisition", "u-admin", true).await;
+    assert_eq!(body, json!({"items": []}), "the search ended: gone");
+}
+
+/// An open download is not `researching`.
+#[tokio::test]
+async fn an_open_download_is_not_researching() {
+    let s = setup().await;
+    GrabStore::new(s.db.db().clone())
+        .insert(&grab(
+            "gopen",
+            "c1",
+            "nzo_1",
+            json!({"kind": "movie", "library_id": "lm", "title": "The Matrix", "tmdb_id": 603}),
+        ))
+        .await
+        .unwrap();
+    let (_, body) = get(&s.app, "/api/v1/titles/mv1/acquisition", "u-admin", true).await;
+    assert_eq!(body["items"][0]["grab"]["researching"], false, "{body}");
 }
 
 /// A wanted request shows its last search's outcome and when the sweep

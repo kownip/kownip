@@ -268,6 +268,8 @@ async fn env(setup: Setup<'_>) -> Env {
     let now = Timestamp::now();
     GrabStore::new(db.db().clone())
         .insert(&GrabRecord {
+            custom_formats: Vec::new(),
+            languages: Vec::new(),
             id: "g1".into(),
             client_id: Some("u0".into()),
             client_name: "Usenet".into(),

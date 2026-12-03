@@ -403,6 +403,8 @@ mod grabs {
 
     fn request(g: &G, protocol: Protocol, path: Option<&str>) -> GrabRequest {
         GrabRequest {
+            custom_formats: Vec::new(),
+            languages: Vec::new(),
             indexer_id: Some("i1".into()),
             title: "The.Movie.2021.1080p.WEB-DL-GRP".into(),
             guid: "guid-1".into(),
@@ -414,6 +416,22 @@ mod grabs {
             quality: Some("webdl-1080p".into()),
             target: None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_grab_keeps_its_formats_and_languages() {
+        let g = setup(&[client("SAB", "sabnzbd", 0, 1, true)]).await;
+        let mut req = request(&g, Protocol::Usenet, Some("/get/nzb"));
+        req.custom_formats = vec![MatchedFormat {
+            name: "Remux".into(),
+            score: 50,
+        }];
+        req.languages = vec!["English".into(), "Japanese".into()];
+        let record = g.grabber.grab(&req).await.unwrap();
+        assert_eq!(record.custom_formats, req.custom_formats);
+        assert_eq!(record.languages, req.languages);
+        let stored = g.grabs.get(&record.id).await.unwrap().unwrap();
+        assert_eq!(stored, record);
     }
 
     #[tokio::test]
@@ -698,6 +716,7 @@ mod imports {
 
     fn movie_target() -> Target {
         Target::Movie {
+            title_id: None,
             library_id: "lm".into(),
             title: "The Movie".into(),
             year: Some(2021),
@@ -944,6 +963,7 @@ mod imports {
         write(&job.join("The.Show.S01E02.720p.WEB-DL-GRP.mkv"), 1000);
         write(&job.join("The.Show.S02E01.720p.WEB-DL-GRP.mkv"), 1000);
         let mut target = Target::Episode {
+            title_id: None,
             library_id: "ls".into(),
             title: "The Show".into(),
             year: Some(2008),
@@ -952,6 +972,7 @@ mod imports {
             tvdb_id: Some(81189),
             season: 1,
             episodes: vec![TargetEpisode {
+                id: None,
                 number: 2,
                 season: None,
                 title: "Second".into(),
@@ -1000,6 +1021,7 @@ mod imports {
 
     fn anime_target(season: u32, episodes: Vec<TargetEpisode>) -> Target {
         Target::Episode {
+            title_id: None,
             library_id: "ls".into(),
             title: "Jujutsu Kaisen".into(),
             year: Some(2020),
@@ -1016,6 +1038,7 @@ mod imports {
 
     fn tep(number: u32, title: &str, absolute: Option<u32>) -> TargetEpisode {
         TargetEpisode {
+            id: None,
             number,
             season: None,
             title: title.into(),
@@ -1032,13 +1055,7 @@ mod imports {
         async fn library_root(&self, id: &str) -> Result<Option<LibraryRoot>, String> {
             Ok(self.0.get(id).cloned())
         }
-        async fn specials(
-            &self,
-            _library_id: &str,
-            _tmdb: Option<u32>,
-            _tvdb: Option<u32>,
-            _imdb: Option<&str>,
-        ) -> Result<Vec<(u32, String)>, String> {
+        async fn specials(&self, _target: &Target) -> Result<Vec<(u32, String)>, String> {
             Ok(self.1.clone())
         }
     }
@@ -1085,6 +1102,7 @@ mod imports {
             write(&job.join(name), 1000);
         }
         let target = Target::Episode {
+            title_id: None,
             library_id: "ls".into(),
             title: "Show".into(),
             year: Some(2020),
@@ -1374,6 +1392,7 @@ mod imports {
 
     fn show_target(library_id: &str, folder: Option<&str>) -> Target {
         Target::Episode {
+            title_id: None,
             library_id: library_id.into(),
             title: "The Show".into(),
             year: Some(2008),
@@ -1491,6 +1510,8 @@ mod imports {
     fn grab(id: &str, client: Option<&str>, item: &str, title: &str) -> GrabRecord {
         let now = Timestamp::now();
         GrabRecord {
+            custom_formats: Vec::new(),
+            languages: Vec::new(),
             id: id.into(),
             client_id: client.map(str::to_string),
             client_name: "SAB".into(),
@@ -2029,6 +2050,7 @@ mod imports {
         let job = i.downloads.path().join(release);
         write(&job.join("abc123.mkv"), 4000);
         let target = Target::Movie {
+            title_id: None,
             library_id: library.id.clone(),
             title: "The Movie".into(),
             year: Some(2021),
@@ -4106,6 +4128,7 @@ mod on_demand {
         )
         .with_streams(Arc::new(Files));
         let target = Target::Movie {
+            title_id: None,
             library_id: "lm".into(),
             title: "The Movie".into(),
             year: Some(2021),

@@ -2418,6 +2418,12 @@ paths:
         is `available` by then. It goes once the scan saves its files, or
         after the 10 minutes.
 
+        A download no request holds that failed (or that an administrator
+        removed and blocklisted) stays while moss searches for another
+        release (`researching`, state `failed` or `removed`). It goes once
+        the search ends; the next download, if one was found, is listed by
+        then. For a moment both can show.
+
         An administrator sees all items. Another user sees only items with
         their own request, and no download without a request.
 
@@ -7389,19 +7395,19 @@ paths:
       - name: slot
         in: path
         required: true
-        description: The position in `ServerInfo.signin.backdrops`, 0 to 4.
+        description: The position in `ServerInfo.signin.posters`, 0 to 4.
         schema: { type: integer, minimum: 0, maximum: 4 }
       - $ref: "#/components/parameters/ImageWidth"
     get:
-      operationId: getSigninBackdrop
-      summary: A sign-in page backdrop
+      operationId: getSigninPoster
+      summary: A sign-in page poster
       description: |
-        One of the backdrops that `getServerInfo` lists in `signin.backdrops`.
+        One of the posters that `getServerInfo` lists in `signin.posters`.
         It needs no credentials. moss picks up to 5 movies and series with a
-        backdrop at random and keeps the pick for an hour. The `v` query
+        poster at random and keeps the pick for an hour. The `v` query
         parameter in the listed paths changes with each pick; the server
-        ignores it. 404 when `KOWNIP_SIGNIN_ARTWORK` is not `backdrops`, when
-        the pick has fewer than 3 backdrops, or for an empty slot, so no other
+        ignores it. 404 when `KOWNIP_SIGNIN_ARTWORK` is not `posters`, when
+        the pick has fewer than 3 posters, or for an empty slot, so no other
         artwork is public.
       tags: [user, admin]
       security: []
@@ -13660,16 +13666,16 @@ components:
           items: { type: string, enum: [passkey, password] }
         artwork:
           type: string
-          enum: [forest, backdrops]
+          enum: [forest, posters]
           description: |
             The picture beside the sign-in form: `forest`, the photo that ships
-            with the web app, or `backdrops`, the images in `backdrops`. It is
-            `forest` when `KOWNIP_SIGNIN_ARTWORK` is `backdrops` but the
-            libraries hold fewer than 3 backdrops.
-        backdrops:
+            with the web app, or `posters`, the images in `posters`. It is
+            `forest` when `KOWNIP_SIGNIN_ARTWORK` is `posters` but the
+            libraries hold fewer than 3 posters.
+        posters:
           type: array
           description: |
-            With `artwork: backdrops`, 3 to 5 image paths under
+            With `artwork: posters`, 3 to 5 image paths under
             `/images/signin/{slot}`, relative to the server. Absent otherwise.
           items: { type: string }
     Preference:
@@ -14570,6 +14576,10 @@ components:
         version: { type: string }
         output_dirs:
           type: array
+          description: >-
+            The folders the client writes finished downloads to. The built-in
+            engines create their folder before they report it, and in on-demand
+            mode they write nothing to disk, so they report no folder.
           items:
             type: object
             required: [remote, local, readable]
@@ -14961,11 +14971,30 @@ components:
         size: { type: integer }
         quality: { type: string }
         target: { $ref: "#/components/schemas/GrabTarget" }
+        custom_formats:
+          type: array
+          maxItems: 50
+          description: The custom formats the release matched (`FoundRelease.custom_formats`). Kept on the grab.
+          items:
+            type: object
+            required: [name, score]
+            additionalProperties: false
+            properties:
+              name: { type: string, minLength: 1, maxLength: 200 }
+              score: { type: integer }
+        languages:
+          type: array
+          maxItems: 20
+          description: |
+            The audio languages of the release (`FoundRelease.languages`),
+            as language names the parser gives (`English`, `French`, ...;
+            matched without case, repeats dropped). Kept on the grab.
+          items: { type: string }
     Grab:
       type: object
       required: [id, client_id, client_name, client_item_id, protocol, indexer_id, release_title,
-                 guid, info_hash, size, quality, target, state, message, created_at, updated_at,
-                 request_id]
+                 guid, info_hash, size, quality, custom_formats, languages, target, state, message,
+                 created_at, updated_at, request_id]
       properties:
         id: { type: string }
         client_id: { type: string, nullable: true, description: Null once the client was deleted. }
@@ -14978,6 +15007,19 @@ components:
         info_hash: { type: string, nullable: true }
         size: { type: integer, nullable: true }
         quality: { type: string, nullable: true }
+        custom_formats:
+          type: array
+          description: The custom formats the release matched when it was grabbed, each with its score then. Empty for a grab made without them.
+          items:
+            type: object
+            required: [name, score]
+            properties:
+              name: { type: string }
+              score: { type: integer }
+        languages:
+          type: array
+          items: { type: string }
+          description: The audio languages of the release when it was grabbed (language names, as in `FoundRelease.languages`). Empty when none was named.
         target:
           nullable: true
           allOf:
@@ -15098,13 +15140,15 @@ components:
     TitleAcquisitionGrab:
       type: object
       required: [id, state, release_title, indexer_name, client_name, protocol, size, quality,
-                 created_at, imported_at, message, live, client_error, can_pause, episodes]
+                 created_at, imported_at, message, live, client_error, can_pause, episodes, researching]
       properties:
         id: { type: string }
         state:
           type: string
-          enum: [grabbed, downloading, completed, importing, imported, import_failed]
-          description: "`imported` only while the catalog does not have its files yet (see `getTitleAcquisition`); its `live` is null."
+          enum: [grabbed, downloading, completed, importing, imported, import_failed, failed, removed]
+          description: |
+            `imported` only while the catalog does not have its files yet (see `getTitleAcquisition`); its `live` is null.
+            `failed` and `removed` only while `researching`; `message` says why it failed, and `live` is null.
         imported_at: { type: string, format: date-time, nullable: true, description: When it was imported; null unless `imported`. }
         release_title: { type: string }
         indexer_name: { type: string, nullable: true, description: Null when the indexer is unknown or was deleted. }
@@ -15121,6 +15165,14 @@ components:
             - $ref: "#/components/schemas/DownloadLive"
         client_error: { type: string, nullable: true, description: Why the client could not be asked. }
         can_pause: { type: boolean, description: As `QueueEntry.can_pause`. }
+        researching:
+          type: boolean
+          description: |
+            The download failed (or an administrator removed and blocklisted
+            it) and moss searches for another release now. Only a download no
+            request holds; a request shows its own `searching`. The item goes
+            once the search ends: the next download replaces it, or nothing
+            is left when no release was found.
         episodes:
           type: array
           items: { type: integer }
@@ -15161,6 +15213,13 @@ components:
         imdb_id: { type: string }
         tmdb_id: { type: integer }
         tvdb_id: { type: integer, description: Episodes only. }
+        title_id:
+          type: string
+          description: |
+            The library row (the film or series id, as the title page uses)
+            the grab was started from. The import attaches the files to it;
+            when that row is gone or is not in `library_id`, the ids find the
+            title. Absent for a title not in the library yet.
         season: { type: integer, description: Episodes only; required for them. }
         episodes:
           type: array
@@ -15173,6 +15232,7 @@ components:
               number: { type: integer }
               title: { type: string }
               absolute: { type: integer, description: The absolute number (anime), when known. }
+              id: { type: string, description: The episode row, when the grab was started from the library. }
     TitleRequestInput:
       type: object
       required: [metadata_id]

@@ -894,6 +894,46 @@ async fn a_failed_grab_without_a_request_is_searched_again() {
 }
 
 #[tokio::test]
+async fn a_failed_grab_is_marked_while_it_is_searched_again() {
+    use super::poll::GrabEvents;
+    use super::redownload::{is_researching, researching};
+    let mut env = env().await;
+    let id = failed_grab(&mut env).await;
+    assert!(!is_researching(&id));
+    redownload(&env)
+        .failed(&id, "CRC failed", true, false)
+        .await;
+    assert!(is_researching(&id), "marked once the failure is reported");
+    assert!(researching().contains(&id));
+    let mut waited = 0;
+    while is_researching(&id) && waited < 100 {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        waited += 1;
+    }
+    assert!(!is_researching(&id), "the mark ends with the search");
+    assert!(!researching().contains(&id));
+    assert_eq!(env.grabs_sent(), 2, "the search ran to its grab");
+}
+
+#[tokio::test]
+async fn a_failed_grab_not_searched_again_is_not_marked() {
+    use super::poll::GrabEvents;
+    let mut env = env().await;
+    let id = failed_grab(&mut env).await;
+    let r = redownload(&env);
+    r.failed(&id, "CRC failed", false, false).await;
+    assert!(
+        !super::redownload::is_researching(&id),
+        "the client says no"
+    );
+    r.failed(&id, "providers down", true, true).await;
+    assert!(
+        !super::redownload::is_researching(&id),
+        "a transient failure"
+    );
+}
+
+#[tokio::test]
 async fn a_failed_grab_is_not_searched_when_the_client_says_no() {
     use super::poll::GrabEvents;
     let mut env = env().await;
@@ -2196,6 +2236,13 @@ async fn a_grab_follows_its_episode_when_the_order_switches_and_imports_onto_the
     assert_eq!(target["season"], 2, "{target}");
     assert_eq!(target["episodes"][0]["number"], 1, "{target}");
     assert_eq!(target["episodes"][0]["alt"], json!([1, 3]), "{target}");
+    // The grab still names the same rows.
+    assert_eq!(target["title_id"], series.id.as_str(), "{target}");
+    assert_eq!(
+        target["episodes"][0]["id"],
+        eps["1.3"].id.as_str(),
+        "{target}"
+    );
     // The moved row is still in flight, not wanted again.
     env.exec("UPDATE episodes SET searched_at = NULL", &[])
         .await;

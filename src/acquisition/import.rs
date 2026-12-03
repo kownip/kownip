@@ -54,6 +54,11 @@ pub enum Target {
         /// rule and priority.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         client_id: Option<String>,
+        /// The library row (`movies.id` or `series.id`) the grab was
+        /// started from; the import attaches to it. `None` for a title not
+        /// in the library yet: the ids find it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title_id: Option<String>,
     },
     /// Episodes of one season of a show (none listed: the whole season).
     Episode {
@@ -86,6 +91,11 @@ pub enum Target {
         /// rule and priority.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         client_id: Option<String>,
+        /// The library row (`movies.id` or `series.id`) the grab was
+        /// started from; the import attaches to it. `None` for a title not
+        /// in the library yet: the ids find it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title_id: Option<String>,
     },
 }
 
@@ -109,6 +119,9 @@ pub struct TargetEpisode {
     /// grab knew them: a file may name the episode that way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alt: Option<[u32; 2]>,
+    /// The episode row, when the grab was started from the library.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 impl Target {
@@ -116,6 +129,15 @@ impl Target {
     pub fn library_id(&self) -> &str {
         match self {
             Target::Movie { library_id, .. } | Target::Episode { library_id, .. } => library_id,
+        }
+    }
+
+    /// The library row the grab was started from, if any.
+    pub fn title_id(&self) -> Option<&str> {
+        match self {
+            Target::Movie { title_id, .. } | Target::Episode { title_id, .. } => {
+                title_id.as_deref()
+            }
         }
     }
 
@@ -157,32 +179,19 @@ pub trait Libraries: Send + Sync {
         Ok(Vec::new())
     }
     /// The folder under the library root that already holds the files of
-    /// the title with these ids (`kind` is `movie` or `series`): the first
-    /// path component of its files, the most common when there are several
-    /// (ties go to the oldest file). `None` when no title matches or it has
-    /// no files.
-    async fn title_folder(
-        &self,
-        library_id: &str,
-        kind: &str,
-        tmdb: Option<u32>,
-        tvdb: Option<u32>,
-        imdb: Option<&str>,
-    ) -> Result<Option<String>, String> {
-        let _ = (library_id, kind, tmdb, tvdb, imdb);
+    /// the title `target` names (see [`crate::catalog::history::targets`]):
+    /// the first path component of its files, the most common when there
+    /// are several (ties go to the oldest file). `None` when no title
+    /// matches or it has no files.
+    async fn title_folder(&self, target: &Target) -> Result<Option<String>, String> {
+        let _ = target;
         Ok(None)
     }
-    /// The specials (season 0 episodes: number and title) of the show with
-    /// these ids in `library_id`. Empty when the show or its specials are
-    /// not in the library.
-    async fn specials(
-        &self,
-        library_id: &str,
-        tmdb: Option<u32>,
-        tvdb: Option<u32>,
-        imdb: Option<&str>,
-    ) -> Result<Vec<(u32, String)>, String> {
-        let _ = (library_id, tmdb, tvdb, imdb);
+    /// The specials (season 0 episodes: number and title) of the show
+    /// `target` names. Empty when the show or its specials are not in the
+    /// library.
+    async fn specials(&self, target: &Target) -> Result<Vec<(u32, String)>, String> {
+        let _ = target;
         Ok(Vec::new())
     }
 }
@@ -200,22 +209,9 @@ impl Libraries for crate::catalog::Store {
         }
     }
 
-    async fn title_folder(
-        &self,
-        library_id: &str,
-        kind: &str,
-        tmdb: Option<u32>,
-        tvdb: Option<u32>,
-        imdb: Option<&str>,
-    ) -> Result<Option<String>, String> {
-        let movie = kind == "movie";
-        let target = serde_json::json!({
-            "kind": if movie { "movie" } else { "episode" },
-            "library_id": library_id,
-            "tmdb_id": tmdb,
-            "tvdb_id": tvdb,
-            "imdb_id": imdb,
-        });
+    async fn title_folder(&self, target: &Target) -> Result<Option<String>, String> {
+        let movie = matches!(target, Target::Movie { .. });
+        let target = serde_json::to_value(target).map_err(|e| e.to_string())?;
         let db = self.db();
         let titles = crate::catalog::history::targets(db, &target)
             .await
@@ -267,20 +263,8 @@ impl Libraries for crate::catalog::Store {
             .map(|(folder, _)| folder))
     }
 
-    async fn specials(
-        &self,
-        library_id: &str,
-        tmdb: Option<u32>,
-        tvdb: Option<u32>,
-        imdb: Option<&str>,
-    ) -> Result<Vec<(u32, String)>, String> {
-        let target = serde_json::json!({
-            "kind": "episode",
-            "library_id": library_id,
-            "tmdb_id": tmdb,
-            "tvdb_id": tvdb,
-            "imdb_id": imdb,
-        });
+    async fn specials(&self, target: &Target) -> Result<Vec<(u32, String)>, String> {
+        let target = serde_json::to_value(target).map_err(|e| e.to_string())?;
         let db = self.db();
         let titles = crate::catalog::history::targets(db, &target)
             .await
@@ -873,26 +857,14 @@ impl Importer {
     /// The title folder to import into: the one a request picked, else the
     /// one that already holds the title's files, else `None` (the naming
     /// engine's folder). A failed lookup is logged and counts as none.
-    async fn existing_folder(
-        &self,
-        picked: &Option<String>,
-        library_id: &str,
-        kind: &str,
-        tmdb: Option<u32>,
-        tvdb: Option<u32>,
-        imdb: Option<&str>,
-    ) -> Option<String> {
-        if picked.is_some() {
-            return picked.clone();
+    async fn existing_folder(&self, target: &Target) -> Option<String> {
+        if let Some(picked) = target.folder() {
+            return Some(picked.to_string());
         }
-        match self
-            .libraries
-            .title_folder(library_id, kind, tmdb, tvdb, imdb)
-            .await
-        {
+        match self.libraries.title_folder(target).await {
             Ok(folder) => folder,
             Err(e) => {
-                tracing::warn!(library = %library_id, error = %e, "import: cannot look up the title's folder");
+                tracing::warn!(library = %target.library_id(), error = %e, "import: cannot look up the title's folder");
                 None
             }
         }
@@ -1130,7 +1102,6 @@ impl Importer {
                 year,
                 imdb_id,
                 tmdb_id,
-                folder,
                 ..
             } => {
                 if library.kind != "movies" {
@@ -1152,16 +1123,7 @@ impl Importer {
                 if name.is_empty() {
                     return Err(ImportError::NoName);
                 }
-                let existing = self
-                    .existing_folder(
-                        folder,
-                        &library_id,
-                        "movie",
-                        *tmdb_id,
-                        None,
-                        imdb_id.as_deref(),
-                    )
-                    .await;
+                let existing = self.existing_folder(target).await;
                 let rel = format!(
                     "{}/{name}{}",
                     existing.unwrap_or_else(|| config.movie_folder_name(&info)),
@@ -1177,7 +1139,6 @@ impl Importer {
                 tvdb_id,
                 season,
                 episodes,
-                folder,
                 ..
             } => {
                 if library.kind == "movies" {
@@ -1191,16 +1152,7 @@ impl Importer {
                     tmdb: *tmdb_id,
                     ..SeriesInfo::default()
                 };
-                let existing = self
-                    .existing_folder(
-                        folder,
-                        &library_id,
-                        "series",
-                        *tmdb_id,
-                        *tvdb_id,
-                        imdb_id.as_deref(),
-                    )
-                    .await;
+                let existing = self.existing_folder(target).await;
                 // Extras of a pack (creditless openings, promos, ...) are
                 // left out before matching; the rest of the pack imports.
                 let source_root = PathBuf::from(local_path);
@@ -1228,7 +1180,7 @@ impl Importer {
                         if specials.is_none() {
                             specials = Some(
                                 self.libraries
-                                    .specials(&library_id, *tmdb_id, *tvdb_id, imdb_id.as_deref())
+                                    .specials(target)
                                     .await
                                     .unwrap_or_else(|e| {
                                         tracing::warn!(error = %e, "import: cannot list the show's specials");
