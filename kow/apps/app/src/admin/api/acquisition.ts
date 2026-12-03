@@ -95,6 +95,10 @@ export const removeGrab = (grab: string, blocklist: boolean) =>
   request<undefined>(`/api/v1/admin/grabs/${id(grab)}?blocklist=${blocklist}`, { method: 'DELETE' })
 /** Try again to import a download that finished but could not be imported. */
 export const retryGrabImport = (grab: string) => request<undefined>(`/api/v1/admin/grabs/${id(grab)}/import`, { method: 'POST' })
+/** Pause an open download in its client (`QueueEntry.can_pause`). `live.status` is `paused` after the next poll. */
+export const pauseGrab = (grab: string) => request<undefined>(`/api/v1/admin/grabs/${id(grab)}/pause`, { method: 'POST' })
+/** Resume a paused download in its client. */
+export const resumeGrab = (grab: string) => request<undefined>(`/api/v1/admin/grabs/${id(grab)}/resume`, { method: 'POST' })
 
 /** Every library's default quality profile (libraries with none are left out). */
 export const listLibraryProfiles = () =>
@@ -180,6 +184,8 @@ export const useActOnRequest = () =>
 export const useRemoveGrab = () =>
   useSaving(({ grab, blocklist }: { grab: string; blocklist: boolean }) => removeGrab(grab, blocklist), [keys.queue, keys.history, keys.grabs, keys.blocklist, keys.requests])
 export const useRetryGrabImport = () => useSaving(retryGrabImport, [keys.queue, keys.history, keys.grabs])
+export const usePauseGrab = () => useSaving(pauseGrab, [keys.queue, keys.history, keys.grabs])
+export const useResumeGrab = () => useSaving(resumeGrab, [keys.queue, keys.history, keys.grabs])
 export const useSetLibraryProfile = () =>
   useSaving(({ library, profile }: { library: string; profile: string | null }) => setLibraryProfile(library, profile), [keys.libraryProfiles])
 export const useCancelRequest = () => useSaving(cancelRequest, [keys.requests])

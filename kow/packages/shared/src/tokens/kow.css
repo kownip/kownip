@@ -165,5 +165,6 @@
   --gap: 14px;
   --pad: 24px;
   --row-h: 64px;             /* table row */
+  --row-h-tall: 84px;        /* a table row of two or three lines (the Download page's queue and history) */
   --head-h: 48px;            /* table header row */
 }

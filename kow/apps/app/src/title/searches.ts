@@ -152,6 +152,8 @@ export function grabBody(release: FoundRelease, target: GrabTarget): GrabInput {
     ...(release.info_hash ? { info_hash: release.info_hash } : {}),
     ...(release.size != null ? { size: release.size } : {}),
     quality: release.quality,
+    ...(release.custom_formats.length ? { custom_formats: release.custom_formats } : {}),
+    ...(release.languages.length ? { languages: release.languages } : {}),
     target,
   }
 }
@@ -170,8 +172,9 @@ const providerIds = (ids: Record<string, string> | undefined, kind: 'movie' | 'e
   ...(kind === 'episode' && numberId(ids, 'tvdb') !== undefined ? { tvdb_id: numberId(ids, 'tvdb') } : {}),
 })
 
-/** The grab target for one episode of a series. */
-export function episodeTarget(series: Series, episode: { season_number: number; number: number; title?: string }): GrabTarget {
+/** The grab target for one episode of a series. It names the series row and the episode row, so the import attaches
+    to this series and the Download page links back here. */
+export function episodeTarget(series: Series, episode: { id: string; season_number: number; number: number; title?: string }): GrabTarget {
   const ids = series.external_ids as Record<string, string> | undefined
   return {
     kind: 'episode',
@@ -179,12 +182,13 @@ export function episodeTarget(series: Series, episode: { season_number: number; 
     title: series.title,
     ...(series.year ? { year: series.year } : {}),
     ...providerIds(ids, 'episode'),
+    title_id: series.id,
     season: episode.season_number,
-    episodes: [{ number: episode.number, ...(episode.title ? { title: episode.title } : {}) }],
+    episodes: [{ id: episode.id, number: episode.number, ...(episode.title ? { title: episode.title } : {}) }],
   }
 }
 
-/** The grab target for a film. */
+/** The grab target for a film. It names the film row, as `episodeTarget` names the series row. */
 export function movieTarget(movie: Movie): GrabTarget {
   const ids = movie.external_ids as Record<string, string> | undefined
   return {
@@ -193,6 +197,7 @@ export function movieTarget(movie: Movie): GrabTarget {
     title: movie.title,
     ...(movie.year ? { year: movie.year } : {}),
     ...providerIds(ids, 'movie'),
+    title_id: movie.id,
   }
 }
 

@@ -10262,6 +10262,17 @@ export interface components {
             size?: number;
             quality?: string;
             target?: components["schemas"]["GrabTarget"];
+            /** @description The custom formats the release matched (`FoundRelease.custom_formats`). Kept on the grab. */
+            custom_formats?: {
+                name: string;
+                score: number;
+            }[];
+            /**
+             * @description The audio languages of the release (`FoundRelease.languages`),
+             *     as language names the parser gives (`English`, `French`, ...;
+             *     matched without case, repeats dropped). Kept on the grab.
+             */
+            languages?: string[];
         };
         Grab: {
             id: string;
@@ -10278,6 +10289,13 @@ export interface components {
             info_hash: string | null;
             size: number | null;
             quality: string | null;
+            /** @description The custom formats the release matched when it was grabbed, each with its score then. Empty for a grab made without them. */
+            custom_formats: {
+                name: string;
+                score: number;
+            }[];
+            /** @description The audio languages of the release when it was grabbed (language names, as in `FoundRelease.languages`). Empty when none was named. */
+            languages: string[];
             target: components["schemas"]["GrabTarget"] | null;
             /**
              * @description `grabbed` sent; `downloading` in the client; `completed` finished
@@ -10465,6 +10483,13 @@ export interface components {
             tmdb_id?: number;
             /** @description Episodes only. */
             tvdb_id?: number;
+            /**
+             * @description The library row (the film or series id, as the title page uses)
+             *     the grab was started from. The import attaches the files to it;
+             *     when that row is gone or is not in `library_id`, the ids find the
+             *     title. Absent for a title not in the library yet.
+             */
+            title_id?: string;
             /** @description Episodes only; required for them. */
             season?: number;
             /** @description Episodes only. */
@@ -10473,6 +10498,8 @@ export interface components {
                 title?: string;
                 /** @description The absolute number (anime) */
                 absolute?: number;
+                /** @description The episode row */
+                id?: string;
             }[];
         };
         /**
