@@ -9866,6 +9866,7 @@ export interface components {
         DownloadClientTestResult: {
             ok: boolean;
             version?: string;
+            /** @description The folders the client writes finished downloads to. The built-in engines create their folder before they report it, and in on-demand mode they write nothing to disk, so they report no folder. */
             output_dirs?: {
                 /** @description The folder as the client reports it. */
                 remote: string;
