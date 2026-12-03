@@ -42,7 +42,7 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
-    setupFiles: ['./src/test-setup.ts', '../../packages/shared/src/test-dialog.ts'],
+    setupFiles: ['./src/test-setup.ts', '../../packages/shared/src/test-dialog.ts', '../../packages/shared/src/test-settle.ts'],
     globals: false,
   },
 })

@@ -47,11 +47,11 @@ const dashboard = (counts: unknown[] = []) => ({
 })
 
 /**
- * GET routes are keyed by path; other methods by "METHOD path". Handlers build a fresh Response
- * on every call, because a Response body can be read only once.
+ * GET routes are keyed by path and get the full URL (with the query); other methods by "METHOD path".
+ * Handlers build a fresh Response on every call, because a Response body can be read only once.
  */
 function stub(
-  routes: Record<string, () => Response>,
+  routes: Record<string, (url: string) => Response>,
   handlers: Record<string, () => Response> = {},
 ) {
   vi.stubGlobal(
@@ -63,8 +63,9 @@ function stub(
         const text = String(JSON.parse(String(init?.body)).schedule)
         return json({ schedule: text, kind: 'interval', time_zone: 'UTC', next_runs: [] })
       }
-      const handler = handlers[`${method} ${path}`] ?? (method === 'GET' ? routes[path] : undefined)
-      return handler?.() ?? notFound()
+      const handler = handlers[`${method} ${path}`]
+      if (handler) return handler()
+      return (method === 'GET' ? routes[path]?.(String(url)) : undefined) ?? notFound()
     }),
   )
 }
@@ -1407,7 +1408,10 @@ test('the add wizard needs a real folder before it looks inside, and a name befo
   let posted = false
   stub(
     {
-      '/api/v1/admin/fs': fsAt('/media/shows'),
+      // The typed folder holds a season, so the test can see the list open it.
+      '/api/v1/admin/fs': (url) => new URL(url, location.href).searchParams.get('path') === '/media/shows'
+        ? json({ path: '/media/shows', parent: '/media', entries: [{ name: 'Season 1', path: '/media/shows/Season 1' }], truncated: false })
+        : fsAt('/media')(),
       [PREVIEW]: detection('library', { path: '/media/shows', name: 'shows' }),
       '/api/v1/libraries': () => json({ items: [lib('a', 'Films')] }),
       '/api/v1/jobs': () => json({ items: [] }),
@@ -1422,12 +1426,10 @@ test('the add wizard needs a real folder before it looks inside, and a name befo
   next(dialog)
   expect(await within(dialog).findByRole('alert')).toHaveTextContent('Type or open a folder')
   fireEvent.change(within(dialog).getByLabelText('Folder'), { target: { value: '/media/shows' } })
-  // typing moves the list after a short pause; Next works once moss has confirmed the typed folder
-  await waitFor(() => {
-    const button = within(dialog).queryByRole('button', { name: 'Next' })
-    if (button && !within(dialog).queryByRole('heading', { name: 'What do you want to call it?' })) fireEvent.click(button)
-    expect(within(dialog).getByRole('heading', { name: 'What do you want to call it?' })).toBeInTheDocument()
-  })
+  // The list opens the typed folder after a short pause. moss has then confirmed the folder, so Next looks inside.
+  expect(await within(dialog).findByRole('button', { name: 'Season 1' })).toBeInTheDocument()
+  next(dialog)
+  expect(await within(dialog).findByRole('heading', { name: 'What do you want to call it?' })).toBeInTheDocument()
   expect(within(dialog).getByLabelText('Name')).toHaveValue('shows')
   fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: '  ' } })
   next(dialog)

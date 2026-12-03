@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useNavigate as useRouterNavigate } from 'react-router'
 import { AdminPages } from './AdminRoutes'
 import { adminPath } from './router'
+import { emptyAnswer } from './testEmptyAnswer'
 
 /** The pages as the app mounts them, at admin/*; `path` is the page's own path ('/library'). */
 function renderAt(path: string) {
@@ -22,9 +23,7 @@ function renderAt(path: string) {
 
 beforeEach(() => {
   localStorage.clear()
-  // the shell tests do not care about data: moss answers empty lists
-  // The job queue (Jobs page) has its own shape; every other list answers empty.
-  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => new Response(JSON.stringify(String(url).includes('/api/v1/admin/queue') ? { lanes: [], pending: {}, running: 0 } : { items: [], dropped: 0 }), { status: 200 })))
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => new Response(JSON.stringify(emptyAnswer(String(url))), { status: 200 })))
 })
 afterEach(() => {
   cleanup()

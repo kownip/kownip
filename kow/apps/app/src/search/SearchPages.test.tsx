@@ -11,10 +11,31 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+type Hit = { id: string; kind: string; title: string; poster_url?: string }
+
+/** The record moss keeps for a title the providers returned, with no library item. */
+const stored = (hit: Hit) => ({
+  id: hit.id, kind: hit.kind, provider: 'tmdb', provider_id: hit.id, title: hit.title, poster_url: hit.poster_url,
+  genres: [], keywords: [], production_companies: [], networks: [], detailed: false, fetched_at: '2026-01-01T00:00:00Z',
+  aliases: [], library_items: [],
+})
+
+/** A fake moss. moss stores what the providers return, so a title from the online search also has a metadata record. */
 function serve(online: () => Response, catalogItems: object[] = []) {
+  let found: Hit[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
-    if (url.includes('/api/v1/search/online')) return online()
+    if (url.includes('/api/v1/search/online')) {
+      const answer = online()
+      if (answer.ok) found = ((await answer.clone().json()) as { items: Hit[] }).items
+      return answer
+    }
+    const metadata = /\/api\/v1\/metadata\/([^/?]+)$/.exec(url)
+    if (metadata) {
+      const hit = found.find((h) => h.id === decodeURIComponent(metadata[1]!))
+      if (hit) return new Response(JSON.stringify(stored(hit)), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no' } }), { status: 404 })
+    }
     if (url.includes('/api/v1/search?')) return new Response(JSON.stringify({ items: catalogItems }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     if (url.includes('/api/v1/auth/me')) {
       return new Response(JSON.stringify({ id: 'u', username: 'bob', display_name: '', is_admin: false }), { status: 200 })

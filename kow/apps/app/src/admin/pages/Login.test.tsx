@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { PortalMount } from '../testMount'
 import { AuthProvider, loginError, safeNext, ApiError, NetworkError } from '@kow/shared'
 import { setupProblem } from './Setup'
+import { emptyAnswer } from '../testEmptyAnswer'
 
 const admin = { id: 'u1', username: 'ada', display_name: 'Ada Lovelace', is_admin: true }
 const viewer = { id: 'u2', username: 'bo', display_name: 'Bo', is_admin: false }
@@ -13,11 +14,12 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
   new Response(JSON.stringify(body), { status, headers })
 const unauthenticated = () => json(401, { error: { code: 'unauthenticated', message: 'no session' } })
 
-/** moss as a table of `METHOD path` to responses; anything else answers an empty list. */
+/** moss as a table of `METHOD path` to responses; anything else answers empty. */
 function moss(routes: Record<string, () => Response>) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const make = routes[`${init?.method ?? 'GET'} ${url}`]
-    return make ? make() : json(200, { items: [], dropped: 0 })
+    if (make) return make()
+    return json(200, emptyAnswer(url))
   })
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
