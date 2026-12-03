@@ -76,7 +76,6 @@ Relates to "Adding multiple themes". Same blockers.
 - **Library page genre menu and Find box** only see the first 50 loaded titles; ask moss for a genre list and text
   search if it matters.
 - **Cards are not links** (`PAGES.md`).
-- **PlayerHost tests flake under load.** 6 tests in `apps/app/src/player/PlayerHost.test.tsx` (cast button at phone width, pause while loading, muted-play fallback, host-only room controls) failed once with load average ~85 and passed on rerun (2026-11-26). Gate: the file passes 10 runs in a row under `stress`-level load, or the timing waits are replaced by awaited state.
 
 ## Admin
 
