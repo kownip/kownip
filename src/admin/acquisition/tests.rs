@@ -2498,3 +2498,128 @@ async fn indexer_and_client_tags_round_trip() {
         assert_eq!(read["tags"], json!(["4k", "anime"]), "{collection}");
     }
 }
+
+/// A built-in engine client body for the test endpoint; `kind` is `usenet`
+/// or `torrent`.
+fn builtin(kind: &str, port: u16, category: &str, on_demand: bool) -> Value {
+    json!({
+        "name": "Engine",
+        "kind": kind,
+        "host": "127.0.0.1",
+        "port": port,
+        "category": category,
+        "on_demand": on_demand,
+    })
+}
+
+/// Sets the Usenet engine's folder; the first call in the process wins.
+fn usenet_folder() {
+    let folder: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
+    crate::download::engine_usenet::configure(folder.path().to_path_buf());
+}
+
+#[tokio::test]
+async fn a_builtin_usenet_test_creates_the_folder_it_reports() {
+    usenet_folder();
+    let nntp = infinidysk_testkit::LoopbackServer::start(Vec::new())
+        .await
+        .unwrap();
+    let (app, _db) = app().await;
+    let (status, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-client-tests",
+        Some(builtin(
+            "usenet",
+            nntp.addr().port(),
+            "fresh-test-folder",
+            false,
+        )),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["ok"], true, "{result}");
+    let dirs = result["output_dirs"].as_array().unwrap();
+    assert_eq!(dirs.len(), 1, "{result}");
+    assert_eq!(dirs[0]["readable"], true, "{result}");
+    assert!(
+        std::path::Path::new(dirs[0]["local"].as_str().unwrap()).is_dir(),
+        "{result}"
+    );
+}
+
+#[tokio::test]
+async fn an_on_demand_builtin_usenet_test_reports_no_folder() {
+    usenet_folder();
+    let nntp = infinidysk_testkit::LoopbackServer::start(Vec::new())
+        .await
+        .unwrap();
+    let (app, _db) = app().await;
+    let (status, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-client-tests",
+        Some(builtin(
+            "usenet",
+            nntp.addr().port(),
+            "on-demand-test",
+            true,
+        )),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["output_dirs"], json!([]), "{result}");
+}
+
+/// Configures the torrent engine (once per process) with no DHT, trackers
+/// or persistence, so it starts without a network.
+fn torrent_engine() {
+    let folder: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
+    crate::download::engine_torrent::configure(crate::download::engine_torrent::EngineOptions {
+        folder: folder.path().to_path_buf(),
+        ..Default::default()
+    });
+}
+
+#[tokio::test]
+async fn a_builtin_torrent_test_creates_the_folder_it_reports() {
+    torrent_engine();
+    let (app, _db) = app().await;
+    let (status, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-client-tests",
+        Some(builtin("torrent", 1, "fresh-torrent-folder", false)),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["ok"], true, "{result}");
+    let dirs = result["output_dirs"].as_array().unwrap();
+    assert_eq!(dirs.len(), 1, "{result}");
+    assert_eq!(dirs[0]["readable"], true, "{result}");
+    assert!(
+        std::path::Path::new(dirs[0]["local"].as_str().unwrap()).is_dir(),
+        "{result}"
+    );
+}
+
+#[tokio::test]
+async fn an_on_demand_builtin_torrent_test_reports_no_folder() {
+    torrent_engine();
+    let (app, _db) = app().await;
+    let (status, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-client-tests",
+        Some(builtin("torrent", 1, "on-demand-torrent", true)),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["output_dirs"], json!([]), "{result}");
+}
