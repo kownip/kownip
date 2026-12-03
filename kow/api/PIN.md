@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `c57cb2617de74af1c18efce462b8dd6a82117abb` (`merge: fix/client-test-folders into main`)
+- moss commit: `0edccb579249adb4a87fd7c186670ef8fddb2eea` (`Merge branch 'feat/grab-title-link'`)
 - Copied: 2026-12-03, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

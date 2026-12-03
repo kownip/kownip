@@ -39,16 +39,16 @@ const series = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'A
 const sam = makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })
 const inRoom = (room = {}, me = makeMember()) => makeLounge({ room: makeRoom(room), memberId: me.id, members: [me, sam], send: vi.fn(expectWire) })
 
-function mount(title: LoadedTitle, lounge: Lounge | null, play: PlayFn = vi.fn()) {
+function mount(title: LoadedTitle, lounge: Lounge | null, play: PlayFn = vi.fn(), { startCollapsed = false, path = '/' } = {}) {
   const session: LoungeSession = { entered: lounge ? { id: 'r1' } : null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthProvider>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[path]}>
           <ToastProvider>
             <SessionContext.Provider value={session}>
               <PlayContext.Provider value={play}>
-                <LoungeContext.Provider value={lounge}><TitleDetail title={title} startCollapsed={false} /></LoungeContext.Provider>
+                <LoungeContext.Provider value={lounge}><TitleDetail title={title} startCollapsed={startCollapsed} /></LoungeContext.Provider>
               </PlayContext.Provider>
             </SessionContext.Provider>
           </ToastProvider>
@@ -155,6 +155,17 @@ test('phone: no hero; a header, then the season chips and the episodes in one li
   expect(list.querySelector('.td-chips')).not.toBeNull()
   await waitFor(() => expect(list.querySelectorAll('.td-pep')).toHaveLength(2))
   expect(list.querySelector('.td-ep')).toBeNull()
+})
+
+test('a collapsed start from an episode link opens at the top on a wide screen', () => {
+  mount(series, null, vi.fn(), { startCollapsed: true, path: '/?episode=e2' })
+  expect(window.scrollTo).toHaveBeenCalledWith(0, 0)
+})
+
+test('phone: a collapsed start from an episode link still reveals the episode, not the top', () => {
+  phoneWidth()
+  mount(series, null, vi.fn(), { startCollapsed: true, path: '/?episode=e2' })
+  expect(window.scrollTo).not.toHaveBeenCalledWith(0, 0)
 })
 
 test('phone: a season chip swaps the episodes in place', async () => {
