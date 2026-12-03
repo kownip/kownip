@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `a55a35b6408e5434b0daedf8d7ba27d4bc0b0e10` (`feat(signin): show library posters instead of backdrops on the sign-in page`)
+- moss commit: `c57cb2617de74af1c18efce462b8dd6a82117abb` (`merge: fix/client-test-folders into main`)
 - Copied: 2026-12-03, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 
