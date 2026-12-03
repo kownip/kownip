@@ -9,8 +9,7 @@ export function closeMore(navigate: NavigateFunction) {
   revealFrom(navigate, inApp ? -1 : '/', 'close')
 }
 
-/** The account button at the right of the phone top bar: the avatar. It opens the More screen (the person, the Lounge
-    card, Preferences, System, Sign out), which slides in from the right. On More it stays, marked as the current page, and closes More. */
+/** The account button at the right of the phone top bar: the avatar. It opens the More screen (the person, Preferences, System, Sign out), which slides in from the right. On More it stays, marked as the current page, and closes More. */
 export function PhoneAccount() {
   const navigate = useNavigate()
   const { pathname } = useLocation()

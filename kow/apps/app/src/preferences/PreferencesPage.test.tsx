@@ -2,10 +2,13 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
-import { AuthProvider, ToastProvider } from '@kow/shared'
+import { AuthProvider, ToastProvider, reloadLook } from '@kow/shared'
 import { PreferencesPage } from './PreferencesPage'
 
-beforeEach(() => localStorage.clear())
+beforeEach(() => {
+  localStorage.clear()
+  reloadLook()
+})
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
@@ -21,10 +24,25 @@ const renderAt = (path: string) => render(
   </QueryClientProvider>,
 )
 
-test('Appearance has Layout and Theme tabs, Layout has General, Home, Library and Title sub tabs, and Player is its own page', () => {
+test('Layout has Home, Library and Title tabs, Appearance has Theme and Effects tabs, and Player is its own page', () => {
+  renderAt('/preferences/layout')
+  expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Home', 'Library', 'Title'])
+  cleanup()
   renderAt('/preferences/appearance')
-  expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Layout', 'Theme', 'General', 'Home', 'Library', 'Title'])
+  expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Theme', 'Effects'])
+  expect(screen.getAllByText('Color scheme').length).toBeGreaterThan(0)
   expect(screen.getAllByRole('link', { name: 'Player' }).length).toBeGreaterThan(0)
+})
+
+test('Effects: reduce transparency applies and is kept in this browser; planned effects are disabled', () => {
+  renderAt('/preferences/appearance?tab=effects')
+  const group = screen.getByRole('radiogroup', { name: 'Reduce transparency' })
+  fireEvent.click(within(group).getByRole('radio', { name: 'On' }))
+  expect(document.documentElement.getAttribute('data-reduce-transparency')).toBe('on')
+  expect(localStorage.getItem('kow-look')).toBe('{"theme":"glass","reduceTransparency":"on"}')
+  const motion = screen.getByRole('radiogroup', { name: 'Reduce motion' })
+  expect(within(motion).getByRole('radio', { name: 'On' })).toBeDisabled()
+  expect(screen.getAllByText('Coming soon').length).toBeGreaterThan(0)
 })
 
 test('Player has Video, Audio and Subtitles tabs', () => {
@@ -52,7 +70,7 @@ test('settings arrows move tab focus without selecting and left reaches the curr
 })
 
 test('planned settings are disabled and marked Coming soon; poster size works', () => {
-  renderAt('/preferences/appearance')
+  renderAt('/preferences/layout')
   fireEvent.click(screen.getByRole('tab', { name: 'Library' }))
   expect(screen.getAllByText('Coming soon').length).toBeGreaterThan(0)
   expect(screen.getByRole('radio', { name: 'Square' })).toBeDisabled()
@@ -99,7 +117,7 @@ test('the open tab is kept in the address, so a refresh stays on it', () => {
 
 test('the side rail names are in Title Case', () => {
   renderAt('/preferences/appearance')
-  for (const name of ['Appearance', 'General', 'Player', 'Shortcuts and Pins', 'Sign-in & security']) {
+  for (const name of ['Layout', 'Appearance', 'General', 'Player', 'Lounge Rooms', 'Shortcuts and Pins', 'Sign-in & security']) {
     expect(screen.getAllByRole('link', { name }).length).toBeGreaterThan(0)
   }
 })
@@ -169,4 +187,13 @@ test('General: the swipe actions show their defaults and a choice is saved on th
   fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Nothing' }))
   await waitFor(() => expect(JSON.parse(localStorage.getItem('kow-swipe-actions')!)['left-short']).toBe('none'))
   expect(screen.getByRole('button', { name: 'Short swipe left: Nothing' })).toBeInTheDocument()
+})
+
+test('Lounge Rooms is its own page: General has no switch for it, /preferences/lounge does', async () => {
+  const { unmount } = renderAt('/preferences/general')
+  expect(await screen.findByRole('heading', { name: 'Swipe actions' })).toBeInTheDocument()
+  expect(screen.queryByRole('switch', { name: 'Lounge Rooms' })).toBeNull()
+  unmount()
+  renderAt('/preferences/lounge')
+  expect(await screen.findByRole('switch', { name: 'Lounge Rooms' })).toBeInTheDocument()
 })

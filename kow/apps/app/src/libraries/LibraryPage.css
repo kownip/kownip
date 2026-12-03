@@ -10,7 +10,7 @@
 
 /* poster cards */
 .lp-card { position: relative; display: grid; gap: 8px; align-content: start; color: var(--text); text-decoration: none; min-width: 0; border-radius: var(--radius-item); }
-.lp-card:focus-visible { z-index: 1; outline: 2px solid var(--text); outline-offset: 6px; }
+.lp-card:focus-visible:where([data-input-mode="keyboard"] *) { z-index: 1; outline: 2px solid var(--text); --focus-ring-rest: 6px; --focus-ring-start: 14px; }
 .lp-art { position: relative; display: block; aspect-ratio: 2 / 3; overflow: hidden; background: linear-gradient(160deg, hsl(var(--h) 38% 30%), hsl(calc(var(--h) + 40) 40% 14%)); transition: transform var(--dur-base) var(--ease-soft); }
 :root[data-sheen] .lp-card .lp-art[data-material="tile"]::after { --sheen-light: var(--sheen-rim-poster); }
 :root[data-input-mode="keyboard"] .lp-card .lp-art[data-material="tile"]::after { opacity: 0; }
@@ -57,7 +57,7 @@
 .lp-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 32px; padding: 0 14px; border: 1px solid var(--glass-line); border-radius: var(--radius-control); background: var(--active); color: var(--text); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .lp-chip svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .lp-chip span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.lp-chip:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.lp-chip:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
 
 /* The sort and filter sheet: a list of choices per group, the chosen one checked. */
 .lp-sheet-title { margin: 4px 0 8px; font-size: var(--fs-lg); font-weight: 600; }

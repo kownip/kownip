@@ -281,6 +281,16 @@ action, never decoration. Status is always paired with text or an icon.
 | `info` | `#5aa9e6` | `#1d5fa8` | Running, neutral notice |
 | `focus` | `#7c87e8` | `#4450b8` | 2px outline, 2px offset |
 
+Focus rings show in keyboard mode only. Write `:focus-visible:where([data-input-mode="keyboard"] *)` (no specificity cost)
+in every stylesheet. `installInputModality()` in `main.tsx` sets `data-input-mode` on `<html>`. Text fields (caret fields) keep the
+plain `:focus-visible`; `focusRing.test.ts` enforces the rule and lists those exceptions. In script use `isKeyboardFocus(el)`,
+not `el.matches(':focus-visible')`.
+
+The ring pulses its `outline-offset` from `--focus-ring-start` (default 10px) to `--focus-ring-rest` (default 2px). To move
+a ring, set these two variables, not `outline-offset`. If you set the offset directly, the pulse ends at one place and the ring
+then jumps to another. In a box that clips (a scroll list, a collapse), put both values inside the element, with a few px
+of room for the spring overshoot (for example `.hm-hit`: -9px to -3px). `focusRing.test.ts` checks this too.
+
 Contrast against `bg` (dark) and `bg` (light), AA needs 4.5 for text:
 
 | Pair | Dark | Light |
@@ -562,3 +572,24 @@ name, tag, desc, meta, error, control, stamp, extra) and `kow-page-*` (title, le
   The stamp fades in over `--dur-base`. Reduced motion turns both off.
 - Breakpoints: sections stack at 1100px (Developer too, which used 860px); a row's control drops under its text at
   860px; at 760px the stamp moves onto the name row.
+
+## Added with the Download tables
+
+`AcquisitionDownloads.css` (admin; the Download page's Queue, History and one request's downloads), on a `dt-flat`
+DataTable with the `dl-table` class:
+
+- `--row-h-tall`: `84px`, a table row of two or three lines. Cells are padded `--space-md` by `--gap`.
+- Title and Grabbed: a `--text` line at weight 600, then a `--faint` line at `--fs-xs`. The anime number of an
+  episode is `--muted`. Quality is the neutral `.pill` (`--pill-neutral-bg` / `--pill-neutral-ink`); a result is a
+  toned `.pill`.
+- Status: the word at `--fs-sm` in its tone (`--pill-positive-ink`, `--pill-warning-ink`, `--pill-negative-ink` or
+  `--muted`, set as `--tone` by `.tone-*`), the percent `--muted` in tabular numbers; a 6px bar at
+  `--radius-control` with a `--surface-line` track and a `--tone` fill (its width moves over `--dur-base` with
+  `--ease-soft`); the detail line `--faint` at `--fs-xs`, or `--pill-negative-ink` for an error.
+- The summary line over a table: `--faint` at `--fs-sm`, the numbers `--text` at weight 600 (needs you in
+  `--pill-negative-ink`), the parts split by 1px `--surface-line` rules.
+- Formats: chips at `--radius-control` and `--fs-xs`. A custom format is `--pill-positive-bg` / `--pill-positive-ink`
+  with its score at `--fs-2xs`, opacity .75; a language has a `--surface-line` border and `--muted` text.
+- A linked title or episode underlines on hover; its focus ring is a 2px `--text` outline.
+- Pause, Resume and Remove are `.icon-btn` at `--control-height`. With a pointer at table width they fade in
+  (`--dur-fast`, `--ease-soft`) on the hovered or focused row.

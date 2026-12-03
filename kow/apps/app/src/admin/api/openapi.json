@@ -3428,7 +3428,7 @@
       "get": {
         "operationId": "getTitleAcquisition",
         "summary": "The open requests and downloads of a title",
-        "description": "The title's open requests (`pending`, `wanted`, `grabbed`), each\nwith its open download, and the open downloads for the title that\nno request holds. A download with no request matches the title by\nkind and an equal TMDB, TVDB or IMDb id.\n\nA download imported less than 10 minutes ago (`imported`, with\n`imported_at`) stays while the catalog does not have all its files\nyet (the library scan has not saved them), with its request, which\nis `available` by then. It goes once the scan saves its files, or\nafter the 10 minutes.\n\nAn administrator sees all items. Another user sees only items with\ntheir own request, and no download without a request.\n\nItems are in this order: the film, then by season, then by the\nlowest episode (a whole season first). The download clients are\nasked only when an item has a download.\n",
+        "description": "The title's open requests (`pending`, `wanted`, `grabbed`), each\nwith its open download, and the open downloads for the title that\nno request holds. A download with no request matches the title by\nkind and an equal TMDB, TVDB or IMDb id.\n\nA download imported less than 10 minutes ago (`imported`, with\n`imported_at`) stays while the catalog does not have all its files\nyet (the library scan has not saved them), with its request, which\nis `available` by then. It goes once the scan saves its files, or\nafter the 10 minutes.\n\nA download no request holds that failed (or that an administrator\nremoved and blocklisted) stays while moss searches for another\nrelease (`researching`, state `failed` or `removed`). It goes once\nthe search ends; the next download, if one was found, is listed by\nthen. For a moment both can show.\n\nAn administrator sees all items. Another user sees only items with\ntheir own request, and no download without a request.\n\nItems are in this order: the film, then by season, then by the\nlowest episode (a whole season first). The download clients are\nasked only when an item has a download.\n",
         "tags": [
           "user"
         ],
@@ -25694,6 +25694,37 @@
           },
           "target": {
             "$ref": "#/components/schemas/GrabTarget"
+          },
+          "custom_formats": {
+            "type": "array",
+            "maxItems": 50,
+            "description": "The custom formats the release matched (`FoundRelease.custom_formats`). Kept on the grab.",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "score"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "score": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "languages": {
+            "type": "array",
+            "maxItems": 20,
+            "description": "The audio languages of the release (`FoundRelease.languages`),\nas language names the parser gives (`English`, `French`, ...;\nmatched without case, repeats dropped). Kept on the grab.\n",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -25711,6 +25742,8 @@
           "info_hash",
           "size",
           "quality",
+          "custom_formats",
+          "languages",
           "target",
           "state",
           "message",
@@ -25762,6 +25795,32 @@
           "quality": {
             "type": "string",
             "nullable": true
+          },
+          "custom_formats": {
+            "type": "array",
+            "description": "The custom formats the release matched when it was grabbed, each with its score then. Empty for a grab made without them.",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "score"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "score": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The audio languages of the release when it was grabbed (language names, as in `FoundRelease.languages`). Empty when none was named."
           },
           "target": {
             "nullable": true,
@@ -26046,7 +26105,8 @@
           "live",
           "client_error",
           "can_pause",
-          "episodes"
+          "episodes",
+          "researching"
         ],
         "properties": {
           "id": {
@@ -26060,9 +26120,11 @@
               "completed",
               "importing",
               "imported",
-              "import_failed"
+              "import_failed",
+              "failed",
+              "removed"
             ],
-            "description": "`imported` only while the catalog does not have its files yet (see `getTitleAcquisition`); its `live` is null."
+            "description": "`imported` only while the catalog does not have its files yet (see `getTitleAcquisition`); its `live` is null.\n`failed` and `removed` only while `researching`; `message` says why it failed, and `live` is null.\n"
           },
           "imported_at": {
             "type": "string",
@@ -26121,6 +26183,10 @@
           "can_pause": {
             "type": "boolean",
             "description": "As `QueueEntry.can_pause`."
+          },
+          "researching": {
+            "type": "boolean",
+            "description": "The download failed (or an administrator removed and blocklisted\nit) and moss searches for another release now. Only a download no\nrequest holds; a request shows its own `searching`. The item goes\nonce the search ends: the next download replaces it, or nothing\nis left when no release was found.\n"
           },
           "episodes": {
             "type": "array",
@@ -26215,6 +26281,10 @@
             "type": "integer",
             "description": "Episodes only."
           },
+          "title_id": {
+            "type": "string",
+            "description": "The library row (the film or series id, as the title page uses)\nthe grab was started from. The import attaches the files to it;\nwhen that row is gone or is not in `library_id`, the ids find the\ntitle. Absent for a title not in the library yet.\n"
+          },
           "season": {
             "type": "integer",
             "description": "Episodes only; required for them."
@@ -26239,6 +26309,11 @@
                   "type": "integer",
                   "description": "The absolute number (anime)",
                   "when known.": null
+                },
+                "id": {
+                  "type": "string",
+                  "description": "The episode row",
+                  "when the grab was started from the library.": null
                 }
               }
             }

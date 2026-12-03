@@ -15,7 +15,7 @@ const live = (over: Partial<DownloadLive> = {}): DownloadLive => ({
 })
 const grab = (over: Partial<TitleAcquisitionGrab> = {}): TitleAcquisitionGrab => ({
   id: 'g1', state: 'downloading', imported_at: null, release_title: 'Show.S01E02.1080p', indexer_name: 'NZBgeek', client_name: 'SABnzbd', protocol: 'usenet',
-  size: 1_400_000_000, quality: 'WEBDL-1080p', created_at: '2026-11-27T11:50:00Z', message: null, live: live(), client_error: null, can_pause: true, episodes: [], ...over,
+  size: 1_400_000_000, quality: 'WEBDL-1080p', created_at: '2026-11-27T11:50:00Z', message: null, live: live(), client_error: null, can_pause: true, episodes: [], researching: false, ...over,
 })
 const item = (over: Partial<TitleAcquisition> = {}): TitleAcquisition => ({ season: 1, episodes: [2], request: null, grab: null, ...over })
 
@@ -155,6 +155,23 @@ describe('episodeActivity', () => {
   test('any other grab is queued, with the client error as its note', () => {
     expect(episodeActivity([item({ grab: grab({ state: 'grabbed', live: null, client_error: 'Client offline' }) })], 1, 2, false)).toMatchObject({ kind: 'queued', message: 'Client offline' })
     expect(episodeActivity([item({ grab: grab({ live: live({ status: 'queued' }) }) })], 1, 2, false)?.kind).toBe('queued')
+  })
+
+  test('a failed grab moss searches again for shows Searching, with the failure and no grab to act on', () => {
+    const failed = grab({ state: 'failed', live: null, can_pause: false, researching: true, message: 'Missing articles' })
+    const a = episodeActivity([item({ grab: failed })], 1, 2, false)
+    expect(a).toMatchObject({ kind: 'searching', grab: null, request: null, failure: 'Missing articles' })
+    expect(detailLine(a!, NOW)).toBe('The last release failed · looking for another')
+    expect(episodeActivity([item({ grab: { ...failed, message: null } })], 1, 2, false)?.failure).toBe('The release failed')
+  })
+
+  test('the release the new search found wins over the failed one', () => {
+    const items = [item({ grab: grab({ id: 'gold', state: 'failed', live: null, researching: true }) }), item({ grab: grab({ id: 'gnew' }) })]
+    expect(episodeActivity(items, 1, 2, false)).toMatchObject({ kind: 'downloading', grab: { id: 'gnew' } })
+  })
+
+  test('an owned episode shows nothing while a failed upgrade is searched again', () => {
+    expect(episodeActivity([item({ grab: grab({ state: 'failed', live: null, researching: true }) })], 1, 2, true)).toBeNull()
   })
 
   test('an owned episode: upgrading with a grab, nothing with only a request', () => {

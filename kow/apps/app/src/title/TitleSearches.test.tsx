@@ -44,12 +44,23 @@ const flags = {
 
 type Call = { method: string; path: string; body?: unknown }
 type Answer = [status: number, body: unknown]
+/** An answer, or one that a test sends later (see `held`). */
+type Reply = Answer | Promise<Answer>
 const json = ([status, body]: Answer) => new Response(JSON.stringify(body), { status })
 
+/** An answer that moss does not send until the test calls `send`. A test holds the job's last poll with it, so a
+    state in between stays on screen until the test has seen it. */
+function held(answer: Answer) {
+  let send!: () => void
+  const reply = new Promise<Answer>((resolve) => { send = () => resolve(answer) })
+  return { reply, send }
+}
+const isReply = (v: Reply | Reply[]): v is Reply => !Array.isArray(v) || typeof v[0] === 'number'
+
 /** A fake moss: the signed-in user, the monitoring flags, and whatever each test adds by "METHOD path". */
-function server(is_admin: boolean, routes: Record<string, Answer | Answer[]> = {}) {
+function server(is_admin: boolean, routes: Record<string, Reply | Reply[]> = {}) {
   const calls: Call[] = []
-  const queue = Object.fromEntries(Object.entries(routes).map(([k, v]) => [k, Array.isArray(v[0]) ? [...(v as Answer[])] : [v as Answer]]))
+  const queue = Object.fromEntries(Object.entries(routes).map(([k, v]) => [k, isReply(v) ? [v] : [...v]]))
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = String(url).split('?')[0]!
     const method = init?.method ?? 'GET'
@@ -57,7 +68,7 @@ function server(is_admin: boolean, routes: Record<string, Answer | Answer[]> = {
     if (path.endsWith('/auth/me')) return json([200, { id: 'u1', username: 'ada', display_name: 'Ada', is_admin }])
     if (path === '/api/v1/admin/series/s1/monitoring') return json([200, flags])
     const answers = queue[`${method} ${path}`]
-    if (answers?.length) return json(answers.length > 1 ? answers.shift()! : answers[0]!)
+    if (answers?.length) return json(await (answers.length > 1 ? answers.shift()! : answers[0]!))
     return json([404, { error: { code: 'not_found', message: 'no' } }])
   }))
   return { calls, posts: () => calls.filter((c) => c.method === 'POST') }
@@ -104,9 +115,10 @@ async function chooseSearch(label: string) {
 
 test('Search Monitored: the confirm shows the wanted count, then the job runs in a toast and ends with the result', async () => {
   const result = { wanted: 5, searched: 5, grabbed: 3, nothing_found: 2, failed: 0, searches: [] }
+  const done = held([200, job('completed', result)])
   const moss = server(true, {
     'POST /api/v1/admin/series/s1/search': [202, { ...job('queued'), promoted: false }],
-    'GET /api/v1/jobs/j1': [[200, job('running')], [200, job('completed', result)]],
+    'GET /api/v1/jobs/j1': [[200, job('running')], done.reply],
   })
   mount(series)
   const ask = await chooseSearch('Search Monitored')
@@ -115,6 +127,7 @@ test('Search Monitored: the confirm shows the wanted count, then the job runs in
   await waitFor(() => expect(ask).toHaveTextContent('1 episode is wanted.'))
   fireEvent.click(within(ask).getByRole('button', { name: 'Search' }))
   await waitFor(() => expect(toastText()).toBe('Searching for the monitored episodes…'))
+  done.send()
   await waitFor(() => expect(toastText()).toBe('Search done: 3 grabbed, 2 with nothing found'))
   expect(moss.posts()).toEqual([{ method: 'POST', path: '/api/v1/admin/series/s1/search', body: undefined }])
   expect(moss.calls.filter((c) => c.path === '/api/v1/jobs/j1').length).toBe(2)
@@ -122,15 +135,17 @@ test('Search Monitored: the confirm shows the wanted count, then the job runs in
 
 test('Search Movie: a search already running is said so, and the job result names the grab', async () => {
   const result = { wanted: 1, searched: 1, grabbed: 1, nothing_found: 0, failed: 0, searches: [{ kind: 'movie', id: 'm1', outcome: 'grabbed', release_title: 'Dune.2021.2160p' }] }
+  const done = held([200, job('completed', result)])
   server(true, {
     'POST /api/v1/admin/movies/m1/search': [202, { ...job('running'), promoted: true }],
-    'GET /api/v1/jobs/j1': [200, job('completed', result)],
+    'GET /api/v1/jobs/j1': done.reply,
   })
   mount(movie)
   const ask = await chooseSearch('Search Movie')
   expect(ask).toHaveTextContent('Search for this movie?')
   fireEvent.click(within(ask).getByRole('button', { name: 'Search' }))
   await waitFor(() => expect(toastText()).toBe('A search for this title is already running. Waiting for it to end…'))
+  done.send()
   await waitFor(() => expect(toastText()).toBe('Search done: grabbed Dune.2021.2160p'))
 })
 
@@ -335,7 +350,8 @@ test('Manual Search: an accepted release grabs at once, with the target, and its
   await screen.findByRole('button', { name: 'Grabbed Ashfall.S01E02.1080p.WEB' })
   expect(screen.getByRole('button', { name: 'Grabbed Ashfall.S01E02.1080p.WEB' })).toBeDisabled()
   expect(moss.posts()).toEqual([{ method: 'POST', path: '/api/v1/admin/grabs', body: {
-    indexer_id: 'i1', title: 'Ashfall.S01E02.1080p.WEB', guid: 'a', protocol: 'torrent', download_url: 'https://alpha/dl', info_hash: 'abc', size: 2e9, quality: 'webdl-1080p', target,
+    indexer_id: 'i1', title: 'Ashfall.S01E02.1080p.WEB', guid: 'a', protocol: 'torrent', download_url: 'https://alpha/dl', info_hash: 'abc', size: 2e9, quality: 'webdl-1080p',
+    custom_formats: [{ name: 'Repack', score: 10 }, { name: 'Bad group', score: -5 }], languages: ['German', 'English'], target,
   } }])
   await waitFor(() => expect(toastText()).toBe('Sent Ashfall.S01E02.1080p.WEB to qBittorrent'))
 })

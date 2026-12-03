@@ -3,11 +3,11 @@
    editor; the actions, chips and tips sit above it and keep their own clicks. */
 .settings-card { position: relative; display: grid; align-content: start; gap: 10px; min-height: 112px; padding: 16px 18px; border: 1px solid var(--surface-line); border-radius: var(--radius-item); background: var(--surface); color: var(--text); font: inherit; text-align: left; list-style: none; transition: border-color var(--dur-fast) var(--ease-soft), background var(--dur-fast) var(--ease-soft); }
 li.settings-card:hover, button.settings-card:hover { border-color: var(--glass-edge); background: var(--active); }
-li.settings-card:has(.settings-card-open:focus-visible), button.settings-card:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+li.settings-card:has(.settings-card-open:focus-visible:where([data-input-mode="keyboard"] *)), button.settings-card:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); outline-offset: 2px; }
 .settings-card-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
 .settings-card-open { flex: 1 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: var(--fs-lg); font-weight: 500; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 .settings-card-open::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
-.settings-card-open:focus-visible { outline: none; }
+.settings-card-open:focus-visible:where([data-input-mode="keyboard"] *) { outline: none; }
 .settings-card-actions { position: relative; z-index: 1; display: flex; flex: none; gap: 2px; margin: -6px -8px 0 0; }
 .settings-card-actions .icon-btn { width: 28px; height: 28px; color: var(--muted); }
 .settings-card-actions .icon-btn:hover { color: var(--text); }
@@ -36,9 +36,9 @@ li.settings-card:has(.settings-card-open:focus-visible), button.settings-card:fo
 .card-chip[data-cutoff] .card-chip-count { color: inherit; opacity: 0.7; }
 .card-chip-tip { background: none; font-family: inherit; cursor: default; }
 .card-chip-tip[data-cutoff] { background: var(--accent); }
-.card-chip-tip:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.card-chip-tip:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
 .card-tip { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 3; display: none; flex-wrap: wrap; gap: 4px; width: max-content; max-width: 260px; padding: 8px; }
-.card-chip-tip:hover > .card-tip, .card-chip-tip:focus-visible > .card-tip { display: flex; }
+.card-chip-tip:hover > .card-tip, .card-chip-tip:focus-visible:where([data-input-mode="keyboard"] *) > .card-tip { display: flex; }
 .card-more { padding: 1px 7px; border: 0; border-radius: 4px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 20px; text-decoration: underline; cursor: pointer; }
 .card-more:hover { color: var(--text); }
 .card-empty { color: var(--faint); font-size: var(--fs-sm); }

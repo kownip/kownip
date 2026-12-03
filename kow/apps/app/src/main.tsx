@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { animateHistory, ErrorBoundary, installScheme, installSheen, loadConfig } from '@kow/shared'
+import { animateHistory, ErrorBoundary, installInputModality, installKeyboardInset, installLook, installScheme, installSheen, loadConfig } from '@kow/shared'
 import { loadAdmin } from './adminChunk'
 import { App } from './App'
 import { installStaleBuildReload } from './staleBuild'
@@ -11,7 +11,10 @@ if (!root) throw new Error('missing #root')
 
 installStaleBuildReload()
 installSheen()
+installInputModality()
 installScheme()
+installLook()
+installKeyboardInset()
 animateHistory((hash) => (hash.startsWith('#/admin') ? loadAdmin() : undefined))
 
 void loadConfig().then(() => {

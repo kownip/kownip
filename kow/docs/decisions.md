@@ -15,3 +15,9 @@ Kept from the old `PLAN.md` (full copy: `../../.dev/archive/kow-PLAN.md`). Code 
 - Collections are server-wide or cluster-wide, not per library. The library page briefly had tabs and a Home-style
   hero; both were dropped (2026-11-13).
 - Scheduler tuning and the playback-aware governor are tracked in https://github.com/kownip/moss/issues/2.
+- Focus rings are gated on our own input modality, not the browser's `:focus-visible` alone (2026-12-03). For script focus
+  (`.focus()` when a drawer opens, a menu focuses its first item, a dialog returns to its opener) the browser guesses
+  `:focus-visible` from the previously focused element, and Chromium and WebKit guess differently (WebKit does not focus
+  buttons on click, so it almost always says yes). A click then showed a ring. `installInputModality` tracks keyboard
+  against pointer reliably and styles use `:focus-visible:where([data-input-mode="keyboard"] *)`; text fields keep the plain
+  rule. `focusRing.test.ts` guards it.

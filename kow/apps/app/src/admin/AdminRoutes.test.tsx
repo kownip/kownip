@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useNavigate as useRouterNavigate } from 'react-router'
 import { AdminPages } from './AdminRoutes'
 import { adminPath } from './router'
+import { emptyAnswer } from './testEmptyAnswer'
 
 /** The pages as the app mounts them, at admin/*; `path` is the page's own path ('/library'). */
 function renderAt(path: string) {
@@ -22,9 +23,7 @@ function renderAt(path: string) {
 
 beforeEach(() => {
   localStorage.clear()
-  // the shell tests do not care about data: moss answers empty lists
-  // The job queue (Jobs page) has its own shape; every other list answers empty.
-  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => new Response(JSON.stringify(String(url).includes('/api/v1/admin/queue') ? { lanes: [], pending: {}, running: 0 } : { items: [], dropped: 0 }), { status: 200 })))
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => new Response(JSON.stringify(emptyAnswer(String(url))), { status: 200 })))
 })
 afterEach(() => {
   cleanup()
@@ -130,10 +129,10 @@ const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
 /** The app's tab strip, which the portal wears at phone width: [label, current]. */
 const appTabs = () => [...document.querySelectorAll<HTMLAnchorElement>('.ph-rail .side-rail-list a')].map((a) => [a.textContent, a.getAttribute('aria-current') === 'page'])
 
-test('at phone width the portal has the app\'s tab strip (Home, Library) with no tab current', () => {
+test('at phone width the portal has the app\'s tab strip (Home, Library, Lounge) with no tab current', () => {
   phoneWidth()
   renderAt('/dashboard')
-  expect(appTabs()).toEqual([['Home', false], ['Library', false]])
+  expect(appTabs()).toEqual([['Home', false], ['Library', false], ['Lounge', false]])
 })
 
 test('at phone width the portal\'s own More screen gives way to the app\'s More → System list', async () => {
@@ -335,7 +334,7 @@ test('at phone width a page without pages has no selector and no gear', () => {
 
 test('at phone width the admin top bar has the Downloads pill (no Lounge): count and percent, the queue in a sheet, and See all', async () => {
   phoneWidth()
-  const entry = (id: string, status: string) => ({ id, client_id: 'c', client_name: 'SAB', client_item_id: id, protocol: 'usenet', indexer_id: null, release_title: `Release ${id}`, guid: id, info_hash: null, size: 1, quality: '1080p', target: null, state: 'downloading', message: null, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', live: { status, total_bytes: 100, remaining_bytes: 40, eta_seconds: 120 } })
+  const entry = (id: string, status: string) => ({ id, client_id: 'c', client_name: 'SAB', client_item_id: id, protocol: 'usenet', indexer_id: null, release_title: `Release ${id}`, guid: id, info_hash: null, size: 1, quality: '1080p', custom_formats: [], languages: [], target: null, state: 'downloading', message: null, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', live: { status, total_bytes: 100, remaining_bytes: 40, eta_seconds: 120 } })
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => String(url).includes('/download-queue')
     ? new Response(JSON.stringify({ items: [entry('a', 'downloading'), entry('b', 'downloading'), entry('c', 'paused')] }), { status: 200 })
     : new Response(JSON.stringify({ items: [], dropped: 0 }), { status: 200 })))

@@ -32,7 +32,7 @@
   user-select: none;
   -webkit-touch-callout: none;
 }
-.library-card-toggle:focus-visible { outline-offset: -2px; }
+.library-card-toggle:focus-visible:where([data-input-mode="keyboard"] *) { --focus-ring-rest: -2px; --focus-ring-start: -8px; }
 .library-card-chevron { width: 18px; height: 18px; color: var(--muted); }
 .library-card-toggle[aria-expanded="true"] .library-card-chevron { rotate: 90deg; }
 .library-card-glyph { display: grid; place-items: center; inline-size: 40px; block-size: 40px; color: var(--muted); }

@@ -6,11 +6,11 @@ import forest from '../assets/signin/forest.webp'
 /** The width from which the picture is a panel beside the form. Must match the media query in AuthCard.css. */
 const PANEL_QUERY = '(min-width: 960px)'
 
-/** The picture of the pre-app screens: the forest photo or library backdrops, as the Sign-in artwork setting says.
-    Backdrops show in slanted strips: from 960px 3 to 5 of them in a panel beside the form, below 960px 3 of them
+/** The picture of the pre-app screens: the forest photo or library posters, as the Sign-in artwork setting says.
+    Posters show in slanted strips (a tall strip shows enough of a poster to tell the title): from 960px 3 to 5 of them in a panel beside the form, below 960px 3 of them
     behind the form. The pictures load only after the page has loaded and at low priority, so they never hold up the
     form. Below 960px they load one after another, so the first strip shows soon on a slow connection. Each picture
-    wipes in from the top when it has loaded. Pure decoration, so it is hidden from screen readers. A backdrop that
+    wipes in from the top when it has loaded. Pure decoration, so it is hidden from screen readers. A poster that
     fails to load puts the forest back. */
 export function SigninArt() {
   const info = useServerInfo()
@@ -18,16 +18,16 @@ export function SigninArt() {
   const panel = useSyncExternalStore(subscribePanel, () => window.matchMedia?.(PANEL_QUERY).matches ?? true, () => true)
   const pageLoaded = usePageLoaded()
   const signin = info.data?.signin
-  const backdrops = (!failed && signin?.artwork === 'backdrops' ? signin.backdrops ?? [] : []).map((path) => `${getConfig().apiBase}${path}`)
+  const posters = (!failed && signin?.artwork === 'posters' ? signin.posters ?? [] : []).map((path) => `${getConfig().apiBase}${path}`)
   const ready = pageLoaded && !info.isPending
-  const strips = panel ? backdrops : backdrops.slice(0, 3)
+  const strips = panel ? posters : posters.slice(0, 3)
   // How many strips may load their picture. On phones the next one starts when the one before it is done.
   const [started, setStarted] = useState(1)
   const allowed = panel ? strips.length : started
   const next = (i: number) => setStarted((n) => Math.max(n, i + 2))
   return (
     <div className="auth-art" aria-hidden="true">
-      {!ready ? null : backdrops.length >= 3 ? (
+      {!ready ? null : posters.length >= 3 ? (
         <div className="auth-strips">
           {strips.map((src, i) => (
             <div key={src} className="auth-strip" style={{ '--i': panel ? i : 0 } as CSSProperties}>

@@ -1,15 +1,18 @@
-// `#/lounge`: Lounge Rooms as a page (More → Lounge Rooms on a phone). Not in a room: a code, Start, and the rooms to
-// join. In a room: Now Playing, Members, Invite, Settings (host and acting host) and Leave or End.
+// `#/lounge`: Lounge Rooms as a page (the Lounge tab in the bottom bar on a phone, or the button in the top bar). With the
+// button, Back returns to where you came from.
+// Not in a room: the rooms to join, then Join with code and Create room. In a room: Now Playing, Members, Invite, Settings (host and acting host) and Leave or End.
+// The actions (Join with code and Create room, or Leave and End) stay at the foot of the screen, above the tab bar on a phone.
 import type { ReactNode } from 'react'
 import { useNavigate } from 'react-router'
-import { slideTo } from '@kow/shared'
 import { TopBar } from '../home/HomePage'
 import { ChromeProvider } from '../home/chrome'
 import { tokensChrome } from '../home/TokensChrome'
 import { useRawPlay } from '../player/context'
+import { closeLounge } from '../phone/PhoneLounge'
 import { useCurrentLounge } from './api'
 import { useJoinNotice } from './LoungeBridge'
-import { Farewell, InviteBody, JoinWithCode, RoomExit, RoomList, RoomNow, SettingsFields, StartRoom, MemberList } from './LoungeViews'
+import { Farewell, InviteBody, BrowseActions, RoomExit, RoomList, RoomNow, SettingsFields, MemberList } from './LoungeViews'
+import { useLoungePlace } from './enabled'
 import { useLoungeSession } from './session'
 import { useLounge } from './useLounge'
 import './LoungeWidget.css'
@@ -30,9 +33,8 @@ function OutOfRoom() {
     <>
       <Farewell />
       {session.entered && <p className="lg-note" role="status">Joining…</p>}
-      <Section title="Join with a code"><JoinWithCode /></Section>
-      <Section><StartRoom /></Section>
       <Section title="Rooms to join"><RoomList /></Section>
+      <div className="lgp-foot"><BrowseActions /></div>
     </>
   )
 }
@@ -59,7 +61,7 @@ function InRoom() {
       </Section>
       <Section title="Invite"><div className="lgp-stack"><InviteBody /></div></Section>
       <Section title="Settings"><div className="lgp-stack"><SettingsFields /></div></Section>
-      <Section><RoomExit done={() => undefined} form="buttons" /></Section>
+      <div className="lgp-foot"><RoomExit done={() => undefined} form="buttons" /></div>
     </>
   )
 }
@@ -67,11 +69,12 @@ function InRoom() {
 export function LoungePage() {
   const navigate = useNavigate()
   const lounge = useLounge()
+  const place = useLoungePlace()
   const inRoom = !!lounge?.room
   return (
     <ChromeProvider value={tokensChrome}>
       <div className="hm lgp">
-        <TopBar onBack={() => (window.history.length > 1 ? navigate(-1) : void slideTo(navigate, '/more', 'fade'))} />
+        <TopBar onBack={place === 'top' ? () => closeLounge(navigate) : undefined} />
         <main className="lgp-main">
           <h1 className="lgp-title">{inRoom ? lounge.room!.name : 'Lounge Rooms'}</h1>
           {inRoom ? <InRoom /> : <OutOfRoom />}

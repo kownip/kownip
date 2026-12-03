@@ -4,7 +4,7 @@
 /* The one action of a toast ("Details"): a text button, so the toast stays one quiet line. */
 .toast-action { flex: none; padding: 4px 8px; margin: -4px -8px -4px 0; border: 0; border-radius: var(--radius-item); background: transparent; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
 .toast-action:hover { background: var(--active); }
-.toast-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.toast-action:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--accent); --focus-ring-rest: 1px; }
 @media (max-width: 860px) {
   .toast { left: 12px; right: 12px; bottom: 92px; max-width: none; }
 }

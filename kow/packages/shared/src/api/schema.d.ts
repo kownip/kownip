@@ -1481,6 +1481,12 @@ export interface paths {
          *     is `available` by then. It goes once the scan saves its files, or
          *     after the 10 minutes.
          *
+         *     A download no request holds that failed (or that an administrator
+         *     removed and blocklisted) stays while moss searches for another
+         *     release (`researching`, state `failed` or `removed`). It goes once
+         *     the search ends; the next download, if one was found, is listed by
+         *     then. For a moment both can show.
+         *
          *     An administrator sees all items. Another user sees only items with
          *     their own request, and no download without a request.
          *
@@ -4900,22 +4906,22 @@ export interface paths {
             };
             header?: never;
             path: {
-                /** @description The position in `ServerInfo.signin.backdrops`, 0 to 4. */
+                /** @description The position in `ServerInfo.signin.posters`, 0 to 4. */
                 slot: number;
             };
             cookie?: never;
         };
         /**
-         * A sign-in page backdrop
-         * @description One of the backdrops that `getServerInfo` lists in `signin.backdrops`.
+         * A sign-in page poster
+         * @description One of the posters that `getServerInfo` lists in `signin.posters`.
          *     It needs no credentials. moss picks up to 5 movies and series with a
-         *     backdrop at random and keeps the pick for an hour. The `v` query
+         *     poster at random and keeps the pick for an hour. The `v` query
          *     parameter in the listed paths changes with each pick; the server
-         *     ignores it. 404 when `KOWNIP_SIGNIN_ARTWORK` is not `backdrops`, when
-         *     the pick has fewer than 3 backdrops, or for an empty slot, so no other
+         *     ignores it. 404 when `KOWNIP_SIGNIN_ARTWORK` is not `posters`, when
+         *     the pick has fewer than 3 posters, or for an empty slot, so no other
          *     artwork is public.
          */
-        get: operations["getSigninBackdrop"];
+        get: operations["getSigninPoster"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9163,17 +9169,17 @@ export interface components {
             methods: ("passkey" | "password")[];
             /**
              * @description The picture beside the sign-in form: `forest`, the photo that ships
-             *     with the web app, or `backdrops`, the images in `backdrops`. It is
-             *     `forest` when `KOWNIP_SIGNIN_ARTWORK` is `backdrops` but the
-             *     libraries hold fewer than 3 backdrops.
+             *     with the web app, or `posters`, the images in `posters`. It is
+             *     `forest` when `KOWNIP_SIGNIN_ARTWORK` is `posters` but the
+             *     libraries hold fewer than 3 posters.
              * @enum {string}
              */
-            artwork: "forest" | "backdrops";
+            artwork: "forest" | "posters";
             /**
-             * @description With `artwork: backdrops`, 3 to 5 image paths under
+             * @description With `artwork: posters`, 3 to 5 image paths under
              *     `/images/signin/{slot}`, relative to the server. Absent otherwise.
              */
-            backdrops?: string[];
+            posters?: string[];
         };
         Preference: {
             key: string;
@@ -9860,6 +9866,7 @@ export interface components {
         DownloadClientTestResult: {
             ok: boolean;
             version?: string;
+            /** @description The folders the client writes finished downloads to. The built-in engines create their folder before they report it, and in on-demand mode they write nothing to disk, so they report no folder. */
             output_dirs?: {
                 /** @description The folder as the client reports it. */
                 remote: string;
@@ -10256,6 +10263,17 @@ export interface components {
             size?: number;
             quality?: string;
             target?: components["schemas"]["GrabTarget"];
+            /** @description The custom formats the release matched (`FoundRelease.custom_formats`). Kept on the grab. */
+            custom_formats?: {
+                name: string;
+                score: number;
+            }[];
+            /**
+             * @description The audio languages of the release (`FoundRelease.languages`),
+             *     as language names the parser gives (`English`, `French`, ...;
+             *     matched without case, repeats dropped). Kept on the grab.
+             */
+            languages?: string[];
         };
         Grab: {
             id: string;
@@ -10272,6 +10290,13 @@ export interface components {
             info_hash: string | null;
             size: number | null;
             quality: string | null;
+            /** @description The custom formats the release matched when it was grabbed, each with its score then. Empty for a grab made without them. */
+            custom_formats: {
+                name: string;
+                score: number;
+            }[];
+            /** @description The audio languages of the release when it was grabbed (language names, as in `FoundRelease.languages`). Empty when none was named. */
+            languages: string[];
             target: components["schemas"]["GrabTarget"] | null;
             /**
              * @description `grabbed` sent; `downloading` in the client; `completed` finished
@@ -10385,9 +10410,10 @@ export interface components {
             id: string;
             /**
              * @description `imported` only while the catalog does not have its files yet (see `getTitleAcquisition`); its `live` is null.
+             *     `failed` and `removed` only while `researching`; `message` says why it failed, and `live` is null.
              * @enum {string}
              */
-            state: "grabbed" | "downloading" | "completed" | "importing" | "imported" | "import_failed";
+            state: "grabbed" | "downloading" | "completed" | "importing" | "imported" | "import_failed" | "failed" | "removed";
             /**
              * Format: date-time
              * @description When it was imported; null unless `imported`.
@@ -10410,6 +10436,14 @@ export interface components {
             client_error: string | null;
             /** @description As `QueueEntry.can_pause`. */
             can_pause: boolean;
+            /**
+             * @description The download failed (or an administrator removed and blocklisted
+             *     it) and moss searches for another release now. Only a download no
+             *     request holds; a request shows its own `searching`. The item goes
+             *     once the search ends: the next download replaces it, or nothing
+             *     is left when no release was found.
+             */
+            researching: boolean;
             /**
              * @description The episode numbers of the item's season the download holds,
              *     lowest first: those its target lists, else those its release
@@ -10450,6 +10484,13 @@ export interface components {
             tmdb_id?: number;
             /** @description Episodes only. */
             tvdb_id?: number;
+            /**
+             * @description The library row (the film or series id, as the title page uses)
+             *     the grab was started from. The import attaches the files to it;
+             *     when that row is gone or is not in `library_id`, the ids find the
+             *     title. Absent for a title not in the library yet.
+             */
+            title_id?: string;
             /** @description Episodes only; required for them. */
             season?: number;
             /** @description Episodes only. */
@@ -10458,6 +10499,8 @@ export interface components {
                 title?: string;
                 /** @description The absolute number (anime) */
                 absolute?: number;
+                /** @description The episode row */
+                id?: string;
             }[];
         };
         /**
@@ -17978,7 +18021,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    getSigninBackdrop: {
+    getSigninPoster: {
         parameters: {
             query?: {
                 /**
@@ -17996,7 +18039,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The position in `ServerInfo.signin.backdrops`, 0 to 4. */
+                /** @description The position in `ServerInfo.signin.posters`, 0 to 4. */
                 slot: number;
             };
             cookie?: never;

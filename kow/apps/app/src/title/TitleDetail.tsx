@@ -327,7 +327,7 @@ function useEpisodeSearches(series: Series, monitoring: Monitoring) {
   }
   const dialog = manual && (
     <ReleaseSearch what={`${series.title} · ${place(manual.ep)}${manual.ep.title ? ` · ${manual.ep.title}` : ''}`} queryKey={['episode', manual.id]}
-      load={(refresh) => searchEpisodeReleases(manual.id, refresh)} target={episodeTarget(series, manual.ep)} onClose={() => setManual(undefined)} />
+      load={(refresh) => searchEpisodeReleases(manual.id, refresh)} target={episodeTarget(series, { ...manual.ep, id: manual.id })} onClose={() => setManual(undefined)} />
   )
   return { entries, choose, dialog }
 }
@@ -1246,7 +1246,8 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const [search] = useSearchParams()
   const focus = useEpisode(search.get('episode') ?? undefined).data
   // Only a series has an episode to reveal: Continue watching scrolls a series down to it, and a movie opens at the top.
-  const reveal = !startCollapsed && title.kind === 'series' && (search.has('resume') || search.has('episode'))
+  // A collapsed start shows the episode in the season list, so it does not scroll; a phone never starts collapsed.
+  const reveal = !(startCollapsed && !phone) && title.kind === 'series' && (search.has('resume') || search.has('episode'))
   // Start at the top unless an expanded series needs to reveal a specific episode.
   const inSheet = useInTitleSheet()
   useLayoutEffect(() => { if (!reveal && !inSheet) window.scrollTo(0, 0) }, [info.id, reveal, inSheet])

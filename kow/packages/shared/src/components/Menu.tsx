@@ -13,6 +13,7 @@ import {
 } from 'react'
 import type { GlassRole } from '../materials/materials'
 import { CheckIcon } from '../icons/CheckIcon'
+import { isKeyboardFocus } from '../hooks/inputModality'
 import { KeyboardShortcut } from './KeyboardShortcut'
 import { useOverlayRoot } from './ModalLayer'
 import './Menu.css'
@@ -324,7 +325,7 @@ export function Menu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onFocus={(event) => { if (openOnFocus && (event.currentTarget.matches(':focus-visible') || event.currentTarget.hasAttribute('data-keyboard-navigation'))) setOpen(true) }}
+        onFocus={(event) => { if (openOnFocus && (isKeyboardFocus(event.currentTarget) || event.currentTarget.hasAttribute('data-keyboard-navigation'))) setOpen(true) }}
         onClick={(event) => {
           if (open && openOnFocus && event.detail === 0) focusAt('first')
           else if (open) close(true)

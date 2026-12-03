@@ -98,7 +98,7 @@ export function PhoneTopBar({ hidden, onBack, backLabel = 'Back', actions }: { h
             <span>Search</span>
           </button>
         )}
-      <div className="ph-tools" inert={searching}>{actions ?? slot}</div>
+      <div className="ph-tools" inert={searching}><div className="ph-tools-in">{actions ?? slot}</div></div>
     </header>
   )
 }

@@ -247,9 +247,10 @@ export function AcquisitionCard({ a, header, compact }: { a: EpisodeActivity; he
     return (
       <div className={cls} data-material="well">
         <p className="acq-card-top"><b className="acq-card-title">Searching</b><span className="acq-src">{detailLine(a)}</span></p>
+        {a.failure && <p className="acq-card-note" data-kind="failed">{a.failure}</p>}
         <dl className="acq-cells">
           <Cell label="Requested">{requestedLine(a)}</Cell>
-          <Cell label="Last search">{req?.searched_at ? ago(req.searched_at) : 'Not yet'}</Cell>
+          <Cell label="Last search">{a.failure ? 'Just now' : req?.searched_at ? ago(req.searched_at) : 'Not yet'}</Cell>
         </dl>
       </div>
     )

@@ -1,11 +1,11 @@
 /* The panels of the Requests, Releases and Download pages: indexers, download clients (with remote path mappings
    and each client's queue), release search, the download queue, history and blocklist, the requests and the
    request settings. The rules that judge a release (profiles, formats, sizes) are in ReleaseSettings. */
-import { useState, type FormEvent } from 'react'
-import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, InfoIcon, PlayIcon, SearchIcon, Segmented, Select, SkeletonBar, Surface, Switch, TextInput, useErrorToast, useToast, EmptyState } from '@kow/shared'
-import { Link } from '../router'
+import { useState, type FormEvent, type ReactNode } from 'react'
+import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, InfoIcon, PauseIcon, PlayIcon, SearchIcon, Segmented, Select, SkeletonBar, Surface, Switch, TextInput, TrashIcon, useErrorToast, useToast, EmptyState } from '@kow/shared'
+import { AppLink, Link } from '../router'
 import {
-  canResume, clientEngineName, indexerPause, kindInfo, useActOnRequest, useHistory, useLibraryProfiles, useQueue, useRemoveGrab, useRetryGrabImport, useSetLibraryProfile, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useFastStart, useDeleteMapping,
+  canResume, clientEngineName, indexerPause, kindInfo, useActOnRequest, useHistory, useLibraryProfiles, usePauseGrab, useQueue, useRemoveGrab, useResumeGrab, useRetryGrabImport, useSetLibraryProfile, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useFastStart, useDeleteMapping,
   useGrab, useGrabById, useIndexers, useRequestGrabs, useMappings, useRequests, useResumeIndexer, useSaveMapping, useSearchReleases,
   type DownloadClient, type FoundRelease, type Grab, type Indexer, type QueueEntry, type ReleaseSearchInput, type RequestAction, type TitleRequest,
 } from '../api/acquisition'
@@ -498,9 +498,6 @@ export function progress(entry: QueueEntry): string {
   return `${Math.floor((done / live.total_bytes) * 100)}% of ${bytes(live.total_bytes)}`
 }
 
-type QueueColumn = 'title' | 'client' | 'status' | 'progress' | 'episodes' | 'eta' | 'remove'
-
-/** The open downloads, with what each client says now. Remove takes a download out of its client. */
 /** Remove a download, with its question: whether to blocklist the release too. `ask(entry)` opens it; render `dialog`.
     The Download page's queue and the phone's Downloads drawer share it. */
 export function useQueueRemove() {
@@ -543,59 +540,339 @@ export function useQueueRemove() {
   return { ask, dialog }
 }
 
+// --- download rows: the cells the queue, the history and one request's downloads share -------------------
+
+/** The colour of a status: green while it moves, amber when it waits on something, red when it needs you. */
+export type StatusTone = 'positive' | 'warning' | 'negative' | 'muted'
+
+/** `The Movie (2021)` for a film, the show's name for an episode; the release name when the grab has no target. */
+export function targetTitle(g: Pick<Grab, 'target' | 'release_title'>): string {
+  const t = g.target
+  if (!t) return g.release_title
+  return t.kind === 'movie' && t.year ? `${t.title} (${t.year})` : t.title
+}
+
+const two = (n: number) => String(n).padStart(2, '0')
+
+/** The Episode cell. `main` is `3x12`, `2x01–10`, `Season 2` or `Film`; `absolute` is the anime number of one episode;
+    `sub` is the episode's title or `10 episodes`. Null when the grab has no target. */
+export interface EpisodeLabel { main: string; absolute?: number; sub?: string }
+
+export function episodeLabel(target: Grab['target']): EpisodeLabel | null {
+  if (!target) return null
+  if (target.kind === 'movie') return { main: 'Film' }
+  const episodes = [...(target.episodes ?? [])].sort((a, b) => a.number - b.number)
+  const season = target.season
+  if (episodes.length === 0) return season != null ? { main: `Season ${season}` } : null
+  const prefix = season != null ? `${season}x` : 'E'
+  const first = episodes[0]!
+  if (episodes.length === 1) {
+    return { main: `${prefix}${two(first.number)}`, ...(first.absolute != null ? { absolute: first.absolute } : {}), ...(first.title ? { sub: first.title } : {}) }
+  }
+  const last = episodes[episodes.length - 1]!
+  return { main: `${prefix}${two(first.number)}–${two(last.number)}`, sub: `${episodes.length} episodes` }
+}
+
+/** Sorts films first, then by season and first episode. */
+const episodeSort = (target: Grab['target']): number => {
+  if (!target || target.kind === 'movie') return -1
+  const numbers = (target.episodes ?? []).map((e) => e.number)
+  return (target.season ?? 0) * 10_000 + (numbers.length ? Math.min(...numbers) : 0)
+}
+
+/** The status word of a queue row: `queueStatus` with the check's step and the client's name moved to the line under it. */
+export function statusWord(entry: QueueEntry): string {
+  const status = queueStatus(entry)
+  const live = entry.live
+  if (live && status === liveLabel(entry, live)) {
+    if (live.status === 'checking') return 'Verifying'
+    if (live.status === 'queued') return 'Sent to client'
+  }
+  return status
+}
+
+/** The tone of a queue row, in the order `queueStatus` reads it. */
+export function statusTone(entry: QueueEntry): StatusTone {
+  if (entry.state === 'import_failed') return 'negative'
+  if (entry.state === 'importing' || entry.state === 'imported') return 'positive'
+  if (entry.live?.seeding) return 'muted'
+  if (entry.state === 'completed') return 'positive'
+  const live = entry.live
+  if (!live) return entry.client_error ? 'negative' : 'muted'
+  switch (live.status) {
+    case 'downloading':
+    case 'completed': return 'positive'
+    case 'paused':
+    case 'warning': return 'warning'
+    case 'checking': return providerWait(live) ? 'warning' : 'muted'
+    case 'failed': return 'negative'
+    case 'queued': return 'muted'
+  }
+}
+
+/** The percent of a queue row: the download's while the client knows the size, the check's step while it checks.
+    Null when neither is known, or when the row shows an error. */
+export function progressPercent(entry: QueueEntry): number | null {
+  if (entry.state === 'import_failed') return null
+  const live = entry.live
+  if (!live) return null
+  if (live.status === 'checking') return !providerWait(live) && typeof live.step_percent === 'number' ? Math.floor(live.step_percent) : null
+  if (!live.total_bytes) return null
+  return Math.floor(((live.total_bytes - (live.remaining_bytes ?? 0)) / live.total_bytes) * 100)
+}
+
+/** `1.4 of 2.2 GB`: the part done, in the unit of the whole. */
+export function bytesOf(done: number, total: number): string {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let unit = 0
+  while (total / 1000 ** unit >= 1000 && unit < units.length - 1) unit++
+  const whole = unit === 0 || total / 1000 ** unit >= 100
+  const show = (n: number) => { const v = n / 1000 ** unit; return whole ? String(Math.round(v)) : v.toFixed(1) }
+  return `${show(done)} of ${show(total)} ${units[unit]}`
+}
+
+/** The third line of a queue row's status: the sizes and the time left, the check's step, the client's name while the
+    download waits in it, or the error (`error`) that replaces the bar. */
+export function statusDetail(entry: QueueEntry): { text: string; error: boolean } {
+  if (entry.state === 'import_failed') return { text: entry.message ?? '', error: true }
+  const live = entry.live
+  if (!live) return entry.client_error ? { text: entry.client_error, error: true } : { text: '', error: false }
+  if (live.status === 'failed') return { text: live.message ?? '', error: true }
+  if (live.status === 'checking') {
+    const retry = providerWait(live) && live.eta_seconds ? `retrying in ${duration(live.eta_seconds)}` : ''
+    return { text: [live.step, retry].filter(Boolean).join(' · '), error: false }
+  }
+  if (live.status === 'queued') return { text: [entry.client_name, bytes(live.total_bytes)].filter(Boolean).join(' · '), error: false }
+  const size = live.total_bytes ? bytesOf(live.total_bytes - (live.remaining_bytes ?? 0), live.total_bytes) : ''
+  const eta = queueEta(entry)
+  const why = live.status === 'warning' ? live.message ?? '' : ''
+  return { text: [size, why || (eta ? `${eta} left` : '')].filter(Boolean).join(' · '), error: false }
+}
+
+/** The counts of the queue's summary line. `needsYou`: failed imports, unreachable clients, failed or stalled downloads. */
+export function queueSummary(items: QueueEntry[]): { total: number; downloading: number; needsYou: number; bytesLeft: number } {
+  let downloading = 0
+  let needsYou = 0
+  let bytesLeft = 0
+  for (const e of items) {
+    if (statusWord(e) === 'Downloading') downloading++
+    if (e.state === 'import_failed' || (!e.live && e.client_error) || e.live?.status === 'failed' || e.live?.status === 'warning') needsYou++
+    bytesLeft += e.live?.remaining_bytes ?? 0
+  }
+  return { total: items.length, downloading, needsYou, bytesLeft }
+}
+
+/** The counts of the history's summary line, over the loaded rows. `failed` counts failed downloads and imports. */
+export function historySummary(items: Grab[]): { total: number; imported: number; failed: number; removed: number; lost: number } {
+  const count = (...states: Grab['state'][]) => items.filter((g) => states.includes(g.state)).length
+  return { total: items.length, imported: count('imported'), failed: count('failed', 'import_failed'), removed: count('removed'), lost: count('lost') }
+}
+
+/** `Today, 14:02`, `Yesterday, 09:10`, `1 Dec, 22:15`, `1 Dec 2025`: when a grab was made, short. */
+export function shortDate(iso: string, now = new Date()): string {
+  const d = new Date(iso)
+  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  const dayStart = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const days = Math.round((dayStart(now) - dayStart(d)) / 86_400_000)
+  if (days === 0) return `Today, ${time}`
+  if (days === 1) return `Yesterday, ${time}`
+  if (d.getFullYear() === now.getFullYear()) return `${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, ${time}`
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+/** The title page of the library row the grab was started from, with the hero open. Null when the target names no
+    row (an old grab, or one made before the title was in the library). */
+export function titleHref(target: Grab['target']): string | null {
+  return target?.title_id ? `/title/${encodeURIComponent(target.title_id)}` : null
+}
+
+/** The title page of the series, focused on the grab's first episode (a season pack's lowest one). Null for a film, a
+    whole season or a target without the row ids. */
+export function episodeHref(target: Grab['target']): string | null {
+  const base = titleHref(target)
+  if (!base || target?.kind !== 'episode') return null
+  const first = [...(target.episodes ?? [])].sort((a, b) => a.number - b.number)[0]
+  return first?.id ? `${base}?episode=${encodeURIComponent(first.id)}` : null
+}
+
+/** The Title cell: the title (with the film's year), linked to its title page, then the release name, faint, on one
+    line. */
+function TitleCell({ g }: { g: Pick<Grab, 'target' | 'release_title'> }) {
+  const href = titleHref(g.target)
+  return (
+    <>
+      {href ? <AppLink className="dl-t1 dl-link" to={href}>{targetTitle(g)}</AppLink> : <span className="dl-t1">{targetTitle(g)}</span>}
+      {g.target && <span className="dl-t2">{g.release_title}</span>}
+    </>
+  )
+}
+
+/** The Episode cell: `3x12 (60)` over the episode's title, `2x01–10` over the count, or `Film`. */
+function EpisodeCell({ target }: { target: Grab['target'] }) {
+  const label = episodeLabel(target)
+  if (!label) return null
+  const href = episodeHref(target)
+  const main = (
+    <>
+      {label.main}
+      {label.absolute != null && <span className="dl-abs"> ({label.absolute})</span>}
+    </>
+  )
+  return (
+    <>
+      {href ? (
+        // The series page opens with the hero folded, so the focused episode is in view.
+        <AppLink className="dl-t1 dl-ep dl-link" to={href} state={{ collapseHero: true }}>{main}</AppLink>
+      ) : (
+        <span className="dl-t1 dl-ep">{main}</span>
+      )}
+      {label.sub && <span className="dl-t2 dl-ep-sub">{label.sub}</span>}
+    </>
+  )
+}
+
+const QualityCell = ({ quality }: { quality: string | null }) =>
+  quality ? <span className="pill neutral"><span className="pill-label">{quality}</span></span> : null
+
+/** `+1200`, `-50`, `0`. */
+const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
+
+/** The Formats cell: each custom format the release matched with its score, then its languages. */
+function FormatsCell({ g }: { g: Pick<Grab, 'custom_formats' | 'languages'> }) {
+  if (g.custom_formats.length === 0 && g.languages.length === 0) return null
+  return (
+    <span className="dl-chips">
+      {g.custom_formats.map((f) => (
+        <span key={f.name} className="dl-cf">{f.name} <span className="dl-cf-score">{signed(f.score)}</span></span>
+      ))}
+      {g.languages.map((l) => <span key={l} className="dl-lang">{l}</span>)}
+    </span>
+  )
+}
+
+/** The hover text of the Formats cell. */
+const formatsTitle = (g: Pick<Grab, 'custom_formats' | 'languages'>) =>
+  [...g.custom_formats.map((f) => `${f.name} ${signed(f.score)}`), ...g.languages].join(', ') || undefined
+
+/** The total custom format score, for sorting. */
+const formatScore = (g: Pick<Grab, 'custom_formats'>) => g.custom_formats.reduce((sum, f) => sum + f.score, 0)
+
+/** The Status cell: the word in its tone with the percent, the bar while the percent is known, and the detail line. */
+function StatusCell({ word, tone, percent, detail }: { word: string; tone: StatusTone; percent: number | null; detail: { text: string; error: boolean } }) {
+  const bar = percent != null && !detail.error
+  return (
+    <>
+      <span className="dl-st">
+        <span className={`dl-word tone-${tone}`}>{word}</span>
+        {bar && <span className="dl-pct">{percent}%</span>}
+      </span>
+      {bar && (
+        <span className={`dl-bar tone-${tone}`} aria-hidden="true">
+          <span style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} />
+        </span>
+      )}
+      {detail.text && <span className={detail.error ? 'dl-t3 dl-error' : 'dl-t3'}>{detail.text}</span>}
+    </>
+  )
+}
+
+const QueueStatusCell = ({ entry }: { entry: QueueEntry }) => (
+  <StatusCell word={statusWord(entry)} tone={statusTone(entry)} percent={progressPercent(entry)} detail={statusDetail(entry)} />
+)
+
+/** The row's actions: Retry import on a failed import (always shown), then Pause or Resume where the client can pause,
+    then Remove. The icon buttons show on hover at desktop width. */
+function QueueActions({ entry, onRemove }: { entry: QueueEntry; onRemove: (e: QueueEntry) => void }) {
+  const toast = useToast()
+  const showError = useErrorToast()
+  const retryImport = useRetryGrabImport()
+  const pause = usePauseGrab()
+  const resume = useResumeGrab()
+  const paused = entry.live?.status === 'paused'
+  return (
+    <span className="dl-acts">
+      {entry.state === 'import_failed' && (
+        <button
+          type="button"
+          className="btn text dl-retry"
+          aria-label={`Retry import of ${entry.release_title}`}
+          disabled={retryImport.isPending}
+          onClick={() => retryImport.mutate(entry.id, { onSuccess: () => toast('Trying the import again…'), onError: (err) => showError(err, "Couldn't retry the import") })}
+        >
+          Retry import
+        </button>
+      )}
+      {entry.can_pause && (paused ? (
+        <button
+          type="button"
+          className="icon-btn dl-ib"
+          aria-label={`Resume ${entry.release_title}`}
+          title="Resume"
+          disabled={resume.isPending}
+          onClick={() => resume.mutate(entry.id, { onSuccess: () => toast(`Resumed ${entry.release_title}.`), onError: (err) => showError(err, "Couldn't resume the download") })}
+        >
+          <PlayIcon />
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="icon-btn dl-ib"
+          aria-label={`Pause ${entry.release_title}`}
+          title="Pause"
+          disabled={pause.isPending}
+          onClick={() => pause.mutate(entry.id, { onSuccess: () => toast(`Paused ${entry.release_title}.`), onError: (err) => showError(err, "Couldn't pause the download") })}
+        >
+          <PauseIcon />
+        </button>
+      ))}
+      <button type="button" className="icon-btn dl-ib" aria-label={`Remove ${entry.release_title}`} title="Remove" onClick={() => onRemove(entry)}>
+        <TrashIcon />
+      </button>
+    </span>
+  )
+}
+
+/** One part of a summary line: the number in the text colour, then its words. */
+const Part = ({ n, children, tone }: { n: string | number; children: string; tone?: 'negative' }) => (
+  <span className="dl-part"><b className={tone ? `tone-${tone}` : undefined}>{n}</b>{children}</span>
+)
+
+/** The line over a table. The caller leaves out the parts at zero. */
+const Summary = ({ children }: { children: ReactNode }) => <p className="dl-summary">{children}</p>
+
+// The columns the queue and one request's downloads share. Title takes the slack.
+const TITLE_COLUMN = { id: 'title', header: 'Title', hideable: false, minWidth: 240, cellClassName: 'dl-title', label: false } as const
+const EPISODE_COLUMN = { id: 'episode', header: 'Episode', defaultWidth: 136, cellClassName: 'dl-episode', label: false } as const
+const QUALITY_COLUMN = { id: 'quality', header: 'Quality', defaultWidth: 156, cellClassName: 'dl-quality', label: false } as const
+const FORMATS_COLUMN = { id: 'formats', header: 'Formats', defaultWidth: 196, cellClassName: 'dl-formats', label: false } as const
+const ACT_COLUMN = { id: 'act', header: 'Actions', headerHidden: true, hideable: false, resizable: false, label: false, cellClassName: 'act dl-act', pinned: 'right' } as const
+
+type QueueColumn = 'title' | 'episode' | 'quality' | 'formats' | 'status' | 'act'
+
+/** The open downloads, with what each client says now, and a summary line over them. */
 export function QueuePanel() {
   const queueQ = useQueue()
   const prefs = useTablePrefs(QUEUE_TABLE, [])
   const removal = useQueueRemove()
-  const retryImport = useRetryGrabImport()
-  const requestsQ = useRequests()
-  const toast = useToast()
-  const showError = useErrorToast()
   const items = queueQ.data?.items ?? []
-  /** The episode count of the request a download is for (the request's latest download). */
-  const episodes = (e: QueueEntry) => episodesLine(requestsQ.data?.items.find((r) => r.grab_id === e.id))
+  const sum = queueSummary(items)
 
   const columns: DataTableColumn<QueueEntry, QueueColumn>[] = [
-    { id: 'title', header: 'Release', render: (e) => e.release_title, sortValue: (e) => e.release_title, defaultWidth: 420 },
-    { id: 'client', header: 'Client', render: (e) => e.client_name, sortValue: (e) => e.client_name },
+    { ...TITLE_COLUMN, render: (e) => <TitleCell g={e} />, cellTitle: (e) => e.release_title, sortValue: (e) => targetTitle(e).toLowerCase() },
+    { ...EPISODE_COLUMN, render: (e) => <EpisodeCell target={e.target} />, cellTitle: (e) => episodeLabel(e.target)?.sub, sortValue: (e) => episodeSort(e.target) },
+    { ...QUALITY_COLUMN, render: (e) => <QualityCell quality={e.quality} />, cellTitle: (e) => e.quality ?? undefined, sortValue: (e) => e.quality ?? '' },
+    { ...FORMATS_COLUMN, render: (e) => <FormatsCell g={e} />, cellTitle: (e) => formatsTitle(e), sortValue: (e) => formatScore(e) },
     {
       id: 'status',
       header: 'Status',
-      render: (e) => queueStatus(e),
+      defaultWidth: 216,
+      cellClassName: 'dl-status',
+      label: false,
+      render: (e) => <QueueStatusCell entry={e} />,
       cellTitle: (e) => (e.state === 'import_failed' ? e.message : null) ?? e.client_error ?? e.live?.message ?? e.message ?? undefined,
-      sortValue: (e) => queueStatus(e),
+      sortValue: (e) => statusWord(e),
     },
-    {
-      id: 'progress',
-      header: 'Progress',
-      render: (e) => progress(e),
-      sortValue: (e) => (e.live?.total_bytes ? 1 - (e.live.remaining_bytes ?? 0) / e.live.total_bytes : -1),
-    },
-    { id: 'episodes', header: 'Episodes', render: episodes, sortValue: episodes },
-    { id: 'eta', header: 'Time left', numeric: true, render: queueEta, sortValue: (e) => e.live?.eta_seconds ?? Number.MAX_SAFE_INTEGER },
-    {
-      id: 'remove',
-      header: 'Remove',
-      headerHidden: true,
-      render: (e) => (
-        <>
-          {e.state === 'import_failed' && (
-            <button
-              type="button"
-              className="btn text"
-              aria-label={`Retry import of ${e.release_title}`}
-              disabled={retryImport.isPending}
-              onClick={() => retryImport.mutate(e.id, { onSuccess: () => toast('Trying the import again…'), onError: (err) => showError(err, "Couldn't retry the import") })}
-            >
-              Retry import
-            </button>
-          )}
-          <button type="button" className="btn text" aria-label={`Remove ${e.release_title}`} onClick={() => removal.ask(e)}>
-            Remove
-          </button>
-        </>
-      ),
-    },
+    { ...ACT_COLUMN, defaultWidth: 164, render: (e) => <QueueActions entry={e} onRemove={removal.ask} /> },
   ]
 
   return (
@@ -605,7 +882,17 @@ export function QueuePanel() {
       ) : items.length === 0 && !queueQ.isPending ? (
         <EmptyState className="acq-empty">Nothing is downloading.</EmptyState>
       ) : (
-        <DataTable rows={items} columns={columns} rowKey={(e) => e.id} label="Queue" prefs={prefs} pageSize={50} loading={queueQ.isPending} />
+        <>
+          {items.length > 0 && (
+            <Summary>
+              <Part n={sum.total}> in the queue</Part>
+              {sum.downloading > 0 && <Part n={sum.downloading}> downloading</Part>}
+              {sum.needsYou > 0 && <Part n={sum.needsYou} tone="negative"> needs you</Part>}
+              {sum.bytesLeft > 0 && <Part n={bytes(sum.bytesLeft)}> left</Part>}
+            </Summary>
+          )}
+          <DataTable className="dl-table dt-flat" rows={items} columns={columns} rowKey={(e) => e.id} label="Queue" prefs={prefs} pageSize={50} loading={queueQ.isPending} />
+        </>
       )}
       {removal.dialog}
     </>
@@ -625,10 +912,23 @@ const GRAB_STATE_LABEL: Record<Grab['state'], string> = {
   removed: 'Removed',
 }
 
-/** What a grab row says: the queue's words while the queue lists it, else its state. */
-const grabStatus = (g: Grab, live: QueueEntry | undefined): string => (live ? queueStatus(live) : GRAB_STATE_LABEL[g.state] ?? g.state)
+/** The tone of a grab's state, for a grab the queue does not list now. */
+const GRAB_STATE_TONE: Record<Grab['state'], StatusTone> = {
+  grabbed: 'muted',
+  downloading: 'positive',
+  completed: 'positive',
+  importing: 'positive',
+  import_failed: 'negative',
+  imported: 'positive',
+  failed: 'negative',
+  lost: 'warning',
+  removed: 'muted',
+}
 
-type GrabColumn = 'title' | 'client' | 'status' | 'progress' | 'when' | 'remove'
+/** What a grab row says: the queue's words while the queue lists it, else its state. */
+const grabStatus = (g: Grab, live: QueueEntry | undefined): string => (live ? statusWord(live) : GRAB_STATE_LABEL[g.state] ?? g.state)
+
+type GrabColumn = 'title' | 'episode' | 'quality' | 'formats' | 'status' | 'when' | 'act'
 
 /** Some grabs in any state, with the queue's live words for those it lists: one request's grabs (`request`), or one
     grab (`grab` with no request). `grab` is highlighted. The chip goes back to the whole queue. */
@@ -650,24 +950,32 @@ export function GrabsPanel({ request, grab }: { request?: string; grab?: string 
     : `Download: ${grabQ.data?.release_title ?? 'one grab'}`
 
   const columns: DataTableColumn<Grab, GrabColumn>[] = [
-    { id: 'title', header: 'Release', render: (g) => g.release_title, sortValue: (g) => g.release_title, defaultWidth: 420 },
-    { id: 'client', header: 'Client', render: (g) => g.client_name, sortValue: (g) => g.client_name },
+    { ...TITLE_COLUMN, render: (g) => <TitleCell g={g} />, cellTitle: (g) => g.release_title, sortValue: (g) => targetTitle(g).toLowerCase() },
+    { ...EPISODE_COLUMN, render: (g) => <EpisodeCell target={g.target} />, cellTitle: (g) => episodeLabel(g.target)?.sub, sortValue: (g) => episodeSort(g.target) },
+    { ...QUALITY_COLUMN, render: (g) => <QualityCell quality={g.quality} />, cellTitle: (g) => g.quality ?? undefined, sortValue: (g) => g.quality ?? '' },
+    { ...FORMATS_COLUMN, render: (g) => <FormatsCell g={g} />, cellTitle: (g) => formatsTitle(g), sortValue: (g) => formatScore(g) },
     {
       id: 'status',
       header: 'Status',
-      render: (g) => grabStatus(g, live(g)),
+      defaultWidth: 216,
+      cellClassName: 'dl-status',
+      label: false,
+      render: (g) => {
+        const e = live(g)
+        if (e) return <QueueStatusCell entry={e} />
+        const failed = g.state === 'failed' || g.state === 'import_failed'
+        return <StatusCell word={GRAB_STATE_LABEL[g.state] ?? g.state} tone={GRAB_STATE_TONE[g.state] ?? 'muted'} percent={null} detail={{ text: g.message ?? '', error: failed }} />
+      },
       cellTitle: (g) => g.message ?? live(g)?.client_error ?? live(g)?.live?.message ?? undefined,
       sortValue: (g) => grabStatus(g, live(g)),
     },
-    { id: 'progress', header: 'Progress', render: (g) => { const e = live(g); return e ? progress(e) : '' } },
-    { id: 'when', header: 'Grabbed', render: (g) => when(g.created_at), sortValue: (g) => g.created_at },
+    { ...GRABBED_COLUMN },
     {
-      id: 'remove',
-      header: 'Remove',
-      headerHidden: true,
+      ...ACT_COLUMN,
+      defaultWidth: 164,
       render: (g) => {
         const e = live(g)
-        return e ? <button type="button" className="btn text" aria-label={`Remove ${g.release_title}`} onClick={() => removal.ask(e)}>Remove</button> : null
+        return e ? <QueueActions entry={e} onRemove={removal.ask} /> : null
       },
     },
   ]
@@ -690,6 +998,7 @@ export function GrabsPanel({ request, grab }: { request?: string; grab?: string 
         <EmptyState className="acq-empty">{requestId ? 'This request has no download yet.' : 'There is no download with this id.'}</EmptyState>
       ) : (
         <DataTable
+          className="dl-table dt-flat"
           rows={items}
           columns={columns}
           rowKey={(g) => g.id}
@@ -714,20 +1023,61 @@ const RESULT_LABEL: Record<string, string> = {
   removed: 'Removed',
 }
 
-type HistoryColumn = 'title' | 'quality' | 'client' | 'result' | 'message' | 'when'
+/** The pill tone of a finished download. */
+const RESULT_TONE: Record<string, string> = {
+  imported: 'positive',
+  import_failed: 'negative',
+  failed: 'negative',
+  lost: 'warning',
+  removed: 'neutral',
+}
 
-/** The finished downloads, newest first. A button loads the older ones. */
+/** The Grabbed cell: the short date, then the client, faint. */
+const GRABBED_COLUMN: DataTableColumn<Grab, 'when'> = {
+  id: 'when',
+  header: 'Grabbed',
+  defaultWidth: 172,
+  cellClassName: 'dl-when',
+  label: false,
+  render: (g) => (
+    <>
+      <span className="dl-t1 dl-date">{shortDate(g.created_at)}</span>
+      <span className="dl-t2">{g.client_name}</span>
+    </>
+  ),
+  cellTitle: (g) => when(g.created_at),
+  sortValue: (g) => g.created_at,
+}
+
+type HistoryColumn = 'title' | 'episode' | 'quality' | 'formats' | 'result' | 'when'
+
+/** The finished downloads, newest first, with a summary line over them. A button loads the older ones. */
 export function HistoryPanel() {
   const historyQ = useHistory()
   const prefs = useTablePrefs(HISTORY_TABLE, [])
   const items: Grab[] = historyQ.data?.pages.flatMap((p) => p.items) ?? []
+  const sum = historySummary(items)
   const columns: DataTableColumn<Grab, HistoryColumn>[] = [
-    { id: 'title', header: 'Release', render: (g) => g.release_title, sortValue: (g) => g.release_title, defaultWidth: 420 },
-    { id: 'quality', header: 'Quality', render: (g) => g.quality ?? '', sortValue: (g) => g.quality ?? '' },
-    { id: 'client', header: 'Client', render: (g) => g.client_name, sortValue: (g) => g.client_name },
-    { id: 'result', header: 'Result', render: (g) => RESULT_LABEL[g.state] ?? g.state, sortValue: (g) => g.state },
-    { id: 'message', header: 'Reason', render: (g) => g.message ?? '', defaultWidth: 280 },
-    { id: 'when', header: 'Grabbed', render: (g) => when(g.created_at), sortValue: (g) => g.created_at },
+    { ...TITLE_COLUMN, render: (g) => <TitleCell g={g} />, cellTitle: (g) => g.release_title, sortValue: (g) => targetTitle(g).toLowerCase() },
+    { ...EPISODE_COLUMN, render: (g) => <EpisodeCell target={g.target} />, cellTitle: (g) => episodeLabel(g.target)?.sub, sortValue: (g) => episodeSort(g.target) },
+    { ...QUALITY_COLUMN, render: (g) => <QualityCell quality={g.quality} />, cellTitle: (g) => g.quality ?? undefined, sortValue: (g) => g.quality ?? '' },
+    { ...FORMATS_COLUMN, render: (g) => <FormatsCell g={g} />, cellTitle: (g) => formatsTitle(g), sortValue: (g) => formatScore(g) },
+    {
+      id: 'result',
+      header: 'Result',
+      defaultWidth: 200,
+      cellClassName: 'dl-result',
+      label: false,
+      render: (g) => (
+        <>
+          <span className={`pill ${RESULT_TONE[g.state] ?? 'neutral'}`}>{RESULT_LABEL[g.state] ?? g.state}</span>
+          {g.message && <span className="dl-t2">{g.message}</span>}
+        </>
+      ),
+      cellTitle: (g) => g.message ?? undefined,
+      sortValue: (g) => g.state,
+    },
+    GRABBED_COLUMN,
   ]
   return (
     <>
@@ -736,7 +1086,18 @@ export function HistoryPanel() {
       ) : items.length === 0 && !historyQ.isPending ? (
         <EmptyState className="acq-empty">No download has finished yet.</EmptyState>
       ) : (
-        <DataTable rows={items} columns={columns} rowKey={(g) => g.id} label="History" prefs={prefs} pageSize={50} loading={historyQ.isPending} initialSort={{ id: 'when', dir: 'desc' }} />
+        <>
+          {items.length > 0 && (
+            <Summary>
+              <Part n={sum.total}>{sum.total === 1 ? ' download' : ' downloads'}</Part>
+              {sum.imported > 0 && <Part n={sum.imported}> imported</Part>}
+              {sum.failed > 0 && <Part n={sum.failed}> failed</Part>}
+              {sum.removed > 0 && <Part n={sum.removed}> removed</Part>}
+              {sum.lost > 0 && <Part n={sum.lost}> lost</Part>}
+            </Summary>
+          )}
+          <DataTable className="dl-table dt-flat" rows={items} columns={columns} rowKey={(g) => g.id} label="History" prefs={prefs} pageSize={50} loading={historyQ.isPending} initialSort={{ id: 'when', dir: 'desc' }} />
+        </>
       )}
       {historyQ.hasNextPage && (
         <button type="button" className="btn acq-more" disabled={historyQ.isFetchingNextPage} onClick={() => void historyQ.fetchNextPage()}>

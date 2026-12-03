@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {EmptyState, 
   AccountMenu, BrowseIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HeroTitle, HomeIcon, InfoIcon, Keycap, KownipMark, KownipWordmark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon, ShortcutsIcon, SkeletonBar,
-  PosterArt, clearRecentSearches, getConfig, isKeyboardInput, mockMessage, placeOn, request, posterSrc, listSettingAreas, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
+  PosterArt, clearRecentSearches, getConfig, isKeyboardFocus, isKeyboardInput, mockMessage, placeOn, request, posterSrc, listSettingAreas, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
   useAuth, useErrorToast, useMagnifier, useToast, type components, type SearchHit,
 } from '@kow/shared'
 import { ChromeProvider, useChrome, type Chrome } from './chrome'
@@ -769,7 +769,7 @@ export function TopNav({ current = 'home' }: { current?: 'home' | 'browse' | 'se
       <NavStrip>
         <NavBtn label="Home" icon={<HomeIcon />} goKey="H" aria-current={current === 'home' ? 'page' : undefined} onClick={current === 'home' ? undefined : () => navigate('/')} />
         <Popover keyboardNavigation trigger={({ toggle, open }) => <NavBtn label="Browse libraries" icon={<BrowseIcon />} goKey="L" aria-haspopup="menu" aria-expanded={open} aria-current={current === 'browse' ? 'page' : undefined}
-          onFocus={(event) => { if (!open && (event.currentTarget.matches(':focus-visible') || event.currentTarget.hasAttribute('data-keyboard-navigation'))) { browseFocus.current = false; toggle() } }}
+          onFocus={(event) => { if (!open && (isKeyboardFocus(event.currentTarget) || event.currentTarget.hasAttribute('data-keyboard-navigation'))) { browseFocus.current = false; toggle() } }}
           onClick={() => {
             browseFocus.current = true
             if (open) (document.querySelector<HTMLElement>('.hm-list[role="menu"] button') ?? document.querySelector<HTMLElement>('.hm-list[role="menu"]'))?.focus()

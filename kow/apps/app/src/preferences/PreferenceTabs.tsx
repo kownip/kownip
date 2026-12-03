@@ -56,7 +56,7 @@ export function TabSection({ tab }: { tab: Tab }) {
 }
 
 /** Tabs along the top (the shared SettingsTabs), one settings section under them. The open tab is kept in the address
-    (`?tab=subtitles`, and `?tab=layout&sub=layout-home` for a sub tab), so a refresh or a shared link lands on it. */
+    (`?tab=subtitles`, and `?tab=home` for a flat tab; a sub tab adds `&sub=`), so a refresh or a shared link lands on it. */
 export function PreferenceTabs({ label, tabs }: { label: string; tabs: Tab[] }) {
   const { tab, sub, onChange } = useQueryTabs('tab', 'sub')
   const byId = new Map(tabs.flatMap((t) => [t, ...(t.sub ?? [])]).map((t) => [t.id, t]))

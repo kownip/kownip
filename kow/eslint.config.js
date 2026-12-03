@@ -10,7 +10,7 @@ const sharedBarrel = {
 }
 
 export default tseslint.config(
-  { ignores: ['**/dist', 'packages/shared/src/api/schema.d.ts', 'e2e/.state', 'playwright-report'] },
+  { ignores: ['**/dist', 'packages/shared/src/api/schema.d.ts', 'e2e/.state', 'playwright-report', '.claude'] },
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

@@ -45,7 +45,7 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
   const grab = (id: string, title: string, state: string, message: string | null) => ({
     id, client_id: 'c1', client_name: 'SAB', client_item_id: `nzo_${id}`, protocol: 'usenet', indexer_id: 'i1', release_title: title, guid: id,
-    info_hash: null, size: 1_000_000_000, quality: 'webdl-1080p', target: null, state, message, created_at: T, updated_at: T,
+    info_hash: null, size: 1_000_000_000, quality: 'webdl-1080p', custom_formats: [], languages: [], target: null, state, message, created_at: T, updated_at: T,
   })
   let queue = [{
     ...grab('q1', 'Busy.Release', 'downloading', null),
@@ -117,7 +117,7 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
         indexers_cached: body.refresh ? [] : [{ indexer_id: 'i1', indexer_name: 'Feed', fetched_at: T }],
       })
     }
-    if (path === '/api/v1/admin/grabs' && method === 'POST') return json(201, { id: 'g1', client_id: 'c1', client_name: 'SAB', client_item_id: 'n2', protocol: 'usenet', indexer_id: 'i1', release_title: body.title, guid: body.guid, info_hash: null, size: body.size, quality: body.quality, target: null, state: 'grabbed', message: null, created_at: T, updated_at: T })
+    if (path === '/api/v1/admin/grabs' && method === 'POST') return json(201, { id: 'g1', client_id: 'c1', client_name: 'SAB', client_item_id: 'n2', protocol: 'usenet', indexer_id: 'i1', release_title: body.title, guid: body.guid, info_hash: null, size: body.size, quality: body.quality, custom_formats: [], languages: [], target: null, state: 'grabbed', message: null, created_at: T, updated_at: T })
     if (path === '/api/v1/admin/grabs' && url.includes('request=r1')) {
       return json(200, { items: [{ ...grab('g4', 'First.Try', 'failed', 'CRC failed'), request_id: 'r1' }, { ...grab('q1', 'Busy.Release', 'downloading', null), request_id: 'r1', created_at: '2026-01-02T00:00:00Z' }], next_cursor: null })
     }
@@ -131,6 +131,7 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
     }
     if (path === '/api/v1/admin/download-queue') return json(200, { items: queue })
     if (path === '/api/v1/admin/grabs/q2/import' && method === 'POST') return new Response(null, { status: 202 })
+    if (/^\/api\/v1\/admin\/grabs\/[^/]+\/(pause|resume)$/.test(path) && method === 'POST') return new Response(null, { status: 204 })
     if (path === '/api/v1/admin/grabs/q1' && method === 'DELETE') { queue = []; return new Response(null, { status: 204 }) }
     if (path === '/api/v1/libraries') return json(200, { items: [{ id: 'l1', name: 'Films' }] })
     if (path === '/api/v1/admin/library-profiles') return json(200, { items: defaults })
@@ -739,8 +740,11 @@ test('the queue shows live progress, and a download can be removed and blocked',
   renderPage('/download')
   const table = await screen.findByRole('table', { name: 'Queue' })
   expect(await within(table).findByText('Busy.Release')).toBeTruthy()
-  expect(within(table).getByText('75% of 2.0 GB')).toBeTruthy()
-  expect(within(table).getByText('1 h 5 min')).toBeTruthy()
+  expect(within(table).getByText('Downloading')).toHaveClass('tone-positive')
+  expect(within(table).getByText('75%')).toBeTruthy()
+  expect(within(table).getByText('1.5 of 2.0 GB · 1 h 5 min left')).toBeTruthy()
+  expect(within(table).getByText('webdl-1080p').closest('.pill')).toHaveClass('pill', 'neutral')
+  expect(screen.getByText('in the queue', { exact: false }).closest('.dl-summary')).toHaveTextContent('1 in the queue1 downloading500 MB left')
   fireEvent.click(within(table).getByRole('button', { name: 'Remove Busy.Release' }))
   const dialog = await screen.findByRole('alertdialog')
   expect(within(dialog).getByRole('switch', { name: 'Add the release to the blocklist' })).toHaveAttribute('aria-checked', 'true')
@@ -752,18 +756,40 @@ test('the queue shows live progress, and a download can be removed and blocked',
 
 test('the queue shows a failed import with its reason, and Retry import calls moss', async () => {
   server = fakeServer([], [{
-    ...{ id: 'q2', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q2', protocol: 'usenet', indexer_id: 'i1', release_title: 'Stuck.Release', guid: 'q2', info_hash: null, size: 1, quality: 'webdl-1080p', target: null, created_at: T, updated_at: T },
+    ...{ id: 'q2', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q2', protocol: 'usenet', indexer_id: 'i1', release_title: 'Stuck.Release', guid: 'q2', info_hash: null, size: 1, quality: 'webdl-1080p', custom_formats: [], languages: [], target: null, created_at: T, updated_at: T },
     state: 'import_failed', message: 'No episode matches', live: null, client_error: null,
   }])
   vi.stubGlobal('fetch', server.fetcher)
   renderPage('/download')
   const table = await screen.findByRole('table', { name: 'Queue' })
   const status = await within(table).findByText('Import failed')
-  expect(status).toHaveAttribute('title', 'No episode matches')
+  expect(status).toHaveClass('tone-negative')
+  expect(status.closest('td')).toHaveAttribute('title', 'No episode matches')
+  expect(within(table).getByText('No episode matches')).toHaveClass('dl-t3', 'dl-error')
+  expect(status.closest('td')?.querySelector('.dl-bar')).toBeNull()
+  expect(document.querySelector('.dl-summary')).toHaveTextContent('2 in the queue1 downloading1 needs you500 MB left')
   expect(within(table).queryByRole('button', { name: 'Retry import of Busy.Release' })).toBeNull()
   fireEvent.click(within(table).getByRole('button', { name: 'Retry import of Stuck.Release' }))
   await waitFor(() => expect(sent('POST', '/api/v1/admin/grabs/q2/import')).toHaveLength(1))
   expect(await screen.findByText('Trying the import again…')).toBeTruthy()
+})
+
+test('a queue row links its title and episode to the title page, and shows its formats and languages', async () => {
+  server = fakeServer([], [{
+    ...{ id: 'q3', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q3', protocol: 'usenet', indexer_id: 'i1', release_title: 'Slime.S03E12.1080p.BluRay', guid: 'q3', info_hash: null, size: 1, quality: 'bluray-1080p', created_at: T, updated_at: T },
+    custom_formats: [{ name: 'Anime BD Tier 03', score: 1200 }, { name: 'Bad group', score: -5 }], languages: ['Japanese'],
+    target: { kind: 'episode', library_id: 'l1', title: 'Slime', title_id: 'se1', season: 3, episodes: [{ number: 12, id: 'ep12', title: 'Fury' }] },
+    state: 'downloading', message: null, live: null, client_error: null,
+  }])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download')
+  const table = await screen.findByRole('table', { name: 'Queue' })
+  expect(await within(table).findByRole('link', { name: 'Slime' })).toHaveAttribute('href', '/title/se1')
+  expect(within(table).getByRole('link', { name: '3x12' })).toHaveAttribute('href', '/title/se1?episode=ep12')
+  const formats = within(table).getByText('Anime BD Tier 03').closest('td')!
+  expect(formats).toHaveAttribute('title', 'Anime BD Tier 03 +1200, Bad group -5, Japanese')
+  expect(within(formats).getByText('+1200')).toHaveClass('dl-cf-score')
+  expect(within(formats).getByText('Japanese')).toHaveClass('dl-lang')
 })
 
 test('client settings: the import and redownload options default, and are sent for a torrent and a usenet client', async () => {
@@ -808,10 +834,16 @@ test('client settings: the import and redownload options default, and are sent f
 test('the history loads older downloads on request', async () => {
   renderPage('/download/history')
   expect(await screen.findByText('Done.Release')).toBeTruthy()
-  expect(screen.getByText('Imported')).toBeTruthy()
+  expect(screen.getByText('Imported')).toHaveClass('pill', 'positive')
+  expect(document.querySelector('.dl-summary')).toHaveTextContent('1 download1 imported')
+  const grabbed = screen.getByText('Done.Release').closest('tr')!.querySelector('td.dl-when')!
+  expect(grabbed).toHaveAttribute('title', new Date(T).toLocaleString())
+  expect(within(grabbed as HTMLElement).getByText('SAB')).toHaveClass('dl-t2')
   fireEvent.click(screen.getByRole('button', { name: 'Show older downloads' }))
   expect(await screen.findByText('Older.Release')).toBeTruthy()
-  expect(screen.getByText('CRC failed')).toBeTruthy()
+  expect(screen.getByText('Failed')).toHaveClass('pill', 'negative')
+  expect(screen.getByText('CRC failed')).toHaveClass('dl-t2')
+  expect(document.querySelector('.dl-summary')).toHaveTextContent('2 downloads1 imported1 failed')
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Show older downloads' })).toBeNull())
 })
 
@@ -879,18 +911,138 @@ test('queueStatus: the stage names of the title page, moss\'s import state first
   expect(queueStatus(e({ live: null, client_error: 'refused' }))).toBe('Client not reached')
 })
 
+describe('download row helpers', () => {
+  const live = { status: 'downloading', total_bytes: 2_200_000_000, remaining_bytes: 800_000_000, eta_seconds: 240, message: null, seeding: false, step: null, step_percent: null }
+  const entry = async () => {
+    const mod = await import('./AcquisitionDownloads')
+    type Entry = Parameters<typeof mod.statusTone>[0]
+    const e = (over: Record<string, unknown>) => ({ state: 'downloading', release_title: 'Rel', target: null, client_name: 'SAB', client_error: null, message: null, live, ...over }) as unknown as Entry
+    return { ...mod, e }
+  }
+
+  test('targetTitle: a film with its year, a show by its name, the release with no target', async () => {
+    const { targetTitle } = await import('./AcquisitionDownloads')
+    expect(targetTitle({ release_title: 'R', target: { kind: 'movie', library_id: 'l', title: 'Dune', year: 2021 } })).toBe('Dune (2021)')
+    expect(targetTitle({ release_title: 'R', target: { kind: 'episode', library_id: 'l', title: 'Ashfall', season: 1 } })).toBe('Ashfall')
+    expect(targetTitle({ release_title: 'Some.Release', target: null })).toBe('Some.Release')
+  })
+
+  test('episodeLabel: one episode, an absolute number, a range, a season pack, a film, no target', async () => {
+    const { episodeLabel } = await import('./AcquisitionDownloads')
+    const ep = (season: number | undefined, episodes: { number: number; title?: string; absolute?: number }[]) => ({ kind: 'episode' as const, library_id: 'l', title: 'S', season, episodes })
+    expect(episodeLabel(ep(3, [{ number: 12, title: 'The Long Night' }]))).toEqual({ main: '3x12', sub: 'The Long Night' })
+    expect(episodeLabel(ep(3, [{ number: 12, absolute: 60 }]))).toEqual({ main: '3x12', absolute: 60 })
+    expect(episodeLabel(ep(2, Array.from({ length: 10 }, (_, i) => ({ number: 10 - i }))))).toEqual({ main: '2x01–10', sub: '10 episodes' })
+    expect(episodeLabel(ep(2, []))).toEqual({ main: 'Season 2' })
+    expect(episodeLabel({ kind: 'movie', library_id: 'l', title: 'Dune' })).toEqual({ main: 'Film' })
+    expect(episodeLabel(null)).toBeNull()
+  })
+
+  test('titleHref and episodeHref: the row the grab names, its first episode; nothing without the ids', async () => {
+    const { titleHref, episodeHref } = await import('./AcquisitionDownloads')
+    const show = { kind: 'episode' as const, library_id: 'l', title: 'S', title_id: 'se1', season: 2, episodes: [{ number: 5, id: 'ep5' }, { number: 3, id: 'ep3' }] }
+    expect(titleHref(show)).toBe('/title/se1')
+    expect(episodeHref(show)).toBe('/title/se1?episode=ep3')
+    expect(episodeHref({ ...show, episodes: [] })).toBeNull()
+    expect(episodeHref({ ...show, episodes: [{ number: 3 }] })).toBeNull()
+    const film = { kind: 'movie' as const, library_id: 'l', title: 'Dune', title_id: 'm1' }
+    expect(titleHref(film)).toBe('/title/m1')
+    expect(episodeHref(film)).toBeNull()
+    expect(titleHref({ kind: 'movie', library_id: 'l', title: 'Dune' })).toBeNull()
+    expect(titleHref(null)).toBeNull()
+  })
+
+  test('statusTone: green while it moves, amber when it waits, red when it needs you', async () => {
+    const { statusTone, e } = await entry()
+    expect(statusTone(e({}))).toBe('positive')
+    expect(statusTone(e({ state: 'importing' }))).toBe('positive')
+    expect(statusTone(e({ live: { ...live, status: 'paused' } }))).toBe('warning')
+    expect(statusTone(e({ live: { ...live, status: 'warning' } }))).toBe('warning')
+    expect(statusTone(e({ live: { ...live, status: 'checking', step: 'Waiting for the Usenet provider' } }))).toBe('warning')
+    expect(statusTone(e({ live: { ...live, status: 'failed' } }))).toBe('negative')
+    expect(statusTone(e({ state: 'import_failed' }))).toBe('negative')
+    expect(statusTone(e({ live: null, client_error: 'refused' }))).toBe('negative')
+    expect(statusTone(e({ live: { ...live, status: 'queued' } }))).toBe('muted')
+    expect(statusTone(e({ live: { ...live, status: 'checking', step: 'Checking articles' } }))).toBe('muted')
+    expect(statusTone(e({ live: null }))).toBe('muted')
+  })
+
+  test('statusWord: the status of queueStatus without the check\'s step or the client\'s name', async () => {
+    const { statusWord, e } = await entry()
+    expect(statusWord(e({ live: { ...live, status: 'checking', step: 'Reading PAR2', step_percent: 40 } }))).toBe('Verifying')
+    expect(statusWord(e({ live: { ...live, status: 'queued' } }))).toBe('Sent to client')
+    expect(statusWord(e({ state: 'import_failed' }))).toBe('Import failed')
+    expect(statusWord(e({}))).toBe('Downloading')
+  })
+
+  test('progressPercent: the download\'s percent, the check\'s while it checks, none when unknown or failed', async () => {
+    const { progressPercent, e } = await entry()
+    expect(progressPercent(e({}))).toBe(63)
+    expect(progressPercent(e({ live: { ...live, status: 'checking', step: 'Reading PAR2', step_percent: 40.7 } }))).toBe(40)
+    expect(progressPercent(e({ live: { ...live, status: 'checking', step: 'Waiting for the Usenet provider', step_percent: 0 } }))).toBeNull()
+    expect(progressPercent(e({ live: { ...live, total_bytes: null } }))).toBeNull()
+    expect(progressPercent(e({ state: 'import_failed' }))).toBeNull()
+    expect(progressPercent(e({ live: null }))).toBeNull()
+  })
+
+  test('statusDetail: sizes and time left, the step, the client, or the error', async () => {
+    const { statusDetail, e } = await entry()
+    expect(statusDetail(e({}))).toEqual({ text: '1.4 of 2.2 GB · 4 min left', error: false })
+    expect(statusDetail(e({ live: { ...live, status: 'paused', eta_seconds: null } }))).toEqual({ text: '1.4 of 2.2 GB', error: false })
+    expect(statusDetail(e({ live: { ...live, status: 'checking', step: 'Reading PAR2', step_percent: 40 } }))).toEqual({ text: 'Reading PAR2', error: false })
+    expect(statusDetail(e({ live: { ...live, status: 'checking', step: 'Waiting for the Usenet provider', eta_seconds: 120 } }))).toEqual({ text: 'Waiting for the Usenet provider · retrying in 2 min', error: false })
+    expect(statusDetail(e({ live: { ...live, status: 'queued' } }))).toEqual({ text: 'SAB · 2.2 GB', error: false })
+    expect(statusDetail(e({ live: { ...live, status: 'warning', message: 'No seeds' } }))).toEqual({ text: '1.4 of 2.2 GB · No seeds', error: false })
+    expect(statusDetail(e({ state: 'import_failed', message: 'No episode matches' }))).toEqual({ text: 'No episode matches', error: true })
+    expect(statusDetail(e({ live: null, client_error: 'connection refused' }))).toEqual({ text: 'connection refused', error: true })
+    expect(statusDetail(e({ live: { ...live, status: 'failed', message: 'CRC failed' } }))).toEqual({ text: 'CRC failed', error: true })
+  })
+
+  test('queueSummary and historySummary: the counts of the summary lines', async () => {
+    const { queueSummary, historySummary, e } = await entry()
+    expect(queueSummary([
+      e({}), e({}), e({ state: 'import_failed', live: null }), e({ live: null, client_error: 'x' }),
+      e({ live: { ...live, status: 'warning' } }), e({ live: { ...live, status: 'paused' } }),
+    ])).toEqual({ total: 6, downloading: 2, needsYou: 3, bytesLeft: 3_200_000_000 })
+    expect(queueSummary([])).toEqual({ total: 0, downloading: 0, needsYou: 0, bytesLeft: 0 })
+    const g = (state: string) => ({ state }) as never
+    expect(historySummary([g('imported'), g('imported'), g('failed'), g('import_failed'), g('removed'), g('lost')]))
+      .toEqual({ total: 6, imported: 2, failed: 2, removed: 1, lost: 1 })
+  })
+
+  test('shortDate: today, yesterday, this year, another year', async () => {
+    const { shortDate } = await import('./AcquisitionDownloads')
+    const now = new Date(2026, 11, 3, 15, 0)
+    expect(shortDate(new Date(2026, 11, 3, 14, 2).toISOString(), now)).toMatch(/^Today, /)
+    expect(shortDate(new Date(2026, 11, 2, 9, 10).toISOString(), now)).toMatch(/^Yesterday, /)
+    expect(shortDate(new Date(2026, 10, 29, 9, 47).toISOString(), now)).toContain('29')
+    expect(shortDate(new Date(2025, 0, 5).toISOString(), now)).toContain('2025')
+  })
+
+  test('bytesOf: the part done in the unit of the whole', async () => {
+    const { bytesOf } = await import('./AcquisitionDownloads')
+    expect(bytesOf(1_400_000_000, 2_200_000_000)).toBe('1.4 of 2.2 GB')
+    expect(bytesOf(300_000_000, 1_600_000_000)).toBe('0.3 of 1.6 GB')
+    expect(bytesOf(0, 700_000_000)).toBe('0 of 700 MB')
+  })
+})
+
 test('the queue shows a checking release as Verifying', async () => {
   cleanup()
   server = fakeServer([], [{
     id: 'q2', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q2', protocol: 'usenet', indexer_id: 'i1', release_title: 'Check.Release', guid: 'q2',
-    info_hash: null, size: 1_000_000_000, quality: 'webdl-1080p', target: null, state: 'downloading', message: null, created_at: T, updated_at: T,
+    info_hash: null, size: 1_000_000_000, quality: 'webdl-1080p', custom_formats: [], languages: [], target: null, state: 'downloading', message: null, created_at: T, updated_at: T,
     live: { status: 'checking', total_bytes: 1_000_000_000, remaining_bytes: 0, eta_seconds: null, message: null, seeding: false, step: 'Checking articles', step_percent: 72 },
     client_error: null,
   }])
   vi.stubGlobal('fetch', server.fetcher)
   renderPage('/download')
   const table = await screen.findByRole('table', { name: 'Queue' })
-  expect(await within(table).findByText('Verifying · Checking articles · 72%')).toBeTruthy()
+  const word = await within(table).findByText('Verifying')
+  const cell = word.closest('td')!
+  expect(within(cell).getByText('72%')).toBeTruthy()
+  expect(within(cell).getByText('Checking articles')).toHaveClass('dl-t3')
+  expect(cell.querySelector('.dl-bar > span')).toHaveStyle({ width: '72%' })
 })
 
 test('request states use the stage names; a wanted request reads Searching only while a search runs', async () => {
@@ -938,13 +1090,54 @@ test('the All requests table shows a series request\'s episode count and links t
   expect(within(table).getAllByRole('link', { name: /^View job/ })).toHaveLength(2)
 })
 
-test('the queue shows the episode count of the request a download is for', async () => {
+test('the queue shows the title over the release name, and the episode', async () => {
   cleanup()
-  server = fakeServer([], [], [{ id: 'r2', title: 'Ashfall', kind: 'episode', season: 1, state: 'grabbed', grab_id: 'q1', episodes_total: 12, episodes_covered: 4 }])
+  const base = { client_id: 'c1', client_name: 'SAB', client_item_id: 'x', protocol: 'usenet', indexer_id: 'i1', info_hash: null, size: 1, quality: null, custom_formats: [], languages: [], state: 'downloading', message: null, created_at: T, updated_at: T, live: null, client_error: null, can_pause: false }
+  server = fakeServer([], [
+    { ...base, id: 'q3', guid: 'q3', release_title: 'Ashfall.S03E12.1080p', target: { kind: 'episode', library_id: 'l1', title: 'Ashfall', season: 3, episodes: [{ number: 12, title: 'The Long Night', absolute: 60 }] } },
+    { ...base, id: 'q4', guid: 'q4', release_title: 'The.Movie.2021.1080p', target: { kind: 'movie', library_id: 'l1', title: 'The Movie', year: 2021 } },
+  ])
   vi.stubGlobal('fetch', server.fetcher)
   renderPage('/download')
   const table = await screen.findByRole('table', { name: 'Queue' })
-  expect(await within(table).findByText('4 of 12 episodes')).toBeTruthy()
+  const show = await within(table).findByText('Ashfall')
+  const row = show.closest('tr')!
+  expect(within(row).getByText('Ashfall.S03E12.1080p')).toHaveClass('dl-t2')
+  expect(within(row).getByText('Ashfall.S03E12.1080p').closest('td')).toHaveAttribute('title', 'Ashfall.S03E12.1080p')
+  expect(within(row).getByText('3x12', { exact: false })).toHaveTextContent('3x12 (60)')
+  expect(within(row).getByText('(60)', { exact: false })).toHaveClass('dl-abs')
+  expect(within(row).getByText('The Long Night')).toBeTruthy()
+  expect(within(row).getByText('Not in the client')).toHaveClass('tone-muted')
+  const film = within(table).getByText('The Movie (2021)').closest('tr')!
+  expect(within(film).getByText('Film')).toBeTruthy()
+  expect(film.querySelector('td.dl-quality')).toBeEmptyDOMElement()
+  // A download with no target shows its release name alone.
+  const plain = within(table).getByText('Busy.Release').closest('td')!
+  expect(plain.querySelector('.dl-t2')).toBeNull()
+})
+
+test('Pause shows only where the client can pause, Resume on a paused download, and each calls moss', async () => {
+  cleanup()
+  const base = { client_id: 'c1', client_name: 'SAB', client_item_id: 'x', protocol: 'usenet', indexer_id: 'i1', info_hash: null, size: 1, quality: null, custom_formats: [], languages: [], target: null, state: 'downloading', message: null, created_at: T, updated_at: T, client_error: null, can_pause: true }
+  const live = { total_bytes: 1_000_000_000, remaining_bytes: 400_000_000, eta_seconds: null, message: null, seeding: false }
+  server = fakeServer([], [
+    { ...base, id: 'q5', guid: 'q5', release_title: 'Run.Release', live: { ...live, status: 'downloading' } },
+    { ...base, id: 'q6', guid: 'q6', release_title: 'Held.Release', live: { ...live, status: 'paused' } },
+  ])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download')
+  const table = await screen.findByRole('table', { name: 'Queue' })
+  await within(table).findByText('Run.Release')
+  expect(within(table).queryByRole('button', { name: 'Pause Busy.Release' })).toBeNull()
+  expect(within(table).queryByRole('button', { name: 'Resume Busy.Release' })).toBeNull()
+  expect(within(table).queryByRole('button', { name: 'Resume Run.Release' })).toBeNull()
+  expect(within(table).queryByRole('button', { name: 'Pause Held.Release' })).toBeNull()
+  expect(within(table).getByText('Paused')).toHaveClass('tone-warning')
+  fireEvent.click(within(table).getByRole('button', { name: 'Pause Run.Release' }))
+  await waitFor(() => expect(sent('POST', '/api/v1/admin/grabs/q5/pause')).toHaveLength(1))
+  fireEvent.click(within(table).getByRole('button', { name: 'Resume Held.Release' }))
+  await waitFor(() => expect(sent('POST', '/api/v1/admin/grabs/q6/resume')).toHaveLength(1))
+  expect(within(table).getByRole('button', { name: 'Remove Held.Release' })).toBeTruthy()
 })
 
 test('?request= lists the downloads of one request, with a chip that clears the view', async () => {

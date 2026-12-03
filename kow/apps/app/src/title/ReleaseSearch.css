@@ -12,7 +12,7 @@
 .rs-failures { display: grid; gap: 4px; margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--notice-line); border-radius: var(--radius-item); background: var(--notice-tint); list-style: none; color: var(--text); font-size: var(--fs-xs); }
 
 .rs-scroll { overflow-x: auto; border-radius: var(--radius-item); overscroll-behavior-x: contain; }
-.rs-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rs-scroll:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--accent); --focus-ring-rest: 2px; }
 
 .rs-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .rs-table th, .rs-table td { padding: 8px 10px; border-bottom: 1px solid var(--surface-line); text-align: start; vertical-align: middle; white-space: nowrap; }
@@ -39,7 +39,7 @@
 .rs-verdict svg { display: block; width: 18px; height: 18px; }
 .rs-ok { display: inline-grid; color: var(--positive); }
 .rs-why { display: inline-grid; place-items: center; width: 28px; height: 28px; margin: -5px; padding: 0; border: 0; border-radius: var(--radius-control); background: none; color: var(--negative); cursor: pointer; }
-.rs-why:hover, .rs-why:focus-visible { background: var(--active); }
+.rs-why:hover, .rs-why:focus-visible:where([data-input-mode="keyboard"] *) { background: var(--active); }
 
 /* The reasons for a refusal. Where the browser has anchor positioning it opens under its button (flipping to fit);
    elsewhere it stays the default popover in the middle of the window. */
@@ -53,7 +53,7 @@
 
 /* The score opens the custom formats the release matches, each with its signed score. */
 .rs-cf { margin: -4px -6px; padding: 4px 6px; border: 0; border-radius: var(--radius-control); background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
-.rs-cf:hover, .rs-cf:focus-visible { background: var(--active); }
+.rs-cf:hover, .rs-cf:focus-visible:where([data-input-mode="keyboard"] *) { background: var(--active); }
 .rs-cf-pop { text-align: start; }
 .rs-pop.rs-cf-pop ul { padding-inline-start: 0; list-style: none; }
 .rs-cf-pop li { display: flex; justify-content: space-between; gap: 16px; }

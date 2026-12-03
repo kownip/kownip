@@ -1,7 +1,7 @@
-// The Lounge Rooms switch in Preferences. Turning it off in a room asks first, then leaves the room.
+// The Lounge Rooms switch and the placement choice in Preferences. Turning it off in a room asks first, then leaves the room.
 import { useState } from 'react'
-import { ConfirmDialog, Switch } from '@kow/shared'
-import { setLoungeEnabled, useLoungeEnabled, useUserKey } from '../lounge/enabled'
+import { ConfirmDialog, Segmented, Switch } from '@kow/shared'
+import { setLoungeEnabled, setLoungePlace, useLoungeEnabled, useLoungePlace, useUserKey } from '../lounge/enabled'
 import { leaveHandover } from '../lounge/roster'
 import { useLoungeSession } from '../lounge/session'
 import { useLounge } from '../lounge/useLounge'
@@ -38,5 +38,17 @@ export function LoungeRoomsSwitch() {
         </ConfirmDialog>
       )}
     </>
+  )
+}
+
+const OPTIONS = ['Bottom bar', 'Top bar']
+
+/** Where Lounge Rooms sits on a phone: a tab in the bottom bar, or a button in the top bar. */
+export function LoungePlaceSetting() {
+  const user = useUserKey()
+  const place = useLoungePlace()
+  return (
+    <Segmented label="Lounge Rooms placement" options={OPTIONS} value={place === 'top' ? 'Top bar' : 'Bottom bar'} disabled={!user}
+      onChange={(label) => { if (user) setLoungePlace(user, label === 'Top bar' ? 'top' : 'bottom') }} />
   )
 }

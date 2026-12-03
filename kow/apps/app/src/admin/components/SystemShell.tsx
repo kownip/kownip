@@ -7,8 +7,7 @@ import { useNavPrimary } from '../hooks/useNavPrimary'
 import { adminPath, useLocation, useNavigate } from '../router'
 import { DownloadsButton } from './DownloadsButton'
 import { MORE_SYSTEM } from '../../phone/MorePage'
-import { PhoneAccount } from '../../phone/PhoneAccount'
-import { PhoneTabs } from '../../phone/PhoneChrome'
+import { PhoneBarButtons, PhoneTabs } from '../../phone/PhoneChrome'
 import { LibrarySettingsNav } from './LibrarySettingsNav'
 import { SettingsNav } from './SettingsNav'
 import {
@@ -103,8 +102,8 @@ function Frame() {
       brandLabel={originLabel()}
       primary={adminPrimary}
       morePath={MORE}
-      // The Downloads chip takes the Lounge chip's place; the account menu stays.
-      phone={(hidden) => phone && <><PhoneTopBar hidden={hidden} onBack={back.go} backLabel={back.label} actions={<><DownloadsButton /><PhoneAccount /></>} /><PhoneTabs hidden={hidden} /></>}
+      // The Downloads chip takes the Lounge chip's place; on a phone the Lounge button follows the user's setting.
+      phone={(hidden) => phone && <><PhoneTopBar hidden={hidden} onBack={back.go} backLabel={back.label} actions={<PhoneBarButtons extra={<DownloadsButton />} />} /><PhoneTabs hidden={hidden} /></>}
       account={
         <AccountMenu
           navigate={appNavigate}

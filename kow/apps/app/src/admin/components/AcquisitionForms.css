@@ -42,8 +42,8 @@
     background: linear-gradient(160deg, var(--logo-1), var(--logo-2), var(--logo-3));
     mask: no-repeat center / contain;
   }
-  .acq-logo[data-native="engine"] .acq-native-mark { mask-image: url(../../../../design/branding/engines/kownip-engine.svg); }
-  .acq-logo[data-native="dav"] .acq-native-mark { mask-image: url(../../../../design/branding/engines/kownip-dav.svg); }
+  .acq-logo[data-native="engine"] .acq-native-mark { mask-image: url(../../../../../design/branding/engines/kownip-engine.svg); }
+  .acq-logo[data-native="dav"] .acq-native-mark { mask-image: url(../../../../../design/branding/engines/kownip-dav.svg); }
   @media (forced-colors: active) {
     .acq-native-mark { background: CanvasText; forced-color-adjust: none; }
   }
@@ -61,13 +61,13 @@
   .acq-pick-row { position: relative; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 7px 12px 7px 8px; border-radius: var(--radius-item); color: var(--muted); font-size: var(--fs-md); font-weight: 500; line-height: 22px; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
   .acq-pick-row:hover { background: var(--glass-row-hover); color: var(--text); }
   .acq-pick-row:has(input:checked) { background: var(--glass-select); color: var(--text); box-shadow: inset 0 0 0 1px var(--glass-edge-hover); }
-  .acq-pick-row:has(input:focus-visible) { outline: 2px solid var(--text); outline-offset: -2px; }
+  .acq-pick-row:has(input:focus-visible:where([data-input-mode="keyboard"] *)) { outline: 2px solid var(--text); outline-offset: -2px; }
   .acq-pick-row input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
   .acq-pick-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .acq-pick-body { display: grid; gap: var(--space-lg); align-content: start; min-width: 0; min-height: 0; padding: var(--space-lg); border-radius: var(--radius-nested); background: var(--well); box-shadow: inset 0 0 0 1px var(--surface-line); }
-  .acq-pick-body:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+  .acq-pick-body:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: -2px; --focus-ring-start: -8px; }
   .acq-pick-header { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-md); justify-self: start; min-width: 0; color: inherit; text-decoration: none; }
-  a.acq-pick-header:is(:hover, :focus-visible) h3 { text-decoration: underline; text-underline-offset: 3px; }
+  a.acq-pick-header:is(:hover, :focus-visible:where([data-input-mode="keyboard"] *)) h3 { text-decoration: underline; text-underline-offset: 3px; }
   .acq-pick-title { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
   .acq-pick-title h3 { margin: 0; color: var(--text); font-size: var(--fs-title); font-weight: 600; line-height: 1.2; letter-spacing: -0.015em; }
   .acq-pick-external { width: 16px; height: 16px; margin-inline-start: 6px; color: var(--muted); vertical-align: middle; }
@@ -86,7 +86,7 @@
   .acq-pick-section ul { padding-left: 18px; }
   .acq-pick-credits { justify-self: start; }
   :is(.acq-pick-section a, .acq-pick-credits) { color: var(--text); font-size: var(--fs-sm); text-decoration: underline; text-decoration-color: var(--glass-edge); text-underline-offset: 3px; }
-  :is(.acq-pick-section a, .acq-pick-credits):is(:hover, :focus-visible) { text-decoration-color: var(--text); }
+  :is(.acq-pick-section a, .acq-pick-credits):is(:hover, :focus-visible:where([data-input-mode="keyboard"] *)) { text-decoration-color: var(--text); }
   @container (min-width: 720px) {
     .acq-pick { grid-template-columns: 224px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 0 40px; }
     .acq-pick-list { max-height: none; }
@@ -109,7 +109,7 @@
     .acq-engine-change { width: 48px; height: 48px; }
   }
   .acq-engine-change:hover { background: var(--glass-row-hover); color: var(--text); }
-  .acq-engine-change:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+  .acq-engine-change:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: -2px; --focus-ring-start: -8px; }
   .acq-engine-change svg { width: 20px; height: 20px; transition: rotate var(--dur-slow) var(--ease-out); }
   .acq-engine-change:hover svg { rotate: 45deg; }
 

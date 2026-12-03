@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import { useSearchParams } from 'react-router'
 
-/** The open tab of a page that keeps it in the address (`?tab=layout&sub=layout-home`), for SettingsTabs. `tab` and
+/** The open tab of a page that keeps it in the address (`?tab=video`, or `?tab=general&sub=network` with a sub tab), for SettingsTabs. `tab` and
     `sub` are what the address says (null when it says nothing; the page picks its first tab). `onChange` writes the
     choice in place of the current entry, so the back button leaves the page instead of stepping through its tabs.
     Choosing a main tab drops the sub tab, so that tab opens on its first one. Other parameters are kept. */

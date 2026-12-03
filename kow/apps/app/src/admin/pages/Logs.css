@@ -22,7 +22,7 @@
 .logs-page .logs-tail-head h2 { margin: 0; font-size: var(--fs-base); font-family: var(--mono); }
 .logs-page .logs-tail-head .btn { margin-left: auto; }
 .logs-pre { margin: 0; max-height: 60svh; overflow: auto; padding: 12px 14px; border-radius: var(--radius-nested); background: var(--well); color: var(--text); font-family: var(--mono); font-size: var(--fs-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.logs-pre:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+.logs-pre:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 1px; }
 .log-row-drawer .log-row-message { margin: 0; color: var(--text); overflow-wrap: anywhere; }
 /* Phone and tablet: the card layout. Time and level on the first line, then the message with all its fields,
    then the other columns that are shown, one per line. */

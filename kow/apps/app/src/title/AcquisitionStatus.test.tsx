@@ -41,7 +41,7 @@ const guideImported = { ...guide, items: guide.items.map((e) => (e.id === 'e2' ?
 const live = { status: 'downloading', total_bytes: 1_400_000_000, remaining_bytes: 810_000_000, eta_seconds: 240, message: null, seeding: false }
 const grab = (over: object = {}) => ({
   id: 'g1', state: 'downloading', release_title: 'Ashfall.S01E02.1080p.WEB', indexer_name: 'NZBgeek', client_name: 'SABnzbd', protocol: 'usenet',
-  size: 1_400_000_000, quality: 'WEBDL-1080p', created_at: '2026-11-27T11:50:00Z', message: null, live, client_error: null, can_pause: true, ...over,
+  size: 1_400_000_000, quality: 'WEBDL-1080p', created_at: '2026-11-27T11:50:00Z', message: null, live, client_error: null, can_pause: true, researching: false, ...over,
 })
 const request = (over: object = {}) => ({ id: 'r1', state: 'grabbed', user_id: 'u1', requested_by: 'Ada', mine: true, created_at: '2026-11-27T11:00:00Z', searched_at: null,
   searching: false, reason: null, next_search_at: null, job_id: null, episodes_total: null, episodes_covered: null, ...over })
@@ -381,6 +381,27 @@ test('a search that runs now shows Searching, not Search now', async () => {
   expect(l).toHaveTextContent('Searching indexers…')
   const r = await selectRow('1-2')
   expect(within(r).queryByRole('button', { name: 'Search now' })).not.toBeInTheDocument()
+})
+
+test('a failed grab moss searches again for shows Searching with the failure, and nothing to press', async () => {
+  server(true, at({ grab: grab({ state: 'failed', live: null, can_pause: false, researching: true, message: 'Missing articles' }) as never }))
+  mount()
+  const l = await lane()
+  expect(l).toHaveTextContent('Searching')
+  expect(l).toHaveTextContent('The last release failed · looking for another')
+  const r = await selectRow('1-2')
+  expect(r).toHaveTextContent('Missing articles')
+  for (const name of ['Try another release', 'Cancel', 'Stop', 'Search now']) expect(within(r).queryByRole('button', { name })).not.toBeInTheDocument()
+})
+
+test('when the search after a failed grab ends, the row does not say Added just now', async () => {
+  acquisitionTiming.pollMs = 20
+  const moss = server(true, at({ grab: grab({ state: 'failed', live: null, researching: true }) as never }))
+  mount()
+  await waitFor(() => expect(row('1-2')).toHaveClass('has-acq'))
+  moss.set([])
+  await waitFor(() => expect(row('1-2')).not.toHaveClass('has-acq'))
+  expect(document.body).not.toHaveTextContent('Added just now')
 })
 
 const film = { kind: 'movie', movie: { id: 'm1', library_id: 'l1', title: 'Dune', year: 2021, genres: [], runtime_s: 7000, files: [], spoken_languages: [], production_companies: [], production_countries: [], keywords: [], ratings: [] } } as unknown as LoadedTitle

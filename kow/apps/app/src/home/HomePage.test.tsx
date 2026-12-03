@@ -2,15 +2,20 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router'
-import { AuthProvider } from '@kow/shared'
+import { AuthProvider, installInputModality } from '@kow/shared'
 import { AppRoutes } from '../App'
 import { deleteTitleNow } from '../title/dropTitle'
 import { PlayerProvider } from '../player/PlayerHost'
 import { resetWarmed } from '../fast-start/warm'
 
-beforeEach(() => localStorage.setItem('kow.tip.slash', '1')) // the first-search tip has its own test
+let uninstallModality: () => void
+beforeEach(() => {
+  localStorage.setItem('kow.tip.slash', '1') // the first-search tip has its own test
+  uninstallModality = installInputModality() // main.tsx installs it in the app
+})
 
 afterEach(() => {
+  uninstallModality()
   cleanup()
   vi.unstubAllGlobals()
   resetWarmed()
@@ -63,6 +68,7 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
     if (path.includes('/api/v1/rows/just_added')) return json({ items: [...(gone.has('t1') ? [] : [added]), ...(withSeries ? [{ ...added, kind: 'series', id: 'series1', title: 'A series with a poster' }] : [])], has_more: false })
     if (path.includes('/api/v1/rows/')) return json({ items: [], has_more: false })
     if (path.includes('/api/v1/search/areas')) return json({ items: [{ area: 'playback', keys: [{ id: 'user.settings.playback.audio_language', key: 'audio_language', label: 'Default audio language', scope: 'user' }] }] })
+    if (path.includes('/api/v1/search/online')) return json({ items: [], providers: [] })
     if (path.includes('/api/v1/search?')) return json({ items: [], next_cursor: null })
     if (path.includes('/api/v1/me/shortcuts')) return json({ items: [{ id: 's1', name: 'Documentaries', filter: { genre: 'Documentary' }, pinned: true, position: 0 }] })
     if (path.includes('/api/v1/admin/search?')) return json({ items: [{ kind: 'job', id: 'j1', title: 'Scan · Films', subtitle: 'Job · completed', matched: 'name' }] })

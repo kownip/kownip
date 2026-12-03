@@ -15,7 +15,7 @@
 .format-types { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .format-type { width: 100%; padding: 10px 14px; border: 1px solid var(--surface-line); border-radius: var(--radius-item); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-soft), background var(--dur-fast) var(--ease-soft); }
 .format-type:hover { border-color: var(--glass-edge); background: var(--active); }
-.format-type:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.format-type:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
 .list-page .format-condition-form { gap: 20px; }
 .format-condition-form .format-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .format-condition-form .format-bound { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; }
