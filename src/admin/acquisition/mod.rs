@@ -16,6 +16,9 @@
 //!   `?dependents=keep` (the files stay and fail to play) or
 //!   `?dependents=redownload` (a background job removes them and searches
 //!   their monitored titles again) is set.
+//! - `GET`, `DELETE /api/v1/admin/download-clients/{id}/fast-start`: the
+//!   fast start store of a built-in Usenet client, and clearing it (see
+//!   `fast_start.rs`). Deleting the last client of a provider deletes it.
 //! - `POST /api/v1/admin/download-client-tests`: version and output folders.
 //! - `GET`, `POST /api/v1/admin/grabs`: the newest grabs; send a release to
 //!   a client (see [`grabs`]).
@@ -32,6 +35,7 @@
 //! the indexer or client fails; only a bad request body is a 4xx.
 
 mod blocked;
+mod fast_start;
 mod grabs;
 pub mod model;
 mod queue;
@@ -141,6 +145,7 @@ fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
         settings.verify = Some(settings.verify.unwrap_or_default());
         settings.on_unhealthy = Some(settings.on_unhealthy.unwrap_or_default());
         settings.repair = Some(settings.repair.unwrap_or_default());
+        settings.fast_start = model::FastStartFields::of(&settings.fast_start_settings());
     }
     ClientBody {
         id: &s.id,
@@ -394,6 +399,14 @@ impl Handler {
         route!(
             "GET /api/v1/admin/download-clients/{id}/items",
             client_items
+        );
+        route!(
+            "GET /api/v1/admin/download-clients/{id}/fast-start",
+            get_fast_start
+        );
+        route!(
+            "DELETE /api/v1/admin/download-clients/{id}/fast-start",
+            clear_fast_start
         );
         route!("POST /api/v1/admin/download-client-tests", test_client);
         route!("GET /api/v1/admin/remote-path-mappings", list_mappings);
@@ -1118,5 +1131,7 @@ pub(super) fn id_param(request: &Request) -> String {
         .to_string()
 }
 
+#[cfg(test)]
+mod fast_start_tests;
 #[cfg(test)]
 mod tests;

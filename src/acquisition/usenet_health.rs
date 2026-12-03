@@ -183,7 +183,7 @@ fn mark_not_usenet(id: &str) {
 }
 
 /// Reads the marker at `rel` below `root`.
-async fn read_marker(root: &str, rel: &str) -> Result<Marker, String> {
+pub(crate) async fn read_marker(root: &str, rel: &str) -> Result<Marker, String> {
     let text = tokio::fs::read_to_string(std::path::Path::new(root).join(rel))
         .await
         .map_err(|e| format!("cannot read the stream marker: {}", e.kind()))?;
@@ -1032,26 +1032,8 @@ impl UsenetHealth {
         &self,
         marker_server: &str,
     ) -> Result<(Arc<UsenetEngine>, OnUnhealthy, Repair), String> {
-        let clients = ClientStore::new(self.db.clone())
-            .list_clients()
-            .await
-            .map_err(|_| "cannot read the download clients".to_string())?;
-        let usenet: Vec<_> = clients
-            .into_iter()
-            .filter(|c| c.settings.client_kind() == ClientKind::BuiltinUsenet && c.settings.enabled)
-            .map(|c| {
-                let server = Server::of(&c.settings.connection(&c.secret));
-                (
-                    server,
-                    c.settings.on_unhealthy.unwrap_or_default(),
-                    c.settings.repair.unwrap_or_default(),
-                )
-            })
-            .collect();
-        let (server, action, repair) = usenet
-            .iter()
-            .find(|(s, _, _)| s.key() == marker_server)
-            .or(usenet.first())
+        let clients = usenet_clients(&self.db).await?;
+        let (server, action, repair) = pick(&clients, marker_server)
             .cloned()
             .ok_or_else(|| "no Usenet provider is set up".to_string())?;
         let engine = engine_usenet::engine(&server)
@@ -1201,6 +1183,38 @@ pub async fn monitored_owner(
         _ => None,
     };
     Ok(on)
+}
+
+/// The enabled built-in Usenet clients: each one's server, unhealthy action
+/// and repair switch.
+pub(crate) async fn usenet_clients(db: &Db) -> Result<Vec<(Server, OnUnhealthy, Repair)>, String> {
+    let clients = ClientStore::new(db.clone())
+        .list_clients()
+        .await
+        .map_err(|_| "cannot read the download clients".to_string())?;
+    Ok(clients
+        .into_iter()
+        .filter(|c| c.settings.client_kind() == ClientKind::BuiltinUsenet && c.settings.enabled)
+        .map(|c| {
+            (
+                Server::of(&c.settings.connection(&c.secret)),
+                c.settings.on_unhealthy.unwrap_or_default(),
+                c.settings.repair.unwrap_or_default(),
+            )
+        })
+        .collect())
+}
+
+/// The client a marker of `server` reads through: the one with that key,
+/// else the first.
+pub(crate) fn pick<'a>(
+    clients: &'a [(Server, OnUnhealthy, Repair)],
+    server: &str,
+) -> Option<&'a (Server, OnUnhealthy, Repair)> {
+    clients
+        .iter()
+        .find(|(s, _, _)| s.key() == server)
+        .or(clients.first())
 }
 
 /// The layout in a marker (base64 blob).

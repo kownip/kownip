@@ -369,6 +369,7 @@ mod grabs {
             redownload_failed: None,
             repair: None,
             tags: Vec::new(),
+            fast_start: Default::default(),
         }
     }
 
@@ -1502,6 +1503,7 @@ mod imports {
             redownload_failed: None,
             repair: None,
             tags: Vec::new(),
+            fast_start: Default::default(),
         }
     }
 
@@ -2665,6 +2667,7 @@ mod request_flow {
                     redownload_failed: None,
                     repair: None,
                     tags: Vec::new(),
+                    fast_start: Default::default(),
                 },
                 &Secret::new("k"),
                 Timestamp::now(),
@@ -3304,6 +3307,7 @@ mod request_flow {
                     redownload_failed: None,
                     repair: None,
                     tags: tags.iter().map(|t| t.to_string()).collect(),
+                    fast_start: Default::default(),
                 },
                 &Secret::new("k"),
                 Timestamp::now(),

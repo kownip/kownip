@@ -84,6 +84,7 @@ codes! {
     InvalidQuality = "invalid_quality", BAD_REQUEST, "The quality definition is invalid.";
     InvalidQuery = "invalid_query", BAD_REQUEST, "The search query is invalid.";
     InvalidQueryString = "invalid_query_string", BAD_REQUEST, "The query string is malformed.";
+    InvalidReason = "invalid_reason", BAD_REQUEST, "The reason is not one of the allowed values.";
     InvalidReleaseName = "invalid_release_name", BAD_REQUEST, "The release name is empty or too long.";
     InvalidReport = "invalid_report", BAD_REQUEST, "The report names neither a request nor a job.";
     InvalidRequest = "invalid_request", BAD_REQUEST, "The request for a title is invalid; `details.field` names the field.";
@@ -164,6 +165,7 @@ codes! {
     NotPaused = "not_paused", CONFLICT, "The job is not paused.";
     NotProbed = "not_probed", CONFLICT, "The file has not been probed.";
     NotRunning = "not_running", CONFLICT, "The job is no longer active.";
+    NotUsenetClient = "not_usenet_client", CONFLICT, "Fast start is only for the built-in Usenet client.";
     OidcUnavailable = "oidc_unavailable", CONFLICT, "Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.";
     PasskeyExists = "passkey_exists", CONFLICT, "The passkey is already registered.";
     PasskeysUnavailable = "passkeys_unavailable", CONFLICT, "Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.";

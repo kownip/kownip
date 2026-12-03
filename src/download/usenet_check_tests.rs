@@ -20,6 +20,7 @@ fn server(port: u16) -> Server {
         username: String::new(),
         password: String::new(),
         connections: 4,
+        fast_start: Default::default(),
     }
 }
 
@@ -88,6 +89,7 @@ async fn the_command_reports_on_an_nzb_with_the_configured_client() {
         redownload_failed: None,
         repair: None,
         tags: Vec::new(),
+        fast_start: Default::default(),
     };
     Store::new(db.db().clone())
         .create_client("u0", &settings, &Secret::new(""), Timestamp::now())

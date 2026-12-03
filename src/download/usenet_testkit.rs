@@ -210,6 +210,8 @@ async fn cut_after(client: TcpStream, server: TcpStream, after: usize, drops: Ar
 pub(crate) struct CountingProxy {
     pub addr: SocketAddr,
     pub peak: Arc<AtomicUsize>,
+    /// The message ids of the BODY requests, in the order sent.
+    pub bodies: Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 pub(crate) async fn counting_proxy(
@@ -220,17 +222,19 @@ pub(crate) async fn counting_proxy(
     let addr = listener.local_addr().unwrap();
     let peak = Arc::new(AtomicUsize::new(0));
     let open = Arc::new(AtomicUsize::new(0));
+    let bodies = Arc::new(std::sync::Mutex::new(Vec::new()));
     let counter = Arc::clone(&peak);
+    let log = Arc::clone(&bodies);
     tokio::spawn(async move {
         while let Ok((client, _)) = listener.accept().await {
             let Ok(server) = TcpStream::connect(upstream).await else {
                 continue;
             };
-            let (peak, open) = (Arc::clone(&counter), Arc::clone(&open));
-            tokio::spawn(count_requests(client, server, peak, open, delay));
+            let (peak, open, log) = (Arc::clone(&counter), Arc::clone(&open), Arc::clone(&log));
+            tokio::spawn(count_requests(client, server, peak, open, log, delay));
         }
     });
-    CountingProxy { addr, peak }
+    CountingProxy { addr, peak, bodies }
 }
 
 async fn count_requests(
@@ -238,6 +242,7 @@ async fn count_requests(
     server: TcpStream,
     peak: Arc<AtomicUsize>,
     open: Arc<AtomicUsize>,
+    bodies: Arc<std::sync::Mutex<Vec<String>>>,
     delay: std::time::Duration,
 ) {
     use tokio::io::AsyncBufReadExt as _;
@@ -288,6 +293,10 @@ async fn count_requests(
             if head.eq_ignore_ascii_case(b"STAT ") || head.eq_ignore_ascii_case(b"BODY ") {
                 let now = open.fetch_add(1, Ordering::SeqCst) + 1;
                 peak.fetch_max(now, Ordering::SeqCst);
+            }
+            if head.eq_ignore_ascii_case(b"BODY ") {
+                let id = String::from_utf8_lossy(&line[5..]).trim().to_string();
+                bodies.lock().unwrap().push(id);
             }
             if sw.write_all(&line).await.is_err() {
                 return;

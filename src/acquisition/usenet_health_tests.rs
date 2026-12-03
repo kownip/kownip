@@ -167,6 +167,7 @@ fn client(port: u16, action: OnUnhealthy, connections: u32) -> ClientSettings {
         redownload_failed: None,
         repair: None,
         tags: Vec::new(),
+        fast_start: Default::default(),
     }
 }
 
@@ -715,13 +716,17 @@ async fn the_job_does_not_start_a_file_while_a_stream_is_open() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_stream_counts_as_open_until_dropped() {
+async fn a_stream_counts_as_open_from_its_first_provider_read_until_dropped() {
     let _signals = SIGNALS.lock().await;
     let e = env(Setup::new("co")).await;
     let engine = engine_usenet::engine(&e.server).await.unwrap();
-    let reader = engine
+    let mut reader = engine
         .open_blob(&e.layout, &e.release.files[0].name)
         .unwrap();
+    // Nothing of the file is in the fast start store: the read goes to
+    // the provider and counts the stream.
+    let mut byte = [0u8; 1];
+    reader.read_exact(&mut byte).await.unwrap();
     assert!(engine_usenet::busy());
     drop(reader);
 }
