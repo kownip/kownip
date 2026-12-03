@@ -14275,6 +14275,10 @@ components:
         version: { type: string }
         output_dirs:
           type: array
+          description: >-
+            The folders the client writes finished downloads to. The built-in
+            engines create their folder before they report it, and in on-demand
+            mode they write nothing to disk, so they report no folder.
           items:
             type: object
             required: [remote, local, readable]
