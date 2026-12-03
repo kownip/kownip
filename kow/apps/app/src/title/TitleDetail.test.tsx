@@ -9,6 +9,7 @@ import { LoungeContext, type Lounge } from '../lounge/useLounge'
 import { expectWire, makeLounge, makeMember, makeRoom } from '../lounge/testing'
 import { TitleDetail, episodeMenu, type LoadedTitle } from './TitleDetail'
 import { loadEpisode, loadSeriesEpisodes, loadSeriesProgress } from './api'
+import { resetWarmed } from '../fast-start/warm'
 
 vi.mock('./api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./api')>()),
@@ -31,7 +32,7 @@ beforeEach(() => {
   vi.stubGlobal('scrollTo', vi.fn())
   localStorage.setItem('kow.tip.slash', '1')
 })
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetWarmed() })
 
 const movie = { kind: 'movie', movie: { id: 'm1', library_id: 'l1', title: 'Dune', year: 2021, genres: [], runtime_s: 7000, files: [{ id: 'f1', playable: true, tracks: [] }], spoken_languages: [], production_companies: [], production_countries: [], keywords: [], ratings: [] } } as unknown as LoadedTitle
 const series = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: [], seasons: [{ id: 'se1', number: 1 }], ratings: [] } } as unknown as LoadedTitle
@@ -539,4 +540,50 @@ test('download: a refusal shows an error toast and saves nothing', async () => {
   expect(await screen.findByText(/The file is gone/)).toBeInTheDocument()
   expect(posts).toEqual(['/api/v1/files/f1/download'])
   expect(clicks).toHaveLength(0)
+})
+
+/** Answers `GET /fast-start` with `flags` and a warm with 202; anything else is 404. Returns the warm calls. */
+function stubFastStart(flags: { hover: boolean; title_open: boolean }) {
+  const warms: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(url)
+    if (path.endsWith('/api/v1/fast-start')) return new Response(JSON.stringify({ ...flags, hover_dwell_ms: 500 }), { status: 200 })
+    if (path.includes('/warm?')) { warms.push(`${init?.method} ${path}`); return new Response(null, { status: 202 }) }
+    return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no' } }), { status: 404 })
+  }))
+  return warms
+}
+
+test('opening a title warms it once per page session', async () => {
+  const warms = stubFastStart({ hover: false, title_open: true })
+  mount(movie, null)
+  await waitFor(() => expect(warms).toEqual(['POST /api/v1/items/m1/warm?reason=title_open']))
+  cleanup()
+  mount(movie, null)
+  await screen.findByRole('button', { name: /^Play/ })
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(warms).toHaveLength(1)
+})
+
+test('a series warms by its own id: moss picks the episode', async () => {
+  const warms = stubFastStart({ hover: false, title_open: true })
+  mount(series, null)
+  await waitFor(() => expect(warms).toEqual(['POST /api/v1/items/s1/warm?reason=title_open']))
+})
+
+test('with title open off, opening a title does not warm', async () => {
+  const warms = stubFastStart({ hover: true, title_open: false })
+  mount(movie, null)
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/api/v1/fast-start'))).toBe(true))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(warms).toEqual([])
+})
+
+test('a demo title asks nothing', async () => {
+  const warms = stubFastStart({ hover: true, title_open: true })
+  mount({ kind: 'movie', movie: { ...(movie as { movie: object }).movie, id: 't1' } } as unknown as LoadedTitle, null)
+  await screen.findByRole('button', { name: /^Play/ })
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/api/v1/fast-start'))).toBe(false)
+  expect(warms).toEqual([])
 })

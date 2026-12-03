@@ -6,6 +6,7 @@ import { AuthProvider, installInputModality } from '@kow/shared'
 import { AppRoutes } from '../App'
 import { deleteTitleNow } from '../title/dropTitle'
 import { PlayerProvider } from '../player/PlayerHost'
+import { resetWarmed } from '../fast-start/warm'
 
 let uninstallModality: () => void
 beforeEach(() => {
@@ -17,6 +18,8 @@ afterEach(() => {
   uninstallModality()
   cleanup()
   vi.unstubAllGlobals()
+  resetWarmed()
+  fastStart = FAST_START_OFF
   gone.clear()
   for (const key of Object.keys(localStorage)) if (key.startsWith('kow.home.rows.v1:')) localStorage.removeItem(key)
 })
@@ -29,6 +32,9 @@ let lastClient: QueryClient
 const fetched: string[] = []
 /** Titles moss has deleted: its lists leave them out (e1 is an episode of t1). */
 const gone = new Set<string>()
+/** The answer to `GET /fast-start`. */
+const FAST_START_OFF = { hover: false, title_open: false, hover_dwell_ms: 500 }
+let fastStart = FAST_START_OFF
 
 function Where() {
   const { pathname, search } = useLocation()
@@ -44,6 +50,8 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
     const path = String(url)
     fetched.push(`${init?.method ?? 'GET'} ${path}`)
     if (init?.method === 'DELETE') return deleteAnswer
+    if (path.includes('/api/v1/fast-start')) return json(fastStart)
+    if (path.includes('/warm?')) return new Response(null, { status: 202 })
     // Continue watching: an episode of Ashfall Tapes (S2 E4) and the movie Saltmarsh.
     if (path.includes('/api/v1/continue-watching')) { await continueGate; return json({ items: [
       { item_id: 'e1', title: 'Ep four', year: 2024, position_ms: 600_000, duration_ms: 2_400_000, updated_at: '2026-11-04T00:00:00Z', next_episode: null },
@@ -250,6 +258,47 @@ test('changes the hero only after a sustained hover and cancels when the pointer
   await act(() => new Promise((resolve) => setTimeout(resolve, 150)))
   expect(screen.getByRole('region', { name: /Resume.*Ashfall Tapes/i })).toBeInTheDocument()
   expect(await screen.findByRole('region', { name: /Resume.*Saltmarsh/i })).toBeInTheDocument()
+})
+
+test('a pointer that rests on a card for the dwell warms it once', async () => {
+  fastStart = { hover: true, title_open: true, hover_dwell_ms: 100 }
+  const shelf = await home()
+  await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
+  const card = (await shelf('Continue watching').findByRole('button', { name: /^Saltmarsh/ })).closest('.hm-card')!
+  const warms = () => fetched.filter((call) => call.includes('/warm?'))
+  await waitFor(() => expect(fetched.some((call) => call.includes('/api/v1/fast-start'))).toBe(true))
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+  // The pointer leaves before the dwell: no warm.
+  fireEvent.pointerEnter(card, { pointerType: 'mouse' })
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+  fireEvent.pointerLeave(card, { pointerType: 'mouse' })
+  await act(() => new Promise((resolve) => setTimeout(resolve, 150)))
+  expect(warms()).toEqual([])
+  // It stays: one warm.
+  fireEvent.pointerEnter(card, { pointerType: 'mouse' })
+  await act(() => new Promise((resolve) => setTimeout(resolve, 150)))
+  expect(warms()).toEqual(['POST /api/v1/items/t2/warm?reason=hover'])
+  // The same card again: no second warm.
+  fireEvent.pointerLeave(card, { pointerType: 'mouse' })
+  fireEvent.pointerEnter(card, { pointerType: 'mouse' })
+  await act(() => new Promise((resolve) => setTimeout(resolve, 150)))
+  expect(warms()).toHaveLength(1)
+  // Keyboard focus does not warm.
+  const other = await shelf('Continue watching').findByRole('button', { name: /^Ashfall Tapes/ })
+  fireEvent.focus(other)
+  await act(() => new Promise((resolve) => setTimeout(resolve, 150)))
+  expect(warms()).toHaveLength(1)
+})
+
+test('with hover off, resting on a card does not warm', async () => {
+  fastStart = { hover: false, title_open: true, hover_dwell_ms: 100 }
+  const shelf = await home()
+  await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
+  await waitFor(() => expect(fetched.some((call) => call.includes('/api/v1/fast-start'))).toBe(true))
+  const card = (await shelf('Continue watching').findByRole('button', { name: /^Saltmarsh/ })).closest('.hm-card')!
+  fireEvent.pointerEnter(card, { pointerType: 'mouse' })
+  await act(() => new Promise((resolve) => setTimeout(resolve, 200)))
+  expect(fetched.filter((call) => call.includes('/warm?'))).toEqual([])
 })
 
 test('keyboard focus changes the hero without waiting for the hover dwell', async () => {

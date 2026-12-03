@@ -5,6 +5,7 @@ import {
   type ClientDependents, type ClientKind, type DependentsChoice, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult,
 } from '../api/acquisition'
 import { ClientDependentsDialog, dependentsOf, hasDependents, type DependentsAction } from './ClientDependentsDialog'
+import { DEFAULT_CONNECTIONS, FAST_START_FIELDS, FastStartGroup, fastStartErrors, useFastStartFields } from './ClientFastStart'
 import { Field, FormGroup, FormNotice, FormSections, ToggleList, ToggleRow, type FormSection } from './ModalForm'
 import { ENGINE_DETAILS } from './downloadEngineDetails'
 import './AcquisitionForms.css'
@@ -91,7 +92,7 @@ function needsOf(kind: ClientKind): string[] {
   return []
 }
 
-type SectionKey = 'connection' | 'downloads' | 'cleanup'
+type SectionKey = 'connection' | 'faststart' | 'downloads' | 'cleanup'
 /** The section of each field moss can refuse, so a refusal opens it. Name, kind and engine are always in view. */
 const SECTION_OF: Record<string, SectionKey> = {
   host: 'connection', port: 'connection', url_base: 'connection', username: 'connection', secret: 'connection',
@@ -99,6 +100,7 @@ const SECTION_OF: Record<string, SectionKey> = {
   on_unhealthy: 'connection', repair: 'connection',
   on_import_failure: 'cleanup', redownload_failed: 'cleanup',
   category: 'downloads', priority: 'downloads', seed_ratio: 'downloads', seed_minutes: 'downloads',
+  ...Object.fromEntries(FAST_START_FIELDS.map((field) => [field, 'faststart'])),
 }
 
 /** What a test says about a folder the client reports; a built-in engine runs inside kownip, so a path mapping never applies to it. */
@@ -157,6 +159,7 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
   // The same for the health check settings: null or missing is moss's default.
   const [onUnhealthy, setOnUnhealthy] = useState<OnUnhealthy>(client?.on_unhealthy ?? 'research')
   const [repair, setRepair] = useState<Repair>(client?.repair ?? 'on')
+  const fastStart = useFastStartFields(client)
   const [refusal, setRefusal] = useState<Refusal>()
   const [result, setResult] = useState<DownloadClientTestResult>()
   // Whether the engine the test ran against is built in (the form may change after).
@@ -196,8 +199,10 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
     ...(kind === 'torrent' && minutes ? { seed_minutes: Number(minutes) } : {}),
     // Usenet only; left out, moss opens 8.
     ...(kind === 'usenet' && connections ? { connections: Number(connections) } : {}),
-    ...(kind === 'usenet' ? { verify, on_unhealthy: onUnhealthy, repair } : {}),
+    ...(kind === 'usenet' ? { verify, on_unhealthy: onUnhealthy, repair, ...fastStart.body() } : {}),
   })
+  const effectiveConnections = Number(connections) || DEFAULT_CONNECTIONS
+  const fastStartError = kind === 'usenet' ? Object.entries(fastStartErrors(fastStart, effectiveConnections))[0] : undefined
   const edit = () => { setRefusal(undefined); setResult(undefined) }
 
   /** Shows a refusal, and opens the section of its field. */
@@ -267,6 +272,11 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
     if (step === 'engine') {
       setSection('')
       go('settings')
+      return
+    }
+    // moss refuses these too; open the section and keep the form.
+    if (fastStartError) {
+      setSection(`${formId}-faststart`)
       return
     }
     if (takesSource) confirmAfterCheck('save')
@@ -534,6 +544,9 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
         )}
       </FormGroup>
     ),
+    faststart: (
+      <FastStartGroup fields={fastStart} client={client?.kind === 'usenet' ? client : undefined} connections={effectiveConnections} errorOf={errorOf} onEdit={edit} />
+    ),
     downloads: (
       <FormGroup title="Downloads" lead="How kownip labels and orders what it sends.">
         <ToggleList>
@@ -574,9 +587,10 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
       </FormGroup>
     ),
   }
-  const errorSection = refusal?.field ? SECTION_OF[refusal.field] : undefined
+  const errorSection = refusal?.field ? SECTION_OF[refusal.field] : fastStartError ? 'faststart' : undefined
   const sections: FormSection[] = ([
     ...(hasConnection ? [['connection', info.folders ? 'Folders' : 'Connection'] as const] : []),
+    ...(kind === 'usenet' ? [['faststart', 'Fast start'] as const] : []),
     ['downloads', 'Downloads'],
     ['cleanup', 'Cleanup'],
   ] as const).map(([key, title]) => ({ id: `${formId}-${key}`, title, invalid: errorSection === key, content: groups[key] }))

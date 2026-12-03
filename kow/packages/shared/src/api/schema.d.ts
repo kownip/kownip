@@ -865,7 +865,8 @@ export interface paths {
          *     or the client has open grabs (see `getDownloadClientDependents`),
          *     `dependents` is required; without it the answer is 409
          *     `client_has_dependents` and nothing is deleted. The Usenet engine of
-         *     a provider no other client has stops. The built-in torrent engine
+         *     a provider no other client has stops, and its fast start store is
+         *     deleted. The built-in torrent engine
          *     serves the whole server and keeps running until restart. Open grabs
          *     of the client stay; they no longer name a client.
          */
@@ -923,6 +924,37 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/download-clients/{id}/fast-start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A Usenet client's fast start store
+         * @description What the fast start store of a built-in Usenet client holds. The
+         *     store belongs to the provider (host, port and user name), so clients
+         *     of one provider share it. When the provider's engine does not run,
+         *     the numbers come from the store's files and the engine is not
+         *     started; the read counters are then 0.
+         */
+        get: operations["getDownloadClientFastStart"];
+        put?: never;
+        post?: never;
+        /**
+         * Clear a Usenet client's fast start store
+         * @description Deletes everything the store holds. Streams that read from it go on
+         *     and read from the provider.
+         */
+        delete: operations["clearDownloadClientFastStart"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5044,6 +5076,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/{id}/warm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download ahead the file Play would start
+         * @description Asks the server to download ahead the start and end of the file Play
+         *     would start, so it plays from disk. Send it when the pointer rests
+         *     on a card (`hover`) or a title page opens (`title_open`), only when
+         *     `getFastStart` turns that reason on.
+         *
+         *     `id` is a movie, an episode or a series. For a series it is the
+         *     series' Continue Watching episode, else the episode to watch next
+         *     (`next_episode_id` of `getSeriesProgress`), else the first episode
+         *     with a file.
+         *
+         *     The answer is 202 at once; the download is queued, never awaited.
+         *     Nothing is queued when fast start or the reason's switch is off for
+         *     the file's client, or the file is not a Usenet stream. Each user may
+         *     queue `prefetch_per_minute` files per minute per client; a file
+         *     already queued does not count.
+         */
+        post: operations["warmItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fast-start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * When the client should ask to download ahead
+         * @description Whether to send `warmItem` on hover and on title open, merged over
+         *     the enabled built-in Usenet clients that have fast start on. All
+         *     false when there is none.
+         */
+        get: operations["getFastStart"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/preferences/{key}": {
         parameters: {
             query?: never;
@@ -7042,6 +7132,7 @@ export interface components {
          *     - `invalid_quality` (400): The quality definition is invalid.
          *     - `invalid_query` (400): The search query is invalid.
          *     - `invalid_query_string` (400): The query string is malformed.
+         *     - `invalid_reason` (400): The reason is not one of the allowed values.
          *     - `invalid_release_name` (400): The release name is empty or too long.
          *     - `invalid_report` (400): The report names neither a request nor a job.
          *     - `invalid_request` (400): The request for a title is invalid; `details.field` names the field.
@@ -7118,6 +7209,7 @@ export interface components {
          *     - `not_paused` (409): The job is not paused.
          *     - `not_probed` (409): The file has not been probed.
          *     - `not_running` (409): The job is no longer active.
+         *     - `not_usenet_client` (409): Fast start is only for the built-in Usenet client.
          *     - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
          *     - `passkey_exists` (409): The passkey is already registered.
          *     - `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
@@ -7153,7 +7245,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -9199,6 +9291,72 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** @description What a Usenet client's fast start store holds. */
+        FastStartStats: {
+            /** @description The client's `fast_start`. */
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description Bytes stored.
+             */
+            bytes_used: number;
+            /**
+             * Format: int64
+             * @description The client's `fast_start_bytes`.
+             */
+            bytes_limit: number;
+            /**
+             * Format: int64
+             * @description Files with stored bytes.
+             */
+            entries: number;
+            /**
+             * Format: int64
+             * @description Files whose whole head and tail are stored for the current settings.
+             */
+            full_entries: number;
+            /**
+             * Format: int64
+             * @description Files downloaded ahead that no one played yet.
+             */
+            ahead_entries: number;
+            /**
+             * Format: int64
+             * @description Bytes streams read from the store since the engine started.
+             */
+            hits_bytes: number;
+            /**
+             * Format: int64
+             * @description Bytes streams read from the provider while the store was on, since the engine started.
+             */
+            miss_bytes: number;
+            /**
+             * Format: int64
+             * @description Bytes not stored because the store's write queue was full, since the engine started.
+             */
+            skipped_bytes: number;
+            /**
+             * Format: int64
+             * @description The largest `fast_start_bytes` allowed now: the free space of the
+             *     data volume plus what the store holds, less 1 GB. `null` when the
+             *     volume cannot be read.
+             */
+            ceiling_bytes: number | null;
+            /** @description Whether the provider's engine runs. */
+            running: boolean;
+        };
+        /** @description When to ask the server to download ahead. */
+        FastStartClient: {
+            /** @description Some client downloads ahead when the pointer rests on a card. */
+            hover: boolean;
+            /** @description Some client downloads ahead when a title page opens. */
+            title_open: boolean;
+            /**
+             * @description How long the pointer must rest on a card before `warmItem`: the
+             *     shortest among the clients with `hover` on, else 500.
+             */
+            hover_dwell_ms: number;
+        };
         Progress: {
             item_id: string;
             /** Format: int64 */
@@ -9796,6 +9954,80 @@ export interface components {
              *     out: none. A bad tag is `invalid_download_client`, field `tags`.
              */
             tags?: components["schemas"]["TagList"];
+            /**
+             * @description `usenet` only: keep the head and tail of each streamed file on
+             *     local disk, so playback starts without waiting on the provider.
+             *     Off leaves what is stored as it is. Applies to the running
+             *     engine. Any other kind refuses it, as it does each field below
+             *     (`invalid_download_client`, the field named).
+             * @default true
+             */
+            fast_start: boolean;
+            /**
+             * @description `usenet` only: the most bytes the fast start store keeps; the
+             *     least recently played files go first. At most the free space of
+             *     the data volume plus what the store holds now, less 1 GB.
+             * @default 20000000000
+             */
+            fast_start_bytes: number;
+            /**
+             * @description `usenet` only: bytes kept from the start of each file. A smaller value trims stored files; a larger one fills as files are played.
+             * @default 33554432
+             */
+            fast_start_head_bytes: number;
+            /**
+             * @description `usenet` only: bytes kept from the end of each file. A file no bigger than head and tail together is kept whole.
+             * @default 2097152
+             */
+            fast_start_tail_bytes: number;
+            /**
+             * @description `usenet` only: drop stored files not played for this many days. 0 keeps them until the budget needs the room.
+             * @default 0
+             */
+            fast_start_max_age_days: number;
+            /**
+             * @description `usenet` only: download ahead the head and tail of Continue Watching items.
+             * @default true
+             */
+            prefetch_continue: boolean;
+            /**
+             * @description `usenet` only: download ahead the next episode of shows in Continue Watching.
+             * @default true
+             */
+            prefetch_next_episode: boolean;
+            /**
+             * @description `usenet` only: download ahead when a pointer rests on a title.
+             * @default true
+             */
+            prefetch_hover: boolean;
+            /**
+             * @description `usenet` only: download ahead when a title page opens.
+             * @default true
+             */
+            prefetch_title_open: boolean;
+            /**
+             * @description `usenet` only: connections download ahead may use, out of
+             *     `connections`. Fewer than `connections` (1 with a single
+             *     connection). Left out, 2, or less to fit.
+             * @default 2
+             */
+            prefetch_connections: number;
+            /**
+             * @description `usenet` only: how long a pointer rests on a title before download ahead starts, in ms.
+             * @default 500
+             */
+            prefetch_hover_dwell_ms: number;
+            /**
+             * @description `usenet` only: download ahead requests each user may make per minute.
+             * @default 30
+             */
+            prefetch_per_minute: number;
+            /**
+             * @description `usenet` only: connections kept open while nothing plays, out of
+             *     `connections` (no more than it). Left out, 2, or less to fit.
+             * @default 2
+             */
+            idle_connections: number;
         };
         DownloadClient: {
             id: string;
@@ -9845,6 +10077,32 @@ export interface components {
              */
             repair: "on" | "off" | null;
             tags: components["schemas"]["TagList"];
+            /** @description `usenet`: whether fast start is on. A client saved before the setting shows the default. Null for other kinds, as for each field below. */
+            fast_start: boolean | null;
+            /** @description `usenet`: the fast start store budget in bytes. */
+            fast_start_bytes: number | null;
+            /** @description `usenet`: bytes kept from the start of each file. */
+            fast_start_head_bytes: number | null;
+            /** @description `usenet`: bytes kept from the end of each file. */
+            fast_start_tail_bytes: number | null;
+            /** @description `usenet`: days a stored file is kept unplayed; 0 is no limit. */
+            fast_start_max_age_days: number | null;
+            /** @description `usenet`: download ahead for Continue Watching. */
+            prefetch_continue: boolean | null;
+            /** @description `usenet`: download ahead for next episodes. */
+            prefetch_next_episode: boolean | null;
+            /** @description `usenet`: download ahead on hover. */
+            prefetch_hover: boolean | null;
+            /** @description `usenet`: download ahead when a title page opens. */
+            prefetch_title_open: boolean | null;
+            /** @description `usenet`: connections download ahead may use. */
+            prefetch_connections: number | null;
+            /** @description `usenet`: hover wait before download ahead, in ms. */
+            prefetch_hover_dwell_ms: number | null;
+            /** @description `usenet`: download ahead requests per user per minute. */
+            prefetch_per_minute: number | null;
+            /** @description `usenet`: connections kept open while nothing plays. */
+            idle_connections: number | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -12894,6 +13152,72 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             502: components["responses"]["DownloadClientError"];
+        };
+    };
+    getDownloadClientFastStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FastStartStats"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The client is not a built-in Usenet client (`not_usenet_client`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    clearDownloadClientFastStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cleared. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The client is not a built-in Usenet client (`not_usenet_client`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     testDownloadClient: {
@@ -18319,6 +18643,79 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    warmItem: {
+        parameters: {
+            query: {
+                reason: "hover" | "title_open";
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued, or nothing to do. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `reason` is missing or unknown (`invalid_reason`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description Unknown item, or one the user may not see (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many files queued this minute (`rate_limited`). */
+            429: {
+                headers: {
+                    /** @description Seconds to wait. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getFastStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The merged switches. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FastStartClient"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
         };
     };
     getPreference: {

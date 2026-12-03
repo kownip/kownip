@@ -9,10 +9,13 @@ export type IndexerInput = S['IndexerInput']
 export type IndexerTestResult = S['IndexerTestResult']
 export type IndexerStatus = S['IndexerStatus']
 export type DownloadClient = S['DownloadClient']
-/** The generator makes a field with a default required. moss refuses `verify`, `on_unhealthy` and `repair` on every kind
-    except `usenet`, so they are optional here. `on_import_failure` and `redownload_failed` have a default on every
-    kind, so they are optional too. */
-type UsenetOnly = 'verify' | 'on_unhealthy' | 'repair'
+/** The generator makes a field with a default required. moss refuses `verify`, `on_unhealthy`, `repair` and the fast
+    start fields on every kind except `usenet`, so they are optional here. `on_import_failure` and `redownload_failed`
+    have a default on every kind, so they are optional too. */
+type FastStart = 'fast_start' | 'fast_start_bytes' | 'fast_start_head_bytes' | 'fast_start_tail_bytes' | 'fast_start_max_age_days'
+  | 'prefetch_continue' | 'prefetch_next_episode' | 'prefetch_hover' | 'prefetch_title_open' | 'prefetch_connections'
+  | 'prefetch_hover_dwell_ms' | 'prefetch_per_minute' | 'idle_connections'
+type UsenetOnly = 'verify' | 'on_unhealthy' | 'repair' | FastStart
 type Defaulted = UsenetOnly | 'on_import_failure' | 'redownload_failed'
 export type DownloadClientInput = Omit<S['DownloadClientInput'], Defaulted> & Partial<Pick<S['DownloadClientInput'], Defaulted>>
 export type DownloadClientTestResult = S['DownloadClientTestResult']
@@ -29,6 +32,7 @@ export type TitleRequest = S['TitleRequest']
 export type QueueEntry = S['QueueEntry']
 export type ClientKind = DownloadClient['kind']
 export type ClientDependents = S['ClientDependents']
+export type FastStartStats = S['FastStartStats']
 /** What happens to library files that lose their source when a client is deleted or its provider changes: `keep`
     leaves them (they cannot play until a client has the source again); `redownload` removes them and searches again. */
 export type DependentsChoice = components['parameters']['ClientDependents']
@@ -63,6 +67,9 @@ export const getClientDependents = (client: string) => request<ClientDependents>
 export const testClient = (client: DownloadClientInput) =>
   request<DownloadClientTestResult>('/api/v1/admin/download-client-tests', { method: 'POST', body: client })
 export const listClientItems = (client: string) => request<{ items: DownloadItem[] }>(`${CLIENTS}/${id(client)}/items`)
+/** The fast start store of a built-in Usenet client. Clients of one provider share one store. */
+export const getFastStart = (client: string) => request<FastStartStats>(`${CLIENTS}/${id(client)}/fast-start`)
+export const clearFastStart = (client: string) => request<undefined>(`${CLIENTS}/${id(client)}/fast-start`, { method: 'DELETE' })
 
 export const listMappings = () => request<{ items: RemotePathMapping[] }>(MAPPINGS)
 export const saveMapping = (mapping: RemotePathMappingInput, existing?: string) =>
@@ -130,6 +137,10 @@ const keys = {
 export const useIndexers = () => useQuery({ queryKey: keys.indexers, queryFn: listIndexers })
 export const useClients = () => useQuery({ queryKey: keys.clients, queryFn: listClients })
 export const useMappings = () => useQuery({ queryKey: keys.mappings, queryFn: listMappings })
+/** Under the clients key, so a client save reads it again. Off without a client (a client not saved yet). */
+const fastStartKey = (client: string | undefined) => [...keys.clients, 'fast-start', client]
+export const useFastStart = (client: string | undefined) =>
+  useQuery({ queryKey: fastStartKey(client), queryFn: () => getFastStart(client!), enabled: !!client })
 /** The client's items, read live from the client; polled while shown. */
 export const useClientItems = (client: string | undefined) =>
   useQuery({ queryKey: ['client-items', client], queryFn: () => listClientItems(client!), enabled: !!client, refetchInterval: 10_000 })
@@ -170,6 +181,14 @@ export const useResumeIndexer = () => useSaving(resumeIndexer, [keys.indexers])
 export const useSaveClient = () =>
   useSaving(({ client, existing, dependents }: { client: DownloadClientInput; existing?: string; dependents?: DependentsChoice }) => saveClient(client, existing, dependents), [keys.clients])
 export const useDeleteClient = () => useSaving(deleteClient, [keys.clients])
+export const useClearFastStart = () => {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: clearFastStart,
+    // Every client of the provider shows the same store.
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [...keys.clients, 'fast-start'] }),
+  })
+}
 /** `getClientDependents` on demand: the client modal asks just before a delete or a save that can take a source away. */
 export const useCheckClientDependents = () => useMutation({ mutationFn: getClientDependents })
 export const useTestClient = () => useMutation({ mutationFn: testClient })
