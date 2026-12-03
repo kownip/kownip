@@ -7337,19 +7337,19 @@ paths:
       - name: slot
         in: path
         required: true
-        description: The position in `ServerInfo.signin.backdrops`, 0 to 4.
+        description: The position in `ServerInfo.signin.posters`, 0 to 4.
         schema: { type: integer, minimum: 0, maximum: 4 }
       - $ref: "#/components/parameters/ImageWidth"
     get:
-      operationId: getSigninBackdrop
-      summary: A sign-in page backdrop
+      operationId: getSigninPoster
+      summary: A sign-in page poster
       description: |
-        One of the backdrops that `getServerInfo` lists in `signin.backdrops`.
+        One of the posters that `getServerInfo` lists in `signin.posters`.
         It needs no credentials. moss picks up to 5 movies and series with a
-        backdrop at random and keeps the pick for an hour. The `v` query
+        poster at random and keeps the pick for an hour. The `v` query
         parameter in the listed paths changes with each pick; the server
-        ignores it. 404 when `KOWNIP_SIGNIN_ARTWORK` is not `backdrops`, when
-        the pick has fewer than 3 backdrops, or for an empty slot, so no other
+        ignores it. 404 when `KOWNIP_SIGNIN_ARTWORK` is not `posters`, when
+        the pick has fewer than 3 posters, or for an empty slot, so no other
         artwork is public.
       tags: [user, admin]
       security: []
@@ -13529,16 +13529,16 @@ components:
           items: { type: string, enum: [passkey, password] }
         artwork:
           type: string
-          enum: [forest, backdrops]
+          enum: [forest, posters]
           description: |
             The picture beside the sign-in form: `forest`, the photo that ships
-            with the web app, or `backdrops`, the images in `backdrops`. It is
-            `forest` when `KOWNIP_SIGNIN_ARTWORK` is `backdrops` but the
-            libraries hold fewer than 3 backdrops.
-        backdrops:
+            with the web app, or `posters`, the images in `posters`. It is
+            `forest` when `KOWNIP_SIGNIN_ARTWORK` is `posters` but the
+            libraries hold fewer than 3 posters.
+        posters:
           type: array
           description: |
-            With `artwork: backdrops`, 3 to 5 image paths under
+            With `artwork: posters`, 3 to 5 image paths under
             `/images/signin/{slot}`, relative to the server. Absent otherwise.
           items: { type: string }
     Preference:

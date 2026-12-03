@@ -955,11 +955,11 @@ fn registry() -> Vec<Setting> {
             "Sign-in artwork",
             "accounts",
             SettingType::Enum,
-            "The picture beside the sign-in form: forest (a photo that ships with kownip) or backdrops (up to 5 backdrops from your libraries, picked again every hour). Backdrops are shown to people who are not signed in. A library with fewer than 3 backdrops shows the forest photo. A change applies at once.",
+            "The picture beside the sign-in form: forest (a photo that ships with kownip) or posters (up to 5 posters from your libraries, picked again every hour). Posters are shown to people who are not signed in. A library with fewer than 3 posters shows the forest photo. A change applies at once.",
         )
         .writable()
         .default_value("forest")
-        .options(&["forest", "backdrops"]),
+        .options(&["forest", "posters"]),
         setting(
             "admin.settings.metadata.provider",
             "Metadata server",

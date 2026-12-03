@@ -1605,14 +1605,14 @@ impl Store {
 
     // --- images, external ids and credits ------------------------------
 
-    /// Up to `limit` movies and series that have a backdrop, in random order,
+    /// Up to `limit` movies and series that have a poster, in random order,
     /// as `(owner_kind, owner_id)`.
-    pub async fn random_backdrop_owners(&self, limit: i64) -> Result<Vec<(String, String)>> {
+    pub async fn random_poster_owners(&self, limit: i64) -> Result<Vec<(String, String)>> {
         let mut db = DbRef::Db(&self.db);
         let rows = db
             .query(
                 "SELECT i.owner_kind, i.owner_id FROM images i \
-                 WHERE i.kind = 'backdrop' AND ( \
+                 WHERE i.kind = 'poster' AND ( \
                    (i.owner_kind = 'movie' AND EXISTS (SELECT 1 FROM movies m WHERE m.id = i.owner_id)) \
                    OR (i.owner_kind = 'series' AND EXISTS (SELECT 1 FROM series s WHERE s.id = i.owner_id))) \
                  ORDER BY RANDOM() LIMIT ?",
