@@ -15,12 +15,11 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   library, made by imports before `ef3f9f6`; the user's title page was the newest row, while imports attach to the
   oldest, so a working grab looked like a failure.) (1) A library holds one series (or film) per TMDB id: a scan or
   import that would make a second row uses the first, and an existing duplicate is merged into the oldest row
-  (episodes, files, watch progress, history, tags, requests). (2) A grab's target names the series (or film) row it
-  was started from, and the import attaches to that row. (3) The redownload log says "a release is already on its
-  way" (info), not "the search failed", when the found release is already being downloaded. (4) Fix the `poll.rs`
+  (episodes, files, watch progress, history, tags, requests). (2) The redownload log says "a release is already on its
+  way" (info), not "the search failed", when the found release is already being downloaded. (3) Fix the `poll.rs`
   module comment: a failed import parks as `import_failed`, it is not retried every pass. Gate: scan and import tests
   (a second folder for the same TMDB id uses the first row; two existing rows merge with files, progress and
-  history), an import test that a target's row id wins, a redownload test for the log level; spec if the target
+  history), a redownload test for the log level; spec if the target
   shape shows; `make check`.
 
 - [ ] **Fix the server-info tests broken by the passkeys switch** (found 2026-11-23, after `4f527ba`
