@@ -134,7 +134,7 @@
   --dur-stagger: 30ms; /* the delay between items of a row that unfolds one by one (the title actions) */
   --dur-base: 220ms;   /* small movement, tips, toggles */
   --dur-slow: 380ms;   /* travelling pills, layout shifts */
-  --dur-drift: 40s;    /* one slow pass of the sign-in backdrops along their strip; they go back and forth */
+  --dur-drift: 40s;    /* one slow pass of the sign-in posters along their strip; they go back and forth */
   --dur-morph: 700ms;  /* a picture travelling between two layouts: a card growing into a hero and back */
   --dur-wash: 900ms;   /* a colour change across the whole screen: the backdrop moving to a new scheme */
   --dur-loop: 1100ms;  /* one turn of a loading indicator, which loops while something is awaited (with --ease-in-out) */

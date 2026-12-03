@@ -165,7 +165,7 @@ export function parseDraft(setting: ServerSetting, draft: string): Parsed {
 export const OPTION_LABELS: Record<string, Record<string, string>> = {
   KOWNIP_METADATA_PROVIDER: { tmdb: 'TMDB', tvdb: 'TVDB', hybrid: 'Hybrid' },
   KOWNIP_ACCOUNTS_SIGNIN_METHODS: { both: 'Passkey or password', password: 'Password only', passkey: 'Passkey only' },
-  KOWNIP_SIGNIN_ARTWORK: { forest: 'Forest photo', backdrops: 'Library backdrops' },
+  KOWNIP_SIGNIN_ARTWORK: { forest: 'Forest photo', posters: 'Library posters' },
 }
 
 /** Where a person gets their own key for a provider. */
