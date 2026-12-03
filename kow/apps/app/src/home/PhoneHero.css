@@ -35,7 +35,7 @@
 .ph-lede span { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* Open: the whole overview, up to 45% of the screen, then it scrolls. */
 .ph-lede[data-open] span { display: block; max-height: 45svh; overflow-y: auto; overscroll-behavior: contain; }
-.ph-lede:focus-visible { outline: 2px solid var(--text); outline-offset: 4px; border-radius: var(--radius-item); }
+.ph-lede:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 4px; border-radius: var(--radius-item); }
 /* A short screen drops the closed overview first. */
 @media (max-height: 700px) { .ph-lede:not([data-open]) span { -webkit-line-clamp: 1; line-clamp: 1; } }
 .ph-actions { display: flex; align-items: center; gap: 8px; margin-top: 4px; }

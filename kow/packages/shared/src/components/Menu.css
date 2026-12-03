@@ -63,7 +63,7 @@
 }
 
 /* An action that removes or ends something. */
-.menu [role="menuitem"][data-tone="danger"], .menu [role="menuitem"][data-tone="danger"]:hover, .menu [role="menuitem"][data-tone="danger"]:focus-visible { color: var(--negative); }
+.menu [role="menuitem"][data-tone="danger"], .menu [role="menuitem"][data-tone="danger"]:hover, .menu [role="menuitem"][data-tone="danger"]:focus-visible:where([data-input-mode="keyboard"] *) { color: var(--negative); }
 /* A busy entry (Sign out while it signs out): dimmed, and the pointer says to wait. */
 .menu button:disabled { opacity: 0.6; cursor: progress; }
 .menu .has-icon { display: flex; align-items: center; gap: 12px; }
@@ -81,9 +81,9 @@
 }
 
 /* The keys land on the same row as the pointer, so they share one focus treatment. */
-.menu [role="menuitem"]:focus-visible,
-.menu [role="menuitemradio"]:focus-visible,
-.menu [role="menuitemcheckbox"]:focus-visible {
+.menu [role="menuitem"]:focus-visible:where([data-input-mode="keyboard"] *),
+.menu [role="menuitemradio"]:focus-visible:where([data-input-mode="keyboard"] *),
+.menu [role="menuitemcheckbox"]:focus-visible:where([data-input-mode="keyboard"] *) {
   outline: 0;
   background: color-mix(in srgb, var(--text) 12%, transparent);
   box-shadow: inset 0 0 0 2px var(--text);
@@ -100,8 +100,8 @@
 }
 .menu [role="menuitemradio"].selected:hover,
 .menu [role="menuitemcheckbox"].selected:hover,
-.menu [role="menuitemradio"].selected:focus-visible,
-.menu [role="menuitemcheckbox"].selected:focus-visible {
+.menu [role="menuitemradio"].selected:focus-visible:where([data-input-mode="keyboard"] *),
+.menu [role="menuitemcheckbox"].selected:focus-visible:where([data-input-mode="keyboard"] *) {
   background: color-mix(in srgb, var(--text) 20%, transparent);
 }
 

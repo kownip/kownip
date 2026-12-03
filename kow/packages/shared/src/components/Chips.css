@@ -9,10 +9,10 @@
 .kow-chip { flex: none; height: 32px; padding: 0 var(--chip-pad, 14px); border: 1px solid transparent; border-radius: 999px; color: var(--muted); font: inherit; font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color var(--dur-base) var(--ease-soft), color var(--dur-base) var(--ease-soft); }
 /* At rest a chip shows no glass; the control material shows on hover and focus. Not `.quiet`: its rule in TitleDetail.css
    would also clear the chosen chip's fill. */
-.kow-chip:not([aria-selected='true']):not(:hover):not(:focus-visible) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-color: transparent; box-shadow: none; }
-.kow-chip:not([aria-selected='true']):is(:hover, :focus-visible) { color: var(--text); }
+.kow-chip:not([aria-selected='true']):not(:hover):not(:focus-visible:where([data-input-mode="keyboard"] *)) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-color: transparent; box-shadow: none; }
+.kow-chip:not([aria-selected='true']):is(:hover, :focus-visible:where([data-input-mode="keyboard"] *)) { color: var(--text); }
 .kow-chip[aria-selected='true'] { background: var(--text); color: var(--ground); border-color: var(--text); }
-.kow-chip:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+.kow-chip:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 3px; }
 @media (prefers-reduced-motion: reduce) { .kow-chip { transition: none; } }
 
 /* Sticky (the admin phone pages): the row sits in `.kow-chips-bar`, which takes the bleed, a hairline under the row and

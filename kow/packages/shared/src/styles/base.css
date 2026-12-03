@@ -32,7 +32,12 @@ body {
 
 h1, p { margin: 0; }
 
-:focus-visible {
+/* Rings show in keyboard mode only (data-input-mode, set by installInputModality). Browsers guess focus-visible for
+   script focus, so a click can show a ring. Text fields keep the browser rule: a caret field always shows focus. */
+/* Without keyboard mode, drop the browser's own ring as well. */
+:focus-visible { outline: none; }
+:focus-visible:where([data-input-mode="keyboard"] *),
+:where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"], [type="reset"]), textarea, [contenteditable]):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: var(--focus-ring-rest, 2px);
   animation: keyboard-focus-pulse var(--dur-slow) var(--ease-elastic);
@@ -42,12 +47,12 @@ h1, p { margin: 0; }
   100% { outline-offset: var(--focus-ring-rest, 2px); }
 }
 @supports (animation-timing-function: linear(0, 1)) {
-  :focus-visible { animation-timing-function: var(--ease-spring); }
+  :focus-visible:where([data-input-mode="keyboard"] *), :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"], [type="reset"]), textarea, [contenteditable]):focus-visible { animation-timing-function: var(--ease-spring); }
 }
-@media (prefers-reduced-motion: reduce) { :focus-visible { animation: none; } }
+@media (prefers-reduced-motion: reduce) { :focus-visible:where([data-input-mode="keyboard"] *), :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"], [type="reset"]), textarea, [contenteditable]):focus-visible { animation: none; } }
 
 body { font-feature-settings: "tnum" 1; }
-:focus-visible { outline-color: #fff; }
+:focus-visible:where([data-input-mode="keyboard"] *), :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"], [type="reset"]), textarea, [contenteditable]):focus-visible { outline-color: #fff; }
 .mono { font-family: var(--mono); font-size: 14.5px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 button, input { font: inherit; color: inherit; }

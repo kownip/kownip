@@ -72,10 +72,10 @@
 
 /* ---- buttons: quiet at rest, glass on hover (the control material, switched off until then) ---- */
 .quiet { cursor: pointer; }
-.quiet:hover, .quiet:focus-visible, .quiet[aria-expanded='true'] { color: var(--text); outline: none; }
-.td-back:focus-visible { outline: 2px solid var(--text); outline-offset: 6px; }
-.td-acts .quiet:focus-visible { outline: 2px solid var(--text); outline-offset: 6px; }
-.quiet:not(:hover):not(:focus-visible):not([aria-expanded='true']):not([aria-pressed='true']) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-color: transparent; box-shadow: none; }
+.quiet:hover, .quiet:focus-visible:where([data-input-mode="keyboard"] *), .quiet[aria-expanded='true'] { color: var(--text); outline: none; }
+.td-back:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 6px; --focus-ring-start: 14px; }
+.td-acts .quiet:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 6px; --focus-ring-start: 14px; }
+.quiet:not(:hover):not(:focus-visible:where([data-input-mode="keyboard"] *)):not([aria-expanded='true']):not([aria-pressed='true']) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-color: transparent; box-shadow: none; }
 .td-ibtn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 40px; height: 40px; padding: 0; color: var(--muted); font: inherit; }
 .td-ibtn svg { width: 20px; height: 20px; }
 /* On (watched): the glass stays after the pointer leaves, lit a little brighter than a hover. */
@@ -133,12 +133,12 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 @keyframes td-season-in { from { opacity: 0; transform: translateX(var(--season-slide-from, 12px)); } }
 @media (prefers-reduced-motion: reduce) { .td-scroll[data-season-transition] { animation: none; } }
 /* Keep the complete focus ring visible at the faded edges while using the keyboard. */
-.td-scroll:focus-within { -webkit-mask-image: none; mask-image: none; }
+.td-scroll:has(:focus-visible:where([data-input-mode="keyboard"] *)) { -webkit-mask-image: none; mask-image: none; }
 .td-scroll[data-top] { --ft: 72px;
   -webkit-mask-image: linear-gradient(180deg, transparent 0, rgba(0, 0, 0, 0.1) calc(var(--ft) * 0.25), rgba(0, 0, 0, 0.4) calc(var(--ft) * 0.55), rgba(0, 0, 0, 0.75) calc(var(--ft) * 0.8), #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%);
   mask-image: linear-gradient(180deg, transparent 0, rgba(0, 0, 0, 0.1) calc(var(--ft) * 0.25), rgba(0, 0, 0, 0.4) calc(var(--ft) * 0.55), rgba(0, 0, 0, 0.75) calc(var(--ft) * 0.8), #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%); }
 /* The focus ring must also stay visible when the scroller is away from its top. */
-.td-scroll[data-top]:focus-within { -webkit-mask-image: none; mask-image: none; }
+.td-scroll[data-top]:has(:focus-visible:where([data-input-mode="keyboard"] *)) { -webkit-mask-image: none; mask-image: none; }
 .td-scroll[data-end] { --fb: 14px; }
 
 /* ---- an episode row; the selected one opens to hold more ---- */
@@ -167,18 +167,18 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 .td-disc { position: absolute; left: 50%; top: 50%; z-index: 1; display: grid; place-items: center; width: 52px; height: 52px; margin: -26px 0 0 -26px; padding: 0; border: 0; border-radius: 50%; color: var(--text); cursor: pointer; opacity: 0; scale: 0.92; transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-fast) var(--ease-soft); }
 .td-disc svg { width: 22px; height: 22px; margin-left: 3px; fill: currentColor; stroke: none; }
 .td-ep.is-sel .td-disc { width: 56px; height: 56px; margin: -28px 0 0 -28px; }
-.td-th:hover .td-disc, .td-disc:focus-visible { opacity: 1; scale: 1; }
+.td-th:hover .td-disc, .td-disc:focus-visible:where([data-input-mode="keyboard"] *) { opacity: 1; scale: 1; }
 /* Only the button plays, so it lights up under the pointer: the accent fill with dark ink says "this is the click". */
-.td-disc:hover, .td-disc:focus-visible { background: var(--accent); color: var(--ground); scale: 1.08; }
-.td-disc:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.td-disc:hover, .td-disc:focus-visible:where([data-input-mode="keyboard"] *) { background: var(--accent); color: var(--ground); scale: 1.08; }
+.td-disc:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
 @media (hover: none) { .td-disc { opacity: 0.9; scale: 1; } }
 
 .td-txt { min-width: 0; align-self: start; }
 /* Clicking anywhere else on the row selects it: the title button stretches over the whole row, under the other controls. */
 .td-pick { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .td-pick::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
-.td-pick:focus-visible { outline: none; }
-.td-pick:focus-visible::after { outline: 2px solid var(--text); outline-offset: 6px; }
+.td-pick:focus-visible:where([data-input-mode="keyboard"] *) { outline: none; }
+.td-pick:focus-visible:where([data-input-mode="keyboard"] *)::after { outline: 2px solid var(--text); outline-offset: 6px; }
 .td-pick b { display: block; font-weight: 600; }
 .td-eyebrow { display: none; margin: 0 0 4px; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
 .td-ep.is-sel .td-eyebrow { display: block; }
@@ -320,7 +320,7 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 /* Keep the episode focus ring aligned with the row's rounded corners. */
 .td-pick::after { border-radius: var(--radius-item); }
 .td-ep.is-sel .td-pick::after { border-radius: var(--radius-panel); }
-.td-chip:focus-visible, .td-kebab:focus-visible { outline: 2px solid var(--text); outline-offset: 6px; }
+.td-chip:focus-visible:where([data-input-mode="keyboard"] *), .td-kebab:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 6px; --focus-ring-start: 14px; }
 
 /* Leave room for both labeled groups before switching the row to icons. */
 .hero-actions.td-series-actions { container: title-actions / inline-size; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 4px; }
@@ -411,7 +411,7 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
   .td-ph-lede { display: block; width: 100%; padding: 0; border: 0; background: none; color: var(--meta); font: inherit; font-size: var(--fs-sm); line-height: 1.45; text-align: left; cursor: pointer; }
   .td-ph-lede span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
   .td-ph-lede[data-open] span { display: block; }
-  .td-ph-lede:focus-visible { outline: 2px solid var(--text); outline-offset: 4px; border-radius: var(--radius-item); }
+  .td-ph-lede:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 4px; border-radius: var(--radius-item); }
   /* The loading header (PhoneTitleSkeleton): bars at the size of what they stand for. */
   .td-sk-ph-title { height: 28px; border-radius: var(--radius-item); }
   .td-sk-ph-small { height: 10px; }
@@ -434,7 +434,7 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
   .td-pep + .td-pep { border-top: 1px solid var(--surface-line); }
   .td-pep-btn { display: grid; grid-template-columns: 32% minmax(0, 1fr); gap: 10px; align-items: start; width: 100%; padding: 8px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color var(--dur-fast) var(--ease-soft); }
   .td-pep-btn:active { background: var(--active); }
-  .td-pep-btn:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: var(--radius-item); }
+  .td-pep-btn:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; border-radius: var(--radius-item); }
   .td-pep-th { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-item); background-size: cover !important; background-position: center !important; }
   .td-pep.is-watched .td-pep-th { opacity: 0.6; }
   .td-pep-badge { position: absolute; top: 4px; left: 4px; z-index: 1; padding: 0 5px; border-radius: var(--radius-control); background: var(--scrim); color: var(--text); font-size: var(--fs-2xs); font-weight: 700; line-height: 14px; }
@@ -468,5 +468,5 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 .td-sheet-d { display: block; width: 100%; margin: 0; padding: 0; border: 0; background: none; color: var(--meta); font: inherit; font-size: var(--fs-sm); line-height: 1.45; text-align: left; cursor: pointer; }
 .td-sheet-d span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }
 .td-sheet-d[data-open] span { display: block; }
-.td-sheet-d:focus-visible { outline: 2px solid var(--text); outline-offset: 4px; border-radius: var(--radius-item); }
+.td-sheet-d:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 4px; border-radius: var(--radius-item); }
 /* Round actions: Watched, Subtitles, More; one look (the disc), one component. */

@@ -14,10 +14,10 @@
 .size-field label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .size-field .kow-input { width: 7rem; text-align: right; font-variant-numeric: tabular-nums; }
 .size-hour { position: relative; justify-self: end; padding: 0 12px 0 0; border: 0; background: none; color: var(--faint); font: inherit; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }
-.size-hour:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
+.size-hour:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; border-radius: 4px; }
 .size-tip { position: absolute; top: calc(100% + 6px); right: 0; z-index: 3; display: none; gap: 2px; width: max-content; padding: 8px 10px; color: var(--text); font-size: var(--fs-sm); text-align: left; white-space: nowrap; }
 .size-tip strong { font-weight: 500; }
-.size-hour:hover > .size-tip, .size-hour:focus-visible > .size-tip { display: grid; }
+.size-hour:hover > .size-tip, .size-hour:focus-visible:where([data-input-mode="keyboard"] *) > .size-tip { display: grid; }
 .size-reset { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-item); background: transparent; color: var(--muted); cursor: pointer; transition: background var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
 .size-reset:hover:not(:disabled) { background: var(--active); color: var(--text); }
 .size-reset:disabled { opacity: 0.35; cursor: default; }

@@ -11,7 +11,7 @@
 .plb-item + .plb-item::before { content: ''; position: absolute; top: 0; left: 56px; right: 0; height: 1px; background: var(--surface-line); }
 .plb-row { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; min-height: 60px; padding: 8px 6px 8px 16px; color: var(--text); text-decoration: none; -webkit-tap-highlight-color: transparent; transition: background-color var(--dur-fast) var(--ease-soft); }
 .plb-row:active { background: var(--active); }
-.plb-row:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; border-radius: var(--radius-panel); }
+.plb-row:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: -2px; --focus-ring-start: -8px; border-radius: var(--radius-panel); }
 .plb-icon { display: grid; place-items: center; flex: none; width: 26px; height: 26px; color: var(--muted); }
 .plb-icon svg, .plb-chevron, .plb-pinned { width: var(--icon); height: var(--icon); fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .plb-text { display: grid; gap: 1px; flex: 1; min-width: 0; }

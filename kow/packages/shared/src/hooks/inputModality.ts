@@ -41,3 +41,6 @@ export function installInputModality() {
 }
 
 export const isKeyboardInput = () => document.documentElement.dataset.inputMode === 'keyboard'
+
+/** True when focus is a keyboard ring: keyboard mode and the browser agrees. Script focus after a click is not. */
+export const isKeyboardFocus = (el: Element) => isKeyboardInput() && el.matches(':focus-visible')

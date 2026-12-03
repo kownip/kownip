@@ -4906,22 +4906,22 @@ export interface paths {
             };
             header?: never;
             path: {
-                /** @description The position in `ServerInfo.signin.backdrops`, 0 to 4. */
+                /** @description The position in `ServerInfo.signin.posters`, 0 to 4. */
                 slot: number;
             };
             cookie?: never;
         };
         /**
-         * A sign-in page backdrop
-         * @description One of the backdrops that `getServerInfo` lists in `signin.backdrops`.
+         * A sign-in page poster
+         * @description One of the posters that `getServerInfo` lists in `signin.posters`.
          *     It needs no credentials. moss picks up to 5 movies and series with a
-         *     backdrop at random and keeps the pick for an hour. The `v` query
+         *     poster at random and keeps the pick for an hour. The `v` query
          *     parameter in the listed paths changes with each pick; the server
-         *     ignores it. 404 when `KOWNIP_SIGNIN_ARTWORK` is not `backdrops`, when
-         *     the pick has fewer than 3 backdrops, or for an empty slot, so no other
+         *     ignores it. 404 when `KOWNIP_SIGNIN_ARTWORK` is not `posters`, when
+         *     the pick has fewer than 3 posters, or for an empty slot, so no other
          *     artwork is public.
          */
-        get: operations["getSigninBackdrop"];
+        get: operations["getSigninPoster"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9169,17 +9169,17 @@ export interface components {
             methods: ("passkey" | "password")[];
             /**
              * @description The picture beside the sign-in form: `forest`, the photo that ships
-             *     with the web app, or `backdrops`, the images in `backdrops`. It is
-             *     `forest` when `KOWNIP_SIGNIN_ARTWORK` is `backdrops` but the
-             *     libraries hold fewer than 3 backdrops.
+             *     with the web app, or `posters`, the images in `posters`. It is
+             *     `forest` when `KOWNIP_SIGNIN_ARTWORK` is `posters` but the
+             *     libraries hold fewer than 3 posters.
              * @enum {string}
              */
-            artwork: "forest" | "backdrops";
+            artwork: "forest" | "posters";
             /**
-             * @description With `artwork: backdrops`, 3 to 5 image paths under
+             * @description With `artwork: posters`, 3 to 5 image paths under
              *     `/images/signin/{slot}`, relative to the server. Absent otherwise.
              */
-            backdrops?: string[];
+            posters?: string[];
         };
         Preference: {
             key: string;
@@ -17994,7 +17994,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    getSigninBackdrop: {
+    getSigninPoster: {
         parameters: {
             query?: {
                 /**
@@ -18012,7 +18012,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The position in `ServerInfo.signin.backdrops`, 0 to 4. */
+                /** @description The position in `ServerInfo.signin.posters`, 0 to 4. */
                 slot: number;
             };
             cookie?: never;

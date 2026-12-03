@@ -26,7 +26,7 @@
 .settings-page .set-more-toggle[aria-expanded='true'] { --dir: -1; }
 .settings-page .set-more-toggle:hover { background: var(--active); color: var(--text); }
 .settings-page .set-more-toggle:active { scale: 0.82; }
-.settings-page .set-more-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.settings-page .set-more-toggle:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--accent); --focus-ring-rest: 2px; }
 .settings-page .set-more-toggle svg { width: 16px; height: 16px; rotate: 180deg; transition: rotate var(--dur-slow) var(--ease-overshoot); }
 .settings-page .set-more-toggle[aria-expanded='true'] svg { rotate: 0deg; }
 .settings-page .set-more-toggle:hover svg { animation: set-chevron-bounce var(--dur-slow) var(--ease-elastic); }

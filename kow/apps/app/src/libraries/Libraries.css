@@ -22,8 +22,8 @@
 .lb-handle { position: relative; cursor: col-resize; touch-action: none; border-radius: 6px; }
 /* A grip that is always there: a short vertical pill, brighter when it is hovered, dragged or focused. */
 .lb-handle::after { content: ''; position: absolute; top: 50%; left: 50%; width: 4px; height: 44px; translate: -50% -50%; border-radius: 999px; background: color-mix(in srgb, var(--text) 28%, transparent); transition: background-color var(--dur-fast) var(--ease-soft), height var(--dur-base) var(--ease-out); }
-.lb-handle:hover::after, .lb-handle:focus-visible::after, .lb-handle:active::after { background: color-mix(in srgb, var(--text) 70%, transparent); height: 56px; }
-.lb-handle:focus-visible { outline: none; }
+.lb-handle:hover::after, .lb-handle:focus-visible:where([data-input-mode="keyboard"] *)::after, .lb-handle:active::after { background: color-mix(in srgb, var(--text) 70%, transparent); height: 56px; }
+.lb-handle:focus-visible:where([data-input-mode="keyboard"] *) { outline: none; }
 /* The server list is plain rows, not a glass pane: the chosen row's fill is the only glass, the same as a hovered shelf. */
 .lb-servers { padding: 0; }
 .lb-servers .lb-row[data-selected] { background: var(--glass-row-hover); }
@@ -54,7 +54,7 @@
 .lb-shelf:last-child::after { display: none; }
 .lb-shelf-head { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .lb-shelf-toggle { flex: none; padding: 14px 4px; background: none !important; }
-.lb-shelf-toggle:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.lb-shelf-toggle:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
 .lb-shelf-text { display: grid; gap: 2px; flex: 1; min-width: 0; padding: 14px 0; }
 .lb-shelf-line { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
 /* The name is a link: it underlines and its chevron slides in on hover, so it reads apart from the row that folds the shelf. */
@@ -62,8 +62,8 @@
 .lb-shelf-link b { font-size: var(--fs-lg); font-weight: 600; white-space: nowrap; }
 .lb-shelf-link svg { width: 16px; height: 16px; margin-left: -6px; opacity: 0; color: var(--muted); transition: opacity var(--dur-fast) var(--ease-soft), margin var(--dur-base) var(--ease-out); }
 .lb-shelf-link:hover { text-decoration-color: currentColor; }
-.lb-shelf-link:hover svg, .lb-shelf-link:focus-visible svg { opacity: 1; margin-left: 0; }
-.lb-shelf-link:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.lb-shelf-link:hover svg, .lb-shelf-link:focus-visible:where([data-input-mode="keyboard"] *) svg { opacity: 1; margin-left: 0; }
+.lb-shelf-link:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
 .lb-shelf-note { padding: 0 4px; }
 /* Room inside the strip for the focus ring and the hover lift: the fold clips whatever pokes out of it. */
 .lb-shelf .poster-strip { margin: 0; padding: 10px 6px 6px; scroll-padding: 6px; }
@@ -72,7 +72,7 @@
 .lb-end-art svg { width: 24px; height: 24px; }
 .lb-end-art b { font-weight: 500; font-size: var(--fs-sm); }
 .lb-end:hover { color: var(--text); }
-.lb-end:focus-visible { outline: 2px solid var(--text); outline-offset: 4px; }
+.lb-end:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 4px; }
 
 .lb-table-wrap { overflow-x: auto; }
 .lb-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }

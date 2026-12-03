@@ -7,7 +7,7 @@
 .kow-tabs[data-ready] .kow-tab-pill { transition: translate var(--dur-slow) var(--ease-in-out), width var(--dur-slow) var(--ease-in-out); }
 .kow-tabs [role='tab'] { position: relative; flex: none; height: 40px; padding: 0 18px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-md); font-weight: 500; cursor: pointer; transition: color var(--dur-base) var(--ease-soft); }
 .kow-tabs [role='tab']:hover, .kow-tabs [role='tab'][aria-selected='true'] { color: var(--text); }
-.kow-tabs [role='tab']:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--text); }
+.kow-tabs [role='tab']:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; box-shadow: 0 0 0 2px var(--text); }
 
 /* A tab that is leaving: it stays where it was while the capsule narrows over it (see Tabs.tsx). */
 .kow-tabs .kow-ghost { position: absolute; top: 5px; box-sizing: border-box; display: grid; place-items: center; height: 40px; border: 1px solid transparent; color: var(--muted); font-size: var(--fs-md); font-weight: 500; white-space: nowrap; pointer-events: none; }
