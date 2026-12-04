@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration as StdDuration;
 
 use thiserror::Error;
-use tokio::time::{interval_at, Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -16,6 +15,7 @@ use super::metrics::Metrics;
 use super::names;
 use super::room::{Event, ListEntry, Room, RoomInit, SavedMember, Settings, UserId, ROOM_IDLE_END};
 use super::store::{RoomStore, StoreError};
+use crate::platform::timer::{Timer, When};
 use crate::timestamp::Timestamp;
 
 /// Characters of a join code.
@@ -149,27 +149,29 @@ impl Registry {
             registry.spawn(room, ended);
         }
         let sweeper = registry.clone();
-        registry.shared.tracker.spawn(async move {
-            let mut tick = interval_at(Instant::now() + SWEEP_EVERY, SWEEP_EVERY);
-            tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
-            loop {
-                tokio::select! {
-                    _ = sweeper.shared.token.cancelled() => return,
-                    _ = tick.tick() => sweeper.sweep_once().await,
-                }
-            }
-        });
+        registry
+            .shared
+            .tracker
+            .spawn(Timer::new("", When::Every(SWEEP_EVERY)).run(
+                None,
+                registry.shared.token.clone(),
+                move |_| {
+                    let sweeper = sweeper.clone();
+                    async move { sweeper.sweep_once().await }
+                },
+            ));
         let checker = registry.clone();
-        registry.shared.tracker.spawn(async move {
-            let mut tick = interval_at(Instant::now() + RECHECK_EVERY, RECHECK_EVERY);
-            tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
-            loop {
-                tokio::select! {
-                    _ = checker.shared.token.cancelled() => return,
-                    _ = tick.tick() => checker.recheck_all().await,
-                }
-            }
-        });
+        registry
+            .shared
+            .tracker
+            .spawn(Timer::new("", When::Every(RECHECK_EVERY)).run(
+                None,
+                registry.shared.token.clone(),
+                move |_| {
+                    let checker = checker.clone();
+                    async move { checker.recheck_all().await }
+                },
+            ));
         Ok(registry)
     }
 
