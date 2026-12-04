@@ -8,7 +8,6 @@ import {
   TextInput,
   Panel,
   SettingsTabs,
-  ErrorIcon,
   ResetIcon, ErrorPanel, isCommitEnter,
   PageHeader,
   SettingsArea,
@@ -49,14 +48,13 @@ function useAdvanced(): [boolean, (on: boolean) => void] {
 }
 
 /** What moss's refusal means, chosen by `code` and never by the message (API.md). */
-function refusal(error: unknown): { text: string; loopback: boolean } {
+function refusal(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.code === 'loopback_only') return { text: '', loopback: true }
     const reason = (error.details as { reason?: string } | undefined)?.reason
-    if (error.code === 'invalid_value') return { text: reason ?? 'kownip refused that value.', loopback: false }
-    if (error.code === 'invalid_setting') return { text: 'kownip does not allow changing this setting.', loopback: false }
-      }
-  return { text: describeError(error, '').message, loopback: false }
+    if (error.code === 'invalid_value') return reason ?? 'kownip refused that value.'
+    if (error.code === 'invalid_setting') return 'kownip does not allow changing this setting.'
+  }
+  return describeError(error, '').message
 }
 
 interface RowProps {
@@ -80,13 +78,72 @@ const isResume = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).startsWit
 const isProvider = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key) === 'KOWNIP_METADATA_PROVIDER'
 const isApiKey = (s: Pick<ServerSetting, 'key'>) => /^KOWNIP_METADATA_T[MV]DB_API_KEY$/.test(settingsKey(s.key))
 const isSearch = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).startsWith('KOWNIP_SEARCH_')
+const isProxy = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key) === 'KOWNIP_SERVER_TRUSTED_PROXIES'
 const isStartup = (s: Pick<ServerSetting, 'key'>) => /^(KOWNIP_ACCOUNTS_COOKIE_|KOWNIP_ACCOUNTS_SETUP_)/.test(settingsKey(s.key))
 
 /** One area of the page and the rows it shows. */
 type Section = (typeof AREAS)[number] & { rows: ServerSetting[] }
 
+/** Settings that hold a list. moss stores it on one line, comma-separated; the field shows one entry on each line. */
+const LIST_KEYS = new Set(['KOWNIP_SERVER_TRUSTED_PROXIES'])
+const listLines = (text: string) => text.split(/[\s,]+/).filter(Boolean)
+
+const PROXY_ABOUT = 'If a reverse proxy (for example Traefik, nginx, Caddy or Cloudflare Tunnel) is in front of kownip, add its address here. kownip then reads the visitor\'s real address from the X-Forwarded-For header that the proxy sends. If you do not add the proxy, every request seems to come from the proxy. Then sign-in limits apply to all visitors as one, and logs show the proxy, not the visitor. Do not add an address that you do not control: kownip trusts the header only from the addresses in this list.'
+
+/** The last address that sent a forwarding header but is not a trusted proxy, under the Proxy heading. */
+function ProxyNotice({ address }: { address: string }) {
+  return (
+    <div className="set-notice" data-material="panel" aria-label="Proxy notice">
+      <div className="set-notice-body" role="status">
+        <span>Requests with a forwarding header came from <code>{address}</code>, which is not a trusted proxy. If this is your proxy, add it.</span>
+      </div>
+    </div>
+  )
+}
+
 /** Schedule settings where `manual` (never on its own) is an answer. */
 const MANUAL_SCHEDULES = new Set(['KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE'])
+
+/** A list setting, one entry on each line. It saves when the field loses focus; Escape puts the saved list back. */
+function ListInput({ value, labelId, hintId, invalid, disabled, onCommit, onCancel }: {
+  value: string
+  labelId: string
+  hintId: string
+  invalid: boolean
+  disabled: boolean
+  onCommit: (value: string) => void
+  onCancel: () => void
+}) {
+  const shown = listLines(value).join('\n')
+  const [text, setText] = useState(shown)
+  const editing = useRef(false)
+  useEffect(() => {
+    if (!editing.current) setText(shown)
+  }, [shown])
+  const restore = () => { editing.current = false; setText(shown); onCancel() }
+  return (
+    <textarea
+      className="kow-input set-list"
+      aria-labelledby={labelId}
+      aria-describedby={hintId}
+      aria-invalid={invalid ? true : undefined}
+      spellCheck={false}
+      autoCapitalize="none"
+      autoComplete="off"
+      rows={Math.max(3, text.split('\n').length + 1)}
+      value={text}
+      disabled={disabled}
+      onChange={(e) => { editing.current = true; setText(e.target.value) }}
+      onBlur={() => {
+        const next = listLines(text).join(', ')
+        if (next === listLines(value).join(', ')) { restore(); return }
+        editing.current = false
+        onCommit(next)
+      }}
+      onKeyDown={(e) => { if (e.key === 'Escape') restore() }}
+    />
+  )
+}
 
 function SettingRow({ setting, advanced, showKey, saving, saved, error, onSave, onInvalid, options }: RowProps) {
   const labelId = useId()
@@ -121,13 +178,14 @@ function SettingRow({ setting, advanced, showKey, saving, saved, error, onSave, 
   const [picking, setPicking] = useState(false)
   const own = provided && (setting.source === 'stored' || picking)
   const state = secretState(setting)
+  const noun = key.endsWith('_TOKEN') ? 'token' : 'key'
   const [secret, setSecret] = useState('')
   const secretField = useRef<HTMLInputElement>(null)
   // Opening the field puts the cursor in it, once.
   useEffect(() => { if (entering) secretField.current?.focus() }, [entering])
   const sendSecret = () => {
     const value = secret.trim()
-    if (!value) { onInvalid(setting.key, 'Paste the key first.'); return }
+    if (!value) { onInvalid(setting.key, `Paste the ${noun} first.`); return }
     onSave(setting.key, value)
     setSecret('')
     setEntering(false)
@@ -150,7 +208,7 @@ function SettingRow({ setting, advanced, showKey, saving, saved, error, onSave, 
         autoComplete="off"
         spellCheck={false}
         ref={secretField}
-        placeholder="Paste your key"
+        placeholder={`Paste your ${noun}`}
         value={secret}
         disabled={saving}
         onChange={(e) => setSecret(e.target.value)}
@@ -178,13 +236,25 @@ function SettingRow({ setting, advanced, showKey, saving, saved, error, onSave, 
     control = entering ? secretForm : (
       <>
         <span className={`pill ${state.tone}`} title={state.title}>{state.label}</span>
-        <button type="button" className="btn" disabled={saving} onClick={() => setEntering(true)}>{setting.set ? 'Replace' : 'Add key'}</button>
+        <button type="button" className="btn" disabled={saving} onClick={() => setEntering(true)}>{setting.set ? 'Replace' : `Add ${noun}`}</button>
       </>
     )
   } else if (setting.type === 'secret') {
     control = <span className={`pill ${state.tone}`} title={state.title}>{state.label}</span>
   } else if (!setting.writable) {
     control = <span className="set-readonly">{draftOf(setting) || 'Not set'}</span>
+  } else if (LIST_KEYS.has(key)) {
+    control = (
+      <ListInput
+        value={draftOf(setting)}
+        labelId={labelId}
+        hintId={hintId}
+        invalid={!!error}
+        disabled={saving}
+        onCommit={(value) => onSave(setting.key, value)}
+        onCancel={() => onInvalid(setting.key, undefined)}
+      />
+    )
   } else if (setting.type === 'enum' && (options ?? setting.options)?.length === 1) {
     // One choice is no choice: show it, fixed.
     control = <span className="set-readonly">{(options ?? setting.options)![0]}</span>
@@ -358,7 +428,6 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [savedKey, setSavedKey] = useState<string>()
   const [savingKey, setSavingKey] = useState<string>()
-  const [loopback, setLoopback] = useState(false)
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const routeArea = useParams().area
@@ -451,15 +520,10 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
     setError(key, undefined)
     patch.mutate({ [key]: value }, {
       onSuccess: () => {
-        setLoopback(false)
         if (isHardware({ key })) setWatching(true)
         setSavedKey(key)
       },
-      onError: (error) => {
-        const result = refusal(error)
-        if (result.loopback) setLoopback(true)
-        else setError(key, result.text)
-      },
+      onError: (error) => setError(key, refusal(error)),
       onSettled: () => setSavingKey(undefined),
     })
   }
@@ -518,6 +582,7 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
     )
   }
 
+  const untrustedProxy = settingsQ.data?.untrusted_proxy
   // Only the keys of the chosen metadata server are offered; Hybrid offers both.
   const provider = String(items?.find(isProvider)?.value ?? 'tmdb')
 
@@ -602,9 +667,18 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
             {rowsPanel(open.rows.filter(isSearch))}
           </SettingsSection>
         )}
-        {open.id === 'general' && open.rows.some((r) => !isStartup(r)) && (
-          <SettingsSection title="Server" about="The server's name, address, and where kownip keeps its data.">
-            {rowsPanel(open.rows.filter((r) => !isStartup(r)))}
+        {open.id === 'general' && open.rows.some((r) => !isStartup(r) && !isProxy(r)) && (
+          <SettingsSection title="Server" about="The server's name, address, where kownip keeps its data, and who may read its metrics.">
+            {rowsPanel(open.rows.filter((r) => !isStartup(r) && !isProxy(r)))}
+          </SettingsSection>
+        )}
+        {open.id === 'general' && open.rows.some(isProxy) && (
+          <SettingsSection
+            title="Proxy"
+            about={PROXY_ABOUT}
+            note={untrustedProxy && <ProxyNotice address={untrustedProxy} />}
+          >
+            {rowsPanel(open.rows.filter(isProxy))}
           </SettingsSection>
         )}
         {open.id === 'general' && open.rows.some(isStartup) && (
@@ -642,13 +716,6 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
       >
         {!loading && !failed && <Switch label="Advanced" checked={advanced} onChange={setAdvanced} />}
       </PageHeader>
-
-      {loopback && (
-        <div className="banner" role="alert">
-          <ErrorIcon />
-          <span>kownip only accepts changes from the machine it runs on until accounts exist. Open the admin portal there to change settings.</span>
-        </div>
-      )}
 
       {loading ? (
         <Panel aria-label="Loading settings" className="set-loading">

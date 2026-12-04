@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `ae289e5216737a3b0f7e80d7717fc7a36627a1df` (`merge main into fix/job-results`)
+- moss commit: `fb73b62346a02cf572211018b77d036233f0f83c` (`fix(oidc): revoke a user's refresh tokens with all their sessions`)
 - Copied: 2026-12-04, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

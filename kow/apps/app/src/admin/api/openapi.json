@@ -4,7 +4,7 @@
     "title": "kownip API",
     "version": "0.46.0",
     "summary": "HTTP API of the kownip media server.",
-    "description": "Hand-written contract for kownip. It documents what the code does today,\nplus operations marked `x-status: proposed` that are specified but not\nbuilt. A test (`internal/server/openapi_test.go`) fails when the registered\nroutes and this file disagree. See `docs/api.md`.\n\n**Surfaces.** Every operation carries the tag `admin`, `user`, or both.\n`admin` is for the admin portal. `user` is for the `nip-*`\nplayback clients. An operation tagged only `user` must never be needed by\nan admin tool, and a user token must never be accepted by an operation\ntagged only `admin`.\n\n**Auth.** Every operation needs a signed-in user (`bearerAuth` or\n`cookieAuth`) and answers 401 `unauthenticated` without one, except those\nmarked `security: []`: the health check, the server information\n(`/api/v1/server`), `login`, `logout`, the setup operations, the signed\n`/video/` link, the `/x/` per-file URLs (an access key and a mac) and the\n`/dav/` WebDAV share (HTTP Basic with an access key). `/metrics` keeps its own\n`adminToken`, which is not enforced yet. Operations tagged only `admin`\nalso need an administrator and answer 403 `forbidden` otherwise.\n\n**Conventions.** Everything under `/api/v1/` is JSON. Errors use the\n`Error` body; clients branch on `error.code`, never on `message`. The\ncodes are the `ErrorCode` enum. Every response except `/video/` and `/x/` media\ncarries an `X-Request-Id` header (`components.headers.XRequestId`), and\nan error body repeats it as `error.request_id`. A wrong method under\n`/api/` is a JSON 404 `not_found`, not a 405. Lists\nare `{\"items\": [...]}` and are `[]`, never `null`. Pagination is cursor\nbased. Ids are opaque UUID strings. Within v1 only additive changes are\nmade, except the ones the changelog below lists.\n\n**Changelog.**\n\n- 0.34.0: the job routes are served by the persistent task scheduler\n  (breaking inside v1; the admin portal is the only consumer of them). Jobs and their\n  logs now survive a restart, so the \"held in memory only\" rule and the\n  client rule to drop cached jobs when `server.started_at` changes are\n  gone. `Job` gains `priority`, `tasks` counters, `created_by` and\n  `warnings`. The start routes (`startScan`, `startMetadataRefresh`,\n  `reindexSearch`) answer 202 with the job plus `promoted`, and no longer\n  answer 409 `already_running`: a start while a job of the same kind and\n  key is active joins it and raises it. Scan `progress` is now the walk\n  (`phase`, `found`, `dir`); probing progress is the job's `tasks`\n  counters. Stored job log entries are kept by count and age (see the\n  jobs settings). New operations: `promoteJob`, `listJobTasks`, `getTask`,\n  `retryTask`, `getQueue`, `streamQueueLogs`, `refreshTitleMetadata` and\n  `listLibraryFiles`. `Library` gains `auto_metadata`. New settings:\n  the four task lane sizes, task aging, job and log retention, and the\n  TMDB rate, burst and share. `KOWNIP_JOBS_CONCURRENCY` and\n  `KOWNIP_JOBS_LOG_ENTRIES` are gone.\n\n**Root documents.** `/openapi.yaml` and `/openapi.json` serve this spec\nitself, the same content in two formats, at the root and not under\n`/api/v1/`. They are admin-only (`admin` tag): a signed-in administrator\nneeds one, and a non-administrator gets 403 `forbidden`. `info.version`\nin the served copy is the version of the running build.\n\n**Web app.** When `KOWNIP_SERVER_WEB_DIR` is set, `/app/` serves that directory\n(the web app bundle), `/` redirects to `/app/`, and `/admin` and `/admin/`\nredirect to `/app/#/admin/`. Those are browser pages, not operations, so\nthey are not listed here. Without `KOWNIP_SERVER_WEB_DIR` none of them exist.\n",
+    "description": "Hand-written contract for kownip. It documents what the code does today,\nplus operations marked `x-status: proposed` that are specified but not\nbuilt. A test (`internal/server/openapi_test.go`) fails when the registered\nroutes and this file disagree. See `docs/api.md`.\n\n**Surfaces.** Every operation carries the tag `admin`, `user`, or both.\n`admin` is for the admin portal. `user` is for the `nip-*`\nplayback clients. An operation tagged only `user` must never be needed by\nan admin tool, and a user token must never be accepted by an operation\ntagged only `admin`.\n\n**Auth.** Every operation needs a signed-in user (`bearerAuth` or\n`cookieAuth`) and answers 401 `unauthenticated` without one, except those\nmarked `security: []`: the health check, the server information\n(`/api/v1/server`), `login`, `logout`, the setup operations, the signed\n`/video/` link, the `/x/` per-file URLs (an access key and a mac) and the\n`/dav/` WebDAV share (HTTP Basic with an access key). `/metrics` has its own\nrule (see `getMetrics`). Operations tagged only `admin`\nalso need an administrator and answer 403 `forbidden` otherwise.\n\n**Conventions.** Everything under `/api/v1/` is JSON. Errors use the\n`Error` body; clients branch on `error.code`, never on `message`. The\ncodes are the `ErrorCode` enum. Every response except `/video/` and `/x/` media\ncarries an `X-Request-Id` header (`components.headers.XRequestId`), and\nan error body repeats it as `error.request_id`. A wrong method under\n`/api/` is a JSON 404 `not_found`, not a 405. Lists\nare `{\"items\": [...]}` and are `[]`, never `null`. Pagination is cursor\nbased. Ids are opaque UUID strings. Within v1 only additive changes are\nmade, except the ones the changelog below lists.\n\n**Changelog.**\n\n- 0.34.0: the job routes are served by the persistent task scheduler\n  (breaking inside v1; the admin portal is the only consumer of them). Jobs and their\n  logs now survive a restart, so the \"held in memory only\" rule and the\n  client rule to drop cached jobs when `server.started_at` changes are\n  gone. `Job` gains `priority`, `tasks` counters, `created_by` and\n  `warnings`. The start routes (`startScan`, `startMetadataRefresh`,\n  `reindexSearch`) answer 202 with the job plus `promoted`, and no longer\n  answer 409 `already_running`: a start while a job of the same kind and\n  key is active joins it and raises it. Scan `progress` is now the walk\n  (`phase`, `found`, `dir`); probing progress is the job's `tasks`\n  counters. Stored job log entries are kept by count and age (see the\n  jobs settings). New operations: `promoteJob`, `listJobTasks`, `getTask`,\n  `retryTask`, `getQueue`, `streamQueueLogs`, `refreshTitleMetadata` and\n  `listLibraryFiles`. `Library` gains `auto_metadata`. New settings:\n  the four task lane sizes, task aging, job and log retention, and the\n  TMDB rate, burst and share. `KOWNIP_JOBS_CONCURRENCY` and\n  `KOWNIP_JOBS_LOG_ENTRIES` are gone.\n\n**Root documents.** `/openapi.yaml` and `/openapi.json` serve this spec\nitself, the same content in two formats, at the root and not under\n`/api/v1/`. They are admin-only (`admin` tag): a signed-in administrator\nneeds one, and a non-administrator gets 403 `forbidden`. `info.version`\nin the served copy is the version of the running build.\n\n**Web app.** When `KOWNIP_SERVER_WEB_DIR` is set, `/app/` serves that directory\n(the web app bundle), `/` redirects to `/app/`, and `/admin` and `/admin/`\nredirect to `/app/#/admin/`. Those are browser pages, not operations, so\nthey are not listed here. Without `KOWNIP_SERVER_WEB_DIR` none of them exist.\n",
     "license": {
       "name": "Unlicensed (placeholder)"
     }
@@ -43,7 +43,7 @@
     },
     {
       "name": "ops",
-      "description": "Grouping for monitors, not a surface: the `admin` and `user` rule above\ndoes not apply to it. It marks the endpoints a monitor calls without a\nuser session: `/healthz`, which needs no credentials, and `/metrics`,\nwhich needs the `adminToken` (not enforced yet).\n"
+      "description": "Grouping for monitors, not a surface: the `admin` and `user` rule above\ndoes not apply to it. It marks the endpoints a monitor calls without a\nuser session: `/healthz`, which needs no credentials, and `/metrics`,\nwhich an administrator, the `metricsToken` or this computer may read.\n"
     }
   ],
   "security": [
@@ -191,14 +191,22 @@
       "get": {
         "operationId": "getMetrics",
         "summary": "Prometheus metrics",
+        "description": "A request may read the metrics when one of these is true: the caller\nis a signed-in administrator (`bearerAuth` or `cookieAuth`); it sends\n`Authorization: Bearer <KOWNIP_METRICS_TOKEN>` (`metricsToken`); or its\nclient address is loopback (a Prometheus on this computer needs no\nsetup). Behind a trusted proxy the client address is the one the proxy\nreports (see `KOWNIP_SERVER_TRUSTED_PROXIES`), so a visitor through the\nproxy is not loopback. Any other request gets the same 404 as a path\nno route serves.\n",
         "tags": [
           "admin",
           "ops"
         ],
         "security": [
           {
-            "adminToken": []
-          }
+            "metricsToken": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          },
+          {}
         ],
         "responses": {
           "200": {
@@ -209,6 +217,16 @@
                   "type": "string"
                 },
                 "example": "# HELP kownip_http_requests_in_flight HTTP requests being served.\n# TYPE kownip_http_requests_in_flight gauge\nkownip_http_requests_in_flight 1\n"
+              }
+            }
+          },
+          "404": {
+            "description": "The caller may not read the metrics (`not_found`, as for an unknown path).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           }
@@ -282,7 +300,7 @@
       "get": {
         "operationId": "getConfig",
         "summary": "Read the server settings",
-        "description": "Every setting kownip reads from its environment, with the value in effect,\nwhere that value came from, and whether it can be changed over the API.\nThe admin portal renders its settings screen from this list, so a setting added to\nkownip shows up here without a release of the admin portal.\n\n`source` says which layer won: `file` (set through `patchConfig` and\nkept in the settings file), `stored` (a secret set through\n`patchConfig` and kept in the database), `env` (a `KOWNIP_*` variable)\nor `default`. A `file` or `stored` value beats the environment, and\nthe environment beats the default.\n\nSecrets are never returned: their rows have `type: secret`, no\n`value`, and `set` says whether one is configured. The metadata API keys\n(`KOWNIP_METADATA_TMDB_API_KEY`, `KOWNIP_METADATA_TVDB_API_KEY`) are writable secrets: send a\nstring to store one (it applies at once, and is never shown again) or\n`null` to remove it, which falls back to the environment, a key file or\nthe key built into the server. The `_FILE` forms of the secrets and the settings the API\ncannot change (`KOWNIP_SERVER_DATA_DIR`, the database, the listen address,\n`KOWNIP_SERVER_CONFIG`) are listed with `writable: false`. kownip makes its own\nplayback signing key at every start; it is not a setting.\n\n`KOWNIP_METADATA_PROVIDER` picks the metadata server: `tmdb`, `tvdb`, or\n`hybrid` (movies from TMDB, series from TVDB). A server with no key is\nskipped, never replaced by the other one.\n",
+        "description": "Every setting kownip reads from its environment, with the value in effect,\nwhere that value came from, and whether it can be changed over the API.\nThe admin portal renders its settings screen from this list, so a setting added to\nkownip shows up here without a release of the admin portal.\n\n`source` says which layer won: `file` (set through `patchConfig` and\nkept in the settings file), `stored` (a secret set through\n`patchConfig` and kept in the database), `env` (a `KOWNIP_*` variable)\nor `default`. A `file` or `stored` value beats the environment, and\nthe environment beats the default.\n\nSecrets are never returned: their rows have `type: secret`, no\n`value`, and `set` says whether one is configured. The metadata API keys\n(`KOWNIP_METADATA_TMDB_API_KEY`, `KOWNIP_METADATA_TVDB_API_KEY`) and the\nmetrics token (`KOWNIP_METRICS_TOKEN`) are writable secrets: send a\nstring to store one (it applies at once, and is never shown again) or\n`null` to remove it, which falls back to the environment, a key file or\nthe key built into the server. The `_FILE` forms of the secrets and the settings the API\ncannot change (`KOWNIP_SERVER_DATA_DIR`, the database, the listen address,\n`KOWNIP_SERVER_CONFIG`) are listed with `writable: false`. kownip makes its own\nplayback signing key at every start; it is not a setting.\n\n`KOWNIP_METADATA_PROVIDER` picks the metadata server: `tmdb`, `tvdb`, or\n`hybrid` (movies from TMDB, series from TVDB). A server with no key is\nskipped, never replaced by the other one.\n",
         "tags": [
           "admin"
         ],
@@ -316,7 +334,7 @@
       "patch": {
         "operationId": "patchConfig",
         "summary": "Change runtime settings",
-        "description": "Sets, or with `null` resets, one or more writable settings and returns\nthe whole `Config` as `getConfig` would. The request is all-or-nothing:\nif any key or value is rejected, nothing changes.\n\nOnly the keys in `ConfigPatch` are accepted. A key that exists but is\nnot writable, and an unknown key, are both `400 invalid_setting` with\nthe key in `details`. A value of the wrong type or outside its range\n(`KOWNIP_JOBS_WORKERS` below 0, an unknown log level, a bad duration)\nis `400 invalid_value`, with the key and the reason in `details`. `null`\nremoves the stored value, so the setting falls back to the environment\nor the default.\n\nA change applies at once, without a restart, unless the setting's\n`restart_required` is true. It never interrupts work already running:\njobs and streams that started under the old limit keep going, and the\nnew limit applies to the next ones. `KOWNIP_PLAYBACK_LINK_TTL` only\naffects links issued after the change.\n\n`KOWNIP_TRANSCODE_WORK_DIR` is the one path setting that can be changed.\nIt must be an absolute path. A directory that does not exist is created\nwith mode 0700. An existing one must be a directory, be empty (or be the\ndirectory the process already uses), and be writable by kownip; kownip\nproves that by creating and removing a temporary file. The stored path\nhas symlinks and `..` resolved. A directory that is a library root, lies\ninside one, or contains one is refused, because a scan would index vod's\nsegments. Each refusal is `400 invalid_value` with the key and the reason\nin `details`, and nothing is stored or created. At startup, a stored value\nthat fails these checks is ignored for that run, so the environment or\ndefault applies and `source` says so; the stored row is kept, and a\nnon-empty directory carrying vod's `.vod-transcode` marker is accepted.\n\nThe new directory takes effect at the next restart: vod takes its work\ndir when its engine is built, so `restart_required` is true until then\nand running streams keep using the old directory. kownip never deletes\nfiles in the old directory, and it does not move segments. Orphaned\nsegments there are vod's to remove: vod clears a directory it created\nwhen it is started on that directory again, and does not touch anything\nelse. With `KOWNIP_TRANSCODE_CACHE_BYTES` at 0, the cache cap is derived\nfrom the new directory's filesystem at the next start, and finished\nsegments already cached stay in the old folder.\n\nUntil accounts exist, this operation is accepted only from a loopback\naddress; any other peer gets `403 loopback_only`. The restriction goes\naway when `adminToken` is enforced.\n",
+        "description": "Sets, or with `null` resets, one or more writable settings and returns\nthe whole `Config` as `getConfig` would. The request is all-or-nothing:\nif any key or value is rejected, nothing changes.\n\nOnly the keys in `ConfigPatch` are accepted. A key that exists but is\nnot writable, and an unknown key, are both `400 invalid_setting` with\nthe key in `details`. A value of the wrong type or outside its range\n(`KOWNIP_JOBS_WORKERS` below 0, an unknown log level, a bad duration)\nis `400 invalid_value`, with the key and the reason in `details`. `null`\nremoves the stored value, so the setting falls back to the environment\nor the default.\n\nA change applies at once, without a restart, unless the setting's\n`restart_required` is true. It never interrupts work already running:\njobs and streams that started under the old limit keep going, and the\nnew limit applies to the next ones. `KOWNIP_PLAYBACK_LINK_TTL` only\naffects links issued after the change.\n\n`KOWNIP_TRANSCODE_WORK_DIR` is the one path setting that can be changed.\nIt must be an absolute path. A directory that does not exist is created\nwith mode 0700. An existing one must be a directory, be empty (or be the\ndirectory the process already uses), and be writable by kownip; kownip\nproves that by creating and removing a temporary file. The stored path\nhas symlinks and `..` resolved. A directory that is a library root, lies\ninside one, or contains one is refused, because a scan would index vod's\nsegments. Each refusal is `400 invalid_value` with the key and the reason\nin `details`, and nothing is stored or created. At startup, a stored value\nthat fails these checks is ignored for that run, so the environment or\ndefault applies and `source` says so; the stored row is kept, and a\nnon-empty directory carrying vod's `.vod-transcode` marker is accepted.\n\nThe new directory takes effect at the next restart: vod takes its work\ndir when its engine is built, so `restart_required` is true until then\nand running streams keep using the old directory. kownip never deletes\nfiles in the old directory, and it does not move segments. Orphaned\nsegments there are vod's to remove: vod clears a directory it created\nwhen it is started on that directory again, and does not touch anything\nelse. With `KOWNIP_TRANSCODE_CACHE_BYTES` at 0, the cache cap is derived\nfrom the new directory's filesystem at the next start, and finished\nsegments already cached stay in the old folder.\n\n`KOWNIP_SERVER_TRUSTED_PROXIES` lists the reverse proxies whose\n`X-Forwarded-For` header kownip reads: IP addresses or CIDR ranges,\nseparated by commas, spaces or new lines. It is stored as one line with\neach entry once, a range cut to its network address\n(`10.0.3.7/24` becomes `10.0.3.0/24`), joined with `, `. Empty trusts\nno proxy. A change applies to the next request.\n",
         "tags": [
           "admin"
         ],
@@ -3333,7 +3351,7 @@
       "get": {
         "operationId": "listRequests",
         "summary": "My requests",
-        "description": "The caller's requests, newest first. An administrator may pass `all=true` for everyone's.",
+        "description": "The caller's requests. An administrator may pass `all=true` for\neveryone's; it combines with `state`. With `state` exactly `pending`\n(the approval queue) the oldest request comes first, by\n`created_at`; any other filter, or none, lists the most recently\nchanged first, by `updated_at`. `total` counts the requests the\nfilter picks before `limit`.\n",
         "tags": [
           "user"
         ],
@@ -3353,6 +3371,26 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "description": "Only requests in these states: a comma list, and the parameter\nmay repeat. An unknown state is 400 `invalid_state`.\n",
+            "schema": {
+              "type": "string",
+              "example": "pending,wanted"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "At most this many items; none lists every request the filter picks. Below 1 or not a number is 400 `invalid_limit`.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
           }
         ],
         "responses": {
@@ -3363,7 +3401,8 @@
                 "schema": {
                   "type": "object",
                   "required": [
-                    "items"
+                    "items",
+                    "total"
                   ],
                   "properties": {
                     "items": {
@@ -3371,8 +3410,22 @@
                       "items": {
                         "$ref": "#/components/schemas/TitleRequest"
                       }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "How many requests the filter picks, before `limit`."
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_state` or `invalid_limit`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -5668,7 +5721,7 @@
       "get": {
         "operationId": "listDirectories",
         "summary": "List the subdirectories of a host directory",
-        "description": "One directory of the host's filesystem, for the admin surface's\ndirectory picker (the Add library drawer of the admin portal). The picker\nopens at `KOWNIP_MEDIA_DIR` (see `getConfig`) when that is set, and at `/`\notherwise. The answer is `path` (cleaned,\nwith symlinks and `..` resolved), `parent` (null at `/`) and `entries`,\nthe directories inside it sorted by name, each as `{name, path}` where\n`path` is absolute and resolved: the value to send back as a library's\n`root_path`.\n\n`path` is omitted to mean `/`. It must be absolute and free of NUL bytes.\nFiles, sizes, contents and timestamps are never returned, and nothing is\nwritten. A symlink to a directory is listed under its link name with its\nresolved path; a broken link, or a link to a file, is skipped.\n\nOne directory is read per request, with no recursion. At most 1000\nentries are returned. `truncated` is true when a directory beyond the\ncap exists in the listing; the total is not counted. To narrow the\nlisting, request a child's `path`. There is no name filter yet.\n\nThe operation exposes the host's directory names, so it is\nloopback-only (`403 loopback_only`) until accounts exist, like\n`patchConfig`, but unlike `patchConfig` the read is gated too: GET is\nrefused from a remote address as well.\n",
+        "description": "One directory of the host's filesystem, for the admin surface's\ndirectory picker (the Add library drawer of the admin portal). The picker\nopens at `KOWNIP_MEDIA_DIR` (see `getConfig`) when that is set, and at `/`\notherwise. The answer is `path` (cleaned,\nwith symlinks and `..` resolved), `parent` (null at `/`) and `entries`,\nthe directories inside it sorted by name, each as `{name, path}` where\n`path` is absolute and resolved: the value to send back as a library's\n`root_path`.\n\n`path` is omitted to mean `/`. It must be absolute and free of NUL bytes.\nFiles, sizes, contents and timestamps are never returned, and nothing is\nwritten. A symlink to a directory is listed under its link name with its\nresolved path; a broken link, or a link to a file, is skipped.\n\nOne directory is read per request, with no recursion. At most 1000\nentries are returned. `truncated` is true when a directory beyond the\ncap exists in the listing; the total is not counted. To narrow the\nlisting, request a child's `path`. There is no name filter yet.\n\nThe operation exposes the host's directory names, so it needs an\nadministrator.\n",
         "tags": [
           "admin"
         ],
@@ -5717,7 +5770,7 @@
             "$ref": "#/components/responses/Unauthenticated"
           },
           "403": {
-            "description": "`permission_denied` when the directory cannot be read, or\n`loopback_only` when the request comes from a non-loopback address.\n",
+            "description": "`permission_denied` when the directory cannot be read, or\n`forbidden` when the caller is not an administrator.\n",
             "content": {
               "application/json": {
                 "schema": {
@@ -7512,7 +7565,7 @@
       "get": {
         "operationId": "previewLibraryImport",
         "summary": "Detect what a folder is, and preview a bulk import from it",
-        "description": "Says what `path` is. `shape` is `library` for one library (a folder of\nfilms, or of shows), `collection` for a media root whose subfolders are\neach a library (Movies, TV, Anime), and `empty` when no video file was\nfound. `kind`, `confidence` and `reason` are the guess for `path` itself\nas a library, and `existing_library` is set when it already is one.\n\nFor a `collection`, `items` looks at the subfolders of `path`, one level\ndown, and answers each as a candidate library; otherwise `items` is\nempty. A candidate holds: its name (the folder name), its absolute `root_path`\n(symlinks resolved, the value to send to `importLibraries`) and a guess\nat its `kind`. Nothing is written.\n\nThe guess reads a bounded sample of the folder tree, never file\ncontents. Season folders and episode-numbered file names (`S01E02`,\n`1x02`) mean `shows`; so do folders that hold only more folders with\nvideo in them, and folders of many small video files. A folder of\nfolders that each hold a few video files is `movies`, and so are loose\nlarge video files without episode numbers. `confidence` is `high`,\n`medium` or `low` (a mixed folder is `low`), and `reason` says what the\nguess rests on. `kind` is null when no video file was found.\n\n`recommended` is false for folders an import should leave out by\ndefault: hidden or `_`-prefixed folders, folders without video, and\nfolders already used as a library root (`existing_library`). A folder\nthe detector is not sure of is not recommended either, with a `note`\nsaying why: a low-confidence guess, or a folder that does not look\nlike its own library (loose files beside real libraries). The admin\ndecides; nothing is chosen for them.\n\nA media root counts as a `collection` when most of its video-bearing\nsubfolders look like libraries, so one odd folder does not turn the\nwhole root into a single `library`.\n\nLike `listDirectories`, it names host directories, so it is\nloopback-only (`403 loopback_only`) until accounts exist.\n",
+        "description": "Says what `path` is. `shape` is `library` for one library (a folder of\nfilms, or of shows), `collection` for a media root whose subfolders are\neach a library (Movies, TV, Anime), and `empty` when no video file was\nfound. `kind`, `confidence` and `reason` are the guess for `path` itself\nas a library, and `existing_library` is set when it already is one.\n\nFor a `collection`, `items` looks at the subfolders of `path`, one level\ndown, and answers each as a candidate library; otherwise `items` is\nempty. A candidate holds: its name (the folder name), its absolute `root_path`\n(symlinks resolved, the value to send to `importLibraries`) and a guess\nat its `kind`. Nothing is written.\n\nThe guess reads a bounded sample of the folder tree, never file\ncontents. Season folders and episode-numbered file names (`S01E02`,\n`1x02`) mean `shows`; so do folders that hold only more folders with\nvideo in them, and folders of many small video files. A folder of\nfolders that each hold a few video files is `movies`, and so are loose\nlarge video files without episode numbers. `confidence` is `high`,\n`medium` or `low` (a mixed folder is `low`), and `reason` says what the\nguess rests on. `kind` is null when no video file was found.\n\n`recommended` is false for folders an import should leave out by\ndefault: hidden or `_`-prefixed folders, folders without video, and\nfolders already used as a library root (`existing_library`). A folder\nthe detector is not sure of is not recommended either, with a `note`\nsaying why: a low-confidence guess, or a folder that does not look\nlike its own library (loose files beside real libraries). The admin\ndecides; nothing is chosen for them.\n\nA media root counts as a `collection` when most of its video-bearing\nsubfolders look like libraries, so one odd folder does not turn the\nwhole root into a single `library`.\n\nLike `listDirectories`, it names host directories, so it needs an\nadministrator.\n",
         "tags": [
           "admin"
         ],
@@ -7561,7 +7614,7 @@
             "$ref": "#/components/responses/Unauthenticated"
           },
           "403": {
-            "description": "`permission_denied` when the folder cannot be read, or\n`loopback_only` when the request comes from a non-loopback address.\n",
+            "description": "`permission_denied` when the folder cannot be read, or\n`forbidden` when the caller is not an administrator.\n",
             "content": {
               "application/json": {
                 "schema": {
@@ -11480,6 +11533,129 @@
         }
       }
     },
+    "/images/requests/{id}/poster": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "$ref": "#/components/parameters/ImageWidth"
+        }
+      ],
+      "get": {
+        "operationId": "getRequestPoster",
+        "summary": "Requested title poster",
+        "description": "The art of a request's title, as `TitleRequest.poster_url`,\n`backdrop_url` and `logo_url` list it. moss downloads it when the\nrequest is made, so a title in no library shows art too. The\nrequester and administrators may read it, as for `getRequest`; any\nother user gets 404. 404 when the image is not stored.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Image"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/images/requests/{id}/backdrop": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "$ref": "#/components/parameters/ImageWidth"
+        }
+      ],
+      "get": {
+        "operationId": "getRequestBackdrop",
+        "summary": "Requested title backdrop",
+        "description": "The art of a request's title, as `TitleRequest.poster_url`,\n`backdrop_url` and `logo_url` list it. moss downloads it when the\nrequest is made, so a title in no library shows art too. The\nrequester and administrators may read it, as for `getRequest`; any\nother user gets 404. 404 when the image is not stored.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Image"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/images/requests/{id}/logo": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        },
+        {
+          "$ref": "#/components/parameters/ImageWidth"
+        }
+      ],
+      "get": {
+        "operationId": "getRequestLogo",
+        "summary": "Requested title logo",
+        "description": "The art of a request's title, as `TitleRequest.poster_url`,\n`backdrop_url` and `logo_url` list it. moss downloads it when the\nrequest is made, so a title in no library shows art too. The\nrequester and administrators may read it, as for `getRequest`; any\nother user gets 404. 404 when the image is not stored.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Image"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/images/signin/{slot}": {
       "parameters": [
         {
@@ -12438,7 +12614,7 @@
       "post": {
         "operationId": "changePassword",
         "summary": "Change your own password",
-        "description": "Needs the current password. Ends every other session of the caller\nand keeps the one that made the request. A wrong current password\ncounts toward the same limiter as `login` (429 `too_many_attempts`).\n",
+        "description": "Needs the current password. Ends every other session of the caller\nand keeps the one that made the request, and revokes every refresh\ntoken other apps hold for the caller (OpenID Connect), so those apps\nmust sign in again. A wrong current password\ncounts toward the same limiter as `login` (429 `too_many_attempts`).\n",
         "tags": [
           "admin",
           "user"
@@ -12658,7 +12834,7 @@
       "post": {
         "operationId": "startPasskeySignIn",
         "summary": "Start a passkey sign-in",
-        "description": "Sign-in uses discoverable credentials only: there is no username, the\nauthenticator picks the account. Pass `options` to\n`navigator.credentials.get()` and send the result to\n`finishPasskeySignIn`. Answers 429 `too_many_attempts` while too many\nsign-ins are in progress.\n",
+        "description": "Sign-in uses discoverable credentials only: there is no username, the\nauthenticator picks the account. Pass `options` to\n`navigator.credentials.get()` and send the result to\n`finishPasskeySignIn`. One client address may start 20 sign-ins per\nminute; past that it gets 429 `rate_limited`. While 10,000 sign-ins\nare in progress on the server, a start gets 429 `too_many_attempts`.\n",
         "tags": [
           "admin",
           "user"
@@ -12686,7 +12862,22 @@
             }
           },
           "429": {
-            "$ref": "#/components/responses/TooManyAttempts"
+            "description": "This client address started 20 sign-ins in the last minute\n(`rate_limited`), or too many sign-ins are in progress on the\nserver (`too_many_attempts`). Wait `Retry-After` seconds.\n",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -13582,7 +13773,7 @@
       "patch": {
         "operationId": "updateUser",
         "summary": "Update a user",
-        "description": "Any subset of the fields. Disabling a user or resetting the password\nends all of that user's sessions. A change that would leave no\nenabled administrator (demoting or disabling the last one, yourself\nincluded) answers 409 `last_admin`.\n",
+        "description": "Any subset of the fields. Disabling a user, resetting the password or\ndemoting an administrator ends all of that user's sessions and revokes\nevery refresh token other apps hold for them (OpenID Connect). A\nchange that would leave no\nenabled administrator (demoting or disabling the last one, yourself\nincluded) answers 409 `last_admin`.\n",
         "tags": [
           "admin"
         ],
@@ -15882,10 +16073,10 @@
   },
   "components": {
     "securitySchemes": {
-      "adminToken": {
+      "metricsToken": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Placeholder for `/metrics`, not enforced. Intended: a scrape credential\nfor monitors.\n"
+        "description": "`KOWNIP_METRICS_TOKEN`, sent as `Authorization: Bearer <token>`. Only\n`/metrics` reads it, for a monitor on another computer. Empty (the\ndefault) turns it off.\n"
       },
       "bearerAuth": {
         "type": "http",
@@ -16290,7 +16481,7 @@
         }
       },
       "Forbidden": {
-        "description": "The caller is not allowed to do this. Codes seen: `forbidden` (the\noperation needs an administrator) and `loopback_only` (a config write\nor a directory listing from a non-loopback address; this stays as a\nsecond lock on top of the administrator check).\n",
+        "description": "The caller is not allowed to do this (`forbidden`: the operation needs\nan administrator).\n",
         "content": {
           "application/json": {
             "schema": {
@@ -18082,7 +18273,7 @@
       },
       "ErrorCode": {
         "type": "string",
-        "description": "Every `error.code` the server sends, with the status it comes with.\nGenerated from `src/platform/api/codes.rs`.\n\n- `empty_patch` (400): The patch sets no field.\n- `invalid_access` (400): A replace request left out a required list.\n- `invalid_after` (400): The `after` value is not a non-negative integer.\n- `invalid_client` (400): A field of the client info is too long.\n- `invalid_client_name` (400): The client name is too long.\n- `invalid_client_field` (400): A client field is invalid; the message names it.\n- `invalid_collection_id` (400): The collection filter is too long.\n- `invalid_cursor` (400): The pagination cursor is malformed.\n- `invalid_dependents` (400): The `dependents` value is not `keep` or `redownload`.\n- `invalid_download_client` (400): The download client settings are invalid.\n- `invalid_email` (400): The email address is not valid.\n- `invalid_format` (400): The custom format is invalid.\n- `invalid_genre` (400): The genre filter is too long.\n- `invalid_grab` (400): The release to grab is invalid.\n- `invalid_id` (400): The id in the body does not match the path.\n- `invalid_indexer` (400): The indexer settings are invalid.\n- `invalid_items` (400): The import holds too few or too many folders.\n- `invalid_json` (400): The JSON body is malformed or has unknown fields.\n- `invalid_kind` (400): The kind is not one of the allowed values.\n- `invalid_last_event_id` (400): Last-Event-ID is not a non-negative integer.\n- `invalid_level` (400): The log level is not one of the allowed values.\n- `invalid_library_id` (400): The library filter is invalid.\n- `invalid_limit` (400): The page size is out of range.\n- `invalid_min_items` (400): min_items is out of range.\n- `invalid_name` (400): The name is empty or too long.\n- `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.\n- `invalid_note` (400): The note is too long.\n- `invalid_passkey_name` (400): The passkey name must be 1 to 64 characters.\n- `invalid_password` (400): The new password does not meet the rules.\n- `invalid_path` (400): The path is missing or invalid.\n- `invalid_path_mapping` (400): The remote path mapping is invalid.\n- `invalid_position` (400): The position is out of range.\n- `invalid_preference` (400): The preference value is invalid.\n- `invalid_preferences` (400): The preferences document is invalid.\n- `invalid_priority` (400): The priority is not one of the allowed values.\n- `invalid_profile` (400): The quality profile is invalid.\n- `invalid_quality` (400): The quality definition is invalid.\n- `invalid_query` (400): The search query is invalid.\n- `invalid_query_string` (400): The query string is malformed.\n- `invalid_reason` (400): The reason is not one of the allowed values.\n- `invalid_release_name` (400): The release name is empty or too long.\n- `invalid_report` (400): The report names neither a request nor a job.\n- `invalid_request` (400): The request for a title is invalid; `details.field` names the field.\n- `invalid_role` (400): The role is invalid.\n- `invalid_root_path` (400): The library root path is invalid.\n- `invalid_scan_interval` (400): The scan interval is out of range.\n- `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.\n- `invalid_schedule` (400): The schedule is not a valid interval or cron pattern.\n- `invalid_season` (400): The season is not a number.\n- `invalid_segments` (400): The segment request is invalid; `details.field` names the field.\n- `invalid_setting` (400): The settings request is invalid.\n- `invalid_size_limits` (400): The size limits are invalid.\n- `invalid_sort` (400): The sort order is not one of the allowed values.\n- `invalid_state` (400): The state filter is not one of the allowed values.\n- `invalid_step` (400): The step is not one of the allowed values.\n- `invalid_subtitle` (400): The subtitle track is invalid.\n- `invalid_tag` (400): The tag filter is too long.\n- `invalid_time` (400): A time is not an RFC 3339 time, or a needed time window is missing.\n- `invalid_title` (400): The title is too long.\n- `invalid_ttl` (400): ttl_minutes must be 1 to 10080.\n- `invalid_user` (400): A user field is invalid.\n- `invalid_username` (400): The username does not meet the rules.\n- `invalid_value` (400): A setting value is invalid.\n- `invalid_width` (400): The image width `w` is not a positive integer.\n- `invalid_window` (400): The time window is not a positive duration.\n- `invalid_year` (400): The year is not a four-digit year.\n- `not_a_directory` (400): The path is not a directory.\n- `passkey_rejected` (400): The authenticator response was not accepted.\n- `too_many_shortcuts` (400): The user keeps the most shortcuts allowed.\n- `unknown_format` (400): A score names a custom format that does not exist.\n- `unsafe_root` (400): Files are not deleted from the top of a disk.\n- `invalid_credentials` (401): The username or password is wrong.\n- `invalid_login_code` (401): The login code is invalid, used or expired.\n- `unauthenticated` (401): No valid session was sent.\n- `files_not_writable` (403): The server cannot write to the library folder.\n- `forbidden` (403): The operation needs an administrator.\n- `forbidden_origin` (403): The page origin may not open a Lounge Room socket.\n- `loopback_only` (403): The operation is open only from a loopback address.\n- `missing_permission` (403): The user lacks a permission the request needs; `details.permission` names it.\n- `online_search_disabled` (403): Online search is turned off for users.\n- `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.\n- `permission_denied` (403): The server may not read the path.\n- `file_not_found` (404): The file does not belong to the item.\n- `no_preference` (404): Nothing is stored for the preference.\n- `no_progress` (404): No progress is stored for the item.\n- `not_found` (404): The resource does not exist; `details` names it.\n- `path_not_found` (404): The directory does not exist.\n- `unknown_preference` (404): No preference has that name.\n- `already_running` (409): The same job is already running.\n- `already_set_up` (409): An administrator already exists.\n- `client_has_dependents` (409): Library files stream from the download client; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.\n- `client_is_public` (409): A public client has no secrets.\n- `detection_off` (409): Intro and credits detection is off, or ffmpeg is missing.\n- `download_client_name_taken` (409): Another download client has that name.\n- `email_taken` (409): Another user has this email address.\n- `export_off` (409): The .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first.\n- `format_name_taken` (409): Another custom format has that name.\n- `grab_closed` (409): The download is over; only an open download can be removed, paused or resumed.\n- `grab_exists` (409): The release is already being downloaded; `details.grab_id` names the grab.\n- `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.\n- `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.\n- `indexer_name_taken` (409): Another indexer has that name.\n- `job_inactive` (409): The task's job was canceled or failed.\n- `last_admin` (409): The change would leave no enabled administrator.\n- `last_sign_in_method` (409): The change would leave the account with no way to sign in.\n- `folder_taken` (409): The target folder already holds files that are not the title's.\n- `library_busy` (409): A scan, metadata refresh or title move holds the library.\n- `library_exists` (409): Another library uses this root path.\n- `no_download_client` (409): No enabled download client takes the release's protocol, or none the title's tags allow.\n- `no_profile` (409): No quality profile exists to judge releases.\n- `no_playable_file` (409): The item has no file to play.\n- `not_failed` (409): The task is not failed.\n- `not_in_library` (409): No library holds the title.\n- `not_paused` (409): The job is not paused.\n- `not_probed` (409): The file has not been probed.\n- `not_running` (409): The job is no longer active.\n- `not_usenet_client` (409): Fast start is only for the built-in Usenet client.\n- `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.\n- `passkey_exists` (409): The passkey is already registered.\n- `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.\n- `pause_unsupported` (409): The download client cannot pause or resume the download, or it was deleted.\n- `path_mapping_taken` (409): Another mapping has that host and remote folder.\n- `profile_name_taken` (409): Another profile has that name.\n- `request_exists` (409): The film already has an open request in that library; `details.request_id` names it.\n- `request_state` (409): The request is not in a state that allows this.\n- `role_name_taken` (409): Another role has that name.\n- `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.\n- `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.\n- `too_many_secrets` (409): The client keeps the most secrets allowed.\n- `username_taken` (409): Another user has that username.\n- `user_in_room` (409): The user is already in a Lounge Room.\n- `body_too_large` (413): The request body is too large.\n- `bad_name` (422): The Lounge Room name is invalid.\n- `cannot_play` (422): No playback plan fits the file and client.\n- `no_file` (422): The item has no playable file for a Lounge Room.\n- `probe_failed` (422): The file could not be probed.\n- `issues_full` (429): The issue list is full until an admin resolves or deletes issues.\n- `rate_limited` (429): Too many requests; wait for Retry-After.\n- `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.\n- `files_not_deleted` (500): Some files could not be deleted from disk; the title is kept and `details.failed` lists them.\n- `internal` (500): An internal error; the cause is in the server log.\n- `not_implemented` (501): The feature is not configured on this server.\n- `download_client_error` (502): The download client failed or could not be reached.\n- `indexer_error` (502): The indexer failed or could not be reached.\n- `provider_error` (502): No metadata provider answered.\n- `no_providers` (503): No metadata provider is configured.\n- `preparing` (503): The file is being prepared for its first play; retry after Retry-After.\n- `source_unavailable` (503): The file streams from a download source that is not available now; `details.reason` says why.\n- `transcode_busy` (503): Transcoding is at capacity.\n- `unhealthy` (503): The database is unreachable.\n",
+        "description": "Every `error.code` the server sends, with the status it comes with.\nGenerated from `src/platform/api/codes.rs`.\n\n- `empty_patch` (400): The patch sets no field.\n- `invalid_access` (400): A replace request left out a required list.\n- `invalid_after` (400): The `after` value is not a non-negative integer.\n- `invalid_client` (400): A field of the client info is too long.\n- `invalid_client_name` (400): The client name is too long.\n- `invalid_client_field` (400): A client field is invalid; the message names it.\n- `invalid_collection_id` (400): The collection filter is too long.\n- `invalid_cursor` (400): The pagination cursor is malformed.\n- `invalid_dependents` (400): The `dependents` value is not `keep` or `redownload`.\n- `invalid_download_client` (400): The download client settings are invalid.\n- `invalid_email` (400): The email address is not valid.\n- `invalid_format` (400): The custom format is invalid.\n- `invalid_genre` (400): The genre filter is too long.\n- `invalid_grab` (400): The release to grab is invalid.\n- `invalid_id` (400): The id in the body does not match the path.\n- `invalid_indexer` (400): The indexer settings are invalid.\n- `invalid_items` (400): The import holds too few or too many folders.\n- `invalid_json` (400): The JSON body is malformed or has unknown fields.\n- `invalid_kind` (400): The kind is not one of the allowed values.\n- `invalid_last_event_id` (400): Last-Event-ID is not a non-negative integer.\n- `invalid_level` (400): The log level is not one of the allowed values.\n- `invalid_library_id` (400): The library filter is invalid.\n- `invalid_limit` (400): The page size is out of range.\n- `invalid_min_items` (400): min_items is out of range.\n- `invalid_name` (400): The name is empty or too long.\n- `invalid_naming` (400): The naming settings break a rule; `details` lists every violation.\n- `invalid_note` (400): The note is too long.\n- `invalid_passkey_name` (400): The passkey name must be 1 to 64 characters.\n- `invalid_password` (400): The new password does not meet the rules.\n- `invalid_path` (400): The path is missing or invalid.\n- `invalid_path_mapping` (400): The remote path mapping is invalid.\n- `invalid_position` (400): The position is out of range.\n- `invalid_preference` (400): The preference value is invalid.\n- `invalid_preferences` (400): The preferences document is invalid.\n- `invalid_priority` (400): The priority is not one of the allowed values.\n- `invalid_profile` (400): The quality profile is invalid.\n- `invalid_quality` (400): The quality definition is invalid.\n- `invalid_query` (400): The search query is invalid.\n- `invalid_query_string` (400): The query string is malformed.\n- `invalid_reason` (400): The reason is not one of the allowed values.\n- `invalid_release_name` (400): The release name is empty or too long.\n- `invalid_report` (400): The report names neither a request nor a job.\n- `invalid_request` (400): The request for a title is invalid; `details.field` names the field.\n- `invalid_role` (400): The role is invalid.\n- `invalid_root_path` (400): The library root path is invalid.\n- `invalid_scan_interval` (400): The scan interval is out of range.\n- `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.\n- `invalid_schedule` (400): The schedule is not a valid interval or cron pattern.\n- `invalid_season` (400): The season is not a number.\n- `invalid_segments` (400): The segment request is invalid; `details.field` names the field.\n- `invalid_setting` (400): The settings request is invalid.\n- `invalid_size_limits` (400): The size limits are invalid.\n- `invalid_sort` (400): The sort order is not one of the allowed values.\n- `invalid_state` (400): The state filter is not one of the allowed values.\n- `invalid_step` (400): The step is not one of the allowed values.\n- `invalid_subtitle` (400): The subtitle track is invalid.\n- `invalid_tag` (400): The tag filter is too long.\n- `invalid_time` (400): A time is not an RFC 3339 time, or a needed time window is missing.\n- `invalid_title` (400): The title is too long.\n- `invalid_ttl` (400): ttl_minutes must be 1 to 10080.\n- `invalid_user` (400): A user field is invalid.\n- `invalid_username` (400): The username does not meet the rules.\n- `invalid_value` (400): A setting value is invalid.\n- `invalid_width` (400): The image width `w` is not a positive integer.\n- `invalid_window` (400): The time window is not a positive duration.\n- `invalid_year` (400): The year is not a four-digit year.\n- `not_a_directory` (400): The path is not a directory.\n- `passkey_rejected` (400): The authenticator response was not accepted.\n- `too_many_shortcuts` (400): The user keeps the most shortcuts allowed.\n- `unknown_format` (400): A score names a custom format that does not exist.\n- `unsafe_root` (400): Files are not deleted from the top of a disk.\n- `invalid_credentials` (401): The username or password is wrong.\n- `invalid_login_code` (401): The login code is invalid, used or expired.\n- `unauthenticated` (401): No valid session was sent.\n- `files_not_writable` (403): The server cannot write to the library folder.\n- `forbidden` (403): The operation needs an administrator.\n- `forbidden_origin` (403): The page origin may not open a Lounge Room socket.\n- `missing_permission` (403): The user lacks a permission the request needs; `details.permission` names it.\n- `online_search_disabled` (403): Online search is turned off for users.\n- `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.\n- `permission_denied` (403): The server may not read the path.\n- `file_not_found` (404): The file does not belong to the item.\n- `no_preference` (404): Nothing is stored for the preference.\n- `no_progress` (404): No progress is stored for the item.\n- `not_found` (404): The resource does not exist; `details` names it.\n- `path_not_found` (404): The directory does not exist.\n- `unknown_preference` (404): No preference has that name.\n- `already_running` (409): The same job is already running.\n- `already_set_up` (409): An administrator already exists.\n- `client_has_dependents` (409): Library files stream from the download client; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.\n- `client_is_public` (409): A public client has no secrets.\n- `detection_off` (409): Intro and credits detection is off, or ffmpeg is missing.\n- `download_client_name_taken` (409): Another download client has that name.\n- `email_taken` (409): Another user has this email address.\n- `export_off` (409): The .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first.\n- `format_name_taken` (409): Another custom format has that name.\n- `grab_closed` (409): The download is over; only an open download can be removed, paused or resumed.\n- `grab_exists` (409): The release is already being downloaded; `details.grab_id` names the grab.\n- `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.\n- `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.\n- `indexer_name_taken` (409): Another indexer has that name.\n- `job_inactive` (409): The task's job was canceled or failed.\n- `last_admin` (409): The change would leave no enabled administrator.\n- `last_sign_in_method` (409): The change would leave the account with no way to sign in.\n- `folder_taken` (409): The target folder already holds files that are not the title's.\n- `library_busy` (409): A scan, metadata refresh or title move holds the library.\n- `library_exists` (409): Another library uses this root path.\n- `no_download_client` (409): No enabled download client takes the release's protocol, or none the title's tags allow.\n- `no_profile` (409): No quality profile exists to judge releases.\n- `no_playable_file` (409): The item has no file to play.\n- `not_failed` (409): The task is not failed.\n- `not_in_library` (409): No library holds the title.\n- `not_paused` (409): The job is not paused.\n- `not_probed` (409): The file has not been probed.\n- `not_running` (409): The job is no longer active.\n- `not_usenet_client` (409): Fast start is only for the built-in Usenet client.\n- `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.\n- `passkey_exists` (409): The passkey is already registered.\n- `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.\n- `pause_unsupported` (409): The download client cannot pause or resume the download, or it was deleted.\n- `path_mapping_taken` (409): Another mapping has that host and remote folder.\n- `profile_name_taken` (409): Another profile has that name.\n- `request_exists` (409): The film already has an open request in that library; `details.request_id` names it.\n- `request_state` (409): The request is not in a state that allows this.\n- `role_name_taken` (409): Another role has that name.\n- `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.\n- `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.\n- `too_many_secrets` (409): The client keeps the most secrets allowed.\n- `username_taken` (409): Another user has that username.\n- `user_in_room` (409): The user is already in a Lounge Room.\n- `body_too_large` (413): The request body is too large.\n- `bad_name` (422): The Lounge Room name is invalid.\n- `cannot_play` (422): No playback plan fits the file and client.\n- `no_file` (422): The item has no playable file for a Lounge Room.\n- `probe_failed` (422): The file could not be probed.\n- `issues_full` (429): The issue list is full until an admin resolves or deletes issues.\n- `rate_limited` (429): Too many requests; wait for Retry-After.\n- `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.\n- `files_not_deleted` (500): Some files could not be deleted from disk; the title is kept and `details.failed` lists them.\n- `internal` (500): An internal error; the cause is in the server log.\n- `not_implemented` (501): The feature is not configured on this server.\n- `download_client_error` (502): The download client failed or could not be reached.\n- `indexer_error` (502): The indexer failed or could not be reached.\n- `provider_error` (502): No metadata provider answered.\n- `no_providers` (503): No metadata provider is configured.\n- `preparing` (503): The file is being prepared for its first play; retry after Retry-After.\n- `source_unavailable` (503): The file streams from a download source that is not available now; `details.reason` says why.\n- `transcode_busy` (503): Transcoding is at capacity.\n- `unhealthy` (503): The database is unreachable.\n",
         "enum": [
           "empty_patch",
           "invalid_access",
@@ -18161,7 +18352,6 @@
           "files_not_writable",
           "forbidden",
           "forbidden_origin",
-          "loopback_only",
           "missing_permission",
           "online_search_disabled",
           "password_signin_off",
@@ -19475,7 +19665,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`scan`, `metadata` and `reindex` (search index rebuild);\n`title-search` and `title-move` (one title); `request-search`\n(one request: what the request asks for, made by the requester);\n`wanted-missing`, `wanted-cutoff` and `rss-sync` (the timed Wanted\nsearches). `progress` and `result` follow the kind.\n",
+            "description": "`scan`, `metadata` and `reindex` (search index rebuild);\n`title-search` and `title-move` (one title); `request-search`\n(one request: what the request asks for, made by the requester);\n`wanted-missing`, `wanted-cutoff` and `rss-sync` (the timed Wanted\nsearches); `fast-start` (fetching the start of Usenet streams\nahead); `usenet-health` (checking that the articles of Usenet\nstreams are still there); `download-client-redownload` (removing\nthe files of a deleted or changed download client and searching\nagain); `export_strm` (a pass of the `.strm` export);\n`segments`, `segments.now` and `segments.community` (intro and\ncredits detection). `progress` and `result` follow the kind.\n",
             "enum": [
               "scan",
               "metadata",
@@ -19485,12 +19675,19 @@
               "request-search",
               "wanted-missing",
               "wanted-cutoff",
-              "rss-sync"
+              "rss-sync",
+              "fast-start",
+              "usenet-health",
+              "download-client-redownload",
+              "export_strm",
+              "segments",
+              "segments.now",
+              "segments.community"
             ]
           },
           "key": {
             "type": "string",
-            "description": "What the job runs on: the library id for `scan` and `metadata`\n(`changes:<provider>` for the timed metadata refresh), `search` for\n`reindex`, `series:<id>` or `movie:<id>` for `title-search` and\n`title-move`, the request id for `request-search`, and the kind\nitself for `wanted-missing`,\n`wanted-cutoff` and `rss-sync`.\n"
+            "description": "What the job runs on: the library id for `scan` and `metadata`\n(`changes:<provider>` for the timed metadata refresh), `search` for\n`reindex`, `series:<id>` or `movie:<id>` for `title-search` and\n`title-move`, the request id for `request-search`, the kind\nitself for `wanted-missing`, `wanted-cutoff`, `rss-sync`,\n`fast-start`, `usenet-health` and `export_strm`,\n`<client id>:<id>` for `download-client-redownload`, the library\nid for `segments`, `series:<id>`, `season:<id>`, `movie:<id>` or\n`file:<id>` for `segments.now`, and `community` for\n`segments.community`.\n"
           },
           "subject": {
             "type": [
@@ -19563,11 +19760,17 @@
               },
               {
                 "$ref": "#/components/schemas/RssSyncJobResult"
+              },
+              {
+                "$ref": "#/components/schemas/UsenetHealthJobResult"
+              },
+              {
+                "$ref": "#/components/schemas/DownloadClientRedownloadJobResult"
               }
             ]
           },
           "result": {
-            "description": "Kept even when the job failed. A `title-search` or\n`request-search` job's result is a `TitleSearchJobResult`; a `title-move` job's is a\n`TitleMoveJobResult`; a `wanted-missing` or `wanted-cutoff` job's\nis a `WantedJobResult`; an `rss-sync` job's is an\n`RssSyncJobResult`.\n",
+            "description": "Kept even when the job failed. Always a JSON object; its schema\nfollows `kind`:\n\n- `scan`: `ScanResult`.\n- `metadata`: `MetadataResult`.\n- `reindex`: `MetadataProgress` (index entries written of total).\n- `title-search` and `request-search`: `TitleSearchJobResult`.\n- `title-move`: `TitleMoveJobResult`.\n- `wanted-missing` and `wanted-cutoff`: `WantedJobResult`.\n- `rss-sync`: `RssSyncJobResult`.\n- `fast-start`: `FastStartJobResult` (how the last file's fetch\n  ended).\n- `usenet-health`: `UsenetHealthJobResult`.\n- `download-client-redownload`:\n  `DownloadClientRedownloadJobResult`.\n- `export_strm`: `StrmExportJobResult`.\n- `segments`, `segments.now` and `segments.community`: no result.\n",
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ScanResult"
@@ -19589,6 +19792,18 @@
               },
               {
                 "$ref": "#/components/schemas/RssSyncJobResult"
+              },
+              {
+                "$ref": "#/components/schemas/FastStartJobResult"
+              },
+              {
+                "$ref": "#/components/schemas/UsenetHealthJobResult"
+              },
+              {
+                "$ref": "#/components/schemas/DownloadClientRedownloadJobResult"
+              },
+              {
+                "$ref": "#/components/schemas/StrmExportJobResult"
               }
             ]
           },
@@ -20006,6 +20221,13 @@
             "items": {
               "$ref": "#/components/schemas/ConfigSetting"
             }
+          },
+          "untrusted_proxy": {
+            "type": "string",
+            "description": "The last address that sent an `X-Forwarded-For` header but is not\nin `KOWNIP_SERVER_TRUSTED_PROXIES`, so kownip ignored the header and\ntook that address as the client. Kept in memory: only the last one,\nsince start. Absent when there is none, or when the list now trusts\nit. If it is your reverse proxy, add it to the list.\n",
+            "examples": [
+              "10.0.3.100"
+            ]
           }
         }
       },
@@ -20483,6 +20705,21 @@
               "null"
             ],
             "description": "The name of this server, shown on the admin dashboard. Empty for none."
+          },
+          "KOWNIP_SERVER_TRUSTED_PROXIES": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reverse proxies whose `X-Forwarded-For` header kownip reads:\nIP addresses or CIDR ranges, separated by commas, spaces or new\nlines. Empty trusts no proxy. Default `127.0.0.0/8, ::1`. A request\nfrom a listed address takes its client address from the header\n(the first entry from the right that is not a listed proxy); a\nrequest from any other address keeps its own address and the header\nis ignored. A value that is not an address or a range is\n`400 invalid_value`.\n"
+          },
+          "KOWNIP_METRICS_TOKEN": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 512,
+            "description": "The bearer token a monitor on another computer sends to read\n`/metrics`. `null` removes it; then only administrators and this\ncomputer may read `/metrics`. Applies at once. Never returned.\n"
           },
           "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE": {
             "type": [
@@ -25776,6 +26013,150 @@
           }
         }
       },
+      "FastStartJobResult": {
+        "type": "object",
+        "description": "The `result` of a `fast-start` job: how the fetch of its last file\nended. Each task fetches the start of one Usenet stream ahead and\nreplaces the result.\n",
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "gone",
+              "not_usenet",
+              "no_provider",
+              "off",
+              "poisoned",
+              "full",
+              "no_room",
+              "filled",
+              "cancelled",
+              "in_progress"
+            ],
+            "description": "`gone`: the file left the catalog. `not_usenet`: not a Usenet\nstream file. `no_provider`: no enabled Usenet client. `off`: fast\nstart, or the switch for the reason it was queued, is off.\n`poisoned`: the store marked the file poisoned. `full`: everything\nin scope was already stored. `no_room`: the budget had no room.\n`filled`: read and stored `bytes`. `cancelled`: stopped.\n`in_progress`: a fetch of the same file was already running.\n"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes read and stored. Only with `outcome` `filled`."
+          }
+        }
+      },
+      "UsenetHealthJobResult": {
+        "type": "object",
+        "description": "The `result` (and `progress`) of a `usenet-health` job: the Usenet\nstream files it checked, one at a time, until its time was up,\nnothing was due, or a stream opened.\n",
+        "required": [
+          "checked",
+          "healthy",
+          "missing",
+          "inconclusive",
+          "left",
+          "yielded"
+        ],
+        "properties": {
+          "checked": {
+            "type": "integer",
+            "description": "Files checked."
+          },
+          "healthy": {
+            "type": "integer",
+            "description": "Of those",
+            "files whose articles are all there.": null
+          },
+          "missing": {
+            "type": "integer",
+            "description": "Of those",
+            "files with articles gone (suspect or unhealthy).": null
+          },
+          "inconclusive": {
+            "type": "integer",
+            "description": "Of those",
+            "files the check could not decide.": null
+          },
+          "left": {
+            "type": "integer",
+            "description": "Files due but not checked (time up",
+            "or a stream opened).": null
+          },
+          "yielded": {
+            "type": "boolean",
+            "description": "An open stream stopped the job."
+          }
+        }
+      },
+      "DownloadClientRedownloadJobResult": {
+        "type": "object",
+        "description": "The `result` (and `progress`) of a `download-client-redownload` job:\nthe catalog files of a deleted or changed download client's gone\nsource, removed, and their titles searched again.\n",
+        "required": [
+          "files",
+          "removed",
+          "failed",
+          "searched"
+        ],
+        "properties": {
+          "files": {
+            "type": "integer",
+            "description": "Files on the gone source when the job started."
+          },
+          "removed": {
+            "type": "integer",
+            "description": "Files removed from the catalog."
+          },
+          "failed": {
+            "type": "integer",
+            "description": "Files that could not be removed; they stay."
+          },
+          "searched": {
+            "type": "integer",
+            "description": "Monitored titles searched again."
+          }
+        }
+      },
+      "StrmExportJobResult": {
+        "type": "object",
+        "description": "The `result` of an `export_strm` job: how its last pass of the\n`.strm` export went. `GET /api/v1/admin/schedules` shows the same\npass as the `export.strm` timer's status.\n",
+        "required": [
+          "state",
+          "message",
+          "written",
+          "removed",
+          "errors"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "error",
+              "off"
+            ],
+            "description": "`ok`: the folder is up to date. `error`: nothing, or not\neverything, was written (the job fails). `off`: the export is off.\n"
+          },
+          "message": {
+            "type": "string",
+            "description": "What happened",
+            "for people.": null
+          },
+          "written": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files written (new or changed)."
+          },
+          "removed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Stale `.strm` files removed."
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The files that could not be written or removed, with why."
+          }
+        }
+      },
       "TitleReleaseSearchInput": {
         "type": "object",
         "additionalProperties": false,
@@ -27407,6 +27788,18 @@
             "format": "date-time",
             "nullable": true,
             "description": "When moss searches a `wanted` request again on its own: after a\ndownload failed because the Usenet providers were unavailable, the\nretry time (10 minutes, then 30 minutes, 1 hour, then 6 hours for\neach such failure in a row); else the last search plus 6 hours (a\nrequest never searched: from when it was made or approved). Null\nfor other states. The search runs at the next sweep after this\ntime (the sweep runs every 15 minutes).\n"
+          },
+          "poster_url": {
+            "type": "string",
+            "description": "The request image route of the title's poster (backdrop, logo),\nsuch as `/images/requests/{id}/poster`. Absent until moss has\ndownloaded the image (it does when the request is made), and when\nthe provider has none. Never a provider URL.\n"
+          },
+          "backdrop_url": {
+            "type": "string",
+            "description": "The request image route of the title's poster (backdrop, logo),\nsuch as `/images/requests/{id}/poster`. Absent until moss has\ndownloaded the image (it does when the request is made), and when\nthe provider has none. Never a provider URL.\n"
+          },
+          "logo_url": {
+            "type": "string",
+            "description": "The request image route of the title's poster (backdrop, logo),\nsuch as `/images/requests/{id}/poster`. Absent until moss has\ndownloaded the image (it does when the request is made), and when\nthe provider has none. Never a provider URL.\n"
           }
         }
       },

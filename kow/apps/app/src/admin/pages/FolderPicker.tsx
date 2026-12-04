@@ -5,8 +5,6 @@ import { useDirectories } from '../api/hooks'
 function messageFor(error: unknown): string {
   if (error instanceof ApiError) {
     switch (error.code) {
-      case 'loopback_only':
-        return 'The folder browser works only from the machine running Kownip until accounts exist.'
       case 'permission_denied':
         return 'Kownip cannot read that folder.'
       case 'path_not_found':

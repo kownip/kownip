@@ -255,18 +255,78 @@ test("moss's reason for refusing a value is shown on the row", async () => {
   expect(await screen.findByText('too many for this disk')).toBeTruthy()
 })
 
-test('a loopback refusal explains where to change settings', async () => {
+const proxies = (over: Record<string, unknown> = {}) => setting({
+  key: 'KOWNIP_SERVER_TRUSTED_PROXIES', type: 'string', value: '127.0.0.0/8, ::1', default: '127.0.0.0/8, ::1', advanced: false, ...over,
+})
+
+test('trusted proxies have their own Proxy section, one address on each line', async () => {
   localStorage.setItem('kow.settings.advanced', '1')
-  mount((_url, init) =>
-    init?.method === 'PATCH'
-      ? json({ error: { code: 'loopback_only', message: 'no' } }, 403)
-      : json({ items }),
-    '/jobs/settings',
-  )
-  const input = await screen.findByRole('textbox', { name: 'Background Workers' })
-  fireEvent.change(input, { target: { value: '3' } })
-  fireEvent.blur(input)
-  expect(await screen.findByText(/only accepts changes from the machine it runs on/)).toBeTruthy()
+  items.push(proxies())
+  let patched: unknown
+  mount((_url, init) => {
+    if (init?.method === 'PATCH') {
+      patched = JSON.parse(String(init.body))
+      items[items.length - 1] = proxies({ value: '127.0.0.0/8, ::1, 10.0.3.100', source: 'file' })
+    }
+    return json({ items })
+  })
+  const section = (await screen.findByRole('heading', { name: 'Proxy' })).closest('section')!
+  expect(within(section).getByText(/reads the visitor's real address from the X-Forwarded-For header/)).toBeTruthy()
+  const field = within(section).getByRole('textbox', { name: 'Trusted Proxies' }) as HTMLTextAreaElement
+  expect(field.value).toBe('127.0.0.0/8\n::1')
+  fireEvent.change(field, { target: { value: '127.0.0.0/8\n::1\n10.0.3.100\n' } })
+  fireEvent.blur(field)
+  await waitFor(() => expect(patched).toEqual({ KOWNIP_SERVER_TRUSTED_PROXIES: '127.0.0.0/8, ::1, 10.0.3.100' }))
+  await waitFor(() => expect(field.value).toBe('127.0.0.0/8\n::1\n10.0.3.100'))
+  const server = screen.getByRole('heading', { name: 'Server' }).closest('section')!
+  expect(within(server).queryByText('Trusted Proxies')).toBeNull()
+})
+
+test('the metrics token is a write-only secret in the Server section', async () => {
+  localStorage.setItem('kow.settings.advanced', '1')
+  const help = 'A Prometheus server on another computer sends this token to read /metrics. Leave empty to allow only admins and this computer.'
+  items.push(setting({ key: 'KOWNIP_METRICS_TOKEN', type: 'secret', set: false, description: help }))
+  let patched: unknown
+  mount((_url, init) => {
+    if (init?.method === 'PATCH') patched = JSON.parse(String(init.body))
+    return json({ items })
+  })
+  const server = (await screen.findByRole('heading', { name: 'Server' })).closest('section')!
+  expect(within(server).getByText('Metrics Token')).toBeTruthy()
+  expect(within(server).getByText(help)).toBeTruthy()
+  expect(within(server).getByText('Not set')).toBeTruthy()
+  fireEvent.click(within(server).getByRole('button', { name: 'Add token' }))
+  const field = within(server).getByPlaceholderText('Paste your token') as HTMLInputElement
+  expect(field.type).toBe('password')
+  fireEvent.change(field, { target: { value: ' scrape-token ' } })
+  fireEvent.click(within(server).getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(patched).toEqual({ KOWNIP_METRICS_TOKEN: 'scrape-token' }))
+})
+
+test('an unchanged proxy list is not sent', async () => {
+  items.push(proxies())
+  const fetches = vi.fn()
+  mount((_url, init) => { if (init?.method === 'PATCH') fetches(); return json({ items }) })
+  const field = await screen.findByRole('textbox', { name: 'Trusted Proxies' })
+  fireEvent.change(field, { target: { value: '127.0.0.0/8, ::1' } })
+  fireEvent.blur(field)
+  expect((field as HTMLTextAreaElement).value).toBe('127.0.0.0/8\n::1')
+  expect(fetches).not.toHaveBeenCalled()
+})
+
+test('the Proxy section names an address that sent a forwarding header but is not trusted', async () => {
+  items.push(proxies())
+  mount(() => json({ items, untrusted_proxy: '10.0.3.100' }))
+  const section = (await screen.findByRole('heading', { name: 'Proxy' })).closest('section')!
+  const notice = within(section).getByLabelText('Proxy notice')
+  expect(notice.textContent).toBe('Requests with a forwarding header came from 10.0.3.100, which is not a trusted proxy. If this is your proxy, add it.')
+})
+
+test('there is no proxy notice when every forwarding header came from a trusted proxy', async () => {
+  items.push(proxies())
+  mount(() => json({ items }))
+  const section = (await screen.findByRole('heading', { name: 'Proxy' })).closest('section')!
+  expect(within(section).queryByLabelText('Proxy notice')).toBeNull()
 })
 
 test('a failed load offers a retry', async () => {

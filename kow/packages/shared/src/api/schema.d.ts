@@ -104,7 +104,17 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Prometheus metrics */
+        /**
+         * Prometheus metrics
+         * @description A request may read the metrics when one of these is true: the caller
+         *     is a signed-in administrator (`bearerAuth` or `cookieAuth`); it sends
+         *     `Authorization: Bearer <KOWNIP_METRICS_TOKEN>` (`metricsToken`); or its
+         *     client address is loopback (a Prometheus on this computer needs no
+         *     setup). Behind a trusted proxy the client address is the one the proxy
+         *     reports (see `KOWNIP_SERVER_TRUSTED_PROXIES`), so a visitor through the
+         *     proxy is not loopback. Any other request gets the same 404 as a path
+         *     no route serves.
+         */
         get: operations["getMetrics"];
         put?: never;
         post?: never;
@@ -168,7 +178,8 @@ export interface paths {
          *
          *     Secrets are never returned: their rows have `type: secret`, no
          *     `value`, and `set` says whether one is configured. The metadata API keys
-         *     (`KOWNIP_METADATA_TMDB_API_KEY`, `KOWNIP_METADATA_TVDB_API_KEY`) are writable secrets: send a
+         *     (`KOWNIP_METADATA_TMDB_API_KEY`, `KOWNIP_METADATA_TVDB_API_KEY`) and the
+         *     metrics token (`KOWNIP_METRICS_TOKEN`) are writable secrets: send a
          *     string to store one (it applies at once, and is never shown again) or
          *     `null` to remove it, which falls back to the environment, a key file or
          *     the key built into the server. The `_FILE` forms of the secrets and the settings the API
@@ -229,9 +240,12 @@ export interface paths {
          *     from the new directory's filesystem at the next start, and finished
          *     segments already cached stay in the old folder.
          *
-         *     Until accounts exist, this operation is accepted only from a loopback
-         *     address; any other peer gets `403 loopback_only`. The restriction goes
-         *     away when `adminToken` is enforced.
+         *     `KOWNIP_SERVER_TRUSTED_PROXIES` lists the reverse proxies whose
+         *     `X-Forwarded-For` header kownip reads: IP addresses or CIDR ranges,
+         *     separated by commas, spaces or new lines. It is stored as one line with
+         *     each entry once, a range cut to its network address
+         *     (`10.0.3.7/24` becomes `10.0.3.0/24`), joined with `, `. Empty trusts
+         *     no proxy. A change applies to the next request.
          */
         patch: operations["patchConfig"];
         trace?: never;
@@ -2516,10 +2530,8 @@ export interface paths {
          *     cap exists in the listing; the total is not counted. To narrow the
          *     listing, request a child's `path`. There is no name filter yet.
          *
-         *     The operation exposes the host's directory names, so it is
-         *     loopback-only (`403 loopback_only`) until accounts exist, like
-         *     `patchConfig`, but unlike `patchConfig` the read is gated too: GET is
-         *     refused from a remote address as well.
+         *     The operation exposes the host's directory names, so it needs an
+         *     administrator.
          */
         get: operations["listDirectories"];
         put?: never;
@@ -3058,8 +3070,8 @@ export interface paths {
          *     subfolders look like libraries, so one odd folder does not turn the
          *     whole root into a single `library`.
          *
-         *     Like `listDirectories`, it names host directories, so it is
-         *     loopback-only (`403 loopback_only`) until accounts exist.
+         *     Like `listDirectories`, it names host directories, so it needs an
+         *     administrator.
          */
         get: operations["previewLibraryImport"];
         put?: never;
@@ -5452,7 +5464,9 @@ export interface paths {
         /**
          * Change your own password
          * @description Needs the current password. Ends every other session of the caller
-         *     and keeps the one that made the request. A wrong current password
+         *     and keeps the one that made the request, and revokes every refresh
+         *     token other apps hold for the caller (OpenID Connect), so those apps
+         *     must sign in again. A wrong current password
          *     counts toward the same limiter as `login` (429 `too_many_attempts`).
          */
         post: operations["changePassword"];
@@ -5528,8 +5542,9 @@ export interface paths {
          * @description Sign-in uses discoverable credentials only: there is no username, the
          *     authenticator picks the account. Pass `options` to
          *     `navigator.credentials.get()` and send the result to
-         *     `finishPasskeySignIn`. Answers 429 `too_many_attempts` while too many
-         *     sign-ins are in progress.
+         *     `finishPasskeySignIn`. One client address may start 20 sign-ins per
+         *     minute; past that it gets 429 `rate_limited`. While 10,000 sign-ins
+         *     are in progress on the server, a start gets 429 `too_many_attempts`.
          */
         post: operations["startPasskeySignIn"];
         delete?: never;
@@ -5759,8 +5774,10 @@ export interface paths {
         head?: never;
         /**
          * Update a user
-         * @description Any subset of the fields. Disabling a user or resetting the password
-         *     ends all of that user's sessions. A change that would leave no
+         * @description Any subset of the fields. Disabling a user, resetting the password or
+         *     demoting an administrator ends all of that user's sessions and revokes
+         *     every refresh token other apps hold for them (OpenID Connect). A
+         *     change that would leave no
          *     enabled administrator (demoting or disabling the last one, yourself
          *     included) answers 409 `last_admin`.
          */
@@ -7297,7 +7314,6 @@ export interface components {
          *     - `files_not_writable` (403): The server cannot write to the library folder.
          *     - `forbidden` (403): The operation needs an administrator.
          *     - `forbidden_origin` (403): The page origin may not open a Lounge Room socket.
-         *     - `loopback_only` (403): The operation is open only from a loopback address.
          *     - `missing_permission` (403): The user lacks a permission the request needs; `details.permission` names it.
          *     - `online_search_disabled` (403): Online search is turned off for users.
          *     - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
@@ -7372,7 +7388,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "loopback_only" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -8114,6 +8130,15 @@ export interface components {
          */
         Config: {
             items: components["schemas"]["ConfigSetting"][];
+            /**
+             * @description The last address that sent an `X-Forwarded-For` header but is not
+             *     in `KOWNIP_SERVER_TRUSTED_PROXIES`, so kownip ignored the header and
+             *     took that address as the client. Kept in memory: only the last one,
+             *     since start. Absent when there is none, or when the list now trusts
+             *     it. If it is your reverse proxy, add it to the list.
+             * @example 10.0.3.100
+             */
+            untrusted_proxy?: string;
         };
         /** @description One setting. */
         ConfigSetting: {
@@ -8308,6 +8333,23 @@ export interface components {
             KOWNIP_PLAYBACK_RESUME_MAX_PERCENT?: number | null;
             /** @description The name of this server, shown on the admin dashboard. Empty for none. */
             KOWNIP_SERVER_NAME?: string | null;
+            /**
+             * @description The reverse proxies whose `X-Forwarded-For` header kownip reads:
+             *     IP addresses or CIDR ranges, separated by commas, spaces or new
+             *     lines. Empty trusts no proxy. Default `127.0.0.0/8, ::1`. A request
+             *     from a listed address takes its client address from the header
+             *     (the first entry from the right that is not a listed proxy); a
+             *     request from any other address keeps its own address and the header
+             *     is ignored. A value that is not an address or a range is
+             *     `400 invalid_value`.
+             */
+            KOWNIP_SERVER_TRUSTED_PROXIES?: string | null;
+            /**
+             * @description The bearer token a monitor on another computer sends to read
+             *     `/metrics`. `null` removes it; then only administrators and this
+             *     computer may read `/metrics`. Applies at once. Never returned.
+             */
+            KOWNIP_METRICS_TOKEN?: string | null;
             /** @description The scan schedule a new library gets when its create request leaves `scan_schedule` and `scan_interval_s` out, as an interval, a cron schedule or `manual`. Existing libraries keep theirs. */
             KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE?: string | null;
             /**
@@ -11998,10 +12040,8 @@ export interface components {
             };
         };
         /**
-         * @description The caller is not allowed to do this. Codes seen: `forbidden` (the
-         *     operation needs an administrator) and `loopback_only` (a config write
-         *     or a directory listing from a non-loopback address; this stays as a
-         *     second lock on top of the administrator check).
+         * @description The caller is not allowed to do this (`forbidden`: the operation needs
+         *     an administrator).
          */
         Forbidden: {
             headers: {
@@ -12246,6 +12286,15 @@ export interface operations {
                      *     kownip_http_requests_in_flight 1
                      */
                     "text/plain": string;
+                };
+            };
+            /** @description The caller may not read the metrics (`not_found`, as for an unknown path). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -15395,7 +15444,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             /**
              * @description `permission_denied` when the directory cannot be read, or
-             *     `loopback_only` when the request comes from a non-loopback address.
+             *     `forbidden` when the caller is not an administrator.
              */
             403: {
                 headers: {
@@ -16398,7 +16447,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             /**
              * @description `permission_denied` when the folder cannot be read, or
-             *     `loopback_only` when the request comes from a non-loopback address.
+             *     `forbidden` when the caller is not an administrator.
              */
             403: {
                 headers: {
@@ -19668,7 +19717,21 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            429: components["responses"]["TooManyAttempts"];
+            /**
+             * @description This client address started 20 sign-ins in the last minute
+             *     (`rate_limited`), or too many sign-ins are in progress on the
+             *     server (`too_many_attempts`). Wait `Retry-After` seconds.
+             */
+            429: {
+                headers: {
+                    /** @description Seconds to wait. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     finishPasskeySignIn: {

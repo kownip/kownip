@@ -20,8 +20,8 @@ info:
     marked `security: []`: the health check, the server information
     (`/api/v1/server`), `login`, `logout`, the setup operations, the signed
     `/video/` link, the `/x/` per-file URLs (an access key and a mac) and the
-    `/dav/` WebDAV share (HTTP Basic with an access key). `/metrics` keeps its own
-    `adminToken`, which is not enforced yet. Operations tagged only `admin`
+    `/dav/` WebDAV share (HTTP Basic with an access key). `/metrics` has its own
+    rule (see `getMetrics`). Operations tagged only `admin`
     also need an administrator and answer 403 `forbidden` otherwise.
 
     **Conventions.** Everything under `/api/v1/` is JSON. Errors use the
@@ -92,7 +92,7 @@ tags:
       Grouping for monitors, not a surface: the `admin` and `user` rule above
       does not apply to it. It marks the endpoints a monitor calls without a
       user session: `/healthz`, which needs no credentials, and `/metrics`,
-      which needs the `adminToken` (not enforced yet).
+      which an administrator, the `metricsToken` or this computer may read.
 security:
   - bearerAuth: []
   - cookieAuth: []
@@ -188,9 +188,21 @@ paths:
     get:
       operationId: getMetrics
       summary: Prometheus metrics
+      description: |
+        A request may read the metrics when one of these is true: the caller
+        is a signed-in administrator (`bearerAuth` or `cookieAuth`); it sends
+        `Authorization: Bearer <KOWNIP_METRICS_TOKEN>` (`metricsToken`); or its
+        client address is loopback (a Prometheus on this computer needs no
+        setup). Behind a trusted proxy the client address is the one the proxy
+        reports (see `KOWNIP_SERVER_TRUSTED_PROXIES`), so a visitor through the
+        proxy is not loopback. Any other request gets the same 404 as a path
+        no route serves.
       tags: [admin, ops]
       security:
-        - adminToken: []
+        - metricsToken: []
+        - bearerAuth: []
+        - cookieAuth: []
+        - {}
       responses:
         "200":
           description: Metrics in the Prometheus text exposition format.
@@ -201,6 +213,11 @@ paths:
                 # HELP kownip_http_requests_in_flight HTTP requests being served.
                 # TYPE kownip_http_requests_in_flight gauge
                 kownip_http_requests_in_flight 1
+        "404":
+          description: The caller may not read the metrics (`not_found`, as for an unknown path).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/dashboard:
     get:
       operationId: getDashboard
@@ -262,7 +279,8 @@ paths:
 
         Secrets are never returned: their rows have `type: secret`, no
         `value`, and `set` says whether one is configured. The metadata API keys
-        (`KOWNIP_METADATA_TMDB_API_KEY`, `KOWNIP_METADATA_TVDB_API_KEY`) are writable secrets: send a
+        (`KOWNIP_METADATA_TMDB_API_KEY`, `KOWNIP_METADATA_TVDB_API_KEY`) and the
+        metrics token (`KOWNIP_METRICS_TOKEN`) are writable secrets: send a
         string to store one (it applies at once, and is never shown again) or
         `null` to remove it, which falls back to the environment, a key file or
         the key built into the server. The `_FILE` forms of the secrets and the settings the API
@@ -332,9 +350,12 @@ paths:
         from the new directory's filesystem at the next start, and finished
         segments already cached stay in the old folder.
 
-        Until accounts exist, this operation is accepted only from a loopback
-        address; any other peer gets `403 loopback_only`. The restriction goes
-        away when `adminToken` is enforced.
+        `KOWNIP_SERVER_TRUSTED_PROXIES` lists the reverse proxies whose
+        `X-Forwarded-For` header kownip reads: IP addresses or CIDR ranges,
+        separated by commas, spaces or new lines. It is stored as one line with
+        each entry once, a range cut to its network address
+        (`10.0.3.7/24` becomes `10.0.3.0/24`), joined with `, `. Empty trusts
+        no proxy. A change applies to the next request.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -3946,10 +3967,8 @@ paths:
         cap exists in the listing; the total is not counted. To narrow the
         listing, request a child's `path`. There is no name filter yet.
 
-        The operation exposes the host's directory names, so it is
-        loopback-only (`403 loopback_only`) until accounts exist, like
-        `patchConfig`, but unlike `patchConfig` the read is gated too: GET is
-        refused from a remote address as well.
+        The operation exposes the host's directory names, so it needs an
+        administrator.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -3978,7 +3997,7 @@ paths:
         "403":
           description: |
             `permission_denied` when the directory cannot be read, or
-            `loopback_only` when the request comes from a non-loopback address.
+            `forbidden` when the caller is not an administrator.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -4984,8 +5003,8 @@ paths:
         subfolders look like libraries, so one odd folder does not turn the
         whole root into a single `library`.
 
-        Like `listDirectories`, it names host directories, so it is
-        loopback-only (`403 loopback_only`) until accounts exist.
+        Like `listDirectories`, it names host directories, so it needs an
+        administrator.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -5014,7 +5033,7 @@ paths:
         "403":
           description: |
             `permission_denied` when the folder cannot be read, or
-            `loopback_only` when the request comes from a non-loopback address.
+            `forbidden` when the caller is not an administrator.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -8091,7 +8110,9 @@ paths:
       summary: Change your own password
       description: |
         Needs the current password. Ends every other session of the caller
-        and keeps the one that made the request. A wrong current password
+        and keeps the one that made the request, and revokes every refresh
+        token other apps hold for the caller (OpenID Connect), so those apps
+        must sign in again. A wrong current password
         counts toward the same limiter as `login` (429 `too_many_attempts`).
       tags: [admin, user]
       security:
@@ -8217,8 +8238,9 @@ paths:
         Sign-in uses discoverable credentials only: there is no username, the
         authenticator picks the account. Pass `options` to
         `navigator.credentials.get()` and send the result to
-        `finishPasskeySignIn`. Answers 429 `too_many_attempts` while too many
-        sign-ins are in progress.
+        `finishPasskeySignIn`. One client address may start 20 sign-ins per
+        minute; past that it gets 429 `rate_limited`. While 10,000 sign-ins
+        are in progress on the server, a start gets 429 `too_many_attempts`.
       tags: [admin, user]
       security: []
       responses:
@@ -8233,7 +8255,17 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "429":
-          $ref: "#/components/responses/TooManyAttempts"
+          description: |
+            This client address started 20 sign-ins in the last minute
+            (`rate_limited`), or too many sign-ins are in progress on the
+            server (`too_many_attempts`). Wait `Retry-After` seconds.
+          headers:
+            Retry-After:
+              description: Seconds to wait.
+              schema: { type: integer }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/auth/passkey/finish:
     post:
       operationId: finishPasskeySignIn
@@ -8718,8 +8750,10 @@ paths:
       operationId: updateUser
       summary: Update a user
       description: |
-        Any subset of the fields. Disabling a user or resetting the password
-        ends all of that user's sessions. A change that would leave no
+        Any subset of the fields. Disabling a user, resetting the password or
+        demoting an administrator ends all of that user's sessions and revokes
+        every refresh token other apps hold for them (OpenID Connect). A
+        change that would leave no
         enabled administrator (demoting or disabling the last one, yourself
         included) answers 409 `last_admin`.
       tags: [admin]
@@ -10120,12 +10154,13 @@ paths:
               schema: { type: string }
 components:
   securitySchemes:
-    adminToken:
+    metricsToken:
       type: http
       scheme: bearer
       description: |
-        Placeholder for `/metrics`, not enforced. Intended: a scrape credential
-        for monitors.
+        `KOWNIP_METRICS_TOKEN`, sent as `Authorization: Bearer <token>`. Only
+        `/metrics` reads it, for a monitor on another computer. Empty (the
+        default) turns it off.
     bearerAuth:
       type: http
       scheme: bearer
@@ -10413,10 +10448,8 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     Forbidden:
       description: |
-        The caller is not allowed to do this. Codes seen: `forbidden` (the
-        operation needs an administrator) and `loopback_only` (a config write
-        or a directory listing from a non-loopback address; this stays as a
-        second lock on top of the administrator check).
+        The caller is not allowed to do this (`forbidden`: the operation needs
+        an administrator).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -11275,7 +11308,6 @@ components:
         - `files_not_writable` (403): The server cannot write to the library folder.
         - `forbidden` (403): The operation needs an administrator.
         - `forbidden_origin` (403): The page origin may not open a Lounge Room socket.
-        - `loopback_only` (403): The operation is open only from a loopback address.
         - `missing_permission` (403): The user lacks a permission the request needs; `details.permission` names it.
         - `online_search_disabled` (403): Online search is turned off for users.
         - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
@@ -11426,7 +11458,6 @@ components:
         - files_not_writable
         - forbidden
         - forbidden_origin
-        - loopback_only
         - missing_permission
         - online_search_disabled
         - password_signin_off
@@ -12281,6 +12312,15 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/ConfigSetting" }
+        untrusted_proxy:
+          type: string
+          description: |
+            The last address that sent an `X-Forwarded-For` header but is not
+            in `KOWNIP_SERVER_TRUSTED_PROXIES`, so kownip ignored the header and
+            took that address as the client. Kept in memory: only the last one,
+            since start. Absent when there is none, or when the list now trusts
+            it. If it is your reverse proxy, add it to the list.
+          examples: ["10.0.3.100"]
     ConfigSetting:
       type: object
       description: One setting.
@@ -12526,6 +12566,24 @@ components:
         KOWNIP_SERVER_NAME:
           type: [string, "null"]
           description: The name of this server, shown on the admin dashboard. Empty for none.
+        KOWNIP_SERVER_TRUSTED_PROXIES:
+          type: [string, "null"]
+          description: |
+            The reverse proxies whose `X-Forwarded-For` header kownip reads:
+            IP addresses or CIDR ranges, separated by commas, spaces or new
+            lines. Empty trusts no proxy. Default `127.0.0.0/8, ::1`. A request
+            from a listed address takes its client address from the header
+            (the first entry from the right that is not a listed proxy); a
+            request from any other address keeps its own address and the header
+            is ignored. A value that is not an address or a range is
+            `400 invalid_value`.
+        KOWNIP_METRICS_TOKEN:
+          type: [string, "null"]
+          maxLength: 512
+          description: |
+            The bearer token a monitor on another computer sends to read
+            `/metrics`. `null` removes it; then only administrators and this
+            computer may read `/metrics`. Applies at once. Never returned.
         KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE:
           type: [string, "null"]
           description: The scan schedule a new library gets when its create request leaves `scan_schedule` and `scan_interval_s` out, as an interval, a cron schedule or `manual`. Existing libraries keep theirs.
