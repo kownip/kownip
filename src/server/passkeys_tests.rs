@@ -350,3 +350,39 @@ async fn admin_lists_and_deletes_passkeys() {
         .await;
     assert_eq!(again.status, 404);
 }
+
+fn start_request() -> http::Request<axum::body::Body> {
+    http::Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/auth/passkey/start")
+        .body(axum::body::Body::empty())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn sign_in_starts_are_limited_per_client_address() {
+    let server = server().await;
+    for n in 0..20 {
+        let started = server
+            .send_from("203.0.113.9:5555", None, start_request())
+            .await;
+        assert_eq!(started.status, 200, "start {n}");
+    }
+    let limited = server
+        .send_from("203.0.113.9:5555", None, start_request())
+        .await;
+    assert_eq!(limited.status, 429);
+    assert_eq!(limited.error_code(), "rate_limited");
+    assert_eq!(limited.header(http::header::RETRY_AFTER), "60");
+    let other = server
+        .send_from("198.51.100.4:5555", None, start_request())
+        .await;
+    assert_eq!(other.status, 200);
+    let proxied = server
+        .send_from("127.0.0.1:40000", Some("192.0.2.1"), start_request())
+        .await;
+    assert_eq!(
+        proxied.status, 200,
+        "a client behind the proxy has its own limit"
+    );
+}

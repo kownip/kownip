@@ -108,7 +108,7 @@ impl Harness {
         passkey: &Info,
         handle: Uuid,
     ) -> (String, serde_json::Value) {
-        let (ceremony, options) = self.service.start_login().await.expect("start login");
+        let (ceremony, options) = self.service.start_login(None).await.expect("start login");
         let id = URL_SAFE_NO_PAD.encode(self.credential_bytes(&passkey.id).await);
         let mut options = options;
         options["publicKey"]["allowCredentials"] =
@@ -170,7 +170,7 @@ async fn unavailable_without_a_usable_public_url() {
             Err(Error::Unavailable)
         ));
         assert!(matches!(
-            h.service.start_login().await,
+            h.service.start_login(None).await,
             Err(Error::Unavailable)
         ));
     }
@@ -408,13 +408,70 @@ async fn remove_password_needs_a_passkey() {
 async fn too_many_ceremonies_are_busy() {
     let h = Harness::new().await;
     for _ in 0..MAX_CEREMONIES {
-        h.service.start_login().await.expect("start");
+        h.service.start_login(None).await.expect("start");
     }
-    let err = h.service.start_login().await.unwrap_err();
+    let err = h.service.start_login(None).await.unwrap_err();
     assert!(matches!(err, Error::Busy), "{err:?}");
     // Expired ceremonies make room again.
     h.advance_ms(CEREMONY_TTL_MS + 1);
-    h.service.start_login().await.expect("room again");
+    h.service.start_login(None).await.expect("room again");
+}
+
+#[tokio::test]
+async fn a_full_sign_in_store_does_not_block_registration() {
+    let h = Harness::new().await;
+    let user = h.user("alice").await;
+    for _ in 0..MAX_CEREMONIES {
+        h.service.start_login(None).await.expect("start");
+    }
+    assert!(matches!(
+        h.service.start_login(None).await,
+        Err(Error::Busy)
+    ));
+    let info = h.register(&user, &mut soft(), "Laptop").await;
+    assert_eq!(info.name, "Laptop");
+}
+
+#[tokio::test]
+async fn sign_in_starts_are_limited_per_address() {
+    let h = Harness::new().await;
+    let ip = |text: &str| Some(text.parse::<IpAddr>().unwrap());
+    for _ in 0..LOGIN_STARTS_PER_WINDOW {
+        h.service
+            .start_login(ip("203.0.113.9"))
+            .await
+            .expect("start");
+        h.advance_ms(1_000);
+    }
+    let err = h.service.start_login(ip("203.0.113.9")).await.unwrap_err();
+    assert!(
+        matches!(err, Error::RateLimited(wait) if wait == Duration::from_secs(40)),
+        "{err:?}"
+    );
+    h.service
+        .start_login(ip("198.51.100.4"))
+        .await
+        .expect("another address has its own budget");
+    for _ in 0..LOGIN_STARTS_PER_WINDOW {
+        h.service
+            .start_login(ip("2001:db8:1:2::1"))
+            .await
+            .expect("start");
+    }
+    let err = h
+        .service
+        .start_login(ip("2001:db8:1:2::ffff"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, Error::RateLimited(_)),
+        "one /64 shares a budget"
+    );
+    h.advance_ms(40_000);
+    h.service
+        .start_login(ip("203.0.113.9"))
+        .await
+        .expect("the oldest start left the window");
 }
 
 #[tokio::test]

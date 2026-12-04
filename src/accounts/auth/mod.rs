@@ -413,7 +413,7 @@ impl Limiter {
 /// The limiter key of a client address. An IPv6 client is keyed by its /64,
 /// the block one host is normally given, so it cannot step around the limit by
 /// changing the low bits.
-fn address_key(ip: std::net::IpAddr) -> String {
+pub(crate) fn address_key(ip: std::net::IpAddr) -> String {
     match ip {
         std::net::IpAddr::V4(v4) => v4.to_string(),
         std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {

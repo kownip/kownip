@@ -4,7 +4,9 @@
 //! deletes passkeys. HTTP routes sit on top of it elsewhere.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
@@ -14,17 +16,23 @@ use webauthn_rs::prelude::{
 };
 use webauthn_rs_proto::ResidentKeyRequirement;
 
-use super::users;
+use super::{auth, users};
 use crate::platform::config::publicurl::PublicUrl;
 use crate::platform::db::{self, Db, Row};
+use crate::platform::ratelimit::SlidingWindow;
 use crate::timestamp::Timestamp;
 
 /// The longest passkey name, in characters.
 pub const MAX_NAME_CHARS: usize = 64;
 /// How long a started ceremony stays valid, in milliseconds.
 pub const CEREMONY_TTL_MS: i64 = 5 * 60 * 1000;
-/// How many ceremonies may be in progress at once.
+/// How many ceremonies of one kind, registration or sign-in, may be in
+/// progress at once.
 pub const MAX_CEREMONIES: usize = 10_000;
+/// How many sign-ins one client address may start per [`LOGIN_START_WINDOW`].
+pub const LOGIN_STARTS_PER_WINDOW: usize = 20;
+/// The window of [`LOGIN_STARTS_PER_WINDOW`].
+pub const LOGIN_START_WINDOW: Duration = Duration::from_secs(60);
 
 /// A stored passkey as clients see it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +70,10 @@ pub enum Error {
     /// Too many ceremonies are in progress.
     #[error("passkeys: too many sign-in attempts in progress")]
     Busy,
+    /// The client address started too many sign-ins; it may start one again
+    /// after the wait.
+    #[error("passkeys: too many sign-ins started from this address")]
+    RateLimited(Duration),
     /// The authenticator response failed verification.
     #[error("passkeys: the authenticator response was rejected: {0}")]
     Rejected(String),
@@ -85,19 +97,53 @@ pub enum Error {
 /// The result of a passkeys operation.
 pub type Result<T> = std::result::Result<T, Error>;
 
-enum Pending {
-    Register {
-        user_id: String,
-        state: PasskeyRegistration,
-    },
-    Login {
-        state: DiscoverableAuthentication,
-    },
+struct Registration {
+    user_id: String,
+    state: PasskeyRegistration,
 }
 
-struct Ceremony {
-    pending: Pending,
+struct Ceremony<T> {
+    pending: T,
     expires_at: i64,
+}
+
+/// The started ceremonies of one kind, by id.
+struct Ceremonies<T>(Mutex<HashMap<String, Ceremony<T>>>);
+
+impl<T> Ceremonies<T> {
+    fn new() -> Ceremonies<T> {
+        Ceremonies(Mutex::new(HashMap::new()))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Ceremony<T>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Stores a started ceremony and returns its id. Expired ones go first; a
+    /// full store reports [`Error::Busy`].
+    fn insert(&self, now: i64, pending: T) -> Result<String> {
+        let mut map = self.lock();
+        map.retain(|_, c| c.expires_at > now);
+        if map.len() >= MAX_CEREMONIES {
+            return Err(Error::Busy);
+        }
+        let id = users::new_id(16)?;
+        map.insert(
+            id.clone(),
+            Ceremony {
+                pending,
+                expires_at: now + CEREMONY_TTL_MS,
+            },
+        );
+        Ok(id)
+    }
+
+    /// Removes a ceremony, so it works once, and returns it if it has not
+    /// expired.
+    fn take(&self, now: i64, id: &str) -> Option<T> {
+        let ceremony = self.lock().remove(id)?;
+        (ceremony.expires_at > now).then_some(ceremony.pending)
+    }
 }
 
 /// Runs the passkey ceremonies and keeps the stored credentials.
@@ -105,7 +151,9 @@ pub struct Service {
     signin: Arc<super::signin::SignIn>,
     db: Db,
     users: Arc<users::Service>,
-    ceremonies: Mutex<HashMap<String, Ceremony>>,
+    registrations: Ceremonies<Registration>,
+    logins: Ceremonies<DiscoverableAuthentication>,
+    login_starts: SlidingWindow<String>,
     now: users::Clock,
 }
 
@@ -124,7 +172,13 @@ impl Service {
             signin,
             db,
             users,
-            ceremonies: Mutex::new(HashMap::new()),
+            registrations: Ceremonies::new(),
+            logins: Ceremonies::new(),
+            login_starts: SlidingWindow::with_clock(
+                LOGIN_START_WINDOW,
+                MAX_CEREMONIES,
+                Arc::clone(&now),
+            ),
             now,
         }
     }
@@ -142,41 +196,6 @@ impl Service {
 
     fn now_ms(&self) -> i64 {
         (self.now)().0
-    }
-
-    fn ceremonies(&self) -> MutexGuard<'_, HashMap<String, Ceremony>> {
-        match self.ceremonies.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        }
-    }
-
-    /// Stores a started ceremony and returns its id. Expired ones go first; a
-    /// full store reports [`Error::Busy`].
-    fn insert(&self, pending: Pending) -> Result<String> {
-        let now = self.now_ms();
-        let mut map = self.ceremonies();
-        map.retain(|_, c| c.expires_at > now);
-        if map.len() >= MAX_CEREMONIES {
-            return Err(Error::Busy);
-        }
-        let id = users::new_id(16)?;
-        map.insert(
-            id.clone(),
-            Ceremony {
-                pending,
-                expires_at: now + CEREMONY_TTL_MS,
-            },
-        );
-        Ok(id)
-    }
-
-    /// Removes a ceremony, so it works once, and returns it if it has not
-    /// expired.
-    fn take(&self, id: &str) -> Option<Pending> {
-        let now = self.now_ms();
-        let ceremony = self.ceremonies().remove(id)?;
-        (ceremony.expires_at > now).then_some(ceremony.pending)
     }
 
     // --- registration --------------------------------------------------
@@ -214,10 +233,13 @@ impl Service {
             .get_or_insert_with(Default::default);
         selection.resident_key = Some(ResidentKeyRequirement::Required);
         selection.require_resident_key = true;
-        let ceremony = self.insert(Pending::Register {
-            user_id: user.id.clone(),
-            state,
-        })?;
+        let ceremony = self.registrations.insert(
+            self.now_ms(),
+            Registration {
+                user_id: user.id.clone(),
+                state,
+            },
+        )?;
         Ok((ceremony, to_json(&ccr)?))
     }
 
@@ -232,8 +254,8 @@ impl Service {
     ) -> Result<Info> {
         let webauthn = self.webauthn()?;
         let name = clean_name(name)?;
-        let state = match self.take(ceremony_id) {
-            Some(Pending::Register { user_id, state }) if user_id == user.id => state,
+        let state = match self.registrations.take(self.now_ms(), ceremony_id) {
+            Some(Registration { user_id, state }) if user_id == user.id => state,
             _ => return Err(Error::UnknownCeremony),
         };
         let credential: RegisterPublicKeyCredential =
@@ -278,14 +300,21 @@ impl Service {
 
     // --- sign-in -------------------------------------------------------
 
-    /// Starts a username-less sign-in. Returns the ceremony id and the request
-    /// options for the browser.
-    pub async fn start_login(&self) -> Result<(String, serde_json::Value)> {
+    /// Starts a username-less sign-in for the client at `client`. Returns the
+    /// ceremony id and the request options for the browser. One address may
+    /// start [`LOGIN_STARTS_PER_WINDOW`] sign-ins per [`LOGIN_START_WINDOW`];
+    /// past that it gets [`Error::RateLimited`].
+    pub async fn start_login(&self, client: Option<IpAddr>) -> Result<(String, serde_json::Value)> {
         let webauthn = self.webauthn()?;
+        if let Some(ip) = client {
+            self.login_starts
+                .take(&auth::address_key(ip), LOGIN_STARTS_PER_WINDOW)
+                .map_err(Error::RateLimited)?;
+        }
         let (rcr, state) = webauthn
             .start_discoverable_authentication()
             .map_err(rejected)?;
-        let ceremony = self.insert(Pending::Login { state })?;
+        let ceremony = self.logins.insert(self.now_ms(), state)?;
         Ok((ceremony, to_json(&rcr)?))
     }
 
@@ -297,9 +326,8 @@ impl Service {
         credential: serde_json::Value,
     ) -> Result<users::User> {
         let webauthn = self.webauthn()?;
-        let state = match self.take(ceremony_id) {
-            Some(Pending::Login { state }) => state,
-            _ => return Err(Error::UnknownCeremony),
+        let Some(state) = self.logins.take(self.now_ms(), ceremony_id) else {
+            return Err(Error::UnknownCeremony);
         };
         let pkc: PublicKeyCredential = serde_json::from_value(credential).map_err(rejected)?;
         let (handle, cred_id) = webauthn
