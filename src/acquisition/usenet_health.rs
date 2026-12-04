@@ -503,25 +503,71 @@ impl std::fmt::Display for CheckError {
     }
 }
 
-/// Files being checked now (by the job or by hand).
-static CHECKING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+/// How long a check that must follow another check of the same file waits
+/// for that one to end.
+const CLAIM_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
-struct Checking(String);
+/// Files being checked now (by the job or by hand), each with the signal
+/// its release sends.
+static CHECKING: std::sync::LazyLock<Mutex<HashMap<String, Arc<Notify>>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+fn checking() -> std::sync::MutexGuard<'static, HashMap<String, Arc<Notify>>> {
+    CHECKING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+struct Checking {
+    id: String,
+    released: Arc<Notify>,
+}
 
 impl Checking {
-    fn claim(id: &str) -> Option<Checking> {
-        let mut set = CHECKING.lock().expect("checking");
-        set.get_or_insert_with(HashSet::new)
-            .insert(id.to_string())
-            .then(|| Checking(id.to_string()))
+    /// Claims file `id`, or returns the signal of the claim that holds it.
+    fn claim(id: &str) -> Result<Checking, Arc<Notify>> {
+        match checking().entry(id.to_string()) {
+            std::collections::hash_map::Entry::Occupied(held) => Err(Arc::clone(held.get())),
+            std::collections::hash_map::Entry::Vacant(free) => {
+                let released = Arc::new(Notify::new());
+                free.insert(Arc::clone(&released));
+                Ok(Checking {
+                    id: id.to_string(),
+                    released,
+                })
+            }
+        }
+    }
+
+    /// Claims file `id`, waiting up to `max` for the claims that hold it.
+    /// `None` when it is still held then.
+    async fn wait(id: &str, max: std::time::Duration) -> Option<Checking> {
+        let deadline = tokio::time::Instant::now() + max;
+        loop {
+            let holder = match Checking::claim(id) {
+                Ok(claim) => return Some(claim),
+                Err(holder) => holder,
+            };
+            let released = holder.notified();
+            tokio::pin!(released);
+            released.as_mut().enable();
+            let still_held = checking()
+                .get(id)
+                .is_some_and(|current| Arc::ptr_eq(current, &holder));
+            if !still_held {
+                continue;
+            }
+            if tokio::time::timeout_at(deadline, released).await.is_err() {
+                return None;
+            }
+        }
     }
 }
 
 impl Drop for Checking {
     fn drop(&mut self) {
-        if let Some(set) = CHECKING.lock().expect("checking").as_mut() {
-            set.remove(&self.0);
-        }
+        checking().remove(&self.id);
+        self.released.notify_waiters();
     }
 }
 
@@ -653,7 +699,17 @@ impl UsenetHealth {
     /// [`check`](Self::check); a second miss may start a PAR2 repair when
     /// `allow_repair`.
     async fn check_with(&self, id: &str, allow_repair: bool) -> Result<Option<Health>, CheckError> {
-        let _claim = Checking::claim(id).ok_or(CheckError::Busy)?;
+        let _claim = Checking::claim(id).map_err(|_| CheckError::Busy)?;
+        self.check_claimed(id, allow_repair).await
+    }
+
+    /// [`check_with`](Self::check_with) for a caller that holds the claim
+    /// of file `id`.
+    async fn check_claimed(
+        &self,
+        id: &str,
+        allow_repair: bool,
+    ) -> Result<Option<Health>, CheckError> {
         let target = self.target(id).await?.ok_or(CheckError::NotFound)?;
         // A queued repair checks again itself (`allow_repair` off).
         if allow_repair && super::usenet_repair::pending(id) {
@@ -855,13 +911,9 @@ impl UsenetHealth {
             (Outcome::Repaired(patches), _, job) => {
                 repair::save_patches(&self.db, &job, &patches).await?;
                 // The check that queued the repair may still hold its claim.
-                let health = loop {
-                    match self.check_with(id, false).await {
-                        Err(CheckError::Busy) => {
-                            tokio::time::sleep(std::time::Duration::from_millis(50)).await
-                        }
-                        other => break other,
-                    }
+                let health = match Checking::wait(id, CLAIM_WAIT).await {
+                    Some(_claim) => self.check_claimed(id, false).await,
+                    None => Err(CheckError::Busy),
                 };
                 let repaired = matches!(health, Ok(Some(ref h)) if h.state == state::REPAIRED);
                 if repaired && !patches.is_empty() {
@@ -1335,5 +1387,34 @@ impl UsenetHealth {
     pub(crate) fn with_in_flight(mut self, n: usize) -> UsenetHealth {
         self.in_flight = n;
         self
+    }
+}
+
+#[cfg(test)]
+mod claim_tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_waiting_check_claims_the_file_once_the_holder_releases_it() {
+        let held = Checking::claim("claim-release").ok().expect("free");
+        let waiter = tokio::spawn(async { Checking::wait("claim-release", CLAIM_WAIT).await });
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        assert!(!waiter.is_finished());
+        drop(held);
+        let claim = waiter
+            .await
+            .expect("waiter")
+            .expect("claimed after the release");
+        assert!(Checking::claim("claim-release").is_err());
+        drop(claim);
+        assert!(Checking::claim("claim-release").is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_waiting_check_gives_up_when_the_claim_is_never_released() {
+        let _held = Checking::claim("claim-stuck").ok().expect("free");
+        let started = tokio::time::Instant::now();
+        assert!(Checking::wait("claim-stuck", CLAIM_WAIT).await.is_none());
+        assert_eq!(started.elapsed(), CLAIM_WAIT);
     }
 }
