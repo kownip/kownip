@@ -36,6 +36,7 @@ use crate::search::{self, online::OnlinePolicy};
 use crate::storage::local;
 use crate::timestamp::{Duration, Timestamp};
 use crate::vodengine;
+use tokio_util::sync::CancellationToken;
 
 /// How long shutdown waits for open connections and for the background work
 /// before it force-closes the connections and closes the database. Go's
@@ -1290,7 +1291,9 @@ impl App {
 
         // 29. the settings service with the applier: every setter from
         // `app.go` and `tasksettings.go`.
+        let debug_window = Arc::new(tokio::sync::Notify::new());
         let applier: Arc<dyn Applier> = Arc::new(SettingsApplier {
+            debug_window: Arc::clone(&debug_window),
             limit: Arc::clone(&limit),
             level: Arc::clone(&log_handle),
             ttl: Arc::clone(&playback_ttl),
@@ -1356,6 +1359,7 @@ impl App {
             Arc::clone(&settings_service),
             Arc::clone(&schedules),
             crate::admin::issues::Store::new(database.clone()),
+            debug_window,
             &background,
         );
 
@@ -1704,6 +1708,8 @@ struct SettingsApplier {
     signin: Arc<crate::accounts::signin::SignIn>,
     limit: Arc<admission::Limiter>,
     level: Arc<dyn logging::Handle>,
+    /// Notified when the debug window's setting changes.
+    debug_window: Arc<tokio::sync::Notify>,
     ttl: Arc<AtomicI64>,
     search: Arc<search::Index>,
     policy: Arc<Live<OnlinePolicy>>,
@@ -1793,6 +1799,9 @@ impl Applier for SettingsApplier {
 
     fn set_logs_setting(&self, key: &str, value: &SettingValue) {
         self.level.set_logs_setting(key, value);
+        if key == config::LOGS_DEBUG_UNTIL {
+            self.debug_window.notify_one();
+        }
     }
 
     fn set_transcode_max_streams(&self, n: i64) {
@@ -2163,56 +2172,72 @@ fn start_title_sweep(
     });
 }
 
-/// Purges the stored log every hour (the first time a minute after start) and
-/// clears `KOWNIP_LOGS_DEBUG_UNTIL` once the window has passed. The filters
-/// already drop back on their own; clearing the setting tells the admin
-/// portal.
+/// Purges the stored log a minute after start and then an hour after each
+/// purge, and clears `KOWNIP_LOGS_DEBUG_UNTIL` when the window ends. The
+/// filters already drop back on their own; clearing the setting tells the
+/// admin portal. `debug_window` is notified when the setting changes.
 fn start_logs_maintenance(
     handle: Arc<dyn logging::Handle>,
     settings: Arc<Settings>,
     schedules: Arc<crate::admin::schedules::Registry>,
     issues: crate::admin::issues::Store,
+    debug_window: Arc<tokio::sync::Notify>,
     background: &Background,
 ) {
-    let token = background.token();
-    background.spawn(async move {
-        let mut next_purge = Timestamp::now().add(Duration(crate::timestamp::MINUTE.0));
-        schedules.planned("logs.purge", next_purge);
-        let mut cleared: Option<Timestamp> = None;
-        loop {
-            tokio::select! {
-                _ = token.cancelled() => return,
-                _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
-            }
-            let now = Timestamp::now();
-            if let Some(until) = handle.debug_until() {
-                // Once per window: a value from the environment stays.
-                if until <= now && cleared != Some(until) {
-                    cleared = Some(until);
-                    let patch = std::collections::BTreeMap::from([(
-                        config::LOGS_DEBUG_UNTIL.to_string(),
-                        serde_json::value::RawValue::from_string("null".to_string())
-                            .expect("null is JSON"),
-                    )]);
-                    if let Err(e) = settings.patch(patch).await {
-                        tracing::warn!(error = ?e, "logs: cannot clear the debug window");
-                    }
-                }
-            }
-            if now >= next_purge {
-                let purge = Arc::clone(&handle);
+    let purger = Arc::clone(&handle);
+    Timer::new("logs.purge", When::Every(crate::timestamp::HOUR.std()))
+        .first(First::After(crate::timestamp::MINUTE.std()))
+        .spawn(background, Some(schedules), move |_| {
+            let purge = Arc::clone(&purger);
+            let issues = issues.clone();
+            async move {
                 let _ = tokio::task::spawn_blocking(move || purge.purge()).await;
-                // Resolved issues go after a month; open ones stay.
-                let before = Timestamp(now.0 - crate::admin::issues::RESOLVED_MAX_AGE_MS);
+                let before =
+                    Timestamp(Timestamp::now().0 - crate::admin::issues::RESOLVED_MAX_AGE_MS);
                 if let Err(e) = issues.purge_resolved(before).await {
                     tracing::warn!(error = %e, "issues: purge failed");
                 }
-                schedules.ran("logs.purge");
-                next_purge = Timestamp::now().add(Duration(crate::timestamp::HOUR.0));
-                schedules.planned("logs.purge", next_purge);
             }
+        });
+    let token = background.token();
+    background.spawn(clear_debug_window(handle, settings, debug_window, token));
+}
+
+/// Clears the debug window's setting once it has passed, once per window: a
+/// value from the environment cannot be cleared and stays.
+async fn clear_debug_window(
+    handle: Arc<dyn logging::Handle>,
+    settings: Arc<Settings>,
+    changed: Arc<tokio::sync::Notify>,
+    token: CancellationToken,
+) {
+    let mut cleared: Option<Timestamp> = None;
+    loop {
+        let until = handle.debug_until().filter(|until| cleared != Some(*until));
+        let Some(until) = until else {
+            tokio::select! {
+                _ = token.cancelled() => return,
+                _ = changed.notified() => continue,
+            }
+        };
+        let wait = Duration((until.0 - Timestamp::now().0).max(0) * 1_000_000);
+        tokio::select! {
+            _ = token.cancelled() => return,
+            _ = changed.notified() => continue,
+            _ = tokio::time::sleep(wait.std()) => {}
         }
-    });
+        if handle.debug_until() != Some(until) {
+            continue;
+        }
+        cleared = Some(until);
+        let patch = std::collections::BTreeMap::from([(
+            config::LOGS_DEBUG_UNTIL.to_string(),
+            serde_json::value::RawValue::from_string("null".to_string()).expect("null is JSON"),
+        )]);
+        if let Err(e) = settings.patch(patch).await {
+            tracing::warn!(error = ?e, "logs: cannot clear the debug window");
+        }
+    }
 }
 
 /// The id of the daily snapshot timer on the Schedules page.

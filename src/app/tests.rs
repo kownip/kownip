@@ -1292,3 +1292,85 @@ async fn a_fresh_or_current_database_writes_no_snapshot() {
     database.close().await;
     assert!(snapshot_names(data.path()).is_empty());
 }
+
+/// A log handle with a debug window, as the stored log has.
+#[derive(Default)]
+struct Window(Mutex<Option<Timestamp>>);
+
+impl logging::Handle for Window {
+    fn set_level(&self, _level: Level) {}
+
+    fn set_logs_setting(&self, key: &str, value: &SettingValue) {
+        if key == config::LOGS_DEBUG_UNTIL {
+            *self.0.lock().unwrap() = Timestamp::parse_rfc3339(value.text());
+        }
+    }
+
+    fn debug_until(&self) -> Option<Timestamp> {
+        *self.0.lock().unwrap()
+    }
+}
+
+struct WindowApplier {
+    handle: Arc<Window>,
+    changed: Arc<tokio::sync::Notify>,
+}
+
+impl crate::admin::settings::service::Applier for WindowApplier {
+    fn set_logs_setting(&self, key: &str, value: &SettingValue) {
+        logging::Handle::set_logs_setting(&*self.handle, key, value);
+        if key == config::LOGS_DEBUG_UNTIL {
+            self.changed.notify_one();
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_debug_window_setting_is_cleared_when_the_window_ends() {
+    let base = tempfile::tempdir().expect("temp dir");
+    let cfg = test_config(base.path());
+    let database = db::open(&cfg).await.expect("open");
+    db::migrate(&database).await.expect("migrate");
+    let handle = Arc::new(Window::default());
+    let changed = Arc::new(tokio::sync::Notify::new());
+    let settings = Arc::new(Settings::new(
+        cfg,
+        Arc::new(SettingsStore::new(database.clone())),
+        Some(Arc::new(WindowApplier {
+            handle: Arc::clone(&handle),
+            changed: Arc::clone(&changed),
+        })),
+        crate::admin::settings::service::Options::default(),
+    ));
+    let token = CancellationToken::new();
+    let clearing = tokio::spawn(clear_debug_window(
+        Arc::clone(&handle) as Arc<dyn logging::Handle>,
+        Arc::clone(&settings),
+        changed,
+        token.clone(),
+    ));
+    let until = Timestamp(Timestamp::now().0 / 1000 * 1000 + 2000);
+    let value = serde_json::to_string(&until.rfc3339()).unwrap();
+    settings
+        .patch(BTreeMap::from([(
+            config::LOGS_DEBUG_UNTIL.to_string(),
+            RawValue::from_string(value).unwrap(),
+        )]))
+        .await
+        .expect("set the window");
+    assert_eq!(logging::Handle::debug_until(&*handle), Some(until));
+    let cleared = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while logging::Handle::debug_until(&*handle).is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Timestamp::now()
+    })
+    .await
+    .expect("the window is cleared");
+    assert!(
+        cleared.0 >= until.0,
+        "cleared at the end of the window, not before"
+    );
+    token.cancel();
+    clearing.await.unwrap();
+}
