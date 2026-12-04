@@ -60,12 +60,18 @@ pub const NO_PROGRESS: crate::timestamp::Duration = super::titles::NO_PROGRESS;
 /// with the request as it is.
 const JOB_WAIT: Duration = Duration::from_secs(15 * 60);
 
+/// How long a search that raised an active job waits for that job's task to
+/// take it, or for the job to end so a new one can, before it gives up.
+const START_WAIT: Duration = Duration::from_secs(5);
+
 /// A request search of this process, from when it is asked for until its
 /// job ends (see [`Requests::run_search`]).
 #[derive(Default)]
 struct JobState {
     /// The job's task runs.
     started: bool,
+    /// Told when `started` is set.
+    on_start: Arc<tokio::sync::Notify>,
     /// A search was asked for while the task ran: it searches once more.
     rerun: bool,
     /// Callers waiting for the job to end.
@@ -3296,6 +3302,20 @@ impl Requests {
         started
     }
 
+    /// Returns once job `id` has ended, its running task (if any) included.
+    /// Never returns while the job still has a task to run.
+    async fn job_ended(scheduler: &Arc<Scheduler>, id: &str) {
+        scheduler.until_job_idle(id).await;
+        let ended = scheduler
+            .store()
+            .get_job(id)
+            .await
+            .is_ok_and(|job| !job.state.active());
+        if !ended {
+            std::future::pending::<()>().await;
+        }
+    }
+
     /// Starts (or raises) the job of `r`. `own`: this call made the
     /// request's [`JobState`], so no task of this process holds it; a raised
     /// job then either has the task pending (it runs) or is ending (it
@@ -3319,7 +3339,8 @@ impl Requests {
             created_by: r.user_id.clone(),
             params: Some(payload.clone()),
         };
-        for _ in 0..50 {
+        let deadline = tokio::time::Instant::now() + START_WAIT;
+        loop {
             let (job, promoted) = scheduler
                 .start_job(
                     &spec,
@@ -3335,13 +3356,22 @@ impl Requests {
             if !(own && promoted) {
                 return Ok(());
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            let Some(on_start) = jobs().get(&r.id).map(|s| Arc::clone(&s.on_start)) else {
+                return Ok(());
+            };
+            let started = on_start.notified();
+            tokio::pin!(started);
+            started.as_mut().enable();
             match jobs().get(&r.id) {
                 Some(state) if !state.started => {}
                 _ => return Ok(()),
             }
+            tokio::select! {
+                () = &mut started => return Ok(()),
+                () = tokio::time::sleep_until(deadline) => return Ok(()),
+                () = Self::job_ended(scheduler, &job.id) => {}
+            }
         }
-        Ok(())
     }
 
     /// The work of request `id`'s job: searches it while it is open and
@@ -3354,6 +3384,7 @@ impl Requests {
             let state = map.entry(id.to_string()).or_default();
             state.started = true;
             state.rerun = false;
+            state.on_start.notify_waiters();
         }
         let mut result = JobResult::default();
         loop {
