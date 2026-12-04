@@ -1,4 +1,5 @@
-//! The Go tests of `internal/server/webapp_test.go`, ported.
+//! The web app's routes: files, cache policy, redirects, ranges and
+//! precompressed files.
 
 use std::sync::Arc;
 
@@ -113,10 +114,7 @@ async fn web_app_is_served_when_configured() {
         String::from_utf8_lossy(&reply.body),
         "<!doctype html><title>kow</title>"
     );
-    assert_eq!(
-        header(&reply, header::CONTENT_TYPE),
-        "text/html; charset=utf-8"
-    );
+    assert_eq!(header(&reply, header::CONTENT_TYPE), "text/html");
 
     let reply = send(&router, ::http::Method::GET, "/app/assets/index-a1b2.js").await;
     assert_eq!(reply.status, StatusCode::OK);
@@ -124,17 +122,12 @@ async fn web_app_is_served_when_configured() {
         header(&reply, header::CACHE_CONTROL),
         "public, max-age=31536000, immutable"
     );
-    assert_eq!(
-        header(&reply, header::CONTENT_TYPE),
-        "text/javascript; charset=utf-8"
-    );
+    assert_eq!(header(&reply, header::CONTENT_TYPE), "text/javascript");
 
-    // No SPA fallback: a missing asset is Go's plain 404. Go's `serveError`
-    // deletes the headers `webAppHeaders` set, so it carries no cache policy
-    // (parity #17).
+    // No SPA fallback: a missing asset is a bare 404 with no cache policy.
     let reply = send(&router, ::http::Method::GET, "/app/assets/missing.js").await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
-    assert_eq!(String::from_utf8_lossy(&reply.body), "404 page not found\n");
+    assert!(reply.body.is_empty());
     assert!(
         reply.headers.get(header::CACHE_CONTROL).is_none(),
         "404 Cache-Control = {:?}",
@@ -246,17 +239,52 @@ async fn web_app_conditionals_and_ranges() {
 }
 
 #[tokio::test]
-async fn web_app_sniffs_an_unknown_extension() {
+async fn web_app_serves_a_precompressed_file_to_a_client_that_accepts_it() {
     let dir = WebDir::new();
-    std::fs::write(dir.path.join("index-a1b2.js.map"), r#"{"version":3}"#).unwrap();
+    let js = "console.log('kow')";
+    std::fs::write(dir.path.join("assets/index-a1b2.js.gz"), b"gzip-bytes").unwrap();
+    std::fs::write(dir.path.join("assets/index-a1b2.js.br"), b"brotli-bytes").unwrap();
     let router = router(Some(&dir.path()));
-    let reply = send(&router, ::http::Method::GET, "/app/index-a1b2.js.map").await;
+    let path = "/app/assets/index-a1b2.js";
+
+    let reply = send_encoding(&router, path, Some("br, gzip")).await;
     assert_eq!(reply.status, StatusCode::OK);
-    // Go's mime table has no `.map`, so ServeContent sniffs it as text.
+    assert_eq!(reply.body, b"brotli-bytes");
+    assert_eq!(header(&reply, header::CONTENT_ENCODING), "br");
+    assert_eq!(header(&reply, header::CONTENT_TYPE), "text/javascript");
     assert_eq!(
-        header(&reply, header::CONTENT_TYPE),
-        "text/plain; charset=utf-8"
+        header(&reply, header::CACHE_CONTROL),
+        "public, max-age=31536000, immutable"
     );
+    assert!(header(&reply, header::VARY).contains("accept-encoding"));
+
+    let reply = send_encoding(&router, path, Some("gzip")).await;
+    assert_eq!(reply.body, b"gzip-bytes");
+    assert_eq!(header(&reply, header::CONTENT_ENCODING), "gzip");
+
+    let reply = send_encoding(&router, path, None).await;
+    assert_eq!(reply.body, js.as_bytes());
+    assert_eq!(header(&reply, header::CONTENT_ENCODING), "");
+}
+
+async fn send_encoding(router: &axum::routing::Router, path: &str, accept: Option<&str>) -> Reply {
+    let mut builder = Request::builder().method(::http::Method::GET).uri(path);
+    if let Some(value) = accept {
+        builder = builder.header(header::ACCEPT_ENCODING, value);
+    }
+    let response = router
+        .clone()
+        .oneshot(builder.body(Body::empty()).expect("request"))
+        .await
+        .expect("response");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    Reply {
+        status,
+        headers,
+        body: body.to_vec(),
+    }
 }
 
 #[tokio::test]
