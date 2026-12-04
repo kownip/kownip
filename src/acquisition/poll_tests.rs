@@ -148,6 +148,7 @@ async fn an_outage_fails_the_grab_without_a_blocklist_but_missing_articles_do_no
         ClientStore::new(db.db().clone()),
         blocklist.clone(),
         importer,
+        crate::acquisition::poll::PollWaker::default(),
     )
     .with_events(Arc::clone(&events) as Arc<dyn GrabEvents>);
     let down = grab("g_down", "Show.S01E01.720p.WEB-DL.H.264-DOWN");

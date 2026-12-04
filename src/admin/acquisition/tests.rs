@@ -17,6 +17,7 @@ fn router(db: &crate::platform::db::Db) -> axum::Router {
     Handler::new(
         Store::new(db.clone()),
         crate::admin::quality::store::Store::new(db.clone()),
+        crate::acquisition::poll::PollWaker::default(),
     )
     .routes(&mut mux);
     mux.router()
@@ -1638,6 +1639,7 @@ async fn deleting_a_grab_tells_the_listeners_whether_it_was_blocked() {
     Handler::new(
         Store::new(db.db().clone()),
         crate::admin::quality::store::Store::new(db.db().clone()),
+        crate::acquisition::poll::PollWaker::default(),
     )
     .with_events(events.clone())
     .routes(&mut mux);

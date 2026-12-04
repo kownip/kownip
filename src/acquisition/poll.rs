@@ -17,7 +17,7 @@
 //!   `lost`.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tokio::sync::Notify;
@@ -58,19 +58,12 @@ impl PollWaker {
     }
 }
 
-/// The waker of the running poller, for code that has no handle to it.
-static WAKER: RwLock<Option<PollWaker>> = RwLock::new(None);
-
-/// Makes [`wake`] wake `waker`; the app calls it when it starts the poller.
-pub fn install_waker(waker: PollWaker) {
-    *WAKER.write().expect("poll waker") = Some(waker);
-}
-
-/// Wakes the running poller, if there is one.
-pub fn wake() {
-    let waker = WAKER.read().expect("poll waker").clone();
-    if let Some(waker) = waker {
-        waker.wake();
+#[cfg(test)]
+impl PollWaker {
+    /// Takes a pending wake; false when none is pending (tests).
+    pub(crate) fn take_wake(&self) -> bool {
+        use futures_util::FutureExt as _;
+        self.0.notified().now_or_never().is_some()
     }
 }
 
@@ -157,6 +150,7 @@ impl Poller {
         clients: ClientStore,
         blocklist: Blocklist,
         importer: Importer,
+        waker: PollWaker,
     ) -> Poller {
         Poller {
             grabs,
@@ -165,7 +159,7 @@ impl Poller {
             importer,
             events: None,
             http: download::http_client(),
-            waker: PollWaker::default(),
+            waker,
         }
     }
 

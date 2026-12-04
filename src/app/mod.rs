@@ -255,6 +255,8 @@ pub struct App {
     pub memory: Arc<dyn crate::admin::dashboard::MemoryStats>,
     /// Title requests: search, grab and follow (docs/downloaders.md).
     pub requests: Arc<crate::acquisition::requests::Requests>,
+    /// Wakes the download poller.
+    pub poll_waker: crate::acquisition::poll::PollWaker,
     /// The Usenet stream health checks (the job and the check-now route).
     pub usenet_health: Arc<crate::acquisition::usenet_health::UsenetHealth>,
     /// The timers, loops and one-off tasks the services run in the
@@ -810,8 +812,12 @@ impl App {
         } else {
             None
         };
+        // New grabs and finished built-in Usenet jobs wake the download
+        // poller, so their state and import follow at once.
+        let poll_waker = crate::acquisition::poll::PollWaker::default();
         let title_search = Arc::new(crate::acquisition::titles::TitleSearch::from_db(
             database.clone(),
+            poll_waker.clone(),
         ));
         if let Err(e) = crate::acquisition::titles::register(&scheduler, &title_search) {
             return Err(fail_engine(
@@ -1110,6 +1116,7 @@ impl App {
                 database.clone(),
                 Arc::clone(&store),
                 background.clone(),
+                poll_waker.clone(),
             )
             .with_title_details(
                 Arc::clone(&service) as Arc<dyn crate::acquisition::requests::TitleDetails>
@@ -1170,16 +1177,14 @@ impl App {
                     clients,
                     blocklist::Blocklist::new(database.clone()),
                     importer,
+                    poll_waker.clone(),
                 )
                 .with_events(crate::acquisition::redownload::events(
                     Arc::clone(&requests),
                     Arc::clone(&title_search),
                 )),
             );
-            // New grabs and finished built-in Usenet jobs wake the poller,
-            // so their state and import follow at once.
             let waker = poller.waker();
-            poll::install_waker(waker.clone());
             crate::download::engine_usenet::on_settled(move || waker.wake());
             poller.start(&background);
         }
@@ -1488,6 +1493,7 @@ impl App {
                 .unwrap_or_else(|| Arc::new(crate::admin::dashboard::NoMemory)),
             requests,
             usenet_health: Arc::clone(&usenet_health),
+            poll_waker,
             export_strm,
             webdav,
             nfs,

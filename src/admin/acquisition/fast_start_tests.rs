@@ -44,6 +44,7 @@ async fn env() -> Env {
     Handler::new(
         Store::new(db.db().clone()),
         crate::admin::quality::store::Store::new(db.db().clone()),
+        crate::acquisition::poll::PollWaker::default(),
     )
     .routes(&mut mux);
     Env {

@@ -2066,6 +2066,7 @@ impl Requests {
         db: Db,
         catalog: Arc<crate::catalog::Store>,
         background: crate::platform::background::Background,
+        waker: super::poll::PollWaker,
     ) -> Requests {
         let clients = crate::admin::acquisition::store::Store::new(db.clone());
         let quality = QualityStore::new(db.clone());
@@ -2079,7 +2080,7 @@ impl Requests {
                 quality,
                 crate::indexer::client::http_client(),
             ),
-            Grabber::new(clients.clone(), super::grab::GrabStore::new(db)),
+            Grabber::new(clients.clone(), super::grab::GrabStore::new(db), waker),
             background,
         )
         .with_library_defaults(clients)

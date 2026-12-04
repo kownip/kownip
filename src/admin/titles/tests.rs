@@ -1222,6 +1222,7 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
         env.db.db().clone(),
         Arc::clone(&env.catalog),
         crate::platform::background::Background::new(),
+        crate::acquisition::poll::PollWaker::default(),
     );
     let admin = Actor {
         id: "u1".into(),
@@ -1382,6 +1383,7 @@ async fn closed_or_pending_requests_monitor_nothing() {
         env.db.db().clone(),
         Arc::clone(&env.catalog),
         crate::platform::background::Background::new(),
+        crate::acquisition::poll::PollWaker::default(),
     );
     let r = requests
         .create(
@@ -1478,6 +1480,7 @@ async fn an_approved_request_monitors_what_it_asks_for() {
         env.db.db().clone(),
         Arc::clone(&env.catalog),
         crate::platform::background::Background::new(),
+        crate::acquisition::poll::PollWaker::default(),
     );
     let user = Actor {
         id: "u2".into(),
@@ -1612,6 +1615,7 @@ async fn requested_show(env: &Env) -> (Show, String, crate::acquisition::request
         env.db.db().clone(),
         Arc::clone(&env.catalog),
         crate::platform::background::Background::new(),
+        crate::acquisition::poll::PollWaker::default(),
     );
     (show, meta, requests)
 }
@@ -1876,6 +1880,7 @@ async fn a_film_requests_options_are_written_to_the_title() {
         env.db.db().clone(),
         Arc::clone(&env.catalog),
         crate::platform::background::Background::new(),
+        crate::acquisition::poll::PollWaker::default(),
     );
     requests
         .create(

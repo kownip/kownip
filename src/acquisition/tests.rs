@@ -376,6 +376,7 @@ mod grabs {
     struct G {
         grabber: Grabber,
         grabs: GrabStore,
+        waker: crate::acquisition::poll::PollWaker,
         fake: FakeHttp,
         _db: dbtest::TestDb,
     }
@@ -393,9 +394,11 @@ mod grabs {
                 .unwrap();
         }
         let grabs = GrabStore::new(db.db().clone());
+        let waker = crate::acquisition::poll::PollWaker::default();
         G {
-            grabber: Grabber::new(store, grabs.clone()),
+            grabber: Grabber::new(store, grabs.clone(), waker.clone()),
             grabs,
+            waker,
             fake,
             _db: db,
         }
@@ -416,6 +419,18 @@ mod grabs {
             quality: Some("webdl-1080p".into()),
             target: None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_grab_wakes_only_its_own_poller() {
+        let g = setup(&[client("SAB", "sabnzbd", 0, 1, true)]).await;
+        let other = setup(&[client("SAB", "sabnzbd", 0, 1, true)]).await;
+        g.grabber
+            .grab(&request(&g, Protocol::Usenet, Some("/get/nzb")))
+            .await
+            .unwrap();
+        assert!(g.waker.take_wake(), "the grab wakes its poller");
+        assert!(!other.waker.take_wake(), "another service's poller sleeps");
     }
 
     #[tokio::test]
@@ -1599,6 +1614,7 @@ mod imports {
             clients,
             blocklist.clone(),
             i.importer.clone(),
+            crate::acquisition::poll::PollWaker::default(),
         );
 
         let report = poller.poll_once().await;
@@ -1725,6 +1741,7 @@ mod imports {
             clients,
             blocklist.clone(),
             i.importer.clone(),
+            crate::acquisition::poll::PollWaker::default(),
         );
         let first = poller.poll_once().await;
         let second = poller.poll_once().await;
@@ -1828,6 +1845,7 @@ mod imports {
             IndexerStore::new(i.db.db().clone()),
             Blocklist::new(i.db.db().clone()),
             i.importer.clone(),
+            crate::acquisition::poll::PollWaker::default(),
         ));
         let waker = poller.waker();
         let background = crate::platform::background::Background::new();
@@ -1964,6 +1982,7 @@ mod imports {
             clients,
             Blocklist::new(i.db.db().clone()),
             importer,
+            crate::acquisition::poll::PollWaker::default(),
         );
         let report = poller.poll_once().await;
         assert_eq!(report.imported, 1, "{report:?}");
@@ -2691,7 +2710,11 @@ mod request_flow {
                 quality,
                 crate::indexer::client::http_client(),
             ),
-            Grabber::new(clients, grabs.clone()),
+            Grabber::new(
+                clients,
+                grabs.clone(),
+                crate::acquisition::poll::PollWaker::default(),
+            ),
             crate::platform::background::Background::new(),
         );
         if let Some(details) = details {
@@ -4355,7 +4378,11 @@ mod request_settings {
                 quality,
                 crate::indexer::client::http_client(),
             ),
-            Grabber::new(clients.clone(), GrabStore::new(db.db().clone())),
+            Grabber::new(
+                clients.clone(),
+                GrabStore::new(db.db().clone()),
+                crate::acquisition::poll::PollWaker::default(),
+            ),
             crate::platform::background::Background::new(),
         )
         .with_library_defaults(clients.clone());

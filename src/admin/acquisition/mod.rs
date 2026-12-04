@@ -325,13 +325,21 @@ impl Dependents {
 impl Handler {
     /// A handler over `store`, judging releases with the profiles and formats
     /// in `quality`.
-    pub fn new(store: Store, quality: crate::admin::quality::store::Store) -> Handler {
+    pub fn new(
+        store: Store,
+        quality: crate::admin::quality::store::Store,
+        waker: crate::acquisition::poll::PollWaker,
+    ) -> Handler {
         let indexer_http = indexer::client::http_client();
         let grab_store = crate::acquisition::grab::GrabStore::new(store.db());
         Handler {
             events: None,
             health: crate::acquisition::health::Health::new(store.db()),
-            grabber: crate::acquisition::grab::Grabber::new(store.clone(), grab_store.clone()),
+            grabber: crate::acquisition::grab::Grabber::new(
+                store.clone(),
+                grab_store.clone(),
+                waker,
+            ),
             grab_store,
             blocklist: crate::acquisition::blocklist::Blocklist::new(store.db()),
             searcher: crate::acquisition::search::Searcher::new(

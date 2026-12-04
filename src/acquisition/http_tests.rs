@@ -149,6 +149,7 @@ async fn setup() -> Setup {
         d,
         catalog,
         crate::platform::background::Background::new(),
+        crate::acquisition::poll::PollWaker::default(),
     ));
     let mut mux = api::Mux::new();
     Handler::new(requests).with_images(images).routes(&mut mux);

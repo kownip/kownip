@@ -161,6 +161,8 @@ pub struct Deps {
     pub attributions: Vec<String>,
     /// Title requests (`/api/v1/requests`, `/api/v1/admin/requests/...`).
     pub requests: Option<Arc<crate::acquisition::requests::Requests>>,
+    /// Wakes the download poller after a grab made through the routes.
+    pub poll_waker: crate::acquisition::poll::PollWaker,
     /// The Usenet health checks the check-now route runs (the app's, so a
     /// check by hand and the job share one set of claims and repairs).
     pub usenet_health: Option<Arc<crate::acquisition::usenet_health::UsenetHealth>>,
@@ -629,6 +631,7 @@ impl Server {
         let mut acquisition = crate::admin::acquisition::Handler::new(
             crate::admin::acquisition::store::Store::new(deps.db.clone()),
             crate::admin::quality::store::Store::new(deps.db.clone()),
+            deps.poll_waker.clone(),
         );
         if let Some(scheduler) = deps.scheduler.clone() {
             acquisition = acquisition.with_scheduler(scheduler);
@@ -642,6 +645,7 @@ impl Server {
                     requests,
                     Arc::new(crate::acquisition::titles::TitleSearch::from_db(
                         deps.db.clone(),
+                        deps.poll_waker.clone(),
                     )),
                 ))
                 .routes(&mut mux),
@@ -680,6 +684,7 @@ impl Server {
                     requests,
                     Arc::new(crate::acquisition::titles::TitleSearch::from_db(
                         deps.db.clone(),
+                        deps.poll_waker.clone(),
                     )),
                 ));
             }
@@ -688,6 +693,7 @@ impl Server {
             titles = titles.with_search(
                 Arc::new(crate::acquisition::titles::TitleSearch::from_db(
                     deps.db.clone(),
+                    deps.poll_waker.clone(),
                 )),
                 deps.scheduler
                     .clone()
@@ -1262,6 +1268,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         diagnostics: Some(diagnostics),
         requests: Some(Arc::clone(&app.requests)),
         usenet_health: Some(Arc::clone(&app.usenet_health)),
+        poll_waker: app.poll_waker.clone(),
         fast_start: Some(Arc::new(crate::acquisition::fast_start_http::Handler::new(
             Arc::clone(&app.fast_start),
             Arc::clone(&app.tasks),

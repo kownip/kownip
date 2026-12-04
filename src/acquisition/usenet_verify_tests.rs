@@ -182,7 +182,13 @@ async fn grab_and_poll(prefix: &str, verify: Option<Verify>) -> Run {
     )
     .with_streams(Arc::new(EngineStreams));
     let blocklist = Blocklist::new(db.db().clone());
-    let poller = Poller::new(grabs.clone(), store, blocklist.clone(), importer);
+    let poller = Poller::new(
+        grabs.clone(),
+        store,
+        blocklist.clone(),
+        importer,
+        crate::acquisition::poll::PollWaker::default(),
+    );
     let report = poller.poll_once().await;
     assert!(report.client_errors.is_empty(), "{report:?}");
     Run {

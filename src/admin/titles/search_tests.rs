@@ -213,7 +213,10 @@ async fn env() -> Env {
             ..Options::default()
         },
     ));
-    let search = Arc::new(TitleSearch::from_db(db.db().clone()));
+    let search = Arc::new(TitleSearch::from_db(
+        db.db().clone(),
+        crate::acquisition::poll::PollWaker::default(),
+    ));
     crate::acquisition::titles::register(&scheduler, &search).unwrap();
     let mut mux = api::Mux::new();
     Handler::new(Store::new(db.db().clone()))
@@ -1118,7 +1121,12 @@ async fn a_grab_through_post_admin_grabs_writes_manual_history() {
     let films = env.library(KIND_MOVIES).await;
     let movie = env.movie(&films).await;
     let mut mux = api::Mux::new();
-    crate::admin::acquisition::Handler::new(env.acq.clone(), env.quality.clone()).routes(&mut mux);
+    crate::admin::acquisition::Handler::new(
+        env.acq.clone(),
+        env.quality.clone(),
+        crate::acquisition::poll::PollWaker::default(),
+    )
+    .routes(&mut mux);
     let app = mux.router();
     let body = json!({
         "indexer_id": "i1",
@@ -1309,7 +1317,12 @@ async fn a_title_search_skips_an_indexer_whose_tags_do_not_match() {
 
     // A search made for no title still asks every indexer.
     let mut mux = api::Mux::new();
-    crate::admin::acquisition::Handler::new(env.acq.clone(), env.quality.clone()).routes(&mut mux);
+    crate::admin::acquisition::Handler::new(
+        env.acq.clone(),
+        env.quality.clone(),
+        crate::acquisition::poll::PollWaker::default(),
+    )
+    .routes(&mut mux);
     let (status, body) = call_with(
         &mux.router(),
         Method::POST,
@@ -1365,7 +1378,12 @@ async fn a_manual_grab_for_a_title_needs_a_client_its_tags_allow() {
     env.movie(&films).await;
     env.tag_client("c1", &["kids"]).await;
     let mut mux = api::Mux::new();
-    crate::admin::acquisition::Handler::new(env.acq.clone(), env.quality.clone()).routes(&mut mux);
+    crate::admin::acquisition::Handler::new(
+        env.acq.clone(),
+        env.quality.clone(),
+        crate::acquisition::poll::PollWaker::default(),
+    )
+    .routes(&mut mux);
     let app = mux.router();
     let grab = |target: Option<Value>| {
         let mut body = json!({

@@ -200,7 +200,10 @@ async fn env() -> Env {
             ..Options::default()
         },
     ));
-    let search = Arc::new(TitleSearch::from_db(db.db().clone()));
+    let search = Arc::new(TitleSearch::from_db(
+        db.db().clone(),
+        crate::acquisition::poll::PollWaker::default(),
+    ));
     let wanted = Arc::new(Wanted::new(Arc::clone(&search)));
     wanted::register(&scheduler, &wanted).unwrap();
     Env {
@@ -1500,6 +1503,7 @@ async fn request_env(
         env.db.db().clone(),
         Arc::clone(&env.catalog),
         crate::platform::background::Background::new(),
+        crate::acquisition::poll::PollWaker::default(),
     );
     (shows, eps, requests)
 }
@@ -1795,6 +1799,7 @@ async fn a_film_request_job_is_named_by_the_film_and_its_year() {
         env.db.db().clone(),
         Arc::clone(&env.catalog),
         crate::platform::background::Background::new(),
+        crate::acquisition::poll::PollWaker::default(),
     );
     let requests = Arc::new(requests.with_jobs(Arc::clone(&env.scheduler)));
     requests.register_jobs().unwrap();
