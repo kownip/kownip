@@ -298,6 +298,10 @@ impl App {
         }
         // 4. accounts, access and the catalog.
         let user_service = Arc::new(users::Service::new(users::Store::new(database.clone())));
+        user_service.on_sessions_revoked(Arc::new(crate::accounts::oidc::refresh::Refresh::new(
+            database.clone(),
+            Arc::new(Timestamp::now),
+        )));
         let access_service = Arc::new(access::Service::new(
             access::Store::new(database.clone()),
             Arc::clone(&user_service),

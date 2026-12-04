@@ -316,25 +316,6 @@ impl Refresh {
         Ok(())
     }
 
-    /// Revokes the tokens of `user_id` issued to `client_id`.
-    pub async fn revoke_user_client(
-        &self,
-        user_id: &str,
-        client_id: &str,
-    ) -> Result<(), db::Error> {
-        self.db
-            .query(
-                "UPDATE oidc_refresh_tokens SET revoked_at = ? \
-                 WHERE user_id = ? AND client_id = ? AND revoked_at IS NULL",
-            )
-            .bind((self.now)().0)
-            .bind(user_id.to_string())
-            .bind(client_id.to_string())
-            .execute(&self.db)
-            .await?;
-        Ok(())
-    }
-
     /// Deletes tokens that expired, or were revoked, more than the longest
     /// access token lifetime ago. Revoked rows are kept that long so access
     /// tokens of a revoked family stay rejected until they expire anyway.
@@ -383,6 +364,15 @@ pub async fn revoke_unqualified(
     }
     tx.execute(query).await?;
     Ok(())
+}
+
+/// A user whose every moss session was revoked (a password change, sign out
+/// everywhere) also loses every app's refresh token.
+#[async_trait::async_trait]
+impl users::SessionsRevoked for Refresh {
+    async fn sessions_revoked(&self, user_id: &str) -> users::Result<()> {
+        Ok(self.revoke_user(user_id).await?)
+    }
 }
 
 #[cfg(test)]

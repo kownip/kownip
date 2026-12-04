@@ -853,6 +853,18 @@ pub struct Service {
     cache: Mutex<HashMap<String, CachedSession>>,
     /// Told whenever sessions end, for connections that outlive a request.
     ended: tokio::sync::broadcast::Sender<SessionEnd>,
+    /// Run whenever every session of a user is revoked.
+    revoked: std::sync::RwLock<Vec<std::sync::Arc<dyn SessionsRevoked>>>,
+}
+
+/// Work that must be done before a revocation of every session of a user
+/// reports success: a password change or reset, sign out everywhere, a
+/// disabled or demoted user. Other sign-ins the user holds (the refresh
+/// tokens of other apps) end with the sessions.
+#[async_trait::async_trait]
+pub trait SessionsRevoked: Send + Sync {
+    /// Every session of `user_id` was revoked.
+    async fn sessions_revoked(&self, user_id: &str) -> Result<()>;
 }
 
 #[derive(Clone)]
@@ -878,7 +890,29 @@ impl Service {
             admin_mu: tokio::sync::Mutex::new(()),
             cache: Mutex::new(HashMap::new()),
             ended: tokio::sync::broadcast::channel(256).0,
+            revoked: std::sync::RwLock::new(Vec::new()),
         }
+    }
+
+    /// Runs `hook` after every revocation of all of a user's sessions; its
+    /// error is the revocation's error.
+    pub fn on_sessions_revoked(&self, hook: std::sync::Arc<dyn SessionsRevoked>) {
+        self.revoked
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(hook);
+    }
+
+    async fn sessions_revoked(&self, user_id: &str) -> Result<()> {
+        let hooks = self
+            .revoked
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        for hook in hooks {
+            hook.sessions_revoked(user_id).await?;
+        }
+        Ok(())
     }
 
     /// Reports every session that ends from now on (sign-out, revocation, a
@@ -1081,6 +1115,7 @@ impl Service {
                 user_id: id.to_string(),
                 keep: None,
             });
+            self.sessions_revoked(id).await?;
         }
         self.store.user_by_id(id).await
     }
@@ -1105,7 +1140,8 @@ impl Service {
             user_id: id.to_string(),
             keep: Some(keep_session_id.to_string()),
         });
-        result
+        result?;
+        self.sessions_revoked(id).await
     }
 
     /// Validates `password` and replaces the stored hash of `id`.
@@ -1273,7 +1309,8 @@ impl Service {
             user_id: user_id.to_string(),
             keep: None,
         });
-        result
+        result?;
+        self.sessions_revoked(user_id).await
     }
 
     /// Records activity on session `id`.
