@@ -279,8 +279,8 @@ fn decode_args_skip_non_keyframes_and_add_hardware() {
 }
 
 /// A real ffmpeg pass over a generated file, when ffmpeg is installed.
-#[test]
-fn extract_reads_both_windows_with_ffmpeg() {
+#[tokio::test]
+async fn extract_reads_both_windows_with_ffmpeg() {
     let ffmpeg = std::path::Path::new("ffmpeg");
     let ok = std::process::Command::new(ffmpeg)
         .arg("-version")
@@ -307,14 +307,16 @@ fn extract_reads_both_windows_with_ffmpeg() {
         .expect("ffmpeg");
     assert!(made.success());
     let ws = windows(40_000);
-    let scorer = score::testing::DarkScorer;
+    let scorer = std::sync::Arc::new(score::testing::DarkScorer);
     let got = extract::extract(
         ffmpeg,
         &path,
         &ws,
         &extract::Decode::default(),
-        Some(&scorer),
+        Some(scorer),
+        &tokio_util::sync::CancellationToken::new(),
     )
+    .await
     .expect("extract");
     assert_eq!(got.len(), 2);
     // Only the end window is scored.
@@ -812,8 +814,8 @@ fn dialogue_inside_picture_credits_rejects_them() {
 }
 
 /// Subtitle cues come out of the same ffmpeg pass, in file times.
-#[test]
-fn extract_reads_subtitle_cues_in_the_windows() {
+#[tokio::test]
+async fn extract_reads_subtitle_cues_in_the_windows() {
     let ffmpeg = std::path::Path::new("ffmpeg");
     let ok = std::process::Command::new(ffmpeg)
         .arg("-version")
@@ -866,7 +868,9 @@ fn extract_reads_subtitle_cues_in_the_windows() {
         &extract::Decode::default(),
         None,
         Some(0),
+        &tokio_util::sync::CancellationToken::new(),
     )
+    .await
     .expect("extract");
     assert_eq!(got.len(), 2);
     let cues = cues.expect("cues");
@@ -882,7 +886,9 @@ fn extract_reads_subtitle_cues_in_the_windows() {
         &extract::Decode::default(),
         None,
         Some(3),
+        &tokio_util::sync::CancellationToken::new(),
     )
+    .await
     .expect("extract");
     assert_eq!(got.len(), 2);
     assert_eq!(cues, None);

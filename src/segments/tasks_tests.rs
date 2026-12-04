@@ -79,8 +79,8 @@ fn cache_stores_by_content_key_and_remembers_failures() {
 
 /// A second pass over a file whose features are stored does not read it:
 /// the ffmpeg path is bogus and no error comes back.
-#[test]
-fn ensure_features_reads_a_file_once() {
+#[tokio::test]
+async fn ensure_features_reads_a_file_once() {
     let ffmpeg = std::path::Path::new("ffmpeg");
     let ok = std::process::Command::new(ffmpeg)
         .arg("-version")
@@ -117,10 +117,19 @@ fn ensure_features_reads_a_file_once() {
         zone: Arc::new(ServerZone::new(chrono_tz::UTC)),
     };
     let key = content_key(7, 40_000);
-    assert!(tasks::ensure_features(&cfg, &path, &key, 40_000, None).expect("first"));
+    let cancel = tokio_util::sync::CancellationToken::new();
+    assert!(
+        tasks::ensure_features(&cfg, &path, &key, 40_000, None, &cancel)
+            .await
+            .expect("first")
+    );
     assert!(cfg.cache.load(&key).is_some());
     cfg.ffmpeg = "/nonexistent/ffmpeg".into();
-    assert!(!tasks::ensure_features(&cfg, &path, &key, 40_000, None).expect("second"));
+    assert!(
+        !tasks::ensure_features(&cfg, &path, &key, 40_000, None, &cancel)
+            .await
+            .expect("second")
+    );
 }
 
 // ---- governor ----

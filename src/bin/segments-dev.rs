@@ -272,7 +272,7 @@ async fn run(args: Vec<String>) -> Result<(), String> {
             let tools = tools_from(&a)?;
             println!("season\tepisode\tt_ms\tluma\tpeak\tdark\tscore\tblack\tdb");
             for (season, ep, path) in episode_files(&a.dirs) {
-                let f = file_features(&tools, &path)?;
+                let f = file_features(&tools, &path).await?;
                 let w = &f.end;
                 for (i, fr) in w.frames.iter().enumerate() {
                     let t = w.window.start_ms + i as i64 * 1000 / detect::FPS;
@@ -382,7 +382,7 @@ fn probe_duration(ffprobe: &str, path: &Path) -> Result<i64, String> {
 }
 
 /// Features of one file, from the cache or one ffmpeg pass.
-fn file_features(tools: &Tools, path: &Path) -> Result<FileFeatures, String> {
+async fn file_features(tools: &Tools, path: &Path) -> Result<FileFeatures, String> {
     use sha2::Digest as _;
     let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let key = format!(
@@ -408,8 +408,10 @@ fn file_features(tools: &Tools, path: &Path) -> Result<FileFeatures, String> {
         path,
         &ws,
         &tools.decode,
-        tools.scorer.as_deref(),
+        tools.scorer.clone(),
+        &tokio_util::sync::CancellationToken::new(),
     )
+    .await
     .map_err(|e| format!("{}: {e}", path.display()))?;
     let end = got.pop().ok_or("extract: no end window")?;
     let intro = got.pop().ok_or("extract: no intro window")?;
@@ -463,6 +465,7 @@ fn detect_dirs(
     eprintln!("{} episode files", files.len());
     let next = AtomicUsize::new(0);
     let done: Mutex<Vec<(i64, i64, FileFeatures)>> = Mutex::new(Vec::new());
+    let runtime = tokio::runtime::Handle::current();
     std::thread::scope(|s| {
         for _ in 0..jobs {
             s.spawn(|| loop {
@@ -471,7 +474,7 @@ fn detect_dirs(
                     break;
                 };
                 let t = std::time::Instant::now();
-                match file_features(tools, path) {
+                match runtime.block_on(file_features(tools, path)) {
                     Ok(f) => {
                         eprintln!(
                             "S{season:02}E{ep:02} {:.1}s {}",

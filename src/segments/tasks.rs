@@ -53,6 +53,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
+use tokio_util::sync::CancellationToken;
 
 use super::cache::FeatureCache;
 use super::detect::{self, extract, FileFeatures};
@@ -1237,21 +1238,15 @@ impl Tasks {
                 .map_err(failure("segments: extract"))?
                 .and_then(|m| detect::subs::pick_track(&m))
         };
-        let cfg = self.cfg.clone();
         let path = PathBuf::from(&info.path);
-        let k = key.clone();
-        let (movie, late) = (payload.movie, payload.late);
-        let got = tokio::task::spawn_blocking(move || {
-            if movie {
-                ensure_movie_features(&cfg, &path, &k, duration, subs)
-            } else if late {
-                ensure_late_features(&cfg, &path, &k, duration)
-            } else {
-                ensure_features(&cfg, &path, &k, duration, subs)
-            }
-        })
-        .await
-        .map_err(|e| TaskFailure::plain(format!("segments: extract: {e}")))?;
+        let cancel = rt.cancel_token();
+        let got = if payload.movie {
+            ensure_movie_features(&self.cfg, &path, &key, duration, subs, &cancel).await
+        } else if payload.late {
+            ensure_late_features(&self.cfg, &path, &key, duration, &cancel).await
+        } else {
+            ensure_features(&self.cfg, &path, &key, duration, subs, &cancel).await
+        };
         if !payload.library_id.is_empty() && matches!(got, Ok(true)) {
             scope::add_bytes_read(&self.db, &payload.library_id, &day, payload.bytes)
                 .await
@@ -1494,13 +1489,14 @@ pub fn decode_for(hwaccel: &str, device: &str, hw_decode: &str) -> extract::Deco
 /// Reads one file's windows and stores the features, unless features for
 /// `content_key` are stored already, with the dialogue cues of subtitle
 /// track `subs` ([`detect::subs`]). Returns whether it read the file.
-/// Blocking.
-pub fn ensure_features(
+/// `cancel` stops the read ([`extract::extract`]).
+pub async fn ensure_features(
     cfg: &Config,
     path: &std::path::Path,
     content_key: &str,
     duration_ms: i64,
     subs: Option<usize>,
+    cancel: &CancellationToken,
 ) -> Result<bool, extract::Error> {
     if cfg.cache.has(content_key) {
         return Ok(false);
@@ -1511,9 +1507,11 @@ pub fn ensure_features(
         path,
         &ws,
         &cfg.decode,
-        cfg.scorer.as_deref(),
+        cfg.scorer.clone(),
         subs,
-    )?;
+        cancel,
+    )
+    .await?;
     if let Some(cues) = cues {
         cfg.cache.save_cues(content_key, &cues)?;
     }
@@ -1533,23 +1531,32 @@ pub fn ensure_features(
 
 /// Reads one movie file's end window, scored by [`Config::scorer`], and
 /// stores the features under `key` ([`movie_key`]), unless they are stored
-/// already. Returns whether it read the file. Blocking.
-pub fn ensure_movie_features(
+/// already. Returns whether it read the file. `cancel` stops the read.
+pub async fn ensure_movie_features(
     cfg: &Config,
     path: &std::path::Path,
     key: &str,
     duration_ms: i64,
     subs: Option<usize>,
+    cancel: &CancellationToken,
 ) -> Result<bool, extract::Error> {
     if cfg.cache.has(key) {
         return Ok(false);
     }
-    let Some(scorer) = cfg.scorer.as_deref() else {
+    let Some(scorer) = cfg.scorer.clone() else {
         return Ok(false);
     };
     let w = detect::movie_window(duration_ms);
-    let (mut got, cues) =
-        extract::extract_with_subs(&cfg.ffmpeg, path, &[w], &cfg.decode, Some(scorer), subs)?;
+    let (mut got, cues) = extract::extract_with_subs(
+        &cfg.ffmpeg,
+        path,
+        &[w],
+        &cfg.decode,
+        Some(scorer),
+        subs,
+        cancel,
+    )
+    .await?;
     if let Some(cues) = cues {
         cfg.cache.save_cues(key, &cues)?;
     }
@@ -1563,12 +1570,14 @@ pub fn ensure_movie_features(
 
 /// Reads one file's late intro window ([`detect::late_window`]) and stores
 /// it under `key` ([`late_key`]), unless it is stored already or the file
-/// has no room for one. Returns whether it read the file. Blocking.
-pub fn ensure_late_features(
+/// has no room for one. Returns whether it read the file. `cancel` stops
+/// the read.
+pub async fn ensure_late_features(
     cfg: &Config,
     path: &std::path::Path,
     key: &str,
     duration_ms: i64,
+    cancel: &CancellationToken,
 ) -> Result<bool, extract::Error> {
     if cfg.cache.has(key) {
         return Ok(false);
@@ -1576,7 +1585,7 @@ pub fn ensure_late_features(
     let Some(w) = detect::late_window(duration_ms) else {
         return Ok(false);
     };
-    let mut got = extract::extract(&cfg.ffmpeg, path, &[w], &cfg.decode, None)?;
+    let mut got = extract::extract(&cfg.ffmpeg, path, &[w], &cfg.decode, None, cancel).await?;
     let Some(late) = got.pop() else {
         return Err(extract::Error::Ffmpeg("no windows read".to_string()));
     };
