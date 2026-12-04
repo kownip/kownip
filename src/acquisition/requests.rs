@@ -31,6 +31,7 @@ use crate::admin::quality::store::Store as QualityStore;
 use crate::indexer::Query;
 use crate::platform::db::{self, Db, Row};
 use crate::platform::tasks::{self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
+use crate::platform::timer::{First, Timer, When};
 use crate::timestamp::Timestamp;
 
 /// How long a wanted request waits before the sweep searches it again.
@@ -3955,22 +3956,18 @@ impl Requests {
         n
     }
 
-    /// Runs the sweep every [`SWEEP_EVERY`] until the service's background
-    /// work is cancelled.
+    /// Runs the sweep at once and then [`SWEEP_EVERY`] after each sweep ends,
+    /// until the service's background work is cancelled.
     pub fn start_sweep(self: Arc<Self>) -> tokio::task::JoinHandle<()> {
-        let cancel = self.background.token();
         let background = self.background.clone();
-        background.spawn(async move {
-            let mut tick = tokio::time::interval(SWEEP_EVERY);
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            loop {
-                tokio::select! {
-                    _ = cancel.cancelled() => return,
-                    _ = tick.tick() => {}
+        Timer::new("", When::Every(SWEEP_EVERY))
+            .first(First::Now)
+            .spawn(&background, None, move |_| {
+                let requests = Arc::clone(&self);
+                async move {
+                    requests.sweep_once().await;
                 }
-                self.sweep_once().await;
-            }
-        })
+            })
     }
 }
 
