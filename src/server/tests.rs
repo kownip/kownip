@@ -26,6 +26,9 @@ pub const SPEC_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/api/openapi.ya
 /// completes.
 const PENDING_ROUTES: &[&str] = &[];
 
+/// The metrics token of the test servers.
+pub(crate) const TEST_METRICS_TOKEN: &str = "test-metrics-token";
+
 /// Suffix routes that carry no method map to the spec path that documents them.
 const SPEC_ROUTES: &[(&str, &str)] = &[
     ("/video/", "GET /video/{token}/{path}"),
@@ -188,8 +191,8 @@ fn spec_operations_are_tagged_and_secured() {
                         if scheme == "userToken" {
                             assert!(user, "{key}: admin-only operation accepts userToken");
                         }
-                        if scheme == "adminToken" {
-                            assert!(admin, "{key}: user-only operation lists adminToken");
+                        if scheme == "metricsToken" {
+                            assert!(admin, "{key}: user-only operation lists metricsToken");
                         }
                     }
                 }
@@ -649,6 +652,9 @@ async fn test_deps() -> DepsFixture {
                 crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES,
             ),
         ),
+        scrape_access: Arc::new(crate::platform::metrics::scrape::ScrapeAccess::new(
+            crate::platform::secrets::Secret::new(TEST_METRICS_TOKEN),
+        )),
     };
     DepsFixture {
         deps,
@@ -801,6 +807,9 @@ fn test_server_logging_to(
                 crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES,
             ),
         ),
+        scrape_access: Arc::new(crate::platform::metrics::scrape::ScrapeAccess::new(
+            crate::platform::secrets::Secret::new(TEST_METRICS_TOKEN),
+        )),
     };
     let _ = access_service;
     TestServer {
@@ -1820,7 +1829,7 @@ async fn metrics_endpoint() {
     server.get("/api/v1/libraries", Some(&token)).await;
     server.get("/api/v1/libraries/nope", Some(&token)).await;
 
-    let metrics = server.get("/metrics", None).await;
+    let metrics = server.get("/metrics", Some(&token)).await;
     assert_eq!(metrics.status, 200);
     assert_eq!(
         metrics.header(header::CONTENT_TYPE),
@@ -1845,6 +1854,60 @@ async fn metrics_endpoint() {
     assert!(
         !out.contains("libraries/nope"),
         "a raw path leaked into the exposition:\n{out}"
+    );
+}
+
+fn metrics_request(bearer: Option<&str>) -> Request<Body> {
+    let mut request = Request::builder().uri("/metrics");
+    if let Some(token) = bearer {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    request.body(Body::empty()).unwrap()
+}
+
+#[tokio::test]
+async fn metrics_are_for_admins_the_token_and_this_computer() {
+    let server = test_server(false).await;
+    let admin = server.admin().await;
+    server.create_user("viewer", false).await;
+    let user = server.token("viewer").await;
+    let public = "203.0.113.9:5555";
+
+    let anonymous = server.send_from(public, None, metrics_request(None)).await;
+    assert_eq!(anonymous.status, 404);
+    assert_eq!(anonymous.error_code(), "not_found");
+    let wrong = server
+        .send_from(public, None, metrics_request(Some("not-the-token")))
+        .await;
+    assert_eq!(wrong.status, 404);
+    let signed_in = server
+        .send_from(public, None, metrics_request(Some(&user)))
+        .await;
+    assert_eq!(signed_in.status, 404, "a user who is not an admin");
+
+    let right = server
+        .send_from(public, None, metrics_request(Some(TEST_METRICS_TOKEN)))
+        .await;
+    assert_eq!(right.status, 200);
+    let local = server
+        .send_from("127.0.0.1:40000", None, metrics_request(None))
+        .await;
+    assert_eq!(local.status, 200);
+    let as_admin = server
+        .send_from(public, None, metrics_request(Some(&admin)))
+        .await;
+    assert_eq!(as_admin.status, 200);
+
+    let proxied = server
+        .send_from(
+            "127.0.0.1:40000",
+            Some("203.0.113.9"),
+            metrics_request(None),
+        )
+        .await;
+    assert_eq!(
+        proxied.status, 404,
+        "a public client behind the trusted proxy"
     );
 }
 

@@ -351,6 +351,10 @@ pub struct Config {
     /// KOWNIP_SERVER_TRUSTED_PROXIES, writable: the reverse proxies whose
     /// `X-Forwarded-For` is read, in canonical text.
     pub trusted_proxies: String,
+    /// KOWNIP_METRICS_TOKEN or KOWNIP_METRICS_TOKEN_FILE, writable: the bearer
+    /// token a scraper on another computer sends to read `/metrics`. Empty
+    /// means none.
+    pub metrics_token: Secret,
     /// KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE, writable, default manual.
     pub library_scan_schedule: String,
     /// KOWNIP_MEDIA_DIR, writable; where the admin folder browser opens.
@@ -476,6 +480,7 @@ impl Default for Config {
             server_name: String::new(),
             public_url: String::new(),
             trusted_proxies: String::new(),
+            metrics_token: Secret::default(),
             library_scan_schedule: String::new(),
             media_dir: String::new(),
             metadata_language: String::new(),
@@ -596,6 +601,7 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
     }
     cfg.tmdb_api_key = tmdb_secret(env)?;
     cfg.tvdb_api_key = tvdb_secret(env)?;
+    cfg.metrics_token = secret_env(env, "KOWNIP_METRICS_TOKEN")?;
 
     if cfg.db_dsn.is_empty() && cfg.db_driver == "sqlite" {
         cfg.db_dsn = Path::new(&cfg.data_dir)
@@ -1367,6 +1373,7 @@ pub fn secret_value(cfg: &Config, key: &str) -> Secret {
     match key {
         "KOWNIP_METADATA_TMDB_API_KEY" => cfg.tmdb_api_key.clone(),
         "KOWNIP_METADATA_TVDB_API_KEY" => cfg.tvdb_api_key.clone(),
+        "KOWNIP_METRICS_TOKEN" => cfg.metrics_token.clone(),
         _ => Secret::default(),
     }
 }
@@ -1375,6 +1382,7 @@ pub(crate) fn secret_configured(cfg: &Config, key: &str) -> bool {
     match key {
         "KOWNIP_METADATA_TMDB_API_KEY" => cfg.tmdb_api_key.is_set(),
         "KOWNIP_METADATA_TVDB_API_KEY" => cfg.tvdb_api_key.is_set(),
+        "KOWNIP_METRICS_TOKEN" => cfg.metrics_token.is_set(),
         _ => false,
     }
 }

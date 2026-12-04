@@ -129,7 +129,7 @@ impl Applier for FakeApplier {
         self.providers.lock().unwrap().push(choice.to_string());
     }
 
-    fn set_metadata_secret(&self, key: &str, secret: &Secret) {
+    fn set_secret(&self, key: &str, secret: &Secret) {
         self.secrets
             .lock()
             .unwrap()
@@ -1245,7 +1245,7 @@ async fn get_config_lists_every_setting() {
             .await,
     )
     .await;
-    assert_eq!(items.len(), 92, "got {} settings", items.len());
+    assert_eq!(items.len(), 93, "got {} settings", items.len());
     for key in [
         "KOWNIP_EXPORT_NFS_ENABLED",
         "KOWNIP_EXPORT_NFS_PORT",
@@ -1571,6 +1571,42 @@ fn a_stored_secret_reaches_the_startup_config() {
     let cfg = crate::platform::config::apply_stored(&Config::default(), &stored).unwrap();
     assert_eq!(cfg.tmdb_api_key.reveal(), SECRET);
     assert_eq!(cfg.tvdb_api_key.reveal(), "tvdb-key");
+}
+
+#[tokio::test]
+async fn the_metrics_token_is_a_write_only_secret() {
+    let store = Arc::new(FakeStore::new(None));
+    let applier = Arc::new(FakeApplier::default());
+    let svc = service(
+        test_config(),
+        store,
+        Arc::clone(&applier),
+        Options::default(),
+    );
+
+    let resolved = svc
+        .patch(patch(&[("KOWNIP_METRICS_TOKEN", json!("scrape-token"))]))
+        .await
+        .unwrap();
+    let row = resolved
+        .iter()
+        .find(|r| r.key() == "KOWNIP_METRICS_TOKEN")
+        .expect("metrics token row");
+    assert!(row.set);
+    assert_eq!(row.value.text(), "");
+    svc.patch(patch(&[("KOWNIP_METRICS_TOKEN", Value::Null)]))
+        .await
+        .unwrap();
+    assert_eq!(
+        *applier.secrets.lock().unwrap(),
+        [
+            (
+                "KOWNIP_METRICS_TOKEN".to_string(),
+                "scrape-token".to_string()
+            ),
+            ("KOWNIP_METRICS_TOKEN".to_string(), String::new()),
+        ]
+    );
 }
 
 #[tokio::test]

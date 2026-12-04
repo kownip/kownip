@@ -250,6 +250,9 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
                 crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES,
             ),
         ),
+        scrape_access: Arc::new(crate::platform::metrics::scrape::ScrapeAccess::new(
+            crate::platform::secrets::Secret::default(),
+        )),
     };
     from_deps(deps, users, db)
 }

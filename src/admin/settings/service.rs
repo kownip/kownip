@@ -103,9 +103,10 @@ pub trait Applier: Send + Sync {
     fn set_metadata_provider(&self, choice: &str) {
         let _ = choice;
     }
-    /// A metadata provider's API key after a change: the stored value, or the
-    /// environment, key file or built-in one after a reset. Empty means none.
-    fn set_metadata_secret(&self, key: &str, secret: &Secret) {
+    /// A secret setting after a change (a metadata provider's API key, the
+    /// metrics token): the stored value, or the environment, key file or
+    /// built-in one after a reset. Empty means none.
+    fn set_secret(&self, key: &str, secret: &Secret) {
         let _ = (key, secret);
     }
     /// A `KOWNIP_SEARCH_*` setting.
@@ -399,7 +400,7 @@ impl Service {
             Some(value) => Secret::new(value.text()),
             None => config::secret_value(&self.cfg, &change.key),
         };
-        applier.set_metadata_secret(&change.key, &secret);
+        applier.set_secret(&change.key, &secret);
     }
 
     /// Validates a new work dir and returns its resolved path, the one that is

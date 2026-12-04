@@ -20,8 +20,8 @@ info:
     marked `security: []`: the health check, the server information
     (`/api/v1/server`), `login`, `logout`, the setup operations, the signed
     `/video/` link, the `/x/` per-file URLs (an access key and a mac) and the
-    `/dav/` WebDAV share (HTTP Basic with an access key). `/metrics` keeps its own
-    `adminToken`, which is not enforced yet. Operations tagged only `admin`
+    `/dav/` WebDAV share (HTTP Basic with an access key). `/metrics` has its own
+    rule (see `getMetrics`). Operations tagged only `admin`
     also need an administrator and answer 403 `forbidden` otherwise.
 
     **Conventions.** Everything under `/api/v1/` is JSON. Errors use the
@@ -92,7 +92,7 @@ tags:
       Grouping for monitors, not a surface: the `admin` and `user` rule above
       does not apply to it. It marks the endpoints a monitor calls without a
       user session: `/healthz`, which needs no credentials, and `/metrics`,
-      which needs the `adminToken` (not enforced yet).
+      which an administrator, the `metricsToken` or this computer may read.
 security:
   - bearerAuth: []
   - cookieAuth: []
@@ -188,9 +188,21 @@ paths:
     get:
       operationId: getMetrics
       summary: Prometheus metrics
+      description: |
+        A request may read the metrics when one of these is true: the caller
+        is a signed-in administrator (`bearerAuth` or `cookieAuth`); it sends
+        `Authorization: Bearer <KOWNIP_METRICS_TOKEN>` (`metricsToken`); or its
+        client address is loopback (a Prometheus on this computer needs no
+        setup). Behind a trusted proxy the client address is the one the proxy
+        reports (see `KOWNIP_SERVER_TRUSTED_PROXIES`), so a visitor through the
+        proxy is not loopback. Any other request gets the same 404 as a path
+        no route serves.
       tags: [admin, ops]
       security:
-        - adminToken: []
+        - metricsToken: []
+        - bearerAuth: []
+        - cookieAuth: []
+        - {}
       responses:
         "200":
           description: Metrics in the Prometheus text exposition format.
@@ -201,6 +213,11 @@ paths:
                 # HELP kownip_http_requests_in_flight HTTP requests being served.
                 # TYPE kownip_http_requests_in_flight gauge
                 kownip_http_requests_in_flight 1
+        "404":
+          description: The caller may not read the metrics (`not_found`, as for an unknown path).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/dashboard:
     get:
       operationId: getDashboard
@@ -262,7 +279,8 @@ paths:
 
         Secrets are never returned: their rows have `type: secret`, no
         `value`, and `set` says whether one is configured. The metadata API keys
-        (`KOWNIP_METADATA_TMDB_API_KEY`, `KOWNIP_METADATA_TVDB_API_KEY`) are writable secrets: send a
+        (`KOWNIP_METADATA_TMDB_API_KEY`, `KOWNIP_METADATA_TVDB_API_KEY`) and the
+        metrics token (`KOWNIP_METRICS_TOKEN`) are writable secrets: send a
         string to store one (it applies at once, and is never shown again) or
         `null` to remove it, which falls back to the environment, a key file or
         the key built into the server. The `_FILE` forms of the secrets and the settings the API
@@ -10132,12 +10150,13 @@ paths:
               schema: { type: string }
 components:
   securitySchemes:
-    adminToken:
+    metricsToken:
       type: http
       scheme: bearer
       description: |
-        Placeholder for `/metrics`, not enforced. Intended: a scrape credential
-        for monitors.
+        `KOWNIP_METRICS_TOKEN`, sent as `Authorization: Bearer <token>`. Only
+        `/metrics` reads it, for a monitor on another computer. Empty (the
+        default) turns it off.
     bearerAuth:
       type: http
       scheme: bearer
@@ -12554,6 +12573,13 @@ components:
             request from any other address keeps its own address and the header
             is ignored. A value that is not an address or a range is
             `400 invalid_value`.
+        KOWNIP_METRICS_TOKEN:
+          type: [string, "null"]
+          maxLength: 512
+          description: |
+            The bearer token a monitor on another computer sends to read
+            `/metrics`. `null` removes it; then only administrators and this
+            computer may read `/metrics`. Applies at once. Never returned.
         KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE:
           type: [string, "null"]
           description: The scan schedule a new library gets when its create request leaves `scan_schedule` and `scan_interval_s` out, as an interval, a cron schedule or `manual`. Existing libraries keep theirs.

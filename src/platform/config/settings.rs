@@ -500,6 +500,14 @@ fn registry() -> Vec<Setting> {
         .default_value(crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES)
         .writable(),
         setting(
+            "admin.settings.metrics.token",
+            "Metrics token",
+            "server",
+            SettingType::Secret,
+            "A Prometheus server on another computer sends this token to read /metrics. Leave empty to allow only admins and this computer.",
+        )
+        .writable(),
+        setting(
             "admin.settings.server.timezone",
             "Server time zone",
             "server",
@@ -1448,6 +1456,7 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
         "KOWNIP_METADATA_PROVIDER" => cfg.metadata_provider = text.to_string(),
         "KOWNIP_METADATA_TMDB_API_KEY" => cfg.tmdb_api_key = Secret::new(text),
         "KOWNIP_METADATA_TVDB_API_KEY" => cfg.tvdb_api_key = Secret::new(text),
+        "KOWNIP_METRICS_TOKEN" => cfg.metrics_token = Secret::new(text),
         "KOWNIP_TRANSCODE_MAX_STREAMS" => cfg.transcode_max_streams = int,
         "KOWNIP_JOBS_KEEP" => cfg.job_keep = int,
         "KOWNIP_JOBS_MAX_AGE" => {
@@ -1720,6 +1729,7 @@ mod tests {
             "KOWNIP_SERVER_NAME",
             "KOWNIP_SERVER_PUBLIC_URL",
             "KOWNIP_SERVER_TRUSTED_PROXIES",
+            "KOWNIP_METRICS_TOKEN",
             "KOWNIP_SERVER_TIMEZONE",
             "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE",
             "KOWNIP_MEDIA_DIR",
@@ -1824,6 +1834,7 @@ mod tests {
             "KOWNIP_METADATA_TMDB_API_KEY",
             "KOWNIP_METADATA_TVDB_API_KEY",
             "KOWNIP_SERVER_TRUSTED_PROXIES",
+            "KOWNIP_METRICS_TOKEN",
             "KOWNIP_EXPORT_STRM_ENABLED",
             "KOWNIP_EXPORT_STRM_DIR",
             "KOWNIP_EXPORT_STRM_KEY",

@@ -34,6 +34,7 @@ use crate::platform::config::publicurl::Features;
 use crate::platform::db::Db;
 use crate::platform::http::client_addr::{self, TrustedProxies};
 use crate::platform::identity;
+use crate::platform::metrics::scrape::ScrapeAccess;
 use crate::platform::metrics::Registry;
 use crate::timestamp::Timestamp;
 
@@ -118,6 +119,8 @@ pub struct Deps {
     pub metrics: Arc<Registry>,
     /// The live trusted proxy list the client address resolver reads.
     pub trusted_proxies: Arc<TrustedProxies>,
+    /// Who may read `/metrics`.
+    pub scrape_access: Arc<ScrapeAccess>,
     /// The dashboard's process memory figures; `None` reports none.
     pub memory: Option<Arc<dyn crate::admin::dashboard::MemoryStats>>,
     /// The settings service; when set, `GET` and `PATCH
@@ -293,7 +296,8 @@ impl RequestLog for TracingRequestLog {
 /// How much access a route needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
-    /// No session check: the health check, the sign-in endpoints, `/metrics`.
+    /// No session check: the health check and the sign-in endpoints.
+    /// `/metrics` checks its own rule in its handler.
     Public,
     /// A signed-in user.
     User,
@@ -389,9 +393,20 @@ impl Server {
             },
         );
         let registry = Arc::clone(&deps.metrics);
-        add(&mut mux, "GET /metrics", Level::Public, move |_request| {
+        let scrape = Arc::clone(&deps.scrape_access);
+        add(&mut mux, "GET /metrics", Level::Public, move |request| {
             let registry = Arc::clone(&registry);
+            let is_admin =
+                identity::user_from(request.extensions()).is_some_and(|user| user.is_admin);
+            let allowed = scrape.allows(
+                is_admin,
+                client_addr::client_addr(&request),
+                request.headers(),
+            );
             async move {
+                if !allowed {
+                    return api::write_error(api::no_endpoint().into());
+                }
                 let mut response = Response::new(Body::from(registry.render()));
                 response.headers_mut().insert(
                     header::CONTENT_TYPE,
@@ -1257,6 +1272,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         },
         metrics: Arc::clone(&app.metrics),
         trusted_proxies: Arc::clone(&app.trusted_proxies),
+        scrape_access: Arc::clone(&app.scrape_access),
         memory: Some(Arc::clone(&app.memory)),
         settings: Some(Arc::clone(&app.settings)),
         metrics_history: Some(Arc::clone(&app.history)),
